@@ -32,7 +32,7 @@ pub(super) struct Range {
 }
 
 impl Range {
-    pub(super) fn from_points(start: At, end: At) -> Self {
+    pub(crate) fn from_points(start: At, end: At) -> Self {
         Self {
             end: end.into(),
             start: start.into(),
@@ -398,7 +398,7 @@ impl ClientCapabilities {
         capabilities
     }
 
-    pub(super) fn from_initialize_with_request(
+    pub(crate) fn from_initialize_with_request(
         request: &CompilerRequest,
         params: &Value,
     ) -> Result<Self, QueryError> {
@@ -454,7 +454,7 @@ impl ClientCapabilities {
         })
     }
 
-    pub(super) fn supports_completion_kind(self, kind: u32) -> bool {
+    pub(crate) fn supports_completion_kind(self, kind: u32) -> bool {
         self.completion_kind_mask & (1_u32 << kind) != 0
     }
 }

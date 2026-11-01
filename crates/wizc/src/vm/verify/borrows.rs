@@ -12,8 +12,8 @@ pub(super) static OWNED: Provenance = Provenance {
 /// Each local owner a slot borrows from, with the interned paths it borrows.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(super) struct Provenance {
-    pub(super) locals: BTreeMap<Reg, BTreeSet<u32>>,
-    pub(super) parameters: BTreeSet<Reg>,
+    locals: BTreeMap<Reg, BTreeSet<u32>>,
+    parameters: BTreeSet<Reg>,
     stale: bool,
 }
 

@@ -554,10 +554,7 @@ impl<'output> Server<'output> {
 }
 
 #[cfg(test)]
-pub(super) fn run(
-    input: impl BufRead + Send + 'static,
-    output: &mut dyn Write,
-) -> std::io::Result<()> {
+fn run(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> std::io::Result<()> {
     run_with_profile(CompilerProfile::default(), input, output)
 }
 

@@ -139,7 +139,7 @@ pub enum Head {
 }
 
 impl Head {
-    pub(super) fn of(ty: &Ty) -> Option<Self> {
+    fn of(ty: &Ty) -> Option<Self> {
         Some(match ty {
             Ty::Int => Self::Int,
             Ty::Fixed(kind) => Self::Fixed(*kind),
@@ -162,7 +162,7 @@ impl Head {
     }
 
     /// The module that declared the type, or `None` for an intrinsic type.
-    pub(super) fn owner(self, world: &World) -> Option<ModuleId> {
+    fn owner(self, world: &World) -> Option<ModuleId> {
         match self {
             Self::Struct(id) => Some(world.struct_info(id).module),
             Self::Enum(id) => Some(world.enum_info(id).module),
@@ -292,7 +292,7 @@ pub(in crate::check) struct BoundScope<'traits> {
 
 /// Where an implementation's signature parts from its requirement's.
 #[derive(PartialEq, Debug)]
-pub(super) enum Mismatch {
+enum Mismatch {
     TypeParameters,
     Arity,
     Inout(usize),
@@ -308,7 +308,7 @@ pub(super) enum Mismatch {
 
 impl World {
     /// Where `implementation` parts from `requirement`, read with `Self` as the head and the interface's parameters as its arguments.
-    pub(super) fn implementation_mismatch<M: Producer>(
+    fn implementation_mismatch<M: Producer>(
         meter: &M,
         conformance: &ConformanceInfo,
         requirement: &RequirementInfo,
@@ -605,7 +605,7 @@ impl World {
     }
 
     /// The conformance before `id` for the same type and interface pair: one in a module `id`'s imports from first, then module and source order.
-    pub(super) fn first_overlap<M: Producer>(
+    fn first_overlap<M: Producer>(
         &self,
         meter: &M,
         id: ConformanceId,

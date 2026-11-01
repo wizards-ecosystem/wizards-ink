@@ -10,7 +10,7 @@ use crate::span::Span;
 use crate::vm::code::{CleanupDrop, Mode, Operand, OwnershipClass as Class, ParamDecl, Place};
 use crate::vm::verify::*;
 
-pub(super) fn fixture(
+fn fixture(
     code: Vec<Op>,
     classes: Vec<Class>,
     parameters: Vec<ParamDecl>,
@@ -44,7 +44,7 @@ pub(super) fn fixture(
     }
 }
 
-pub(super) fn owner_plan(program: &mut Program, owners: &[(u32, Vec<Vec<u32>>)]) -> u32 {
+fn owner_plan(program: &mut Program, owners: &[(u32, Vec<Vec<u32>>)]) -> u32 {
     let index = program.cleanups.len() as u32;
     program.cleanups.push(CleanupPlan {
         retiring: None,
@@ -61,14 +61,14 @@ pub(super) fn owner_plan(program: &mut Program, owners: &[(u32, Vec<Vec<u32>>)])
     index
 }
 
-pub(super) fn linear_parameter() -> Vec<ParamDecl> {
+fn linear_parameter() -> Vec<ParamDecl> {
     vec![ParamDecl {
         mode: ParamMode::ByValue,
         ownership: Class::Linear,
     }]
 }
 
-pub(super) fn pending_plan(program: &mut Program, active: u32, resume: u32) -> u32 {
+fn pending_plan(program: &mut Program, active: u32, resume: u32) -> u32 {
     let mut plan = program.cleanups[active as usize].clone();
     plan.kind = PlanKind::PendingCall { resume };
     let index = program.cleanups.len() as u32;
@@ -76,7 +76,7 @@ pub(super) fn pending_plan(program: &mut Program, active: u32, resume: u32) -> u
     index
 }
 
-pub(super) fn refusal(program: &Program, pc: u32, invariant: &'static str) {
+fn refusal(program: &Program, pc: u32, invariant: &'static str) {
     assert_eq!(
         ownership::verify(program),
         Err(ExecutionError::InvalidBytecode {
@@ -87,7 +87,7 @@ pub(super) fn refusal(program: &Program, pc: u32, invariant: &'static str) {
     );
 }
 
-pub(super) fn source_program(source: &str) -> Program {
+fn source_program(source: &str) -> Program {
     let module = crate::project::analyze_source("main", "main.wzi", source.into()).unwrap();
     let modules = crate::project::with_prelude(vec![module]).unwrap();
     let checked = crate::project::check_modules(&modules, 0).unwrap();

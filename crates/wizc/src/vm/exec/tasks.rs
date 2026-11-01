@@ -13,7 +13,7 @@ use super::unwind::{Unwind, attach_failure};
 use super::{DEFERRED_DROP_BUDGET, Frame, Ret, Site, Slot, Trap, Vm};
 
 /// The result count below which a scope does not look for settled results.
-pub(super) const SETTLE_FLOOR: usize = 16;
+const SETTLE_FLOOR: usize = 16;
 
 /// What a parked green task remembers.
 pub(super) struct Saved {
@@ -161,7 +161,7 @@ pub(super) enum SchedulerTaskHandle {
 }
 
 impl SchedulerTaskHandle {
-    pub(super) fn set_running(&self, key: TaskKey) {
+    fn set_running(&self, key: TaskKey) {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(key),
             #[cfg(not(target_family = "wasm"))]
@@ -169,7 +169,7 @@ impl SchedulerTaskHandle {
         }
     }
 
-    pub(super) fn set_done(&self, value: Value) {
+    fn set_done(&self, value: Value) {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
             #[cfg(not(target_family = "wasm"))]
@@ -180,7 +180,7 @@ impl SchedulerTaskHandle {
         }
     }
 
-    pub(super) fn set_cancelled(&self) {
+    fn set_cancelled(&self) {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Cancelled,
             #[cfg(not(target_family = "wasm"))]
@@ -189,7 +189,7 @@ impl SchedulerTaskHandle {
     }
 
     /// Marks the result as its exited scope's, and takes what no join took.
-    pub(super) fn exit(&self) -> Option<Value> {
+    fn exit(&self) -> Option<Value> {
         match self {
             Self::Heap(handle) => {
                 match std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Exited) {
@@ -205,7 +205,7 @@ impl SchedulerTaskHandle {
         }
     }
 
-    pub(super) fn is_done(&self) -> bool {
+    fn is_done(&self) -> bool {
         match self {
             Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Done(_)),
             #[cfg(not(target_family = "wasm"))]
@@ -226,8 +226,8 @@ impl SchedulerTaskHandle {
 
 /// A child's result, which its scope closes at exit unless a join took it.
 pub(super) struct ScopeResult {
-    pub(super) handle: SchedulerTaskHandle,
-    pub(super) linear: bool,
+    handle: SchedulerTaskHandle,
+    linear: bool,
 }
 
 impl ScopeResult {

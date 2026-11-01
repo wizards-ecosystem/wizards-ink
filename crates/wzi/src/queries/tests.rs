@@ -8,7 +8,7 @@ use super::*;
 use serde_json::json;
 use wizc::compiler_control::CompilerProfile;
 
-pub(super) fn open(service: &mut Service, file: &Path) {
+fn open(service: &mut Service, file: &Path) {
     service
         .call("open", &json!({ "file": file.to_string_lossy() }))
         .expect("program opens");
@@ -25,7 +25,7 @@ impl Service {
         publish_prepared_query(&request, opened)
     }
 
-    pub(crate) fn open_buffer_with_request(
+    fn open_buffer_with_request(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -34,7 +34,7 @@ impl Service {
         self.open_buffer_prepared_with_request(request, file, source, || Ok(()))
     }
 
-    pub(crate) fn open_buffer_prepared_with_request<R>(
+    pub(super) fn open_buffer_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -44,13 +44,13 @@ impl Service {
         self.open_buffer_view_prepared_with_request(request, file, &source, |_| prepare())
     }
 
-    pub(crate) fn close(&mut self, file: &str) -> Result<(), QueryError> {
+    pub(super) fn close(&mut self, file: &str) -> Result<(), QueryError> {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let closed = self.close_with_request(&request, file);
         publish_prepared_query(&request, closed)
     }
 
-    pub(crate) fn close_with_request(
+    fn close_with_request(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -58,7 +58,7 @@ impl Service {
         self.close_prepared_with_request(request, file, || Ok(()))
     }
 
-    pub(crate) fn close_prepared_with_request<R>(
+    fn close_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -72,7 +72,7 @@ impl Service {
     }
 
     /// Permits names owned by a frontend wrapper without copying its payload.
-    pub(crate) fn call_with_transport(
+    fn call_with_transport(
         &mut self,
         method: &str,
         params: &Value,
@@ -89,7 +89,7 @@ impl Service {
         publish_prepared_query(&request, answer)
     }
 
-    pub(crate) fn call_with_request(
+    fn call_with_request(
         &mut self,
         request: &CompilerRequest,
         method: &str,
@@ -104,7 +104,7 @@ impl Service {
         )
     }
 
-    pub(crate) fn read_with_request(
+    fn read_with_request(
         &self,
         request: &CompilerRequest,
         method: &str,

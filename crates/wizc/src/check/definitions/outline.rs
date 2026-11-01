@@ -13,7 +13,7 @@ use crate::compiler_control::materialize::{
 
 use super::identity::{DefinitionKeys, Identity, SourceModule, owned_text, source_slice};
 
-pub(super) enum Atom {
+enum Atom {
     Scalar(u64),
     Text(String),
     Definition(Arc<Identity>),
@@ -143,7 +143,7 @@ impl Outline {
         retire::finish(budget, pending, outcome)
     }
 
-    pub(super) fn effects(
+    fn effects(
         &mut self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -312,7 +312,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(super) fn conformance(
+    fn conformance(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -373,7 +373,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(super) fn constant(
+    fn constant(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,

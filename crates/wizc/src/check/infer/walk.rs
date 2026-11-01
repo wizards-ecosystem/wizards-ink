@@ -46,7 +46,7 @@ impl<'input> Walk<'input> {
     }
 
     #[cfg(test)]
-    pub(super) fn run_empty(
+    fn run_empty(
         checker: &mut Checker<'input>,
         enter: impl FnOnce(&mut Self) -> CheckResult<()>,
     ) -> CheckResult<()> {
@@ -77,7 +77,7 @@ impl<'input> Walk<'input> {
         })
     }
 
-    pub(super) fn argument(
+    fn argument(
         &mut self,
         expr: ExprId,
         expected: Option<Ty>,

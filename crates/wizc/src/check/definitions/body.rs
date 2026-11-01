@@ -282,7 +282,7 @@ impl retire::Retirement for Arc<StoredBody> {
     }
 }
 
-pub(super) fn merge_vec<T>(
+fn merge_vec<T>(
     budget: &dyn Budget,
     source: &mut Vec<T>,
     target: &mut Vec<T>,

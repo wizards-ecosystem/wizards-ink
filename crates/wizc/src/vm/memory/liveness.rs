@@ -128,7 +128,7 @@ pub(super) fn solve_liveness(
     }
 }
 
-pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
+fn flow(op: &Op, tables: Tables<'_>) -> Flow {
     let mut flow = Flow::default();
     match *op {
         constant!(dst) | Op::ConstRef(dst, _) | Op::CallDefault(dst, _) => flow.define(dst),

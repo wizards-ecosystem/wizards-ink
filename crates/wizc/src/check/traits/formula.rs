@@ -60,7 +60,7 @@ impl<T: Key> Ordered<T> {
         Ok(true)
     }
 
-    pub(super) fn equal<M: Materializer>(&self, other: &Self, meter: &M) -> Result<bool, M::Error> {
+    fn equal<M: Materializer>(&self, other: &Self, meter: &M) -> Result<bool, M::Error> {
         meter.work(1)?;
         if self.items.len() != other.items.len() {
             return Ok(false);

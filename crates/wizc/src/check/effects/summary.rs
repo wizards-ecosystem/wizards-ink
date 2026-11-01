@@ -1,7 +1,7 @@
 mod facets;
 mod ordered;
 
-pub(super) use facets::FacetSet;
+use facets::FacetSet;
 pub(in crate::check) use ordered::OrderedSet;
 
 use crate::check::definitions::rebind::Rebinding;

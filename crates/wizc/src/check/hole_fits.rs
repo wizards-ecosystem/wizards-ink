@@ -409,7 +409,7 @@ pub(crate) fn prepare_choice_text_transfer(
 }
 
 #[cfg(test)]
-pub(super) fn retire_choice_collection(
+fn retire_choice_collection(
     budget: &dyn Budget,
     choices: Vec<Choice>,
 ) -> Result<(), CompilerError> {

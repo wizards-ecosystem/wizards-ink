@@ -11,11 +11,11 @@ use crate::vm::code::{CleanupDrop, CleanupPlan, Mode, Operand, Place, PlanKind, 
 use crate::vm::verify::tests::fixture_body;
 use crate::vm::verify::*;
 
-pub(super) fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
+fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     fixture_body("fixture", registers, params, code)
 }
 
-pub(super) fn program(registers: u32, params: u32, code: Vec<Op>) -> Program {
+fn program(registers: u32, params: u32, code: Vec<Op>) -> Program {
     Program {
         bodies: vec![body(registers, params, code)],
         fns: vec![BodyId(0)],
@@ -23,11 +23,11 @@ pub(super) fn program(registers: u32, params: u32, code: Vec<Op>) -> Program {
     }
 }
 
-pub(super) fn check(program: &Program) -> Result<(), ExecutionError> {
+fn check(program: &Program) -> Result<(), ExecutionError> {
     verify(program)
 }
 
-pub(super) fn refuses(program: &Program, pc: u32) {
+fn refuses(program: &Program, pc: u32) {
     assert_eq!(
         check(program),
         Err(ExecutionError::InvalidBytecode {
@@ -38,7 +38,7 @@ pub(super) fn refuses(program: &Program, pc: u32) {
     );
 }
 
-pub(super) fn initialized_storage_has_no_payload(program: &Program, pc: u32) {
+fn initialized_storage_has_no_payload(program: &Program, pc: u32) {
     assert_eq!(initialization::verify(program), Ok(()));
     assert_eq!(
         check(program),
@@ -50,6 +50,6 @@ pub(super) fn initialized_storage_has_no_payload(program: &Program, pc: u32) {
     );
 }
 
-pub(super) fn with_empty_path(registers: u32, params: u32, code: Vec<Op>) -> Program {
+fn with_empty_path(registers: u32, params: u32, code: Vec<Op>) -> Program {
     program(registers, params, code)
 }

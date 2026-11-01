@@ -13,10 +13,10 @@ use super::{Checker, ScopeFacts, Site, TaskOwner, WalkState};
 
 #[derive(Clone, Copy)]
 pub(super) struct Caller {
-    pub(super) module: ModuleId,
-    pub(super) owner: TaskOwner,
-    pub(super) env: EnvId,
-    pub(super) diverged: bool,
+    module: ModuleId,
+    owner: TaskOwner,
+    env: EnvId,
+    diverged: bool,
 }
 
 #[derive(Clone, Copy)]

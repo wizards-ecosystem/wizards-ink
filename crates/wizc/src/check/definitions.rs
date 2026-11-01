@@ -785,9 +785,9 @@ struct ArchiveCapacities {
 }
 
 pub(super) struct InferencePass<'world> {
-    pub(super) world: &'world crate::check::world::World,
-    pub(super) coordinates: &'world components::Coordinates,
-    pub(super) bindings: &'world rebind::Bindings,
+    world: &'world crate::check::world::World,
+    coordinates: &'world components::Coordinates,
+    bindings: &'world rebind::Bindings,
     pub(super) request: &'world InferenceRequest<'world>,
     archive: InferenceArchive,
     capacities: ArchiveCapacities,
@@ -983,7 +983,7 @@ result_identities!(
     DeterminismResultIdentity(globals::StoredDiagnostics),
 );
 
-pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
+fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.poll()?;
     *count = count

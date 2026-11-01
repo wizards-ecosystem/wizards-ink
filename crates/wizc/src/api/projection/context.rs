@@ -27,7 +27,7 @@ const SUSPENSION_DETERMINISTIC: &str =
     "inside `scope deterministic`, suspension comes only from deterministic operations";
 
 #[derive(Clone, Copy)]
-pub(super) struct Owner {
+struct Owner {
     definition: linear::Definition,
     function: Option<FnId>,
     item: Span,
@@ -42,11 +42,7 @@ pub(super) struct PositionFacts {
 }
 
 impl Projection<'_, '_> {
-    pub(super) fn body_owner_at(
-        &self,
-        index: usize,
-        offset: u32,
-    ) -> Result<Option<Owner>, CompilerError> {
+    fn body_owner_at(&self, index: usize, offset: u32) -> Result<Option<Owner>, CompilerError> {
         body_owner(self.meter(), self.view, index, offset)
     }
 

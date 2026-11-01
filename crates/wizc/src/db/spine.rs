@@ -101,7 +101,7 @@ impl Versions {
 
 /// `version`'s check, from its cell or computed by `work`; a miss admits publication first.
 #[cfg(test)]
-pub(super) fn checked(
+fn checked(
     db: &dyn Db,
     version: ProgramHandle,
     work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,

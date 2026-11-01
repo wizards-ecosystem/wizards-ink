@@ -9,15 +9,15 @@ use crate::vm::code::{CleanupDrop, CleanupPlan, Mode, Operand, Place, PlanKind, 
 use crate::vm::verify::tests::fixture_body;
 use crate::vm::verify::*;
 
-pub(super) const STALE: &str = "a borrowed slot retains its original live owner";
-pub(super) const OWNED: &str = "an owning operation has an owned slot";
-pub(super) const ESCAPE: &str = "a returned borrow outlives its frame";
+const STALE: &str = "a borrowed slot retains its original live owner";
+const OWNED: &str = "an owning operation has an owned slot";
+const ESCAPE: &str = "a returned borrow outlives its frame";
 
-pub(super) fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
+fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     fixture_body("borrow fixture", registers, params, code)
 }
 
-pub(super) fn program(bodies: Vec<Body>) -> Program {
+fn program(bodies: Vec<Body>) -> Program {
     Program {
         fns: (0..bodies.len() as u32).map(BodyId).collect(),
         bodies,
@@ -25,11 +25,11 @@ pub(super) fn program(bodies: Vec<Body>) -> Program {
     }
 }
 
-pub(super) fn check(program: &Program) -> Result<(), ExecutionError> {
+fn check(program: &Program) -> Result<(), ExecutionError> {
     verify(program)
 }
 
-pub(super) fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
+fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
     assert_eq!(
         check(program),
         Err(ExecutionError::InvalidBytecode {
@@ -40,14 +40,14 @@ pub(super) fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static
     );
 }
 
-pub(super) fn drop_slot(slot: Reg) -> CleanupDrop {
+fn drop_slot(slot: Reg) -> CleanupDrop {
     CleanupDrop {
         slot,
         moved: Vec::new(),
     }
 }
 
-pub(super) fn scope(entries: Vec<CleanupDrop>) -> CleanupPlan {
+fn scope(entries: Vec<CleanupDrop>) -> CleanupPlan {
     CleanupPlan {
         retiring: None,
         vacancies: Vec::new(),
@@ -56,7 +56,7 @@ pub(super) fn scope(entries: Vec<CleanupDrop>) -> CleanupPlan {
     }
 }
 
-pub(super) fn returning_caller(target: u32) -> Body {
+fn returning_caller(target: u32) -> Body {
     body(
         4,
         0,

@@ -251,7 +251,7 @@ impl Walk<'_> {
     }
 }
 
-pub(super) fn emit_with(
+fn emit_with(
     budget: &dyn Budget,
     report: bool,
     output: &mut TransferredVec<Diagnostic>,

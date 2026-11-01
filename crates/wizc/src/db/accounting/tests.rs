@@ -21,10 +21,10 @@ use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree};
 
 use super::plan::validate_node;
 
-pub(super) const SCHEDULES: [Schedule; 3] = [Schedule::Cold, Schedule::Warm, Schedule::Mixed];
+const SCHEDULES: [Schedule; 3] = [Schedule::Cold, Schedule::Warm, Schedule::Mixed];
 
 /// One store with one root, paid for by its own control so ledger bills stay pure.
-pub(super) struct Fixture {
+struct Fixture {
     control: CompilerControl,
     store: Arc<ArenaStore>,
     root: ScopedRoot,
@@ -109,7 +109,7 @@ impl Fixture {
     }
 }
 
-pub(super) struct Graph {
+struct Graph {
     lex: Arc<CompletedPhase>,
     parse: Arc<CompletedPhase>,
     lower: Arc<CompletedPhase>,
@@ -145,7 +145,7 @@ struct EntrySnapshot {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct LedgerSnapshot {
+struct LedgerSnapshot {
     roles_capacity: u64,
     entries_capacity: u64,
     roles: Vec<RoleSnapshot>,
@@ -153,13 +153,13 @@ pub(super) struct LedgerSnapshot {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Schedule {
+enum Schedule {
     Cold,
     Warm,
     Mixed,
 }
 
-pub(super) fn usage(work: u64, storage: u64) -> CompilerUsage {
+fn usage(work: u64, storage: u64) -> CompilerUsage {
     CompilerUsage {
         work,
         storage,
@@ -167,7 +167,7 @@ pub(super) fn usage(work: u64, storage: u64) -> CompilerUsage {
     }
 }
 
-pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
+fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
         CompilerLimits {
             work,
@@ -179,16 +179,16 @@ pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-pub(super) fn generous_control() -> CompilerControl {
+fn generous_control() -> CompilerControl {
     control(1_000_000, 1_000_000)
 }
 
-pub(super) fn text(value: &str) -> Arc<str> {
+fn text(value: &str) -> Arc<str> {
     Arc::from(value)
 }
 
 /// One checked program, published into every check cell these tests fill.
-pub(super) fn checked_program() -> Arc<CheckedProgram> {
+fn checked_program() -> Arc<CheckedProgram> {
     let module =
         crate::project::analyze_source("main", "main.wzi", "fn main() {}\n".into()).unwrap();
     let checked = crate::project::check_modules(std::slice::from_ref(&module), 0).unwrap();
@@ -231,7 +231,7 @@ fn lowered() -> Arc<Lowered> {
     })
 }
 
-pub(super) fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Graph {
+fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Graph {
     let source = fixture.source(file, source_text);
     let lexed = lexed();
     let parsed = parsed();
@@ -290,11 +290,11 @@ pub(super) fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Grap
     }
 }
 
-pub(super) fn graph(fixture: &Fixture) -> Graph {
+fn graph(fixture: &Fixture) -> Graph {
     graph_of(fixture, "main.wzi", "")
 }
 
-pub(super) fn rekeyed(node: &CompletedPhase, key: PhaseKey) -> Arc<CompletedPhase> {
+fn rekeyed(node: &CompletedPhase, key: PhaseKey) -> Arc<CompletedPhase> {
     let dependencies = match &node.dependencies {
         PhaseDependencies::Lex => PhaseDependencies::Lex,
         PhaseDependencies::Parse { lex } => PhaseDependencies::Parse {
@@ -311,14 +311,14 @@ pub(super) fn rekeyed(node: &CompletedPhase, key: PhaseKey) -> Arc<CompletedPhas
     CompletedPhase::new(key, node.value.clone(), node.exclusive, dependencies)
 }
 
-pub(super) fn with_dependencies(
+fn with_dependencies(
     node: &CompletedPhase,
     dependencies: PhaseDependencies,
 ) -> Arc<CompletedPhase> {
     CompletedPhase::new(node.key(), node.value.clone(), node.exclusive, dependencies)
 }
 
-pub(super) fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
+fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
     let mut roles = ledger
         .roles
         .iter()
@@ -385,7 +385,7 @@ fn run_schedule(
     Ok(())
 }
 
-pub(super) fn schedule_usage(schedule: Schedule) -> CompilerUsage {
+fn schedule_usage(schedule: Schedule) -> CompilerUsage {
     let fixture = Fixture::new();
     let control = generous_control();
     let mut ledger = Ledger::new(control.clone());
@@ -399,7 +399,7 @@ pub(super) fn schedule_usage(schedule: Schedule) -> CompilerUsage {
     control.usage()
 }
 
-pub(super) fn begin_in(
+fn begin_in(
     ledger: &mut Ledger,
     budget: &dyn Budget,
     role: RoleHandle,

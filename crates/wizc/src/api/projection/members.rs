@@ -260,14 +260,14 @@ impl Projection<'_, '_> {
         meter.poll()
     }
 
-    pub(super) fn boxed_ty(&self, value: Ty) -> Result<Box<Ty>, CompilerError> {
+    fn boxed_ty(&self, value: Ty) -> Result<Box<Ty>, CompilerError> {
         let meter = self.meter();
         meter.work(AGGREGATE_RETIREMENT_WORK)?;
         meter.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
         crate::compiler_control::allocation::prepare_box(meter).map(|slot| slot.write(value))
     }
 
-    pub(super) fn qualifier_value_types(
+    fn qualifier_value_types(
         &self,
         index: usize,
         qualifier: &MemberQualifier,
@@ -370,11 +370,7 @@ impl Projection<'_, '_> {
         finish_collection(meter, types, allocated, result, retire_ty)
     }
 
-    pub(super) fn ufcs_names(
-        &self,
-        module: ModuleId,
-        receiver: &Ty,
-    ) -> Result<Vec<String>, CompilerError> {
+    fn ufcs_names(&self, module: ModuleId, receiver: &Ty) -> Result<Vec<String>, CompilerError> {
         let meter = self.meter();
         let world = &self.view.checked.world;
         let mut names = HashSet::new();
@@ -478,7 +474,7 @@ impl Projection<'_, '_> {
         sort_symbols(meter, output)
     }
 
-    pub(super) fn append_dot_candidates(
+    fn append_dot_candidates(
         &mut self,
         module: ModuleId,
         name: &str,

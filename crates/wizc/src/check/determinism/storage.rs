@@ -542,9 +542,9 @@ pub(super) enum UnknownKind {
 
 /// A channel a binding from outside the loop still holds at the end of a turn.
 #[derive(Clone, Copy)]
-pub(super) struct CarriedFact {
-    pub(super) channel: ChannelId,
-    pub(super) body: Site,
+struct CarriedFact {
+    channel: ChannelId,
+    body: Site,
 }
 
 #[derive(Clone, Copy)]
@@ -769,7 +769,7 @@ impl LocalUpdates {
         )
     }
 
-    pub(super) fn canonicalize(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+    fn canonicalize(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
         let count = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
         budget.sort(count, 12)?;
         budget.poll()?;

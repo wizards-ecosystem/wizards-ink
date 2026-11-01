@@ -11,7 +11,7 @@ use crate::check::types::*;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
-pub(super) struct Names;
+struct Names;
 
 impl TypeNames for Names {
     fn struct_name(&self, _: StructId) -> &'static str {
@@ -31,7 +31,7 @@ impl TypeNames for Names {
     }
 }
 
-pub(super) struct AdmissionBudget {
+struct AdmissionBudget {
     control: CompilerControl,
     target: Option<(usize, InjectedStop)>,
     admissions: Cell<usize>,
@@ -100,7 +100,7 @@ impl Budget for AdmissionBudget {
     }
 }
 
-pub(super) struct StorageStopBudget {
+struct StorageStopBudget {
     control: CompilerControl,
     storage: u64,
     stop: InjectedStop,
@@ -156,7 +156,7 @@ impl Budget for StorageStopBudget {
     }
 }
 
-pub(super) struct PollStopBudget {
+struct PollStopBudget {
     control: CompilerControl,
     target: usize,
     stop: InjectedStop,
@@ -221,7 +221,7 @@ impl Budget for PollStopBudget {
     }
 }
 
-pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
+fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
         CompilerLimits {
             work,
@@ -233,7 +233,7 @@ pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-pub(super) fn boundary<T>(
+fn boundary<T>(
     work: u64,
     storage: u64,
     run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,

@@ -80,7 +80,7 @@ impl<S: BuildHasher> TargetRegistry<S> {
     }
 
     #[cfg(test)]
-    pub(super) fn buckets(&self) -> usize {
+    fn buckets(&self) -> usize {
         self.buckets.len()
     }
 

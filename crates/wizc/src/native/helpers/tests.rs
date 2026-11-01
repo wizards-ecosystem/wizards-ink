@@ -23,15 +23,15 @@ use crate::native::{
 };
 use crate::vm::code::{BodyId, Mode as OperandMode, Op, Operand, Proj, Root, ScalarType};
 
-pub(super) const BOX: StructId = StructId(77);
-pub(super) const WRAPPER: StructId = StructId(78);
-pub(super) const NEST: StructId = StructId(79);
-pub(super) const PAIR: StructId = StructId(80);
-pub(super) const EMPTY: StructId = StructId(81);
-pub(super) const CHOICE: EnumId = EnumId(5);
+const BOX: StructId = StructId(77);
+const WRAPPER: StructId = StructId(78);
+const NEST: StructId = StructId(79);
+const PAIR: StructId = StructId(80);
+const EMPTY: StructId = StructId(81);
+const CHOICE: EnumId = EnumId(5);
 
 /// A state over five schemas: `Box { Int }`, `Choice::Some(Int)`, `Wrapper { Box }`, `Nest { tree }`, `Empty`.
-pub(super) fn state(registers: u32) -> NativeState {
+fn state(registers: u32) -> NativeState {
     let (int, tree) = (SLOT_INT as u8, SLOT_TREE_OBJECT as u8);
     let schemas: Rc<[TreeSchema]> = vec![
         TreeSchema::simple(PackedKind::Struct(BOX), &[int]).expect("one field"),
@@ -55,16 +55,16 @@ pub(super) fn state(registers: u32) -> NativeState {
     state
 }
 
-pub(super) fn tag(state: &NativeState, reg: Reg) -> i64 {
+fn tag(state: &NativeState, reg: Reg) -> i64 {
     state.registers[reg as usize * 2 + 1]
 }
 
-pub(super) fn take_value(state: &mut NativeState, reg: Reg) -> String {
+fn take_value(state: &mut NativeState, reg: Reg) -> String {
     format!("{:?}", state.take_owned(reg).expect("an owned value"))
 }
 
 /// Leaves `reg` naming an object slot that no longer holds its object.
-pub(super) fn stale(state: &mut NativeState, reg: Reg) {
+fn stale(state: &mut NativeState, reg: Reg) {
     state.write_guest(reg, GuestValue::Unit);
     let at = reg as usize * 2;
     let slot = [state.registers[at], state.registers[at + 1]];
@@ -72,22 +72,22 @@ pub(super) fn stale(state: &mut NativeState, reg: Reg) {
     state.registers[at..at + 2].copy_from_slice(&slot);
 }
 
-pub(super) fn list(values: Vec<GuestValue>) -> GuestValue {
+fn list(values: Vec<GuestValue>) -> GuestValue {
     GuestValue::List(WzList::new(values))
 }
 
-pub(super) fn structure(id: StructId, fields: Vec<GuestValue>) -> GuestValue {
+fn structure(id: StructId, fields: Vec<GuestValue>) -> GuestValue {
     GuestValue::Struct {
         id,
         fields: Heap::new(fields),
     }
 }
 
-pub(super) fn guest_task(result: TaskResult) -> GuestValue {
+fn guest_task(result: TaskResult) -> GuestValue {
     GuestValue::Task(Heap::new(RefCell::new(result)))
 }
 
-pub(super) fn plan(captures: Vec<ScalarCapture>) -> Rc<ScalarClosurePlan> {
+fn plan(captures: Vec<ScalarCapture>) -> Rc<ScalarClosurePlan> {
     Rc::new(ScalarClosurePlan {
         body: BodyId(1),
         module: ModuleId(0),
@@ -98,7 +98,7 @@ pub(super) fn plan(captures: Vec<ScalarCapture>) -> Rc<ScalarClosurePlan> {
     })
 }
 
-pub(super) fn profile(limit: u32) -> ExecutionProfile {
+fn profile(limit: u32) -> ExecutionProfile {
     ExecutionOptions {
         max_call_depth: limit,
     }
@@ -106,7 +106,7 @@ pub(super) fn profile(limit: u32) -> ExecutionProfile {
     .expect("a portable profile")
 }
 
-pub(super) fn construct_tree_at(
+fn construct_tree_at(
     state: &mut NativeState,
     registers: *mut i64,
     register_count: u32,
@@ -130,18 +130,12 @@ pub(super) fn construct_tree_at(
     }
 }
 
-pub(super) fn construct_struct(
-    state: &mut NativeState,
-    dst: u32,
-    start: u32,
-    count: u32,
-    id: u32,
-) -> i32 {
+fn construct_struct(state: &mut NativeState, dst: u32, start: u32, count: u32, id: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::construct_struct(std::ptr::from_mut(state), dst, start, count, id) }
 }
 
-pub(super) fn construct_enum(
+fn construct_enum(
     state: &mut NativeState,
     dst: u32,
     start: u32,
@@ -154,7 +148,7 @@ pub(super) fn construct_enum(
 }
 
 #[expect(clippy::too_many_arguments, reason = "the helper's own arguments")]
-pub(super) fn construct_aggregate_pair(
+fn construct_aggregate_pair(
     state: &mut NativeState,
     dst: u32,
     src: u32,
@@ -186,7 +180,7 @@ pub(super) fn construct_aggregate_pair(
 }
 
 #[expect(clippy::too_many_arguments, reason = "the helper's own arguments")]
-pub(super) fn construct_project_struct(
+fn construct_project_struct(
     state: &mut NativeState,
     project: u32,
     construct: u32,
@@ -211,7 +205,7 @@ pub(super) fn construct_project_struct(
     }
 }
 
-pub(super) fn select_and_release(state: &mut NativeState, dst: u32, src: u32, field: u32) -> i32 {
+fn select_and_release(state: &mut NativeState, dst: u32, src: u32, field: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     let result = unsafe {
         super::select_field_object(std::ptr::from_mut(state), dst, src, &raw const field, 1, 1)
@@ -222,106 +216,83 @@ pub(super) fn select_and_release(state: &mut NativeState, dst: u32, src: u32, fi
     result
 }
 
-pub(super) fn list_push(
-    state: &mut NativeState,
-    dst: u32,
-    list: u32,
-    value: u32,
-    writeback: u32,
-) -> i32 {
+fn list_push(state: &mut NativeState, dst: u32, list: u32, value: u32, writeback: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::list_push(std::ptr::from_mut(state), dst, list, value, writeback) }
 }
 
-pub(super) fn clone_object(state: &mut NativeState, dst: u32, src: u32) -> i32 {
+fn clone_object(state: &mut NativeState, dst: u32, src: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::clone_object(std::ptr::from_mut(state), dst, src) }
 }
 
-pub(super) fn list_read(state: &mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
+fn list_read(state: &mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::list_read(std::ptr::from_mut(state), dst, src, index, 0) }
 }
 
-pub(super) fn list_write(state: &mut NativeState, root: u32, index: u32, value: u32) -> i32 {
+fn list_write(state: &mut NativeState, root: u32, index: u32, value: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::list_write(std::ptr::from_mut(state), root, index, value) }
 }
 
-pub(super) fn list_new(state: &mut NativeState, dst: u32) -> i32 {
+fn list_new(state: &mut NativeState, dst: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::list_new(std::ptr::from_mut(state), dst) }
 }
 
-pub(super) fn map_new(state: &mut NativeState, dst: u32) -> i32 {
+fn map_new(state: &mut NativeState, dst: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::map_new(std::ptr::from_mut(state), dst) }
 }
 
-pub(super) fn map_write(
-    state: &mut NativeState,
-    root: u32,
-    key: u32,
-    value: u32,
-    capacity: u32,
-) -> i32 {
+fn map_write(state: &mut NativeState, root: u32, key: u32, value: u32, capacity: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::map_write(std::ptr::from_mut(state), root, key, value, capacity) }
 }
 
-pub(super) fn map_read(state: &mut NativeState, dst: u32, src: u32, key: u32, option: u32) -> i32 {
+fn map_read(state: &mut NativeState, dst: u32, src: u32, key: u32, option: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::map_read(std::ptr::from_mut(state), dst, src, key, option) }
 }
 
-pub(super) fn is_variant(
-    state: &mut NativeState,
-    dst: u32,
-    src: u32,
-    id: u32,
-    variant: u32,
-) -> i32 {
+fn is_variant(state: &mut NativeState, dst: u32, src: u32, id: u32, variant: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::is_variant(std::ptr::from_mut(state), dst, src, id, variant) }
 }
 
-pub(super) fn release_object(state: &mut NativeState, reg: u32) -> i32 {
+fn release_object(state: &mut NativeState, reg: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::release_object(std::ptr::from_mut(state), reg) }
 }
 
-pub(super) fn construct_closure(
-    state: &mut NativeState,
-    dst: u32,
-    body: u32,
-    captures: u32,
-) -> i32 {
+fn construct_closure(state: &mut NativeState, dst: u32, body: u32, captures: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::construct_closure(std::ptr::from_mut(state), dst, body, captures) }
 }
 
-pub(super) fn iter_len(state: &mut NativeState, dst: u32, src: u32) -> i32 {
+fn iter_len(state: &mut NativeState, dst: u32, src: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::iter_len(std::ptr::from_mut(state), dst, src) }
 }
 
-pub(super) fn iter_element(state: &mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
+fn iter_element(state: &mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::iter_element(std::ptr::from_mut(state), dst, src, index) }
 }
 
-pub(super) fn task_join(state: &mut NativeState, dst: u32, src: u32) -> i32 {
+fn task_join(state: &mut NativeState, dst: u32, src: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { super::task_join(std::ptr::from_mut(state), dst, src) }
 }
 
-pub(super) fn start_task(state: &mut NativeState, dst: u32, src: u32, pc: u32) -> i32 {
+fn start_task(state: &mut NativeState, dst: u32, src: u32, pc: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     unsafe { continuation::start_task(std::ptr::from_mut(state), dst, src, pc) }
 }
 
 #[expect(clippy::too_many_arguments, reason = "the helper's own arguments")]
-pub(super) fn stage_call(
+fn stage_call(
     state: &mut NativeState,
     caller_window: *const i64,
     caller_body: u32,

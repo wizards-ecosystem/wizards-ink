@@ -153,7 +153,7 @@ pub(super) fn new_project(name: &str) -> ExitCode {
     }
 }
 
-pub(super) fn project(root: &Path, name: &str) -> Result<(), Failure> {
+fn project(root: &Path, name: &str) -> Result<(), Failure> {
     project_with(root, name, |_| {})
 }
 

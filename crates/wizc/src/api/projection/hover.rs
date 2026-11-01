@@ -13,7 +13,7 @@ use crate::span::Span;
 use super::{Projection, admit_ty_container_owner, retire_scalar_collection, retire_ty};
 
 impl Projection<'_, '_> {
-    pub(super) fn hover_value(
+    fn hover_value(
         &self,
         what: String,
         ty: Option<String>,

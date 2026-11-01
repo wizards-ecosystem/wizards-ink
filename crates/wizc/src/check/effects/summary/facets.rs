@@ -63,7 +63,7 @@ impl FacetSet {
         meter.prepay_retirement(1)?;
         Ok(Self { bits: 0 })
     }
-    pub(super) fn contains_with<M: Materializer>(
+    fn contains_with<M: Materializer>(
         &self,
         meter: &M,
         value: BehaviorFacet,

@@ -15,7 +15,7 @@ pub(super) struct SignFacts {
     entries: Vec<Option<Vec<u64>>>,
     changes: Vec<Vec<(Reg, u64)>>,
     #[cfg(test)]
-    pub(super) sweeps: usize,
+    sweeps: usize,
 }
 
 impl SignFacts {
@@ -82,7 +82,7 @@ pub(super) struct RangeGuards {
     sites: Vec<(usize, Reg, Reg)>,
     before: Vec<Option<Vec<bool>>>,
     #[cfg(test)]
-    pub(super) sweeps: usize,
+    sweeps: usize,
 }
 
 impl RangeGuards {

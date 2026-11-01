@@ -19,7 +19,7 @@ use super::{
 };
 
 impl Projection<'_, '_> {
-    pub(super) fn rank_fits(
+    fn rank_fits(
         &self,
         index: usize,
         expected: &Ty,
@@ -113,7 +113,7 @@ impl Projection<'_, '_> {
         })
     }
 
-    pub(super) fn hole_text(&self, hole: &crate::check::Hole) -> Result<String, CompilerError> {
+    fn hole_text(&self, hole: &crate::check::Hole) -> Result<String, CompilerError> {
         copy_prepaid_text(self.meter(), hole.expected.as_deref().unwrap_or("_"))
     }
 

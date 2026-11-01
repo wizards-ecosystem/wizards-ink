@@ -12,7 +12,7 @@ use super::FnEffects;
 const KEY_BYTES: usize = 8;
 
 /// A bound function slot: the scope body that owns it and its local index.
-pub(super) type SlotKey = (Option<ExprId>, u32);
+type SlotKey = (Option<ExprId>, u32);
 
 /// What each bound function slot is known to do and what each row variable of the walked body holds.
 #[derive(Debug)]
@@ -69,7 +69,7 @@ impl SlotEffects {
         self.effects_with(&Controlled(budget), key)
     }
 
-    pub(super) fn effects_with<M: Materializer>(
+    fn effects_with<M: Materializer>(
         &self,
         meter: &M,
         key: &SlotKey,
@@ -123,7 +123,7 @@ impl SlotEffects {
         self.absorb_with(&Controlled(budget), key, found)
     }
 
-    pub(super) fn absorb_with<M: Producer>(
+    fn absorb_with<M: Producer>(
         &mut self,
         meter: &M,
         key: SlotKey,
@@ -167,10 +167,7 @@ impl SlotEffects {
         u64::try_from(work).map_err(|_| budget.overflow_error())
     }
 
-    pub(super) fn retirement_work_with<M: Materializer>(
-        &self,
-        meter: &M,
-    ) -> Result<usize, M::Error> {
+    fn retirement_work_with<M: Materializer>(&self, meter: &M) -> Result<usize, M::Error> {
         meter.work(2)?;
         let mut work = 2;
         for (key, effects) in &self.entries {

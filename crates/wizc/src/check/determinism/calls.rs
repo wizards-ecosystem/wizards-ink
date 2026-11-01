@@ -14,7 +14,7 @@ use super::storage::{
 use super::{Checker, LOOP_TURNS, Site, WALK_LIMIT};
 
 pub(super) struct CallParts {
-    pub(super) callee: Option<ExprId>,
+    callee: Option<ExprId>,
     pub(super) receiver: Option<ExprId>,
 }
 
@@ -148,7 +148,7 @@ impl<'budget> Checker<'budget, '_> {
     }
 
     /// Whether a call of `id` may suspend or end the task.
-    pub(super) fn call_crosses(&mut self, id: FnId) -> Result<bool, CompilerError> {
+    fn call_crosses(&mut self, id: FnId) -> Result<bool, CompilerError> {
         self.read_summary(id)?;
         let found = &self.effects.fns[id.0 as usize];
         if found.unknown {

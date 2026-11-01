@@ -19,57 +19,57 @@ use super::{
 pub(super) struct TestRun {
     /// Seed every `std.random` draw
     #[arg(long)]
-    pub(super) seed: Option<u64>,
+    seed: Option<u64>,
     #[command(flatten)]
-    pub(super) execution: ExecutionArgs,
-    pub(super) file: Option<PathBuf>,
+    execution: ExecutionArgs,
+    file: Option<PathBuf>,
     /// Shrink what the tests may do, exactly as for `run`: a test that
     /// needs more than the grant stops the run before any test starts
     #[arg(long)]
-    pub(super) allow: Vec<String>,
+    allow: Vec<String>,
     /// Grant nothing at all
     #[arg(long)]
-    pub(super) deny_all: bool,
+    deny_all: bool,
     #[arg(long)]
-    pub(super) tree_walk: bool,
+    tree_walk: bool,
     /// Run only the tests whose name contains this
     #[arg(long)]
-    pub(super) filter: Option<String>,
+    filter: Option<String>,
     /// Show what tests printed even when they pass
     #[arg(long)]
-    pub(super) nocapture: bool,
+    nocapture: bool,
     #[arg(long)]
-    pub(super) json: bool,
+    json: bool,
     /// Report VM instructions, branches and compiler-declared failure paths
     #[arg(long, conflicts_with = "tree_walk")]
-    pub(super) coverage: bool,
+    coverage: bool,
     /// Run fresh simulated single-fault cases and independently replay them
     #[arg(long, conflicts_with = "tree_walk")]
-    pub(super) fault_matrix: bool,
+    fault_matrix: bool,
     /// Initial simulation world JSON for the fault matrix
     #[arg(long, requires = "fault_matrix")]
-    pub(super) simulation: Option<PathBuf>,
+    simulation: Option<PathBuf>,
     /// Instruction quota for each ordinary and shielded-cleanup matrix phase
     #[arg(long, requires = "fault_matrix")]
-    pub(super) matrix_steps_per_phase: Option<u64>,
+    matrix_steps_per_phase: Option<u64>,
     #[arg(
         long,
         requires = "fault_matrix",
         help = "Maximum injected case/replay pairs across all selected matrices"
     )]
-    pub(super) matrix_max_cases: Option<u64>,
+    matrix_max_cases: Option<u64>,
     #[arg(
         long,
         requires = "fault_matrix",
         help = "Cumulative instruction quota for each ordinary and shielded-cleanup phase"
     )]
-    pub(super) matrix_total_steps_per_phase: Option<u64>,
+    matrix_total_steps_per_phase: Option<u64>,
     #[arg(
         long,
         requires = "fault_matrix",
         help = "Maximum logical retained matrix payload bytes (not host memory)"
     )]
-    pub(super) matrix_report_bytes: Option<usize>,
+    matrix_report_bytes: Option<usize>,
 }
 
 pub(super) fn test(run: &TestRun) -> ExitCode {

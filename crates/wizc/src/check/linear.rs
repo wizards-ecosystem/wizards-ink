@@ -462,7 +462,7 @@ fn analyze_into(
     plan.append(budget, result)
 }
 
-pub(super) fn analyze_definition(
+fn analyze_definition(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],

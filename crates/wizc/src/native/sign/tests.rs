@@ -16,20 +16,20 @@ use crate::vm::code::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Slot {
+enum Slot {
     Uninit,
     Int(i64),
     Bool(bool),
 }
 
 #[derive(Clone)]
-pub(super) struct Machine {
+struct Machine {
     pc: usize,
     regs: Vec<Slot>,
     steps: usize,
 }
 
-pub(super) enum Exit {
+enum Exit {
     Completed,
     Forked,
     Malformed,
@@ -81,12 +81,7 @@ fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
 }
 
 /// `params` leading registers are incoming, `bools` hold `Bool`, every other register holds `Int`.
-pub(super) fn integer_program(
-    code: Vec<Op>,
-    registers: u32,
-    params: u32,
-    bools: &[Reg],
-) -> Program {
+fn integer_program(code: Vec<Op>, registers: u32, params: u32, bools: &[Reg]) -> Program {
     let mut program = program(code, registers);
     let body = &mut program.bodies[0];
     body.params = vec![
@@ -105,7 +100,7 @@ pub(super) fn integer_program(
     program
 }
 
-pub(super) fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
+fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
     vec![Writeback {
         param: 0,
         ownership: crate::vm::code::OwnershipClass::None,
@@ -115,12 +110,12 @@ pub(super) fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
     }]
 }
 
-pub(super) fn facts(program: &Program) -> SignFacts {
+fn facts(program: &Program) -> SignFacts {
     SignFacts::analyze(&program.bodies[0], program)
 }
 
 /// The example from the loop review: `r0` an incoming `Bool`, `r1` x, `r2` y.
-pub(super) fn loop_review() -> Program {
+fn loop_review() -> Program {
     integer_program(
         vec![
             Op::Int(1, 0),
@@ -180,7 +175,7 @@ fn divide(lhs: i64, rhs: i64, remainder: bool) -> Result<i64, Exit> {
 }
 
 /// A trap completes the execution; a `Call` is handed back so the caller can fork over what it may write.
-pub(super) fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u32, u32)>, Exit> {
+fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u32, u32)>, Exit> {
     let regs = &mut machine.regs;
     let mut next = machine.pc + 1;
     let checked = |value: Option<i64>| value.ok_or(Exit::Completed);
@@ -306,6 +301,6 @@ pub(super) fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u3
     Ok(None)
 }
 
-pub(super) fn guards(program: &Program) -> RangeGuards {
+fn guards(program: &Program) -> RangeGuards {
     RangeGuards::analyze(&program.bodies[0], program)
 }

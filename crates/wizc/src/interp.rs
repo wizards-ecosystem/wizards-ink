@@ -169,7 +169,7 @@ impl Panic {
         }
     }
 
-    pub(super) fn resource_limit(
+    fn resource_limit(
         limit: ResourceLimit,
         module: ModuleId,
         span: Span,

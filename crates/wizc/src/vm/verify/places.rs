@@ -4,9 +4,9 @@ use crate::vm::code::{Mode, Place, Writeback, binary, constant, local_operand, o
 
 use super::{Callee, CaptureSrc, CodeLocation, ExecutionError, Op, Program, Proj, Reg, Root};
 
-pub(super) const HOLE: &str = "a place read does not reach an unfilled hole";
-pub(super) const CURSOR: &str = "a consuming iteration takes only elements past its cursor";
-pub(super) const SHARED: &str = "no shared cell or capture holds a hole while other code can run";
+const HOLE: &str = "a place read does not reach an unfilled hole";
+const CURSOR: &str = "a consuming iteration takes only elements past its cursor";
+const SHARED: &str = "no shared cell or capture holds a hole while other code can run";
 
 /// Truncating a longer hole to this depth only enlarges it, and keeps joins finite.
 const DEPTH: usize = 32;

@@ -12,7 +12,7 @@ use super::{Parser, T};
 
 impl Parser<'_, '_, '_> {
     /// `interface Name<Params> { fn requirement(...) -> T uses ... }` ([ADR-0133]).
-    pub(super) fn interface_item(&mut self) -> Result<(), CompilerError> {
+    fn interface_item(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.eat(T::Pub)?;
         self.expect(T::Interface)?;
@@ -43,7 +43,7 @@ impl Parser<'_, '_, '_> {
     }
 
     /// `conform Type<Params> to Interface<Args> { fn ... { body } }`.
-    pub(super) fn conform_item(&mut self) -> Result<(), CompilerError> {
+    fn conform_item(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         if self.at(T::Pub)? {
             self.error_here(

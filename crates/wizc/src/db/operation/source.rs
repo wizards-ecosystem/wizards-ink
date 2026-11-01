@@ -31,17 +31,17 @@ pub(super) struct SourceRegistry<S = RandomState> {
 
 impl<S: BuildHasher> SourceRegistry<S> {
     #[cfg(test)]
-    pub(super) fn counts(&self) -> (usize, u64) {
+    fn counts(&self) -> (usize, u64) {
         (self.files.len(), self.files_capacity)
     }
 
     #[cfg(test)]
-    pub(super) fn version_capacity(&self, file: usize) -> u64 {
+    fn version_capacity(&self, file: usize) -> u64 {
         self.files[file].versions_capacity
     }
 
     #[cfg(test)]
-    pub(super) fn admitted_versions(&self, file: usize) -> usize {
+    fn admitted_versions(&self, file: usize) -> usize {
         self.files[file].versions.len()
     }
 

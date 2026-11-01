@@ -224,7 +224,7 @@ impl Ranges {
 
 #[derive(Debug)]
 pub(super) struct ModuleIndex {
-    pub(super) module: ModuleData,
+    module: ModuleData,
     pub(super) file: String,
     pub(super) positions: Index,
     pub(super) expressions: Ranges,
@@ -279,11 +279,7 @@ impl ModuleIndex {
         }
     }
 
-    pub(super) fn validate(
-        &self,
-        budget: &dyn Budget,
-        module: &ModuleData,
-    ) -> Result<(), CompilerError> {
+    fn validate(&self, budget: &dyn Budget, module: &ModuleData) -> Result<(), CompilerError> {
         if self.matches(budget, module)? {
             Ok(())
         } else {
@@ -291,7 +287,7 @@ impl ModuleIndex {
         }
     }
 
-    pub(super) fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
+    fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         budget.work(9)?;
         retire_aggregate_owner(budget)?;
         retire_text(budget, &self.file)?;

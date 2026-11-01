@@ -663,7 +663,7 @@ pub(crate) fn local_imports(
     Ok(imports)
 }
 
-pub(super) fn module_name_with_request(
+fn module_name_with_request(
     request: &CompilerRequest,
     path: &Path,
     failure: LoadFailureMode,

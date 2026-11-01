@@ -156,7 +156,7 @@ pub(crate) fn check_role_with_request(
     })
 }
 
-pub(super) fn check_in_use(
+fn check_in_use(
     request: &CompilerRequest,
     db: &RootDatabase,
     role: &AnalysisRole,

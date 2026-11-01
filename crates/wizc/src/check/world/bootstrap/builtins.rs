@@ -21,7 +21,7 @@ pub(super) fn builtins<M: WorldProducer>(
     Ok(output)
 }
 
-pub(super) fn append<M: WorldProducer>(
+fn append<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,

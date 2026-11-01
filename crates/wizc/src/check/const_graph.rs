@@ -220,7 +220,7 @@ pub(super) fn check(
     Ok(graph)
 }
 
-pub(super) fn push_scalar<T: FixedRetirement>(
+fn push_scalar<T: FixedRetirement>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,

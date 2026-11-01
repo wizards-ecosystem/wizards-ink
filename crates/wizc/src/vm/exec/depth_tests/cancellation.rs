@@ -32,7 +32,7 @@ impl Boundary {
 pub(super) struct Call {
     pub(super) pc: usize,
     pub(super) target: BodyId,
-    pub(super) start: Reg,
+    start: Reg,
     count: u32,
     pub(super) writebacks: u32,
     site: Site,

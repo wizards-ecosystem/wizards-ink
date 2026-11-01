@@ -35,10 +35,10 @@ impl Slot {
 }
 
 pub(in crate::check) struct UnifierStorage {
-    pub(super) bindings: Cell<u64>,
-    pub(super) trail: Cell<u64>,
-    pub(super) row_trail: Cell<u64>,
-    pub(super) term_heads: Cell<u64>,
+    bindings: Cell<u64>,
+    trail: Cell<u64>,
+    row_trail: Cell<u64>,
+    term_heads: Cell<u64>,
 }
 
 impl UnifierStorage {
@@ -185,7 +185,7 @@ impl Unifier {
         .map(super::PrepaidTy::transfer)
     }
 
-    pub(super) fn intern_fingerprint<M: Producer>(
+    fn intern_fingerprint<M: Producer>(
         &mut self,
         value: super::PrepaidTy,
         fingerprint: u64,
@@ -445,7 +445,7 @@ impl Unifier {
         Ok(self.resolve_prepaid_with(ty, meter)?.transfer())
     }
 
-    pub(super) fn resolve_prepaid_with<M: Producer>(
+    fn resolve_prepaid_with<M: Producer>(
         &self,
         ty: &Ty,
         meter: &M,

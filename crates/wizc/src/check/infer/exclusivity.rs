@@ -10,7 +10,7 @@ use crate::span::Span;
 use super::CheckResult;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) enum Seg {
+enum Seg {
     Field(String),
     Index,
 }

@@ -50,7 +50,7 @@ pub(in crate::check) enum Lookup {
 }
 
 impl Lookup {
-    pub(super) fn stabilize(
+    fn stabilize(
         self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -286,7 +286,7 @@ impl LookupRecorder {
         )
     }
 
-    pub(super) fn type_path(
+    fn type_path(
         &self,
         budget: &dyn Budget,
         module: ModuleId,

@@ -23,7 +23,7 @@ use crate::numeric::NumOp;
 use crate::span::Span;
 
 /// What one pattern binding discards: fields a terminal `..` omits and, through its drop plan, its `_` parts.
-pub(super) type Bound = (VecDeque<(FnId, Value)>, Span);
+type Bound = (VecDeque<(FnId, Value)>, Span);
 
 enum Action {
     Eval(ExprId),

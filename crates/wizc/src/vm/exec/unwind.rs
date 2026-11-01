@@ -36,28 +36,28 @@ pub(super) enum CleanupAfter {
 }
 
 pub(super) struct Unwind {
-    pub(super) primary: Box<Panic>,
-    pub(super) contexts: Vec<UnwindContext>,
+    primary: Box<Panic>,
+    contexts: Vec<UnwindContext>,
     pub(super) waiting: Option<usize>,
     pub(super) shield_depth: usize,
 }
 
-pub(super) struct UnwindContext {
-    pub(super) observed_failure: Option<ObservedFailure>,
-    pub(super) target_depth: usize,
-    pub(super) resume: UnwindResume,
-    pub(super) cursor: FrameUnwind,
+struct UnwindContext {
+    observed_failure: Option<ObservedFailure>,
+    target_depth: usize,
+    resume: UnwindResume,
+    cursor: FrameUnwind,
 }
 
 /// A cleanup failure as coverage reports it; suppressing it on the chain may drop its deadlock
 /// entry.
-pub(super) struct ObservedFailure {
-    pub(super) cause: FailureCause,
-    pub(super) message: String,
+struct ObservedFailure {
+    cause: FailureCause,
+    message: String,
 }
 
 impl ObservedFailure {
-    pub(super) fn of(failure: &Panic) -> Self {
+    fn of(failure: &Panic) -> Self {
         Self {
             cause: failure.cause.clone(),
             message: failure.message.clone(),
@@ -66,22 +66,22 @@ impl ObservedFailure {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum UnwindResume {
+enum UnwindResume {
     Escape,
     CleanupOp,
     Cursor,
 }
 
-pub(super) struct FrameUnwind {
-    pub(super) site: Site,
-    pub(super) anchor: Option<crate::vm::coverage::CodeAnchor>,
-    pub(super) vacancies: Vec<Place>,
-    pub(super) drops: Vec<CleanupDrop>,
-    pub(super) next: usize,
-    pub(super) retiring: Option<Reg>,
-    pub(super) leaves: VecDeque<(FnId, Value)>,
-    pub(super) observations: VecDeque<Option<u64>>,
-    pub(super) arg: Reg,
+struct FrameUnwind {
+    site: Site,
+    anchor: Option<crate::vm::coverage::CodeAnchor>,
+    vacancies: Vec<Place>,
+    drops: Vec<CleanupDrop>,
+    next: usize,
+    retiring: Option<Reg>,
+    leaves: VecDeque<(FnId, Value)>,
+    observations: VecDeque<Option<u64>>,
+    arg: Reg,
 }
 
 impl Vm<'_> {
@@ -263,7 +263,7 @@ impl Vm<'_> {
         self.finish_frame_cleanup(index, cleanup.after)
     }
 
-    pub(super) fn release_window(&mut self, base: usize) {
+    fn release_window(&mut self, base: usize) {
         for slot in &mut self.regs[base..] {
             *slot = Slot::Uninit;
         }

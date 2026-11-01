@@ -12,9 +12,9 @@ use wizc::compiler_control::{CompilerLimits, CompilerProfile};
 
 use crate::lsp::identity::to_uri;
 
-pub(super) const BROKEN: &str = "fn main() {\n    print(\"hi\")\n}\n";
+const BROKEN: &str = "fn main() {\n    print(\"hi\")\n}\n";
 
-pub(super) fn request_profile(work: u64, storage: u64) -> CompilerProfile {
+fn request_profile(work: u64, storage: u64) -> CompilerProfile {
     CompilerLimits {
         work,
         storage,
@@ -24,11 +24,11 @@ pub(super) fn request_profile(work: u64, storage: u64) -> CompilerProfile {
     .unwrap()
 }
 
-pub(super) fn talk(messages: &[Value]) -> Vec<Value> {
+fn talk(messages: &[Value]) -> Vec<Value> {
     talk_raw(&frame(messages)).0
 }
 
-pub(super) fn frame(messages: &[Value]) -> Vec<u8> {
+fn frame(messages: &[Value]) -> Vec<u8> {
     let mut input = Vec::new();
     for message in messages {
         let body = message.to_string();
@@ -38,13 +38,13 @@ pub(super) fn frame(messages: &[Value]) -> Vec<u8> {
     input
 }
 
-pub(super) fn talk_raw(input: &[u8]) -> (Vec<Value>, bool) {
+fn talk_raw(input: &[u8]) -> (Vec<Value>, bool) {
     let mut output = Vec::new();
     let ok = super::run(Cursor::new(input.to_vec()), &mut output).is_ok();
     (unframe(&output), ok)
 }
 
-pub(super) fn unframe(bytes: &[u8]) -> Vec<Value> {
+fn unframe(bytes: &[u8]) -> Vec<Value> {
     let mut messages = Vec::new();
     let mut rest = bytes;
     while let Some(at) = find(rest, b"\r\n\r\n") {
@@ -62,13 +62,13 @@ pub(super) fn unframe(bytes: &[u8]) -> Vec<Value> {
     messages
 }
 
-pub(super) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
 }
 
-pub(super) fn code_action_initialize_params() -> Value {
+fn code_action_initialize_params() -> Value {
     json!({
         "capabilities": {
             "textDocument": {
@@ -82,7 +82,7 @@ pub(super) fn code_action_initialize_params() -> Value {
     })
 }
 
-pub(super) fn opened(path: &str, text: &str) -> Vec<Value> {
+fn opened(path: &str, text: &str) -> Vec<Value> {
     vec![
         json!({
             "jsonrpc": "2.0",
@@ -106,14 +106,14 @@ pub(super) fn opened(path: &str, text: &str) -> Vec<Value> {
     ]
 }
 
-pub(super) fn bye() -> Vec<Value> {
+fn bye() -> Vec<Value> {
     vec![
         json!({ "jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": {} }),
         json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]
 }
 
-pub(super) fn script(parts: &[&[Value]]) -> Vec<Value> {
+fn script(parts: &[&[Value]]) -> Vec<Value> {
     let mut all = Vec::new();
     for part in parts {
         all.extend(part.iter().cloned());
@@ -121,7 +121,7 @@ pub(super) fn script(parts: &[&[Value]]) -> Vec<Value> {
     all
 }
 
-pub(super) fn publishes<'out>(out: &'out [Value], path: &str) -> Option<&'out Value> {
+fn publishes<'out>(out: &'out [Value], path: &str) -> Option<&'out Value> {
     out.iter().rfind(|message| {
         message["method"] == json!("textDocument/publishDiagnostics")
             && message["params"]["uri"]
@@ -130,7 +130,7 @@ pub(super) fn publishes<'out>(out: &'out [Value], path: &str) -> Option<&'out Va
     })
 }
 
-pub(super) fn reply(out: &[Value], id: i64) -> Value {
+fn reply(out: &[Value], id: i64) -> Value {
     out.iter()
         .find(|message| message["id"] == json!(id))
         .unwrap_or_else(|| panic!("a reply to {id}"))

@@ -609,16 +609,16 @@ fn source_cell(key: PhaseKey) -> usize {
 }
 
 pub(super) struct Keyed<R, C> {
-    pub(super) arena: Arena<Stored<R, C>>,
-    pub(super) index: HashMap<R, Handle<Stored<R, C>>>,
-    pub(super) index_capacity: u64,
+    arena: Arena<Stored<R, C>>,
+    index: HashMap<R, Handle<Stored<R, C>>>,
+    index_capacity: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Programs<S = RandomState> {
     pub(super) arena: Arena<ProgramRecord>,
     pub(super) buckets: Buckets<ProgramHandle>,
-    pub(super) hasher: S,
+    hasher: S,
 }
 
 #[derive(Default)]

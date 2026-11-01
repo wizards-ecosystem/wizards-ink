@@ -80,7 +80,7 @@ pub(in crate::check) struct ModuleCoordinates {
 }
 
 impl ModuleCoordinates {
-    pub(super) fn owner_at(&self, budget: &dyn Budget, span: Span) -> Result<usize, CompilerError> {
+    fn owner_at(&self, budget: &dyn Budget, span: Span) -> Result<usize, CompilerError> {
         let (mut low, mut high) = (1, self.owners.len());
         while low < high {
             budget.lookup(8)?;

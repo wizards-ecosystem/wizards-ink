@@ -212,7 +212,7 @@ impl Rebinding<'_> {
         Ok(crate::check::types::ModuleId(target))
     }
 
-    pub(super) fn owned<T>(
+    fn owned<T>(
         &self,
         make: impl FnOnce() -> Result<T, CompilerError>,
     ) -> Result<T, CompilerError> {
@@ -221,11 +221,11 @@ impl Rebinding<'_> {
         owner.create(make).into_inner()
     }
 
-    pub(super) fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
+    fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
         self.owned(|| Ok(value))
     }
 
-    pub(super) fn vector<T, U>(
+    fn vector<T, U>(
         &self,
         values: &[T],
         mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
@@ -469,7 +469,7 @@ impl Rebinding<'_> {
         self.semantic(Kind::Effect, &self.bindings.effects, id.0)
     }
 
-    pub(super) fn row(
+    fn row(
         &self,
         row: &crate::check::types::Row,
     ) -> Result<crate::check::types::Row, CompilerError> {
@@ -480,7 +480,7 @@ impl Rebinding<'_> {
         Ok(self.function(id)?.id)
     }
 
-    pub(super) fn name(&self, name: NameRes) -> Result<NameRes, CompilerError> {
+    fn name(&self, name: NameRes) -> Result<NameRes, CompilerError> {
         Ok(match name {
             NameRes::Local(_) | NameRes::Capture(_) | NameRes::Builtin(_) => name,
             NameRes::Fn(id) => NameRes::Fn(self.function(id)?.id),
@@ -497,7 +497,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(super) fn target(&self, target: CallTarget) -> Result<CallTarget, CompilerError> {
+    fn target(&self, target: CallTarget) -> Result<CallTarget, CompilerError> {
         Ok(match target {
             CallTarget::Fn(id) => CallTarget::Fn(self.function(id)?.id),
             CallTarget::StructCtor(id) => {
@@ -529,7 +529,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(super) fn argument(
+    fn argument(
         &self,
         target: CallTarget,
         argument: ArgSource,
@@ -545,7 +545,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(super) fn evidence(&self, evidence: Evidence) -> Result<Evidence, CompilerError> {
+    fn evidence(&self, evidence: Evidence) -> Result<Evidence, CompilerError> {
         Ok(match evidence {
             Evidence::Bound(_) => evidence,
             Evidence::Conformance(id) => Evidence::Conformance(self.semantic(
@@ -556,7 +556,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(super) fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
+    fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
         self.budget.nodes(1)?;
         let owner = RetirementPermit::new(self.budget, 1)?;
         match pattern {

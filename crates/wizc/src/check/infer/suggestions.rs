@@ -31,7 +31,7 @@ impl<T: Retirement> Scratch<T> {
         }
     }
 
-    pub(super) fn with<R: Copy>(
+    fn with<R: Copy>(
         self,
         budget: &dyn Budget,
         use_values: impl FnOnce(&[T]) -> CheckResult<R>,
@@ -40,7 +40,7 @@ impl<T: Retirement> Scratch<T> {
         self.finish_in(budget, result)
     }
 
-    pub(super) fn with_mut<R: Copy>(
+    fn with_mut<R: Copy>(
         mut self,
         budget: &dyn Budget,
         use_values: impl FnOnce(&mut [T]) -> CheckResult<R>,
@@ -113,7 +113,7 @@ impl<'name, T: FixedRetirement + Retirement> Scratch<BorrowedCandidate<'name, T>
 #[derive(Clone, Copy)]
 pub(super) struct BorrowedCandidate<'name, T> {
     pub(super) name: &'name str,
-    pub(super) rank: u8,
+    rank: u8,
     pub(super) payload: T,
 }
 
@@ -127,11 +127,7 @@ impl<T: Retirement> Retirement for BorrowedCandidate<'_, T> {
     }
 }
 
-pub(super) fn near_in(
-    budget: &dyn Budget,
-    candidate: &str,
-    written: &str,
-) -> CheckResult<Option<usize>> {
+fn near_in(budget: &dyn Budget, candidate: &str, written: &str) -> CheckResult<Option<usize>> {
     if text_eq(budget, candidate, written)? || written.len() <= 2 {
         return Ok(None);
     }
@@ -159,7 +155,7 @@ fn lowercase_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> Chec
     })
 }
 
-pub(super) fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
+fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
     let left = codepoints(budget, left)?;
     left.with(budget, |left| {
         let right = codepoints(budget, right)?;

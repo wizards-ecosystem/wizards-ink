@@ -12,7 +12,7 @@ use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
 /// What a source phase pays beyond its work: its publication, then two reads of its text.
-pub(super) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
+const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
     work: (1 + 1 + 1 + 1) + 2,
     storage: LOGICAL_NODE_BYTES,
     operation_source_bytes: 0,
@@ -48,7 +48,7 @@ const EMPTY_PARSE_INSPECTION_STORAGE: u64 = if cfg!(debug_assertions) {
 const EMPTY_LOWER_WORK: u64 = 2 + cfg!(debug_assertions) as u64;
 
 /// The lexer, parser and lowering bills of an empty source, each with its overhead.
-pub(super) const LOWER_DAG: CompilerUsage = CompilerUsage {
+const LOWER_DAG: CompilerUsage = CompilerUsage {
     work: PARSE_DAG.work + EMPTY_LOWER_WORK + SOURCE_PHASE_OVERHEAD.work,
     storage: PARSE_DAG.storage + 128 + SOURCE_PHASE_OVERHEAD.storage,
     operation_source_bytes: 0,

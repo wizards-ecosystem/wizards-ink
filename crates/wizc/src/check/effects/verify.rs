@@ -81,7 +81,7 @@ pub(super) fn clauses(
     budget.poll()
 }
 
-pub(super) fn has_hole(
+fn has_hole(
     budget: &dyn Budget,
     tables: &ModuleTables,
     info: &world::FnInfo,
@@ -149,7 +149,7 @@ pub(super) fn ceilings(
 }
 
 /// The authority in `ground` that no effect of `ceiling` covers.
-pub(super) fn outside_ceiling(
+fn outside_ceiling(
     budget: &dyn Budget,
     world: &World,
     ceiling: &EffectSet,

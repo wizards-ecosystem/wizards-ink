@@ -589,12 +589,12 @@ fn prepare_entries(
 }
 
 pub(in crate::db) struct Ledger {
-    pub(super) control: CompilerControl,
+    control: CompilerControl,
     pub(super) roles: HashMap<RoleHandle, RoleEntry>,
     pub(super) roles_capacity: u64,
     pub(super) entries: Vec<Entry>,
     pub(super) entries_capacity: u64,
-    pub(super) brand: Arc<()>,
+    brand: Arc<()>,
 }
 
 pub(in crate::db) struct PhaseAccount {

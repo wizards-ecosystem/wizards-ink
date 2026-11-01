@@ -44,7 +44,7 @@ use super::regions::{guaranteed_tree_value, loop_regions};
 use super::sign::SignFacts;
 use super::tasks::{NativeScalarClosure, NativeTaskArena, ScalarCapture};
 
-pub(super) const ELIDING_PROGRAMS: [&str; 4] = [
+const ELIDING_PROGRAMS: [&str; 4] = [
     "../../benchmarks/memory/cow_unique.wzi",
     "tests/fixtures/embedded/programs/vm/native_regions_mutate_unique_integer_lists_with_exact_counters-01.wzi",
     "tests/fixtures/embedded/programs/vm/native_regions_preserve_scheduler_turns_across_vm_exits-01.wzi",
@@ -200,7 +200,7 @@ pub(super) struct Outcome {
     pub(super) trap: Option<(String, FailureCause, ModuleId, Span)>,
 }
 
-pub(super) fn returning(value: Type, isa: &dyn isa::TargetIsa) -> cranelift::codegen::ir::Function {
+fn returning(value: Type, isa: &dyn isa::TargetIsa) -> cranelift::codegen::ir::Function {
     let mut signature = Signature::new(isa.default_call_conv());
     signature.returns.push(AbiParam::new(types::I64));
     let mut function =
@@ -252,7 +252,7 @@ pub(super) fn program(code: Vec<Op>, registers: u32) -> Program {
 }
 
 /// `node` returns `Struct 77 { leaf() }`; `leaf` returns an empty variant.
-pub(super) fn wrapped_call_result() -> Program {
+fn wrapped_call_result() -> Program {
     let mut leaf = program(vec![Op::VariantRef(0, EnumId(0), 1), Op::Return(0)], 1)
         .bodies
         .pop()
@@ -287,11 +287,11 @@ pub(super) fn wrapped_call_result() -> Program {
     }
 }
 
-pub(super) fn compile_file(path: &std::path::Path) -> Program {
+fn compile_file(path: &std::path::Path) -> Program {
     compile_source(path, std::fs::read_to_string(path).expect("program source"))
 }
 
-pub(super) fn compile_source(path: &std::path::Path, source: String) -> Program {
+fn compile_source(path: &std::path::Path, source: String) -> Program {
     let module =
         crate::project::analyze_source("main", "main.wzi", source).expect("program analyzes");
     let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");

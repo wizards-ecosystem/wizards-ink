@@ -17,14 +17,14 @@ use super::{Lowerer, token_binop};
 
 #[derive(Default)]
 pub(super) struct Capacities {
-    pub(super) items: u64,
-    pub(super) exprs: u64,
-    pub(super) pats: u64,
-    pub(super) types: u64,
-    pub(super) diagnostics: u64,
+    items: u64,
+    exprs: u64,
+    pats: u64,
+    types: u64,
+    diagnostics: u64,
     pub(super) pending: u64,
     pub(super) completed: u64,
-    pub(super) closures: [u64; 2],
+    closures: [u64; 2],
     pub(super) cut_short: u64,
 }
 

@@ -738,7 +738,7 @@ impl Retirement for DeterminismReads {
 }
 
 pub(super) struct BodyDiagnostics {
-    pub(super) diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
+    diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
     pub(super) reads: DeterminismReads,
 }
 
@@ -785,8 +785,8 @@ impl Retirement for BodyDiagnostics {
 }
 
 pub(super) struct ReachResult {
-    pub(super) local: bool,
-    pub(super) calls: OrderedSet<FnId>,
+    local: bool,
+    calls: OrderedSet<FnId>,
 }
 
 impl ReachResult {

@@ -274,7 +274,7 @@ impl EffectRow {
     }
 
     /// Whether the row owns an allocation, which its type retires with it.
-    pub(super) fn is_owned(&self) -> bool {
+    fn is_owned(&self) -> bool {
         self.0.is_some()
     }
 }
@@ -380,7 +380,7 @@ impl Unifier {
     }
 
     #[cfg(test)]
-    pub(super) fn checkpoint(&mut self) -> UnifierCheckpoint {
+    fn checkpoint(&mut self) -> UnifierCheckpoint {
         let prepared = self.prepare_checkpoint();
         self.open_checkpoint(prepared)
     }

@@ -327,7 +327,7 @@ impl NativeValue {
         }
     }
 
-    pub(crate) fn of_guest(value: &GuestValue) -> Option<Self> {
+    pub(super) fn of_guest(value: &GuestValue) -> Option<Self> {
         Some(match value {
             GuestValue::Int(value) => Self::Int(*value),
             GuestValue::Float(value) => Self::Float(*value),
@@ -339,7 +339,7 @@ impl NativeValue {
         })
     }
 
-    pub(crate) fn into_guest(self) -> GuestValue {
+    pub(super) fn into_guest(self) -> GuestValue {
         match self {
             Self::Int(value) => GuestValue::Int(value),
             Self::Float(value) => GuestValue::Float(value),
@@ -624,7 +624,7 @@ impl NativeProgram {
         result
     }
 
-    pub(super) fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
+    fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
         if !compiled.complete {
             return Err(format!("body {} has no complete native lowering", body.0));

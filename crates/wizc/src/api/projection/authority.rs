@@ -14,7 +14,7 @@ use super::texts::add_len;
 use super::{Projection, push_node};
 
 #[derive(Clone, Copy)]
-pub(super) enum ManifestKind {
+enum ManifestKind {
     Program,
     Package,
     Tests,
@@ -83,7 +83,7 @@ impl Projection<'_, '_> {
         Ok(None)
     }
 
-    pub(super) fn authority_category(
+    fn authority_category(
         &mut self,
         kind: ManifestKind,
     ) -> Result<crate::authority::ManifestCategory, CompilerError> {

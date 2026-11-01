@@ -155,7 +155,7 @@ pub(crate) fn new(
     new_with(meter, severity, code, span, || format_text(meter, message))
 }
 
-pub(super) fn new_with(
+fn new_with(
     meter: &(impl Budget + ?Sized),
     severity: Severity,
     code: &'static str,

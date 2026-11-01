@@ -5,9 +5,9 @@ use super::*;
 use crate::compiler_control::{CompilerControl, CompilerProfile};
 use crate::project::{self, ModuleData};
 
-pub(super) const MAIN: ModuleId = ModuleId(crate::check::world::STD_MODULES as u32);
+const MAIN: ModuleId = ModuleId(crate::check::world::STD_MODULES as u32);
 
-pub(super) fn fixture(source: &str) -> (Vec<ModuleData>, crate::check::Checked) {
+fn fixture(source: &str) -> (Vec<ModuleData>, crate::check::Checked) {
     let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
     assert!(
         module.syntax_diagnostics().is_empty(),
@@ -36,7 +36,7 @@ fn entries(checked: &crate::check::Checked) -> Vec<Transfer> {
         .collect()
 }
 
-pub(super) fn rebuild(
+fn rebuild(
     budget: &dyn Budget,
     modules: &[ModuleData],
     checked: &crate::check::Checked,

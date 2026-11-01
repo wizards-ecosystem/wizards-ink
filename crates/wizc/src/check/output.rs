@@ -650,7 +650,7 @@ pub(super) fn prepare_module_id(
     prepare_transfer_with(budget, 1)
 }
 
-pub(super) fn module_reference<'module>(
+fn module_reference<'module>(
     budget: &dyn Budget,
     name: &str,
     module: &'module ast::Module,

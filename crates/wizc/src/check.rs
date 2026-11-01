@@ -251,7 +251,7 @@ pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
     pub name_resolutions: HashMap<ast::ExprId, NameRes>,
     pub marked_names: HashMap<ast::ExprId, MarkedName>,
-    pub(super) storage_roots: HashMap<ast::ExprId, StorageRoot>,
+    storage_roots: HashMap<ast::ExprId, StorageRoot>,
     pub call_resolutions: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
     /// For a call to a function with interface bounds, how its types meet each bound, in order.
@@ -294,7 +294,7 @@ pub struct ModuleTables {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct StorageRoot {
+struct StorageRoot {
     pub body: ast::ExprId,
     pub slot: u32,
 }
@@ -861,7 +861,7 @@ pub(super) fn diverging_operands(
 }
 
 /// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
-pub(super) fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         if never_yields(tables, ast, expr) {
@@ -905,7 +905,7 @@ pub fn check_program(
     standalone::check(modules, entry, CompilerProfile::default())
 }
 
-pub(super) fn check_program_with_prelude(
+fn check_program_with_prelude(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,

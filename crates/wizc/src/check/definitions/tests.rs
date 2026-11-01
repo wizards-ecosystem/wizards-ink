@@ -16,7 +16,7 @@ use crate::compiler_control::{
 };
 use crate::project;
 
-pub(super) const SOURCES: &[&str] = &[
+const SOURCES: &[&str] = &[
     include_str!(
         "../../../tests/fixtures/embedded/programs/incremental/a_session_routes_edits_through_the_query_spine-01.wzi"
     ),
@@ -43,7 +43,7 @@ pub(super) const SOURCES: &[&str] = &[
     ),
 ];
 
-pub(super) struct Stops {
+struct Stops {
     control: CompilerControl,
     target: Option<(bool, usize, InjectedStop)>,
     admissions: std::cell::Cell<usize>,
@@ -127,7 +127,7 @@ impl Budget for Stops {
     }
 }
 
-pub(super) fn phase_archive_bills(archive: &InferenceArchive) {
+fn phase_archive_bills(archive: &InferenceArchive) {
     let budget = CompilerControl::new(CompilerProfile::default());
     for entry in &archive.bodies {
         macro_rules! check {
@@ -145,7 +145,7 @@ pub(super) fn phase_archive_bills(archive: &InferenceArchive) {
     }
 }
 
-pub(super) fn evaluation_fixture() -> (
+fn evaluation_fixture() -> (
     Vec<project::ModuleData>,
     crate::check::Checked,
     outline::Catalog,
@@ -174,7 +174,7 @@ pub(super) fn evaluation_fixture() -> (
     (modules, checked, catalog)
 }
 
-pub(super) fn assert_exact_limits(
+fn assert_exact_limits(
     exercise: &impl Fn(&dyn Budget) -> Result<(), CompilerError>,
     usage: CompilerUsage,
 ) {
@@ -202,10 +202,7 @@ pub(super) fn assert_exact_limits(
     }
 }
 
-pub(super) fn assert_every_stop(
-    exercise: &impl Fn(&dyn Budget) -> Result<(), CompilerError>,
-    boundary: &str,
-) {
+fn assert_every_stop(exercise: &impl Fn(&dyn Budget) -> Result<(), CompilerError>, boundary: &str) {
     let trace = Stops::new(None);
     exercise(&trace).unwrap();
     for (admission, index) in (1..=trace.admissions.get())

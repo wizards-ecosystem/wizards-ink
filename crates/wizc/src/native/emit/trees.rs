@@ -432,7 +432,7 @@ pub(super) fn emit_is_variant(
     builder.switch_to_block(joined);
 }
 
-pub(super) fn emit_tree_is_variant(
+fn emit_tree_is_variant(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     dst: Reg,

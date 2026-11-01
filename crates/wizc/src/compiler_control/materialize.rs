@@ -50,7 +50,7 @@ impl<T> Prepaid<T> {
     }
 }
 
-pub(super) struct InvalidateOnDrop<'meter, M: Budget + ?Sized> {
+struct InvalidateOnDrop<'meter, M: Budget + ?Sized> {
     meter: &'meter M,
     armed: bool,
 }
@@ -60,7 +60,7 @@ impl<'meter, M: Budget + ?Sized> InvalidateOnDrop<'meter, M> {
         Self { meter, armed: true }
     }
 
-    pub(super) fn disarm(mut self) {
+    fn disarm(mut self) {
         self.armed = false;
     }
 }
@@ -321,7 +321,7 @@ pub(crate) fn append_text(
     )
 }
 
-pub(super) fn append_text_with_charge(
+fn append_text_with_charge(
     meter: &(impl Budget + ?Sized),
     output: &mut String,
     logical_capacity: &mut u64,
@@ -437,7 +437,7 @@ where
     )
 }
 
-pub(crate) fn retire_admitted_collection<I, E>(
+fn retire_admitted_collection<I, E>(
     values: I,
     mut charge: impl FnMut(u64) -> Result<(), E>,
     mut retire: impl FnMut(I::Item) -> Result<(), E>,

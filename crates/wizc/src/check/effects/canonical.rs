@@ -105,11 +105,7 @@ impl Effects {
         self.clause_with(&Controlled(budget), set)
     }
 
-    pub(super) fn clause_with<M: Producer>(
-        &self,
-        meter: &M,
-        set: &EffectSet,
-    ) -> Result<String, M::Error> {
+    fn clause_with<M: Producer>(&self, meter: &M, set: &EffectSet) -> Result<String, M::Error> {
         meter.work(1)?;
         if set.is_empty() {
             meter.prepay_retirement(1)?;

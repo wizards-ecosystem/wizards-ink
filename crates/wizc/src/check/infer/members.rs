@@ -337,7 +337,7 @@ impl Checker<'_> {
         Ok(true)
     }
 
-    pub(super) fn report_sealed(
+    fn report_sealed(
         &mut self,
         module: ModuleId,
         name: &str,
@@ -422,7 +422,7 @@ impl Checker<'_> {
         })
     }
 
-    pub(super) fn module_member(
+    fn module_member(
         &mut self,
         expr: ExprId,
         module: ModuleId,
@@ -527,7 +527,7 @@ impl Checker<'_> {
         ))
     }
 
-    pub(super) fn variant_value(
+    fn variant_value(
         &mut self,
         expr: ExprId,
         id: EnumId,
@@ -559,7 +559,7 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
-    pub(super) fn resolve_bare_variant_value(
+    fn resolve_bare_variant_value(
         &mut self,
         expr: ExprId,
         name: &str,
@@ -573,7 +573,7 @@ impl Checker<'_> {
         self.resolved_variant_value(expr, candidate.0, candidate.1)
     }
 
-    pub(super) fn resolve_struct_variant_value(
+    fn resolve_struct_variant_value(
         &mut self,
         expr: ExprId,
         name: &str,
@@ -601,11 +601,7 @@ impl Checker<'_> {
         }
     }
 
-    pub(super) fn struct_constructor_value(
-        &mut self,
-        expr: ExprId,
-        id: StructId,
-    ) -> CheckResult<Ty> {
+    fn struct_constructor_value(&mut self, expr: ExprId, id: StructId) -> CheckResult<Ty> {
         self.budget.work(1)?;
         if self.sealed_struct(id, self.ast.expr(expr).span)? {
             return materialize::error_type(self.budget);
@@ -622,7 +618,7 @@ impl Checker<'_> {
         materialize::function_type(self.budget, fields, result, Row::free())
     }
 
-    pub(super) fn resolved_variant_value(
+    fn resolved_variant_value(
         &mut self,
         expr: ExprId,
         enumeration: EnumId,
@@ -729,7 +725,7 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
-    pub(super) fn ambiguous_struct_variant(
+    fn ambiguous_struct_variant(
         &mut self,
         name: &str,
         structure: StructId,

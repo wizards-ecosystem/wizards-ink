@@ -75,7 +75,7 @@ pub fn check(
     Ok(diagnostics)
 }
 
-pub(super) fn check_in(
+fn check_in(
     budget: &dyn Budget,
     world: &World,
     diagnostics: &mut [Vec<Diagnostic>],

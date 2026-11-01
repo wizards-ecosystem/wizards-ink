@@ -281,7 +281,7 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
-    pub(super) fn reject_operator(
+    fn reject_operator(
         &mut self,
         operator: Operator,
         ty: &Ty,

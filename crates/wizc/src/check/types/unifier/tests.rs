@@ -20,12 +20,12 @@ use crate::compiler_control::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum StopAt {
+enum StopAt {
     Admission(usize),
     Poll(usize),
 }
 
-pub(super) struct StopBudget {
+struct StopBudget {
     control: CompilerControl,
     target: Option<(StopAt, InjectedStop)>,
     admissions: Cell<usize>,
@@ -98,7 +98,7 @@ impl Budget for StopBudget {
     }
 }
 
-pub(super) fn limited(work: u64, storage: u64) -> CompilerControl {
+fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
         CompilerLimits {
             work,
@@ -110,7 +110,7 @@ pub(super) fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-pub(super) fn boundary<T>(
+fn boundary<T>(
     work: u64,
     storage: u64,
     run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,
@@ -139,7 +139,7 @@ pub(super) fn boundary<T>(
     }
 }
 
-pub(super) fn assert_stopped<T: Debug>(
+fn assert_stopped<T: Debug>(
     budget: &StopBudget,
     stop: InjectedStop,
     run: impl FnOnce() -> Result<T, CompilerError>,
@@ -164,19 +164,19 @@ pub(super) fn assert_stopped<T: Debug>(
     );
 }
 
-pub(super) fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
+fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
     (1..=admissions)
         .map(StopAt::Admission)
         .chain((1..=polls).map(StopAt::Poll))
         .collect()
 }
 
-pub(super) fn assert_admitted_prefix(budget: &StopBudget, expected: &[u64]) {
+fn assert_admitted_prefix(budget: &StopBudget, expected: &[u64]) {
     let admitted = budget.admitted.borrow();
     assert_eq!(admitted.as_slice(), &expected[..admitted.len()]);
 }
 
-pub(super) fn snapshot(unifier: &Unifier) -> Unifier {
+fn snapshot(unifier: &Unifier) -> Unifier {
     Unifier {
         bindings: unifier.bindings.clone(),
         trail: unifier.trail.clone(),
@@ -186,7 +186,7 @@ pub(super) fn snapshot(unifier: &Unifier) -> Unifier {
     }
 }
 
-pub(super) fn unifier_bound_to(ty: Ty) -> Unifier {
+fn unifier_bound_to(ty: Ty) -> Unifier {
     Unifier {
         bindings: vec![Some(ty)]
             .into_iter()

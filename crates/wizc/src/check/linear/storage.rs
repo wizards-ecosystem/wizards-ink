@@ -752,7 +752,7 @@ impl PlanKey for Span {
 pub(super) struct BodyPatch {
     pub(super) key: ExprId,
     pub(super) slots: Vec<Ty>,
-    pub(super) capacity: u64,
+    capacity: u64,
     pub(super) captures: Vec<(u32, u32)>,
     capture_capacity: u64,
 }

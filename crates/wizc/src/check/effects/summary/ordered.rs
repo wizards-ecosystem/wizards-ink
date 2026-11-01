@@ -99,7 +99,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(copied)
     }
 
-    pub(super) fn contains_with<M: Materializer>(
+    fn contains_with<M: Materializer>(
         &self,
         meter: &M,
         value: &T,

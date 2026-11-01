@@ -118,7 +118,7 @@ impl World {
     }
 
     #[cfg(test)]
-    pub(super) fn register_module_in(
+    fn register_module_in(
         &mut self,
         budget: &dyn Budget,
         name: &str,

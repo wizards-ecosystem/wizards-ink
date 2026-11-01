@@ -20,10 +20,10 @@ use super::{
 };
 
 pub(super) struct MemberAccess {
-    pub(super) receiver_start: u32,
-    pub(super) receiver_end: u32,
-    pub(super) operator: Span,
-    pub(super) optional: bool,
+    receiver_start: u32,
+    receiver_end: u32,
+    operator: Span,
+    optional: bool,
     pub(super) qualifier: Option<MemberQualifier>,
 }
 

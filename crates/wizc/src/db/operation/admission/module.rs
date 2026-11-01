@@ -73,12 +73,12 @@ impl<S: BuildHasher> ModuleRegistry<S> {
     }
 
     #[cfg(test)]
-    pub(super) fn files(&self) -> usize {
+    fn files(&self) -> usize {
         self.files.len()
     }
 
     #[cfg(test)]
-    pub(super) fn capacities(&self, file: usize) -> (u64, u64, Vec<(usize, u64)>) {
+    fn capacities(&self, file: usize) -> (u64, u64, Vec<(usize, u64)>) {
         let entry = &self.files[file];
         (
             self.files_capacity,

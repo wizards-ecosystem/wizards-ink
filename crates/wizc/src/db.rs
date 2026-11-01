@@ -91,7 +91,7 @@ pub(super) struct Database {
 
 #[cfg(test)]
 impl Database {
-    pub(super) fn query_counts(&self) -> QueryCounts {
+    fn query_counts(&self) -> QueryCounts {
         self.counters.snapshot()
     }
 }

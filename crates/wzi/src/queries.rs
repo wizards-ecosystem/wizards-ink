@@ -7,11 +7,11 @@ mod edit;
 mod limits;
 mod retirement;
 
-pub(crate) use answers::{
+pub(super) use answers::{
     QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_json, prepare_query_answer,
     prepare_query_error, publish_when_prepared, rename_query_error, request_error,
 };
-pub(crate) use catalogue::{ParamKind, ParamRule, QUERIES, Query};
+pub(super) use catalogue::{ParamKind, ParamRule, QUERIES, Query};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -700,7 +700,7 @@ impl<'programs> WorkspaceView<'programs> {
     }
 
     #[cfg(test)]
-    pub(super) fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
+    fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
         self.get(self.find(file)?)
     }
 

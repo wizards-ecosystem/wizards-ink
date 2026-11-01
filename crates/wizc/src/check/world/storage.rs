@@ -105,7 +105,7 @@ impl MapStorage {
 
 #[derive(Default)]
 pub(super) struct SetStorage {
-    pub(super) capacity: u64,
+    capacity: u64,
     pub(super) key_bytes: usize,
 }
 

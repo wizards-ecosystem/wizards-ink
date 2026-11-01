@@ -1,7 +1,7 @@
 pub(super) mod module;
 pub(super) mod target;
 
-pub(super) use module::AdmittedModule;
+use module::AdmittedModule;
 
 use std::sync::Arc;
 
@@ -154,7 +154,7 @@ impl Request {
             .map(|_| ())
     }
 
-    pub(super) fn admit_module(
+    fn admit_module(
         &self,
         path: &str,
         text: &str,

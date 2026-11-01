@@ -237,7 +237,7 @@ impl<'target, T> PreparedAppend<'target, T> {
         self.try_publish_transferred(|| Ok(value))
     }
 
-    pub(super) fn try_publish_transferred(
+    fn try_publish_transferred(
         self,
         make: impl FnOnce() -> Result<Transferred<T>, CompilerError>,
     ) -> Result<usize, CompilerError>
@@ -302,7 +302,7 @@ impl<T: Publication> PreparedAppendProducer<'_, T> {
     }
 
     #[cfg(test)]
-    pub(super) fn try_publish(
+    fn try_publish(
         self,
         make: impl FnOnce() -> Result<T, CompilerError>,
     ) -> Result<usize, CompilerError> {

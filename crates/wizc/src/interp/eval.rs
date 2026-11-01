@@ -71,16 +71,11 @@ impl<'checked> Interp<'checked> {
     }
 
     /// The domain the checker gave a numeric literal.
-    pub(super) fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'checked Ty> {
+    fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'checked Ty> {
         self.tables(module).expr_tys.get(&expr)
     }
 
-    pub(super) fn panic_at(
-        &self,
-        module: ModuleId,
-        span: Span,
-        message: impl Into<String>,
-    ) -> Box<Signal> {
+    fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Signal> {
         Box::new(Signal::Panic(Panic::new(
             message.into(),
             FailureCause::Panic,
@@ -131,7 +126,7 @@ impl<'checked> Interp<'checked> {
         self.eval_entry(&mut frame, body, callee, &[]).map(|_| ())
     }
 
-    pub(super) fn some_value(&self, inner: Value) -> Value {
+    fn some_value(&self, inner: Value) -> Value {
         Value::Enum {
             id: self.world().option,
             variant: 0,
@@ -139,7 +134,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    pub(super) fn apply_binop(
+    fn apply_binop(
         &self,
         op: BinOp,
         l: Value,

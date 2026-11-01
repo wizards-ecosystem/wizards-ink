@@ -632,7 +632,7 @@ impl<T: Copy> Trie<T> {
     }
 
     #[cfg(test)]
-    pub(super) fn insert_sorted(
+    fn insert_sorted(
         &mut self,
         budget: &dyn Budget,
         root: TrieRoot<T>,
@@ -643,7 +643,7 @@ impl<T: Copy> Trie<T> {
     }
 
     #[cfg(test)]
-    pub(super) fn insert_sorted_many<const N: usize>(
+    fn insert_sorted_many<const N: usize>(
         &mut self,
         budget: &dyn Budget,
         roots: [TrieRoot<T>; N],

@@ -150,7 +150,7 @@ pub(super) fn rebuild_with<'ty, M: Producer>(
     Ok(value.transfer())
 }
 
-pub(super) fn rebuild_prepaid<'ty, M: Producer>(
+fn rebuild_prepaid<'ty, M: Producer>(
     ty: &'ty Ty,
     meter: &M,
     rewrite: impl FnMut(&'ty Ty) -> Result<Rewrite<'ty>, M::Error>,

@@ -304,7 +304,7 @@ impl Session {
         })
     }
 
-    pub(super) fn assemble(
+    fn assemble(
         request: &CompilerRequest,
         role: AnalysisRole,
         modules: Vec<ModuleData>,

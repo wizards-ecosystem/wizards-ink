@@ -149,10 +149,7 @@ impl<'session> Projection<'session, '_> {
         meter.poll()
     }
 
-    pub(super) fn target_location(
-        &mut self,
-        target: CallTarget,
-    ) -> Result<Option<Location>, CompilerError> {
+    fn target_location(&mut self, target: CallTarget) -> Result<Option<Location>, CompilerError> {
         let world = &self.view.checked.world;
         let (module, span) = match target {
             CallTarget::Fn(id) => {

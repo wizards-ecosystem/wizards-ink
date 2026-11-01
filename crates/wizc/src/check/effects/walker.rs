@@ -34,9 +34,9 @@ pub(super) enum Position {
 }
 
 pub(super) struct Scope<'captures> {
-    pub(super) body: Option<ExprId>,
-    pub(super) captures: &'captures [CaptureSource],
-    pub(super) fn_id: Option<FnId>,
+    body: Option<ExprId>,
+    captures: &'captures [CaptureSource],
+    fn_id: Option<FnId>,
 }
 
 pub(super) struct Outcome {
@@ -70,10 +70,10 @@ pub(super) struct Walk<'budget> {
     scopes_capacity: u64,
     pub(super) effects: FnEffects,
     pub(super) slots: SlotEffects,
-    pub(super) slots_grew: bool,
+    slots_grew: bool,
     pub(super) calls: OrderedSet<FnId>,
     pub(super) diagnostics: TransferredVec<Diagnostic>,
-    pub(super) erased: bool,
+    erased: bool,
 }
 
 impl<'budget> Walk<'budget> {

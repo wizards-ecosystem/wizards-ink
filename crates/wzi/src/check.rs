@@ -90,7 +90,7 @@ pub(super) fn check(
     exit_code(clean)
 }
 
-pub(super) fn render_diagnostics_into_with_request<'request, 'source>(
+fn render_diagnostics_into_with_request<'request, 'source>(
     request: &'request CompilerRequest,
     session: &'source Session,
     found: &'source [wizc::api::FileDiagnostic],

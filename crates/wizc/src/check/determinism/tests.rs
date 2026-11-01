@@ -23,11 +23,11 @@ use crate::project::ModuleData;
 
 use super::storage::*;
 
-pub(super) const ALIASED: &str = include_str!(
+const ALIASED: &str = include_str!(
     "../../../tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
 );
 
-pub(super) struct Fixture {
+struct Fixture {
     modules: Vec<ModuleData>,
     world: std::sync::Arc<World>,
     tables: Vec<ModuleTables>,
@@ -92,7 +92,7 @@ impl Fixture {
     }
 }
 
-pub(super) struct PollBudget {
+struct PollBudget {
     control: CompilerControl,
     target: Cell<Option<(usize, InjectedStop)>>,
     polls: Cell<usize>,
@@ -206,7 +206,7 @@ impl Budget for AdmissionBudget {
     }
 }
 
-pub(super) fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
+fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
     CompilerControl::new(
         CompilerLimits {
             work,
@@ -219,7 +219,7 @@ pub(super) fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerCont
     )
 }
 
-pub(super) fn assert_stop(stop: InjectedStop, run: impl FnOnce() -> Result<(), CompilerError>) {
+fn assert_stop(stop: InjectedStop, run: impl FnOnce() -> Result<(), CompilerError>) {
     match stop {
         InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
         InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
@@ -227,11 +227,11 @@ pub(super) fn assert_stop(stop: InjectedStop, run: impl FnOnce() -> Result<(), C
     }
 }
 
-pub(super) fn table_storage(count: usize) -> Vec<TableStorage> {
+fn table_storage(count: usize) -> Vec<TableStorage> {
     (0..count).map(|_| TableStorage::default()).collect()
 }
 
-pub(super) fn local_updates(
+fn local_updates(
     budget: &dyn Budget,
     entries: &[(u32, ValueId, u64)],
 ) -> Result<LocalUpdates, CompilerError> {

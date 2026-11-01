@@ -310,7 +310,7 @@ impl dyn Host + '_ {
         outcome
     }
 
-    pub(super) fn some_value(&self, inner: Value) -> Value {
+    fn some_value(&self, inner: Value) -> Value {
         Value::Enum {
             id: self.world().option,
             variant: 0,
@@ -318,7 +318,7 @@ impl dyn Host + '_ {
         }
     }
 
-    pub(super) fn none_value(&self) -> Value {
+    fn none_value(&self) -> Value {
         Value::Enum {
             id: self.world().option,
             variant: 1,

@@ -104,11 +104,11 @@ impl Retirement for EffectAnalysis {
 }
 
 pub(super) struct BodyEffects {
-    pub(super) summary: FnEffects,
-    pub(super) slots: SlotEffects,
+    summary: FnEffects,
+    slots: SlotEffects,
     pub(super) calls: OrderedSet<FnId>,
-    pub(super) diagnostics: TransferredVec<Diagnostic>,
-    pub(super) erased: bool,
+    diagnostics: TransferredVec<Diagnostic>,
+    erased: bool,
 }
 
 impl BodyEffects {

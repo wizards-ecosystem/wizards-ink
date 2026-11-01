@@ -113,10 +113,7 @@ impl UfcsCandidates {
     }
 
     #[cfg(test)]
-    pub(super) fn one_builtin_in(
-        budget: &dyn Budget,
-        id: BuiltinId,
-    ) -> Result<Self, CompilerError> {
+    fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self, CompilerError> {
         let mut value = Self::new_in(budget)?;
         let result = value.builtin(budget, id, false);
         value.finish_build_in(budget, result)

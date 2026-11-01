@@ -306,7 +306,7 @@ impl World {
         ordinary(self.holds_resource_with(ty, bounds, &Ordinary))
     }
 
-    pub(super) fn holds_resource_with_bounds_in(
+    fn holds_resource_with_bounds_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,

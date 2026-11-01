@@ -728,7 +728,7 @@ impl State {
 }
 
 #[cfg(test)]
-pub(super) fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
+fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
     BLOCK_SLOT_CELLS.set(Some(0));
     let verdict = verify(program);
     let peak = BLOCK_SLOT_CELLS

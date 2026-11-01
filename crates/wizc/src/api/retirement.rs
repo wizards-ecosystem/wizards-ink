@@ -378,7 +378,7 @@ pub(super) fn retire_definition(
     budget.poll()
 }
 
-pub(super) fn retire_hole(budget: &dyn Budget, hole: &HoleAt) -> Result<(), CompilerError> {
+fn retire_hole(budget: &dyn Budget, hole: &HoleAt) -> Result<(), CompilerError> {
     retire_aggregate_owner(budget)?;
     retire_location(budget, &hole.at)?;
     retire_text(budget, &hole.expected)?;

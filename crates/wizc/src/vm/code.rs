@@ -184,7 +184,7 @@ impl Operand {
         self.place.path == 0
     }
 
-    pub(super) fn is_local_value(self) -> bool {
+    fn is_local_value(self) -> bool {
         self.has_empty_path()
             && matches!(self.place.root, Root::Local(_))
             && matches!(self.mode, Mode::Copy | Mode::Move)

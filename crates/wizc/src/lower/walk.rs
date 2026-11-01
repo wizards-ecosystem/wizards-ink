@@ -53,7 +53,7 @@ impl Input {
 }
 
 pub(super) struct ComparisonChain {
-    pub(super) operands: Vec<NodeId>,
+    operands: Vec<NodeId>,
     pub(super) ops: Vec<BinOp>,
 }
 
@@ -196,7 +196,7 @@ pub(super) enum FinishFault {
 }
 
 impl Lowerer<'_, '_, '_> {
-    pub(super) fn walk(&mut self, input: Input) -> Result<Built, CompilerError> {
+    fn walk(&mut self, input: Input) -> Result<Built, CompilerError> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("lower.walk");
         let boundary = self.pending.len();

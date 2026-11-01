@@ -479,7 +479,7 @@ impl Checker<'_> {
 }
 
 impl Walk<'_> {
-    pub(super) fn rejected_function(&mut self, function: ast::RejectedFunction) -> CheckResult<()> {
+    fn rejected_function(&mut self, function: ast::RejectedFunction) -> CheckResult<()> {
         self.next(move |checker, walk| {
             checker.bind_rejected_name(&function.name, function.span)?;
             let (signature, diagnostics) = checker.world.lower_rejected_signature(
@@ -573,7 +573,7 @@ impl Walk<'_> {
         self.rejected_pattern_children(pat)
     }
 
-    pub(super) fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {
+    fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let children = missing_pattern_children(checker, pat)?;
             for (child, boundary) in children.into_iter().rev() {
