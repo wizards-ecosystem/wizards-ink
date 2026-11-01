@@ -1082,65 +1082,86 @@ impl Session {
                         push_reference(budget, occurrences, identity, index, label.span)?;
                     }
                 }
-                CallTarget::StructCtor(_)
-                | CallTarget::StructUpdate(_)
-                | CallTarget::Variant(_, _) => {
+                CallTarget::StructCtor(structure) | CallTarget::StructUpdate(structure) => {
                     let field = u32::try_from(parameter).map_err(|_| budget.overflow_error())?;
-                    let world = &self.checked.world;
-                    let (field_identity, field_name) = match target {
-                        CallTarget::StructCtor(structure) | CallTarget::StructUpdate(structure) => {
-                            budget.work(1)?;
-                            let Some((name, _)) =
-                                world.struct_info(structure).fields.get(field as usize)
-                            else {
-                                return Err(budget.stop_error(CompilerError::Invalidated));
-                            };
-                            (Identity::Field(structure, field), name.as_str())
-                        }
-                        CallTarget::Variant(enumeration, variant) => {
-                            let Some(label) = world
-                                .enum_info(enumeration)
-                                .variant_labels(variant)
-                                .get(field as usize)
-                            else {
-                                continue;
-                            };
-                            (
-                                Identity::VariantField(enumeration, variant, field),
-                                label.as_str(),
-                            )
-                        }
-                        _ => unreachable!("matched a constructor"),
+                    budget.work(1)?;
+                    let Some((name, _)) = self
+                        .checked
+                        .world
+                        .struct_info(structure)
+                        .fields
+                        .get(field as usize)
+                    else {
+                        return Err(budget.stop_error(CompilerError::Invalidated));
                     };
-                    if let Some(label) = &argument.label {
-                        push_reference(budget, occurrences, field_identity, index, label.span)?;
-                    } else if let ast::ExprKind::Name(explicit) =
-                        &self.modules[index].lowered.module.expr(argument.value).kind
-                    {
-                        let span = self.modules[index].lowered.module.expr(argument.value).span;
-                        budget.lookup(4)?;
-                        if let Some(resolution) = self.checked.module_tables[index]
-                            .name_resolutions
-                            .get(&argument.value)
-                            .copied()
-                            && let Some(identity) =
-                                self.name_identity(budget, index, resolution, span.start)?
-                        {
-                            collect_shorthand(
-                                budget,
-                                occurrences,
-                                index,
-                                span,
-                                (identity, explicit),
-                                (field_identity, field_name),
-                            )?;
-                        }
-                    }
+                    self.collect_field_argument(
+                        budget,
+                        index,
+                        argument,
+                        (Identity::Field(structure, field), name.as_str()),
+                        occurrences,
+                    )?;
+                }
+                CallTarget::Variant(enumeration, variant) => {
+                    let field = u32::try_from(parameter).map_err(|_| budget.overflow_error())?;
+                    let Some(label) = self
+                        .checked
+                        .world
+                        .enum_info(enumeration)
+                        .variant_labels(variant)
+                        .get(field as usize)
+                    else {
+                        continue;
+                    };
+                    self.collect_field_argument(
+                        budget,
+                        index,
+                        argument,
+                        (
+                            Identity::VariantField(enumeration, variant, field),
+                            label.as_str(),
+                        ),
+                        occurrences,
+                    )?;
                 }
                 CallTarget::Builtin(_) | CallTarget::Value | CallTarget::Requirement { .. } => {}
             }
         }
         budget.poll()
+    }
+
+    fn collect_field_argument(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        argument: &ast::Arg,
+        (field_identity, field_name): (Identity, &str),
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        if let Some(label) = &argument.label {
+            push_reference(budget, occurrences, field_identity, index, label.span)?;
+        } else if let ast::ExprKind::Name(explicit) =
+            &self.modules[index].lowered.module.expr(argument.value).kind
+        {
+            let span = self.modules[index].lowered.module.expr(argument.value).span;
+            budget.lookup(4)?;
+            if let Some(resolution) = self.checked.module_tables[index]
+                .name_resolutions
+                .get(&argument.value)
+                .copied()
+                && let Some(identity) = self.name_identity(budget, index, resolution, span.start)?
+            {
+                collect_shorthand(
+                    budget,
+                    occurrences,
+                    index,
+                    span,
+                    (identity, explicit),
+                    (field_identity, field_name),
+                )?;
+            }
+        }
+        Ok(())
     }
 }
 

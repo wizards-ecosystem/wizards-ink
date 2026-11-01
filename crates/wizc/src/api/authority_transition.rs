@@ -321,60 +321,9 @@ fn snapshot(
             recovery |= !crate::authority::leaves_inference_complete(diagnostic.diagnostic.code);
         }
     }
-    let mut selected = None;
-    for (index, info) in view.checked.world.fns.iter().enumerate() {
-        meter.work(1)?;
-        if info.module.0 as usize != module + crate::check::world::STD_MODULES
-            || info.conformance.is_some()
-            || !matches!(info.site, ast::ItemId::Item(_))
-            || offset < info.name_span.start
-            || offset >= info.name_span.end
-        {
-            continue;
-        }
-        if selected.is_some() {
-            selected = None;
-            break;
-        }
-        selected = Some(index);
-    }
+    let selected = selected_declaration(meter, view, module, offset)?;
     let declaration = selected
-        .map(|index| {
-            projection::Projection::run_view(view, request, |projection| {
-                let info = &view.checked.world.fns[index];
-                let summary = &view.checked.effects.fns[index];
-                admit_aggregate_owner(meter)?;
-                Ok(TransitionDeclaration {
-                    module: copy_owned_text(meter, &view.modules[module].name)?,
-                    name: copy_owned_text(meter, &info.name)?,
-                    is_pub: info.public,
-                    declared_at: projection.locate(module, info.name_span)?,
-                    callable: projection.function_facts(FnId(index as u32))?,
-                    ground: atoms(request, view, &summary.ground)?,
-                    effective_bound: atoms(
-                        request,
-                        view,
-                        if info.uses_span.is_some() {
-                            &info.declared_effects
-                        } else {
-                            &summary.ground
-                        },
-                    )?,
-                    forwarding_positions: copy_positions(request, summary.params.iter().copied())?,
-                    cleanup_positions: copy_positions(
-                        request,
-                        summary.cleanup_params.iter().copied(),
-                    )?,
-                    nonescaping_positions: copy_positions(
-                        request,
-                        info.params.iter().enumerate().filter_map(|(index, param)| {
-                            (matches!(param.ty, Ty::Fn(..)) && param.nonescaping)
-                                .then_some(index as u32)
-                        }),
-                    )?,
-                })
-            })
-        })
+        .map(|index| transition_declaration(view, request, module, index))
         .transpose()?;
     let inference_complete = !recovery
         && declaration
@@ -424,6 +373,71 @@ fn difference<T>(
     Ok(output)
 }
 
+fn selected_declaration(
+    meter: &CompilerControl,
+    view: ProgramView<'_>,
+    module: usize,
+    offset: u32,
+) -> Result<Option<usize>, CompilerError> {
+    let mut selected = None;
+    for (index, info) in view.checked.world.fns.iter().enumerate() {
+        meter.work(1)?;
+        if info.module.0 as usize != module + crate::check::world::STD_MODULES
+            || info.conformance.is_some()
+            || !matches!(info.site, ast::ItemId::Item(_))
+            || offset < info.name_span.start
+            || offset >= info.name_span.end
+        {
+            continue;
+        }
+        if selected.is_some() {
+            selected = None;
+            break;
+        }
+        selected = Some(index);
+    }
+    Ok(selected)
+}
+
+fn transition_declaration(
+    view: ProgramView<'_>,
+    request: &CompilerRequest,
+    module: usize,
+    index: usize,
+) -> Result<TransitionDeclaration, CompilerError> {
+    let meter = request.control();
+    projection::Projection::run_view(view, request, |projection| {
+        let info = &view.checked.world.fns[index];
+        let summary = &view.checked.effects.fns[index];
+        admit_aggregate_owner(meter)?;
+        Ok(TransitionDeclaration {
+            module: copy_owned_text(meter, &view.modules[module].name)?,
+            name: copy_owned_text(meter, &info.name)?,
+            is_pub: info.public,
+            declared_at: projection.locate(module, info.name_span)?,
+            callable: projection.function_facts(FnId(index as u32))?,
+            ground: atoms(request, view, &summary.ground)?,
+            effective_bound: atoms(
+                request,
+                view,
+                if info.uses_span.is_some() {
+                    &info.declared_effects
+                } else {
+                    &summary.ground
+                },
+            )?,
+            forwarding_positions: copy_positions(request, summary.params.iter().copied())?,
+            cleanup_positions: copy_positions(request, summary.cleanup_params.iter().copied())?,
+            nonescaping_positions: copy_positions(
+                request,
+                info.params.iter().enumerate().filter_map(|(index, param)| {
+                    (matches!(param.ty, Ty::Fn(..)) && param.nonescaping).then_some(index as u32)
+                }),
+            )?,
+        })
+    })
+}
+
 fn analyze_transition(
     request: &CompilerRequest,
     source_pair: TransitionSourcePair,
@@ -465,40 +479,14 @@ fn analyze_transition(
         declaration.callable.origins.as_slice()
     });
     let provenance = provenance_delta(request, old, new, exercise_complete)?;
-    let public_compatibility = if selected.is_some_and(|(old, new)| !old.is_pub && !new.is_pub) {
-        PublicCompatibility::NotApplicable
-    } else if !complete {
-        PublicCompatibility::Unassessed
-    } else if !ceiling.added.is_empty() {
-        PublicCompatibility::EffectBreaking
-    } else {
-        PublicCompatibility::Compatible
-    };
+    let public_compatibility = public_compatibility_of(selected, complete, &ceiling);
     let other_changed = written_clause_changed(meter, selected)?
-        || !forwarding.added.is_empty()
-        || !forwarding.removed.is_empty()
-        || !cleanup.added.is_empty()
-        || !cleanup.removed.is_empty()
-        || !nonescaping.added.is_empty()
-        || !nonescaping.removed.is_empty()
-        || !behavior.added.is_empty()
-        || !behavior.removed.is_empty()
-        || !provenance.added.is_empty()
-        || !provenance.removed.is_empty();
-    let overall = if !complete {
-        TransitionOverall::Unassessed
-    } else if exercise.change == AuthorityChange::Unchanged
-        && ceiling.change == CeilingChange::Unchanged
-        && !other_changed
-    {
-        TransitionOverall::NoChange
-    } else if ceiling.change == CeilingChange::Unchanged
-        && exercise.change == AuthorityChange::Increased
-    {
-        TransitionOverall::Audit
-    } else {
-        TransitionOverall::Changed
-    };
+        || delta_changed(&forwarding.added, &forwarding.removed)
+        || delta_changed(&cleanup.added, &cleanup.removed)
+        || delta_changed(&nonescaping.added, &nonescaping.removed)
+        || delta_changed(&behavior.added, &behavior.removed)
+        || delta_changed(&provenance.added, &provenance.removed);
+    let overall = transition_overall(complete, exercise.change, ceiling.change, other_changed);
     admit_aggregate_owner(meter)?;
     let profile = TransitionProfile {
         accounting_version: ACCOUNTING_VERSION,
@@ -525,6 +513,46 @@ fn analyze_transition(
         public_compatibility,
         overall,
     }))
+}
+
+fn public_compatibility_of(
+    selected: Option<(&TransitionDeclaration, &TransitionDeclaration)>,
+    complete: bool,
+    ceiling: &CeilingDelta,
+) -> PublicCompatibility {
+    if selected.is_some_and(|(old, new)| !old.is_pub && !new.is_pub) {
+        PublicCompatibility::NotApplicable
+    } else if !complete {
+        PublicCompatibility::Unassessed
+    } else if !ceiling.added.is_empty() {
+        PublicCompatibility::EffectBreaking
+    } else {
+        PublicCompatibility::Compatible
+    }
+}
+
+fn delta_changed<T>(added: &[T], removed: &[T]) -> bool {
+    !added.is_empty() || !removed.is_empty()
+}
+
+fn transition_overall(
+    complete: bool,
+    exercise: AuthorityChange,
+    ceiling: CeilingChange,
+    other_changed: bool,
+) -> TransitionOverall {
+    if !complete {
+        TransitionOverall::Unassessed
+    } else if exercise == AuthorityChange::Unchanged
+        && ceiling == CeilingChange::Unchanged
+        && !other_changed
+    {
+        TransitionOverall::NoChange
+    } else if ceiling == CeilingChange::Unchanged && exercise == AuthorityChange::Increased {
+        TransitionOverall::Audit
+    } else {
+        TransitionOverall::Changed
+    }
 }
 
 fn atoms(

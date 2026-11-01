@@ -111,28 +111,11 @@ impl ProgramView<'_> {
     ) -> Result<bool, CompilerError> {
         let meter = projection.meter();
         let module = &self.modules[index].lowered.module;
-        let tables = &self.checked.module_tables[index];
         loop {
             meter.work(1)?;
             match &module.expr(expr).kind {
                 ast::ExprKind::Name(name) => {
-                    let at = module.expr(expr).span.start;
-                    meter.lookup(4)?;
-                    let result = match tables.name_resolutions.get(&expr) {
-                        Some(NameRes::Local(_)) => {
-                            self.binding_assignable(projection, index, name, at)?
-                        }
-                        Some(NameRes::Capture(capture)) => {
-                            self.mutable_capture(projection, index, name, at, *capture)?
-                        }
-                        None => {
-                            !enclosed_by_closure(meter, module, tables, at)?
-                                && self.binding_assignable(projection, index, name, at)?
-                        }
-                        _ => false,
-                    };
-                    meter.poll()?;
-                    return Ok(result);
+                    return self.mutable_name(projection, index, expr, name);
                 }
                 ast::ExprKind::Field {
                     base,
@@ -143,6 +126,33 @@ impl ProgramView<'_> {
                 _ => return Ok(false),
             }
         }
+    }
+
+    fn mutable_name(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        expr: ExprId,
+        name: &str,
+    ) -> Result<bool, CompilerError> {
+        let meter = projection.meter();
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let at = module.expr(expr).span.start;
+        meter.lookup(4)?;
+        let result = match tables.name_resolutions.get(&expr) {
+            Some(NameRes::Local(_)) => self.binding_assignable(projection, index, name, at)?,
+            Some(NameRes::Capture(capture)) => {
+                self.mutable_capture(projection, index, name, at, *capture)?
+            }
+            None => {
+                !enclosed_by_closure(meter, module, tables, at)?
+                    && self.binding_assignable(projection, index, name, at)?
+            }
+            _ => false,
+        };
+        meter.poll()?;
+        Ok(result)
     }
 
     pub(super) fn binding_at(

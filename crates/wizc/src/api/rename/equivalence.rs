@@ -455,55 +455,58 @@ fn same_module_tables(
         budget,
         &before.module_tables,
         &after.module_tables,
-        |budget, before, after| {
-            Ok(
-                same_scalar_map(budget, &before.name_resolutions, &after.name_resolutions)?
-                    && same_calls(budget, &before.call_resolutions, &after.call_resolutions)?
-                    && same_scalar_map(budget, &before.marked_names, &after.marked_names)?
-                    && same_map(
-                        budget,
-                        &before.call_type_args,
-                        &after.call_type_args,
-                        |budget, before, after| same_ty_slice(budget, before, after),
-                    )?
-                    && same_map(
-                        budget,
-                        &before.dictionaries,
-                        &after.dictionaries,
-                        |budget, before, after| same_iter(budget, before.iter(), after.iter()),
-                    )?
-                    && same_scalar_map(
-                        budget,
-                        &before.field_resolutions,
-                        &after.field_resolutions,
-                    )?
-                    && same_patterns(
-                        budget,
-                        &before.pattern_resolutions,
-                        &after.pattern_resolutions,
-                    )?
-                    && same_scalar_map(budget, &before.index_kind, &after.index_kind)?
-                    && same_scalar_map(budget, &before.iter_slots, &after.iter_slots)?
-                    && same_scalar_map(budget, &before.opt_flatten, &after.opt_flatten)?
-                    && same_set(budget, &before.float_exprs, &after.float_exprs)?
-                    && same_set(budget, &before.hole_owed, &after.hole_owed)?
-                    && same_map(budget, &before.linear_exprs, &after.linear_exprs, same_ty)?
-                    && same_map(budget, &before.linear_pats, &after.linear_pats, same_ty)?
-                    && same_map(
-                        budget,
-                        &before.fn_flows,
-                        &after.fn_flows,
-                        |budget, before, after| {
-                            budget.work(before.work() as u64)?;
-                            Ok(before == after)
-                        },
-                    )?
-                    && same_map(budget, &before.expr_tys, &after.expr_tys, same_ty)?
-                    && same_map(budget, &before.pat_tys, &after.pat_tys, same_ty)?
-                    && same_bodies(budget, &before.bodies, &after.bodies, errored)?
-                    && same_closures(budget, &before.closures, &after.closures)?,
-            )
-        },
+        |budget, before, after| same_tables(budget, before, after, errored),
+    )
+}
+
+fn same_tables(
+    budget: &dyn Budget,
+    before: &crate::check::ModuleTables,
+    after: &crate::check::ModuleTables,
+    errored: bool,
+) -> Result<bool, CompilerError> {
+    Ok(
+        same_scalar_map(budget, &before.name_resolutions, &after.name_resolutions)?
+            && same_calls(budget, &before.call_resolutions, &after.call_resolutions)?
+            && same_scalar_map(budget, &before.marked_names, &after.marked_names)?
+            && same_map(
+                budget,
+                &before.call_type_args,
+                &after.call_type_args,
+                |budget, before, after| same_ty_slice(budget, before, after),
+            )?
+            && same_map(
+                budget,
+                &before.dictionaries,
+                &after.dictionaries,
+                |budget, before, after| same_iter(budget, before.iter(), after.iter()),
+            )?
+            && same_scalar_map(budget, &before.field_resolutions, &after.field_resolutions)?
+            && same_patterns(
+                budget,
+                &before.pattern_resolutions,
+                &after.pattern_resolutions,
+            )?
+            && same_scalar_map(budget, &before.index_kind, &after.index_kind)?
+            && same_scalar_map(budget, &before.iter_slots, &after.iter_slots)?
+            && same_scalar_map(budget, &before.opt_flatten, &after.opt_flatten)?
+            && same_set(budget, &before.float_exprs, &after.float_exprs)?
+            && same_set(budget, &before.hole_owed, &after.hole_owed)?
+            && same_map(budget, &before.linear_exprs, &after.linear_exprs, same_ty)?
+            && same_map(budget, &before.linear_pats, &after.linear_pats, same_ty)?
+            && same_map(
+                budget,
+                &before.fn_flows,
+                &after.fn_flows,
+                |budget, before, after| {
+                    budget.work(before.work() as u64)?;
+                    Ok(before == after)
+                },
+            )?
+            && same_map(budget, &before.expr_tys, &after.expr_tys, same_ty)?
+            && same_map(budget, &before.pat_tys, &after.pat_tys, same_ty)?
+            && same_bodies(budget, &before.bodies, &after.bodies, errored)?
+            && same_closures(budget, &before.closures, &after.closures)?,
     )
 }
 
@@ -795,88 +798,8 @@ fn same_ty(budget: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compile
                 .pop()
                 .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
             budget.work(1)?;
-            match (before, after) {
-                (Ty::Fixed(before), Ty::Fixed(after)) if before == after => {}
-                (Ty::Raw(before), Ty::Raw(after)) if before == after => {}
-                (Ty::Int, Ty::Int)
-                | (Ty::Float, Ty::Float)
-                | (Ty::Bool, Ty::Bool)
-                | (Ty::Str, Ty::Str)
-                | (Ty::Bytes, Ty::Bytes)
-                | (Ty::Never, Ty::Never)
-                | (Ty::Error, Ty::Error) => {}
-                (Ty::Param(before), Ty::Param(after)) | (Ty::Var(before), Ty::Var(after)) => {
-                    if !same_scalar(budget, before, after)? {
-                        return Ok(false);
-                    }
-                }
-                (Ty::Tuple(before), Ty::Tuple(after)) => {
-                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
-                        return Ok(false);
-                    }
-                }
-                (Ty::Struct(before_id, before), Ty::Struct(after_id, after)) => {
-                    if !same_scalar(budget, before_id, after_id)? {
-                        return Ok(false);
-                    }
-                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
-                        return Ok(false);
-                    }
-                }
-                (Ty::Enum(before_id, before), Ty::Enum(after_id, after)) => {
-                    if !same_scalar(budget, before_id, after_id)? {
-                        return Ok(false);
-                    }
-                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
-                        return Ok(false);
-                    }
-                }
-                (
-                    Ty::Fn(before, before_return_type, before_row),
-                    Ty::Fn(after, after_return_type, after_row),
-                ) => {
-                    budget.work(before_row.work() as u64)?;
-                    if before_row != after_row {
-                        return Ok(false);
-                    }
-                    push_slot(
-                        budget,
-                        &mut pending,
-                        &mut capacity,
-                        (before_return_type.as_ref(), after_return_type.as_ref()),
-                    )?;
-                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
-                        return Ok(false);
-                    }
-                }
-                (Ty::List(before), Ty::List(after))
-                | (Ty::Set(before), Ty::Set(after))
-                | (Ty::Deque(before), Ty::Deque(after))
-                | (Ty::Heap(before), Ty::Heap(after))
-                | (Ty::Task(before), Ty::Task(after))
-                | (Ty::Chan(before), Ty::Chan(after)) => {
-                    push_slot(
-                        budget,
-                        &mut pending,
-                        &mut capacity,
-                        (before.as_ref(), after.as_ref()),
-                    )?;
-                }
-                (Ty::Map(before_key, before_value), Ty::Map(after_key, after_value)) => {
-                    push_slot(
-                        budget,
-                        &mut pending,
-                        &mut capacity,
-                        (before_value.as_ref(), after_value.as_ref()),
-                    )?;
-                    push_slot(
-                        budget,
-                        &mut pending,
-                        &mut capacity,
-                        (before_key.as_ref(), after_key.as_ref()),
-                    )?;
-                }
-                _ => return Ok(false),
+            if !same_ty_head(budget, &mut pending, &mut capacity, before, after)? {
+                return Ok(false);
             }
         }
         budget.poll()?;
@@ -885,6 +808,81 @@ fn same_ty(budget: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compile
     finish_owned(budget, pending, compared, |budget, pending| {
         charge_collection_retirement_walk(budget, capacity, pending.len())
     })
+}
+
+fn same_ty_head<'ty>(
+    budget: &dyn Budget,
+    pending: &mut Vec<(&'ty Ty, &'ty Ty)>,
+    capacity: &mut u64,
+    before: &'ty Ty,
+    after: &'ty Ty,
+) -> Result<bool, CompilerError> {
+    match (before, after) {
+        (Ty::Fixed(before), Ty::Fixed(after)) if before == after => Ok(true),
+        (Ty::Raw(before), Ty::Raw(after)) if before == after => Ok(true),
+        (Ty::Int, Ty::Int)
+        | (Ty::Float, Ty::Float)
+        | (Ty::Bool, Ty::Bool)
+        | (Ty::Str, Ty::Str)
+        | (Ty::Bytes, Ty::Bytes)
+        | (Ty::Never, Ty::Never)
+        | (Ty::Error, Ty::Error) => Ok(true),
+        (Ty::Param(before), Ty::Param(after)) | (Ty::Var(before), Ty::Var(after)) => {
+            same_scalar(budget, before, after)
+        }
+        (Ty::Tuple(before), Ty::Tuple(after)) => {
+            schedule_ty_pairs(budget, pending, capacity, before, after)
+        }
+        (Ty::Struct(before_id, before), Ty::Struct(after_id, after)) => {
+            Ok(same_scalar(budget, before_id, after_id)?
+                && schedule_ty_pairs(budget, pending, capacity, before, after)?)
+        }
+        (Ty::Enum(before_id, before), Ty::Enum(after_id, after)) => {
+            Ok(same_scalar(budget, before_id, after_id)?
+                && schedule_ty_pairs(budget, pending, capacity, before, after)?)
+        }
+        (
+            Ty::Fn(before, before_return_type, before_row),
+            Ty::Fn(after, after_return_type, after_row),
+        ) => {
+            budget.work(before_row.work() as u64)?;
+            if before_row != after_row {
+                return Ok(false);
+            }
+            push_slot(
+                budget,
+                pending,
+                capacity,
+                (before_return_type.as_ref(), after_return_type.as_ref()),
+            )?;
+            schedule_ty_pairs(budget, pending, capacity, before, after)
+        }
+        (Ty::List(before), Ty::List(after))
+        | (Ty::Set(before), Ty::Set(after))
+        | (Ty::Deque(before), Ty::Deque(after))
+        | (Ty::Heap(before), Ty::Heap(after))
+        | (Ty::Task(before), Ty::Task(after))
+        | (Ty::Chan(before), Ty::Chan(after)) => {
+            push_slot(budget, pending, capacity, (before.as_ref(), after.as_ref()))?;
+            Ok(true)
+        }
+        (Ty::Map(before_key, before_value), Ty::Map(after_key, after_value)) => {
+            push_slot(
+                budget,
+                pending,
+                capacity,
+                (before_value.as_ref(), after_value.as_ref()),
+            )?;
+            push_slot(
+                budget,
+                pending,
+                capacity,
+                (before_key.as_ref(), after_key.as_ref()),
+            )?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
 fn same_bodies(

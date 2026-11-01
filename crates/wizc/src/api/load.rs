@@ -2,11 +2,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::RootDatabase;
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, finish_owned, retire_collection, retire_owned_text, text_eq,
+};
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
 };
-use crate::db::{AnalysisRole, ModuleFile, Program, Versions};
+use crate::db::{AnalysisRole, Database, ModuleFile, Program, Versions};
 use crate::project::{self, ModuleData, ModuleOrigin};
 
 use super::{ProgramView, Session, copy_temporary_text, positions, publish_default};
@@ -270,26 +272,7 @@ impl Session {
             let mut capacity = 0;
             request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
             let result = (|| {
-                for (index, module) in self.modules.iter().enumerate() {
-                    meter.work(1)?;
-                    let file = match changed(index, module)? {
-                        Some(CandidateModule { name, path, source }) => {
-                            let file = project::module_input(
-                                request,
-                                db,
-                                &name,
-                                &path,
-                                source,
-                                module.is_standard(),
-                            )?;
-                            crate::compiler_control::materialize::retire_owned_text(meter, name)?;
-                            crate::compiler_control::materialize::retire_owned_text(meter, path)?;
-                            file
-                        }
-                        None => self.module_files[index],
-                    };
-                    request.push_vec(&mut files, &mut capacity, file)?;
-                }
+                self.push_candidate_files(request, db, &mut changed, &mut files, &mut capacity)?;
                 let program = Program::new(request, db, &files, entry)?;
                 let (pair, version) =
                     request.checked_program_reusing_in(db, program, role, Some(&previous))?;
@@ -302,22 +285,44 @@ impl Session {
                 drop((pair, versions));
                 result
             })();
-            let result = crate::compiler_control::materialize::finish_owned(
-                meter,
-                files,
-                result,
-                |meter, files| {
-                    crate::compiler_control::materialize::retire_collection(
-                        meter,
-                        files.iter(),
-                        capacity != 0,
-                        |meter, _| meter.work(1),
-                    )
-                },
-            );
+            let result = finish_owned(meter, files, result, |meter, files| {
+                retire_collection(meter, files.iter(), capacity != 0, |meter, _| meter.work(1))
+            });
             meter.work(2)?;
             result
         })
+    }
+
+    fn push_candidate_files<E: From<CompilerError>>(
+        &self,
+        request: &CompilerRequest,
+        db: &Database,
+        changed: &mut impl FnMut(usize, &ModuleData) -> Result<Option<CandidateModule>, E>,
+        files: &mut Vec<ModuleFile>,
+        capacity: &mut u64,
+    ) -> Result<(), E> {
+        let meter = request.control();
+        for (index, module) in self.modules.iter().enumerate() {
+            meter.work(1)?;
+            let file = match changed(index, module)? {
+                Some(CandidateModule { name, path, source }) => {
+                    let file = project::module_input(
+                        request,
+                        db,
+                        &name,
+                        &path,
+                        source,
+                        module.is_standard(),
+                    )?;
+                    retire_owned_text(meter, name)?;
+                    retire_owned_text(meter, path)?;
+                    file
+                }
+                None => self.module_files[index],
+            };
+            request.push_vec(files, capacity, file)?;
+        }
+        Ok(())
     }
 
     pub(super) fn assemble(
