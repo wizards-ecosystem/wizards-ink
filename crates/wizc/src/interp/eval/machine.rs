@@ -1658,4 +1658,4 @@ pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -
 }
 
 #[cfg(test)]
-mod delivery_tests;
+mod tests;
