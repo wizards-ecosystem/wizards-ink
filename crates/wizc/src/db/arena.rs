@@ -87,7 +87,8 @@ impl<T> Arena<T> {
         self.capacity + self.free_capacity
     }
 
-    /// Admits one insertion: record growth, the free list that takes the slot back, the release.
+    /// Admits one insertion: record growth, the free list that must later take the slot back
+    /// without allocating, and the release itself.
     pub(super) fn reserve(&mut self, budget: &dyn Budget) -> Result<Reserved, CompilerError> {
         let required = if self.free.is_empty() {
             next_len(budget, self.records.len())?

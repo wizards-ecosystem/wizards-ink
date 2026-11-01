@@ -544,7 +544,8 @@ impl Arenas {
     }
 }
 
-/// Releases `owned` and what only it kept alive; results drop after `free`, outside any lease.
+/// Releases `owned` and what only it kept alive; results drop after `free` has returned, so a
+/// `free` that leases the store frees them outside the lease.
 pub(super) fn release_with(owned: Owned, free: &mut impl FnMut(Owned) -> Option<Freed>) {
     match free(owned) {
         None => {}

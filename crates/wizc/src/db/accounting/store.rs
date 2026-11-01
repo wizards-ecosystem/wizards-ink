@@ -47,7 +47,8 @@ impl Drop for ObservedReturns {
     }
 }
 
-/// One database's arenas: metered work runs on a lease outside the mutex; releases wait for it.
+/// One database's arenas: metered work runs on a lease outside the mutex; releases wait for it
+/// and charge nothing.
 /// Results drop after the lease returns, and failures release first, so it returns the arenas whole.
 pub(crate) struct ArenaStore {
     state: Mutex<StoreState>,
