@@ -58,8 +58,33 @@ fn control(work: u64, storage: u64) -> CompilerControl {
 }
 
 #[test]
+fn a_lone_carriage_return_ends_a_line() {
+    let meter = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
+    let index = Index::new(&meter, "a\rb\r\nc\r").unwrap();
+    for (offset, line, column) in [
+        (0, 0, 0),
+        (1, 0, 1),
+        (2, 1, 0),
+        (3, 1, 1),
+        (5, 2, 0),
+        (7, 3, 0),
+    ] {
+        assert_eq!(
+            index.at(&meter, offset, Columns::Scalar).unwrap(),
+            Some(At { line, column }),
+            "at {offset}"
+        );
+        assert_eq!(
+            index.offset(&meter, line, column, Columns::Scalar).unwrap(),
+            Some(offset),
+            "of {line}:{column}"
+        );
+    }
+}
+
+#[test]
 fn positions_preserve_scalar_and_utf16_columns_and_reject_partial_characters() {
-    for source in ["", "a\nb", "\r\n", "éλ😀\n中🙂\r\nz", "\n\n", "\r"] {
+    for source in ["", "a\nb", "\r\n", "éλ😀\n中🙂\r\nz", "\n\n"] {
         let meter = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
         let index = Index::new(&meter, source).unwrap();
         let original = LineIndex::new(source);

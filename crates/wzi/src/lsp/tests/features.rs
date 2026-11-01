@@ -1973,9 +1973,11 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
 #[test]
 fn a_position_past_a_line_end_defaults_to_the_line_length() {
     let crlf = COMPLETION_LINE.replace('\n', "\r\n");
+    let cr = COMPLETION_LINE.replace('\n', "\r");
     for (name, source) in [
         ("lsp_past_line_end.wzi", COMPLETION_LINE),
         ("lsp_past_line_end_crlf.wzi", crlf.as_str()),
+        ("lsp_past_line_end_cr.wzi", cr.as_str()),
     ] {
         let path = scratch(name, source);
         let out = talk(&script(&[

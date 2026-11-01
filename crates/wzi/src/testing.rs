@@ -488,7 +488,9 @@ fn unexercised_sites(report: &wizc::vm::coverage::Report, kind: &str) {
                 .position(|source| source.module == module && source.name != "<prelude>")?;
             let text = &report.sources[index].source;
             let head = text.get(..span.start as usize).unwrap_or(text);
-            Some((index, head.matches('\n').count() + 1))
+            let line_ends = head.matches('\n').count() + head.matches('\r').count()
+                - head.matches("\r\n").count();
+            Some((index, line_ends + 1))
         });
         match located {
             Some(line) => {

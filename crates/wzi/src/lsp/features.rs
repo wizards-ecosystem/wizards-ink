@@ -870,12 +870,8 @@ fn clamped_offset(
     let mut length = rest.len();
     for (index, byte) in rest.bytes().enumerate() {
         request.work(1)?;
-        if byte == b'\n' {
-            length = if rest[..index].ends_with('\r') {
-                index - 1
-            } else {
-                index
-            };
+        if matches!(byte, b'\n' | b'\r') {
+            length = index;
             break;
         }
     }
