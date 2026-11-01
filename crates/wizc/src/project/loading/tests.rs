@@ -160,7 +160,7 @@ fn partial_module_load(
         present: false,
         visited: std::cell::Cell::new(0),
     };
-    let mut analyze = |name: &str, path: &str, source: String, _prelude: bool| {
+    let mut analyze = |name: &str, path: &str, source: String, _origin: ModuleOrigin| {
         calls.set(calls.get() + 1);
         if calls.get() == 2 {
             second_entry_work.set(request.usage().work);
@@ -606,8 +606,8 @@ fn editor_only_modules_survive_missing_directories_in_sorted_order() {
         access: &access,
         failure: LoadFailureMode::Stop,
     }
-    .load_project(&root, &mut |name, path, source, prelude| {
-        db.with_database(|db| analysis::analyze(&request, db, &role, name, path, source, prelude))
+    .load_project(&root, &mut |name, path, source, origin| {
+        db.with_database(|db| analysis::analyze(&request, db, &role, name, path, source, origin))
     })
     .unwrap();
 

@@ -12,13 +12,13 @@ mod paths;
 mod provenance;
 mod read;
 
+pub(crate) use analysis::{
+    PreviousCheck, check_modules_recording_with_world_inner, check_path_role_with_request,
+    check_role_with_request, input as module_input, prelude as prelude_with_request,
+};
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,
     with_prelude, with_prelude_with_request,
-};
-pub(crate) use analysis::{
-    check_modules_recording_with_world_inner, check_path_role_with_request,
-    check_role_with_request, input as module_input, prelude as prelude_with_request,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use confined::ConfinedSourceRoot;
@@ -33,15 +33,15 @@ pub use identity::{
 pub(crate) use identity::{
     file_key_arc_with_request, file_key_with_budget, path_text_with_request,
 };
+pub(crate) use loading::{
+    ModuleOrigin, append_prelude_with_analyzer, append_prelude_with_analyzer_capacity,
+    load_program_with_analyzer, load_project_recoverable_with_analyzer, load_project_with_analyzer,
+    local_imports,
+};
 #[doc(hidden)]
 pub use loading::{
     admit_module_data_collection_owner, admit_module_data_owner,
     charge_module_data_collection_retirement_walk, charge_module_data_retirement_walk,
-};
-pub(crate) use loading::{
-    append_prelude_with_analyzer, append_prelude_with_analyzer_capacity,
-    load_program_with_analyzer, load_project_recoverable_with_analyzer, load_project_with_analyzer,
-    local_imports,
 };
 pub use loading::{
     load_program, load_program_with_request, load_program_with_sources, load_project,
@@ -297,9 +297,17 @@ pub(crate) fn reanalyze_source(
 ) -> Result<ModuleData, CompilerError> {
     db.with_database(|db| {
         if module.is_standard() {
-            analysis::analyze(request, db, role, module.input_name(), path, source, true)
+            analysis::analyze(
+                request,
+                db,
+                role,
+                module.input_name(),
+                path,
+                source,
+                ModuleOrigin::Standard,
+            )
         } else {
-            analysis::analyze(request, db, role, name, path, source, false)
+            analysis::analyze(request, db, role, name, path, source, ModuleOrigin::Program)
         }
     })
 }
@@ -319,7 +327,10 @@ pub(crate) fn check_modules_recording_inner(
         modules,
         entry,
         fallback_prelude,
-        (previous, None),
+        PreviousCheck {
+            archive: previous,
+            world: None,
+        },
         counters,
         output,
     )

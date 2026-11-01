@@ -9,7 +9,8 @@ use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile};
 use super::identity::is_virtual_uri_with_budget;
 use super::paths::{os_str_text_with_budget, path_file_stem_with_budget};
 use super::{
-    ModuleData, PRELUDE, file_key_arc_with_request, path_text_with_request, publish_default,
+    ModuleData, ModuleOrigin, PRELUDE, file_key_arc_with_request, path_text_with_request,
+    publish_default,
 };
 
 pub(crate) fn check_path_role_with_request(
@@ -35,7 +36,17 @@ pub fn analyze_source_with_request(
 ) -> Result<ModuleData, CompilerError> {
     request.poll()?;
     let role = check_role_with_request(request, path)?;
-    db.with_database(|db| analyze(request, db, &role, name, path, source, false))
+    db.with_database(|db| {
+        analyze(
+            request,
+            db,
+            &role,
+            name,
+            path,
+            source,
+            ModuleOrigin::Program,
+        )
+    })
 }
 
 pub fn with_prelude(modules: Vec<ModuleData>) -> Result<Vec<ModuleData>, CompilerError> {
@@ -56,8 +67,8 @@ pub fn with_prelude_with_request(
         super::append_prelude_with_analyzer(
             request,
             &mut modules,
-            &mut |name, path, source, prelude| {
-                analyze(request, db, &role, name, path, source, prelude)
+            &mut |name, path, source, origin| {
+                analyze(request, db, &role, name, path, source, origin)
             },
         )
     })?;
@@ -71,8 +82,9 @@ pub(super) fn analyze(
     name: &str,
     path: &str,
     source: String,
-    standard: bool,
+    origin: ModuleOrigin,
 ) -> Result<ModuleData, CompilerError> {
+    let standard = origin == ModuleOrigin::Standard;
     let input = input(request, db, name, path, source, standard)?;
     analyze_input(request, db, role, input)
 }
@@ -156,15 +168,17 @@ pub(super) fn check_modules_inner(
     check_modules_inner_with_inference(budget, modules, entry, fallback_prelude, None)
 }
 
+pub(crate) struct PreviousCheck<'previous> {
+    pub(crate) archive: Option<&'previous check::InferenceArchive>,
+    pub(crate) world: Option<(&'previous check::Checked, &'previous [ModuleData])>,
+}
+
 pub(crate) fn check_modules_recording_with_world_inner(
     budget: &dyn Budget,
     modules: &[ModuleData],
     entry: usize,
     fallback_prelude: Option<&ModuleData>,
-    previous: (
-        Option<&check::InferenceArchive>,
-        Option<(&check::Checked, &[ModuleData])>,
-    ),
+    previous: PreviousCheck<'_>,
     counters: &check::InferenceCounters,
     output: &mut Option<check::InferenceArchive>,
 ) -> Result<check::PreparedChecked, CompilerError> {
@@ -176,9 +190,9 @@ pub(crate) fn check_modules_recording_with_world_inner(
     check::with_inference_sources(budget, modules, fallback, |sources| {
         let mut inference = check::InferenceRequest {
             sources,
-            previous: previous.0,
+            previous: previous.archive,
             previous_world: previous
-                .1
+                .world
                 .map(|(checked, previous_modules)| check::WorldReuse {
                     checked,
                     previous_modules,

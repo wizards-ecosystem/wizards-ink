@@ -257,10 +257,10 @@ fn check_work_recording(
         &modules,
         inputs.entry,
         sources.fallback(),
-        (
-            previous.and_then(|program| program.inference.as_ref()),
-            previous.map(|program| (program.checked.as_ref(), program.modules.as_slice())),
-        ),
+        project::PreviousCheck {
+            archive: previous.and_then(|program| program.inference.as_ref()),
+            world: previous.map(|program| (program.checked.as_ref(), program.modules.as_slice())),
+        },
         &db.query_counters().inference,
         &mut inference,
     );

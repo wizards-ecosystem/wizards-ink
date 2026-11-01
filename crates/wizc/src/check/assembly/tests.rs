@@ -182,7 +182,7 @@ fn conformance_body_edit_retains_fresh_coordinate_and_binding_identities() {
             modules,
             0,
             None,
-            (archive, world),
+            project::PreviousCheck { archive, world },
             &counters,
             &mut next,
         )

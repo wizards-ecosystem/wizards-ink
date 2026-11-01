@@ -1709,7 +1709,10 @@ fn previous_world_is_shared_only_after_complete_body_coordinate_proof() {
             &next,
             0,
             None,
-            (archive.as_ref(), Some((&checked, &modules))),
+            project::PreviousCheck {
+                archive: archive.as_ref(),
+                world: Some((&checked, &modules)),
+            },
             &counters,
             &mut next_archive,
         )

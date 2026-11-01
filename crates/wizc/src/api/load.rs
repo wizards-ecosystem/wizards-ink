@@ -7,7 +7,7 @@ use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
 };
 use crate::db::{AnalysisRole, ModuleFile, Program, Versions};
-use crate::project::{self, ModuleData};
+use crate::project::{self, ModuleData, ModuleOrigin};
 
 use super::{ProgramView, Session, copy_temporary_text, positions, publish_default};
 
@@ -34,7 +34,7 @@ impl DatabaseModules {
         name: &str,
         path: &str,
         source: String,
-        prelude: bool,
+        origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
         let control = request.control();
         let required = self
@@ -45,7 +45,14 @@ impl DatabaseModules {
         request.reserve_vec(&mut self.files, &mut self.capacity, required)?;
         control.charge_work(1)?;
         let db = self.db.database();
-        let module = project::module_input(request, db, name, path, source, prelude)?;
+        let module = project::module_input(
+            request,
+            db,
+            name,
+            path,
+            source,
+            origin == ModuleOrigin::Standard,
+        )?;
         self.files.push(module);
         request
             .analyze_in(db, module, &self.role)?
@@ -86,7 +93,7 @@ impl Session {
             request,
             entry,
             sources,
-            &mut |name, path, source, prelude| inputs.analyze(request, name, path, source, prelude),
+            &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
         )?;
         Self::assemble_loaded_database(request, inputs, modules, 0, false)
     }
@@ -118,7 +125,7 @@ impl Session {
             root,
             entry,
             sources,
-            &mut |name, path, source, prelude| inputs.analyze(request, name, path, source, prelude),
+            &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
         )?;
         Self::assemble_loaded_database(request, inputs, modules, 0, false)
     }
@@ -189,7 +196,7 @@ impl Session {
             confined,
             root,
             sources,
-            &mut |name, path, source, prelude| inputs.analyze(request, name, path, source, prelude),
+            &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
         )?;
         Self::assemble_loaded_database(request, inputs, modules, entry, true)
     }
@@ -317,8 +324,8 @@ impl Session {
         request.poll()?;
         let mut inputs = DatabaseModules::new(role);
         let analyzed = {
-            let mut analyze = |name: &str, path: &str, source, prelude| {
-                inputs.analyze(request, name, path, source, prelude)
+            let mut analyze = |name: &str, path: &str, source, origin| {
+                inputs.analyze(request, name, path, source, origin)
             };
             analyze_temporary_modules(request, modules, &mut analyze)?
         };
@@ -351,8 +358,8 @@ impl Session {
         let role = project::check_path_role_with_request(request, root)?;
         let mut inputs = DatabaseModules::new(role);
         let loaded = {
-            let mut analyze = |name: &str, path: &str, source: String, prelude: bool| {
-                inputs.analyze(request, name, path, source, prelude)
+            let mut analyze = |name: &str, path: &str, source: String, origin: ModuleOrigin| {
+                inputs.analyze(request, name, path, source, origin)
             };
             if recover_load {
                 project::load_project_recoverable_with_analyzer(
@@ -450,7 +457,7 @@ fn assemble_buffer_with_analyzer(
 fn analyze_temporary_modules(
     request: &CompilerRequest,
     modules: Vec<ModuleData>,
-    analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
+    analyze: &mut impl FnMut(&str, &str, String, ModuleOrigin) -> Result<ModuleData, CompilerError>,
 ) -> Result<Vec<ModuleData>, CompilerError> {
     project::admit_module_data_collection_owner(request)?;
     let mut analyzed = Vec::new();
@@ -459,10 +466,14 @@ fn analyze_temporary_modules(
         request.reserve_vec(&mut analyzed, &mut capacity, modules.len())?;
         for mut module in modules {
             request.control().charge_work(1)?;
-            let standard = module.is_standard();
+            let origin = if module.is_standard() {
+                ModuleOrigin::Standard
+            } else {
+                ModuleOrigin::Program
+            };
             project::admit_module_data_owner(request)?;
             let source = std::mem::take(&mut module.source);
-            let module = analyze(module.input_name(), &module.path, source, standard)?;
+            let module = analyze(module.input_name(), &module.path, source, origin)?;
             request.control().charge_work(1)?;
             analyzed.push(module);
         }

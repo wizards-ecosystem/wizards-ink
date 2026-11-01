@@ -24,7 +24,13 @@ use super::{
 use access::{AmbientSourceAccess, InvalidSource, SourceAccess};
 
 type ModuleAnalyzer<'load> =
-    dyn FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError> + 'load;
+    dyn FnMut(&str, &str, String, ModuleOrigin) -> Result<ModuleData, CompilerError> + 'load;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModuleOrigin {
+    Standard,
+    Program,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LoadFailureMode {
@@ -58,10 +64,10 @@ impl LoadedModules<'_, '_> {
         name: &str,
         path: &str,
         source: String,
-        standard: bool,
+        origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
         admit_module_data_owner(request)?;
-        (self.analyze)(name, path, source, standard)
+        (self.analyze)(name, path, source, origin)
     }
 
     fn push(&mut self, request: &CompilerRequest, module: ModuleData) -> Result<(), CompilerError> {
@@ -93,7 +99,13 @@ impl LoadedModules<'_, '_> {
     ) -> Result<(), CompilerError> {
         request.admit_source(standard.path, standard.text)?;
         let source = copy_owned_text(request.control(), standard.text)?;
-        let module = self.analyze_owned(request, standard.name, standard.path, source, true)?;
+        let module = self.analyze_owned(
+            request,
+            standard.name,
+            standard.path,
+            source,
+            ModuleOrigin::Standard,
+        )?;
         self.push(request, module)
     }
 }
@@ -121,7 +133,8 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         let source = self.read_source(entry)?;
         let name = module_name_with_request(request, entry, self.failure)?;
         let path = path_text_with_request(request, entry)?;
-        let entry_module = loaded_modules.analyze_owned(request, &name, &path, source, false)?;
+        let entry_module =
+            loaded_modules.analyze_owned(request, &name, &path, source, ModuleOrigin::Program)?;
         retire_text(request.control(), &path)?;
         let search_directories = program_search_directories(request, entry)?;
         self.retire_entry_matches(&search_directories, &name)?;
@@ -273,7 +286,8 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         let name = copy_owned_text(meter, import)?;
         insert_loaded(request, loaded, loaded_capacity, name)?;
         let path = path_text_with_request(request, &path)?;
-        let module = modules.analyze_owned(request, import, &path, source, false)?;
+        let module =
+            modules.analyze_owned(request, import, &path, source, ModuleOrigin::Program)?;
         modules.push(request, module)?;
         retire_text(meter, &path)?;
         charge_path_retirement_walk(request)?;
@@ -501,7 +515,13 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             }
             let source = self.read_source(path)?;
             let rendered_path = rendered_path.insert(path_text_with_request(request, path)?);
-            let module = project.analyze_owned(request, &name, rendered_path, source, false)?;
+            let module = project.analyze_owned(
+                request,
+                &name,
+                rendered_path,
+                source,
+                ModuleOrigin::Program,
+            )?;
             project.push(request, module)
         })();
         if request.poll().is_ok() {
@@ -943,8 +963,8 @@ fn with_fresh_analyzer<T>(
     request.control().poll()?;
     let db = RootDatabase::default();
     let role = analysis::check_path_role_with_request(request, path)?;
-    load(&mut |name, path, source, prelude| {
-        db.with_database(|db| analysis::analyze(request, db, &role, name, path, source, prelude))
+    load(&mut |name, path, source, origin| {
+        db.with_database(|db| analysis::analyze(request, db, &role, name, path, source, origin))
     })
 }
 
