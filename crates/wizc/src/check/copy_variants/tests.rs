@@ -394,8 +394,8 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
                 &stopped,
                 crate::check::output::ExecutionTargets {
                     modules: &mut target,
-                    replacement: &mut target_replacement,
-                    copy: &mut target_copy,
+                    replacement_plan: &mut target_replacement,
+                    copy_plan: &mut target_copy,
                 },
                 next_modules,
                 next_replacement,

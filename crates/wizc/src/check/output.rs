@@ -1,19 +1,29 @@
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, Prepaid, RetirementPermit, copy_text};
-use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::ast;
+use crate::compiler_control::materialize::{
+    Budget, Prepaid, RetirementPermit, copy_text, format_text,
+};
+use crate::compiler_control::{CompilerError, CompilerRequest, LOGICAL_SLOT_BYTES};
+use crate::diagnostics::{Diagnostic, Severity};
+use crate::project::ModuleData;
+use crate::span::Span;
 
 use super::const_graph::ConstGraph;
 use super::effects::EffectAnalysis;
 use super::infer::{PreparedDiagnosticCapacity, TableStorage};
 use super::transaction::TransferredVec;
 use super::transaction::retire::{
-    Retirement, Transferred, add, optional_retirement_work, prepare_diagnostic, prepare_transfer,
-    prepare_transfer_with, record, remap,
+    self, Retirement, TransferProducer, Transferred, add, admit, optional_retirement_work,
+    prepare_diagnostic, prepare_transfer, prepare_transfer_with, record, remap,
 };
-use super::types::Ty;
 use super::types::materialize::Controlled;
-use super::{AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTables};
+use super::types::{FnId, ModuleId, PrepaidTy, Ty};
+use super::world::World;
+use super::{
+    AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTables, copy_variants,
+    replacement,
+};
 
 const MODULE_TABLE_RETIREMENT_WORK: u64 = 29;
 const EXECUTION_MODULE_RETIREMENT_WORK: u64 = 8;
@@ -64,28 +74,28 @@ impl CheckedProducer<'_> {
 }
 
 pub(super) struct CheckedParts {
-    pub(super) world: Arc<super::world::World>,
+    pub(super) world: Arc<World>,
     pub(super) module_tables: Transferred<Vec<ModuleTables>>,
     pub(super) table_storage: Transferred<Vec<TableStorage>>,
     pub(super) const_tys: Transferred<Vec<Ty>>,
     pub(super) effects: EffectAnalysis,
-    pub(super) entry: Transferred<super::types::ModuleId>,
+    pub(super) entry: Transferred<ModuleId>,
     pub(super) main: Transferred<Option<MainEntry>>,
     pub(super) const_graph: ConstGraph,
 }
 
 struct PartialChecked {
-    world: Arc<super::world::World>,
+    world: Arc<World>,
     module_tables: Vec<ModuleTables>,
     table_storage: Vec<TableStorage>,
     const_tys: Vec<Ty>,
     effects: EffectAnalysis,
-    entry: super::types::ModuleId,
+    entry: ModuleId,
     main: Option<MainEntry>,
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
-    replacement_plan: Option<super::replacement::Plan>,
-    copy_plan: Option<super::copy_variants::Plan>,
+    replacement_plan: Option<replacement::Plan>,
+    copy_plan: Option<copy_variants::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -118,8 +128,8 @@ impl PreparedChecked {
     pub(crate) fn bind_execution_modules(
         self,
         budget: &dyn Budget,
-        modules: &[crate::project::ModuleData],
-        fallback: Option<&crate::project::ModuleData>,
+        modules: &[ModuleData],
+        fallback: Option<&ModuleData>,
     ) -> Result<Self, CompilerError> {
         let Some(count) = modules.len().checked_add(usize::from(fallback.is_some())) else {
             return Err(self.reject_error(budget, budget.overflow_error()));
@@ -128,24 +138,24 @@ impl PreparedChecked {
             let error = budget.stop_error(CompilerError::Invalidated);
             return Err(self.reject_error(budget, error));
         }
-        let replacement = match execution_modules(budget, modules, fallback) {
-            Ok(replacement) => replacement,
+        let execution = match execution_modules(budget, modules, fallback) {
+            Ok(execution) => execution,
             Err(error) => return Err(self.reject_error(budget, error)),
         };
-        let plan = match super::replacement::plan(
+        let replacement_plan = match replacement::plan(
             budget,
             &self.value.as_ref().world,
             modules,
             fallback,
             &self.value.as_ref().module_tables,
         ) {
-            Ok(plan) => plan,
+            Ok(replacement_plan) => replacement_plan,
             Err(error) => {
-                let error = replacement.reject_in(budget, error);
+                let error = execution.reject_in(budget, error);
                 return Err(self.reject_error(budget, error));
             }
         };
-        let copy_plan = match super::copy_variants::plan(
+        let copy_plan = match copy_variants::plan(
             budget,
             &self.value.as_ref().world,
             modules,
@@ -154,8 +164,8 @@ impl PreparedChecked {
         ) {
             Ok(copy_plan) => copy_plan,
             Err(error) => {
-                let error = plan.reject_in(budget, error);
-                let error = replacement.reject_in(budget, error);
+                let error = replacement_plan.reject_in(budget, error);
+                let error = execution.reject_in(budget, error);
                 return Err(self.reject_error(budget, error));
             }
         };
@@ -165,11 +175,11 @@ impl PreparedChecked {
             budget,
             ExecutionTargets {
                 modules: &mut partial.execution_modules,
-                replacement: &mut partial.replacement_plan,
-                copy: &mut partial.copy_plan,
+                replacement_plan: &mut partial.replacement_plan,
+                copy_plan: &mut partial.copy_plan,
             },
-            replacement,
-            plan,
+            execution,
+            replacement_plan,
             copy_plan,
         );
         match result {
@@ -181,13 +191,13 @@ impl PreparedChecked {
     pub(crate) fn with_filename_diagnostics(
         self,
         budget: &dyn Budget,
-        build: impl FnOnce(&mut FilenameDiagnostics) -> Result<(), CompilerError>,
+        fill: impl FnOnce(&mut FilenameDiagnostics) -> Result<(), CompilerError>,
     ) -> Result<Self, CompilerError> {
         let mut diagnostics = match FilenameDiagnostics::new(budget) {
             Ok(diagnostics) => diagnostics,
             Err(error) => return Err(self.reject_error(budget, error)),
         };
-        if let Err(error) = build(&mut diagnostics) {
+        if let Err(error) = fill(&mut diagnostics) {
             let error = diagnostics.reject_error(budget, error);
             return Err(self.reject_error(budget, error));
         }
@@ -247,7 +257,7 @@ impl PreparedChecked {
             execution_identity,
         } = self.value.into_inner();
         drop(table_storage);
-        Ok(ReadyChecked(ReadyPayload {
+        Ok(ReadyChecked(Checked {
             world,
             module_tables,
             const_tys,
@@ -318,30 +328,17 @@ impl std::ops::Deref for PreparedTemporaryChecked {
 }
 
 #[must_use = "publish the checked output"]
-pub(crate) struct ReadyChecked(ReadyPayload);
+pub(crate) struct ReadyChecked(Checked);
 
 impl ReadyChecked {
     pub(crate) fn publish(self) -> Checked {
-        let checked = self.0;
-        Checked {
-            world: checked.world,
-            module_tables: checked.module_tables,
-            const_tys: checked.const_tys,
-            effects: checked.effects,
-            entry: checked.entry,
-            main: checked.main,
-            const_graph: checked.const_graph,
-            execution_modules: checked.execution_modules,
-            replacement_plan: checked.replacement_plan,
-            copy_plan: checked.copy_plan,
-            execution_identity: checked.execution_identity,
-        }
+        self.0
     }
 }
 
 #[must_use = "finish the module-reference scratch owner"]
 pub(crate) struct ModuleReferences<'values> {
-    values: TransferredVec<(String, &'values crate::ast::Module)>,
+    values: TransferredVec<(String, &'values ast::Module)>,
 }
 
 impl<'values> ModuleReferences<'values> {
@@ -355,13 +352,13 @@ impl<'values> ModuleReferences<'values> {
         &mut self,
         budget: &dyn Budget,
         name: &str,
-        module: &'values crate::ast::Module,
+        module: &'values ast::Module,
     ) -> Result<(), CompilerError> {
         self.values
             .try_push_with(budget, || module_reference(budget, name, module))
     }
 
-    pub(crate) fn as_slice(&self) -> &[(String, &'values crate::ast::Module)] {
+    pub(crate) fn as_slice(&self) -> &[(String, &'values ast::Module)] {
         self.values.as_slice()
     }
 
@@ -413,7 +410,7 @@ impl FilenameDiagnostics {
             Some(canonical) => {
                 let result =
                     self.push_noncanonical_message(budget, module, stem, Some(canonical.as_str()));
-                super::transaction::retire::finish(budget, canonical, result)
+                retire::finish(budget, canonical, result)
             }
             None => self.push_noncanonical_message(budget, module, stem, None),
         }
@@ -429,19 +426,19 @@ impl FilenameDiagnostics {
         self.values.try_push_with(budget, || {
             let producer = prepare_diagnostic(
                 budget,
-                crate::diagnostics::Severity::Error,
+                Severity::Error,
                 "noncanonical-name",
-                crate::span::Span::new(0, 0),
+                Span::new(0, 0),
             )?;
             let diagnostic = producer.try_create(|| match canonical {
-                Some(canonical) => crate::compiler_control::materialize::format_text(
+                Some(canonical) => format_text(
                     budget,
                     format_args!(
                         "`{stem}` is not a canonical module filename; use \
                          `{canonical}.wzi` (snake_case)"
                     ),
                 ),
-                None => crate::compiler_control::materialize::format_text(
+                None => format_text(
                     budget,
                     format_args!("`{stem}` is not a canonical module filename (snake_case)"),
                 ),
@@ -473,7 +470,7 @@ impl FilenameDiagnostics {
 
 struct FilenameDiagnostic {
     module: usize,
-    diagnostic: crate::diagnostics::Diagnostic,
+    diagnostic: Diagnostic,
     target_len: usize,
     capacity: PreparedDiagnosticCapacity,
 }
@@ -492,38 +489,24 @@ impl Retirement for FilenameDiagnostic {
     }
 }
 
-struct ReadyPayload {
-    world: Arc<super::world::World>,
-    module_tables: Vec<ModuleTables>,
-    const_tys: Vec<Ty>,
-    effects: EffectAnalysis,
-    entry: super::types::ModuleId,
-    main: Option<MainEntry>,
-    const_graph: ConstGraph,
-    execution_modules: Option<Vec<ExecutionModule>>,
-    replacement_plan: Option<super::replacement::Plan>,
-    copy_plan: Option<super::copy_variants::Plan>,
-    execution_identity: Arc<()>,
-}
-
 pub(super) struct ExecutionTargets<'modules> {
     pub(super) modules: &'modules mut Option<Vec<ExecutionModule>>,
-    pub(super) replacement: &'modules mut Option<super::replacement::Plan>,
-    pub(super) copy: &'modules mut Option<super::copy_variants::Plan>,
+    pub(super) replacement_plan: &'modules mut Option<replacement::Plan>,
+    pub(super) copy_plan: &'modules mut Option<copy_variants::Plan>,
 }
 
 struct CheckedOwners<'owners> {
-    world: &'owners Arc<super::world::World>,
+    world: &'owners Arc<World>,
     module_tables: &'owners [ModuleTables],
     table_storage: Option<&'owners [TableStorage]>,
     const_tys: &'owners [Ty],
     effects: &'owners EffectAnalysis,
-    entry: &'owners super::types::ModuleId,
+    entry: &'owners ModuleId,
     main: Option<&'owners MainEntry>,
     const_graph: &'owners ConstGraph,
     execution_modules: Option<&'owners [ExecutionModule]>,
-    replacement_plan: Option<&'owners super::replacement::Plan>,
-    copy_plan: Option<&'owners super::copy_variants::Plan>,
+    replacement_plan: Option<&'owners replacement::Plan>,
+    copy_plan: Option<&'owners copy_variants::Plan>,
     execution_identity: &'owners Arc<()>,
 }
 
@@ -624,41 +607,19 @@ impl Retirement for ExecutionModule {
     }
 }
 
-impl Retirement for Arc<()> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
+retire::scalars!(Arc<()>, AstIdentity, MainAbi);
 
-impl Retirement for AstIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
-impl Retirement for crate::check::MainAbi {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
-impl Retirement for crate::check::MainEntry {
+impl Retirement for MainEntry {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         record(budget, [&self.function, &self.abi])
     }
 }
 
-pub(super) fn freeze_world(
-    budget: &dyn Budget,
-    world: super::world::World,
-) -> Result<Arc<super::world::World>, CompilerError> {
+pub(super) fn freeze_world(budget: &dyn Budget, world: World) -> Result<Arc<World>, CompilerError> {
     budget.work(1)?;
     budget.nodes(2)?;
-    budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-    super::transaction::retire::admit(budget, 2, || Arc::new(world))
+    budget.storage(LOGICAL_SLOT_BYTES)?;
+    admit(budget, 2, || Arc::new(world))
 }
 
 pub(super) fn prepare_checked(budget: &dyn Budget) -> Result<CheckedProducer<'_>, CompilerError> {
@@ -678,27 +639,26 @@ pub(super) fn table_storage(
 }
 
 pub(super) fn module_id(
-    producer: super::transaction::retire::TransferProducer<'_, super::types::ModuleId>,
-    value: super::types::ModuleId,
-) -> Result<Transferred<super::types::ModuleId>, CompilerError> {
+    producer: TransferProducer<'_, ModuleId>,
+    value: ModuleId,
+) -> Result<Transferred<ModuleId>, CompilerError> {
     producer.create(|| value)
 }
 
 pub(super) fn prepare_module_id(
     budget: &dyn Budget,
-) -> Result<super::transaction::retire::TransferProducer<'_, super::types::ModuleId>, CompilerError>
-{
+) -> Result<TransferProducer<'_, ModuleId>, CompilerError> {
     prepare_transfer_with(budget, 1)
 }
 
 pub(super) fn module_reference<'module>(
     budget: &dyn Budget,
     name: &str,
-    module: &'module crate::ast::Module,
-) -> Result<Transferred<(String, &'module crate::ast::Module)>, CompilerError> {
+    module: &'module ast::Module,
+) -> Result<Transferred<(String, &'module ast::Module)>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    prepare_transfer::<(String, &crate::ast::Module)>(budget)?
+    prepare_transfer::<(String, &ast::Module)>(budget)?
         .try_create(|| Ok((copy_text(budget, name)?, module)))
 }
 
@@ -710,7 +670,7 @@ pub(super) fn no_main(
 
 pub(super) fn main_entry(
     budget: &dyn Budget,
-    function: super::types::FnId,
+    function: FnId,
     abi: MainAbi,
 ) -> Result<Transferred<Option<MainEntry>>, CompilerError> {
     prepare_transfer_with(budget, MAIN_RETIREMENT_WORK)?
@@ -757,7 +717,7 @@ pub(super) fn module_table(
     prepare_transfer_with(budget, MODULE_TABLE_RETIREMENT_WORK)?.create(ModuleTables::default)
 }
 
-pub(super) fn const_types(
+pub(super) fn const_tys(
     budget: &dyn Budget,
     count: usize,
 ) -> Result<Transferred<Vec<Ty>>, CompilerError> {
@@ -778,7 +738,7 @@ pub(super) fn const_types(
 pub(super) fn replace_const_type(
     budget: &dyn Budget,
     target: &mut Ty,
-    replacement: super::types::PrepaidTy,
+    replacement: PrepaidTy,
 ) -> Result<(), CompilerError> {
     let prepared = target
         .retirement_work_in(budget)
@@ -795,8 +755,8 @@ pub(super) fn replace_const_type(
 
 pub(super) fn execution_modules(
     budget: &dyn Budget,
-    modules: &[crate::project::ModuleData],
-    fallback: Option<&crate::project::ModuleData>,
+    modules: &[ModuleData],
+    fallback: Option<&ModuleData>,
 ) -> Result<Transferred<Vec<ExecutionModule>>, CompilerError> {
     let mut bound = TransferredVec::new(budget)?;
     let result = (|| {
@@ -817,36 +777,31 @@ pub(super) fn execution_modules(
 pub(super) fn replace_execution_modules(
     budget: &dyn Budget,
     targets: ExecutionTargets<'_>,
-    replacement: Transferred<Vec<ExecutionModule>>,
-    plan: Transferred<super::replacement::Plan>,
-    copy_plan: Transferred<super::copy_variants::Plan>,
+    execution: Transferred<Vec<ExecutionModule>>,
+    replacement_plan: Transferred<replacement::Plan>,
+    copy_plan: Transferred<copy_variants::Plan>,
 ) -> Result<(), CompilerError> {
-    let ExecutionTargets {
-        modules,
-        replacement: replacement_plan,
-        copy,
-    } = targets;
     let prepared = (|| {
         budget.work(1)?;
-        if let Some(previous) = modules.as_ref() {
+        if let Some(previous) = targets.modules.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = replacement_plan.as_ref() {
+        if let Some(previous) = targets.replacement_plan.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = copy.as_ref() {
+        if let Some(previous) = targets.copy_plan.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
         budget.poll()
     })();
     if let Err(error) = prepared {
         let error = copy_plan.reject_in(budget, error);
-        let error = replacement.reject_in(budget, error);
-        return Err(plan.reject_in(budget, error));
+        let error = execution.reject_in(budget, error);
+        return Err(replacement_plan.reject_in(budget, error));
     }
-    *modules = Some(replacement.into_inner());
-    *replacement_plan = Some(plan.into_inner());
-    *copy = Some(copy_plan.into_inner());
+    *targets.modules = Some(execution.into_inner());
+    *targets.replacement_plan = Some(replacement_plan.into_inner());
+    *targets.copy_plan = Some(copy_plan.into_inner());
     Ok(())
 }
 
@@ -914,11 +869,11 @@ fn publish_filename_diagnostics(
 
 fn execution_module(
     budget: &dyn Budget,
-    module: &crate::project::ModuleData,
+    module: &ModuleData,
 ) -> Result<Transferred<ExecutionModule>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+    budget.storage(LOGICAL_SLOT_BYTES)?;
     let producer = prepare_transfer_with(budget, EXECUTION_MODULE_RETIREMENT_WORK)?;
     producer.try_create(|| {
         let name = copy_text(budget, &module.name)?;
@@ -927,7 +882,7 @@ fn execution_module(
         let mut malformed = false;
         module.visit_frontend_diagnostics_in(budget, |diagnostic| {
             budget.work(1)?;
-            malformed |= diagnostic.severity == crate::diagnostics::Severity::Error;
+            malformed |= diagnostic.severity == Severity::Error;
             Ok(())
         })?;
         Ok(ExecutionModule {

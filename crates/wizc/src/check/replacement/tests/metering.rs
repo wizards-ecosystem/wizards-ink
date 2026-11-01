@@ -219,8 +219,8 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
                 &stopped,
                 crate::check::output::ExecutionTargets {
                     modules: &mut target,
-                    replacement: &mut target_plan,
-                    copy: &mut target_copy,
+                    replacement_plan: &mut target_plan,
+                    copy_plan: &mut target_copy,
                 },
                 next_modules,
                 next_plan,

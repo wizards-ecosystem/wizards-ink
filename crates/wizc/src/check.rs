@@ -1044,7 +1044,7 @@ fn check_all(
     // Consts first, in dependency order: their types feed everything else.
     let const_graph =
         const_graph::check(budget, &world, modules, phase.tables, phase.table_storage)?;
-    let mut const_tys = output::const_types(budget, world.consts.len())?;
+    let mut const_tys = output::const_tys(budget, world.consts.len())?;
     let mut recording = inference
         .as_deref()
         .map(|request| {

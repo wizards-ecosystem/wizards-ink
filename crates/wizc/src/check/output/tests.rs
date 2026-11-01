@@ -170,7 +170,7 @@ fn prepared_fixture(
         tables.push(budget, module_table(budget)?)?;
         storage.push(budget, table_storage(budget)?)?;
     }
-    let const_tys = const_types(budget, 1)?;
+    let const_tys = const_tys(budget, 1)?;
     let effects = empty_effect_analysis(budget)?;
     let mut graph_tables = [];
     let graph_storage = [];
@@ -912,8 +912,8 @@ fn replacement_preserves_the_original_until_publication() {
         &budget,
         ExecutionTargets {
             modules: &mut target,
-            replacement: &mut target_plan,
-            copy: &mut target_copy,
+            replacement_plan: &mut target_plan,
+            copy_plan: &mut target_copy,
         },
         first,
         first_plan,
@@ -933,8 +933,8 @@ fn replacement_preserves_the_original_until_publication() {
             &cancelled,
             ExecutionTargets {
                 modules: &mut target,
-                replacement: &mut target_plan,
-                copy: &mut target_copy,
+                replacement_plan: &mut target_plan,
+                copy_plan: &mut target_copy,
             },
             replacement,
             replacement_plan,
@@ -974,8 +974,8 @@ fn paired_replacement_keeps_option_shells_and_retires_old_payloads() {
         &budget,
         ExecutionTargets {
             modules: &mut target,
-            replacement: &mut target_plan,
-            copy: &mut target_copy,
+            replacement_plan: &mut target_plan,
+            copy_plan: &mut target_copy,
         },
         first,
         first_plan,
@@ -993,8 +993,8 @@ fn paired_replacement_keeps_option_shells_and_retires_old_payloads() {
         &budget,
         ExecutionTargets {
             modules: &mut target,
-            replacement: &mut target_plan,
-            copy: &mut target_copy,
+            replacement_plan: &mut target_plan,
+            copy_plan: &mut target_copy,
         },
         second,
         second_plan,
@@ -1007,7 +1007,7 @@ fn paired_replacement_keeps_option_shells_and_retires_old_payloads() {
 #[test]
 fn const_type_shells_and_elements_are_transferred() {
     let budget = CompilerControl::new(CompilerProfile::default());
-    let types = const_types(&budget, 3).unwrap();
+    let types = const_tys(&budget, 3).unwrap();
     assert_eq!(types.as_ref(), &[Ty::Error, Ty::Error, Ty::Error]);
     types.retire_in(&budget).unwrap();
 }
