@@ -251,6 +251,14 @@ pub fn execute_with_limits<P: Platform>(
     platform: &mut P,
     limits: ExecutionLimits,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
+    let (frames, budget) = entry_state(image, limits)?;
+    dispatch(image, platform, frames, budget)
+}
+
+fn entry_state<E>(
+    image: &Image,
+    limits: ExecutionLimits,
+) -> Result<(Vec<Frame>, ExecutionBudget), ExecutionError<E>> {
     let entry = image.entry();
     admit_call(limits, 0, entry, None)?;
     let entry_registers = image
@@ -273,13 +281,21 @@ pub fn execute_with_limits<P: Platform>(
         registers,
         return_to: None,
     });
-
-    let mut budget = ExecutionBudget {
+    let budget = ExecutionBudget {
         limits,
         remaining_steps: limits.max_steps,
         live_registers,
         remaining_output_bytes: limits.max_output_bytes,
     };
+    Ok((frames, budget))
+}
+
+fn dispatch<P: Platform>(
+    image: &Image,
+    platform: &mut P,
+    mut frames: Vec<Frame>,
+    mut budget: ExecutionBudget,
+) -> Result<Outcome, ExecutionError<P::Error>> {
     loop {
         budget.step().map_err(ExecutionError::Trap)?;
         let instruction = {
@@ -564,14 +580,8 @@ fn equal<E>(image: &Image, lhs: Value, rhs: Value) -> Result<bool, ExecutionErro
         (Value::Int(lhs), Value::Int(rhs)) => Ok(lhs == rhs),
         (Value::Bool(lhs), Value::Bool(rhs)) => Ok(lhs == rhs),
         (Value::String(lhs), Value::String(rhs)) => {
-            let lhs = image
-                .strings()
-                .get(lhs as usize)
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-            let rhs = image
-                .strings()
-                .get(rhs as usize)
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+            let lhs = string_at(image, lhs)?;
+            let rhs = string_at(image, rhs)?;
             Ok(lhs == rhs)
         }
         (Value::Unit, Value::Unit) => Ok(true),
@@ -590,14 +600,8 @@ fn comparison<E>(
     let ordering = match (read(frames, lhs)?, read(frames, rhs)?) {
         (Value::Int(lhs), Value::Int(rhs)) => lhs.cmp(&rhs),
         (Value::String(lhs), Value::String(rhs)) => {
-            let lhs = image
-                .strings()
-                .get(lhs as usize)
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-            let rhs = image
-                .strings()
-                .get(rhs as usize)
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+            let lhs = string_at(image, lhs)?;
+            let rhs = string_at(image, rhs)?;
             lhs.cmp(rhs)
         }
         _ => return Err(ExecutionError::Trap(Trap::TypeMismatch)),
@@ -687,10 +691,7 @@ fn call_builtin<P: Platform>(
     budget: &mut ExecutionBudget,
 ) -> Result<(), ExecutionError<P::Error>> {
     let string = match read(frames, arguments)? {
-        Value::String(index) => image
-            .strings()
-            .get(index as usize)
-            .ok_or(ExecutionError::Trap(Trap::InvalidState))?,
+        Value::String(index) => string_at(image, index)?,
         _ => return Err(ExecutionError::Trap(Trap::TypeMismatch)),
     };
     match builtin {
@@ -734,4 +735,12 @@ fn write_register<E>(
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
     *slot = value;
     Ok(())
+}
+
+fn string_at<E>(image: &Image, index: u32) -> Result<&str, ExecutionError<E>> {
+    image
+        .strings()
+        .get(index as usize)
+        .map(String::as_str)
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))
 }

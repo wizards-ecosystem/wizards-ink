@@ -38,28 +38,22 @@ impl<'bytes> Cursor<'bytes> {
         Ok(value)
     }
 
-    fn u16(&mut self) -> Result<u16, DecodeError> {
-        let bytes: [u8; 2] = self
-            .take(2)?
+    fn array<const LENGTH: usize>(&mut self) -> Result<[u8; LENGTH], DecodeError> {
+        self.take(LENGTH)?
             .try_into()
-            .map_err(|_| DecodeError::Truncated)?;
-        Ok(u16::from_le_bytes(bytes))
+            .map_err(|_| DecodeError::Truncated)
+    }
+
+    fn u16(&mut self) -> Result<u16, DecodeError> {
+        Ok(u16::from_le_bytes(self.array()?))
     }
 
     fn u32(&mut self) -> Result<u32, DecodeError> {
-        let bytes: [u8; 4] = self
-            .take(4)?
-            .try_into()
-            .map_err(|_| DecodeError::Truncated)?;
-        Ok(u32::from_le_bytes(bytes))
+        Ok(u32::from_le_bytes(self.array()?))
     }
 
     fn i64(&mut self) -> Result<i64, DecodeError> {
-        let bytes: [u8; 8] = self
-            .take(8)?
-            .try_into()
-            .map_err(|_| DecodeError::Truncated)?;
-        Ok(i64::from_le_bytes(bytes))
+        Ok(i64::from_le_bytes(self.array()?))
     }
 
     fn count(&mut self) -> Result<usize, DecodeError> {
@@ -217,67 +211,8 @@ pub fn decode(bytes: &[u8]) -> Result<Image, DecodeError> {
         .ok_or(DecodeError::Truncated)?;
     cursor.require(minimum_sections)?;
 
-    let mut strings = Vec::new();
-    strings
-        .try_reserve_exact(string_count)
-        .map_err(|_| DecodeError::AllocationFailed)?;
-    for _ in 0..string_count {
-        let length = cursor.count()?;
-        let source = cursor.take(length)?;
-        let mut owned = Vec::new();
-        owned
-            .try_reserve_exact(length)
-            .map_err(|_| DecodeError::AllocationFailed)?;
-        owned.extend_from_slice(source);
-        strings.push(String::from_utf8(owned).map_err(|_| DecodeError::InvalidUtf8)?);
-    }
-
-    let mut bodies = Vec::new();
-    cursor.require(body_count.checked_mul(13).ok_or(DecodeError::Truncated)?)?;
-    bodies
-        .try_reserve_exact(body_count)
-        .map_err(|_| DecodeError::AllocationFailed)?;
-    let mut total_instructions = 0_usize;
-    for _ in 0..body_count {
-        let params = cursor.count()?;
-        let registers = cursor.u32()?;
-        if params > registers as usize {
-            return Err(DecodeError::InvalidImage(
-                ValidationError::ParametersExceedRegisters,
-            ));
-        }
-        let result = decode_value_type(cursor.u8()?)?;
-        let parameter_count = params;
-        cursor.require(
-            parameter_count
-                .checked_add(4)
-                .ok_or(DecodeError::Truncated)?,
-        )?;
-        let mut parameters = Vec::new();
-        parameters
-            .try_reserve_exact(parameter_count)
-            .map_err(|_| DecodeError::AllocationFailed)?;
-        for _ in 0..parameter_count {
-            parameters.push(decode_value_type(cursor.u8()?)?);
-        }
-        let instruction_count = cursor.count()?;
-        total_instructions = total_instructions
-            .checked_add(instruction_count)
-            .ok_or(DecodeError::CountOutOfBounds)?;
-        if total_instructions > MAX_ITEMS {
-            return Err(DecodeError::CountOutOfBounds);
-        }
-        cursor.require(instruction_count)?;
-        let mut code = Vec::new();
-        code.try_reserve_exact(instruction_count)
-            .map_err(|_| DecodeError::AllocationFailed)?;
-        for _ in 0..instruction_count {
-            code.push(decode_instruction(&mut cursor)?);
-        }
-        bodies.push(
-            Body::new(parameters, result, registers, code).map_err(DecodeError::InvalidImage)?,
-        );
-    }
+    let strings = decode_strings(&mut cursor, string_count)?;
+    let bodies = decode_bodies(&mut cursor, body_count)?;
     if !cursor.done() {
         return Err(DecodeError::TrailingBytes);
     }
@@ -397,6 +332,166 @@ fn encode_instruction(bytes: &mut Vec<u8>, instruction: Instruction) {
     }
 }
 
+fn decode_strings(cursor: &mut Cursor<'_>, count: usize) -> Result<Vec<String>, DecodeError> {
+    let mut strings = Vec::new();
+    strings
+        .try_reserve_exact(count)
+        .map_err(|_| DecodeError::AllocationFailed)?;
+    for _ in 0..count {
+        let length = cursor.count()?;
+        let source = cursor.take(length)?;
+        let mut owned = Vec::new();
+        owned
+            .try_reserve_exact(length)
+            .map_err(|_| DecodeError::AllocationFailed)?;
+        owned.extend_from_slice(source);
+        strings.push(String::from_utf8(owned).map_err(|_| DecodeError::InvalidUtf8)?);
+    }
+    Ok(strings)
+}
+
+fn decode_bodies(cursor: &mut Cursor<'_>, count: usize) -> Result<Vec<Body>, DecodeError> {
+    let mut bodies = Vec::new();
+    cursor.require(count.checked_mul(13).ok_or(DecodeError::Truncated)?)?;
+    bodies
+        .try_reserve_exact(count)
+        .map_err(|_| DecodeError::AllocationFailed)?;
+    let mut total_instructions = 0_usize;
+    for _ in 0..count {
+        bodies.push(decode_body(cursor, &mut total_instructions)?);
+    }
+    Ok(bodies)
+}
+
+fn add_length(length: &mut usize, additional: usize) -> Result<(), EncodeError> {
+    *length = length
+        .checked_add(additional)
+        .ok_or(EncodeError::TooLarge)?;
+    if *length > MAX_ARTIFACT_BYTES || *length > u32::MAX as usize {
+        return Err(EncodeError::TooLarge);
+    }
+    Ok(())
+}
+
+const fn instruction_length(instruction: Instruction) -> usize {
+    use Instruction as I;
+    match instruction {
+        I::Nop => 1,
+        I::Int { .. } => 13,
+        I::Bool { .. } => 6,
+        I::String { .. }
+        | I::Copy { .. }
+        | I::Move { .. }
+        | I::NegateInt { .. }
+        | I::Not { .. }
+        | I::JumpIfFalse { .. }
+        | I::JumpIfTrue { .. } => 9,
+        I::Unit { .. } | I::Release { .. } | I::Jump { .. } | I::Return { .. } => 5,
+        I::AddInt { .. }
+        | I::SubInt { .. }
+        | I::MulInt { .. }
+        | I::DivInt { .. }
+        | I::RemInt { .. }
+        | I::Equal { .. }
+        | I::NotEqual { .. }
+        | I::Less { .. }
+        | I::LessEqual { .. }
+        | I::Greater { .. }
+        | I::GreaterEqual { .. } => 13,
+        I::AddIntImmediate { .. }
+        | I::SubIntImmediate { .. }
+        | I::MulIntImmediate { .. }
+        | I::DivIntImmediate { .. }
+        | I::RemIntImmediate { .. }
+        | I::Call {
+            callee: Callee::Body(_),
+            ..
+        } => 17,
+        I::Call {
+            callee: Callee::Builtin(_),
+            ..
+        } => 14,
+    }
+}
+
+fn push_i64(bytes: &mut Vec<u8>, value: i64) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+fn unary(bytes: &mut Vec<u8>, opcode: u8, value: u32) {
+    bytes.push(opcode);
+    push_u32(bytes, value);
+}
+
+fn binary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32) {
+    bytes.push(opcode);
+    push_u32(bytes, first);
+    push_u32(bytes, second);
+}
+
+fn ternary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32, third: u32) {
+    bytes.push(opcode);
+    push_u32(bytes, first);
+    push_u32(bytes, second);
+    push_u32(bytes, third);
+}
+
+fn immediate(bytes: &mut Vec<u8>, opcode: u8, dst: u32, src: u32, value: i64) {
+    bytes.push(opcode);
+    push_u32(bytes, dst);
+    push_u32(bytes, src);
+    push_i64(bytes, value);
+}
+
+fn encode_builtin(builtin: Builtin) -> u8 {
+    match builtin {
+        Builtin::Print => 0,
+        Builtin::Eprint => 1,
+        Builtin::Panic => 2,
+    }
+}
+
+fn decode_body(
+    cursor: &mut Cursor<'_>,
+    total_instructions: &mut usize,
+) -> Result<Body, DecodeError> {
+    let parameter_count = cursor.count()?;
+    let registers = cursor.u32()?;
+    if parameter_count > registers as usize {
+        return Err(DecodeError::InvalidImage(
+            ValidationError::ParametersExceedRegisters,
+        ));
+    }
+    let result = decode_value_type(cursor.u8()?)?;
+    cursor.require(
+        parameter_count
+            .checked_add(4)
+            .ok_or(DecodeError::Truncated)?,
+    )?;
+    let mut parameters = Vec::new();
+    parameters
+        .try_reserve_exact(parameter_count)
+        .map_err(|_| DecodeError::AllocationFailed)?;
+    for _ in 0..parameter_count {
+        parameters.push(decode_value_type(cursor.u8()?)?);
+    }
+    let instruction_count = cursor.count()?;
+    *total_instructions = total_instructions
+        .checked_add(instruction_count)
+        .ok_or(DecodeError::CountOutOfBounds)?;
+    if *total_instructions > MAX_ITEMS {
+        return Err(DecodeError::CountOutOfBounds);
+    }
+    cursor.require(instruction_count)?;
+    let mut code = Vec::new();
+    code.try_reserve_exact(instruction_count)
+        .map_err(|_| DecodeError::AllocationFailed)?;
+    for _ in 0..instruction_count {
+        code.push(decode_instruction(cursor)?);
+    }
+    Body::new(parameters, result, registers, code).map_err(DecodeError::InvalidImage)
+}
+
 fn decode_value_type(value: u8) -> Result<ValueType, DecodeError> {
     match value {
         0 => Ok(ValueType::Int),
@@ -497,94 +592,6 @@ fn decode_instruction(cursor: &mut Cursor<'_>) -> Result<Instruction, DecodeErro
         31 => I::Return { src: cursor.u32()? },
         _ => return Err(DecodeError::UnknownOpcode),
     })
-}
-
-fn add_length(length: &mut usize, additional: usize) -> Result<(), EncodeError> {
-    *length = length
-        .checked_add(additional)
-        .ok_or(EncodeError::TooLarge)?;
-    if *length > MAX_ARTIFACT_BYTES || *length > u32::MAX as usize {
-        return Err(EncodeError::TooLarge);
-    }
-    Ok(())
-}
-
-const fn instruction_length(instruction: Instruction) -> usize {
-    use Instruction as I;
-    match instruction {
-        I::Nop => 1,
-        I::Int { .. } => 13,
-        I::Bool { .. } => 6,
-        I::String { .. }
-        | I::Copy { .. }
-        | I::Move { .. }
-        | I::NegateInt { .. }
-        | I::Not { .. }
-        | I::JumpIfFalse { .. }
-        | I::JumpIfTrue { .. } => 9,
-        I::Unit { .. } | I::Release { .. } | I::Jump { .. } | I::Return { .. } => 5,
-        I::AddInt { .. }
-        | I::SubInt { .. }
-        | I::MulInt { .. }
-        | I::DivInt { .. }
-        | I::RemInt { .. }
-        | I::Equal { .. }
-        | I::NotEqual { .. }
-        | I::Less { .. }
-        | I::LessEqual { .. }
-        | I::Greater { .. }
-        | I::GreaterEqual { .. } => 13,
-        I::AddIntImmediate { .. }
-        | I::SubIntImmediate { .. }
-        | I::MulIntImmediate { .. }
-        | I::DivIntImmediate { .. }
-        | I::RemIntImmediate { .. }
-        | I::Call {
-            callee: Callee::Body(_),
-            ..
-        } => 17,
-        I::Call {
-            callee: Callee::Builtin(_),
-            ..
-        } => 14,
-    }
-}
-
-fn push_i64(bytes: &mut Vec<u8>, value: i64) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn unary(bytes: &mut Vec<u8>, opcode: u8, value: u32) {
-    bytes.push(opcode);
-    push_u32(bytes, value);
-}
-
-fn binary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32) {
-    bytes.push(opcode);
-    push_u32(bytes, first);
-    push_u32(bytes, second);
-}
-
-fn ternary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32, third: u32) {
-    bytes.push(opcode);
-    push_u32(bytes, first);
-    push_u32(bytes, second);
-    push_u32(bytes, third);
-}
-
-fn immediate(bytes: &mut Vec<u8>, opcode: u8, dst: u32, src: u32, value: i64) {
-    bytes.push(opcode);
-    push_u32(bytes, dst);
-    push_u32(bytes, src);
-    push_i64(bytes, value);
-}
-
-fn encode_builtin(builtin: Builtin) -> u8 {
-    match builtin {
-        Builtin::Print => 0,
-        Builtin::Eprint => 1,
-        Builtin::Panic => 2,
-    }
 }
 
 fn decode_binary(
