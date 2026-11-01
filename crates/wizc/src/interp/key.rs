@@ -154,6 +154,7 @@ impl MapKey {
 
     fn finish_composite(&self, root: usize, values: &mut Vec<Value>) -> Value {
         match &self.arena.nodes[root] {
+            KeyNode::Tuple(items) if items.is_empty() => Value::Unit,
             KeyNode::Tuple(items) => Value::Tuple(Heap::new(take_last(values, items.len()))),
             KeyNode::List(items) => Value::List(WzList::new(take_last(values, items.len()))),
             KeyNode::Deque(items) => Value::Deque(Heap::new(take_last(values, items.len()).into())),

@@ -188,3 +188,12 @@ fn detached_nested_keys_preserve_laws_and_insertion_order_on_a_small_stack() {
         .join()
         .expect("deep detached keys preserve their laws");
 }
+
+#[test]
+fn a_unit_key_reads_back_as_unit() {
+    let key = MapKey::of(&Value::Unit).unwrap();
+    assert!(crate::interp::value::values_equal(
+        &key.to_value(),
+        &Value::Unit
+    ));
+}
