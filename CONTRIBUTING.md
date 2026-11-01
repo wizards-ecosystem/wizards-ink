@@ -13,18 +13,15 @@ for vulnerabilities, follow [SECURITY.md](SECURITY.md).
 
 ## Getting set up
 
-You need four things:
+You need five things:
 
+- Git.
 - [rustup](https://rustup.rs/). The checked-in
   [rust-toolchain.toml](rust-toolchain.toml) selects the exact compiler, components and
   targets used by CI and releases. Cargo metadata declares Rust 1.95 as the consumer floor;
   CI checks the complete target set on that version separately.
-- A system linker, which rustup does not install:
-  on Linux, `cc` from your distribution's `build-essential` or `gcc` package; on macOS,
-  `xcode-select --install`; on Windows, the MSVC build tools the rustup installer offers,
-  or MinGW with the `x86_64-pc-windows-gnu` host.
-  Without one, `cargo build --locked` stops with ``error: linker `cc` not found``
-  (`link.exe` on Windows); install it and run the command again.
+- A system linker, which rustup does not install except on the Windows GNU host;
+  [getting started](README.md#getting-started) gives each system's route and its failure.
 - Python 3.13, which CI pins at 3.13.7, for `scripts/check.py` and the script tests.
 - Node 24.20.0 and pnpm 11.25.0 for the agent reference and site checks that
   `scripts/check.py` runs; [site/README.md](site/README.md#local-development) has the setup.
@@ -210,7 +207,7 @@ self-verification, not an independent gate. CI runs those tests, but does not ev
 task contracts or attach branch-protection or approval rules. When hosted CI is
 unavailable, run the same commands locally and report their outcomes.
 
-When you return to a task, reread the original objective, base, paths, and acceptance
+When you resume a task after any break in the work, reread the original objective, base, paths, and acceptance
 before editing. Only an explicit owner revision, with a new digest, changes the contract;
 a contributor does not widen a task's paths, rewrite its objective, or advance its base.
 
@@ -243,8 +240,8 @@ rules:
 2. **Every decision gets a record** in [docs/decisions/](docs/decisions/), numbered,
    dated, `Status: accepted`, stating the problem, the decision, the rationale, and
    what evidence would justify revisiting it.
-3. **A decision changes only through a superseding record.** To change one, open a superseding
-   ADR that cites *new evidence* (a benchmark, a prototype, real programs that hurt).
+3. **A decision changes only through a superseding or amending record.** To change one, open
+   an ADR that supersedes or amends it and cites *new evidence* (a benchmark, a prototype, real programs that hurt).
    Taste alone doesn't reopen a decision.
 4. **Design from programs inward.** A proposal that changes syntax or semantics must
    include example programs before it includes implementation notes. If the examples

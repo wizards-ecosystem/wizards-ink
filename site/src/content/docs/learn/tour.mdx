@@ -23,8 +23,7 @@ mutation.
 <WizzyExample name="intro" />
 
 `exposed` copies `service` into `next`, pushes a port, and returns the new value. The
-original is untouched, so `wzi run examples/site/intro.wzi`
-([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/intro.wzi)) prints:
+original is untouched, so `wzi run examples/site/intro.wzi` prints:
 
 ```text
 private: [7000]
@@ -60,7 +59,7 @@ nobody maintains them by hand.
 
 `cache_state` asks whether a file exists, so it declares `fs.read`; `main` also prints,
 so it declares `fs.read, io`. The cache file does not exist, and
-`wzi run examples/site/authority.wzi` ([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/authority.wzi))
+`wzi run examples/site/authority.wzi`
 prints `cache: cold`.
 
 Because the compiler knows every program's authority, it can report and check it before
@@ -83,7 +82,7 @@ suspend, and the compiler tracks that without a keyword.
 <WizzyExample name="concurrency" title="concurrency.wzi" />
 
 The two squares are computed on separate tasks and joined in order, and
-`wzi run examples/site/concurrency.wzi` ([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/concurrency.wzi))
+`wzi run examples/site/concurrency.wzi`
 prints `[36, 49]`. If one child panics, the scope cancels its siblings and propagates the
 failure.
 
@@ -102,7 +101,7 @@ memory until the host aborts the process.
 <WizzyExample name="resources" title="resources.wzi" />
 
 `record(&ledger, 42)` borrows the ledger with `inout`; `close(ledger)` consumes it.
-`wzi run examples/site/resources.wzi` ([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/resources.wzi))
+`wzi run examples/site/resources.wzi`
 prints `closed audit with 1 entries`. The standard library ships no resource
 types yet, so `Ledger` stands in for the file handles and sockets that will use the same
 rule.
@@ -115,8 +114,7 @@ program instead of cascading errors.
 
 <WizzyExample name="typed_hole" title="typed_hole.wzi" />
 
-`wzi check examples/site/diagnostics/typed_hole.wzi`
-([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/diagnostics/typed_hole.wzi)) reports the hole as
+`wzi check examples/site/diagnostics/typed_hole.wzi` reports the hole as
 ``warning[hole]: `???` here is Int``. The `fits` query,
 available through `wzi serve`, `wzi lsp`, and `wzi mcp`, ranks expressions that could fill
 it, and a candidate whose effects the enclosing `uses` clause does not allow is not a fit.

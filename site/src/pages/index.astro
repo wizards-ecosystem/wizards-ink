@@ -136,7 +136,8 @@ const structuredData = {
           </p>
           <span class="road-ahead">Road ahead</span>
           <p>
-            Nothing narrows that root and no primitive asks for it yet.
+            Nothing narrows that root and no primitive asks for it yet, so
+            authority below the entry is still ambient.
             Attenuation, capability-taking operations, scoped grants, package
             approval, and dependency authority diffs are planned for the
             roadmap's M2 milestone and are not current security claims.
@@ -266,17 +267,15 @@ const structuredData = {
           <h3>Measured, scoped performance</h3>
           <p>
             Seven native-tier workloads are timed against paired Go programs,
-            and the project's gate asks for at most 1.5x Go's time. The
-            2026-09-02 record, five samples at commit 12e1564 on one Windows
-            machine (Intel Core i7-13700KF, rustc 1.97.1, Go 1.27.0), holds all
-            seven at 0.226x to 1.284x; its slowest rows are same-frame reuse at
-            1.284x, list and map churn at 1.282x, and unique copy-on-write
-            mutation at 1.260x. The gate is not held on the laptop reference
-            machine (Intel Core i7-10510U, Linux, rustc 1.97.1, Go 1.27.0): two
-            samples of five at commit 80cf76c on 2026-10-29 put unique
-            copy-on-write mutation at 2.389x and 2.493x and the 100k green-task
-            fan-out at 1.515x and 1.509x. These native-tier results are not a
-            general speed claim.
+            and the project's gate asks for at most 1.5x Go's time. On one
+            Windows machine (Intel Core i7-13700KF), source-bound records hold all
+            seven rows at commit 12e1564 on 2026-09-02, miss four on 2026-09-23,
+            and hold all seven again at commit bd730d6 on 2026-09-28. The gate is
+            not held on the laptop reference machine (Intel Core i7-10510U,
+            Linux): at commit 80cf76c on 2026-10-29, unique copy-on-write mutation
+            and the 100k green-task fan-out exceed it in both samples, and the
+            other five rows hold. These native-tier results are not a general
+            speed claim.
             {" "}<a href={sitePath("design/evidence/memory-results/")}
               >Read every row</a
             >.

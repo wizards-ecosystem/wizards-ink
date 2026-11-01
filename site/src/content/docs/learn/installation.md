@@ -12,14 +12,19 @@ four crate names on crates.io are `0.0.0` placeholders that install nothing
 
 If you have repository access, build the compiler from source:
 
-1. Install [rustup](https://rustup.rs/). The checked-in `rust-toolchain.toml` selects the
+1. Install Git and [rustup](https://rustup.rs/). The checked-in `rust-toolchain.toml` selects the
    exact Rust version when you run Cargo inside the checkout. On Windows, choose a
    shallow checkout path; [contributor setup](../../project/contributing/#getting-set-up)
    explains Git's long-path option.
-2. Install a system linker, which rustup does not provide:
-   on Linux, `cc` from your distribution's `build-essential` or `gcc` package; on macOS,
-   `xcode-select --install`; on Windows, the MSVC build tools the rustup installer offers,
-   or MinGW with the `x86_64-pc-windows-gnu` host.
+2. Get a system linker:
+   - Linux: `cc` from your distribution's `build-essential` or `gcc` package.
+   - Windows: the `x86_64-pc-windows-gnu` host, the route every retained Windows run used.
+     Choose that host when you customize the rustup install, or run
+     `rustup set default-host x86_64-pc-windows-gnu`. Its toolchain ships its own linker, so
+     nothing else is needed. The MSVC host needs the build tools the rustup installer
+     offers, and it has not been run.
+   - macOS: `xcode-select --install`, which opens an installer that must finish before you
+     build. macOS has never been exercised.
 3. Clone and build:
 
    ```sh
@@ -44,8 +49,12 @@ If you have repository access, build the compiler from source:
    adds to `PATH`. The second prints `wzi 0.0.1`. Rerun the install after pulling a new
    revision, because the installed binary does not follow the checkout.
 
-If `cargo build` stops with ``error: linker `cc` not found`` (`link.exe` on Windows), step 2
-is missing: install the linker and run the command again.
+If `cargo build` stops with ``error: linker `cc` not found``, step 2 is missing: install the
+linker and run the command again. The untested routes should fail differently. On the MSVC host,
+expect an error naming `link.exe`; under Git Bash that name is Git's own `link` command, so
+expect ``linking with `link.exe` failed``. On a Mac without the Command Line Tools, expect
+``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an install
+dialog.
 
 The source-build contribution checks are in
 [Contributing](../../project/contributing/#getting-set-up). To write and run a program,

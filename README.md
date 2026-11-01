@@ -16,23 +16,20 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (reconciling the accepted decisions, the spec and this roadmap) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held on 2026-10-29 at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held on 2026-10-29 at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
-| WebAssembly and native | Neither foreign boundary exists; CI compiles `wizc` for `wasm32` as a target only, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
-| Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
+| WebAssembly and native | Neither foreign boundary exists; CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
+| Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
 | Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
 | Release | Private [progress snapshots](docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
-Versions name gates, not maturity. `v0.1`, `v0.2` and `v0.3` are roadmap gates that
-language surfaces and milestones belong to, so this tree runs the v0.1 and v0.2 surfaces
-while the toolchain is pre-0.1: a crate version such as `0.1.0` is spent only when its gate
-holds, and none has been spent. M0 and M1 are milestones in the
-[program map](ROADMAP.md#program-map), a G-number is one row of its tables, and a row or
-milestone is held when its acceptance has been declared met.
+Versions name gates, not maturity, so this tree runs the `v0.1` and `v0.2` language surfaces
+while the toolchain is pre-0.1. [STATUS.md](STATUS.md) explains versions, milestones and
+G-numbers.
 
 ## Getting started
 
@@ -40,12 +37,22 @@ Access to the private repository is required until the
 [public-preview gate](docs/launch/readiness.md#gate-2-public-preview).
 Install [rustup](https://rustup.rs/); the checked-in
 [rust-toolchain.toml](rust-toolchain.toml) selects the compiler and components.
-You also need a system linker, which rustup does not install:
-on Linux, `cc` from your distribution's `build-essential` or `gcc` package; on macOS,
-`xcode-select --install`; on Windows, the MSVC build tools the rustup installer offers,
-or MinGW with the `x86_64-pc-windows-gnu` host.
-Without one, `cargo build --locked` stops with ``error: linker `cc` not found``
-(`link.exe` on Windows); install it and run the command again.
+You also need Git and a system linker. On each system, the linker comes from:
+
+- **Linux:** `cc` from your distribution's `build-essential` or `gcc` package. Without it,
+  `cargo build --locked` stops with ``error: linker `cc` not found``; install it and run the
+  command again.
+- **Windows:** the `x86_64-pc-windows-gnu` host, the route every retained Windows run used.
+  Choose that host when you customize the rustup install, or run
+  `rustup set default-host x86_64-pc-windows-gnu`. Its toolchain ships its own linker, so
+  nothing else is needed. The MSVC host needs the build tools the rustup installer offers, and
+  it has not been run. Without them the failure should name `link.exe`; under Git Bash that
+  name is Git's own `link` command, so expect ``linking with `link.exe` failed``.
+- **macOS:** `xcode-select --install`, which opens an installer that must finish before you
+  build. macOS has never been exercised. Without the Command Line Tools, expect
+  ``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an
+  install dialog.
+
 On Windows, use a shallow checkout path; see
 [contributor setup](CONTRIBUTING.md#getting-set-up) for long-path support.
 
@@ -89,7 +96,7 @@ Pages under `site/src/content/docs/` are written for the built site, which is no
 Read in the repository, their relative links are site routes that do not resolve here, and a
 tag such as `<WizzyExample name="intro" />` stands for `examples/site/intro.wzi`
 (`typed_hole` is in `examples/site/diagnostics/`). The commands on those pages work as
-written. For the rendered pages and working links, run the
+written wherever the toolchain builds, which has not been shown on macOS. For the rendered pages and working links, run the
 [local site preview](site/README.md#local-development).
 
 ## What the language does
@@ -113,11 +120,13 @@ language has no construct that catches a panic.
 for the console or `fs.read` for reading files. The compiler infers each function's effects
 across calls and checks its `uses` clause, the list of effects it permits. `wzi fix` writes
 those clauses. A function type that is stored or returned also carries an effect row, the
-set of effects a call through it may exercise; `wzi fix` does not write rows, and parameter
-callbacks stay polymorphic in what they capture. `tested`.
+set of effects a call through it may exercise; `wzi fix` does not write rows. By-value and
+`read` parameter callbacks stay polymorphic in what they capture, and an `inout` function slot
+has a fixed row. `tested`.
 
 **Scoped concurrency.** `spawn` starts a green task, a lightweight thread that Wizzy's
-runtime schedules, inside `scope`; leaving the scope waits for its tasks. Any function may
+runtime schedules, inside `scope`; leaving the scope waits for its tasks, except under a
+deadlock, when a task that cannot run passes to the scope above. Any function may
 suspend, without `async` or `await`. The bytecode VM runs tasks on one host thread, and the
 tree walker refuses them. `tested` on the VM.
 
@@ -139,7 +148,7 @@ protocol scope of each frontend.
 `wzi build` compiles a [closed scalar subset](docs/design/portable-bytecode.md) of Wizzy
 (integers, booleans, strings, unit, direct calls and console output) to a versioned bytecode
 image, and `wizrun`, a runner that does not link the compiler, executes it. Anything outside
-the subset, such as aggregates, resources and concurrency, fails explicitly. See
+the subset, such as aggregates, resources and concurrency, fails explicitly. `tested`. See
 [STATUS.md](STATUS.md) for implementation boundaries and
 [ROADMAP.md](ROADMAP.md#program-map) for accepted work.
 

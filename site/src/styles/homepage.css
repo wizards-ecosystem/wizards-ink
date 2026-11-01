@@ -300,8 +300,7 @@ select:focus-visible {
 }
 
 .pillar,
-.proof,
-.status-card {
+.proof {
   border: 1px solid var(--wiz-border);
   border-radius: var(--wiz-radius);
   background: var(--wiz-paper-raised);
@@ -321,16 +320,14 @@ select:focus-visible {
 }
 
 .pillar h3,
-.proof h3,
-.status-card h3 {
+.proof h3 {
   margin: 0 0 0.65rem;
   font-size: 1.2rem;
   line-height: 1.25;
 }
 
 .pillar p,
-.proof p,
-.status-card p {
+.proof p {
   margin: 0;
   color: var(--wiz-ink-muted);
 }
@@ -389,25 +386,6 @@ select:focus-visible {
   gap: 1rem;
 }
 
-.proof strong,
-.status-card strong {
-  color: var(--wiz-verified);
-}
-
-.status-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0.75rem;
-}
-
-.status-card {
-  padding: 1.15rem;
-}
-
-.status-card .future {
-  color: var(--wiz-focus);
-}
-
 .invitation {
   display: grid;
   grid-template-columns: 1.1fr 0.9fr;
@@ -453,10 +431,6 @@ select:focus-visible {
     grid-template-columns: 1fr;
   }
 
-  .status-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
   .hero h1 {
     max-width: 14ch;
   }
@@ -492,8 +466,7 @@ select:focus-visible {
 
   .hero-grid,
   .demo-grid,
-  .compiler-demo,
-  .status-grid {
+  .compiler-demo {
     grid-template-columns: 1fr;
   }
 }

@@ -9,21 +9,22 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (reconciling the accepted decisions, the spec and this roadmap) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held on 2026-10-29 at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held on 2026-10-29 at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
-| WebAssembly and native | Neither foreign boundary exists; CI compiles `wizc` for `wasm32` as a target only, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
-| Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
+| WebAssembly and native | Neither foreign boundary exists; CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
+| Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
 | Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
 | Release | Private [progress snapshots](docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
-Versions name gates, not maturity. `v0.1`, `v0.2` and `v0.3` are roadmap gates that
-language surfaces and milestones belong to, so this tree runs the v0.1 and v0.2 surfaces
-while the toolchain is pre-0.1: a crate version, when one is spent, names the completed gate
-it corresponds to ([tooling](docs/design/tooling.md)), and none has been spent. M0 and M1 are
+Versions name gates, not maturity. Gate versions start at `v0.3`, which M0 to M3 all belong
+to; `v0.1` and `v0.2` are only the names of earlier language surfaces and their example
+corpora, so this tree runs those surfaces while the toolchain is pre-0.1. A crate version, when
+one is spent, names the completed gate it corresponds to ([tooling](docs/design/tooling.md)),
+and none has been spent. M0 and M1 are
 milestones in the [program map](ROADMAP.md#program-map), a G-number is one row of its tables,
 and a row or milestone is held when its acceptance has been declared met.
 
@@ -31,7 +32,7 @@ and a row or milestone is held when its acceptance has been declared met.
 
 | Area | What holds | Where it stops |
 | --- | --- | --- |
-| Core language | The v0.1 and v0.2 surfaces and the six M1 forms (`if let` and `while let`, ordering chains, optional import aliases, two-phase `inout`, labeled payloads, struct updates) run, format and check | An experimental implementation, not a stability promise; under G-055 no further syntax enters before the Foundation Baseline without a superseding owner decision |
+| Core language | The v0.1 and v0.2 surfaces and the six M1 forms (`if let` and `while let`, ordering chains, optional import aliases, two-phase `inout`, labeled payloads, struct updates) run, format and check | An experimental implementation, not a stability promise; under G-055 no further syntax enters before the Foundation Baseline without a superseding owner decision and an accepted program |
 | Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the tree walker, VM and native tier | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains; no network byte I/O exists |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
@@ -51,14 +52,11 @@ and a row or milestone is held when its acceptance has been declared met.
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Linux CLI check and a nightly differential/rehearsal soak. Ordinary Linux jobs and the
 site build select the laptop runner; Windows, macOS, coverage and scheduled nightly jobs
-select GitHub-hosted runners. The laptop has passed an
-[Actions prerequisite check](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/40028287678) for
+select GitHub-hosted runners. The laptop has passed an Actions prerequisite check for
 Python 3.13.7, TLS, SQLite, temporary virtual environments and retained artifact delivery;
 `80cf76c` was pushed together with its declaration commit, so no Actions run is bound to it. At
-`076dd04`, two commits later, the ordinary Linux compiler jobs of the
-[CI run](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/41012098003) and the
-[site build](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/41012098066) passed on
-the laptop, and its Windows, macOS and coverage jobs ended with no step run. The
+`076dd04`, two commits later, the ordinary Linux compiler jobs of the CI run and the site build
+passed on the laptop, and its Windows, macOS and coverage jobs ended with no step run. The
 [declaration's gate](docs/research/milestone-declarations-2026-10-29.md#the-gate)
 passes at `80cf76c`: the merge tier on Windows 11, and the laptop Linux runner's compiler-memory,
 AddressSanitizer, soak, coverage, fuzz and Miri jobs, which `scripts/nightly.py` runs unattended
@@ -250,7 +248,7 @@ ergonomic forms, are implemented and listed above.
   ([spec 07](docs/spec/07-errors.md#guest-call-depth-budget)), so a `close` that creates a
   resource in its own cleanup grows memory until the host aborts the process. A memory budget
   is future work, not an M1 repair.
-- Scheduling is single-threaded and schedule-deterministic. That is a property of this
+- Scheduling is single-threaded and reproducible under controlled inputs. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a
   `deterministic` scope buys.
 - The closed scalar v1 contract's [qualification procedure](docs/os-userland.md#scalar-compiler-handoff)
@@ -266,13 +264,15 @@ ergonomic forms, are implemented and listed above.
 
 ## Performance evidence
 
-The retained record is
+One retained record is
 [benchmarks/memory/gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json), measured
 2026-09-02: five samples over seven workloads, all within the project's 1.5× Go gate at
 0.226× to 1.284×, with matching checksums, balanced counters, and `tested` native hot
 paths. It is bound to a clean commit and tree, on one Windows machine with one CPU and one
 toolchain pairing. It is not a general claim that Wizzy is faster than Go, and it says
-nothing about variance across machines. At `80cf76c` the gate was measured twice on the
+nothing about variance across machines. The same machine missed the gate on four rows on
+2026-09-23 (`alloc_churn`, `cow_unique`, `green_fanout` and `frame_reuse`) and held all seven
+again on 2026-09-27 and on 2026-09-28, the last at `bd730d6`. At `80cf76c` the gate was measured twice on the
 laptop reference machine
 [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names,
 and it is not held there: `cow_unique` and `green_fanout` exceed 1.5 times Go in both

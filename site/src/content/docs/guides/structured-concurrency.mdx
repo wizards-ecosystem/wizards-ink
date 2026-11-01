@@ -10,8 +10,10 @@ import WizzyExample from "../../../components/WizzyExample.astro";
 A green task is a lightweight thread that Wizzy's runtime schedules itself. `spawn expr`
 starts `expr` on a new task and returns a `Task<T>`; `task.join()` waits for its value.
 `spawn` is legal only inside a `scope` block. Leaving the scope, whether by falling off the
-end, returning, or failing, first waits for every task it started. A task cannot outlive the
-scope, so a program cannot leak one; that is `tested` on the VM.
+end, returning, or failing, first waits for every task it started. A scope is left with a task
+still alive only when nothing in the program can run at all: the task passes to the scope above,
+or, in the root's own scopes, stays there while the program reports the deadlock. No running
+task leaks; that is `tested` on the VM.
 
 <WizzyExample name="concurrency" />
 
