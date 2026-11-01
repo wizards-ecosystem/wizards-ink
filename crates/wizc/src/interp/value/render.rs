@@ -5,6 +5,174 @@ use crate::interp::key::{KeyRef, KeyView};
 
 use super::{MapKey, Value, compare_values};
 
+enum Piece<'value> {
+    Value(&'value Value),
+    Key(KeyRef<'value>),
+    Owned(String),
+    Text(&'static str),
+}
+
+struct Rendering<'world, 'value> {
+    world: &'world World,
+    text: String,
+    work: Vec<Piece<'value>>,
+}
+
+impl<'value> Rendering<'_, 'value> {
+    fn render_key(&mut self, key: KeyRef<'value>) {
+        let work = &mut self.work;
+        match key.view() {
+            KeyView::Int(value) => self.text.push_str(&value.to_string()),
+            KeyView::Fixed(value) => self.text.push_str(&value.to_string()),
+            KeyView::Str(value) => self.text.push_str(&format!("{value:?}")),
+            KeyView::Bytes(value) => self.text.push_str(&value.to_string()),
+            KeyView::Bool(value) => self.text.push_str(&value.to_string()),
+            KeyView::Tuple(items) => push_keys(work, "(", ")", key, items),
+            KeyView::List(items) => push_keys(work, "[", "]", key, items),
+            KeyView::Deque(items) => push_keys(work, "Deque([", "])", key, items),
+            KeyView::Struct(id, fields) => {
+                self.push_struct(StructId(id), fields.len(), |index| {
+                    Piece::Key(key.child(fields[index]))
+                });
+            }
+            KeyView::Enum(id, variant, payload) => {
+                self.push_variant(EnumId(id), variant, payload.len(), |index| {
+                    Piece::Key(key.child(payload[index]))
+                });
+            }
+            KeyView::Map(entries) => {
+                if entries.is_empty() {
+                    self.text.push_str("[:]");
+                    return;
+                }
+                push_delimited(work, Piece::Text("["), "]", entries.len(), |work, index| {
+                    let (entry_key, value) = entries[index];
+                    work.push(Piece::Key(key.child(value)));
+                    work.push(Piece::Text(": "));
+                    work.push(Piece::Key(key.child(entry_key)));
+                });
+            }
+            KeyView::Set(items) => push_keys(work, "Set([", "])", key, items),
+        }
+    }
+
+    fn push_struct(
+        &mut self,
+        id: StructId,
+        count: usize,
+        element: impl Fn(usize) -> Piece<'value>,
+    ) {
+        let info = self.world.struct_info(id);
+        let open = Piece::Owned(format!("{}(", info.name));
+        let count = count.min(info.fields.len());
+        push_delimited(&mut self.work, open, ")", count, |work, index| {
+            work.push(element(index));
+            work.push(Piece::Owned(format!("{}: ", info.fields[index].0)));
+        });
+    }
+
+    fn push_variant(
+        &mut self,
+        id: EnumId,
+        variant: u32,
+        count: usize,
+        element: impl Fn(usize) -> Piece<'value>,
+    ) {
+        let info = self.world.enum_info(id);
+        let name = &info.variants[variant as usize].0;
+        let labels = info.variant_labels(variant);
+        if count == 0 {
+            self.text.push_str(name);
+            return;
+        }
+        let open = Piece::Owned(format!("{name}("));
+        push_delimited(&mut self.work, open, ")", count, |work, index| {
+            work.push(element(index));
+            if let Some(label) = labels.get(index) {
+                work.push(Piece::Owned(format!("{label}: ")));
+            }
+        });
+    }
+
+    fn render_value(&mut self, value: &'value Value) {
+        let world = self.world;
+        let work = &mut self.work;
+        match value {
+            Value::Int(value) => self.text.push_str(&value.to_string()),
+            Value::Float(value) => self.text.push_str(&render_float(*value)),
+            Value::Fixed(value) => self.text.push_str(&value.to_string()),
+            Value::Raw(value) => self.text.push_str(&value.to_string()),
+            Value::Bool(value) => self.text.push_str(&value.to_string()),
+            Value::Unit => self.text.push_str("()"),
+            Value::Str(text) => self.text.push_str(&format!("{:?}", text.as_ref())),
+            Value::Bytes(bytes) => self.text.push_str(&bytes.to_string()),
+            Value::Tuple(elements) => push_values(work, "(", ")", elements),
+            Value::List(elements) => push_values(work, "[", "]", elements),
+            Value::Map(map) => {
+                if map.is_empty() {
+                    self.text.push_str("[:]");
+                    return;
+                }
+                let entries: Vec<&(MapKey, Value)> = map.iter().collect();
+                push_delimited(work, Piece::Text("["), "]", entries.len(), |work, index| {
+                    let (key, entry) = entries[index];
+                    work.push(Piece::Value(entry));
+                    work.push(Piece::Text(": "));
+                    work.push(Piece::Key(key.root_ref()));
+                });
+            }
+            Value::Set(set) => {
+                let elements: Vec<&MapKey> = set.iter().collect();
+                let open = Piece::Text("Set([");
+                push_delimited(work, open, "])", elements.len(), |work, index| {
+                    work.push(Piece::Key(elements[index].root_ref()));
+                });
+            }
+            // A heap's only observable order is the order things leave it in ([ADR-0094]).
+            Value::Heap(values) => {
+                let mut ordered: Vec<&Value> = values.iter().collect();
+                ordered.sort_by(|left, right| compare_values(world.desc, left, right));
+                let open = Piece::Text("Heap([");
+                push_delimited(work, open, "])", ordered.len(), |work, index| {
+                    work.push(Piece::Value(ordered[index]));
+                });
+            }
+            Value::Deque(deque) => {
+                let open = Piece::Text("Deque([");
+                push_delimited(work, open, "])", deque.len(), |work, index| {
+                    work.push(Piece::Value(&deque[index]));
+                });
+            }
+            Value::Struct { id, fields } => {
+                self.push_struct(*id, fields.len(), |index| Piece::Value(&fields[index]));
+            }
+            Value::Enum {
+                id,
+                variant,
+                payload,
+            } => {
+                self.push_variant(*id, *variant, payload.len(), |index| {
+                    Piece::Value(&payload[index])
+                });
+            }
+            Value::Fn(value) => self.text.push_str(&format!(
+                "fn {}",
+                world.fn_info(world.fn_id(value.module, value.site)).name
+            )),
+            Value::Builtin(id) => self
+                .text
+                .push_str(&format!("fn {}", world.builtin(*id).name)),
+            Value::StructCtor(id) => self.text.push_str(&world.struct_info(*id).name),
+            Value::VariantCtor(id, variant) => self
+                .text
+                .push_str(&world.enum_info(*id).variants[*variant as usize].0),
+            Value::Closure(_) => self.text.push_str("fn(..)"),
+            Value::Task(_) => self.text.push_str("task"),
+            Value::Chan(_) => self.text.push_str("channel"),
+        }
+    }
+}
+
 /// Applies a `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
 pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
     let (mut core, suffix, negative, numeric) = match value {
@@ -19,21 +187,19 @@ pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> S
             };
             (digits, "", exact.is_negative(), true)
         }
-        Value::Float(f) => {
-            let magnitude = f.abs();
+        Value::Float(float) => {
+            let magnitude = float.abs();
             let (body, suffix) = match (spec.kind, spec.precision) {
                 (Some(FmtKind::Percent), precision) => (render_percent(magnitude, precision), "%"),
-                (Some(FmtKind::Scientific), Some(p)) => {
-                    (format!("{magnitude:.*e}", p as usize), "")
+                (Some(FmtKind::Scientific), Some(precision)) => {
+                    (format!("{magnitude:.*e}", precision as usize), "")
                 }
                 (Some(FmtKind::Scientific), None) => (format!("{magnitude:e}"), ""),
-                (_, Some(p)) => (format!("{magnitude:.*}", p as usize), ""),
+                (_, Some(precision)) => (format!("{magnitude:.*}", precision as usize), ""),
                 (_, None) => (render_float(magnitude), ""),
             };
-            // `-0.0 < 0.0` is false, so the sign was dropped under a precision
-            // spec and kept without one: `{nz:.1}` printed `0.0` where `{nz}`
-            // printed `-0`. The sign bit is what says which it is.
-            (body, suffix, f.is_sign_negative(), true)
+            // The sign bit, because `-0.0 < 0.0` is false and `{nz:.1}` must agree with `{nz}`.
+            (body, suffix, float.is_sign_negative(), true)
         }
         other => (render_display(other, world), "", false, false),
     };
@@ -79,260 +245,35 @@ pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> S
 /// Top-level text form: strings appear raw. Used by interpolation holes.
 pub fn render_display(value: &Value, world: &World) -> String {
     match value {
-        Value::Str(s) => s.to_string(),
+        Value::Str(text) => text.to_string(),
         _ => render_debug(value, world),
     }
 }
 
 /// Nested text form: strings appear quoted. Used inside collections.
-///
-/// Iterative for the reason [values_equal] is: a value nests as deep as the
-/// program that built it, and printing one a hundred thousand deep walked the
-/// Rust stack off its end.
+/// Iterative, because a value nests as deep as the program that built it.
 pub fn render_debug(value: &Value, world: &World) -> String {
-    // Everything still to write, innermost last. A composite value expands into
-    // its own punctuation and its children, which is what the recursive form's
-    // `format!` did: the pieces are just named now instead of nested.
-    enum Piece<'value> {
-        Value(&'value Value),
-        Key(KeyRef<'value>),
-        Owned(String),
-        Text(&'static str),
-    }
-    /// `count` items separated by `", "`, pushed so they come back out in the
-    /// order they were written: a stack pops backwards.
-    fn push_commas<'work>(
-        work: &mut Vec<Piece<'work>>,
-        count: usize,
-        mut push: impl FnMut(&mut Vec<Piece<'work>>, usize),
-    ) {
-        for index in (0..count).rev() {
-            push(work, index);
-            if index > 0 {
-                work.push(Piece::Text(", "));
-            }
+    let mut rendering = Rendering {
+        world,
+        text: String::new(),
+        work: vec![Piece::Value(value)],
+    };
+    while let Some(piece) = rendering.work.pop() {
+        match piece {
+            Piece::Text(text) => rendering.text.push_str(text),
+            Piece::Owned(text) => rendering.text.push_str(&text),
+            Piece::Key(key) => rendering.render_key(key),
+            Piece::Value(value) => rendering.render_value(value),
         }
     }
-    let mut out = String::new();
-    let mut work = vec![Piece::Value(value)];
-    while let Some(piece) = work.pop() {
-        let value = match piece {
-            Piece::Text(text) => {
-                out.push_str(text);
-                continue;
-            }
-            Piece::Owned(text) => {
-                out.push_str(&text);
-                continue;
-            }
-            Piece::Key(key) => {
-                match key.view() {
-                    KeyView::Int(value) => out.push_str(&value.to_string()),
-                    KeyView::Fixed(value) => out.push_str(&value.to_string()),
-                    KeyView::Str(value) => out.push_str(&format!("{value:?}")),
-                    KeyView::Bytes(value) => out.push_str(&value.to_string()),
-                    KeyView::Bool(value) => out.push_str(&value.to_string()),
-                    KeyView::Tuple(items) => {
-                        work.push(Piece::Text(")"));
-                        push_commas(&mut work, items.len(), |work, index| {
-                            work.push(Piece::Key(key.child(items[index])))
-                        });
-                        work.push(Piece::Text("("));
-                    }
-                    KeyView::List(items) => {
-                        work.push(Piece::Text("]"));
-                        push_commas(&mut work, items.len(), |work, index| {
-                            work.push(Piece::Key(key.child(items[index])))
-                        });
-                        work.push(Piece::Text("["));
-                    }
-                    KeyView::Deque(items) => {
-                        work.push(Piece::Text("])"));
-                        push_commas(&mut work, items.len(), |work, index| {
-                            work.push(Piece::Key(key.child(items[index])))
-                        });
-                        work.push(Piece::Text("Deque(["));
-                    }
-                    KeyView::Struct(id, fields) => {
-                        let info = world.struct_info(StructId(id));
-                        work.push(Piece::Text(")"));
-                        push_commas(
-                            &mut work,
-                            fields.len().min(info.fields.len()),
-                            |work, index| {
-                                work.push(Piece::Key(key.child(fields[index])));
-                                work.push(Piece::Owned(format!("{}: ", info.fields[index].0)));
-                            },
-                        );
-                        work.push(Piece::Owned(format!("{}(", info.name)));
-                    }
-                    KeyView::Enum(id, variant, payload) => {
-                        let info = world.enum_info(EnumId(id));
-                        let name = &info.variants[variant as usize].0;
-                        let labels = info.variant_labels(variant);
-                        if payload.is_empty() {
-                            out.push_str(name);
-                        } else {
-                            work.push(Piece::Text(")"));
-                            push_commas(&mut work, payload.len(), |work, index| {
-                                work.push(Piece::Key(key.child(payload[index])));
-                                if let Some(label) = labels.get(index) {
-                                    work.push(Piece::Owned(format!("{label}: ")));
-                                }
-                            });
-                            work.push(Piece::Owned(format!("{name}(")));
-                        }
-                    }
-                    KeyView::Map(entries) => {
-                        if entries.is_empty() {
-                            out.push_str("[:]");
-                        } else {
-                            work.push(Piece::Text("]"));
-                            push_commas(&mut work, entries.len(), |work, index| {
-                                let (entry_key, value) = entries[index];
-                                work.push(Piece::Key(key.child(value)));
-                                work.push(Piece::Text(": "));
-                                work.push(Piece::Key(key.child(entry_key)));
-                            });
-                            work.push(Piece::Text("["));
-                        }
-                    }
-                    KeyView::Set(items) => {
-                        work.push(Piece::Text("])"));
-                        push_commas(&mut work, items.len(), |work, index| {
-                            work.push(Piece::Key(key.child(items[index])))
-                        });
-                        work.push(Piece::Text("Set(["));
-                    }
-                }
-                continue;
-            }
-            Piece::Value(value) => value,
-        };
-        match value {
-            Value::Int(n) => out.push_str(&n.to_string()),
-            Value::Float(f) => out.push_str(&render_float(*f)),
-            Value::Fixed(n) => out.push_str(&n.to_string()),
-            Value::Raw(f) => out.push_str(&f.to_string()),
-            Value::Bool(b) => out.push_str(&b.to_string()),
-            Value::Unit => out.push_str("()"),
-            Value::Str(s) => out.push_str(&format!("{:?}", s.as_ref())),
-            Value::Bytes(bytes) => out.push_str(&bytes.to_string()),
-            Value::Tuple(elems) => {
-                work.push(Piece::Text(")"));
-                push_commas(&mut work, elems.len(), |work, index| {
-                    work.push(Piece::Value(&elems[index]))
-                });
-                work.push(Piece::Text("("));
-            }
-            Value::List(elems) => {
-                work.push(Piece::Text("]"));
-                push_commas(&mut work, elems.len(), |work, index| {
-                    work.push(Piece::Value(&elems[index]))
-                });
-                work.push(Piece::Text("["));
-            }
-            Value::Map(map) => {
-                if map.is_empty() {
-                    out.push_str("[:]");
-                    continue;
-                }
-                let entries: Vec<&(MapKey, Value)> = map.iter().collect();
-                work.push(Piece::Text("]"));
-                push_commas(&mut work, entries.len(), |work, index| {
-                    let (key, entry) = entries[index];
-                    work.push(Piece::Value(entry));
-                    work.push(Piece::Text(": "));
-                    work.push(Piece::Key(key.root_ref()));
-                });
-                work.push(Piece::Text("["));
-            }
-            Value::Set(set) => {
-                work.push(Piece::Text("])"));
-                let elements: Vec<&MapKey> = set.iter().collect();
-                push_commas(&mut work, elements.len(), |work, index| {
-                    work.push(Piece::Key(elements[index].root_ref()))
-                });
-                work.push(Piece::Text("Set(["));
-            }
-            // A heap's only observable order is the order things leave it in,
-            // so that is the order it renders in ([ADR-0094]).
-            Value::Heap(values) => {
-                let mut ordered: Vec<&Value> = values.iter().collect();
-                ordered.sort_by(|left, right| compare_values(world.desc, left, right));
-                work.push(Piece::Text("])"));
-                push_commas(&mut work, ordered.len(), |work, index| {
-                    work.push(Piece::Value(ordered[index]))
-                });
-                work.push(Piece::Text("Heap(["));
-            }
-            Value::Deque(deque) => {
-                work.push(Piece::Text("])"));
-                push_commas(&mut work, deque.len(), |work, index| {
-                    work.push(Piece::Value(&deque[index]))
-                });
-                work.push(Piece::Text("Deque(["));
-            }
-            Value::Struct { id, fields } => {
-                let info = world.struct_info(*id);
-                work.push(Piece::Text(")"));
-                push_commas(&mut work, fields.len().min(info.fields.len()), |work, i| {
-                    work.push(Piece::Value(&fields[i]));
-                    work.push(Piece::Owned(format!("{}: ", info.fields[i].0)));
-                });
-                work.push(Piece::Owned(format!("{}(", info.name)));
-            }
-            Value::Enum {
-                id,
-                variant,
-                payload,
-            } => {
-                let info = world.enum_info(*id);
-                let name = &info.variants[*variant as usize].0;
-                let labels = info.variant_labels(*variant);
-                if payload.is_empty() {
-                    out.push_str(name);
-                } else {
-                    work.push(Piece::Text(")"));
-                    push_commas(&mut work, payload.len(), |work, index| {
-                        work.push(Piece::Value(&payload[index]));
-                        if let Some(label) = labels.get(index) {
-                            work.push(Piece::Owned(format!("{label}: ")));
-                        }
-                    });
-                    work.push(Piece::Owned(format!("{name}(")));
-                }
-            }
-            Value::Fn(value) => out.push_str(&format!(
-                "fn {}",
-                world.fn_info(world.fn_id(value.module, value.site)).name
-            )),
-            Value::Builtin(id) => out.push_str(&format!("fn {}", world.builtin(*id).name)),
-            Value::StructCtor(id) => out.push_str(&world.struct_info(*id).name),
-            Value::VariantCtor(id, idx) => {
-                out.push_str(&world.enum_info(*id).variants[*idx as usize].0)
-            }
-            Value::Closure(_) => out.push_str("fn(..)"),
-            Value::Task(_) => out.push_str("task"),
-            Value::Chan(_) => out.push_str("channel"),
-        }
-    }
-    out
+    rendering.text
 }
 
-/// A `Float`, shown so that it cannot be mistaken for an `Int`.
-///
-/// `Int` and `Float` never mix implicitly ([spec/03](../../../../../docs/spec/03-types.md)),
-/// so a language that prints `2.0` as `2` prints two different types the same
-/// way, and the reader of the output has no way to tell which they are looking
-/// at. A finite `Float` always carries a point or an exponent.
-///
-/// Rust's `Debug` for `f64` is that shape and its `Display` is not: it keeps
-/// the point on an integral value, and switches to an exponent rather than
-/// writing the three hundred digits `1e300` used to print.
-pub(super) fn render_float(f: f64) -> String {
-    debug_assert!(f.is_finite(), "non-finite Float reached Show");
-    format!("{f:?}")
+/// A `Float`, which always shows a point or an exponent so it cannot read as an `Int`
+/// ([spec/03](../../../../../docs/spec/03-types.md)). Rust's `Debug` for `f64` is that shape.
+pub(super) fn render_float(float: f64) -> String {
+    debug_assert!(float.is_finite(), "non-finite Float reached Show");
+    format!("{float:?}")
 }
 
 pub(crate) fn repeat_text(text: &str, times: usize) -> Result<String, &'static str> {
@@ -355,6 +296,59 @@ pub(crate) fn repeat_text(text: &str, times: usize) -> Result<String, &'static s
     Ok(String::from_utf8(bytes).expect("repeating UTF-8 preserves UTF-8"))
 }
 
+fn push_keys<'value>(
+    work: &mut Vec<Piece<'value>>,
+    open: &'static str,
+    close: &'static str,
+    key: KeyRef<'value>,
+    items: &[usize],
+) {
+    push_delimited(
+        work,
+        Piece::Text(open),
+        close,
+        items.len(),
+        |work, index| {
+            work.push(Piece::Key(key.child(items[index])));
+        },
+    );
+}
+
+// Pushed backwards, because the stack pops the last piece first.
+fn push_delimited<'value>(
+    work: &mut Vec<Piece<'value>>,
+    open: Piece<'value>,
+    close: &'static str,
+    count: usize,
+    mut push_item: impl FnMut(&mut Vec<Piece<'value>>, usize),
+) {
+    work.push(Piece::Text(close));
+    for index in (0..count).rev() {
+        push_item(work, index);
+        if index > 0 {
+            work.push(Piece::Text(", "));
+        }
+    }
+    work.push(open);
+}
+
+fn push_values<'value>(
+    work: &mut Vec<Piece<'value>>,
+    open: &'static str,
+    close: &'static str,
+    values: &'value [Value],
+) {
+    push_delimited(
+        work,
+        Piece::Text(open),
+        close,
+        values.len(),
+        |work, index| {
+            work.push(Piece::Value(&values[index]));
+        },
+    );
+}
+
 fn render_percent(magnitude: f64, precision: Option<u32>) -> String {
     debug_assert!(magnitude.is_finite() && !magnitude.is_sign_negative());
     match precision {
@@ -369,19 +363,19 @@ fn group_thousands(core: &str) -> String {
         return core.to_string();
     }
     let (int_part, rest) = match core.find('.') {
-        Some(i) => core.split_at(i),
+        Some(point) => core.split_at(point),
         None => (core, ""),
     };
     let digits: Vec<char> = int_part.chars().collect();
-    let mut out = String::new();
-    for (i, c) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
+    let mut grouped = String::new();
+    for (index, digit) in digits.iter().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
         }
-        out.push(*c);
+        grouped.push(*digit);
     }
-    out.push_str(rest);
-    out
+    grouped.push_str(rest);
+    grouped
 }
 
 fn render_percent_fixed(magnitude: f64, precision: u32) -> String {
@@ -420,15 +414,15 @@ fn render_percent_shortest(magnitude: f64) -> String {
 
     // The same fixed/scientific boundary `render_float` uses, after scaling.
     if !(-4..16).contains(&exponent) {
-        let mut out = String::new();
-        out.push(digits.as_bytes()[0] as char);
+        let mut scaled = String::new();
+        scaled.push(digits.as_bytes()[0] as char);
         if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
+            scaled.push('.');
+            scaled.push_str(&digits[1..]);
         }
-        out.push('e');
-        out.push_str(&exponent.to_string());
-        return out;
+        scaled.push('e');
+        scaled.push_str(&exponent.to_string());
+        return scaled;
     }
 
     let point = exponent + 1;

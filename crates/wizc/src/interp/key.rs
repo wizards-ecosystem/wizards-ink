@@ -36,11 +36,8 @@ struct KeyArena {
     nodes: Vec<KeyNode>,
 }
 
-/// The structural identity of any value whose type implements `Hash`.
-///
-/// Nodes refer to children by index so every key operation uses explicit work
-/// rather than the host stack. Map and Set nodes retain insertion order beside
-/// their canonical order because reconstructing a key must not reorder it.
+/// The structural identity of a hashable value. Children are held by index, so nothing recurses.
+/// Map and Set nodes keep insertion order beside canonical order, so a rebuilt key keeps its order.
 #[derive(Clone)]
 pub struct MapKey {
     arena: Rc<KeyArena>,
@@ -49,203 +46,21 @@ pub struct MapKey {
 
 impl MapKey {
     pub fn of(value: &Value) -> Option<Self> {
-        enum Source<'value> {
-            Value(&'value Value),
-            Node(&'value KeyArena, usize),
-        }
-
-        enum Shape {
-            Tuple(usize),
-            List(usize),
-            Deque(usize),
-            Struct(u32, usize),
-            Enum(u32, u32, usize),
-            Map(usize),
-            Set(usize),
-        }
-
-        enum Step<'source> {
-            Visit(Source<'source>),
-            Finish(Shape),
-        }
-
-        fn add(nodes: &mut Vec<KeyNode>, roots: &mut Vec<usize>, node: KeyNode) {
-            roots.push(nodes.len());
-            nodes.push(node);
-        }
-
-        fn children(roots: &mut Vec<usize>, count: usize) -> Vec<usize> {
-            roots.split_off(roots.len() - count)
-        }
-
-        let mut nodes = Vec::new();
-        let mut roots = Vec::new();
-        let mut work = vec![Step::Visit(Source::Value(value))];
-        while let Some(step) = work.pop() {
+        let mut build = KeyBuild {
+            nodes: Vec::new(),
+            roots: Vec::new(),
+            work: vec![BuildStep::Visit(BuildSource::Value(value))],
+        };
+        while let Some(step) = build.work.pop() {
             match step {
-                Step::Visit(Source::Value(value)) => match value {
-                    Value::Int(value) => add(&mut nodes, &mut roots, KeyNode::Int(*value)),
-                    Value::Fixed(value) => add(&mut nodes, &mut roots, KeyNode::Fixed(*value)),
-                    Value::Str(value) => add(&mut nodes, &mut roots, KeyNode::Str(value.clone())),
-                    Value::Bytes(value) => {
-                        add(&mut nodes, &mut roots, KeyNode::Bytes(value.clone()))
-                    }
-                    Value::Bool(value) => add(&mut nodes, &mut roots, KeyNode::Bool(*value)),
-                    Value::Unit => add(&mut nodes, &mut roots, KeyNode::Tuple(Vec::new())),
-                    Value::Tuple(values) => {
-                        work.push(Step::Finish(Shape::Tuple(values.len())));
-                        for value in values.iter().rev() {
-                            work.push(Step::Visit(Source::Value(value)));
-                        }
-                    }
-                    Value::List(values) => {
-                        work.push(Step::Finish(Shape::List(values.len())));
-                        for value in values.iter().rev() {
-                            work.push(Step::Visit(Source::Value(value)));
-                        }
-                    }
-                    // A `Heap` derives no `Hash`, so it never reaches a key.
-                    Value::Heap(_) => unreachable!("a Heap is not a map key"),
-                    Value::Deque(values) => {
-                        work.push(Step::Finish(Shape::Deque(values.len())));
-                        for value in values.iter().rev() {
-                            work.push(Step::Visit(Source::Value(value)));
-                        }
-                    }
-                    Value::Struct { id, fields } => {
-                        work.push(Step::Finish(Shape::Struct(id.0, fields.len())));
-                        for value in fields.iter().rev() {
-                            work.push(Step::Visit(Source::Value(value)));
-                        }
-                    }
-                    Value::Enum {
-                        id,
-                        variant,
-                        payload,
-                    } => {
-                        work.push(Step::Finish(Shape::Enum(id.0, *variant, payload.len())));
-                        for value in payload.iter().rev() {
-                            work.push(Step::Visit(Source::Value(value)));
-                        }
-                    }
-                    Value::Map(map) => {
-                        work.push(Step::Finish(Shape::Map(map.len())));
-                        for (key, value) in map.iter().rev() {
-                            work.push(Step::Visit(Source::Value(value)));
-                            work.push(Step::Visit(Source::Node(&key.arena, key.root)));
-                        }
-                    }
-                    Value::Set(set) => {
-                        work.push(Step::Finish(Shape::Set(set.len())));
-                        for key in set.iter().rev() {
-                            work.push(Step::Visit(Source::Node(&key.arena, key.root)));
-                        }
-                    }
-                    Value::Float(_)
-                    | Value::Raw(_)
-                    | Value::Fn(_)
-                    | Value::Builtin(_)
-                    | Value::StructCtor(_)
-                    | Value::VariantCtor(..)
-                    | Value::Closure(_)
-                    | Value::Task(_)
-                    | Value::Chan(_) => return None,
-                },
-                Step::Visit(Source::Node(arena, root)) => match &arena.nodes[root] {
-                    KeyNode::Int(value) => add(&mut nodes, &mut roots, KeyNode::Int(*value)),
-                    KeyNode::Fixed(value) => add(&mut nodes, &mut roots, KeyNode::Fixed(*value)),
-                    KeyNode::Str(value) => add(&mut nodes, &mut roots, KeyNode::Str(value.clone())),
-                    KeyNode::Bytes(value) => {
-                        add(&mut nodes, &mut roots, KeyNode::Bytes(value.clone()))
-                    }
-                    KeyNode::Bool(value) => add(&mut nodes, &mut roots, KeyNode::Bool(*value)),
-                    KeyNode::Tuple(values) => {
-                        work.push(Step::Finish(Shape::Tuple(values.len())));
-                        for &value in values.iter().rev() {
-                            work.push(Step::Visit(Source::Node(arena, value)));
-                        }
-                    }
-                    KeyNode::List(values) => {
-                        work.push(Step::Finish(Shape::List(values.len())));
-                        for &value in values.iter().rev() {
-                            work.push(Step::Visit(Source::Node(arena, value)));
-                        }
-                    }
-                    KeyNode::Deque(values) => {
-                        work.push(Step::Finish(Shape::Deque(values.len())));
-                        for &value in values.iter().rev() {
-                            work.push(Step::Visit(Source::Node(arena, value)));
-                        }
-                    }
-                    KeyNode::Struct(id, fields) => {
-                        work.push(Step::Finish(Shape::Struct(*id, fields.len())));
-                        for &field in fields.iter().rev() {
-                            work.push(Step::Visit(Source::Node(arena, field)));
-                        }
-                    }
-                    KeyNode::Enum(id, variant, payload) => {
-                        work.push(Step::Finish(Shape::Enum(*id, *variant, payload.len())));
-                        for &value in payload.iter().rev() {
-                            work.push(Step::Visit(Source::Node(arena, value)));
-                        }
-                    }
-                    KeyNode::Map { inserted, .. } => {
-                        work.push(Step::Finish(Shape::Map(inserted.len())));
-                        for &(key, value) in inserted.iter().rev() {
-                            work.push(Step::Visit(Source::Node(arena, value)));
-                            work.push(Step::Visit(Source::Node(arena, key)));
-                        }
-                    }
-                    KeyNode::Set { inserted, .. } => {
-                        work.push(Step::Finish(Shape::Set(inserted.len())));
-                        for &value in inserted.iter().rev() {
-                            work.push(Step::Visit(Source::Node(arena, value)));
-                        }
-                    }
-                },
-                Step::Finish(shape) => match shape {
-                    Shape::Tuple(count) => {
-                        let values = children(&mut roots, count);
-                        add(&mut nodes, &mut roots, KeyNode::Tuple(values));
-                    }
-                    Shape::List(count) => {
-                        let values = children(&mut roots, count);
-                        add(&mut nodes, &mut roots, KeyNode::List(values));
-                    }
-                    Shape::Deque(count) => {
-                        let values = children(&mut roots, count);
-                        add(&mut nodes, &mut roots, KeyNode::Deque(values));
-                    }
-                    Shape::Struct(id, count) => {
-                        let fields = children(&mut roots, count);
-                        add(&mut nodes, &mut roots, KeyNode::Struct(id, fields));
-                    }
-                    Shape::Enum(id, variant, count) => {
-                        let payload = children(&mut roots, count);
-                        add(&mut nodes, &mut roots, KeyNode::Enum(id, variant, payload));
-                    }
-                    Shape::Map(count) => {
-                        let values = children(&mut roots, count * 2);
-                        let (pairs, _) = values.as_chunks::<2>();
-                        let inserted: Vec<_> =
-                            pairs.iter().map(|pair| (pair[0], pair[1])).collect();
-                        let mut sorted = inserted.clone();
-                        sorted.sort_by(|(left_key, left_value), (right_key, right_value)| {
-                            compare_nodes(&nodes, *left_key, &nodes, *right_key).then_with(|| {
-                                compare_nodes(&nodes, *left_value, &nodes, *right_value)
-                            })
-                        });
-                        add(&mut nodes, &mut roots, KeyNode::Map { sorted, inserted });
-                    }
-                    Shape::Set(count) => {
-                        let inserted = children(&mut roots, count);
-                        let mut sorted = inserted.clone();
-                        sorted.sort_by(|left, right| compare_nodes(&nodes, *left, &nodes, *right));
-                        add(&mut nodes, &mut roots, KeyNode::Set { sorted, inserted });
-                    }
-                },
+                BuildStep::Visit(BuildSource::Value(value)) => build.visit_value(value)?,
+                BuildStep::Visit(BuildSource::Node(arena, root)) => build.visit_node(arena, root),
+                BuildStep::Finish(shape) => build.finish(shape),
             }
         }
+        let KeyBuild {
+            nodes, mut roots, ..
+        } = build;
         let root = roots.pop().expect("one root from one value");
         debug_assert!(roots.is_empty());
         Some(Self {
@@ -258,10 +73,6 @@ impl MapKey {
         enum Step {
             Visit(usize),
             Finish(usize),
-        }
-
-        fn children(values: &mut Vec<Value>, count: usize) -> Vec<Value> {
-            values.split_off(values.len() - count)
         }
 
         let mut values = Vec::new();
@@ -298,51 +109,10 @@ impl MapKey {
                         values.push(Value::Set(Heap::new(set)));
                     }
                 },
-                Step::Finish(root) => match &self.arena.nodes[root] {
-                    KeyNode::Tuple(items) => {
-                        let items = children(&mut values, items.len());
-                        values.push(Value::Tuple(Heap::new(items)));
-                    }
-                    KeyNode::List(items) => {
-                        let items = children(&mut values, items.len());
-                        values.push(Value::List(WzList::new(items)));
-                    }
-                    KeyNode::Deque(items) => {
-                        let items = children(&mut values, items.len());
-                        values.push(Value::Deque(Heap::new(items.into())));
-                    }
-                    KeyNode::Struct(id, fields) => {
-                        let fields = children(&mut values, fields.len());
-                        values.push(Value::Struct {
-                            id: StructId(*id),
-                            fields: Heap::new(fields),
-                        });
-                    }
-                    KeyNode::Enum(id, variant, payload) => {
-                        let payload = children(&mut values, payload.len());
-                        values.push(Value::Enum {
-                            id: EnumId(*id),
-                            variant: *variant,
-                            payload: Heap::new(payload),
-                        });
-                    }
-                    KeyNode::Map { inserted, .. } => {
-                        let entry_values = children(&mut values, inserted.len());
-                        let mut map = WzMap::default();
-                        for ((key, _), value) in inserted.iter().zip(entry_values) {
-                            let _ = map.insert(self.detached_at(*key), value);
-                        }
-                        values.push(Value::Map(Heap::new(map)));
-                    }
-                    KeyNode::Int(_)
-                    | KeyNode::Fixed(_)
-                    | KeyNode::Str(_)
-                    | KeyNode::Bytes(_)
-                    | KeyNode::Bool(_)
-                    | KeyNode::Set { .. } => {
-                        unreachable!("only composites are finished")
-                    }
-                },
+                Step::Finish(root) => {
+                    let composite = self.finish_composite(root, &mut values);
+                    values.push(composite);
+                }
             }
         }
         values.pop().expect("one value from one key")
@@ -379,6 +149,45 @@ impl MapKey {
         Self {
             arena: Rc::new(KeyArena { nodes }),
             root,
+        }
+    }
+
+    fn finish_composite(&self, root: usize, values: &mut Vec<Value>) -> Value {
+        match &self.arena.nodes[root] {
+            KeyNode::Tuple(items) => Value::Tuple(Heap::new(take_last(values, items.len()))),
+            KeyNode::List(items) => Value::List(WzList::new(take_last(values, items.len()))),
+            KeyNode::Deque(items) => Value::Deque(Heap::new(take_last(values, items.len()).into())),
+            KeyNode::Struct(id, fields) => {
+                let fields = take_last(values, fields.len());
+                Value::Struct {
+                    id: StructId(*id),
+                    fields: Heap::new(fields),
+                }
+            }
+            KeyNode::Enum(id, variant, payload) => {
+                let payload = take_last(values, payload.len());
+                Value::Enum {
+                    id: EnumId(*id),
+                    variant: *variant,
+                    payload: Heap::new(payload),
+                }
+            }
+            KeyNode::Map { inserted, .. } => {
+                let entry_values = take_last(values, inserted.len());
+                let mut map = WzMap::default();
+                for ((key, _), value) in inserted.iter().zip(entry_values) {
+                    let _ = map.insert(self.detached_at(*key), value);
+                }
+                Value::Map(Heap::new(map))
+            }
+            KeyNode::Int(_)
+            | KeyNode::Fixed(_)
+            | KeyNode::Str(_)
+            | KeyNode::Bytes(_)
+            | KeyNode::Bool(_)
+            | KeyNode::Set { .. } => {
+                unreachable!("only composites are finished")
+            }
         }
     }
 }
@@ -517,6 +326,245 @@ pub(crate) enum KeyView<'text> {
     Set(&'text [usize]),
 }
 
+enum BuildSource<'value> {
+    Value(&'value Value),
+    Node(&'value KeyArena, usize),
+}
+
+enum BuildShape {
+    Tuple(usize),
+    List(usize),
+    Deque(usize),
+    Struct(u32, usize),
+    Enum(u32, u32, usize),
+    Map(usize),
+    Set(usize),
+}
+
+enum BuildStep<'source> {
+    Visit(BuildSource<'source>),
+    Finish(BuildShape),
+}
+
+struct KeyBuild<'source> {
+    nodes: Vec<KeyNode>,
+    roots: Vec<usize>,
+    work: Vec<BuildStep<'source>>,
+}
+
+impl<'source> KeyBuild<'source> {
+    fn visit_value(&mut self, value: &'source Value) -> Option<()> {
+        match value {
+            Value::Int(value) => self.add(KeyNode::Int(*value)),
+            Value::Fixed(value) => self.add(KeyNode::Fixed(*value)),
+            Value::Str(value) => self.add(KeyNode::Str(value.clone())),
+            Value::Bytes(value) => self.add(KeyNode::Bytes(value.clone())),
+            Value::Bool(value) => self.add(KeyNode::Bool(*value)),
+            Value::Unit => self.add(KeyNode::Tuple(Vec::new())),
+            Value::Tuple(values) => self.push_values(BuildShape::Tuple(values.len()), values),
+            Value::List(values) => self.push_values(BuildShape::List(values.len()), values),
+            // A `Heap` derives no `Hash`, so it never reaches a key.
+            Value::Heap(_) => unreachable!("a Heap is not a map key"),
+            Value::Deque(values) => {
+                self.work
+                    .push(BuildStep::Finish(BuildShape::Deque(values.len())));
+                for value in values.iter().rev() {
+                    self.work.push(BuildStep::Visit(BuildSource::Value(value)));
+                }
+            }
+            Value::Struct { id, fields } => {
+                self.push_values(BuildShape::Struct(id.0, fields.len()), fields);
+            }
+            Value::Enum {
+                id,
+                variant,
+                payload,
+            } => self.push_values(BuildShape::Enum(id.0, *variant, payload.len()), payload),
+            Value::Map(map) => {
+                self.work
+                    .push(BuildStep::Finish(BuildShape::Map(map.len())));
+                for (key, value) in map.iter().rev() {
+                    self.work.push(BuildStep::Visit(BuildSource::Value(value)));
+                    self.work
+                        .push(BuildStep::Visit(BuildSource::Node(&key.arena, key.root)));
+                }
+            }
+            Value::Set(set) => {
+                self.work
+                    .push(BuildStep::Finish(BuildShape::Set(set.len())));
+                for key in set.iter().rev() {
+                    self.work
+                        .push(BuildStep::Visit(BuildSource::Node(&key.arena, key.root)));
+                }
+            }
+            Value::Float(_)
+            | Value::Raw(_)
+            | Value::Fn(_)
+            | Value::Builtin(_)
+            | Value::StructCtor(_)
+            | Value::VariantCtor(..)
+            | Value::Closure(_)
+            | Value::Task(_)
+            | Value::Chan(_) => return None,
+        }
+        Some(())
+    }
+
+    fn add(&mut self, node: KeyNode) {
+        self.roots.push(self.nodes.len());
+        self.nodes.push(node);
+    }
+
+    fn push_values(&mut self, shape: BuildShape, values: &'source [Value]) {
+        self.work.push(BuildStep::Finish(shape));
+        for value in values.iter().rev() {
+            self.work.push(BuildStep::Visit(BuildSource::Value(value)));
+        }
+    }
+
+    fn visit_node(&mut self, arena: &'source KeyArena, root: usize) {
+        match &arena.nodes[root] {
+            KeyNode::Int(value) => self.add(KeyNode::Int(*value)),
+            KeyNode::Fixed(value) => self.add(KeyNode::Fixed(*value)),
+            KeyNode::Str(value) => self.add(KeyNode::Str(value.clone())),
+            KeyNode::Bytes(value) => self.add(KeyNode::Bytes(value.clone())),
+            KeyNode::Bool(value) => self.add(KeyNode::Bool(*value)),
+            KeyNode::Tuple(items) => self.push_nodes(BuildShape::Tuple(items.len()), arena, items),
+            KeyNode::List(items) => self.push_nodes(BuildShape::List(items.len()), arena, items),
+            KeyNode::Deque(items) => self.push_nodes(BuildShape::Deque(items.len()), arena, items),
+            KeyNode::Struct(id, fields) => {
+                self.push_nodes(BuildShape::Struct(*id, fields.len()), arena, fields);
+            }
+            KeyNode::Enum(id, variant, payload) => {
+                self.push_nodes(
+                    BuildShape::Enum(*id, *variant, payload.len()),
+                    arena,
+                    payload,
+                );
+            }
+            KeyNode::Map { inserted, .. } => {
+                self.work
+                    .push(BuildStep::Finish(BuildShape::Map(inserted.len())));
+                for &(key, value) in inserted.iter().rev() {
+                    self.work
+                        .push(BuildStep::Visit(BuildSource::Node(arena, value)));
+                    self.work
+                        .push(BuildStep::Visit(BuildSource::Node(arena, key)));
+                }
+            }
+            KeyNode::Set { inserted, .. } => {
+                self.push_nodes(BuildShape::Set(inserted.len()), arena, inserted);
+            }
+        }
+    }
+
+    fn finish(&mut self, shape: BuildShape) {
+        let node = match shape {
+            BuildShape::Tuple(count) => KeyNode::Tuple(take_last(&mut self.roots, count)),
+            BuildShape::List(count) => KeyNode::List(take_last(&mut self.roots, count)),
+            BuildShape::Deque(count) => KeyNode::Deque(take_last(&mut self.roots, count)),
+            BuildShape::Struct(id, count) => KeyNode::Struct(id, take_last(&mut self.roots, count)),
+            BuildShape::Enum(id, variant, count) => {
+                KeyNode::Enum(id, variant, take_last(&mut self.roots, count))
+            }
+            BuildShape::Map(count) => self.map_node(count),
+            BuildShape::Set(count) => self.set_node(count),
+        };
+        self.add(node);
+    }
+
+    fn map_node(&mut self, count: usize) -> KeyNode {
+        let values = take_last(&mut self.roots, count * 2);
+        let (pairs, _) = values.as_chunks::<2>();
+        let inserted: Vec<_> = pairs.iter().map(|pair| (pair[0], pair[1])).collect();
+        let mut sorted = inserted.clone();
+        let nodes = &self.nodes;
+        sorted.sort_by(|(left_key, left_value), (right_key, right_value)| {
+            compare_nodes(nodes, *left_key, nodes, *right_key)
+                .then_with(|| compare_nodes(nodes, *left_value, nodes, *right_value))
+        });
+        KeyNode::Map { sorted, inserted }
+    }
+
+    fn set_node(&mut self, count: usize) -> KeyNode {
+        let inserted = take_last(&mut self.roots, count);
+        let mut sorted = inserted.clone();
+        let nodes = &self.nodes;
+        sorted.sort_by(|left, right| compare_nodes(nodes, *left, nodes, *right));
+        KeyNode::Set { sorted, inserted }
+    }
+
+    fn push_nodes(&mut self, shape: BuildShape, arena: &'source KeyArena, items: &[usize]) {
+        self.work.push(BuildStep::Finish(shape));
+        for &item in items.iter().rev() {
+            self.work
+                .push(BuildStep::Visit(BuildSource::Node(arena, item)));
+        }
+    }
+}
+
+fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
+    match node {
+        KeyNode::Tuple(items)
+        | KeyNode::List(items)
+        | KeyNode::Deque(items)
+        | KeyNode::Struct(_, items)
+        | KeyNode::Enum(_, _, items) => work.extend(items),
+        KeyNode::Map { inserted, .. } => {
+            for &(key, value) in inserted {
+                work.push(key);
+                work.push(value);
+            }
+        }
+        KeyNode::Set { inserted, .. } => work.extend(inserted),
+        KeyNode::Int(_)
+        | KeyNode::Fixed(_)
+        | KeyNode::Str(_)
+        | KeyNode::Bytes(_)
+        | KeyNode::Bool(_) => {}
+    }
+}
+
+fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
+    let at = |old: &usize| {
+        *remap
+            .get(old)
+            .expect("key children are stored before their parent")
+    };
+    match node {
+        KeyNode::Int(value) => KeyNode::Int(*value),
+        KeyNode::Fixed(value) => KeyNode::Fixed(*value),
+        KeyNode::Str(value) => KeyNode::Str(value.clone()),
+        KeyNode::Bytes(value) => KeyNode::Bytes(value.clone()),
+        KeyNode::Bool(value) => KeyNode::Bool(*value),
+        KeyNode::Tuple(items) => KeyNode::Tuple(items.iter().map(at).collect()),
+        KeyNode::List(items) => KeyNode::List(items.iter().map(at).collect()),
+        KeyNode::Deque(items) => KeyNode::Deque(items.iter().map(at).collect()),
+        KeyNode::Struct(id, fields) => KeyNode::Struct(*id, fields.iter().map(at).collect()),
+        KeyNode::Enum(id, variant, payload) => {
+            KeyNode::Enum(*id, *variant, payload.iter().map(at).collect())
+        }
+        KeyNode::Map { sorted, inserted } => KeyNode::Map {
+            sorted: sorted
+                .iter()
+                .map(|(key, value)| (at(key), at(value)))
+                .collect(),
+            inserted: inserted
+                .iter()
+                .map(|(key, value)| (at(key), at(value)))
+                .collect(),
+        },
+        KeyNode::Set { sorted, inserted } => KeyNode::Set {
+            sorted: sorted.iter().map(at).collect(),
+            inserted: inserted.iter().map(at).collect(),
+        },
+    }
+}
+
+fn take_last<T>(items: &mut Vec<T>, count: usize) -> Vec<T> {
+    items.split_off(items.len() - count)
+}
+
 fn compare_nodes(
     left: &[KeyNode],
     left_root: usize,
@@ -622,64 +670,6 @@ fn compare_nodes(
         }
     }
     Ordering::Equal
-}
-
-fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
-    match node {
-        KeyNode::Tuple(items)
-        | KeyNode::List(items)
-        | KeyNode::Deque(items)
-        | KeyNode::Struct(_, items)
-        | KeyNode::Enum(_, _, items) => work.extend(items),
-        KeyNode::Map { inserted, .. } => {
-            for &(key, value) in inserted {
-                work.push(key);
-                work.push(value);
-            }
-        }
-        KeyNode::Set { inserted, .. } => work.extend(inserted),
-        KeyNode::Int(_)
-        | KeyNode::Fixed(_)
-        | KeyNode::Str(_)
-        | KeyNode::Bytes(_)
-        | KeyNode::Bool(_) => {}
-    }
-}
-
-fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
-    let at = |old: &usize| {
-        *remap
-            .get(old)
-            .expect("key children are stored before their parent")
-    };
-    match node {
-        KeyNode::Int(value) => KeyNode::Int(*value),
-        KeyNode::Fixed(value) => KeyNode::Fixed(*value),
-        KeyNode::Str(value) => KeyNode::Str(value.clone()),
-        KeyNode::Bytes(value) => KeyNode::Bytes(value.clone()),
-        KeyNode::Bool(value) => KeyNode::Bool(*value),
-        KeyNode::Tuple(items) => KeyNode::Tuple(items.iter().map(at).collect()),
-        KeyNode::List(items) => KeyNode::List(items.iter().map(at).collect()),
-        KeyNode::Deque(items) => KeyNode::Deque(items.iter().map(at).collect()),
-        KeyNode::Struct(id, fields) => KeyNode::Struct(*id, fields.iter().map(at).collect()),
-        KeyNode::Enum(id, variant, payload) => {
-            KeyNode::Enum(*id, *variant, payload.iter().map(at).collect())
-        }
-        KeyNode::Map { sorted, inserted } => KeyNode::Map {
-            sorted: sorted
-                .iter()
-                .map(|(key, value)| (at(key), at(value)))
-                .collect(),
-            inserted: inserted
-                .iter()
-                .map(|(key, value)| (at(key), at(value)))
-                .collect(),
-        },
-        KeyNode::Set { sorted, inserted } => KeyNode::Set {
-            sorted: sorted.iter().map(at).collect(),
-            inserted: inserted.iter().map(at).collect(),
-        },
-    }
 }
 
 fn hash_sequence<H: Hasher>(tag: u8, items: &[usize], work: &mut Vec<usize>, state: &mut H) {
