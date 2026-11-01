@@ -189,11 +189,6 @@ fn virtual_project_entry(
     modules: &[project::ModuleData],
     inputs: &[Option<CandidateModule>],
 ) -> Result<Option<usize>, CompilerError> {
-    let candidate_path = |index: usize| {
-        inputs[index]
-            .as_ref()
-            .map_or(modules[index].path.as_str(), |input| &input.path)
-    };
     let mut candidates = Vec::new();
     let mut capacity = 0;
     let selected = (|| -> Result<Option<usize>, CompilerError> {
@@ -203,20 +198,19 @@ fn virtual_project_entry(
             if module.is_standard() {
                 continue;
             }
+            let path = inputs[index]
+                .as_ref()
+                .map_or(module.path.as_str(), |input| &input.path);
+            let key = project::file_key_with_budget(budget, path)?;
             key_bytes = key_bytes
-                .checked_add(u64_len(budget, candidate_path(index).len())?)
+                .checked_add(u64_len(budget, key.len())?)
                 .ok_or_else(|| budget.overflow_error())?;
-            push_slot(budget, &mut candidates, &mut capacity, index)?;
+            let rank = project_dir_rank(Path::new(path));
+            push_slot(budget, &mut candidates, &mut capacity, (rank, key, index))?;
         }
         budget.sort(u64_len(budget, candidates.len())?, key_bytes)?;
-        candidates.sort_by(|left, right| {
-            let left = Path::new(candidate_path(*left));
-            let right = Path::new(candidate_path(*right));
-            project_dir_rank(left)
-                .cmp(&project_dir_rank(right))
-                .then_with(|| left.cmp(right))
-        });
-        for index in &candidates {
+        candidates.sort_unstable();
+        for (_, _, index) in &candidates {
             budget.work(1)?;
             if text_eq(
                 budget,
@@ -229,9 +223,12 @@ fn virtual_project_entry(
             }
         }
         budget.poll()?;
-        Ok(candidates.first().copied())
+        Ok(candidates.first().map(|(_, _, index)| *index))
     })();
     finish_owned(budget, candidates, selected, |budget, candidates| {
+        for (_, key, _) in candidates {
+            retire_text(budget, key)?;
+        }
         charge_collection_retirement_walk(budget, capacity, candidates.len())
     })
 }
@@ -407,8 +404,7 @@ fn same_program_shape(
     before: &crate::check::Checked,
     after: &crate::check::Checked,
 ) -> Result<bool, CompilerError> {
-    Ok(same_scalar(budget, before.entry, after.entry)?
-        && same_scalar(budget, before.main_fn(), after.main_fn())?
+    Ok(same_scalar(budget, before.main_fn(), after.main_fn())?
         && same_scalar(
             budget,
             before.module_tables.len(),

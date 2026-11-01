@@ -1,0 +1,7 @@
+fn helper(value: Int) -> Int {
+    value
+}
+
+fn main() {
+    assert helper(1) == 1
+}

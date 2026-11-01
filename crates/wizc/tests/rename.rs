@@ -822,3 +822,44 @@ fn an_import_binding_rename_updates_three_segment_variant_patterns() {
     assert!(changed.contains("code(palette.Color.Red)"), "{changed}");
     assert!(!changed.contains("domain"), "{changed}");
 }
+
+#[test]
+fn a_module_rename_in_a_project_with_no_main_keeps_its_meaning() {
+    let files = [
+        (
+            "alpha.wzi",
+            include_str!("fixtures/embedded/projects/rename/no_main/alpha.wzi"),
+        ),
+        (
+            "beta.wzi",
+            include_str!("fixtures/embedded/projects/rename/no_main/beta.wzi"),
+        ),
+    ];
+    let root = scratch("no-main", &files);
+    let session = Session::open_project(&root).expect("project opens");
+    let change = renamed(&session, &root.join("src/alpha.wzi"), 0, "zeta");
+    assert!(change.renames[0].new_file.ends_with("zeta.wzi"));
+    let change = renamed(&session, &root.join("src/beta.wzi"), 0, "aaa");
+    assert!(change.renames[0].new_file.ends_with("aaa.wzi"));
+}
+
+#[test]
+fn a_rename_reloads_the_entry_in_the_order_the_project_loads() {
+    let files = [
+        (
+            "B.wzi",
+            include_str!("fixtures/embedded/projects/rename/case_order/B.wzi"),
+        ),
+        (
+            "a.wzi",
+            include_str!("fixtures/embedded/projects/rename/case_order/a.wzi"),
+        ),
+    ];
+    let root = scratch("case-order", &files);
+    let path = root.join("src/a.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &path, "value: Int");
+    let change = renamed(&session, &path, at, "amount");
+    let changed = changed_source(&session, &change, &path);
+    assert!(changed.contains("amount: Int"), "{changed}");
+}
