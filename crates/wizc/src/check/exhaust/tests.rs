@@ -71,6 +71,7 @@ fn empty_bool_match(
     let ast = ast::Module::default();
     let resolutions = HashMap::new();
     check_match(
+        budget,
         &world,
         ModuleId(0),
         &ast,
@@ -81,7 +82,6 @@ fn empty_bool_match(
             span: Span::new(3, 7),
             source: ast::MatchSource::Match,
         },
-        budget,
     )
 }
 
@@ -107,6 +107,7 @@ fn run_fixture(
     let world = World::new();
     let resolutions = HashMap::new();
     check_match(
+        budget,
         &world,
         ModuleId(0),
         ast,
@@ -117,7 +118,6 @@ fn run_fixture(
             span: Span::new(20, 40),
             source: ast::MatchSource::Match,
         },
-        budget,
     )?
     .retire_in(budget)
 }
@@ -201,6 +201,7 @@ fn option_fixture(
         body: ast::ExprId(0),
     }];
     check_match(
+        budget,
         &world,
         ModuleId(0),
         &ast,
@@ -211,7 +212,6 @@ fn option_fixture(
             span: Span::new(20, 40),
             source: ast::MatchSource::Match,
         },
-        budget,
     )
 }
 

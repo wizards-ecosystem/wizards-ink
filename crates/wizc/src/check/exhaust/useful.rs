@@ -3,8 +3,8 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
 use super::{
-    Context, DCtor, DPat, FiniteDomain, PatternSeqId, Render, Segment, TypeRef, TypeSeqId,
-    UsefulResult, WitnessId, Workspace,
+    ColumnType, Constructor, Context, FiniteDomain, Pattern, PatternSeqId, Render, Segment,
+    TypeSeqId, Usefulness, WitnessId, Workspace,
 };
 
 pub(super) struct UsefulSearch<'search, 'world> {
@@ -17,31 +17,31 @@ impl<'world> UsefulSearch<'_, 'world> {
     pub(super) fn run_task(
         &mut self,
         task: &UsefulTask<'world>,
-        result: &mut UsefulResult,
+        usefulness: &mut Usefulness,
     ) -> Result<(), CompilerError> {
         match *task {
             UsefulTask::Eval {
                 rows,
                 patterns,
                 types,
-            } => self.eval(rows, patterns, types, result),
+            } => self.eval(rows, patterns, types, usefulness),
             UsefulTask::Prefix(render) => {
-                if let Some(tail) = *result {
+                if let Usefulness::Useful(tail) = *usefulness {
                     let witness =
                         self.workspace
                             .prefix_witness(self.context, self.budget, render, tail)?;
-                    *result = Some(witness);
+                    *usefulness = Usefulness::Useful(witness);
                 }
                 Ok(())
             }
             UsefulTask::Missing { ty, ctor, arity } => {
-                if let Some(tail) = *result {
-                    *result = Some(self.missing_witness(ty, ctor, arity, tail)?);
+                if let Usefulness::Useful(tail) = *usefulness {
+                    *usefulness = Usefulness::Useful(self.missing_witness(ty, ctor, arity, tail)?);
                 }
                 Ok(())
             }
             UsefulTask::Wrap { ty, ctor, arity } => {
-                if let Some(fields) = *result {
+                if let Usefulness::Useful(fields) = *usefulness {
                     let witness = self.workspace.wrap_witness(
                         self.context,
                         self.budget,
@@ -50,7 +50,7 @@ impl<'world> UsefulSearch<'_, 'world> {
                         arity,
                         fields,
                     )?;
-                    *result = Some(witness);
+                    *usefulness = Usefulness::Useful(witness);
                 }
                 Ok(())
             }
@@ -61,7 +61,7 @@ impl<'world> UsefulSearch<'_, 'world> {
                 alternatives,
                 next,
             } => {
-                if result.is_some() || next == alternatives.len {
+                if usefulness.is_useful() || next == alternatives.len {
                     return Ok(());
                 }
                 self.try_alternative(rows, patterns, types, alternatives, next)
@@ -74,7 +74,7 @@ impl<'world> UsefulSearch<'_, 'world> {
                 domain,
                 next,
             } => {
-                if result.is_some() || next == domain.len() {
+                if usefulness.is_useful() || next == domain.len() {
                     return Ok(());
                 }
                 self.try_constructor(rows, tail_patterns, tail_types, ty, domain, next)
@@ -86,7 +86,7 @@ impl<'world> UsefulSearch<'_, 'world> {
                 atoms,
                 next,
             } => {
-                if result.is_some() || next == atoms.len {
+                if usefulness.is_useful() || next == atoms.len {
                     return Ok(());
                 }
                 self.try_range(rows, tail_patterns, tail_types, atoms, next)
@@ -97,18 +97,18 @@ impl<'world> UsefulSearch<'_, 'world> {
     fn eval(
         &mut self,
         rows: Segment,
-        patterns: PatternSeqId,
-        types: TypeSeqId,
-        result: &mut UsefulResult,
+        patterns: Option<PatternSeqId>,
+        types: Option<TypeSeqId>,
+        usefulness: &mut Usefulness,
     ) -> Result<(), CompilerError> {
         let (context, budget) = (self.context, self.budget);
         let workspace = &mut *self.workspace;
-        *result = None;
+        *usefulness = Usefulness::Useless;
         let Some(pattern_head) = workspace.pattern_seq(patterns).copied() else {
             if rows.len == 0 {
                 budget.work(1)?;
                 budget.poll()?;
-                *result = Some(None);
+                *usefulness = Usefulness::Useful(None);
             }
             return Ok(());
         };
@@ -116,18 +116,18 @@ impl<'world> UsefulSearch<'_, 'world> {
             .type_seq(types)
             .copied()
             .expect("a type for every pattern column");
-        let rows = Context::expand_heads(workspace, rows, budget)?;
+        let rows = workspace.expand_heads(budget, rows)?;
         match *workspace.pattern(pattern_head.head) {
-            DPat::Or(alternatives) => workspace.push_task(budget, || UsefulTask::TryOr {
+            Pattern::Or(alternatives) => workspace.push_task(budget, || UsefulTask::TryOr {
                 rows,
                 patterns,
                 types,
                 alternatives,
                 next: 0,
             }),
-            DPat::Ctor(DCtor::Range(lo, hi), _) => {
-                let ranges = Context::head_ranges(workspace, rows, budget)?;
-                let atoms = Context::atoms(workspace, ranges, (lo, hi), budget)?;
+            Pattern::Ctor(Constructor::Range(lo, hi), _) => {
+                let ranges = workspace.head_ranges(budget, rows)?;
+                let atoms = workspace.atoms(budget, ranges, (lo, hi))?;
                 workspace.push_task(budget, || UsefulTask::TryRanges {
                     rows,
                     tail_patterns: pattern_head.tail,
@@ -136,34 +136,39 @@ impl<'world> UsefulSearch<'_, 'world> {
                     next: 0,
                 })
             }
-            DPat::Ctor(ctor, args) => {
-                let sub = context.sub_types(workspace, type_head.head, ctor, budget)?;
-                let spec = Context::specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
-                let patterns =
-                    workspace.prepend_pattern_segment(budget, args, pattern_head.tail, sub.len)?;
-                let types = workspace.prepend_stored_types(budget, sub, type_head.tail)?;
+            Pattern::Ctor(ctor, args) => {
+                let field_types = context.field_types(budget, workspace, type_head.head, ctor)?;
+                let specialized =
+                    workspace.specialize_matrix(budget, rows, ctor, field_types.len)?;
+                let patterns = workspace.prepend_pattern_segment(
+                    budget,
+                    args,
+                    pattern_head.tail,
+                    field_types.len,
+                )?;
+                let types = workspace.prepend_stored_types(budget, field_types, type_head.tail)?;
                 workspace.push_task(budget, || UsefulTask::Wrap {
                     ty: type_head.head,
                     ctor,
-                    arity: sub.len,
+                    arity: field_types.len,
                 })?;
                 workspace.push_task(budget, || UsefulTask::Eval {
-                    rows: spec,
+                    rows: specialized,
                     patterns,
                     types,
                 })
             }
-            DPat::Wild => context.run_wild(workspace, rows, pattern_head, type_head, budget),
+            Pattern::Wild => context.run_wild(budget, workspace, rows, pattern_head, type_head),
         }
     }
 
     fn missing_witness(
         &mut self,
-        ty: TypeRef<'world>,
-        ctor: DCtor<'world>,
+        ty: ColumnType<'world>,
+        ctor: Constructor<'world>,
         arity: usize,
-        tail: WitnessId,
-    ) -> Result<WitnessId, CompilerError> {
+        tail: Option<WitnessId>,
+    ) -> Result<Option<WitnessId>, CompilerError> {
         let mut fields = tail;
         for _ in 0..arity {
             self.budget.work(1)?;
@@ -181,8 +186,8 @@ impl<'world> UsefulSearch<'_, 'world> {
     fn try_alternative(
         &mut self,
         rows: Segment,
-        patterns: PatternSeqId,
-        types: TypeSeqId,
+        patterns: Option<PatternSeqId>,
+        types: Option<TypeSeqId>,
         alternatives: Segment,
         next: usize,
     ) -> Result<(), CompilerError> {
@@ -211,17 +216,17 @@ impl<'world> UsefulSearch<'_, 'world> {
     fn try_constructor(
         &mut self,
         rows: Segment,
-        tail_patterns: PatternSeqId,
-        tail_types: TypeSeqId,
-        ty: TypeRef<'world>,
+        tail_patterns: Option<PatternSeqId>,
+        tail_types: Option<TypeSeqId>,
+        ty: ColumnType<'world>,
         domain: FiniteDomain,
         next: usize,
     ) -> Result<(), CompilerError> {
         let (context, budget) = (self.context, self.budget);
         let workspace = &mut *self.workspace;
-        let ctor = domain.ctor(next, budget)?;
-        let sub = context.sub_types(workspace, ty, ctor, budget)?;
-        let spec = Context::specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
+        let ctor = domain.ctor(budget, next)?;
+        let field_types = context.field_types(budget, workspace, ty, ctor)?;
+        let specialized = workspace.specialize_matrix(budget, rows, ctor, field_types.len)?;
         workspace.push_task(budget, || UsefulTask::TryFinite {
             rows,
             tail_patterns,
@@ -233,12 +238,12 @@ impl<'world> UsefulSearch<'_, 'world> {
         workspace.push_task(budget, || UsefulTask::Wrap {
             ty,
             ctor,
-            arity: sub.len,
+            arity: field_types.len,
         })?;
-        let patterns = workspace.prepend_wild_patterns(budget, sub.len, tail_patterns)?;
-        let types = workspace.prepend_stored_types(budget, sub, tail_types)?;
+        let patterns = workspace.prepend_wild_patterns(budget, field_types.len, tail_patterns)?;
+        let types = workspace.prepend_stored_types(budget, field_types, tail_types)?;
         workspace.push_task(budget, || UsefulTask::Eval {
-            rows: spec,
+            rows: specialized,
             patterns,
             types,
         })
@@ -247,16 +252,16 @@ impl<'world> UsefulSearch<'_, 'world> {
     fn try_range(
         &mut self,
         rows: Segment,
-        tail_patterns: PatternSeqId,
-        tail_types: TypeSeqId,
+        tail_patterns: Option<PatternSeqId>,
+        tail_types: Option<TypeSeqId>,
         atoms: Segment,
         next: usize,
     ) -> Result<(), CompilerError> {
         let budget = self.budget;
         let workspace = &mut *self.workspace;
         let atom = workspace.range_values.values[atoms.start + next];
-        let ctor = DCtor::Range(atom.0, atom.1);
-        let spec = Context::specialize_matrix(workspace, rows, ctor, 0, budget)?;
+        let ctor = Constructor::Range(atom.0, atom.1);
+        let specialized = workspace.specialize_matrix(budget, rows, ctor, 0)?;
         workspace.push_task(budget, || UsefulTask::TryRanges {
             rows,
             tail_patterns,
@@ -266,7 +271,7 @@ impl<'world> UsefulSearch<'_, 'world> {
         })?;
         workspace.push_task(budget, || UsefulTask::Prefix(Render::Int(atom.0)))?;
         workspace.push_task(budget, || UsefulTask::Eval {
-            rows: spec,
+            rows: specialized,
             patterns: tail_patterns,
             types: tail_types,
         })
@@ -277,39 +282,39 @@ impl<'world> UsefulSearch<'_, 'world> {
 pub(super) enum UsefulTask<'render> {
     Eval {
         rows: Segment,
-        patterns: PatternSeqId,
-        types: TypeSeqId,
+        patterns: Option<PatternSeqId>,
+        types: Option<TypeSeqId>,
     },
     Prefix(Render<'render>),
     Missing {
-        ty: TypeRef<'render>,
-        ctor: DCtor<'render>,
+        ty: ColumnType<'render>,
+        ctor: Constructor<'render>,
         arity: usize,
     },
     Wrap {
-        ty: TypeRef<'render>,
-        ctor: DCtor<'render>,
+        ty: ColumnType<'render>,
+        ctor: Constructor<'render>,
         arity: usize,
     },
     TryOr {
         rows: Segment,
-        patterns: PatternSeqId,
-        types: TypeSeqId,
+        patterns: Option<PatternSeqId>,
+        types: Option<TypeSeqId>,
         alternatives: Segment,
         next: usize,
     },
     TryFinite {
         rows: Segment,
-        tail_patterns: PatternSeqId,
-        tail_types: TypeSeqId,
-        ty: TypeRef<'render>,
+        tail_patterns: Option<PatternSeqId>,
+        tail_types: Option<TypeSeqId>,
+        ty: ColumnType<'render>,
         domain: FiniteDomain,
         next: usize,
     },
     TryRanges {
         rows: Segment,
-        tail_patterns: PatternSeqId,
-        tail_types: TypeSeqId,
+        tail_patterns: Option<PatternSeqId>,
+        tail_types: Option<TypeSeqId>,
         atoms: Segment,
         next: usize,
     },

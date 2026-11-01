@@ -59,15 +59,15 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
                 ast: &ast,
                 pat_resolutions: &pat_resolutions,
             };
-            assert!(!context.marked(&mut workspace, pat, &budget).unwrap());
-            context.normalize(&mut workspace, pat, &budget).unwrap()
+            assert!(!context.marked(&budget, &mut workspace, pat).unwrap());
+            context.normalize(&budget, &mut workspace, pat).unwrap()
         };
         let mut cursor = normalized;
         for index in (0..20_000).rev() {
             cursor = match (index % 3, *workspace.pattern(cursor)) {
-                (0, DPat::Ctor(DCtor::Product, fields))
-                | (2, DPat::Ctor(DCtor::Variant(0), fields))
-                | (1, DPat::Or(fields)) => {
+                (0, Pattern::Ctor(Constructor::Product, fields))
+                | (2, Pattern::Ctor(Constructor::Variant(0), fields))
+                | (1, Pattern::Or(fields)) => {
                     assert_eq!(fields.len, 1);
                     workspace.pattern_edge(fields, 0)
                 }
@@ -76,7 +76,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
         }
         assert!(matches!(
             workspace.pattern(cursor),
-            DPat::Ctor(DCtor::Bool(true), fields) if fields.len == 0
+            Pattern::Ctor(Constructor::Bool(true), fields) if fields.len == 0
         ));
         retire::finish(&budget, workspace, Ok(())).unwrap();
         ast.pats[leaf.0 as usize].kind = PatKind::Missing(Vec::new());
@@ -87,7 +87,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
             pat_resolutions: &pat_resolutions,
         };
         let mut workspace = Workspace::new(&budget).unwrap();
-        assert!(context.marked(&mut workspace, pat, &budget).unwrap());
+        assert!(context.marked(&budget, &mut workspace, pat).unwrap());
         retire::finish(&budget, workspace, Ok(())).unwrap();
     })
     .join()
@@ -139,18 +139,18 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
     };
     let mut workspace = Workspace::new(&budget).unwrap();
     for (index, pat) in patterns.into_iter().enumerate() {
-        let normalized = context.normalize(&mut workspace, pat, &budget).unwrap();
-        let DPat::Ctor(DCtor::Variant(0), fields) = *workspace.pattern(normalized) else {
+        let normalized = context.normalize(&budget, &mut workspace, pat).unwrap();
+        let Pattern::Ctor(Constructor::Variant(0), fields) = *workspace.pattern(normalized) else {
             panic!("the Some constructor is retained");
         };
         assert_eq!(fields.len, 1);
         let field = workspace.pattern_edge(fields, 0);
         if index == 0 {
-            assert!(matches!(workspace.pattern(field), DPat::Wild));
+            assert!(matches!(workspace.pattern(field), Pattern::Wild));
         } else {
             assert!(matches!(
                 workspace.pattern(field),
-                DPat::Ctor(DCtor::Bool(true), fields) if fields.len == 0
+                Pattern::Ctor(Constructor::Bool(true), fields) if fields.len == 0
             ));
         }
     }

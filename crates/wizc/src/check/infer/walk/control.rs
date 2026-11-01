@@ -80,6 +80,7 @@ impl<'budget> Walk<'budget> {
                     walk.result(materialize::error_type(walk.budget)?)?;
                 } else if !matches!(resolved, Ty::Error | Ty::Never) {
                     let diagnostics = exhaust::check_match(
+                        checker.budget,
                         checker.world,
                         checker.module_id,
                         checker.ast,
@@ -90,7 +91,6 @@ impl<'budget> Walk<'budget> {
                             span,
                             source,
                         },
-                        checker.budget,
                     )?;
                     checker.extend_diagnostics(diagnostics)?;
                 }
