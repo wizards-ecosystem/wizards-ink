@@ -16,7 +16,10 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::queries::{
     ParamRule, ParamType, QUERIES, Query, QueryAnswer, QueryError, Service, request_error,
 };
-use crate::wire::{Line, MAX_MESSAGE_BYTES, write_line};
+use crate::wire::{
+    INVALID_PARAMS, INVALID_REQUEST, Line, MAX_MESSAGE_BYTES, METHOD_NOT_FOUND, NOT_INITIALIZED,
+    PARSE_ERROR, UNSUPPORTED_PROTOCOL_VERSION, write_line,
+};
 
 use modern::{
     ModernMetadataError, dispatch_modern, has_modern_protocol_field, is_modern_attempt,
@@ -76,7 +79,12 @@ impl Session {
 
     fn handle(&mut self, out: &mut dyn Write, incoming: Incoming<'_>) -> std::io::Result<()> {
         if incoming.method == "notifications/cancelled" {
-            return write_request_error(out, incoming.id, -32600, "cancelled is a notification");
+            return write_request_error(
+                out,
+                incoming.id,
+                INVALID_REQUEST,
+                "cancelled is a notification",
+            );
         }
         let modern_attempt = is_modern_attempt(&incoming);
         if self.era != WireEra::Modern && !modern_attempt {
@@ -94,7 +102,7 @@ impl Session {
             return write_request_error(
                 out,
                 incoming.id,
-                -32600,
+                INVALID_REQUEST,
                 "the stdio process uses the legacy MCP era",
             );
         }
@@ -127,14 +135,14 @@ impl Session {
                 if has_modern_protocol_field(&incoming) {
                     self.era = WireEra::Modern;
                 }
-                write_error(out, id, -32602, message)
+                write_error(out, id, INVALID_PARAMS, message)
             }
             Err(ModernMetadataError::Unsupported(requested)) => {
                 self.era = WireEra::Modern;
                 write_error_data(
                     out,
                     id,
-                    -32022,
+                    UNSUPPORTED_PROTOCOL_VERSION,
                     "Unsupported protocol version",
                     json!({
                         "supported": [MODERN_PROTOCOL],
@@ -409,13 +417,18 @@ fn initialize_legacy(
         return Ok(false);
     };
     if *phase != Phase::AwaitingInitialize {
-        write_error(out, id, -32600, "initialize may be sent exactly once")?;
+        write_error(
+            out,
+            id,
+            INVALID_REQUEST,
+            "initialize may be sent exactly once",
+        )?;
         return Ok(false);
     }
     let asked = match initialize_version(incoming.params) {
         Ok(version) => version,
         Err(message) => {
-            write_error(out, id, -32602, message)?;
+            write_error(out, id, INVALID_PARAMS, message)?;
             return Ok(false);
         }
     };
@@ -450,7 +463,12 @@ fn initialized_legacy(
         *phase = Phase::Ready;
         return Ok(());
     }
-    write_request_error(out, incoming.id, -32600, "initialized is a notification")
+    write_request_error(
+        out,
+        incoming.id,
+        INVALID_REQUEST,
+        "initialized is a notification",
+    )
 }
 
 fn dispatch_legacy(
@@ -464,19 +482,29 @@ fn dispatch_legacy(
         return reply_legacy(out, incoming.id, json!({}));
     }
     if phase != Phase::Ready {
-        return write_request_error(out, incoming.id, -32002, "server is not initialized");
+        return write_request_error(
+            out,
+            incoming.id,
+            NOT_INITIALIZED,
+            "server is not initialized",
+        );
     }
     match incoming.method {
         "tools/list" if has_cursor(incoming.params) => write_request_error(
             out,
             incoming.id,
-            -32602,
+            INVALID_PARAMS,
             "the tool list has no continuation cursor",
         ),
         "tools/list" => reply_legacy(out, incoming.id, json!({ "tools": tools(false) })),
         "tools/call" => dispatch_legacy_tool_call(profile, out, incoming, service),
         _ => match incoming.id {
-            Some(id) => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
+            Some(id) => write_error(
+                out,
+                id,
+                METHOD_NOT_FOUND,
+                format!("no method `{}`", incoming.method),
+            ),
             None => Ok(()),
         },
     }
@@ -573,7 +601,7 @@ fn run_with_limits(
                 write_error(
                     out,
                     Value::Null,
-                    -32700,
+                    PARSE_ERROR,
                     format!("message exceeds the {message_limit}-byte limit"),
                 )?;
                 continue;
@@ -585,7 +613,12 @@ fn run_with_limits(
         let message: Value = match serde_json::from_slice(&line) {
             Ok(message) => message,
             Err(error) => {
-                write_error(out, Value::Null, -32700, format!("parse error: {error}"))?;
+                write_error(
+                    out,
+                    Value::Null,
+                    PARSE_ERROR,
+                    format!("parse error: {error}"),
+                )?;
                 continue;
             }
         };
@@ -593,7 +626,7 @@ fn run_with_limits(
         let incoming = match parse_incoming(&message) {
             Ok(incoming) => incoming,
             Err(message) => {
-                write_error(out, error_id, -32600, message)?;
+                write_error(out, error_id, INVALID_REQUEST, message)?;
                 continue;
             }
         };
@@ -655,22 +688,22 @@ fn dispatch_legacy_tool_call(
         return Ok(());
     };
     let Some(params) = incoming.params else {
-        return write_error(out, id, -32602, "tools/call needs parameters");
+        return write_error(out, id, INVALID_PARAMS, "tools/call needs parameters");
     };
     if params.contains_key("task") {
         return write_error(
             out,
             id,
-            -32602,
+            INVALID_PARAMS,
             "task-augmented tool calls are not supported",
         );
     }
     let (name, arguments) = match tool_invocation(params) {
         Ok(invocation) => invocation,
-        Err(message) => return write_error(out, id, -32602, message),
+        Err(message) => return write_error(out, id, INVALID_PARAMS, message),
     };
     if !QUERIES.iter().any(|query| query.name == name) {
-        return write_error(out, id, -32602, format!("unknown tool `{name}`"));
+        return write_error(out, id, INVALID_PARAMS, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
     let request = CompilerRequest::new(profile);

@@ -8,7 +8,10 @@ use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerRequest};
 
 use crate::queries::{QueryError, prepare_query_error};
-use crate::wire::{DetailedLine, LineEnding, MAX_MESSAGE_BYTES};
+use crate::wire::{
+    DetailedLine, INVALID_PARAMS, INVALID_REQUEST, LineEnding, MAX_MESSAGE_BYTES,
+    REQUEST_CANCELLED, REQUEST_FAILED,
+};
 
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -406,7 +409,7 @@ impl LspFailure for CompilerError {
 
     fn response_code(&self, fallback: i32) -> i32 {
         if matches!(self, Self::Cancelled) {
-            -32800
+            REQUEST_CANCELLED
         } else {
             fallback
         }
@@ -429,7 +432,7 @@ impl LspFailure for QueryError {
 
     fn response_code(&self, fallback: i32) -> i32 {
         if matches!(self, Self::Compiler(CompilerError::Cancelled)) {
-            -32800
+            REQUEST_CANCELLED
         } else {
             fallback
         }
@@ -542,7 +545,7 @@ pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError
     let Value::Object(mut object) = message else {
         return Err(MessageError {
             id: Value::Null,
-            code: -32600,
+            code: INVALID_REQUEST,
             message: "an LSP message must be an object",
         });
     };
@@ -550,7 +553,7 @@ pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError
     if id.as_ref().is_some_and(|id| !valid_request_id(id)) {
         return Err(MessageError {
             id: Value::Null,
-            code: -32600,
+            code: INVALID_REQUEST,
             message: "an LSP request id must be a string or signed 32-bit integer",
         });
     }
@@ -558,7 +561,7 @@ pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Err(MessageError {
             id: error_id,
-            code: -32600,
+            code: INVALID_REQUEST,
             message: "an LSP message needs jsonrpc 2.0",
         });
     }
@@ -568,7 +571,7 @@ pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError
     }) else {
         return Err(MessageError {
             id: error_id,
-            code: -32600,
+            code: INVALID_REQUEST,
             message: "an LSP message needs a string method",
         });
     };
@@ -726,7 +729,7 @@ pub(super) fn request_failed<E: LspFailure + ?Sized>(
         out,
         &ErrorReply {
             error: PublishedError {
-                code: failure.response_code(-32803),
+                code: failure.response_code(REQUEST_FAILED),
                 data: failure.has_data().then_some(failure),
                 message: DisplayText(failure),
             },
@@ -758,7 +761,7 @@ pub(super) fn publish_request_failed<E: LspFailure + ?Sized>(
     id: Option<Value>,
     failure: &E,
 ) -> std::io::Result<()> {
-    publish_failure(out, request, id, -32803, failure)
+    publish_failure(out, request, id, REQUEST_FAILED, failure)
 }
 
 pub(super) fn publish_query_failed(
@@ -767,7 +770,7 @@ pub(super) fn publish_query_failed(
     id: Option<Value>,
     failure: QueryError,
 ) -> std::io::Result<()> {
-    publish_owned_query_failure(out, request, id, -32602, failure)
+    publish_owned_query_failure(out, request, id, INVALID_PARAMS, failure)
 }
 
 pub(super) fn publish_query_request_failed(
@@ -776,7 +779,7 @@ pub(super) fn publish_query_request_failed(
     id: Option<Value>,
     failure: QueryError,
 ) -> std::io::Result<()> {
-    publish_owned_query_failure(out, request, id, -32803, failure)
+    publish_owned_query_failure(out, request, id, REQUEST_FAILED, failure)
 }
 
 pub(super) fn publish_notification_failure(
@@ -1033,7 +1036,7 @@ fn publish_owned_query_failure(
     let prepared = prepare_query_error(request, failure, |failure| {
         let code = match failure {
             QueryError::Request(_) => request_code,
-            QueryError::Compiler(_) => failure.response_code(-32803),
+            QueryError::Compiler(_) => failure.response_code(REQUEST_FAILED),
         };
         Ok(prepare_json(
             request,

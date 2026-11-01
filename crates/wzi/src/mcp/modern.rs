@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
 use crate::queries::QUERIES;
-use crate::wire::write_line;
+use crate::wire::{INVALID_PARAMS, METHOD_NOT_FOUND, write_line};
 
 use super::replies::{
     prepare_modern_tool_response, publish_modern_tool_error, reply_modern, write_error,
@@ -48,9 +48,12 @@ pub(super) fn dispatch_modern(
                 "cacheScope": "public",
             }),
         ),
-        "tools/list" if has_cursor(incoming.params) => {
-            write_error(out, id, -32602, "the tool list has no continuation cursor")
-        }
+        "tools/list" if has_cursor(incoming.params) => write_error(
+            out,
+            id,
+            INVALID_PARAMS,
+            "the tool list has no continuation cursor",
+        ),
         "tools/list" => reply_modern(
             out,
             Some(id),
@@ -61,7 +64,12 @@ pub(super) fn dispatch_modern(
             }),
         ),
         "tools/call" => dispatch_modern_tool_call(profile, out, id, incoming.params, workspaces),
-        _ => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
+        _ => write_error(
+            out,
+            id,
+            METHOD_NOT_FOUND,
+            format!("no method `{}`", incoming.method),
+        ),
     }
 }
 
@@ -159,7 +167,7 @@ fn dispatch_modern_tool_call(
     workspaces: &mut Workspaces,
 ) -> std::io::Result<()> {
     let Some(params) = params else {
-        return write_error(out, id, -32602, "tools/call needs parameters");
+        return write_error(out, id, INVALID_PARAMS, "tools/call needs parameters");
     };
     if params.contains_key("task")
         || params.contains_key("requestState")
@@ -168,16 +176,16 @@ fn dispatch_modern_tool_call(
         return write_error(
             out,
             id,
-            -32602,
+            INVALID_PARAMS,
             "continued or task-augmented tool calls are not supported",
         );
     }
     let (name, arguments) = match tool_invocation(params) {
         Ok(invocation) => invocation,
-        Err(message) => return write_error(out, id, -32602, message),
+        Err(message) => return write_error(out, id, INVALID_PARAMS, message),
     };
     if name != CLOSE_WORKSPACE && !QUERIES.iter().any(|query| query.name == name) {
-        return write_error(out, id, -32602, format!("unknown tool `{name}`"));
+        return write_error(out, id, INVALID_PARAMS, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
     let request = CompilerRequest::new(profile);

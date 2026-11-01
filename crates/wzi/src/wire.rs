@@ -3,6 +3,16 @@ use std::io::{self, BufRead, Write};
 
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
+pub(crate) const PARSE_ERROR: i32 = -32700;
+pub(crate) const INVALID_REQUEST: i32 = -32600;
+pub(crate) const METHOD_NOT_FOUND: i32 = -32601;
+pub(crate) const INVALID_PARAMS: i32 = -32602;
+pub(crate) const NOT_INITIALIZED: i32 = -32002;
+pub(crate) const BACKLOG_EXCEEDED: i32 = -32000;
+pub(crate) const UNSUPPORTED_PROTOCOL_VERSION: i32 = -32022;
+pub(crate) const REQUEST_CANCELLED: i32 = -32800;
+pub(crate) const REQUEST_FAILED: i32 = -32803;
+
 pub(crate) enum Line {
     Bytes(Vec<u8>),
     Eof,

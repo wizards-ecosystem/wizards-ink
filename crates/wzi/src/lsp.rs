@@ -24,6 +24,10 @@ use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
 use crate::queries::{QueryError, Service, prepare_query_error, request_error};
+use crate::wire::{
+    BACKLOG_EXCEEDED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NOT_INITIALIZED,
+    PARSE_ERROR, REQUEST_CANCELLED,
+};
 
 use documents::{
     DocumentChange, DocumentState, StagedDocumentMaps, copy_document_maps, insert_text_entry,
@@ -80,16 +84,16 @@ impl<'out> Server<'out> {
 
     fn lifecycle_refusal(&self, method: &str) -> Option<(i32, &'static str)> {
         if self.shutting_down && method != "exit" {
-            return Some((-32600, "the server is shutting down"));
+            return Some((INVALID_REQUEST, "the server is shutting down"));
         }
         if self.initialized
             && !self.client_initialized
             && !matches!(method, "initialize" | "initialized" | "shutdown" | "exit")
         {
-            return Some((-32002, "the client has not sent `initialized`"));
+            return Some((NOT_INITIALIZED, "the client has not sent `initialized`"));
         }
         if !self.initialized && !matches!(method, "initialize" | "exit") {
-            return Some((-32002, "the server is not initialized"));
+            return Some((NOT_INITIALIZED, "the server is not initialized"));
         }
         None
     }
@@ -128,7 +132,12 @@ impl<'out> Server<'out> {
             "textDocument/formatting" => self.formatting(request, id, params)?,
             _ => {
                 if let Some(id) = id {
-                    error(self.out, &id, -32601, &format!("no method `{method}`"))?;
+                    error(
+                        self.out,
+                        &id,
+                        METHOD_NOT_FOUND,
+                        &format!("no method `{method}`"),
+                    )?;
                 }
             }
         }
@@ -143,7 +152,12 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         if self.initialized {
             if let Some(id) = id {
-                error(self.out, &id, -32600, "the server is already initialized")?;
+                error(
+                    self.out,
+                    &id,
+                    INVALID_REQUEST,
+                    "the server is already initialized",
+                )?;
             }
             return Ok(());
         }
@@ -151,7 +165,7 @@ impl<'out> Server<'out> {
             return error(
                 self.out,
                 &Value::Null,
-                -32600,
+                INVALID_REQUEST,
                 "initialize must be a request",
             );
         }
@@ -585,18 +599,18 @@ pub(crate) fn run_with_profile(
             Frame::Message(message, _) => message,
             Frame::Eof => return Ok(()),
             Frame::Malformed(why) => {
-                error(server.out, &Value::Null, -32700, &why)?;
+                error(server.out, &Value::Null, PARSE_ERROR, &why)?;
                 continue;
             }
             Frame::Unrecoverable(why) => {
-                error(server.out, &Value::Null, -32700, &why)?;
+                error(server.out, &Value::Null, PARSE_ERROR, &why)?;
                 return Ok(());
             }
             Frame::Overloaded => {
                 error(
                     server.out,
                     &Value::Null,
-                    -32000,
+                    BACKLOG_EXCEEDED,
                     "the LSP request backlog limit was exceeded",
                 )?;
                 return Ok(());
@@ -628,7 +642,7 @@ pub(crate) fn run_with_profile(
                     error(
                         server.out,
                         id.as_ref().unwrap_or(&Value::Null),
-                        -32800,
+                        REQUEST_CANCELLED,
                         "the request was cancelled",
                     )?;
                     continue;
@@ -811,7 +825,7 @@ fn refuse_misshapen_message(
         error(
             out,
             id,
-            -32600,
+            INVALID_REQUEST,
             &format!("`{method}` is a notification and must not carry an id"),
         )?;
         return Ok(true);
@@ -821,7 +835,12 @@ fn refuse_misshapen_message(
     }
     if !params.is_object() && !params.is_array() {
         if let Some(id) = id {
-            error(out, id, -32602, "LSP method parameters must be structured")?;
+            error(
+                out,
+                id,
+                INVALID_PARAMS,
+                "LSP method parameters must be structured",
+            )?;
         } else if known_notification {
             show_error(out, "notification parameters must be structured")?;
         }
@@ -832,7 +851,7 @@ fn refuse_misshapen_message(
             error(
                 out,
                 id,
-                -32602,
+                INVALID_PARAMS,
                 "standard LSP method parameters must be an object",
             )?;
         } else {
