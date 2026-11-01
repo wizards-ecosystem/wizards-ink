@@ -38,7 +38,6 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Atom => self.type_atom(work)?,
-
             Frame::Optional => {
                 let mut ty = work.closed()?;
                 while self.eat(T::Question)? {
@@ -121,7 +120,6 @@ impl Parser<'_, '_, '_> {
                 work.emit(self.reserved_error()?)?
             }
             T::Star | T::Amp => self.pointer_type(work)?,
-
             _ => work
                 .emit(self.advance_with_error("expected-type", format_args!("expected a type"))?)?,
         }

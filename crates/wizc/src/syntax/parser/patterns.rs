@@ -27,7 +27,6 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Atom => self.pattern_atom(work)?,
-
             Frame::AfterAtom => {
                 if self.at(T::Pipe)? {
                     let mark = self.open_before(work.closed()?)?;

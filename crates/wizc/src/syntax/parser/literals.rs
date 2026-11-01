@@ -61,19 +61,14 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Parenthesized => self.parenthesized(work)?,
-
             Frame::ParenthesizedNext { mark, saved, tuple } => {
                 self.parenthesized_next(mark, saved, tuple, work)?
             }
 
             Frame::Collection => self.collection(work)?,
-
             Frame::CollectionFirst { mark, saved } => self.collection_first(mark, saved, work)?,
-
             Frame::ListNext { mark, saved } => self.list_next(mark, saved, work)?,
-
             Frame::MapNext { mark, saved } => self.map_next(mark, saved, work)?,
-
             Frame::MapValue(mark) => {
                 self.expect(T::Colon)?;
                 self.skip_newlines()?;
@@ -89,7 +84,6 @@ impl Parser<'_, '_, '_> {
                 work.push(Step::Literal(Frame::ArgumentNext { mark, saved }))?;
             }
             Frame::ArgumentNext { mark, saved } => self.argument_next(mark, saved, work)?,
-
             Frame::ArgumentAfter { mark, saved } => {
                 self.skip_newlines()?;
                 if self.eat(T::Comma)? {
@@ -107,7 +101,6 @@ impl Parser<'_, '_, '_> {
                 }))?;
             }
             Frame::StringNext { mark, rejected } => self.string_next(mark, rejected, work)?,
-
             Frame::StringAfterHole { mark, rejected } => {
                 self.string_after_hole(mark, rejected, work)?
             }

@@ -69,7 +69,6 @@ impl Parser<'_, '_, '_> {
                 ])?;
             }
             Frame::IfElse { mark, refusals } => self.if_else(mark, refusals, work)?,
-
             Frame::IfClose { mark, refusals } => {
                 work.emit(self.close(
                     mark,
@@ -98,7 +97,6 @@ impl Parser<'_, '_, '_> {
                 ])?;
             }
             Frame::RefuseAfter => self.refuse_after(work)?,
-
             Frame::Match => {
                 let mark = self.open()?;
                 self.expect(T::Match)?;
@@ -113,7 +111,6 @@ impl Parser<'_, '_, '_> {
                 work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
             }
             Frame::MatchNext { mark, saved } => self.match_next(mark, saved, work)?,
-
             Frame::MatchGuard { mark, first } => {
                 work.push(Step::Control(Frame::MatchValue { mark, first }))?;
                 if self.at(T::If)? {
@@ -126,17 +123,13 @@ impl Parser<'_, '_, '_> {
                 }
             }
             Frame::MatchValue { mark, first } => self.match_value(mark, first, work)?,
-
             Frame::MatchAfter {
                 mark,
                 saved,
                 before,
             } => self.match_after(mark, saved, before, work)?,
-
             Frame::Closure => self.closure(work)?,
-
             Frame::ClosureNext(closure) => self.closure_next(closure, work)?,
-
             Frame::ClosureType => {
                 if self.eat(T::Colon)? {
                     work.push(Step::Parse(Rule::Type))?;

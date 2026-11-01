@@ -42,15 +42,12 @@ impl Parser<'_, '_, '_> {
                 work.push(Step::Statement(Frame::BlockNext { mark, saved }))?;
             }
             Frame::BlockNext { mark, saved } => self.block_next(mark, saved, work)?,
-
             Frame::BlockAfter {
                 mark,
                 saved,
                 before,
             } => self.block_after(mark, saved, before, work)?,
-
             Frame::Start => self.statement_start(work)?,
-
             Frame::BindingType(mark) => {
                 work.push(Step::Statement(Frame::BindingValue(mark)))?;
                 if self.eat(T::Colon)? {
@@ -63,7 +60,6 @@ impl Parser<'_, '_, '_> {
                 work.schedule([Step::Parse(Rule::Expression(0)), Step::Close(mark, LetStmt)])?;
             }
             Frame::ForCollection { mark, inout } => self.for_collection(mark, inout, work)?,
-
             Frame::LoopBody(mark) => {
                 work.push(Step::Close(mark, LoopStmt))?;
                 if self.at(T::LBrace)? {
@@ -187,9 +183,7 @@ impl Parser<'_, '_, '_> {
                 ])?;
             }
             T::While => self.while_statement(work)?,
-
             T::Loop => self.loop_statement(work)?,
-
             T::Break | T::Continue | T::Return => work.push(Step::Statement(Frame::Jump))?,
             T::Assert => {
                 let mark = self.open()?;

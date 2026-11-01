@@ -255,24 +255,18 @@ impl<'source> Lexer<'source, '_, '_> {
             '0'..='9' => self.number(start)?,
             '{' => self.open_bracket(TokenKind::LBrace, start)?,
             '}' => self.close_brace(start)?,
-
             '(' => self.open_bracket(TokenKind::LParen, start)?,
             '[' => self.open_bracket(TokenKind::LBracket, start)?,
             ')' => self.close_bracket(TokenKind::RParen, start)?,
             ']' => self.close_bracket(TokenKind::RBracket, start)?,
             ':' => self.colon(start)?,
-
             '+' => self.plus(start)?,
-
             '-' => self.minus(start)?,
-
             '*' if self.peek()? == Some('/') => self.stray_block_comment_close(start)?,
-
             '*' => self.one_or_two(start, '=', TokenKind::Star, TokenKind::StarEq)?,
             '/' => self.one_or_two(start, '=', TokenKind::Slash, TokenKind::SlashEq)?,
             '%' => self.one_or_two(start, '=', TokenKind::Percent, TokenKind::PercentEq)?,
             '=' => self.equals(start)?,
-
             '!' => self.one_or_two(start, '=', TokenKind::Bang, TokenKind::BangEq)?,
             '<' if self.peek()? == Some('<') => {
                 self.bump()?;
@@ -283,9 +277,7 @@ impl<'source> Lexer<'source, '_, '_> {
             '&' => self.one_or_two(start, '&', TokenKind::Amp, TokenKind::AmpAmp)?,
             '|' => self.one_or_two(start, '|', TokenKind::Pipe, TokenKind::PipePipe)?,
             '?' => self.question(start)?,
-
             '.' => self.dot(start)?,
-
             ',' => self.emit(TokenKind::Comma, start)?,
             ';' => self.semicolon(start)?,
 
@@ -301,7 +293,6 @@ impl<'source> Lexer<'source, '_, '_> {
             '\'' if self.quoted_label(start)? => {}
             '@' | '#' if self.attribute(start, character)? => {}
             '@' | '#' | '$' | '\'' | '`' | '\\' => self.closed_punctuation(start, character)?,
-
             _ if hidden(character).is_some() => {
                 self.hidden_character(start, character, Hides::Code)?;
                 self.emit(TokenKind::Error, start)?;
@@ -412,7 +403,6 @@ impl<'source> Lexer<'source, '_, '_> {
         match self.bump()? {
             Some('n' | 't' | 'r' | '0' | '\\' | '"') => {}
             Some('u') if self.peek()? == Some('{') => self.unicode_escape(start)?,
-
             Some(character) => {
                 self.meter.work(1)?;
                 self.error_span(

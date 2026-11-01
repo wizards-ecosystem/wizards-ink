@@ -25,7 +25,6 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Start { rejected } => self.function_start(rejected, work)?,
-
             Frame::Return => {
                 if self.at_past_newlines(T::Arrow)? {
                     self.skip_newlines()?;

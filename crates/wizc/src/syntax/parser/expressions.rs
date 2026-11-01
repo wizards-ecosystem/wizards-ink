@@ -111,11 +111,8 @@ impl Parser<'_, '_, '_> {
             }
 
             T::Amp if self.raw_pointer_ahead()? => self.raw_pointer_expression(work)?,
-
             T::Star => self.dereference(work)?,
-
             T::Loop | T::While | T::For => self.loop_as_value(work)?,
-
             T::Int | T::Float | T::True | T::False | T::Ident | T::Hole => {
                 let kind = match self.nth(0)? {
                     T::Ident => NameExpr,
@@ -140,7 +137,6 @@ impl Parser<'_, '_, '_> {
             T::Match => work.push(Step::Control(controls::Frame::Match))?,
             T::Fn => work.push(Step::Control(controls::Frame::Closure))?,
             T::Try | T::Spawn => self.try_or_spawn(work)?,
-
             T::Scope => {
                 let mark = self.open()?;
                 self.advance()?;
@@ -150,7 +146,6 @@ impl Parser<'_, '_, '_> {
                 work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)])?;
             }
             T::Minus | T::Bang | T::Tilde => self.prefix_operator(work)?,
-
             T::Reserved | T::Opaque | T::Interface | T::Conform => {
                 self.reserved_expression(work)?
             }
@@ -213,9 +208,7 @@ impl Parser<'_, '_, '_> {
                 ])?;
             }
             T::LBracket if POSTFIX_POWER >= chain.min_power => self.index_suffix(chain, work)?,
-
             T::Question => self.question_suffix(chain, work)?,
-
             _ => self.infix_operator(chain, token, work)?,
         }
         Ok(())
