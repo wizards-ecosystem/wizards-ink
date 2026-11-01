@@ -1,4 +1,4 @@
-use crate::ast::{ExprId, PatId};
+use crate::ast::{ExprId, ExprKind, PatId};
 use crate::check::types::{BuiltinId, FnId, ModuleId};
 use crate::check::world;
 use crate::compiler_control::CompilerError;
@@ -141,6 +141,7 @@ pub(super) enum Frame<'key> {
     },
     SpawnDone {
         caller: Caller,
+        suspensions: u64,
     },
     ScopeSuspend,
     ScopeDone {
@@ -167,6 +168,11 @@ pub(super) enum Frame<'key> {
         callable: Option<CallableValueId>,
     },
     Cleanup(Span),
+    /// The unwind half of a `spawn`'s span: the starting task's live slots.
+    StarterCleanup(Span),
+    /// A spawned task's end: the normal half of the span holds what the task captured.
+    FinishTask(ExprId),
+    TaskCleanup(Span),
     DropCleanup {
         at: Span,
         unwind: bool,
@@ -402,7 +408,10 @@ impl<'budget> Checker<'budget, '_> {
             Frame::ClosureDone { caller } => self.finish_closure(caller, work),
             Frame::TryDone(expr) => self.finish_try(expr, work),
             Frame::TryConverted { ok } => self.finish_try_conversion(ok, work),
-            Frame::SpawnDone { caller } => self.finish_spawn(caller, work),
+            Frame::SpawnDone {
+                caller,
+                suspensions,
+            } => self.finish_spawn(caller, suspensions, work),
             Frame::ScopeSuspend => self.finish_scope_suspend(work),
             Frame::ScopeDone { caller, original } => self.finish_scope(caller, original, work),
             Frame::ElementNext(state) => self.next_element(state, work),
@@ -416,6 +425,9 @@ impl<'budget> Checker<'budget, '_> {
                 callable,
             } => self.assign_target(target, value, callable, work),
             Frame::Cleanup(span) => self.enter_cleanup(span, work),
+            Frame::StarterCleanup(span) => self.defer_unwind_drops(span, false, work),
+            Frame::FinishTask(block) => self.finish_task(block, work),
+            Frame::TaskCleanup(span) => self.defer_normal_drops(span, work),
             Frame::DropCleanup { at, unwind, index } => {
                 self.enter_drop_cleanup(at, unwind, index, work)
             }
@@ -499,8 +511,22 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         let value = work.value;
         work.defer(self.budget, Frame::RestoreFinished { expr, value })?;
-        let span = self.ast(work.module).expr(expr).span;
-        work.defer(self.budget, Frame::Cleanup(span))
+        let found = self.ast(work.module).expr(expr);
+        if matches!(found.kind, ExprKind::Spawn(_)) {
+            return work.defer(self.budget, Frame::StarterCleanup(found.span));
+        }
+        work.defer(self.budget, Frame::Cleanup(found.span))
+    }
+
+    fn finish_task(
+        &mut self,
+        block: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let value = work.value;
+        work.defer(self.budget, Frame::RestoreFinished { expr: block, value })?;
+        let span = self.ast(work.module).expr(block).span;
+        work.defer(self.budget, Frame::TaskCleanup(span))
     }
 
     fn restore_finished(

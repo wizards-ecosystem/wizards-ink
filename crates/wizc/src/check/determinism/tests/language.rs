@@ -44,7 +44,7 @@ fn focused_language_rules_survive_the_flat_resource_control_port() {
         "../../../../tests/fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-01.wzi"
     );
     let cancellation_cleanup = include_str!(
-        "../../../../tests/fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-02.wzi"
+        "../../../../tests/fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-03.wzi"
     );
 
     assert!(codes(loop_shared).contains(&"nondeterministic-channel"));

@@ -15,9 +15,20 @@ impl<'budget> Checker<'budget, '_> {
         at: Span,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        self.defer_unwind_drops(at, true, work)?;
+        self.defer_normal_drops(at, work)?;
+        self.budget.poll()
+    }
+
+    /// `after_normal` skips a slot the normal half at this span closes; the two halves of a
+    /// `spawn`'s span belong to different tasks, so there it is off.
+    pub(super) fn defer_unwind_drops(
+        &mut self,
+        at: Span,
+        after_normal: bool,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
         let module = work.module;
-        self.budget.lookup(8)?;
-        let normal_len = self.tables(module).drops.get(&at).map_or(0, Vec::len);
         self.budget.lookup(8)?;
         let unwind_len = self
             .tables(module)
@@ -38,13 +49,15 @@ impl<'budget> Checker<'budget, '_> {
             };
             let slot = drop.slot;
             let mut seen = false;
-            self.budget.lookup(8)?;
-            if let Some(normal) = self.tables(module).drops.get(&at) {
-                for candidate in normal {
-                    self.budget.work(1)?;
-                    if candidate.slot == slot {
-                        seen = true;
-                        break;
+            if after_normal {
+                self.budget.lookup(8)?;
+                if let Some(normal) = self.tables(module).drops.get(&at) {
+                    for candidate in normal {
+                        self.budget.work(1)?;
+                        if candidate.slot == slot {
+                            seen = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -76,6 +89,16 @@ impl<'budget> Checker<'budget, '_> {
             }
         }
 
+        Ok(())
+    }
+
+    pub(super) fn defer_normal_drops(
+        &mut self,
+        at: Span,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(8)?;
+        let normal_len = self.tables(work.module).drops.get(&at).map_or(0, Vec::len);
         for index in (0..normal_len).rev() {
             self.budget.work(1)?;
             work.defer(
@@ -87,7 +110,7 @@ impl<'budget> Checker<'budget, '_> {
                 },
             )?;
         }
-        self.budget.poll()
+        Ok(())
     }
 
     pub(super) fn enter_value_cleanup(

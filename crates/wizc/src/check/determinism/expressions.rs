@@ -374,8 +374,10 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn finish_spawn(
         &mut self,
         caller: Caller,
+        suspensions: u64,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        work.state.suspensions = suspensions;
         self.merge_returned(work)?;
         work.value =
             self.workspace
@@ -573,7 +575,14 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
-        let ExprKind::Closure { body, .. } = &self.ast(module).expr(thunk).kind else {
+        let ExprKind::Closure { body: block, .. } = &self.ast(module).expr(thunk).kind else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let block = *block;
+        let ExprKind::Block(ast::Block {
+            tail: Some(body), ..
+        }) = &self.ast(module).expr(block).kind
+        else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
         let body = *body;
@@ -583,11 +592,19 @@ impl<'budget> Checker<'budget, '_> {
             None => TaskOwner::Spawn(site),
         };
         let env = self.closure_env(module, thunk, work.env)?;
+        let suspensions = work.state.suspensions;
         let caller = work.enter(module, owner, env);
         work.state.returns = self
             .workspace
             .return_frame_push(self.budget, work.state.returns)?;
-        work.defer(self.budget, Frame::SpawnDone { caller })?;
+        work.defer(
+            self.budget,
+            Frame::SpawnDone {
+                caller,
+                suspensions,
+            },
+        )?;
+        work.defer(self.budget, Frame::FinishTask(block))?;
         work.expr(self.budget, body)
     }
 

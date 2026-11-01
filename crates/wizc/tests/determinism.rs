@@ -206,7 +206,12 @@ fn panic_only_cleanup_stays_outside_scope_facts() {
     let crossing = include_str!(
         "fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-02.wzi"
     );
-    assert!(codes(crossing).contains(&"nondeterministic-driver"));
+    assert!(codes(crossing).is_empty(), "{:?}", codes(crossing));
+
+    let second_owner = include_str!(
+        "fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-03.wzi"
+    );
+    assert!(codes(second_owner).contains(&"nondeterministic-driver"));
 }
 
 #[test]
@@ -1476,6 +1481,107 @@ fn main() {
 }
 "#;
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
+fn a_spawn_span_separates_the_starter_from_the_task() {
+    let accepted = r#"
+resource Marker {
+    channel: Channel<Int>
+}
+
+fn close(marker: Marker) {
+    match marker {
+        Marker(channel: channel) => channel.send(1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let x: Channel<Int> = channel(4)
+        let marker = Marker(channel: a)
+        let _ = spawn x.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let accepted_2 = r#"
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print(name)
+    }
+}
+
+fn main() uses io {
+    scope deterministic {
+        let ledger = Ledger(name: "x")
+        let t = spawn {
+            let _ = ledger.name
+        }
+        t.join()
+    }
+}
+"#;
+    assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
+    let rejected = r#"
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print(name)
+    }
+}
+
+fn main() uses io {
+    scope deterministic {
+        let ledger = Ledger(name: "x")
+        let t = spawn {
+            let _ = ledger.name
+        }
+        t.join()
+        print("b")
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-driver"]);
+    let accepted_3 = r#"
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print(name)
+    }
+}
+
+fn consume(ledger: Ledger) {
+    match ledger {
+        Ledger(name: _) => {}
+    }
+}
+
+fn main() uses io {
+    let a: Channel<Int> = channel(1)
+    scope deterministic {
+        let ledger = Ledger(name: "x")
+        let t = spawn {
+            a.send(1)
+            print("d")
+        }
+        consume(ledger)
+        t.join()
+    }
+}
+"#;
+    assert!(codes(accepted_3).is_empty(), "{:?}", codes(accepted_3));
 }
 
 #[test]
