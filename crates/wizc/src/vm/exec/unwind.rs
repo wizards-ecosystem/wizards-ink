@@ -616,9 +616,9 @@ impl Vm<'_> {
             .ownership
             .retire(&mut self.task_mut(self.current).depth);
         if self.frames.len() > target_depth {
-            let mut cursor = self.unwind_cursor(frame.call_site);
-            self.adopt_frame_cleanup(&mut cursor, target_depth);
+            let cursor = self.unwind_cursor(frame.call_site);
             *self.active_cursor_mut() = cursor;
+            self.adopt_frame_cleanup(target_depth);
             return None;
         }
         self.unwind.as_mut().expect("active unwind").contexts.pop();
@@ -806,35 +806,52 @@ impl Vm<'_> {
         }
     }
 
-    /// What the top frame's interrupted cleanup still owes, moved onto the cursor unwinding it.
-    fn adopt_frame_cleanup(&mut self, cursor: &mut FrameUnwind, target_depth: usize) {
+    /// What the top frame's interrupted cleanup still owes, moved ahead of what the active cursor
+    /// holds for that frame.
+    fn adopt_frame_cleanup(&mut self, target_depth: usize) {
         let frame = self.frames.last_mut().expect("frame being unwound");
         let Some(cleanup) = frame.cleanup.take() else {
             return;
         };
-        if let Some(failure) = frame.deferred.take() {
-            self.suppress_above(*failure, target_depth);
-        }
+        let deferred = frame.deferred.take();
         if let (Some(collector), Some(anchor)) = (&mut self.coverage, cleanup.pending_call) {
             let unwind = self.unwind.as_ref().expect("active unwind");
-            collector.observe_panic(anchor, "boundary", Some(&unwind.primary.cause));
+            let context = unwind.contexts.last().expect("unwind context");
+            let cause = deferred.as_ref().map_or_else(
+                || {
+                    context
+                        .observed_failure
+                        .as_ref()
+                        .map_or(&unwind.primary.cause, |observed| &observed.cause)
+                },
+                |failure| &failure.cause,
+            );
+            collector.observe_panic(anchor, "boundary", Some(cause));
         }
-        cursor.leaves = cleanup.leaves;
-        cursor.observations = cleanup.observations;
-        cursor.arg = cleanup.arg;
+        if let Some(failure) = deferred {
+            self.suppress_above(*failure, target_depth);
+        }
+        let mut leaves = cleanup.leaves;
+        let mut observations = cleanup.observations;
         if let CleanupAfter::Delivery {
             value, ownership, ..
         } = cleanup.after
         {
             ownership.retire(&mut self.task_mut(self.current).depth);
             let undelivered = cleanup_values(value.into_iter().collect(), &self.checked.world);
-            cursor.observations.extend(self.cleanup_observations(
-                cursor.anchor,
+            observations.extend(self.cleanup_observations(
+                self.active_cursor().anchor,
                 crate::vm::coverage::CleanupMode::Delivery,
                 &undelivered,
             ));
-            cursor.leaves.extend(undelivered);
+            leaves.extend(undelivered);
         }
+        let cursor = self.active_cursor_mut();
+        leaves.append(&mut cursor.leaves);
+        observations.append(&mut cursor.observations);
+        cursor.leaves = leaves;
+        cursor.observations = observations;
+        cursor.arg = cleanup.arg;
     }
 
     fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
@@ -860,8 +877,7 @@ impl Vm<'_> {
             .map(|_| ObservedFailure::of(&failure));
         self.suppress_above(failure, target_depth);
         self.cancel_open_children(self.current);
-        let mut cursor = self.entry_unwind_cursor(site);
-        self.adopt_frame_cleanup(&mut cursor, target_depth);
+        let cursor = self.entry_unwind_cursor(site);
         let unwind = self.unwind.as_mut().expect("active unwind");
         unwind.contexts.push(UnwindContext {
             observed_failure,
@@ -870,6 +886,7 @@ impl Vm<'_> {
             cursor,
         });
         unwind.waiting = None;
+        self.adopt_frame_cleanup(target_depth);
     }
 
     /// A frame still holding a failure above `target_depth` reports this one under it.

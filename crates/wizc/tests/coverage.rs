@@ -613,6 +613,40 @@ fn recursive_delivery_with_repeated_source_anchors_preserves_each_cleanup_activa
 }
 
 #[test]
+fn a_failed_builtin_under_an_exit_keeps_its_own_cause_when_its_cleanup_fails() {
+    let source = include_str!("fixtures/embedded/programs/coverage/cleanup_failure_under_exit.wzi");
+    let (program, _, report, stdout) = covered_main(source);
+    assert_eq!(stdout, "closing second\nclosing held\n");
+    let holder = program
+        .bodies()
+        .iter()
+        .position(|body| {
+            body.code
+                .iter()
+                .any(|op| matches!(op, vm::code::Op::Call(_, vm::code::Callee::Builtin(_), ..)))
+                && source
+                    .get(body.span.start as usize..body.span.end as usize)
+                    .is_some_and(|text| text.contains("failure.unwrap()"))
+        })
+        .expect("the close that unwraps") as u32;
+    let boundaries: Vec<_> = report
+        .observations
+        .iter()
+        .filter(|event| event.anchor.body == holder && event.phase == "boundary")
+        .collect();
+    assert!(
+        boundaries
+            .iter()
+            .any(|event| event.outcome == "failed" && event.failure_kind == Some("panic")),
+        "{boundaries:?}"
+    );
+    assert!(
+        boundaries.iter().all(|event| event.outcome != "aborted"),
+        "{boundaries:?}"
+    );
+}
+
+#[test]
 fn termination_is_an_aborted_panic_consultation_and_real_panics_still_count() {
     let source = include_str!("fixtures/embedded/programs/coverage/panic_and_assertion.wzi");
     let (failed, report, _) = observed_fixture(source, 4, ExecutionProfile::default());
