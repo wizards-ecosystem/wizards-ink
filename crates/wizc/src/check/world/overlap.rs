@@ -1,9 +1,15 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use crate::check::infer::TableStorage;
 use crate::check::types::materialize::Producer;
-use crate::check::types::materialize::{Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
+use crate::check::types::{ModuleId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+use crate::diagnostics::{Applicability, Diagnostic};
 
-use super::*;
+use super::policy::{Policy, with_diagnostic_batch};
+use super::{World, bootstrap, joined_text};
 
 type Scoped<'ty> = (bool, &'ty Ty);
 type Bindings<'scoped> = HashMap<(bool, u32), Scoped<'scoped>>;

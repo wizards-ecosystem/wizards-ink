@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use super::super::types::materialize::{Materializer, Producer};
+use crate::check::types::materialize::{Materializer, Producer};
+
 use super::{EnumId, FnId, FunctionSet, InterfaceId, ModuleId, TypeDef, ValueDef, ast};
 
 #[derive(Default)]

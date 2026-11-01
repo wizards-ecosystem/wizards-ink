@@ -3,8 +3,14 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::check::infer::TableStorage;
+use crate::check::types::Ty;
+use crate::check::world::SignatureTypeCheck;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::span::Span;
+
+use super::materialize::{function, leaf, map, tuple, unary};
 
 #[derive(Clone, Copy)]
 enum PollStop {

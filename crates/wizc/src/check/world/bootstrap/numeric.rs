@@ -1,6 +1,10 @@
+use crate::check::types::materialize::Producer;
+use crate::check::types::{EnumId, Ty};
+use crate::check::world::BuiltinSig;
+use crate::check::world::builtins::Builtin;
 use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 
-use super::*;
+use super::materialize::{BootstrapProducer, leaf, nominal, signature, vector};
 
 /// The fixed-width and raw IEEE surface: one signature per domain, so the argument selects the overload ([ADR-0134]).
 pub(super) fn append<M: BootstrapProducer>(

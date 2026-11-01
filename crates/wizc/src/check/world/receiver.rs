@@ -1,13 +1,16 @@
+use std::collections::HashMap;
 use std::fmt;
 
-use crate::check::traits::TraitSet;
+use crate::check::traits::{self, TraitSet};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit_fixed};
+use crate::check::types::{BuiltinId, FnId, ModuleId, Ty, Unifier};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, Prepaid, RetirementPermit, reserve_map, reserve_vec,
 };
 
-use super::*;
+use super::builtins::builtin_bounds;
+use super::{PrepaidTy, ReceiverCandidateScope, ReceiverUse, ReceiverViability, ValueDef, World};
 
 type Result<T> = std::result::Result<T, CompilerError>;
 

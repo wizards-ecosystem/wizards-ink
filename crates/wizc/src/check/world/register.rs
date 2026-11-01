@@ -1,13 +1,28 @@
 use std::collections::HashSet;
 
-use super::super::infer::TableStorage;
-use super::super::transaction::TransferredVec;
-use super::super::types::materialize::{Controlled, Ordinary, ordinary};
+use crate::ast;
+use crate::check::effects::{self, EffectSet, Effects};
+use crate::check::infer::TableStorage;
+use crate::check::traits::TraitSet;
+use crate::check::transaction::TransferredVec;
+use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
+use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+
+use super::bootstrap;
 use super::bootstrap::materialize::{record, set, text, text_record, tuple, vector};
+use super::builtins::RESERVED_TYPE_NAMES;
+use super::conformances::{ConformanceInfo, InterfaceInfo, RequirementInfo};
 use super::declarations::{key_of_with, resolve_bounds_after_with, resolve_bounds_with};
+use super::functions::FunctionSet;
 use super::policy::Policy;
 use super::storage::SiteStorage;
-use super::*;
+use super::{
+    ConstInfo, EnumInfo, FnInfo, ModuleInfo, StructInfo, TestInfo, TypeDef, ValueDef, World,
+};
 
 struct FunctionRegistration<'conformance, D> {
     module_id: ModuleId,
@@ -656,6 +671,42 @@ impl World {
     }
 }
 
+fn declare_effect<M: Policy>(
+    meter: &M,
+    base: &Effects,
+    effects: &mut effects::EffectDeclarations,
+    module: ModuleId,
+    def: &ast::EffectDef,
+    diagnostics: &mut M::DiagnosticStaging,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    if def.path.is_empty() {
+        return Ok(());
+    }
+    let mut path = record(meter, || Ok(String::new()))?;
+    let mut capacity = 0;
+    for (index, name) in def.path.iter().enumerate() {
+        meter.work(2)?;
+        if index != 0 {
+            meter.append(&mut path, &mut capacity, ".")?;
+        }
+        meter.append(&mut path, &mut capacity, &name.text)?;
+    }
+    let outcome = effects.declare_for(base, meter, &path, (module, def.public))?;
+    meter.work(1)?;
+    if outcome.is_none() {
+        meter.staged_diagnostic(
+            diagnostics,
+            "duplicate-effect",
+            def.span,
+            format_args!("effect `{path}` is already declared"),
+        )?;
+    }
+    meter.work(1)?;
+    drop(path);
+    Ok(())
+}
+
 fn stage_test<M: Policy>(
     meter: &M,
     module_id: ModuleId,
@@ -785,42 +836,6 @@ fn push_staged<M: Policy, T>(
     Ok(())
 }
 
-fn declare_effect<M: Policy>(
-    meter: &M,
-    base: &Effects,
-    effects: &mut effects::EffectDeclarations,
-    module: ModuleId,
-    def: &ast::EffectDef,
-    diagnostics: &mut M::DiagnosticStaging,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    if def.path.is_empty() {
-        return Ok(());
-    }
-    let mut path = record(meter, || Ok(String::new()))?;
-    let mut capacity = 0;
-    for (index, name) in def.path.iter().enumerate() {
-        meter.work(2)?;
-        if index != 0 {
-            meter.append(&mut path, &mut capacity, ".")?;
-        }
-        meter.append(&mut path, &mut capacity, &name.text)?;
-    }
-    let outcome = effects.declare_for(base, meter, &path, (module, def.public))?;
-    meter.work(1)?;
-    if outcome.is_none() {
-        meter.staged_diagnostic(
-            diagnostics,
-            "duplicate-effect",
-            def.span,
-            format_args!("effect `{path}` is already declared"),
-        )?;
-    }
-    meter.work(1)?;
-    drop(path);
-    Ok(())
-}
-
 /// An interface never takes a derived trait's name, so `T: Ord` always means the trait.
 fn check_interface_name<M: Policy>(
     meter: &M,
@@ -908,19 +923,6 @@ fn interface_record<M: Policy>(
     })
 }
 
-fn prepare_transfer_and_staging_retirement<M: Policy, T>(
-    meter: &M,
-    values: &[T],
-) -> Result<(), M::Error> {
-    meter.work(values.len())?;
-    meter.work(1)
-}
-
-fn prepare_set_retirement<M: Policy, T>(meter: &M, values: &HashSet<T>) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.work(values.len())
-}
-
 /// `leading` followed by the names `generics` declare.
 fn generic_names_after<M: Policy>(
     meter: &M,
@@ -965,6 +967,19 @@ fn insert_staged_site<M: Policy>(
     assert!(sites.insert(site), "a prepared function site");
     *hash_work = meter.add(*hash_work, key_work)?;
     Ok(())
+}
+
+fn prepare_transfer_and_staging_retirement<M: Policy, T>(
+    meter: &M,
+    values: &[T],
+) -> Result<(), M::Error> {
+    meter.work(values.len())?;
+    meter.work(1)
+}
+
+fn prepare_set_retirement<M: Policy, T>(meter: &M, values: &HashSet<T>) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.work(values.len())
 }
 
 #[cfg(test)]

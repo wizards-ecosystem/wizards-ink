@@ -1,9 +1,24 @@
-use crate::check::transaction::copy::BeforeImage;
-use crate::compiler_control::materialize::{RetirementPermit, text_eq};
+use std::fmt;
 
+use crate::ast;
+use crate::check::traits::{self, Trait, TraitSet};
+use crate::check::transaction::copy::BeforeImage;
+use crate::check::transaction::retire::{self, Transferred, TransferredVec};
+use crate::check::types::materialize::{Controlled, Materializer, Producer};
+use crate::check::types::{EffectRow, ModuleId, Row, Ty, WithParams, display};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, RetirementPermit, text_eq};
+use crate::diagnostics::{Diagnostic, Severity};
+use crate::numeric::{FloatKind, IntKind};
+use crate::span::Span;
+
+use super::bootstrap;
 use super::bootstrap::materialize::{function, leaf, nominal, tuple, vector};
-use super::conformances::InterfaceBounds;
-use super::*;
+use super::conformances::{BoundWitness, InterfaceBounds};
+use super::{
+    RejectedSignature, SignatureTypeCheck, TypeDef, World, copy_bounds_for_world,
+    copy_names_for_world, copy_ty_for_world, declarations, prepare_ty_vector_drop, with_display_in,
+};
 
 enum Step {
     Enter(ast::TypeId),
@@ -252,150 +267,6 @@ impl TypeLoweringOutput<'_> {
                 push_hashable_check(meter, checks, capacity, requirement)
             }
         }
-    }
-}
-
-impl World {
-    fn lower_type_with(
-        &self,
-        meter: &Controlled<'_>,
-        scope: TypeLoweringScope<'_>,
-        ty: ast::TypeId,
-        output: &mut TypeLoweringOutput<'_>,
-        bare_row: &mut dyn FnMut() -> Result<Row, CompilerError>,
-    ) -> Result<Ty, CompilerError> {
-        let mut lowering = Lowering::new(meter, ty)?;
-        while !lowering.pending.is_empty() {
-            meter.work(1)?;
-            let step = lowering.pending.pop().expect("a pending type");
-            meter.work(step.retirement_work())?;
-            match step {
-                Step::Enter(id) => {
-                    let type_ref = scope.module.ty(id);
-                    match &type_ref.kind {
-                        ast::TypeRefKind::Missing => {
-                            let value = leaf(meter, || Ty::Error)?;
-                            lowering.value(meter, value)?;
-                        }
-                        ast::TypeRefKind::Tuple(elements) => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            for element in elements.iter().rev() {
-                                lowering.step(meter, Step::Enter(*element))?;
-                            }
-                        }
-                        ast::TypeRefKind::Optional(inner) => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            lowering.step(meter, Step::Enter(*inner))?;
-                        }
-                        ast::TypeRefKind::Fn { params, ret, .. } => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            lowering.step(meter, ret.map_or(Step::Unit, Step::Enter))?;
-                            for param in params.iter().rev() {
-                                lowering.step(meter, Step::Enter(*param))?;
-                            }
-                        }
-                        ast::TypeRefKind::Path { args, .. } => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            for arg in args.iter().rev() {
-                                lowering.step(meter, Step::Enter(*arg))?;
-                            }
-                        }
-                    }
-                }
-                Step::Finish(id, start) => {
-                    let type_ref = scope.module.ty(id);
-                    let value = match &type_ref.kind {
-                        ast::TypeRefKind::Tuple(_) => tuple(meter, lowering.tail(meter, start)?)?,
-                        ast::TypeRefKind::Optional(_) => {
-                            let inner = lowering.values.pop().expect("optional inner type");
-                            nominal(meter, self.option, lowering.one(meter, inner)?, Ty::Enum)?
-                        }
-                        ast::TypeRefKind::Fn { uses, .. } => {
-                            let ret = lowering.values.pop().expect("function return type");
-                            let row = match uses {
-                                None => bare_row()?,
-                                Some(clause) => Row::Uses(self.lower_row_with(
-                                    meter,
-                                    scope.module_id,
-                                    clause,
-                                    output.diagnostics,
-                                )?),
-                            };
-                            function(meter, lowering.tail(meter, start)?, ret, row)?
-                        }
-                        ast::TypeRefKind::Path { segments, .. } => self.lower_path_type_with(
-                            meter,
-                            scope,
-                            LoweredTypePath {
-                                segments,
-                                args: lowering.tail(meter, start)?,
-                                span: type_ref.span,
-                            },
-                            output,
-                        )?,
-                        ast::TypeRefKind::Missing => unreachable!("missing types finish on entry"),
-                    };
-                    lowering.value(meter, value)?;
-                }
-                Step::Unit => {
-                    let value = tuple(meter, vector(meter)?)?;
-                    lowering.value(meter, value)?;
-                }
-            }
-        }
-        lowering.finish(meter)
-    }
-
-    /// A function type's written row, held to the one canonical spelling a `uses` clause has.
-    fn lower_row_with(
-        &self,
-        meter: &Controlled<'_>,
-        module_id: ModuleId,
-        clause: &ast::UsesClause,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-    ) -> Result<EffectRow, CompilerError> {
-        let set = self.resolve_uses_with(meter, module_id, Some(clause), diagnostics)?;
-        let canonical = self.effects.canonical_for(meter, &set)?;
-        let spelled = self.effects.render_for(meter, &canonical, false)?;
-        let mut written = String::new();
-        let mut capacity = 0;
-        for (index, path) in clause.effects.iter().enumerate() {
-            for (part, segment) in path.segments.iter().enumerate() {
-                meter.work(1)?;
-                if index != 0 && part == 0 {
-                    meter.append(&mut written, &mut capacity, ", ")?;
-                }
-                if part != 0 {
-                    meter.append(&mut written, &mut capacity, ".")?;
-                }
-                meter.append(&mut written, &mut capacity, &segment.text)?;
-            }
-        }
-        meter.work(written.len().max(spelled.len()))?;
-        if written != spelled && canonical.iter().len() != 0 {
-            let shown = if canonical.iter().len() > 1 {
-                format!("uses ({spelled})")
-            } else {
-                format!("uses {spelled}")
-            };
-            report_error(
-                meter,
-                diagnostics,
-                "uncanonical-effects",
-                clause.span,
-                format_args!("a row has one spelling, sorted and rolled up: write `{shown}`"),
-            )?;
-        }
-        meter.nodes(1)?;
-        let ids: Vec<crate::check::effects::EffectId> = canonical.iter().collect();
-        meter.work(ids.len())?;
-        canonical.prepare_drop(meter)?;
-        set.prepare_drop(meter)?;
-        Ok(EffectRow::of(&ids))
     }
 }
 
@@ -708,6 +579,196 @@ impl World {
         }
     }
 
+    pub(super) fn report_missing_bound(
+        &self,
+        meter: &Controlled<'_>,
+        requirement: BoundRequirement<'_>,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if let Some(diagnostic) = self.require_type_bound_in(meter.0, requirement)? {
+            diagnostics.push(meter.0, diagnostic)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn report_unhashable(
+        &self,
+        meter: &Controlled<'_>,
+        requirement: HashableRequirement<'_>,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if let Some(diagnostic) = self.require_hashable_in(meter.0, requirement)? {
+            diagnostics.push(meter.0, diagnostic)?;
+        }
+        Ok(())
+    }
+
+    fn require_hashable_in(
+        &self,
+        budget: &dyn Budget,
+        requirement: HashableRequirement<'_>,
+    ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
+        let HashableRequirement {
+            from,
+            ty,
+            bounds,
+            names,
+            span,
+            position,
+        } = requirement;
+        let missing = if !traits::holds_from_in(budget, self, from, ty, Trait::Hash, bounds)? {
+            Some(Trait::Hash)
+        } else if !traits::holds_from_in(budget, self, from, ty, Trait::Copy, bounds)? {
+            Some(Trait::Copy)
+        } else {
+            None
+        };
+        let Some(missing) = missing else {
+            return Ok(None);
+        };
+        let culprit = match traits::blame_from_in(budget, self, from, ty, missing, bounds)? {
+            Some(culprit) => culprit,
+            None => ty.copy_in(budget)?,
+        };
+        let named = WithParams {
+            names: self,
+            params: names,
+        };
+        with_display_in(ty, &named, budget, |shown| {
+            with_display_in(&culprit, &named, budget, |blamed| {
+                position
+                    .diagnostic(budget, span, shown, blamed, &culprit, missing)
+                    .map(Some)
+            })
+        })
+    }
+
+    fn rejected_witnesses(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        leading: &[BoundWitness],
+        generics: &[ast::GenericParam],
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Vec<BoundWitness>, CompilerError> {
+        let mut witnesses = bootstrap::materialize::vector(meter)?;
+        let mut witness_capacity = 0;
+        for witness in leading {
+            meter.work(1)?;
+            let witness = witness.copy_in(meter.0)?;
+            meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
+            witnesses.push(witness);
+        }
+        let own = self.interface_bounds(
+            meter,
+            scope,
+            meter.index(scope.generics.len() - generics.len())?,
+            generics,
+            InterfaceBounds::Allowed,
+            output,
+        )?;
+        for witness in own {
+            meter.work(1)?;
+            meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
+            witnesses.push(witness);
+        }
+        Ok(witnesses)
+    }
+
+    fn lower_type_with(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        ty: ast::TypeId,
+        output: &mut TypeLoweringOutput<'_>,
+        bare_row: &mut dyn FnMut() -> Result<Row, CompilerError>,
+    ) -> Result<Ty, CompilerError> {
+        let mut lowering = Lowering::new(meter, ty)?;
+        while !lowering.pending.is_empty() {
+            meter.work(1)?;
+            let step = lowering.pending.pop().expect("a pending type");
+            meter.work(step.retirement_work())?;
+            match step {
+                Step::Enter(id) => {
+                    let type_ref = scope.module.ty(id);
+                    match &type_ref.kind {
+                        ast::TypeRefKind::Missing => {
+                            let value = leaf(meter, || Ty::Error)?;
+                            lowering.value(meter, value)?;
+                        }
+                        ast::TypeRefKind::Tuple(elements) => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            for element in elements.iter().rev() {
+                                lowering.step(meter, Step::Enter(*element))?;
+                            }
+                        }
+                        ast::TypeRefKind::Optional(inner) => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            lowering.step(meter, Step::Enter(*inner))?;
+                        }
+                        ast::TypeRefKind::Fn { params, ret, .. } => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            lowering.step(meter, ret.map_or(Step::Unit, Step::Enter))?;
+                            for param in params.iter().rev() {
+                                lowering.step(meter, Step::Enter(*param))?;
+                            }
+                        }
+                        ast::TypeRefKind::Path { args, .. } => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            for arg in args.iter().rev() {
+                                lowering.step(meter, Step::Enter(*arg))?;
+                            }
+                        }
+                    }
+                }
+                Step::Finish(id, start) => {
+                    let type_ref = scope.module.ty(id);
+                    let value = match &type_ref.kind {
+                        ast::TypeRefKind::Tuple(_) => tuple(meter, lowering.tail(meter, start)?)?,
+                        ast::TypeRefKind::Optional(_) => {
+                            let inner = lowering.values.pop().expect("optional inner type");
+                            nominal(meter, self.option, lowering.one(meter, inner)?, Ty::Enum)?
+                        }
+                        ast::TypeRefKind::Fn { uses, .. } => {
+                            let ret = lowering.values.pop().expect("function return type");
+                            let row = match uses {
+                                None => bare_row()?,
+                                Some(clause) => Row::Uses(self.lower_row_with(
+                                    meter,
+                                    scope.module_id,
+                                    clause,
+                                    output.diagnostics,
+                                )?),
+                            };
+                            function(meter, lowering.tail(meter, start)?, ret, row)?
+                        }
+                        ast::TypeRefKind::Path { segments, .. } => self.lower_path_type_with(
+                            meter,
+                            scope,
+                            LoweredTypePath {
+                                segments,
+                                args: lowering.tail(meter, start)?,
+                                span: type_ref.span,
+                            },
+                            output,
+                        )?,
+                        ast::TypeRefKind::Missing => unreachable!("missing types finish on entry"),
+                    };
+                    lowering.value(meter, value)?;
+                }
+                Step::Unit => {
+                    let value = tuple(meter, vector(meter)?)?;
+                    lowering.value(meter, value)?;
+                }
+            }
+        }
+        lowering.finish(meter)
+    }
+
     fn lower_bare_type(
         &self,
         meter: &Controlled<'_>,
@@ -757,6 +818,178 @@ impl World {
             }
             _ => self.lower_declared_type(meter, scope, name, args, span, output),
         }
+    }
+
+    fn lower_qualified_type(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        path: LoweredTypePath<'_>,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        let LoweredTypePath {
+            segments,
+            args,
+            span,
+        } = path;
+        let [alias, type_name] = segments else {
+            report_error(
+                meter,
+                output.diagnostics,
+                "unknown-type",
+                span,
+                format_args!("types are `Name` or `module.Name`"),
+            )?;
+            return invalid_type(meter, args);
+        };
+        let module_id = scope.module_id;
+        let Some(&target) = self.module(module_id).imports.get(&alias.text) else {
+            meter.work(meter.add(1, alias.text.len())?)?;
+            if self.module(module_id).marked_imports.contains(&alias.text) {
+                return invalid_type(meter, args);
+            }
+            report_error(
+                meter,
+                output.diagnostics,
+                "unknown-module",
+                span,
+                format_args!("`{}` is not an imported module", alias.text),
+            )?;
+            return invalid_type(meter, args);
+        };
+        match self.declared_type(target, &type_name.text) {
+            Some(def) => {
+                let visible = match def {
+                    TypeDef::Struct(id) => self.struct_info(id).public,
+                    TypeDef::Enum(id) => self.enum_info(id).public,
+                };
+                if !visible {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "private-item",
+                        span,
+                        format_args!(
+                            "`{}.{}` is private: mark it `pub` to use it here",
+                            alias.text, type_name.text
+                        ),
+                    )?;
+                }
+                self.check_def_arity_with(
+                    meter,
+                    scope.bound_scope(),
+                    TypeApplication { def, args, span },
+                    output,
+                )
+            }
+            None => {
+                meter.work(meter.add(1, type_name.text.len())?)?;
+                if self
+                    .module(target)
+                    .interfaces
+                    .get(&type_name.text)
+                    .is_some_and(|id| self.interface_info(*id).module == target)
+                {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "interface-as-type",
+                        span,
+                        format_args!(
+                            "`{}.{}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
+                            alias.text, type_name.text
+                        ),
+                    )?;
+                } else {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "unknown-type",
+                        span,
+                        format_args!("no type `{}` in module `{}`", type_name.text, alias.text),
+                    )?;
+                }
+                invalid_type(meter, args)
+            }
+        }
+    }
+
+    fn require_type_bound_in(
+        &self,
+        budget: &dyn Budget,
+        requirement: BoundRequirement<'_>,
+    ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
+        let BoundRequirement {
+            scope,
+            arg,
+            wanted,
+            owner,
+            span,
+        } = requirement;
+        if traits::holds_from_in(budget, self, scope.module_id, arg, wanted, scope.bounds)? {
+            return Ok(None);
+        }
+        with_display_in(arg, self, budget, |shown| {
+            retire::diagnostic(
+                budget,
+                Severity::Error,
+                "missing-bound",
+                span,
+                format_args!(
+                    "`{shown}` must {} here: `{owner}` needs it, but it does not",
+                    wanted.requirement()
+                ),
+            )
+            .map(Some)
+        })
+    }
+
+    /// A function type's written row, held to the one canonical spelling a `uses` clause has.
+    fn lower_row_with(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        clause: &ast::UsesClause,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<EffectRow, CompilerError> {
+        let set = self.resolve_uses_with(meter, module_id, Some(clause), diagnostics)?;
+        let canonical = self.effects.canonical_for(meter, &set)?;
+        let spelled = self.effects.render_for(meter, &canonical, false)?;
+        let mut written = String::new();
+        let mut capacity = 0;
+        for (index, path) in clause.effects.iter().enumerate() {
+            for (part, segment) in path.segments.iter().enumerate() {
+                meter.work(1)?;
+                if index != 0 && part == 0 {
+                    meter.append(&mut written, &mut capacity, ", ")?;
+                }
+                if part != 0 {
+                    meter.append(&mut written, &mut capacity, ".")?;
+                }
+                meter.append(&mut written, &mut capacity, &segment.text)?;
+            }
+        }
+        meter.work(written.len().max(spelled.len()))?;
+        if written != spelled && canonical.iter().len() != 0 {
+            let shown = if canonical.iter().len() > 1 {
+                format!("uses ({spelled})")
+            } else {
+                format!("uses {spelled}")
+            };
+            report_error(
+                meter,
+                diagnostics,
+                "uncanonical-effects",
+                clause.span,
+                format_args!("a row has one spelling, sorted and rolled up: write `{shown}`"),
+            )?;
+        }
+        meter.nodes(1)?;
+        let ids: Vec<crate::check::effects::EffectId> = canonical.iter().collect();
+        meter.work(ids.len())?;
+        canonical.prepare_drop(meter)?;
+        set.prepare_drop(meter)?;
+        Ok(EffectRow::of(&ids))
     }
 
     fn lower_standard_struct(
@@ -944,172 +1177,6 @@ impl World {
         }
     }
 
-    fn lower_qualified_type(
-        &self,
-        meter: &Controlled<'_>,
-        scope: TypeLoweringScope<'_>,
-        path: LoweredTypePath<'_>,
-        output: &mut TypeLoweringOutput<'_>,
-    ) -> Result<Ty, CompilerError> {
-        let LoweredTypePath {
-            segments,
-            args,
-            span,
-        } = path;
-        let [alias, type_name] = segments else {
-            report_error(
-                meter,
-                output.diagnostics,
-                "unknown-type",
-                span,
-                format_args!("types are `Name` or `module.Name`"),
-            )?;
-            return invalid_type(meter, args);
-        };
-        let module_id = scope.module_id;
-        let Some(&target) = self.module(module_id).imports.get(&alias.text) else {
-            meter.work(meter.add(1, alias.text.len())?)?;
-            if self.module(module_id).marked_imports.contains(&alias.text) {
-                return invalid_type(meter, args);
-            }
-            report_error(
-                meter,
-                output.diagnostics,
-                "unknown-module",
-                span,
-                format_args!("`{}` is not an imported module", alias.text),
-            )?;
-            return invalid_type(meter, args);
-        };
-        match self.declared_type(target, &type_name.text) {
-            Some(def) => {
-                let visible = match def {
-                    TypeDef::Struct(id) => self.struct_info(id).public,
-                    TypeDef::Enum(id) => self.enum_info(id).public,
-                };
-                if !visible {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "private-item",
-                        span,
-                        format_args!(
-                            "`{}.{}` is private: mark it `pub` to use it here",
-                            alias.text, type_name.text
-                        ),
-                    )?;
-                }
-                self.check_def_arity_with(
-                    meter,
-                    scope.bound_scope(),
-                    TypeApplication { def, args, span },
-                    output,
-                )
-            }
-            None => {
-                meter.work(meter.add(1, type_name.text.len())?)?;
-                if self
-                    .module(target)
-                    .interfaces
-                    .get(&type_name.text)
-                    .is_some_and(|id| self.interface_info(*id).module == target)
-                {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "interface-as-type",
-                        span,
-                        format_args!(
-                            "`{}.{}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
-                            alias.text, type_name.text
-                        ),
-                    )?;
-                } else {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "unknown-type",
-                        span,
-                        format_args!("no type `{}` in module `{}`", type_name.text, alias.text),
-                    )?;
-                }
-                invalid_type(meter, args)
-            }
-        }
-    }
-
-    fn rejected_witnesses(
-        &self,
-        meter: &Controlled<'_>,
-        scope: TypeLoweringScope<'_>,
-        leading: &[BoundWitness],
-        generics: &[ast::GenericParam],
-        output: &mut TypeLoweringOutput<'_>,
-    ) -> Result<Vec<BoundWitness>, CompilerError> {
-        let mut witnesses = bootstrap::materialize::vector(meter)?;
-        let mut witness_capacity = 0;
-        for witness in leading {
-            meter.work(1)?;
-            let witness = witness.copy_in(meter.0)?;
-            meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
-            witnesses.push(witness);
-        }
-        let own = self.interface_bounds(
-            meter,
-            scope,
-            meter.index(scope.generics.len() - generics.len())?,
-            generics,
-            InterfaceBounds::Allowed,
-            output,
-        )?;
-        for witness in own {
-            meter.work(1)?;
-            meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
-            witnesses.push(witness);
-        }
-        Ok(witnesses)
-    }
-
-    fn require_hashable_in(
-        &self,
-        budget: &dyn Budget,
-        requirement: HashableRequirement<'_>,
-    ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
-        let HashableRequirement {
-            from,
-            ty,
-            bounds,
-            names,
-            span,
-            position,
-        } = requirement;
-        let missing = if !traits::holds_from_in(budget, self, from, ty, Trait::Hash, bounds)? {
-            Some(Trait::Hash)
-        } else if !traits::holds_from_in(budget, self, from, ty, Trait::Copy, bounds)? {
-            Some(Trait::Copy)
-        } else {
-            None
-        };
-        let Some(missing) = missing else {
-            return Ok(None);
-        };
-        let culprit = match traits::blame_from_in(budget, self, from, ty, missing, bounds)? {
-            Some(culprit) => culprit,
-            None => ty.copy_in(budget)?,
-        };
-        let named = WithParams {
-            names: self,
-            params: names,
-        };
-        with_display_in(ty, &named, budget, |shown| {
-            with_display_in(&culprit, &named, budget, |blamed| {
-                position
-                    .diagnostic(budget, span, shown, blamed, &culprit, missing)
-                    .map(Some)
-            })
-        })
-    }
-
     fn check_def_arity_with(
         &self,
         meter: &Controlled<'_>,
@@ -1162,71 +1229,6 @@ impl World {
             TypeDef::Enum(id) => bootstrap::materialize::nominal(meter, id, args, Ty::Enum),
         }
     }
-
-    pub(super) fn report_missing_bound(
-        &self,
-        meter: &Controlled<'_>,
-        requirement: BoundRequirement<'_>,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-    ) -> Result<(), CompilerError> {
-        if let Some(diagnostic) = self.require_type_bound_in(meter.0, requirement)? {
-            diagnostics.push(meter.0, diagnostic)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn report_unhashable(
-        &self,
-        meter: &Controlled<'_>,
-        requirement: HashableRequirement<'_>,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-    ) -> Result<(), CompilerError> {
-        if let Some(diagnostic) = self.require_hashable_in(meter.0, requirement)? {
-            diagnostics.push(meter.0, diagnostic)?;
-        }
-        Ok(())
-    }
-
-    fn require_type_bound_in(
-        &self,
-        budget: &dyn Budget,
-        requirement: BoundRequirement<'_>,
-    ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
-        let BoundRequirement {
-            scope,
-            arg,
-            wanted,
-            owner,
-            span,
-        } = requirement;
-        if traits::holds_from_in(budget, self, scope.module_id, arg, wanted, scope.bounds)? {
-            return Ok(None);
-        }
-        with_display_in(arg, self, budget, |shown| {
-            retire::diagnostic(
-                budget,
-                Severity::Error,
-                "missing-bound",
-                span,
-                format_args!(
-                    "`{shown}` must {} here: `{owner}` needs it, but it does not",
-                    wanted.requirement()
-                ),
-            )
-            .map(Some)
-        })
-    }
-}
-
-pub(super) fn report_error(
-    meter: &Controlled<'_>,
-    diagnostics: &mut TransferredVec<Diagnostic>,
-    code: &'static str,
-    span: Span,
-    message: fmt::Arguments<'_>,
-) -> Result<(), CompilerError> {
-    let diagnostic = retire::diagnostic(meter.0, Severity::Error, code, span, message)?;
-    diagnostics.push(meter.0, diagnostic)
 }
 
 pub(super) fn type_arity(
@@ -1253,6 +1255,17 @@ pub(super) fn type_arity(
     Ok(false)
 }
 
+pub(super) fn report_error(
+    meter: &Controlled<'_>,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+    code: &'static str,
+    span: Span,
+    message: fmt::Arguments<'_>,
+) -> Result<(), CompilerError> {
+    let diagnostic = retire::diagnostic(meter.0, Severity::Error, code, span, message)?;
+    diagnostics.push(meter.0, diagnostic)
+}
+
 fn push_bound_check(
     meter: &Controlled<'_>,
     checks: &mut Vec<SignatureTypeCheck>,
@@ -1276,12 +1289,6 @@ fn push_bound_check(
         })
     })?;
     push_signature_check(meter, checks, capacity, check)
-}
-
-fn invalid_type(meter: &Controlled<'_>, args: Vec<Ty>) -> Result<Ty, CompilerError> {
-    prepare_ty_vector_drop(&args, meter)?;
-    drop(args);
-    bootstrap::materialize::leaf(meter, || Ty::Error)
 }
 
 fn push_hashable_check(
@@ -1346,6 +1353,12 @@ fn rejected_generic_names(
         names.push(name);
     }
     Ok(names)
+}
+
+fn invalid_type(meter: &Controlled<'_>, args: Vec<Ty>) -> Result<Ty, CompilerError> {
+    prepare_ty_vector_drop(&args, meter)?;
+    drop(args);
+    bootstrap::materialize::leaf(meter, || Ty::Error)
 }
 
 fn push_signature_check(

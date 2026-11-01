@@ -1,4 +1,8 @@
-use super::*;
+use crate::check::types::{EnumId, Ty};
+use crate::check::world::BuiltinSig;
+use crate::check::world::builtins::Builtin;
+
+use super::materialize::{BootstrapProducer, leaf, nominal, signature};
 
 pub(super) fn append<M: BootstrapProducer>(
     meter: &M,

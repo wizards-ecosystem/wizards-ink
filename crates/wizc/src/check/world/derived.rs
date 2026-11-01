@@ -1,7 +1,22 @@
 //! The JSON codecs the compiler derives
 //! ([ADR-0159](../../../../../docs/decisions/0159-json-preserves-optional-states.md)).
 
-use super::*;
+use crate::ast;
+use crate::check::effects::EffectSet;
+use crate::check::traits::TraitSet;
+use crate::check::types::materialize::{Controlled, Materializer};
+use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+use crate::span::Span;
+
+use super::conformances::{
+    BoundScope, BoundWitness, ConformanceInfo, Entailment, Head, RequirementInfo,
+};
+use super::{
+    FnInfo, ParamSig, TypeDef, World, bootstrap, copy_ty_for_world, declarations, prepare_ty_drop,
+    prepare_ty_vector_drop,
+};
 
 /// A derived `conform` block and the type it is written for.
 struct Candidate<'ast> {
@@ -338,6 +353,21 @@ impl World {
         Ok(())
     }
 
+    /// A derived codec's type: its parameters' names and bounds, and its declaration, which the generated source has no text for.
+    fn declaration_of(&self, head: Head) -> (&[String], &[TraitSet], Span) {
+        match head {
+            Head::Struct(id) => {
+                let info = self.struct_info(id);
+                (&info.generic_names, &info.bounds, info.span)
+            }
+            Head::Enum(id) => {
+                let info = self.enum_info(id);
+                (&info.generic_names, &info.bounds, info.span)
+            }
+            _ => unreachable!("a derived codec is written for a struct or an enum"),
+        }
+    }
+
     fn codec_function(
         &self,
         meter: &Controlled<'_>,
@@ -386,21 +416,6 @@ impl World {
                 span: conformance.span,
             })
         })
-    }
-
-    /// A derived codec's type: its parameters' names and bounds, and its declaration, which the generated source has no text for.
-    fn declaration_of(&self, head: Head) -> (&[String], &[TraitSet], Span) {
-        match head {
-            Head::Struct(id) => {
-                let info = self.struct_info(id);
-                (&info.generic_names, &info.bounds, info.span)
-            }
-            Head::Enum(id) => {
-                let info = self.enum_info(id);
-                (&info.generic_names, &info.bounds, info.span)
-            }
-            _ => unreachable!("a derived codec is written for a struct or an enum"),
-        }
     }
 }
 

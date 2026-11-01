@@ -1,10 +1,12 @@
 use super::*;
 
+use crate::check::infer::TableStorage;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
+use crate::diagnostics::Diagnostic;
 
 use super::overlap::overlaps;
 

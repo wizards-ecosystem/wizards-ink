@@ -1,4 +1,9 @@
-use super::*;
+use std::collections::HashMap;
+
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer};
+use crate::check::types::{Row, Ty};
+use crate::check::world::BuiltinSig;
+use crate::check::world::builtins::Builtin;
 
 pub(in crate::check::world) trait BootstrapProducer: Producer {
     fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error>;

@@ -365,6 +365,24 @@ impl World {
         self.cleanup_params_with(ty, &Controlled(budget))
     }
 
+    /// Every resource needs a `close(r: T)` in its module: what a `return`, a failing `try` or a `break` abandons the value to.
+    pub fn resolve_resource_cleanups(&mut self, diagnostics: &mut [Vec<Diagnostic>]) {
+        for (slot, diagnostics) in diagnostics.iter_mut().enumerate() {
+            let module_id = ModuleId((slot + STD_MODULES) as u32);
+            ordinary(self.resolve_resource_cleanups_with(&Ordinary, module_id, diagnostics, &()));
+        }
+    }
+
+    pub(crate) fn resolve_resource_cleanups_in(
+        &mut self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &TableStorage,
+    ) -> Result<(), CompilerError> {
+        self.resolve_resource_cleanups_with(&Controlled(budget), module_id, diagnostics, storage)
+    }
+
     fn holds_resource_with<M: Producer>(
         &self,
         ty: &Ty,
@@ -397,26 +415,6 @@ impl World {
         meter.work(1)?;
         meter.poll()?;
         formula.into_params(meter)
-    }
-}
-
-impl World {
-    /// Every resource needs a `close(r: T)` in its module: what a `return`, a failing `try` or a `break` abandons the value to.
-    pub fn resolve_resource_cleanups(&mut self, diagnostics: &mut [Vec<Diagnostic>]) {
-        for (slot, diagnostics) in diagnostics.iter_mut().enumerate() {
-            let module_id = ModuleId((slot + STD_MODULES) as u32);
-            ordinary(self.resolve_resource_cleanups_with(&Ordinary, module_id, diagnostics, &()));
-        }
-    }
-
-    pub(crate) fn resolve_resource_cleanups_in(
-        &mut self,
-        budget: &dyn Budget,
-        module_id: ModuleId,
-        diagnostics: &mut Vec<Diagnostic>,
-        storage: &TableStorage,
-    ) -> Result<(), CompilerError> {
-        self.resolve_resource_cleanups_with(&Controlled(budget), module_id, diagnostics, storage)
     }
 
     fn resolve_resource_cleanups_with<M: Policy>(

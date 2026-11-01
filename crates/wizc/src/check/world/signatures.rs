@@ -270,6 +270,64 @@ impl World {
         })
     }
 
+    fn commit_signature_plan(
+        &mut self,
+        module_id: ModuleId,
+        plan: SignaturePlan,
+    ) -> Vec<SignatureTypeCheck> {
+        let SignaturePlan {
+            structs,
+            enums,
+            interfaces,
+            conformances,
+            functions,
+            consts,
+            mut variants,
+            mut variant_storage,
+            checks,
+        } = plan;
+        for (id, fields) in structs {
+            self.structs[id.0 as usize].fields = fields;
+        }
+        for update in enums {
+            let info = &mut self.enums[update.id.0 as usize];
+            info.variants = update.variants;
+            info.labels = update.labels;
+        }
+        for update in interfaces {
+            let info = &mut self.interfaces[update.id.0 as usize];
+            for (requirement, signature) in info.requirements.iter_mut().zip(update.requirements) {
+                requirement.params = signature.params;
+                requirement.ret = signature.ret;
+                requirement.declared_effects = signature.declared_effects;
+                requirement.effect_params = signature.effect_params;
+            }
+        }
+        for update in conformances {
+            let info = &mut self.conformances[update.id.0 as usize];
+            info.head = update.head;
+            info.interface = update.interface;
+            info.args = update.args;
+            info.witnesses = update.witnesses;
+            info.implementations = update.implementations;
+        }
+        for update in functions {
+            let info = &mut self.fns[update.id.0 as usize];
+            info.witnesses = update.witnesses;
+            info.params = update.params;
+            info.ret = update.ret;
+            info.declared_effects = update.declared_effects;
+            info.effect_params = update.effect_params;
+        }
+        for (id, annotation) in consts {
+            self.consts[id.0 as usize].annotation = annotation;
+        }
+        let info = &mut self.modules[module_id.0 as usize];
+        std::mem::swap(&mut info.variants, &mut variants);
+        std::mem::swap(&mut info.storage.variants, &mut variant_storage);
+        checks
+    }
+
     fn draft_struct(
         &self,
         meter: &Controlled<'_>,
@@ -512,40 +570,6 @@ impl World {
         Ok(())
     }
 
-    fn function_params(
-        &self,
-        meter: &Controlled<'_>,
-        scope: TypeLoweringScope<'_>,
-        def: &ast::FnDef,
-        output: &mut TypeLoweringOutput<'_>,
-    ) -> Result<Vec<ParamSig>, CompilerError> {
-        let nonescaping = crate::check::escape::nonescaping_params_in(meter.0, scope.module, def)?;
-        let mut params = bootstrap::materialize::vector(meter)?;
-        let mut param_capacity = 0;
-        for (index, param) in def.params.iter().enumerate() {
-            meter.work(1)?;
-            let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
-            let pattern = scope.module.pat(param.pattern);
-            let label = param_label(meter, pattern)?;
-            let value = bootstrap::materialize::record(meter, || {
-                Ok(ParamSig {
-                    label,
-                    pattern: param.pattern,
-                    inout: param.inout,
-                    read: param.read,
-                    ty,
-                    default: param.default,
-                    span: pattern.span,
-                    nonescaping: nonescaping.as_ref()[index],
-                })
-            })?;
-            meter.grow(&mut params, &mut param_capacity, 1)?;
-            params.push(value);
-        }
-        nonescaping.retire_in(meter.0)?;
-        Ok(params)
-    }
-
     fn draft_const(
         &self,
         meter: &Controlled<'_>,
@@ -691,101 +715,39 @@ impl World {
         Ok(())
     }
 
-    fn commit_signature_plan(
-        &mut self,
-        module_id: ModuleId,
-        plan: SignaturePlan,
-    ) -> Vec<SignatureTypeCheck> {
-        let SignaturePlan {
-            structs,
-            enums,
-            interfaces,
-            conformances,
-            functions,
-            consts,
-            mut variants,
-            mut variant_storage,
-            checks,
-        } = plan;
-        for (id, fields) in structs {
-            self.structs[id.0 as usize].fields = fields;
+    fn function_params(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        def: &ast::FnDef,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Vec<ParamSig>, CompilerError> {
+        let nonescaping = crate::check::escape::nonescaping_params_in(meter.0, scope.module, def)?;
+        let mut params = bootstrap::materialize::vector(meter)?;
+        let mut param_capacity = 0;
+        for (index, param) in def.params.iter().enumerate() {
+            meter.work(1)?;
+            let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
+            let pattern = scope.module.pat(param.pattern);
+            let label = param_label(meter, pattern)?;
+            let value = bootstrap::materialize::record(meter, || {
+                Ok(ParamSig {
+                    label,
+                    pattern: param.pattern,
+                    inout: param.inout,
+                    read: param.read,
+                    ty,
+                    default: param.default,
+                    span: pattern.span,
+                    nonescaping: nonescaping.as_ref()[index],
+                })
+            })?;
+            meter.grow(&mut params, &mut param_capacity, 1)?;
+            params.push(value);
         }
-        for update in enums {
-            let info = &mut self.enums[update.id.0 as usize];
-            info.variants = update.variants;
-            info.labels = update.labels;
-        }
-        for update in interfaces {
-            let info = &mut self.interfaces[update.id.0 as usize];
-            for (requirement, signature) in info.requirements.iter_mut().zip(update.requirements) {
-                requirement.params = signature.params;
-                requirement.ret = signature.ret;
-                requirement.declared_effects = signature.declared_effects;
-                requirement.effect_params = signature.effect_params;
-            }
-        }
-        for update in conformances {
-            let info = &mut self.conformances[update.id.0 as usize];
-            info.head = update.head;
-            info.interface = update.interface;
-            info.args = update.args;
-            info.witnesses = update.witnesses;
-            info.implementations = update.implementations;
-        }
-        for update in functions {
-            let info = &mut self.fns[update.id.0 as usize];
-            info.witnesses = update.witnesses;
-            info.params = update.params;
-            info.ret = update.ret;
-            info.declared_effects = update.declared_effects;
-            info.effect_params = update.effect_params;
-        }
-        for (id, annotation) in consts {
-            self.consts[id.0 as usize].annotation = annotation;
-        }
-        let info = &mut self.modules[module_id.0 as usize];
-        std::mem::swap(&mut info.variants, &mut variants);
-        std::mem::swap(&mut info.storage.variants, &mut variant_storage);
-        checks
+        nonescaping.retire_in(meter.0)?;
+        Ok(params)
     }
-}
-
-fn declared_under<T>(
-    meter: &Controlled<'_>,
-    name: &ast::Name,
-    lookup: impl FnOnce(&str) -> T,
-) -> Result<T, CompilerError> {
-    let key = declarations::key_of_with(meter, name)?;
-    let found = lookup(&key);
-    meter.work(1)?;
-    drop(key);
-    Ok(found)
-}
-
-fn variant_labels(
-    meter: &Controlled<'_>,
-    variant: &ast::Variant,
-    diagnostics: &mut TransferredVec<Diagnostic>,
-) -> Result<Vec<String>, CompilerError> {
-    let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
-    let mut names_capacity = 0;
-    for label in &variant.labels {
-        meter.work(1)?;
-        if names.iter().any(|name| name == &label.text) {
-            report_error(
-                meter,
-                diagnostics,
-                "duplicate-field",
-                label.span,
-                format_args!("field `{}` appears twice", label.text),
-            )?;
-            continue;
-        }
-        let name = bootstrap::materialize::text(meter, &label.text)?;
-        meter.grow(&mut names, &mut names_capacity, 1)?;
-        names.push(name);
-    }
-    Ok(names)
 }
 
 pub(super) fn param_label(
@@ -896,4 +858,42 @@ fn prepare_bare_variants<M: Producer>(
     meter.poll()?;
     drop(entries);
     Ok((output, storage))
+}
+
+fn declared_under<T>(
+    meter: &Controlled<'_>,
+    name: &ast::Name,
+    lookup: impl FnOnce(&str) -> T,
+) -> Result<T, CompilerError> {
+    let key = declarations::key_of_with(meter, name)?;
+    let found = lookup(&key);
+    meter.work(1)?;
+    drop(key);
+    Ok(found)
+}
+
+fn variant_labels(
+    meter: &Controlled<'_>,
+    variant: &ast::Variant,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+) -> Result<Vec<String>, CompilerError> {
+    let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
+    let mut names_capacity = 0;
+    for label in &variant.labels {
+        meter.work(1)?;
+        if names.iter().any(|name| name == &label.text) {
+            report_error(
+                meter,
+                diagnostics,
+                "duplicate-field",
+                label.span,
+                format_args!("field `{}` appears twice", label.text),
+            )?;
+            continue;
+        }
+        let name = bootstrap::materialize::text(meter, &label.text)?;
+        meter.grow(&mut names, &mut names_capacity, 1)?;
+        names.push(name);
+    }
+    Ok(names)
 }

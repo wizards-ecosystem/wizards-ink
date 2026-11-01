@@ -36,19 +36,14 @@ use std::fmt;
 
 use crate::ast;
 use crate::check::effects::{self, EffectSet, Effects};
-use crate::check::infer::TableStorage;
 use crate::check::traits::{self, Trait, TraitSet};
-use crate::check::transaction::retire::{self, Transferred, TransferredVec};
-use crate::check::types::materialize::{Controlled, Materializer, Producer};
+use crate::check::transaction::retire;
+use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::types::*;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
-use overlap::overlaps_with;
-use policy::{Policy, with_diagnostic_batch};
 use resources::ResourceShapes;
 use storage::{ModuleStorage, WorldStorage};
 
@@ -159,9 +154,7 @@ impl World {
         self.storage.prepare_drop(meter)?;
         Ok(())
     }
-}
 
-impl World {
     /// Whether a call's parameter is `read`: the caller keeps the argument.
     pub fn param_is_read(&self, target: &crate::check::CallTarget, param: usize) -> bool {
         use crate::check::CallTarget as T;

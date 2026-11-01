@@ -136,6 +136,60 @@ impl World {
         })
     }
 
+    fn private_types_in_with<M: Producer>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        ty: &Ty,
+    ) -> Result<Vec<String>, M::Error> {
+        let mut out: Vec<String> = bootstrap::materialize::vector(meter)?;
+        let mut out_capacity = 0;
+        let mut pending = bootstrap::materialize::vector(meter)?;
+        let mut pending_capacity = 0;
+        meter.grow(&mut pending, &mut pending_capacity, 1)?;
+        pending.push(ty);
+        while !pending.is_empty() {
+            meter.work(1)?;
+            meter.poll()?;
+            let ty = pending.pop().expect("a pending public signature type");
+            let info = match ty {
+                Ty::Struct(id, _) => {
+                    let info = self.struct_info(*id);
+                    Some((info.module, info.public, &info.name))
+                }
+                Ty::Enum(id, _) => {
+                    let info = self.enum_info(*id);
+                    Some((info.module, info.public, &info.name))
+                }
+                _ => None,
+            };
+            if let Some((module, public, name)) = info
+                && module == module_id
+                && !public
+            {
+                let mut present = false;
+                for found in &out {
+                    if meter.text_eq(found, name)? {
+                        present = true;
+                        break;
+                    }
+                }
+                if !present {
+                    let name = bootstrap::materialize::text_record(meter, name)?;
+                    meter.grow(&mut out, &mut out_capacity, 1)?;
+                    out.push(name);
+                }
+            }
+            for child in ty.children().rev() {
+                meter.work(1)?;
+                meter.grow(&mut pending, &mut pending_capacity, 1)?;
+                pending.push(child);
+            }
+        }
+        meter.poll()?;
+        Ok(out)
+    }
+
     fn check_public_values<M: Policy>(
         &self,
         meter: &M,
@@ -261,60 +315,6 @@ impl World {
             }
         }
         Ok(())
-    }
-
-    fn private_types_in_with<M: Producer>(
-        &self,
-        meter: &M,
-        module_id: ModuleId,
-        ty: &Ty,
-    ) -> Result<Vec<String>, M::Error> {
-        let mut out: Vec<String> = bootstrap::materialize::vector(meter)?;
-        let mut out_capacity = 0;
-        let mut pending = bootstrap::materialize::vector(meter)?;
-        let mut pending_capacity = 0;
-        meter.grow(&mut pending, &mut pending_capacity, 1)?;
-        pending.push(ty);
-        while !pending.is_empty() {
-            meter.work(1)?;
-            meter.poll()?;
-            let ty = pending.pop().expect("a pending public signature type");
-            let info = match ty {
-                Ty::Struct(id, _) => {
-                    let info = self.struct_info(*id);
-                    Some((info.module, info.public, &info.name))
-                }
-                Ty::Enum(id, _) => {
-                    let info = self.enum_info(*id);
-                    Some((info.module, info.public, &info.name))
-                }
-                _ => None,
-            };
-            if let Some((module, public, name)) = info
-                && module == module_id
-                && !public
-            {
-                let mut present = false;
-                for found in &out {
-                    if meter.text_eq(found, name)? {
-                        present = true;
-                        break;
-                    }
-                }
-                if !present {
-                    let name = bootstrap::materialize::text_record(meter, name)?;
-                    meter.grow(&mut out, &mut out_capacity, 1)?;
-                    out.push(name);
-                }
-            }
-            for child in ty.children().rev() {
-                meter.work(1)?;
-                meter.grow(&mut pending, &mut pending_capacity, 1)?;
-                pending.push(child);
-            }
-        }
-        meter.poll()?;
-        Ok(out)
     }
 
     fn report_private_types_with<M: Policy>(

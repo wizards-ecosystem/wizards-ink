@@ -1,10 +1,10 @@
 use std::fmt;
 use std::ops::Deref;
 
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use super::FnId;
 
 pub struct FunctionSet {
