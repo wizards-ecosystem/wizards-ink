@@ -1231,3 +1231,14 @@ fn copy_calls_agree_with_the_native_tier() {
         }
     }
 }
+
+#[test]
+fn a_shared_empty_list_takes_a_task_like_the_vm() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_shared_empty_list_takes_a_task_like_the_vm-01.wzi"
+        ),
+        "main",
+        "3 2\n",
+    );
+}

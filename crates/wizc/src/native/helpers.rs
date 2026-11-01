@@ -1138,14 +1138,20 @@ fn push_object(
         )
     });
     let list_object = state.objects[handle].as_ref();
-    let compact_list = matches!(
-        list_object,
-        Some(NativeObject::IntList(items)) if items.values().is_empty()
-    ) || matches!(list_object, Some(NativeObject::TaskList(_)));
-    if compact_task && compact_list {
+    let takes_compact_task = match list_object {
+        Some(NativeObject::IntList(items)) => items.values().is_empty() && items.is_unique(),
+        Some(NativeObject::TaskList(_)) => true,
+        _ => false,
+    };
+    if compact_task && takes_compact_task {
         return push_compact_task(state, dst, list, value, writeback);
     }
-    if !compact_list && !matches!(list_object, Some(NativeObject::Guest(GuestValue::List(_)))) {
+    let takes_guest_value = match list_object {
+        Some(NativeObject::IntList(items)) => items.values().is_empty(),
+        Some(NativeObject::TaskList(_) | NativeObject::Guest(GuestValue::List(_))) => true,
+        _ => false,
+    };
+    if !takes_guest_value {
         return HELPER_FALLBACK;
     }
     push_guest_value(state, dst, list, value, writeback)
