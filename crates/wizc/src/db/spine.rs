@@ -132,7 +132,7 @@ pub(super) fn checked_recording(
     }
     let producer = CheckedProgramProducer::prepare(meter)?;
     meter.charge_work(CHECK_PUBLICATION_WORK)?;
-    let checked = producer.publish_recording(work()?);
+    let checked = producer.publish(work()?);
     let result = handle.create(&checked);
     store.prepare_check(meter, version)?.publish(checked);
     Ok(result)

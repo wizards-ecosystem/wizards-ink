@@ -73,7 +73,7 @@ fn analyzed_module_handles_are_prepaid_before_cloning() {
     let module =
         Arc::new(crate::project::analyze_source("main", "main.wzi", String::new()).unwrap());
     let exact = control(5, 4 * LOGICAL_SLOT_BYTES);
-    let mut sources = ModuleSources::prepare(&exact, 2, false).unwrap();
+    let mut sources = AnalyzedModules::prepare(&exact, 2, false).unwrap();
     sources.push(&exact, || Arc::clone(&module)).unwrap();
     sources.push(&exact, || Arc::clone(&module)).unwrap();
     assert_eq!(sources.program_modules().len(), 2);
@@ -88,7 +88,7 @@ fn analyzed_module_handles_are_prepaid_before_cloning() {
     drop(sources);
 
     let one_work_under = control(4, 4 * LOGICAL_SLOT_BYTES);
-    let mut sources = ModuleSources::prepare(&one_work_under, 2, false).unwrap();
+    let mut sources = AnalyzedModules::prepare(&one_work_under, 2, false).unwrap();
     sources
         .push(&one_work_under, || Arc::clone(&module))
         .unwrap();
@@ -100,14 +100,14 @@ fn analyzed_module_handles_are_prepaid_before_cloning() {
 
     let one_storage_under = control(1, 4 * LOGICAL_SLOT_BYTES - 1);
     assert!(matches!(
-        ModuleSources::prepare(&one_storage_under, 2, false),
+        AnalyzedModules::prepare(&one_storage_under, 2, false),
         Err(CompilerError::BudgetExceeded { .. })
     ));
 
     let cancelled = CompilerControl::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        ModuleSources::prepare(&cancelled, 2, false).err(),
+        AnalyzedModules::prepare(&cancelled, 2, false).err(),
         Some(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage(), CompilerUsage::default());

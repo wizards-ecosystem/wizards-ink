@@ -104,9 +104,9 @@ fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
         .unwrap();
     let total = first_usage.checked_add(duplicate_usage).unwrap();
     let exact = request(total.work, total.storage);
-    let first = exact.module_admission("", "", "", false).unwrap();
+    let first = exact.admit_module("", "", "", false).unwrap();
     assert_eq!(exact.control().usage(), first_usage);
-    let duplicate = exact.clone().module_admission("", "", "", false).unwrap();
+    let duplicate = exact.clone().admit_module("", "", "", false).unwrap();
     assert_eq!(first, duplicate);
     assert!(Arc::ptr_eq(&first.name, &duplicate.name));
     assert!(Arc::ptr_eq(&first.original_path, &duplicate.original_path));
@@ -114,11 +114,9 @@ fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
     exact.try_publish().unwrap();
 
     let stopped_duplicate = request(total.work - 1, total.storage);
-    stopped_duplicate
-        .module_admission("", "", "", false)
-        .unwrap();
+    stopped_duplicate.admit_module("", "", "", false).unwrap();
     let error = stopped_duplicate
-        .module_admission("", "", "", false)
+        .admit_module("", "", "", false)
         .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(stopped_duplicate.module_registry().unwrap().files(), 1);
@@ -129,12 +127,12 @@ fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
         (first_usage.work, first_usage.storage - 1),
     ] {
         let stopped = request(work, storage);
-        let error = stopped.module_admission("", "", "", false).unwrap_err();
+        let error = stopped.admit_module("", "", "", false).unwrap_err();
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(stopped.module_registry().unwrap().files(), 0);
         assert_eq!(stopped.try_publish(), Err(error));
         let fresh = request(first_usage.work, first_usage.storage);
-        fresh.module_admission("", "", "", false).unwrap();
+        fresh.admit_module("", "", "", false).unwrap();
     }
 }
 
@@ -146,8 +144,8 @@ fn names_origins_and_source_versions_preserve_distinct_cardinality() {
     // "x" is walked past on its length; "" matches its name and differs in origin.
     for (name, origin, identity_walk) in [("x", false, 1 + 1), ("", true, EMPTY_IDENTITY_WORK)] {
         let request = generous();
-        let first = request.module_admission("", "", "", false).unwrap();
-        let second = request.module_admission("", "", name, origin).unwrap();
+        let first = request.admit_module("", "", "", false).unwrap();
+        let second = request.admit_module("", "", name, origin).unwrap();
         assert_ne!(first, second);
         assert_eq!(first.source, second.source);
         let second_usage = known_empty_spelling(1 + 1)
@@ -159,8 +157,8 @@ fn names_origins_and_source_versions_preserve_distinct_cardinality() {
         );
     }
     let request = generous();
-    let first = request.module_admission("", "", "", false).unwrap();
-    let changed = request.module_admission("", "x", "", false).unwrap();
+    let first = request.admit_module("", "", "", false).unwrap();
+    let changed = request.admit_module("", "x", "", false).unwrap();
     assert_ne!(first, changed);
     assert!(Arc::ptr_eq(&first.name, &changed.name));
     assert!(Arc::ptr_eq(&first.original_path, &changed.original_path));
@@ -179,7 +177,7 @@ fn names_origins_and_source_versions_preserve_distinct_cardinality() {
 fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
     let exact = generous();
     for name in ["a", "b", "c", "d", "e"] {
-        exact.module_admission("", "", name, false).unwrap();
+        exact.admit_module("", "", name, false).unwrap();
     }
     // Each later name walks the identities before it; the fifth moves four into eight slots.
     let mut expected = empty_admission()
@@ -199,10 +197,10 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
 
     let stopped = request(expected.work - 1, expected.storage);
     for name in ["a", "b", "c", "d"] {
-        stopped.module_admission("", "", name, false).unwrap();
+        stopped.admit_module("", "", name, false).unwrap();
     }
     assert!(matches!(
-        stopped.module_admission("", "", "e", false),
+        stopped.admit_module("", "", "e", false),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     let (_, identities_capacity, versions) = stopped.module_registry().unwrap().capacities(0);
@@ -212,9 +210,7 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
 
     let versions_request = generous();
     for text in ["a", "b", "c", "d", "e"] {
-        versions_request
-            .module_admission("", text, "", false)
-            .unwrap();
+        versions_request.admit_module("", text, "", false).unwrap();
     }
     // Each later text walks source and module versions; the fifth moves four of each to eight.
     let mut expected = empty_admission()
@@ -238,7 +234,7 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
 fn canonical_module_files_grow_in_metered_buckets() {
     let request = generous();
     for path in ["aa", "bb", "cc", "dd", "ee"] {
-        request.module_admission(path, "", "", false).unwrap();
+        request.admit_module(path, "", "", false).unwrap();
     }
     // Each module takes a fresh file; the first opens table and map, the fifth moves both to eight.
     let mut expected = five_files()

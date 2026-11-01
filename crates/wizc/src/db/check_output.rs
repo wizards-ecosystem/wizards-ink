@@ -41,7 +41,7 @@ impl CheckedProgramProducer {
         })
     }
 
-    pub(super) fn publish_recording(self, output: CheckOutput) -> Arc<CheckedProgram> {
+    pub(super) fn publish(self, output: CheckOutput) -> Arc<CheckedProgram> {
         let CheckOutput {
             modules,
             ready,
@@ -64,13 +64,13 @@ impl CheckedProgramProducer {
 }
 
 #[must_use = "finish the analyzed-module handles"]
-pub(super) struct ModuleSources {
+pub(super) struct AnalyzedModules {
     values: Prepaid<Vec<Arc<ModuleData>>>,
     program_len: usize,
     expected_len: usize,
 }
 
-impl ModuleSources {
+impl AnalyzedModules {
     pub(super) fn prepare(
         budget: &dyn Budget,
         program_len: usize,

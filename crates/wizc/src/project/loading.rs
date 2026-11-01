@@ -140,7 +140,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             loaded_modules.analyze_owned(request, &name, &path, source, ModuleOrigin::Program)?;
         retire_text(request.control(), &path)?;
         let search_directories = program_search_directories(request, entry)?;
-        self.retire_entry_matches(&search_directories, &name)?;
+        self.refuse_entry_duplicates(&search_directories, &name)?;
         loaded_modules.push(request, entry_module)?;
         admit_scalar_collection_owner(request)?;
         let mut loaded = HashSet::new();
@@ -183,7 +183,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         loaded
     }
 
-    fn retire_entry_matches(
+    fn refuse_entry_duplicates(
         &self,
         search_directories: &[PathBuf],
         name: &str,

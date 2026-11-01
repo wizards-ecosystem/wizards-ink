@@ -199,7 +199,7 @@ impl<S: BuildHasher> Interner<S> {
             return;
         };
         if let Some(moved) = self.buckets.remove(freed.fingerprint, freed.position)
-            && let Some(text) = self.texts.update(moved)
+            && let Some(text) = self.texts.get_mut(moved)
         {
             text.position = freed.position;
         }
@@ -240,7 +240,7 @@ impl<S: BuildHasher> Interner<S> {
         );
         let position = self.buckets.insert(slot, handle);
         self.texts
-            .update(handle)
+            .get_mut(handle)
             .expect("inserted text is live")
             .position = position;
         Ok(handle)

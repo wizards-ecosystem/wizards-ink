@@ -149,7 +149,7 @@ impl<T> Arena<T> {
     }
 
     /// Unmetered access for bookkeeping the budget already admitted.
-    pub(super) fn update(&mut self, handle: Handle<T>) -> Option<&mut T> {
+    pub(super) fn get_mut(&mut self, handle: Handle<T>) -> Option<&mut T> {
         self.record_mut(handle)
             .and_then(|record| record.value.as_mut())
     }

@@ -265,7 +265,7 @@ impl Request {
         self.admitting(text)?.admit(&self.control, path, text)
     }
 
-    pub(super) fn immutable_source_admission(
+    pub(super) fn admit_immutable_source(
         &self,
         path: Arc<str>,
         text: Arc<str>,

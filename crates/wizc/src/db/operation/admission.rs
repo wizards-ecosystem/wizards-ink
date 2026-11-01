@@ -32,7 +32,7 @@ impl Request {
         let meter = self.control();
         let store = db.arena_store();
         let parts = store.resolve_program(meter, program.0)?;
-        let admission = |module: ModuleHandle| self.stored_module_admission(store, module);
+        let admission = |module: ModuleHandle| self.admit_stored_module(store, module);
         let admitted_prelude = parts.implicit_prelude.map(admission).transpose()?;
         let admitted = self.admit_target(
             parts.modules.iter().map(|&module| admission(module)),
@@ -71,7 +71,7 @@ impl Request {
         module: ModuleFile,
     ) -> Result<(AdmittedModule, SourceFile), CompilerError> {
         let texts = db.arena_store().resolve_module(self.control(), module.0)?;
-        let admitted = self.stored_texts_admission(&texts)?;
+        let admitted = self.admit_stored_texts(&texts)?;
         let bound = self.bind(db)?;
         bound
             .store()
@@ -88,7 +88,7 @@ impl Request {
         name: &str,
         standard: bool,
     ) -> Result<ModuleHandle, CompilerError> {
-        let admitted = self.module_admission(path, text, name, standard)?;
+        let admitted = self.admit_module(path, text, name, standard)?;
         let bound = self.bind(db)?;
         let store = bound.store();
         let source = store.retain_source(
@@ -142,7 +142,7 @@ impl Request {
         implicit_prelude: Option<&ModuleData>,
     ) -> Result<(), CompilerError> {
         let admission = |module: &ModuleData| {
-            self.module_admission(
+            self.admit_module(
                 &module.path,
                 &module.source,
                 &module.name,
@@ -154,7 +154,7 @@ impl Request {
             .map(|_| ())
     }
 
-    pub(super) fn module_admission(
+    pub(super) fn admit_module(
         &self,
         path: &str,
         text: &str,
@@ -166,13 +166,13 @@ impl Request {
             .admit(self.control(), source, path, name, standard)
     }
 
-    fn stored_module_admission(
+    fn admit_stored_module(
         &self,
         store: &ArenaStore,
         module: ModuleHandle,
     ) -> Result<AdmittedModule, CompilerError> {
         let texts = store.resolve_module(self.control(), module)?;
-        self.stored_texts_admission(&texts)
+        self.admit_stored_texts(&texts)
     }
 
     fn admit_target(
@@ -185,9 +185,9 @@ impl Request {
         self.target_registry()?.admit(self.control(), key)
     }
 
-    fn stored_texts_admission(&self, texts: &ModuleTexts) -> Result<AdmittedModule, CompilerError> {
+    fn admit_stored_texts(&self, texts: &ModuleTexts) -> Result<AdmittedModule, CompilerError> {
         let source =
-            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
+            self.admit_immutable_source(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
         self.module_registry()?.admit(
             self.control(),
             source,

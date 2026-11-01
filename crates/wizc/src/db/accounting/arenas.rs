@@ -162,7 +162,7 @@ impl<R: Copy + Eq + Hash, C: Default> Keyed<R, C> {
 
     fn cells_mut(&mut self, handle: Handle<Stored<R, C>>) -> Option<(&R, &mut C)> {
         self.arena
-            .update(handle)
+            .get_mut(handle)
             .map(|entry| (&entry.record, &mut entry.cells))
     }
 
@@ -245,7 +245,7 @@ impl<S: BuildHasher> Programs<S> {
         let handle = self.arena.insert(reserved, record);
         let position = self.buckets.insert(slot, handle);
         self.arena
-            .update(handle)
+            .get_mut(handle)
             .expect("inserted program is live")
             .position = position;
         handle
@@ -254,7 +254,7 @@ impl<S: BuildHasher> Programs<S> {
     pub(super) fn release(&mut self, handle: ProgramHandle) -> Option<ProgramRecord> {
         let freed = self.arena.release(handle)?;
         if let Some(moved) = self.buckets.remove(freed.fingerprint, freed.position)
-            && let Some(record) = self.arena.update(moved)
+            && let Some(record) = self.arena.get_mut(moved)
         {
             record.position = freed.position;
         }

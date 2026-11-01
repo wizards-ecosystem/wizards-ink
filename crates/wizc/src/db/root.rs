@@ -78,7 +78,7 @@ impl RootSet {
         budget.work(1)?;
         let record = self
             .roots
-            .update(root)
+            .get_mut(root)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         budget.lookup(FINGERPRINT_BYTES)?;
         if record.members.contains(&owned) {

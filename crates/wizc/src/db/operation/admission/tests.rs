@@ -47,30 +47,24 @@ fn hashed(module: &AdmittedModule) -> u64 {
 #[test]
 fn module_admission_uses_canonical_file_name_and_prelude_status() {
     let request = request(3, 0);
-    let first = request
-        .module_admission("pkg/a.wzi", "x", "a", false)
-        .unwrap();
+    let first = request.admit_module("pkg/a.wzi", "x", "a", false).unwrap();
     let alias = request
-        .module_admission("pkg/./a.wzi", "x", "a", false)
+        .admit_module("pkg/./a.wzi", "x", "a", false)
         .unwrap();
-    let changed = request
-        .module_admission("pkg/a.wzi", "y", "a", false)
-        .unwrap();
+    let changed = request.admit_module("pkg/a.wzi", "y", "a", false).unwrap();
     assert_ne!(first, alias);
     assert_ne!(first, changed);
     assert_eq!(first.source, alias.source);
     assert_eq!(request.control.usage().modules, 1);
     assert_eq!(request.control.usage().operation_source_bytes, 2);
     request
-        .module_admission("pkg/a.wzi", "x", "renamed", false)
+        .admit_module("pkg/a.wzi", "x", "renamed", false)
         .unwrap();
-    request
-        .module_admission("pkg/a.wzi", "x", "a", true)
-        .unwrap();
+    request.admit_module("pkg/a.wzi", "x", "a", true).unwrap();
     assert_eq!(request.control.usage().modules, 3);
     assert_eq!(request.control.usage().operation_source_bytes, 2);
     assert!(matches!(
-        request.module_admission("pkg/b.wzi", "", "b", false),
+        request.admit_module("pkg/b.wzi", "", "b", false),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(matches!(
@@ -82,21 +76,21 @@ fn module_admission_uses_canonical_file_name_and_prelude_status() {
 #[test]
 fn retained_module_admissions_share_metadata_without_skipping_stops() {
     let request = request(1, 0);
-    let first = request.module_admission("a.wzi", "x", "a", false).unwrap();
+    let first = request.admit_module("a.wzi", "x", "a", false).unwrap();
     let repeated = request
         .clone()
-        .module_admission("a.wzi", "x", "a", false)
+        .admit_module("a.wzi", "x", "a", false)
         .unwrap();
     assert!(Arc::ptr_eq(&first.name, &repeated.name));
     assert!(Arc::ptr_eq(&first.original_path, &repeated.original_path));
     assert!(Arc::ptr_eq(&first.source.text, &repeated.source.text));
     assert!(request.cancel_handle().cancel());
     assert_eq!(
-        request.module_admission("a.wzi", "x", "a", false),
+        request.admit_module("a.wzi", "x", "a", false),
         Err(CompilerError::Cancelled)
     );
     let fresh = Request::new(CompilerProfile::default());
-    fresh.module_admission("a.wzi", "x", "a", false).unwrap();
+    fresh.admit_module("a.wzi", "x", "a", false).unwrap();
     assert_eq!(fresh.control.usage().modules, 1);
 }
 
@@ -326,7 +320,7 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     // The implicit prelude goes first, billed as admitting it alone bills it.
     let prelude_alone = |modules| {
         let alone = request(modules, 1);
-        let admitted = alone.module_admission(PRELUDE, PRELUDE_SOURCE, PRELUDE, true);
+        let admitted = alone.admit_module(PRELUDE, PRELUDE_SOURCE, PRELUDE, true);
         (admitted, alone.control.usage())
     };
     let (_, mut prelude_refused) = prelude_alone(0);

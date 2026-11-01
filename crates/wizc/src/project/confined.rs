@@ -113,8 +113,8 @@ impl ConfinedSourceRoot {
         self.relative_path_with_request(request, path)
             .map_err(|error| {
                 let error = match error {
-                    RelativeWithRequestError::Compiler(error) => return error,
-                    RelativeWithRequestError::OutsideRoot => {
+                    ConfinementError::Compiler(error) => return error,
+                    ConfinementError::OutsideRoot => {
                         LoadError::outside_root_in(request.control(), path, &self.named)
                     }
                 };
@@ -133,11 +133,11 @@ impl ConfinedSourceRoot {
         &self,
         request: &CompilerRequest,
         path: &Path,
-    ) -> Result<PathBuf, RelativeWithRequestError> {
+    ) -> Result<PathBuf, ConfinementError> {
         request.poll()?;
         scan_bytes(request.control(), path.as_os_str().len())?;
         if forbidden_windows_path(path) || has_parent_component(path) {
-            return Err(RelativeWithRequestError::OutsideRoot);
+            return Err(ConfinementError::OutsideRoot);
         }
         let absolute = absolute_path_with_request(request, path, &self.ambient_base)?;
         let relative = confined_relative_with_request(request, &absolute, &self.named);
@@ -166,12 +166,12 @@ enum RelativeError {
     OutsideRoot,
 }
 
-enum RelativeWithRequestError {
+enum ConfinementError {
     Compiler(CompilerError),
     OutsideRoot,
 }
 
-impl From<CompilerError> for RelativeWithRequestError {
+impl From<CompilerError> for ConfinementError {
     fn from(error: CompilerError) -> Self {
         Self::Compiler(error)
     }
@@ -208,14 +208,14 @@ fn absolute_path_with_request(
     request: &CompilerRequest,
     path: &Path,
     ambient_base: &Path,
-) -> Result<PathBuf, RelativeWithRequestError> {
+) -> Result<PathBuf, ConfinementError> {
     scan_bytes(request.control(), path.as_os_str().len())?;
     let absolute = if path.is_absolute() {
         copy_path_with_request(request, path)
     } else {
         join_path_with_request(request, ambient_base, path)
     };
-    absolute.map_err(RelativeWithRequestError::Compiler)
+    absolute.map_err(ConfinementError::Compiler)
 }
 
 #[cfg(windows)]
@@ -223,11 +223,11 @@ fn confined_relative_with_request(
     request: &CompilerRequest,
     path: &Path,
     root: &Path,
-) -> Result<PathBuf, RelativeWithRequestError> {
+) -> Result<PathBuf, ConfinementError> {
     let mut path_components = path.components();
     for root_component in root.components() {
         let Some(path_component) = path_components.next() else {
-            return Err(RelativeWithRequestError::OutsideRoot);
+            return Err(ConfinementError::OutsideRoot);
         };
         scan_pair(
             request.control(),
@@ -238,11 +238,10 @@ fn confined_relative_with_request(
             .as_os_str()
             .eq_ignore_ascii_case(root_component.as_os_str())
         {
-            return Err(RelativeWithRequestError::OutsideRoot);
+            return Err(ConfinementError::OutsideRoot);
         }
     }
-    path_from_components_with_request(request, path_components)
-        .map_err(RelativeWithRequestError::Compiler)
+    path_from_components_with_request(request, path_components).map_err(ConfinementError::Compiler)
 }
 
 #[cfg(not(windows))]
@@ -250,7 +249,7 @@ fn confined_relative_with_request(
     request: &CompilerRequest,
     path: &Path,
     root: &Path,
-) -> Result<PathBuf, RelativeWithRequestError> {
+) -> Result<PathBuf, ConfinementError> {
     scan_pair(
         request.control(),
         path.as_os_str().len(),
@@ -258,8 +257,8 @@ fn confined_relative_with_request(
     )?;
     let relative = path
         .strip_prefix(root)
-        .map_err(|_| RelativeWithRequestError::OutsideRoot)?;
-    copy_path_with_request(request, relative).map_err(RelativeWithRequestError::Compiler)
+        .map_err(|_| ConfinementError::OutsideRoot)?;
+    copy_path_with_request(request, relative).map_err(ConfinementError::Compiler)
 }
 
 #[cfg(windows)]

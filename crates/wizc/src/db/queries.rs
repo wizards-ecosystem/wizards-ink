@@ -10,7 +10,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
 use super::accounting::CompletedPhase;
-use super::check_output::{CheckOutput, ModuleSources, ResultHandleProducer};
+use super::check_output::{AnalyzedModules, CheckOutput, ResultHandleProducer};
 use super::operation::{self, ProgramInputs, Request};
 use super::spine::{self, ProgramVersion};
 use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, frontend};
@@ -245,7 +245,7 @@ fn check_work_recording(
     let request = operation::context(db).request;
     let meter = request.control();
     let has_implicit_prelude = inputs.modules.len() > inputs.program_len;
-    let mut sources = ModuleSources::prepare(meter, inputs.program_len, has_implicit_prelude)?;
+    let mut sources = AnalyzedModules::prepare(meter, inputs.program_len, has_implicit_prelude)?;
     for &(module, _) in &inputs.modules {
         let analyzed = analyze_attached(db, module)?;
         sources.push(meter, || analyzed)?;

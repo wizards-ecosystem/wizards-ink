@@ -286,7 +286,7 @@ impl ArenaStore {
     ) -> Result<PreparedCheck<'_>, CompilerError> {
         let mut lease = self.lease(budget)?;
         let empty = matches!(
-            lease.programs.arena.update(program),
+            lease.programs.arena.get_mut(program),
             Some(record) if record.check.is_none()
         );
         if !empty {
@@ -466,7 +466,7 @@ impl PreparedCheck<'_> {
         self.lease
             .programs
             .arena
-            .update(self.program)
+            .get_mut(self.program)
             .expect("a prepared check stays live")
             .check = Some(checked);
         self.lease.cells += 1;

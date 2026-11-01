@@ -276,11 +276,11 @@ fn immutable_sources_reuse_owned_identity_but_public_text_is_validated() {
     let path: Arc<str> = Arc::from("large.wzi");
     let text: Arc<str> = Arc::from("x".repeat(65_536));
     let first = request
-        .immutable_source_admission(Arc::clone(&path), Arc::clone(&text))
+        .admit_immutable_source(Arc::clone(&path), Arc::clone(&text))
         .unwrap();
     let before = request.control.usage();
     let second = request
-        .immutable_source_admission(Arc::clone(&path), Arc::clone(&text))
+        .admit_immutable_source(Arc::clone(&path), Arc::clone(&text))
         .unwrap();
     let after = request.control.usage();
     assert!(Arc::ptr_eq(&first.text, &second.text));
@@ -301,7 +301,7 @@ fn immutable_source_alias_owns_both_inputs_until_the_request_releases_them() {
     let weak_path = Arc::downgrade(&path);
     let weak_text = Arc::downgrade(&text);
     let request = request(1_000_000, 1_000_000);
-    request.immutable_source_admission(path, text).unwrap();
+    request.admit_immutable_source(path, text).unwrap();
     assert!(weak_path.upgrade().is_some());
     assert!(weak_text.upgrade().is_some());
     drop(request);
@@ -366,7 +366,7 @@ fn immutable_aliases_do_not_cross_request_source_limits() {
     let text: Arc<str> = Arc::from("text");
     let admitted = Request::new(CompilerProfile::default());
     admitted
-        .immutable_source_admission(Arc::clone(&path), Arc::clone(&text))
+        .admit_immutable_source(Arc::clone(&path), Arc::clone(&text))
         .unwrap();
     let limited = Request::new(
         CompilerLimits {
@@ -377,7 +377,7 @@ fn immutable_aliases_do_not_cross_request_source_limits() {
         .unwrap(),
     );
     assert!(matches!(
-        limited.immutable_source_admission(path, text),
+        limited.admit_immutable_source(path, text),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(matches!(
