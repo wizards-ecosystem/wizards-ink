@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use crate::ast::{Item, ItemId};
 use crate::check::transaction::retire::{self, Retirement};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, copy_text, hash_text, reserve_vec, text_eq,
+    RetirementPermit, copy_text, hash_text, reserve_vec, text_eq,
 };
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 

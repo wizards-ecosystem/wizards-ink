@@ -28,7 +28,8 @@ use crate::check::types::{EnumId, FnId, ModuleId, Ty};
 use crate::check::world::{self, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 

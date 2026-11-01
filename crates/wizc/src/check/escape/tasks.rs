@@ -9,7 +9,7 @@ use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::check::{ArgSource, CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 

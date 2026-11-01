@@ -1,7 +1,8 @@
 use crate::ast;
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
-use crate::compiler_control::materialize::{Budget, reserve_next};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_next;
 use crate::span::Span;
 
 use super::storage::{Ownership, Result};

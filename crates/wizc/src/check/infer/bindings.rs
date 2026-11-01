@@ -8,8 +8,9 @@ use crate::check::{
     Binding, BodyInfo, CaptureSource, ClosureInfo, MarkedName, NameRes, StorageRoot,
 };
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, copy_text, format_text, reserve_vec, text_eq,
+    Prepaid, RetirementPermit, copy_text, format_text, reserve_vec, text_eq,
 };
 use crate::diagnostics::Severity;
 use crate::span::Span;

@@ -9,7 +9,8 @@ use crate::check::transaction::retire::{
 };
 use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_map, reserve_vec};
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 

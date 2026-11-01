@@ -7,8 +7,9 @@ use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::check::world::ValueDef;
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
     append_prepaid_text, copy_prepaid_text, format_prepaid_text, next_len, push_admitting_shell,
     reserve_set, text_eq, u64_len,
 };

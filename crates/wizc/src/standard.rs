@@ -2,7 +2,8 @@
 //! Each is loaded through the ordinary source boundary, and so checked like a file ([docs/design/compiler-architecture.md]).
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::text_eq;
 use crate::project::PRELUDE;
 
 pub(super) static PRELUDE_SOURCE: StandardSource = StandardSource {

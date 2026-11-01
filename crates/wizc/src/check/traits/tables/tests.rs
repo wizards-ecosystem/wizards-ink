@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,

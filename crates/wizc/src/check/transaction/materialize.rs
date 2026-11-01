@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::compiler_control::allocation::{self, BoxReservation};
-use crate::compiler_control::materialize::{self, Budget};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
 use super::map_storage::{MapStorage, RestoreCredit};

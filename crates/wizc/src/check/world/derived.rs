@@ -7,7 +7,7 @@ use crate::check::traits::TraitSet;
 use crate::check::types::materialize::{Controlled, Materializer};
 use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::span::Span;
 
 use super::conformances::{

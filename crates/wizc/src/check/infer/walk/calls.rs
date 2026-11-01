@@ -6,8 +6,9 @@ use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, InterfaceId, Ty};
 use crate::check::world::{Builtin, UfcsCandidates};
 use crate::check::{ArgSource, CallRes, CallTarget};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, append_format, append_text, copy_text, format_text, reserve_next,
+    RetirementPermit, append_format, append_text, copy_text, format_text, reserve_next,
     reserve_vec, text_eq,
 };
 use crate::span::Span;

@@ -10,8 +10,9 @@ use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::check::{IndexKind, index_projection_in};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner,
+    AGGREGATE_RETIREMENT_WORK, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner,
     admit_collection_growth, copy_prepaid_text, finish_collection, next_len, push_admitting_shell,
     reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };

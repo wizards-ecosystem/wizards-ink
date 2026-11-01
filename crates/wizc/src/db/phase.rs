@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 
 use super::Db;

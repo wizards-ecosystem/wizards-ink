@@ -3,7 +3,8 @@ use crate::check::traits::Trait;
 use crate::check::transaction::retire;
 use crate::check::types::{MAX_TYPE_NODES, Ty};
 use crate::check::{IndexKind, NameRes};
-use crate::compiler_control::materialize::{Budget, format_text, reserve_next, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{format_text, reserve_next, reserve_vec};
 use crate::numeric::{Exact, FloatKind, IntKind};
 use crate::span::Span;
 

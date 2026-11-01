@@ -8,7 +8,8 @@ use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::definitions::LookupRecorder;
 use crate::check::types::ModuleId;
 use crate::check::world::World;
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_set};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{copy_text, reserve_set};
 use crate::span::Span;
 
 use super::CheckResult;

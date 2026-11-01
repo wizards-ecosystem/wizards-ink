@@ -1,5 +1,5 @@
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 pub(crate) fn nth(
     meter: &(impl Budget + ?Sized),

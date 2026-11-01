@@ -14,7 +14,8 @@ pub(super) use expressions::numeric_literal;
 
 use crate::ast::{ExprId, ExprKind};
 use crate::check::types::Ty;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_vec;
 use crate::span::Span;
 
 use super::transactions::Transaction;

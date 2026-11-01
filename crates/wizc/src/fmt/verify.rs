@@ -1,5 +1,6 @@
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, append_text, copy_text, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{append_text, copy_text, text_eq};
 use crate::db::phase::scan;
 use crate::syntax::kind::NodeKind as N;
 use crate::syntax::lexer::Lexed;

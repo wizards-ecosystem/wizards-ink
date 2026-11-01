@@ -8,9 +8,8 @@ use crate::ast::{self, PatId};
 use crate::check::PatRes;
 use crate::check::transaction::retire;
 use crate::check::types::{EnumId, StructId, Ty};
-use crate::compiler_control::materialize::{
-    Budget, append_text, copy_text, format_text, reserve_set,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{append_text, copy_text, format_text, reserve_set};
 use crate::db::phase::scan::character;
 use crate::span::Span;
 

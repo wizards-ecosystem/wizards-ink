@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, hash_text, next_len, reserve_map, reserve_vec, text_eq,
+    hash_text, next_len, reserve_map, reserve_vec, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::intern::Buckets;

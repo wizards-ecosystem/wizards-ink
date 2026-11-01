@@ -5,7 +5,7 @@ use crate::ast;
 use crate::check::infer::TableStorage;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
 use crate::naming::NameClass;
 use crate::span::Span;

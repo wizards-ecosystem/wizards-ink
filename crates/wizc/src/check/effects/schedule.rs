@@ -4,7 +4,8 @@ use crate::check::types::{FnId, Row, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::{
     CompilerError,
-    materialize::{Budget, reserve_next, reserve_vec},
+    budget::Budget,
+    materialize::{reserve_next, reserve_vec},
 };
 use crate::span::Span;
 

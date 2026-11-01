@@ -3,7 +3,8 @@ use crate::check::determinism::LoopAt;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::ModuleId;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 
 use super::{
     Binding, BindingBatch, CallableTarget, CallableValueId, CaptureSnapshot, CaptureWrite,

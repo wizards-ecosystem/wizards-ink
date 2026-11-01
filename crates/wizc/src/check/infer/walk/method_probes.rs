@@ -3,7 +3,8 @@ use crate::check::infer::{CheckResult, Checker};
 use crate::check::types::Ty;
 use crate::check::world::ReceiverUse;
 use crate::check::{CallTarget, IndexKind};
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_next};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{copy_text, reserve_next};
 use crate::diagnostics::Severity;
 
 use super::methods::MethodInput;

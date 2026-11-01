@@ -5,7 +5,7 @@ use crate::check::types::materialize::Producer;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 
 use super::materialize;

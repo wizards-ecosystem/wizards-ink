@@ -8,7 +8,7 @@ use crate::check::transaction::retire;
 use crate::check::types::ModuleId;
 use crate::check::world;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::materialize::doubles::PollBudget;
 use crate::compiler_control::materialize::doubles::WorkAdmissionBudget;

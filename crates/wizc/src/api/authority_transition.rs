@@ -1,8 +1,9 @@
 use crate::ast;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::{FnId, Ty};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
+    admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
     push_admitting_shell, reserve_vec, text_eq, u64_len,
 };
 use crate::compiler_control::{

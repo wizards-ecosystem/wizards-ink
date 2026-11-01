@@ -2,9 +2,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::RootDatabase;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, copy_prepaid_text, finish_owned, next_len, retire_collection, retire_owned_text,
-    text_eq,
+    copy_prepaid_text, finish_owned, next_len, retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,

@@ -27,7 +27,8 @@ use crate::check::transaction::retire::{self, TransferredVec, admit};
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, admit_collection_growth, next_len, reserve_map, reserve_vec,
+    RetirementPermit, admit_collection_growth, next_len, reserve_map, reserve_vec,
     retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};

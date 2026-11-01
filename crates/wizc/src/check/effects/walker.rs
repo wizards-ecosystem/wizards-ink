@@ -4,10 +4,9 @@ use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, Row, Ty};
 use crate::check::world::{self, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
-use crate::compiler_control::{
-    CompilerError,
-    materialize::{Budget, reserve_vec},
-};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_vec;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 

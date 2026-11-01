@@ -8,7 +8,7 @@ use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 
 use super::materialize;

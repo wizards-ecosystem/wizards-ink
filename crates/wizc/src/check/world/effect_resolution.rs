@@ -4,7 +4,7 @@ use crate::check::transaction::TransferredVec;
 use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
 
 use super::materialize;

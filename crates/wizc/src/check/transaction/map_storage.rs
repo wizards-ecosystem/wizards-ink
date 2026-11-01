@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_map};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
 #[derive(Default)]

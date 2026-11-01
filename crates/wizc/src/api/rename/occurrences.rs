@@ -7,9 +7,10 @@ use crate::check::types::{ConstId, EnumId, InterfaceId, ModuleId, StructId};
 use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, append_prepaid_text, copy_prepaid_text,
-    finish_owned, retire_text, u64_len,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, append_prepaid_text, copy_prepaid_text, finish_owned,
+    retire_text, u64_len,
 };
 use crate::span::Span;
 

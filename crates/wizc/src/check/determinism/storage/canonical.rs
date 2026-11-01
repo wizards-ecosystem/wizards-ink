@@ -2,7 +2,8 @@ use std::cmp::Ordering;
 
 use crate::check::transaction::retire;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self};
 
 pub(super) struct CanonicalCandidates<T: Copy> {
     values: Vec<T>,

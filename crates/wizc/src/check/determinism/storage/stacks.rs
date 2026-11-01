@@ -2,7 +2,8 @@ use crate::check::determinism::structure::ty_equal;
 use crate::check::determinism::{LoopAt, RECURSIVE_WALKS, Site, TaskOwner};
 use crate::check::types::FnId;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 
 use super::{
     Activation, CallSummary, CleanupNominal, ContextId, EnvId, FinishedWalk, FnStackId,

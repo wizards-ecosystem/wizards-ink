@@ -1,6 +1,7 @@
 //! Long-form explanations, one per diagnostic code: why the language is like that.
 
-use crate::compiler_control::materialize::{Budget, push_admitting_shell, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{push_admitting_shell, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 const EXPLANATIONS: &[(&str, &str)] = &[

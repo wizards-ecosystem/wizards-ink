@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use crate::check::infer::CheckResult;
 use crate::check::transaction::retire::{Retirement, add};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_map, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{copy_text, reserve_map, reserve_vec};
 use crate::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

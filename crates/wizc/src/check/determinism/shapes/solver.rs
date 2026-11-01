@@ -7,7 +7,8 @@ use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self, RetirementPermit};
 
 use super::super::storage::{ChannelFormula, Segment, Workspace};
 

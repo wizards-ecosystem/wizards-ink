@@ -122,7 +122,7 @@ impl Module {
 
     pub(super) fn cut_short_in(
         &self,
-        budget: &dyn crate::compiler_control::materialize::Budget,
+        budget: &dyn crate::compiler_control::budget::Budget,
         id: ExprId,
     ) -> Result<bool, crate::compiler_control::CompilerError> {
         budget.poll()?;

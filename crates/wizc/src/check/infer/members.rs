@@ -3,9 +3,8 @@ use crate::check::NameRes;
 use crate::check::transaction::retire;
 use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty, Unifier};
 use crate::check::world::{TypeDef, ValueDef, World};
-use crate::compiler_control::materialize::{
-    Budget, append_format, append_text, format_text, text_eq,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{append_format, append_text, format_text, text_eq};
 use crate::span::Span;
 
 use super::obligations::UNKNOWN_HERE;

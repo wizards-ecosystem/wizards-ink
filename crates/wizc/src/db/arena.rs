@@ -5,7 +5,8 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, next_len, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, next_len, reserve_vec};
 
 const RELEASE_WORK: u64 = 1;
 

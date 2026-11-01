@@ -9,7 +9,8 @@ use crate::check::transaction::retire::{self, Transferred, prepare_frozen_work};
 use crate::check::{ModuleTables, output};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_set, reserve_vec};
 
 use super::components::{BindingContext, BodySite};
 use super::identity::{Identity, owned_text, source_slice};

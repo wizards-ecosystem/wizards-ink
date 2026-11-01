@@ -3,7 +3,7 @@ use std::hash::Hash;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::allocation::BoxReservation;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::copy::{BeforeImage, Key};
 use super::materialize::{JournalPolicy, Measure, Metered, Reservation};

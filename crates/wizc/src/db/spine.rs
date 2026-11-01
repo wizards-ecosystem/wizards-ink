@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 #[cfg(test)]
 use crate::check::ReadyChecked;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 #[cfg(test)]
 use crate::project::ModuleData;
 

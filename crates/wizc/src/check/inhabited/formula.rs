@@ -2,7 +2,8 @@ use std::cmp::Ordering;
 
 use crate::check::transaction::retire::{Retirement, add, admit, admit_fixed};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_vec;
 
 use super::MAX_CLAUSES;
 

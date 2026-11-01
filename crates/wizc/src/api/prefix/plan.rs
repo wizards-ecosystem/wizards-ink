@@ -1,9 +1,10 @@
 use crate::api::member_access::innermost_binding;
 use crate::ast::{self, ExprId};
 use crate::check::ModuleTables;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, copy_prepaid_text, push_admitting_shell, retire_collection, retire_owned_text,
-    retire_text, text_eq, u64_len,
+    copy_prepaid_text, push_admitting_shell, retire_collection, retire_owned_text, retire_text,
+    text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 use crate::db::AnalysisRole;

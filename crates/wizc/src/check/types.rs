@@ -14,7 +14,8 @@ use std::fmt;
 
 use crate::check::effects::EffectId;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 use crate::numeric::{FloatKind, IntKind};
 
 use materialize::{Controlled, Ordinary, Producer, ordinary};

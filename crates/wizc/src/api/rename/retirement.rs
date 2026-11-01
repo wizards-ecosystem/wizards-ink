@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, next_len, reserve_vec,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, next_len, reserve_vec,
     retire_aggregate_owner, retire_collection, retire_text,
 };
 use crate::diagnostics::TextEdit;

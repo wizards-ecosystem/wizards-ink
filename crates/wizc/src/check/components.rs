@@ -1,6 +1,7 @@
 use crate::check::effects::OrderedSet;
 use crate::check::transaction::retire::{self, Retirement, admit, record};
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_next, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_next, reserve_vec};
 use crate::compiler_control::{CompilerError, logical_capacity_growth};
 
 pub(super) struct Components {

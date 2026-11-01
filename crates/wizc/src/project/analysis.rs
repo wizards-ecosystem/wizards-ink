@@ -2,7 +2,8 @@ use std::path::Path;
 
 use crate::RootDatabase;
 use crate::check;
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::text_eq;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile};
 

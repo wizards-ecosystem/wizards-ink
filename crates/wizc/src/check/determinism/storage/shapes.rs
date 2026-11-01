@@ -1,4 +1,5 @@
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 use crate::compiler_control::{CompilerError, materialize};
 
 use super::{ChannelFormula, CleanupLeaf, Segment, Workspace};

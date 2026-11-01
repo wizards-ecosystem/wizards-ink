@@ -7,9 +7,9 @@ use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{ConstId, InterfaceId, ModuleId};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, append_text, hash_text, reserve_map, reserve_next, reserve_vec,
-    text_eq,
+    RetirementPermit, append_text, hash_text, reserve_map, reserve_next, reserve_vec, text_eq,
 };
 
 use super::identity::{DefinitionKeys, Identity, owned_text};

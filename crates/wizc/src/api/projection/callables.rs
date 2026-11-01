@@ -4,9 +4,10 @@ use crate::ast;
 use crate::check::types::{FnId, Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
-    text_eq, u64_len,
+    admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell, text_eq,
+    u64_len,
 };
 
 use super::texts::{add_len, copy_selected_texts, copy_sorted_texts};

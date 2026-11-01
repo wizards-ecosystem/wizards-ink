@@ -3,7 +3,8 @@ use std::rc::Rc;
 use crate::ast::PatId;
 use crate::check::infer::CheckResult;
 use crate::check::types::Ty;
-use crate::compiler_control::materialize::{Budget, copy_text, format_text, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{copy_text, format_text, text_eq};
 use crate::span::Span;
 
 use super::{Patterns, SharedBindings, Step, push_node};

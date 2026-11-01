@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use crate::check::determinism::Site;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::{ContextId, ContextNode, Workspace};
 

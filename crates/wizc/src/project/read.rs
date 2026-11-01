@@ -1,7 +1,7 @@
 use std::io::{self, Read};
 use std::path::Path;
 
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerRequest, CompilerUsage, logical_capacity_growth,
 };

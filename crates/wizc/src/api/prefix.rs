@@ -4,10 +4,10 @@
 mod plan;
 
 use crate::ast;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, PrepaidTextBuffer, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text,
-    next_len, push_admitting_shell, reserve_vec, retire_collection, retire_owned_text, retire_text,
-    text_eq,
+    PrepaidTextBuffer, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
+    push_admitting_shell, reserve_vec, retire_collection, retire_owned_text, retire_text, text_eq,
 };
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest};
 use crate::diagnostics::{Diagnostic, retire_diagnostic};

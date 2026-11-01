@@ -1,8 +1,9 @@
 use std::convert::Infallible;
 
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, admit_collection_growth, reserve_vec,
+    RetirementPermit, admit_collection_growth, reserve_vec,
 };
 use crate::diagnostics::Diagnostic;
 

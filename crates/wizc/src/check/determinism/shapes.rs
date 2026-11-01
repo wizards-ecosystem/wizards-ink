@@ -6,7 +6,8 @@ use crate::check::types::Ty;
 use crate::check::types::{EnumId, FnId, StructId};
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 
 use super::storage::{
     CleanupLeaf, CleanupNominal, IndexKey, NominalStackId, PathId, Projection, Segment, Stack,

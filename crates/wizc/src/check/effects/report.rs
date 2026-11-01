@@ -5,8 +5,9 @@ use crate::check::transaction::retire::{self, TransferredVec};
 use crate::check::types::EffectRow;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::World;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, PrepaidTextBuffer, copy_prepaid_text, format_prepaid_text, format_text, reserve_next,
+    PrepaidTextBuffer, copy_prepaid_text, format_prepaid_text, format_text, reserve_next,
     retire_collection,
 };
 use crate::compiler_control::{CompilerError, materialize};

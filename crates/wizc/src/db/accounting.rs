@@ -13,7 +13,7 @@ pub(super) use store::{RELEASE_ON_LEASING_THREAD, observe_returns};
 
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::lower::Lowered;
 use crate::project::ModuleData;

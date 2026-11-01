@@ -1,7 +1,8 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, COLLECTION_SHELL_RETIREMENT_WORK,
-    TEXT_RETIREMENT_WORK, append_prepaid_text, reserve_next, retire_collection, text_eq,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, COLLECTION_SHELL_RETIREMENT_WORK, TEXT_RETIREMENT_WORK,
+    append_prepaid_text, reserve_next, retire_collection, text_eq,
 };
 
 use super::types::Ty;

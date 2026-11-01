@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::project::ModuleData;
 use crate::span::Span;
 

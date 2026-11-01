@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use crate::ast;
-use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, copy_text, format_text,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{Prepaid, RetirementPermit, copy_text, format_text};
 use crate::compiler_control::{CompilerError, CompilerRequest, LOGICAL_SLOT_BYTES};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::project::ModuleData;

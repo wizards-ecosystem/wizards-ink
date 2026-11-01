@@ -8,10 +8,11 @@ use crate::api::{ProgramView, Session};
 use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
 use crate::check::types::Ty;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, copy_prepaid_text,
-    finish_owned, format_prepaid_text, next_len, reserve_map, retire_collection, retire_owned_text,
-    retire_text, text_eq, u64_len,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, copy_prepaid_text, finish_owned,
+    format_prepaid_text, next_len, reserve_map, retire_collection, retire_owned_text, retire_text,
+    text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::db::AnalysisRole;

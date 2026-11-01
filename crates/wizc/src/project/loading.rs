@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::RootDatabase;
 use crate::ast;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_collection_shell, copy_prepaid_text, retire_collection, retire_text, text_eq,
+    admit_collection_shell, copy_prepaid_text, retire_collection, retire_text, text_eq,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, canonical_sort_work,

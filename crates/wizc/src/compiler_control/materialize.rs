@@ -3,61 +3,13 @@ use std::fmt;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::{
-    CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES, canonical_sort_work,
-    logical_capacity_growth,
-};
+use super::budget::Budget;
+use super::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES, logical_capacity_growth};
 
 pub(crate) const AGGREGATE_RETIREMENT_WORK: u64 = 1;
 pub(crate) const COLLECTION_ELEMENT_RETIREMENT_WORK: u64 = 1;
 pub(crate) const COLLECTION_SHELL_RETIREMENT_WORK: u64 = 1;
 pub(crate) const TEXT_RETIREMENT_WORK: u64 = 1;
-
-pub(crate) trait Budget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError>;
-    fn poll(&self) -> Result<(), CompilerError>;
-    fn stop_error(&self, error: CompilerError) -> CompilerError;
-    fn overflow_error(&self) -> CompilerError;
-
-    fn work(&self, work: u64) -> Result<(), CompilerError> {
-        self.charge(CompilerUsage {
-            work,
-            ..CompilerUsage::default()
-        })
-    }
-
-    /// Prepays bounded retirement before its owner exists.
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.work(work)
-    }
-
-    fn storage(&self, storage: u64) -> Result<(), CompilerError> {
-        self.charge(CompilerUsage {
-            storage,
-            ..CompilerUsage::default()
-        })
-    }
-
-    fn nodes(&self, count: u64) -> Result<(), CompilerError> {
-        self.storage(
-            count
-                .checked_mul(LOGICAL_NODE_BYTES)
-                .ok_or_else(|| self.overflow_error())?,
-        )
-    }
-
-    fn lookup(&self, key_bytes: u64) -> Result<(), CompilerError> {
-        self.work(
-            key_bytes
-                .checked_add(1)
-                .ok_or_else(|| self.overflow_error())?,
-        )
-    }
-
-    fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
-        self.work(canonical_sort_work(items, key_bytes).ok_or_else(|| self.overflow_error())?)
-    }
-}
 
 #[must_use]
 pub(crate) struct RetirementPermit(());

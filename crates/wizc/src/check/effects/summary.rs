@@ -8,7 +8,7 @@ use crate::check::definitions::rebind::Rebinding;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use ordered::{origin_compare, scalar_compare};
 

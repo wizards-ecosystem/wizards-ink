@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::hash::Hasher;
 
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 
 /// A phase call on a seeded input: the seed's and ledger's lookups, a visit, the result.

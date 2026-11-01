@@ -3,11 +3,11 @@ use std::io;
 
 use serde_json::Value;
 
+use super::budget::Budget;
 use super::{
     CompilerControl, CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
     logical_capacity_growth, materialize,
 };
-use materialize::Budget;
 
 enum Step<'value> {
     Value(&'value Value),

@@ -2,7 +2,7 @@ use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::types::{ModuleId, Ty};
 use crate::check::{IndexKind, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::driver::Traversal;
 use super::storage::{EnvId, LocalUpdates, PathId, Projection, Stack, ValueId};

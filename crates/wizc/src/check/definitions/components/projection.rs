@@ -13,7 +13,8 @@ use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, StructId};
 use crate::check::world::{STD_MODULES, World};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_set, reserve_vec};
 use crate::span::Span;
 
 use super::{CoordinateData, Coordinates, Node};

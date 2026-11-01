@@ -2,6 +2,7 @@
 
 pub(super) mod allocation;
 mod answer;
+pub(super) mod budget;
 pub(super) mod diagnostics;
 pub(super) mod materialize;
 mod operation;

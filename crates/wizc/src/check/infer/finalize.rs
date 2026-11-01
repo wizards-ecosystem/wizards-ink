@@ -8,9 +8,8 @@ use crate::check::types::{Row, Ty, with_display_in};
 use crate::check::world::BoundWitness;
 use crate::check::world::{BoundScope, Entailment};
 use crate::check::{CallTarget, InoutMode, InoutSource, ModuleTables};
-use crate::compiler_control::materialize::{
-    Budget, copy_text, format_text, reserve_set, reserve_vec,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{copy_text, format_text, reserve_set, reserve_vec};
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
 use crate::span::Span;
 

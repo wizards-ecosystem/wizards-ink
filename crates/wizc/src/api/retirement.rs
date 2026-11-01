@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, retire_aggregate_owner, retire_collection, retire_text,
+    retire_aggregate_owner, retire_collection, retire_text,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Diagnostic, retire_diagnostic};

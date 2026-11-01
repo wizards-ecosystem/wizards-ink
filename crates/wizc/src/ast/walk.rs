@@ -1,7 +1,8 @@
 use std::convert::Infallible;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_vec;
 
 use super::{ExprId, ExprKind, Module, Stmt, StmtKind, StrPart};
 

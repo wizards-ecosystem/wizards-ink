@@ -5,7 +5,7 @@ use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, Hole, IndexKind,
     InoutSource, MarkedName, ModuleTables, NameRes, PatRes, StorageRoot, linear,
 };
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::resources::{ScopeBindings, TableStorage};
 use super::{BodyContext, CaptureInfo, CaptureKey, CheckResult, LocalInfo};

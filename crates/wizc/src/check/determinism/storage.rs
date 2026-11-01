@@ -20,7 +20,8 @@ use crate::ast::ExprId;
 use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self, RetirementPermit};
 
 use super::driver::LoopTurn;
 use super::{Site, TaskOwner};

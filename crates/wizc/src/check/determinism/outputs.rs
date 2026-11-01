@@ -5,7 +5,8 @@ use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::ModuleId;
 use crate::check::world;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self, RetirementPermit};
 use crate::diagnostics::Diagnostic;
 
 use super::BodyDiagnostics;

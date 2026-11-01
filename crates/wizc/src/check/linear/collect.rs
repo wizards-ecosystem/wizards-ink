@@ -4,7 +4,8 @@ use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit
 use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 
 use super::is_published_closure_body;
 use super::storage::{ModuleOutput, Result};

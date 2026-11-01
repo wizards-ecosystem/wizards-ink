@@ -10,9 +10,8 @@ use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{
     BuiltinId, ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty,
 };
-use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, format_text, reserve_vec,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{Prepaid, RetirementPermit, format_text, reserve_vec};
 use crate::compiler_control::{
     CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
 };
@@ -30,7 +29,7 @@ macro_rules! scalars {
         impl $crate::check::transaction::retire::Retirement for $ty {
             fn retirement_work_in(
                 &self,
-                budget: &dyn $crate::compiler_control::materialize::Budget,
+                budget: &dyn $crate::compiler_control::budget::Budget,
             ) -> ::std::result::Result<u64, $crate::compiler_control::CompilerError> {
                 budget.work(1)?;
                 Ok(1)

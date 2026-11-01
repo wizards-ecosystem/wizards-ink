@@ -1,6 +1,7 @@
 use crate::check::transaction::retire::prepare_diagnostic;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, format_text};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::format_text;
 use crate::diagnostics::Severity;
 use crate::span::Span;
 

@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_prepaid_text,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_prepaid_text,
     copy_prepaid_text, finish_owned, format_prepaid_text, next_len, reserve_map, reserve_set,
     retire_collection, retire_owned_text, retire_text, text_eq, u64_len,
 };

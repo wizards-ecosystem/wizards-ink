@@ -180,7 +180,7 @@ impl CompilerControl {
     }
 }
 
-impl super::materialize::Budget for CompilerControl {
+impl super::budget::Budget for CompilerControl {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.charge(usage)
     }

@@ -4,9 +4,8 @@ use crate::check::transaction::retire::{Transferred, finish, reject_owner};
 use crate::check::types::{InterfaceId, PrepaidTy, Row, Ty};
 use crate::check::world::Evidence;
 use crate::check::{BodyInfo, CallRes, ClosureInfo, IndexKind, InoutSource, PatRes};
-use crate::compiler_control::materialize::{
-    Budget, format_text, reserve_next, reserve_vec, text_eq,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{format_text, reserve_next, reserve_vec, text_eq};
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 

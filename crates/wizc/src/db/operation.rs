@@ -12,9 +12,10 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, copy_prepaid_text, format_prepaid_text, next_len, reserve_map,
-    reserve_set, run_external_callback, text_eq,
+    RetirementPermit, copy_prepaid_text, format_prepaid_text, next_len, reserve_map, reserve_set,
+    run_external_callback, text_eq,
 };
 use crate::compiler_control::{
     CancellationHandle, CompilerAnswer, CompilerControl, CompilerError, CompilerProfile,

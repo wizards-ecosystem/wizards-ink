@@ -3,7 +3,8 @@ use std::marker::PhantomData;
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self, RetirementPermit};
 
 const LEVELS: usize = u32::BITS as usize;
 const UPDATE_NODES: u64 = u32::BITS as u64 + 1;

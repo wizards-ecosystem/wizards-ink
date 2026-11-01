@@ -2,7 +2,7 @@ use super::*;
 
 use crate::check::traits::Trait;
 use crate::check::types::materialize::Controlled;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 use crate::span::Span;
 

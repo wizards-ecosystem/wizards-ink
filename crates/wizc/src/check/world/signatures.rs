@@ -7,7 +7,7 @@ use crate::check::transaction::retire::TransferredVec;
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
 use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
 
 use super::conformances::{ConformanceUpdate, InterfaceBounds, InterfaceUpdate};

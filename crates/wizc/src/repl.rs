@@ -10,9 +10,10 @@ use crate::authority::{Allowance, AllowanceError};
 use crate::check::types::FnId;
 use crate::check::world::ValueDef;
 use crate::check::{Checked, PreparedTemporaryChecked};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, PrepaidTextBuffer, RetirementPermit, finish_owned, reserve_vec, retire_owned_text,
-    retire_text, text_eq,
+    PrepaidTextBuffer, RetirementPermit, finish_owned, reserve_vec, retire_owned_text, retire_text,
+    text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;

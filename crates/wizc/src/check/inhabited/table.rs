@@ -2,7 +2,8 @@ use crate::check::transaction::retire::{Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_vec;
 
 use super::formula::Formula;
 

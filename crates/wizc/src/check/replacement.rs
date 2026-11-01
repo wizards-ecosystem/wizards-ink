@@ -1,6 +1,6 @@
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::project::ModuleData;
 
 use super::plan_walk::{Node, admits_plans, pop, push, user_module_id, walk_body};

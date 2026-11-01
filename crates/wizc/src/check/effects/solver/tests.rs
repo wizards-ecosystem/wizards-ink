@@ -7,7 +7,7 @@ use crate::check::effects::tests::limited;
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire;
 use crate::compiler_control::CompilerProfile;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::diagnostics::Severity;

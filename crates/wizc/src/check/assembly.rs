@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak};
 
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
 use super::definitions::RetainedSemanticOwners;

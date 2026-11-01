@@ -6,8 +6,9 @@ use crate::api::{Fit, HoleAt, HoleContext, Symbol, SymbolKind, module_id};
 use crate::check::types::{FnId, Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_prepaid_text, push_admitting_shell, u64_len,
+    admit_aggregate_owner, copy_prepaid_text, push_admitting_shell, u64_len,
 };
 
 use super::callables::copy_callable_facts;

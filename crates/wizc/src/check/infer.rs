@@ -32,8 +32,9 @@ use crate::check::types::{
 use crate::check::world::{BoundWitness, ParamSig, ReceiverUse, World};
 use crate::check::{CallTarget, CaptureSource, MarkedName, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, copy_text, reserve_next, reserve_vec, text_eq,
+    RetirementPermit, copy_text, reserve_next, reserve_vec, text_eq,
 };
 use crate::span::Span;
 

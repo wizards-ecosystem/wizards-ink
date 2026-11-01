@@ -8,7 +8,8 @@ use crate::check::types::{EnumId, Row, StructId, Ty};
 use crate::check::world::{ValueDef, World};
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
-use crate::compiler_control::materialize::{Budget, Prepaid, RetirementPermit, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{Prepaid, RetirementPermit, reserve_vec};
 use crate::numeric::{FloatKind, IntKind};
 
 use super::CheckResult;

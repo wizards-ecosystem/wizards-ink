@@ -7,7 +7,8 @@ use crate::check::transaction::retire::{
 };
 use crate::check::transaction::{Journal, JournalStorage, MapStorage};
 use crate::check::types::{Unifier, UnifierStorage};
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_vec;
 
 use super::{BodyContext, CheckResult, ModuleTables, Probes};
 

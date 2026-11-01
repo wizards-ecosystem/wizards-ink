@@ -6,8 +6,9 @@ use crate::check::CallTarget;
 use crate::check::effects::EffectSet;
 use crate::check::types::{EnumId, FnId, ModuleId, Ty, TypeNames, WithParams};
 use crate::check::world::{FnInfo, RequirementNames, TypeDef, ValueDef};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
     append_prepaid_text, copy_prepaid_text, format_prepaid_text, next_len, push_admitting_shell,
     reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };

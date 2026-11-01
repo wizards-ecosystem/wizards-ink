@@ -4,7 +4,8 @@ use std::fmt;
 use std::hash::Hash;
 
 use crate::compiler_control::allocation::prepare_box;
-use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self, RetirementPermit};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES, logical_capacity_growth};
 
 use super::Ty;

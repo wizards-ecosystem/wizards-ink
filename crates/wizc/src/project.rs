@@ -319,7 +319,7 @@ pub(super) fn reanalyze_source(
 
 #[cfg(test)]
 pub(super) fn check_loaded_recording_afresh(
-    budget: &dyn crate::compiler_control::materialize::Budget,
+    budget: &dyn crate::compiler_control::budget::Budget,
     modules: &[ModuleData],
     entry: usize,
     fallback_prelude: Option<&ModuleData>,

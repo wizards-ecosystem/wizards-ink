@@ -9,8 +9,9 @@ use crate::ast::{ExprId, PatId};
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::world::{STD_MODULES, World};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, reserve_map, reserve_next, reserve_vec,
+    RetirementPermit, reserve_map, reserve_next, reserve_vec,
 };
 use crate::span::Span;
 

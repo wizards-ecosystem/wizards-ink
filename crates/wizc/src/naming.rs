@@ -1,7 +1,8 @@
 use std::convert::Infallible;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, append_text};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, append_text};
 use crate::syntax::token;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

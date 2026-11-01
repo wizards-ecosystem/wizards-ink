@@ -3,7 +3,8 @@ use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, next_len, reserve_map, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{next_len, reserve_map, reserve_vec};
 use crate::db::arena::{Arena, Handle, Reserved};
 use crate::db::intern::{BucketSlot, Buckets, Interner, TextHandle};
 use crate::db::root::{Owned, RootHandle, RootSet};

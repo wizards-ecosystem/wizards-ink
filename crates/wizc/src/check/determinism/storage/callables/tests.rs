@@ -8,7 +8,7 @@ use crate::check::determinism::tests::AdmissionBudget;
 use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, ModuleId};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::materialize::doubles::PollBudget;
 use crate::compiler_control::materialize::doubles::assert_stopped;

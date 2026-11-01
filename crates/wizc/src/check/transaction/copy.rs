@@ -6,7 +6,8 @@ use crate::check::traits::{Trait, TraitSet};
 use crate::check::transaction::retire::Retirement;
 use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self, RetirementPermit};
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 

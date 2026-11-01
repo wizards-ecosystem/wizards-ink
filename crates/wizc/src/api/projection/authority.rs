@@ -4,8 +4,9 @@ use crate::check::effects::EffectSet;
 use crate::check::types::FnId;
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
+    admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
     retire_aggregate_owner, retire_text, text_eq, u64_len,
 };
 

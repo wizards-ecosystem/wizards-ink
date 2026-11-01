@@ -4,8 +4,9 @@
 mod formula;
 mod table;
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics::new_edits;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::reserve_vec;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;

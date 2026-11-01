@@ -5,7 +5,7 @@ use crate::check::definitions::rebind::Rebinding;
 use crate::check::transaction::retire;
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::FnEffects;
 

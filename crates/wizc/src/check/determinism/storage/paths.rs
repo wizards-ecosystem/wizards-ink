@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::{IndexKey, PathId, PathNode, Projection, Stack, Workspace};
 

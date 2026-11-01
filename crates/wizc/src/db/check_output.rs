@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use crate::check::{InferenceArchive, PreparedChecked, ReadyChecked};
-use crate::compiler_control::materialize::{Budget, Prepaid, RetirementPermit, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{Prepaid, RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::project::ModuleData;
 

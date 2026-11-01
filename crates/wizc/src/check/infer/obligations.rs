@@ -10,7 +10,8 @@ use crate::check::types::{
     BuiltinId, EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
 };
 use crate::check::world::{BoundScope, BoundWitness, Entailment, TypeLoweringScope, World};
-use crate::compiler_control::materialize::{Budget, append_text, copy_text, format_text, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{append_text, copy_text, format_text, text_eq};
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;

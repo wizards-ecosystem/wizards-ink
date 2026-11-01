@@ -1,6 +1,7 @@
 use crate::check::transaction::retire;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{self};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Segment {

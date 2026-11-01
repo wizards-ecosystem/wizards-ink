@@ -4,7 +4,8 @@ use std::ops::Range;
 use crate::check::determinism::{LoopAt, Site};
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 
 use super::paths::{index_cmp, projection_cmp};
 use super::{

@@ -6,7 +6,7 @@ use crate::check::types::materialize::{
 };
 use crate::check::types::{EnumId, FnId, StructId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use crate::check::world::World;
 

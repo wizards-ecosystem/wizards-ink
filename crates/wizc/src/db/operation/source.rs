@@ -2,9 +2,8 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{
-    Budget, next_len, reserve_map, reserve_vec, text_eq, u64_len,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{next_len, reserve_map, reserve_vec, text_eq, u64_len};
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::accounting::SourceHandle;
 use crate::db::intern::{BucketSlot, Buckets, fingerprint};

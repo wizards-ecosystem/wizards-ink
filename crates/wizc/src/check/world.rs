@@ -47,7 +47,8 @@ use crate::check::types::{
     Row, StructId, Ty, TypeNames, with_display_in,
 };
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_next};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_next};
 use crate::span::Span;
 
 use materialize::prepare_ty_drop;

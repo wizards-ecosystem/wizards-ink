@@ -13,7 +13,8 @@ use crate::check::{
     Binding, BodyInfo, CallRes, ClosureInfo, Hole, ModuleTables, StorageRoot, linear,
 };
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_map, reserve_vec};
 use crate::compiler_control::materialize::{copy_text, reserve_set};
 use crate::diagnostics::{Diagnostic, FixIt, Label, TextEdit};
 use crate::span::Span;

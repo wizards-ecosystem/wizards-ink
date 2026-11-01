@@ -2,7 +2,7 @@
 
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Severity;
 use crate::project::ModuleData;
 

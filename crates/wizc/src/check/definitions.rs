@@ -18,8 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::ast::Item;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, reserve_map, reserve_next, reserve_vec, text_eq,
+    RetirementPermit, reserve_map, reserve_next, reserve_vec, text_eq,
 };
 
 use components::{BindingContext, BodySite};

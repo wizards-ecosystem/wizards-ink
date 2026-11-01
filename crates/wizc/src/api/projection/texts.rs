@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_prepaid_text,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_prepaid_text,
     copy_prepaid_text, next_len, push_admitting_shell, reserve_set, retire_collection, retire_text,
     text_eq, u64_len,
 };

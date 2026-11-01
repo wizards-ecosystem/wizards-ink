@@ -2,7 +2,8 @@ use crate::ast::{self, ExprId};
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::reserve_vec;
 use crate::span::Span;
 
 use super::driver::{Frame, Use, Work};

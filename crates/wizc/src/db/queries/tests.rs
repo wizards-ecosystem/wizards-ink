@@ -3,7 +3,7 @@ use super::*;
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
 
 struct ResultOwner<T> {

@@ -7,8 +7,9 @@ use crate::check::transaction::retire::{
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::{self, World};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics;
-use crate::compiler_control::materialize::{Budget, format_text, reserve_next, text_eq};
+use crate::compiler_control::materialize::{format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 

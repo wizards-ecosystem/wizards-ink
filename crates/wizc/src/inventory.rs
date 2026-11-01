@@ -10,8 +10,9 @@ use crate::check::world::{
     self, DeterminismRequirement, InterfaceInfo, RequirementNames, ValueDef, builtin_behavior,
     builtin_cleanup_params, builtin_determinism, builtin_effects, builtin_normal_cleanup_params,
 };
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, PrepaidTextBuffer, TEXT_RETIREMENT_WORK,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, PrepaidTextBuffer, TEXT_RETIREMENT_WORK,
     admit_collection_growth, copy_prepaid_text, finish_owned, format_prepaid_text, next_len,
     push_admitting_shell, reserve_map, retire_collection, retire_owned_text, retire_text, u64_len,
 };

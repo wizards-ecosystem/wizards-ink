@@ -10,7 +10,7 @@ use crate::check::effects::walker::WalkInputs;
 use crate::check::effects::{EffectAnalysis, SlotEffects};
 use crate::check::world::Builtin;
 use crate::compiler_control::CompilerProfile;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 

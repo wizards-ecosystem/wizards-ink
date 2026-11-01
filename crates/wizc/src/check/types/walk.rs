@@ -1,5 +1,5 @@
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::materialize::{Controlled, Ordinary, PrepaidText, PrepaidWorkspace, Producer, ordinary};
 use super::{EffectRow, Row, Ty, TypeNames};

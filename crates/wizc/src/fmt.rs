@@ -18,7 +18,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::RootDatabase;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, copy_prepaid_text};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, copy_prepaid_text};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
 use crate::db::phase::scan;

@@ -14,7 +14,7 @@ pub(super) use tables::{OpaqueOwners, TableCache};
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use policy::TypeProducer;

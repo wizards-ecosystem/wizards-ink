@@ -3,9 +3,10 @@ use crate::ast::{self, ExprId};
 use crate::check::types::{EnumId, ModuleId, Ty};
 use crate::check::world::{ReceiverUse, TypeDef};
 use crate::check::{Binding, CaptureSource, NameRes};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_prepaid_text, finish_owned, retire_aggregate_owner,
-    retire_text, text_eq, u64_len,
+    admit_aggregate_owner, copy_prepaid_text, finish_owned, retire_aggregate_owner, retire_text,
+    text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 use crate::db::{AnalysisRole, SourceFile};

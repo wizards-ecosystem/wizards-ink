@@ -1,7 +1,7 @@
 use crate::ast::ExprId;
 use crate::check::types::{FnId, ModuleId};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::{ReachEdge, ReachStep, Segment, Stack, Workspace};
 

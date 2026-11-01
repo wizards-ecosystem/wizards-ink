@@ -2,8 +2,9 @@ mod dependencies;
 
 use crate::ast;
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics::new_edits;
-use crate::compiler_control::materialize::{Budget, format_text, reserve_next, reserve_vec};
+use crate::compiler_control::materialize::{format_text, reserve_next, reserve_vec};
 use crate::diagnostics::{Applicability, Severity};
 use crate::span::Span;
 

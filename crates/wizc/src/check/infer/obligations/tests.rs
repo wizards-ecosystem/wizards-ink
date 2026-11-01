@@ -9,7 +9,7 @@ use crate::check::infer::CheckerInput;
 use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::resources::TableStorage;
 use crate::check::infer::{CheckResult, Checker};
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
 use crate::diagnostics::Applicability;

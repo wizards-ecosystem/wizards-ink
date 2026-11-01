@@ -28,7 +28,8 @@ use crate::check::transaction::retire::{Retirement, TransferredVec, record};
 use crate::check::types::{FnId, ModuleId};
 use crate::check::world;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::RetirementPermit;
 use crate::diagnostics::Diagnostic;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

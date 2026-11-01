@@ -8,7 +8,7 @@ use crate::check::transaction::TransferredVec;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 

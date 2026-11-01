@@ -12,7 +12,8 @@ use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, ModuleId};
 use crate::check::world::{self, World};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_next, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_next, reserve_vec};
 use crate::diagnostics::Diagnostic;
 
 use super::summary::OrderedSet;

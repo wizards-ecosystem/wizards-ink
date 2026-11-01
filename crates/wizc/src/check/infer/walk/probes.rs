@@ -9,7 +9,8 @@ use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, ma
 use crate::check::types::Ty;
 use crate::check::world::{UfcsCandidates, UfcsSelection};
 use crate::compiler_control::allocation::prepare_box;
-use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::span::Span;
 

@@ -2,7 +2,8 @@ use crate::ast::{self, ExprId, ExprKind};
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire::{self, Transferred};
 use crate::check::{ModuleTables, StorageRoot};
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_next, reserve_vec, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{copy_text, reserve_next, reserve_vec, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 

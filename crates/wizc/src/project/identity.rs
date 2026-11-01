@@ -2,9 +2,8 @@ use std::convert::Infallible;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{
-    Budget, append_prepaid_text, retire_owned_text, text_eq,
-};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{append_prepaid_text, retire_owned_text, text_eq};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 
 pub(crate) fn file_key_arc_with_request(

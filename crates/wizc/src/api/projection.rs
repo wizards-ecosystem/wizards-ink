@@ -17,8 +17,9 @@ use crate::ast::{self, ExprId};
 use crate::check::CallTarget;
 use crate::check::types::{StructId, Ty, TypeNames, display_for_parent_in as materialize_display};
 use crate::check::world::ReceiverUse;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
+    AGGREGATE_RETIREMENT_WORK, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
     TEXT_RETIREMENT_WORK, admit_aggregate_owner, copy_prepaid_text, finish_collection,
     push_admitting_shell, retire_collection,
 };

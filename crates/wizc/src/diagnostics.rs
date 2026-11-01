@@ -1,10 +1,10 @@
 use std::fmt;
 use std::ops::Range;
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, PrepaidTextBuffer, RetirementPermit, admit_aggregate_owner,
-    push_admitting_shell, retire_aggregate_owner, retire_collection, retire_owned_text,
-    retire_text,
+    Prepaid, PrepaidTextBuffer, RetirementPermit, admit_aggregate_owner, push_admitting_shell,
+    retire_aggregate_owner, retire_collection, retire_owned_text, retire_text,
 };
 use crate::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::phase::scan;

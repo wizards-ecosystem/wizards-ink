@@ -1,7 +1,8 @@
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{next_len, reserve_vec, text_eq};
 use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::db::intern::{BucketSlot, Buckets, fingerprint};
 use crate::db::operation::source::{AdmittedSource, charge_record, find_file, retain_text};

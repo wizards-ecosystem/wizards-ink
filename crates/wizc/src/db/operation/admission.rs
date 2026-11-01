@@ -6,7 +6,7 @@ pub(super) use module::AdmittedModule;
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::db::accounting::{ArenaStore, ModuleHandle, ModuleTexts, ProgramHandle};
 use crate::db::root::Owned;
 use crate::db::{Db, ModuleFile, Program, SourceFile};

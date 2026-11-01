@@ -3,7 +3,7 @@ use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
 use super::CompilerError;
-use super::materialize::Budget;
+use super::budget::Budget;
 
 pub(crate) struct BoxReservation<T>(Box<MaybeUninit<T>>);
 

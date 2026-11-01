@@ -1,6 +1,6 @@
 use crate::check::transaction::copy::{BeforeImage, charge_before_image};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::{BodyContext, CaptureInfo, CaptureKey, LocalInfo, ScopeBindings};
 

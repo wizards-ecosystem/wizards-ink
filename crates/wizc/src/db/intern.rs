@@ -5,8 +5,9 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, hash_text, next_len, reserve_map, reserve_vec, text_eq,
+    Prepaid, RetirementPermit, hash_text, next_len, reserve_map, reserve_vec, text_eq,
 };
 
 use super::arena::{Arena, Handle};

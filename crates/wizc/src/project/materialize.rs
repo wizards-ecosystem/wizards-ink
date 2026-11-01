@@ -1,8 +1,9 @@
 use std::borrow::Borrow;
 use std::sync::Arc;
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, admit_collection_growth, copy_text, reserve_vec,
+    RetirementPermit, admit_collection_growth, copy_text, reserve_vec,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,

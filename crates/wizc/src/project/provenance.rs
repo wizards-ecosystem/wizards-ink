@@ -2,7 +2,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::text_eq;
 use crate::lower::Lowered;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;

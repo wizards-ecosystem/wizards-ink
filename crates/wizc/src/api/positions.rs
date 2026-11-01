@@ -3,8 +3,9 @@ pub(super) use crate::diagnostics::PositionColumns as Columns;
 use std::sync::Arc;
 
 use crate::check::Checked;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, admit_collection_growth, push_after_shell_admitted, reserve_vec,
+    admit_aggregate_owner, admit_collection_growth, push_after_shell_admitted, reserve_vec,
     retire_aggregate_owner, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};

@@ -3,7 +3,8 @@ use crate::check::transaction::retire::{
 };
 use crate::check::types::Ty;
 use crate::check::world::{TypeDef, ValueDef};
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::text_eq;
 use crate::compiler_control::{CompilerError, logical_capacity_growth};
 use crate::db::phase::scan::character;
 

@@ -5,8 +5,9 @@ use crate::check::traits::{self, TraitSet};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit_fixed};
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty, Unifier};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, reserve_map, reserve_next, reserve_vec,
+    Prepaid, RetirementPermit, reserve_map, reserve_next, reserve_vec,
 };
 
 use super::{PrepaidTy, ReceiverUse, ValueDef, World};

@@ -1,5 +1,6 @@
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::text_eq;
 use crate::syntax::kind::NodeKind as N;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind as T;

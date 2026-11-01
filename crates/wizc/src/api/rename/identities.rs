@@ -8,8 +8,9 @@ use crate::check::types::{FnId, InterfaceId, ModuleId, StructId, Ty};
 use crate::check::world::TypeDef;
 use crate::check::{CallTarget, NameRes};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, append_prepaid_text, copy_prepaid_text, finish_owned, format_prepaid_text, retire_text,
+    append_prepaid_text, copy_prepaid_text, finish_owned, format_prepaid_text, retire_text,
     text_eq, u64_len,
 };
 use crate::naming::{NameClass, is_canonical_in};

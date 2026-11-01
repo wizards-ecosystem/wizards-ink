@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, next_len, reserve_map, reserve_vec,
+    Prepaid, RetirementPermit, next_len, reserve_map, reserve_vec,
 };
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 

@@ -6,7 +6,7 @@ use crate::check::types::materialize::Controlled;
 use crate::check::types::{Ty, with_display_in};
 use crate::check::world::Builtin;
 use crate::check::{ArgSource, CallTarget};
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Severity;
 
 use super::storage::Result;

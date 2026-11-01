@@ -3,7 +3,7 @@ use crate::check::transaction::retire::Retirement;
 use crate::check::types::{ConstId, ModuleId};
 use crate::check::world::{ValueDef, World};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 
 use super::{owned_vec, push_scalar};
 

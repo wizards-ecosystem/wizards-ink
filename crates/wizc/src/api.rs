@@ -44,9 +44,10 @@ use crate::RootDatabase;
 use crate::ast;
 use crate::check::Checked;
 use crate::check::types::ModuleId;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, PrepaidTextBuffer, RetirementPermit, copy_prepaid_text, format_prepaid_text,
-    retire_owned_text, text_eq, u64_len,
+    PrepaidTextBuffer, RetirementPermit, copy_prepaid_text, format_prepaid_text, retire_owned_text,
+    text_eq, u64_len,
 };
 use crate::compiler_control::{
     CompilerError, CompilerProfile, CompilerRequest, publish_default, publish_under,

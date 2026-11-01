@@ -1,6 +1,7 @@
 use crate::ast;
 use crate::check::infer::CheckResult;
-use crate::compiler_control::materialize::{Budget, copy_text};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::copy_text;
 
 use super::{copy_name, record, sequence};
 

@@ -1,4 +1,5 @@
-use crate::compiler_control::materialize::{Budget, retire_owned_text, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{retire_owned_text, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, EditSelection, apply_selected_with_request};
 

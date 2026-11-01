@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use crate::check::Checked;
-use crate::compiler_control::materialize::{Budget, text_eq, u64_len};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{text_eq, u64_len};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{ModuleFile, Program};
 use crate::project::{self, ModuleData};

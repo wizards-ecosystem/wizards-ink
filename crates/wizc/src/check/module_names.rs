@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use crate::ast;
 use crate::check::types::ModuleId;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_map};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{copy_text, reserve_map};
 
 use super::transaction::retire::{admit, prepare_transfer};
 

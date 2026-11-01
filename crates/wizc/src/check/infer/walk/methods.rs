@@ -8,7 +8,8 @@ use crate::check::infer::{
 use crate::check::types::{EnumId, ModuleId, Ty};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, copy_text};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::copy_text;
 
 use super::probes::{CallInput, CandidateInput, ProbeReceiver, Scope};
 use super::{Walk, calls};

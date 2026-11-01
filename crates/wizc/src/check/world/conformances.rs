@@ -15,7 +15,7 @@ use crate::check::types::{
     ConformanceId, EnumId, FnId, InterfaceId, ModuleId, Row, StructId, Ty, TypeNames, WithParams,
 };
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
 use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;

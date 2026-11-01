@@ -10,7 +10,8 @@ use crate::check::transaction::{
 use crate::check::types::{ModuleId, Ty, Unifier, UnifierStorage};
 use crate::check::world::{BoundWitness, World};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 

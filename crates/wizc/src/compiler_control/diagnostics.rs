@@ -3,8 +3,9 @@ use std::fmt;
 use crate::diagnostics::{Applicability, Diagnostic, FixIt, Label, Severity, TextEdit};
 use crate::span::Span;
 
+use super::budget::Budget;
 use super::materialize::{
-    Budget, Prepaid, RetirementPermit, copy_text, format_text, next_len, reserve_vec,
+    Prepaid, RetirementPermit, copy_text, format_text, next_len, reserve_vec,
 };
 use super::{CompilerError, CompilerUsage, LOGICAL_NODE_BYTES};
 

@@ -6,7 +6,8 @@ mod tasks;
 pub(super) use tasks::check_body as check_task_handles;
 
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::text_eq;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::transaction::TransferredVec;

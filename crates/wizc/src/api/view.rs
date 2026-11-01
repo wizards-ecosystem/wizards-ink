@@ -1,7 +1,8 @@
 use crate::check::Checked;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text,
-    next_len, retire_collection, retire_owned_text, text_eq,
+    RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
+    retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
 use crate::diagnostics::Diagnostic;

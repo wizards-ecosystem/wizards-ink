@@ -4,8 +4,9 @@ use crate::check::types::{EnumId, FnId, InterfaceId, StructId, Ty};
 use crate::check::world::RequirementNames;
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_prepaid_text, format_prepaid_text,
+    admit_aggregate_owner, copy_prepaid_text, format_prepaid_text,
 };
 use crate::span::Span;
 

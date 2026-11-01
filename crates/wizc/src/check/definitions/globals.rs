@@ -7,7 +7,8 @@ use crate::check::linear::{self, Definition};
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{FnId, materialize::Controlled};
 use crate::check::world::World;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
 use super::components::{BindingContext, BodySite, Projection};

@@ -1,7 +1,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::compiler_control::materialize::{Budget, append_prepaid_text};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::append_prepaid_text;
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES};
 
 use super::{LoadError, stop_load_error};

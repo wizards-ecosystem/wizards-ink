@@ -1,6 +1,7 @@
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, PrepaidTextBuffer, admit_aggregate_owner, admit_collection_shell, next_len,
-    reserve_vec, retire_aggregate_owner, retire_collection, retire_owned_text, text_eq,
+    PrepaidTextBuffer, admit_aggregate_owner, admit_collection_shell, next_len, reserve_vec,
+    retire_aggregate_owner, retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::{self, ModuleData};

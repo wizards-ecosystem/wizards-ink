@@ -15,8 +15,9 @@ use std::sync::Arc;
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::check::effects::EffectId;
 use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
     copy_prepaid_text, finish_owned, format_prepaid_text, next_len, reserve_map,
     retire_aggregate_owner, retire_collection, retire_owned_text, retire_text, text_eq, u64_len,
 };

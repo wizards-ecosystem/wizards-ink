@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use crate::check::transaction::retire::{add, optional_retirement_work};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, reserve_map};
 
 use super::materialize::{Controlled, finish_owner};
 use super::{Ty, Unifier, UnifierCheckpoint};

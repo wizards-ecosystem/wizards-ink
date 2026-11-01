@@ -6,8 +6,9 @@ use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
 use crate::check::world::Head;
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, reserve_map, reserve_next, reserve_set, reserve_vec, text_eq,
+    RetirementPermit, reserve_map, reserve_next, reserve_set, reserve_vec, text_eq,
 };
 
 use super::identity::{DefinitionKeys, Identity, SourceModule, owned_text, source_slice};

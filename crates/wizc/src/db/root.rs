@@ -4,7 +4,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, next_len, reserve_set};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{RetirementPermit, next_len, reserve_set};
 
 use super::accounting::{ArenaStore, ModuleHandle, ProgramHandle, RoleHandle, SourceHandle};
 use super::arena::{Arena, Handle};
