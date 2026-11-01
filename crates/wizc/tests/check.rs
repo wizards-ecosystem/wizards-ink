@@ -1139,6 +1139,16 @@ fn exhaustiveness_uses_what_the_arms_settled() {
 }
 
 #[test]
+fn a_constructor_argument_takes_no_ref() {
+    assert_eq!(
+        checked_codes(include_str!(
+            "fixtures/embedded/programs/check/a_constructor_argument_takes_no_ref-01.wzi"
+        )),
+        ["ref-not-inout"; 3]
+    );
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),

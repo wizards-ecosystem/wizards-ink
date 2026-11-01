@@ -1,0 +1,14 @@
+struct Point {
+    x: Int
+}
+
+enum Outcome {
+    Failed(code: Int)
+}
+
+fn main() {
+    var x = 1
+    let _ = Some(&x)
+    let _ = Point(x: &x)
+    let _ = Outcome.Failed(code: &x)
+}

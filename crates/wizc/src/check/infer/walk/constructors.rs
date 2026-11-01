@@ -237,6 +237,9 @@ impl<'budget> Walk<'budget> {
             let index = state.next;
             state.next += 1;
             let value = arg.value;
+            if arg.by_ref {
+                refuse_constructor_ref(checker, value)?;
+            }
             if let (0, CallTarget::StructUpdate(id)) = (index, state.target) {
                 let generic_args =
                     materialize::sequence(checker.budget, &state.generic_args, |ty| {
@@ -400,6 +403,14 @@ fn refuse_variant_arity(
     })
 }
 
+fn refuse_constructor_ref(checker: &mut Checker<'_>, value: ExprId) -> CheckResult<()> {
+    checker.error(
+        "ref-not-inout",
+        checker.ast.expr(value).span,
+        "`&` is only for inout parameters",
+    )
+}
+
 fn positional_variant_argument(
     checker: &mut Checker<'_>,
     walk: &mut Walk<'_>,
@@ -413,6 +424,9 @@ fn positional_variant_argument(
             checker.ast.expr(arg.value).span,
             "this variant takes positional values",
         )?;
+    }
+    if arg.by_ref {
+        refuse_constructor_ref(checker, arg.value)?;
     }
     if let Some(open) = &expected {
         checker.literal_from_hints(hints, open, arg.value)?;
