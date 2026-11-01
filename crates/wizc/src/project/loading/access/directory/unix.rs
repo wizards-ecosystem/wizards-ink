@@ -556,16 +556,21 @@ fn fstat(
     })
 }
 
+const PROC_FD_PREFIX: &[u8] = b"/proc/self/fd/";
+const U32_DIGITS: usize = 10;
+// Charged whole: a descriptor's number depends on what else the process has open.
+const PROC_FD_PATH_WORK: u64 = (PROC_FD_PREFIX.len() + U32_DIGITS) as u64;
+
 #[cfg(any(target_os = "android", target_os = "linux"))]
 fn proc_fd_path(
     request: &CompilerRequest,
     fd: std::os::fd::RawFd,
 ) -> Result<[u8; 64], CompilerError> {
     let mut output = [0; 64];
-    let prefix = b"/proc/self/fd/";
+    let prefix = PROC_FD_PREFIX;
     output[..prefix.len()].copy_from_slice(prefix);
     let mut value = u32::try_from(fd).map_err(|_| request.fail(CompilerError::Invalidated))?;
-    let mut digits = [0; 10];
+    let mut digits = [0; U32_DIGITS];
     let mut count = 0usize;
     loop {
         digits[count] = b'0' + (value % 10) as u8;
@@ -575,14 +580,10 @@ fn proc_fd_path(
             break;
         }
     }
-    let length = prefix
-        .len()
-        .checked_add(count)
-        .ok_or_else(|| overflow(request))?;
     for index in 0..count {
         output[prefix.len() + index] = digits[count - index - 1];
     }
-    request.work(u64::try_from(length).map_err(|_| overflow(request))?)?;
+    request.work(PROC_FD_PATH_WORK)?;
     Ok(output)
 }
 

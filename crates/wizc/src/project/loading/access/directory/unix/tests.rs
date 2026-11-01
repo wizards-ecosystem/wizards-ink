@@ -237,3 +237,14 @@ fn callback_cancellation_after_materialization_is_sticky() {
 
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+#[test]
+fn a_descriptor_number_does_not_change_the_proc_path_bill() {
+    let bills = [3, 1_000_000].map(|fd| {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        proc_fd_path(&measured, fd).unwrap();
+        measured.usage()
+    });
+    assert_eq!(bills[0], bills[1]);
+}

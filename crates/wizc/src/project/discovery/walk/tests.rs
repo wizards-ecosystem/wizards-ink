@@ -414,8 +414,15 @@ fn ill_formed_directory_name() -> std::ffi::OsString {
 #[test]
 fn an_ill_formed_directory_name_fails_only_at_its_first_source() {
     let fixture = Fixture::new("ill-formed-directory");
-    let directory = fixture.path.join(ill_formed_directory_name());
+    let name = ill_formed_directory_name();
+    let directory = fixture.path.join(&name);
     fs::create_dir(&directory).unwrap();
+    if !fs::read_dir(&fixture.path)
+        .unwrap()
+        .any(|entry| entry.unwrap().file_name() == name)
+    {
+        return;
+    }
     fs::write(fixture.path.join("kept.wzi"), "kept").unwrap();
 
     let empty = CompilerRequest::new(CompilerProfile::default());
