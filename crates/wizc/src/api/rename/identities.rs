@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::api::Session;
+use crate::api::member_access::innermost_binding;
 use crate::ast::{self, ExprId};
 use crate::check::effects::EffectId;
 use crate::check::types::{FnId, InterfaceId, ModuleId, StructId, Ty};
@@ -189,23 +190,15 @@ impl Session {
                 .checked_add(name_len)
                 .ok_or_else(|| budget.overflow_error())?,
         );
-        let mut best: Option<(Span, (u32, u32))> = None;
-        for binding in &self.checked.module_tables[index].bindings {
-            budget.work(1)?;
-            if !text_eq(budget, &binding.name, name)?
-                || binding.over.start > offset
-                || offset > binding.over.end
-                || binding.declaration != declaration && binding.visible_from > offset
-            {
-                continue;
-            }
-            let key = (binding.over.len(), u32::MAX - binding.declaration.start);
-            if best.is_none_or(|(_, best_key)| key < best_key) {
-                best = Some((binding.declaration, key));
-            }
-        }
+        let found = innermost_binding(
+            budget,
+            &self.checked.module_tables[index].bindings,
+            name,
+            offset,
+            Some(declaration),
+        )?;
         budget.poll()?;
-        Ok(best.map(|(span, _)| Identity::Binding(index, span)))
+        Ok(found.map(|binding| Identity::Binding(index, binding.declaration)))
     }
 
     pub(super) fn generic_identity(

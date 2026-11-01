@@ -2,7 +2,7 @@ use crate::RootDatabase;
 use crate::ast::{self, ExprId};
 use crate::check::types::{EnumId, ModuleId, Ty};
 use crate::check::world::{ReceiverUse, TypeDef};
-use crate::check::{CaptureSource, NameRes};
+use crate::check::{Binding, CaptureSource, NameRes};
 use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, finish_owned, retire_aggregate_owner, retire_text, text_eq,
     u64_len,
@@ -134,24 +134,15 @@ impl ProgramView<'_> {
         index: usize,
         name: &str,
         at: u32,
-    ) -> Result<Option<&crate::check::Binding>, CompilerError> {
+    ) -> Result<Option<&Binding>, CompilerError> {
         let meter = projection.meter();
-        let mut found = None;
-        let mut width = u32::MAX;
-        for binding in &self.checked.module_tables[index].bindings {
-            meter.work(1)?;
-            if text_eq(meter, &binding.name, name)?
-                && binding.visible_from <= at
-                && binding.over.start <= at
-                && at <= binding.over.end
-            {
-                let candidate = binding.over.end - binding.over.start;
-                if candidate < width {
-                    found = Some(binding);
-                    width = candidate;
-                }
-            }
-        }
+        let found = innermost_binding(
+            meter,
+            &self.checked.module_tables[index].bindings,
+            name,
+            at,
+            None,
+        )?;
         meter.poll()?;
         Ok(found)
     }
@@ -1012,6 +1003,31 @@ fn retire_member_access(budget: &dyn Budget, access: &MemberAccess) -> Result<()
         retire_text(budget, &qualifier.name)?;
     }
     budget.poll()
+}
+
+pub(super) fn innermost_binding<'tables>(
+    budget: &dyn Budget,
+    bindings: &'tables [Binding],
+    name: &str,
+    at: u32,
+    declared: Option<Span>,
+) -> Result<Option<&'tables Binding>, CompilerError> {
+    let mut best: Option<(&Binding, (u32, u32))> = None;
+    for binding in bindings {
+        budget.work(1)?;
+        if !text_eq(budget, &binding.name, name)?
+            || binding.over.start > at
+            || at > binding.over.end
+            || binding.visible_from > at && declared != Some(binding.declaration)
+        {
+            continue;
+        }
+        let key = (binding.over.len(), u32::MAX - binding.declaration.start);
+        if best.is_none_or(|(_, best_key)| key < best_key) {
+            best = Some((binding, key));
+        }
+    }
+    Ok(best.map(|(binding, _)| binding))
 }
 
 fn member_trivia(kind: TokenKind) -> bool {

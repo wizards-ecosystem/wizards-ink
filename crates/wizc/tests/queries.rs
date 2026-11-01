@@ -2088,3 +2088,36 @@ fn a_two_phase_call_answers_queries_at_the_argument_that_reads_the_place() {
         )]
     );
 }
+
+#[test]
+fn definition_follows_scope_and_captures() {
+    let source = include_str!("fixtures/embedded/programs/queries/definition_follows_scope-01.wzi");
+    let session = session(source);
+    let found = session.diagnostics().unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    let target = |at: u32| {
+        session
+            .definition("main.wzi", at)
+            .unwrap()
+            .map(|location| location.span.start)
+    };
+    let parameter = nth(source, "x: Int", 0);
+    let inner = nth(source, "let x = x + 1", 0) + 4;
+    assert_eq!(target(nth(source, "x + 1", 0)), Some(parameter));
+    assert_eq!(target(nth(source, "return x", 0) + 7), Some(inner));
+    assert_eq!(target(nth(source, "    x\n}", 0) + 4), Some(parameter));
+
+    let outer = nth(source, "let x = {", 0) + 4;
+    let block = nth(source, "let x = 1", 0) + 4;
+    assert_eq!(target(nth(source, "        x\n", 0) + 8), Some(block));
+    assert_eq!(target(nth(source, "    x\n}", 1) + 4), Some(outer));
+
+    assert_eq!(
+        target(nth(source, "item + base", 0) + 7),
+        Some(nth(source, "base: Int", 0))
+    );
+    assert_eq!(
+        target(nth(source, "item + base", 0)),
+        Some(nth(source, "item)", 0))
+    );
+}

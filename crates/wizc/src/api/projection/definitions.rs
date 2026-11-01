@@ -355,27 +355,16 @@ impl Projection<'_, '_> {
             return Ok(None);
         };
         let result = match resolution {
-            NameRes::Local(_) => {
-                let ast::ExprKind::Name(name) = &self.session.modules[index]
-                    .lowered
-                    .module
-                    .expr(expression)
-                    .kind
-                else {
+            NameRes::Local(_) | NameRes::Capture(_) => {
+                let expression = self.session.modules[index].lowered.module.expr(expression);
+                let ast::ExprKind::Name(name) = &expression.kind else {
                     return Ok(None);
                 };
-                let mut span = None;
-                for binding in &tables.bindings {
-                    meter.work(1)?;
-                    if text_eq(meter, &binding.name, name)?
-                        && binding.declaration.start <= offset
-                        && binding.over.end >= offset
-                    {
-                        span = Some(binding.declaration);
-                    }
-                }
-                match span {
-                    Some(span) => Some(self.locate(index, span)?),
+                match self
+                    .session
+                    .binding_at(self, index, name, expression.span.start)?
+                {
+                    Some(binding) => Some(self.locate(index, binding.declaration)?),
                     None => None,
                 }
             }
@@ -395,7 +384,7 @@ impl Projection<'_, '_> {
                 let info = self.session.checked.world.enum_info(*id);
                 self.openable(info.module, info.name_span)?
             }
-            NameRes::Capture(_) | NameRes::Builtin(_) => None,
+            NameRes::Builtin(_) => None,
         };
         meter.poll()?;
         Ok(result)

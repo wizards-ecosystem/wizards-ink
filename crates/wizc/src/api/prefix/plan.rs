@@ -1,3 +1,4 @@
+use crate::api::member_access::innermost_binding;
 use crate::ast::{self, ExprId};
 use crate::check::ModuleTables;
 use crate::compiler_control::materialize::{
@@ -460,22 +461,8 @@ fn referenced_before(
                 continue;
             }
             let at = expr.span.start;
-            let mut best: Option<(Span, (u32, u32))> = None;
-            for binding in &tables.bindings {
-                budget.work(1)?;
-                if !text_eq(budget, &binding.name, name)?
-                    || binding.visible_from > at
-                    || binding.over.start > at
-                    || at > binding.over.end
-                {
-                    continue;
-                }
-                let key = (binding.over.len(), u32::MAX - binding.declaration.start);
-                if best.is_none_or(|(_, best_key)| key < best_key) {
-                    best = Some((binding.declaration, key));
-                }
-            }
-            if let Some((declaration, _)) = best {
+            if let Some(binding) = innermost_binding(budget, &tables.bindings, name, at, None)? {
+                let declaration = binding.declaration;
                 budget.admit_retirement(1)?;
                 push_prepaid(budget, &mut used, &mut capacity, declaration)?;
             }
