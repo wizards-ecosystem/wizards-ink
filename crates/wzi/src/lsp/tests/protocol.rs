@@ -20,7 +20,6 @@ fn initialize_announces_what_the_server_can_do() {
     assert_eq!(capabilities["renameProvider"], json!(true));
     assert_eq!(capabilities["documentFormattingProvider"], json!(true));
     assert_eq!(capabilities["codeActionProvider"], json!(false));
-    // Positions cross the wire in UTF-16, and the server says so.
     assert_eq!(capabilities["positionEncoding"], json!("utf-16"));
 
     let supported = talk(&script(&[
@@ -381,7 +380,6 @@ fn shutdown_closes_the_door_and_exit_needs_it() {
     ]));
     assert_eq!(reply(&out, 3)["error"]["code"], json!(-32600));
 
-    // Exiting without a shutdown is a failure, as LSP requires.
     let (_, ok) = talk_raw(&frame(&[
         json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]));

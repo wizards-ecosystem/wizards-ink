@@ -567,12 +567,12 @@ fn baseline_workspace_edits_have_exact_work_and_storage_boundaries() {
 
     let request = CompilerRequest::new(CompilerProfile::default());
     let edit = run(&request).unwrap();
-    let expected = serde_json::to_value(&edit).unwrap();
+    let serialized = serde_json::to_value(&edit).unwrap();
     let usage = request.usage();
     assert!(usage.work > 0);
     assert!(usage.storage > 0);
     assert_eq!(
-        expected["changes"][file][0]["newText"],
+        serialized["changes"][file][0]["newText"],
         serde_json::Value::String("fn".to_string())
     );
     request.try_publish().unwrap();
@@ -589,7 +589,7 @@ fn baseline_workspace_edits_have_exact_work_and_storage_boundaries() {
     };
     let request = CompilerRequest::new(profile(usage.work, usage.storage));
     let edit = run(&request).unwrap();
-    assert_eq!(serde_json::to_value(&edit).unwrap(), expected);
+    assert_eq!(serde_json::to_value(&edit).unwrap(), serialized);
     assert_eq!(request.usage(), usage);
     request.try_publish().unwrap();
     drop(edit);
@@ -815,8 +815,7 @@ fn module_rename_includes_lsp_rename_file() {
 
 #[test]
 fn positions_and_ranges_are_utf16() {
-    // `tag` sits at UTF-16 character 26 and byte column 32: three astral
-    // emoji ahead of it count two units each and four bytes each.
+    // `tag` is at UTF-16 character 26, byte column 32: each astral emoji is two units, four bytes.
     let source = "fn main() uses io {\n    let tag = 1\n    let xs = [\"🎉🎉🎉\", \"{tag}\"]\n    print(\"{xs}\")\n}\n";
     let path = scratch("lsp_wide.wzi", source);
     let document = json!({ "uri": to_uri(&path) });
@@ -1153,8 +1152,8 @@ fn projected_query_owners_retire_before_lsp_publication() {
             let service = make_service();
             let warmup = CompilerRequest::new(CompilerProfile::default());
             if warm {
-                let out = run(&service, &warmup);
-                assert!(reply(&unframe(&out), 7)["result"].is_object());
+                let output = run(&service, &warmup);
+                assert!(reply(&unframe(&output), 7)["result"].is_object());
                 assert_eq!(warmup.try_publish(), Err(CompilerError::Invalidated));
             }
             let measured = CompilerRequest::new(CompilerProfile::default());
@@ -1180,9 +1179,9 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 let cold_refusal = (!warm).then(&make_service);
                 let refusal_service = cold_refusal.as_ref().unwrap_or(&service);
                 let bytes = run(refusal_service, &request);
-                let out = unframe(&bytes);
+                let output = unframe(&bytes);
                 assert_eq!(run(refusal_service, &request), bytes);
-                assert!(reply(&out, 7)["error"].is_object());
+                assert!(reply(&output, 7)["error"].is_object());
                 assert!(matches!(
                     request.try_publish(),
                     Err(CompilerError::BudgetExceeded { .. })
@@ -1193,8 +1192,8 @@ fn projected_query_owners_retire_before_lsp_publication() {
             let cancelled_service = cold_cancelled.as_ref().unwrap_or(&service);
             let cancelled = CompilerRequest::new(CompilerProfile::default());
             assert!(cancelled.cancel_handle().cancel());
-            let out = unframe(&run(cancelled_service, &cancelled));
-            assert_eq!(reply(&out, 7)["error"]["code"], -32800);
+            let output = unframe(&run(cancelled_service, &cancelled));
+            assert_eq!(reply(&output, 7)["error"]["code"], -32800);
             assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
         }
     }
@@ -1220,10 +1219,10 @@ fn projected_query_owners_retire_before_lsp_publication() {
                         .hover_with_request(request, &position.path, offset)
                         .map_err(QueryError::from)
                 });
-            let mut out = Vec::new();
+            let mut output = Vec::new();
             match found {
                 Ok(Some(hover)) => crate::lsp::transport::publish_temporary_reply(
-                    &mut out,
+                    &mut output,
                     request,
                     Some(json!(7)),
                     hover,
@@ -1242,18 +1241,18 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 )
                 .unwrap(),
                 Ok(None) => {
-                    crate::lsp::transport::publish_reply(&mut out, request, Some(json!(7)), ())
+                    crate::lsp::transport::publish_reply(&mut output, request, Some(json!(7)), ())
                         .unwrap()
                 }
                 Err(error) => crate::lsp::transport::publish_query_failed(
-                    &mut out,
+                    &mut output,
                     request,
                     Some(json!(7)),
                     error,
                 )
                 .unwrap(),
             }
-            out
+            output
         },
     );
 
@@ -1271,10 +1270,10 @@ fn projected_query_owners_retire_before_lsp_publication() {
                         .definition_with_request(request, &position.path, offset)
                         .map_err(QueryError::from)
                 });
-            let mut out = Vec::new();
+            let mut output = Vec::new();
             match found {
                 Ok(Some(location)) => crate::lsp::transport::publish_temporary_reply(
-                    &mut out,
+                    &mut output,
                     request,
                     Some(json!(7)),
                     location,
@@ -1285,18 +1284,18 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 )
                 .unwrap(),
                 Ok(None) => {
-                    crate::lsp::transport::publish_reply(&mut out, request, Some(json!(7)), ())
+                    crate::lsp::transport::publish_reply(&mut output, request, Some(json!(7)), ())
                         .unwrap()
                 }
                 Err(error) => crate::lsp::transport::publish_query_failed(
-                    &mut out,
+                    &mut output,
                     request,
                     Some(json!(7)),
                     error,
                 )
                 .unwrap(),
             }
-            out
+            output
         },
     );
 
@@ -1341,10 +1340,10 @@ fn projected_query_owners_retire_before_lsp_publication() {
                                 .and(Err(error)),
                         }
                     });
-            let mut out = Vec::new();
+            let mut output = Vec::new();
             match owners {
                 Ok(owners) => crate::lsp::transport::publish_temporary_reply(
-                    &mut out,
+                    &mut output,
                     request,
                     Some(json!(7)),
                     owners,
@@ -1368,14 +1367,14 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 )
                 .unwrap(),
                 Err(error) => crate::lsp::transport::publish_query_request_failed(
-                    &mut out,
+                    &mut output,
                     request,
                     Some(json!(7)),
                     error,
                 )
                 .unwrap(),
             }
-            out
+            output
         },
     );
 
@@ -1388,9 +1387,9 @@ fn projected_query_owners_retire_before_lsp_publication() {
         })
         .unwrap()
         .expect("the call has a definition");
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     crate::lsp::transport::publish_temporary_reply(
-        &mut out,
+        &mut output,
         &request,
         Some(json!(7)),
         location,
@@ -1401,7 +1400,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
         },
     )
     .unwrap();
-    assert_eq!(reply(&unframe(&out), 7)["error"]["code"], -32803);
+    assert_eq!(reply(&unframe(&output), 7)["error"]["code"], -32803);
     assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
 }
 
@@ -1420,21 +1419,21 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
         "context": { "diagnostics": [] },
     });
     let run = |request: &CompilerRequest, params: &Value| {
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         match crate::lsp::features::code_actions(request, &service, &uris, params) {
             Ok(actions) => {
-                crate::lsp::transport::publish_reply(&mut out, request, Some(json!(2)), &actions)
+                crate::lsp::transport::publish_reply(&mut output, request, Some(json!(2)), &actions)
                     .unwrap()
             }
             Err(error) => crate::lsp::transport::publish_query_failed(
-                &mut out,
+                &mut output,
                 request,
                 Some(json!(2)),
                 error,
             )
             .unwrap(),
         }
-        out
+        output
     };
 
     let baseline = CompilerRequest::new(CompilerProfile::default());
@@ -1460,8 +1459,8 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
         (CompilerLimits::V1.work, usage.storage - 1),
     ] {
         let request = CompilerRequest::new(request_profile(work, storage));
-        let out = unframe(&run(&request, &params));
-        assert!(reply(&out, 2)["error"].is_object());
+        let output = unframe(&run(&request, &params));
+        assert!(reply(&output, 2)["error"].is_object());
         assert!(matches!(
             request.try_publish(),
             Err(CompilerError::BudgetExceeded { .. })
@@ -1470,8 +1469,8 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
-    let out = unframe(&run(&cancelled, &params));
-    assert_eq!(reply(&out, 2)["error"]["code"], -32800);
+    let output = unframe(&run(&cancelled, &params));
+    assert_eq!(reply(&output, 2)["error"]["code"], -32800);
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 
     let invalid = json!({
@@ -1483,8 +1482,8 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
         "context": { "diagnostics": "invalid" },
     });
     let request = CompilerRequest::new(CompilerProfile::default());
-    let out = unframe(&run(&request, &invalid));
-    assert_eq!(reply(&out, 2)["error"]["code"], -32602);
+    let output = unframe(&run(&request, &invalid));
+    assert_eq!(reply(&output, 2)["error"]["code"], -32602);
     assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
 }
 
@@ -1641,9 +1640,7 @@ fn hover_completion_and_definition_answer() {
 
 #[test]
 fn completion_puts_what_would_fit_first() {
-    // A cursor is a hole, so completion knows the type that belongs here
-    // and offers what already has it before anything else, and the file
-    // does not have to parse for that to work.
+    // The file does not have to parse for this to work.
     const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
     let path = scratch("lsp_fits.wzi", HALF);
     let out = talk(&script(&[
@@ -1929,15 +1926,15 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
             error,
             QueryError::Compiler(CompilerError::BudgetExceeded { .. })
         ));
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         crate::lsp::transport::publish_query_request_failed(
-            &mut out,
+            &mut output,
             &one_under,
             Some(json!(7)),
             error,
         )
         .unwrap();
-        let replies = unframe(&out);
+        let replies = unframe(&output);
         assert_eq!(replies.len(), 1);
         assert!(replies[0].get("result").is_none());
         assert!(replies[0]["error"].is_object());

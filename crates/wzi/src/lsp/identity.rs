@@ -420,36 +420,36 @@ pub(super) fn percent_decode_with_request(
 ) -> Result<String, QueryError> {
     let bytes = text.as_bytes();
     admit_scalar_collection_owner(request)?;
-    let mut out = Vec::new();
+    let mut decoded = Vec::new();
     let mut capacity = 0;
-    request.reserve_vec(&mut out, &mut capacity, bytes.len())?;
+    request.reserve_vec(&mut decoded, &mut capacity, bytes.len())?;
     let mut index = 0;
     while index < bytes.len() {
         request.work(1)?;
         let byte = if bytes[index] == b'%' {
             let Some(high) = bytes.get(index + 1).copied() else {
-                charge_lsp_collection_retirement_walk(request, out.len())?;
+                charge_lsp_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an incomplete percent escape"),
                 ));
             };
             let Some(low) = bytes.get(index + 2).copied() else {
-                charge_lsp_collection_retirement_walk(request, out.len())?;
+                charge_lsp_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an incomplete percent escape"),
                 ));
             };
             let Some(high) = hex_digit(high) else {
-                charge_lsp_collection_retirement_walk(request, out.len())?;
+                charge_lsp_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an invalid percent escape"),
                 ));
             };
             let Some(low) = hex_digit(low) else {
-                charge_lsp_collection_retirement_walk(request, out.len())?;
+                charge_lsp_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an invalid percent escape"),
@@ -463,9 +463,9 @@ pub(super) fn percent_decode_with_request(
             byte
         };
         admit_scalar_owner(request)?;
-        request.push_vec(&mut out, &mut capacity, byte)?;
+        request.push_vec(&mut decoded, &mut capacity, byte)?;
     }
-    match String::from_utf8(out) {
+    match String::from_utf8(decoded) {
         Ok(text) => Ok(text),
         Err(error) => {
             let bytes = error.into_bytes();
@@ -484,27 +484,27 @@ pub(super) fn percent_encode_with_request(
 ) -> Result<String, QueryError> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     admit_scalar_collection_owner(request)?;
-    let mut out = Vec::new();
+    let mut encoded = Vec::new();
     let mut capacity = 0;
-    request.reserve_vec(&mut out, &mut capacity, text.len())?;
+    request.reserve_vec(&mut encoded, &mut capacity, text.len())?;
     for byte in text.bytes() {
         request.work(1)?;
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
                 admit_scalar_owner(request)?;
-                request.push_vec(&mut out, &mut capacity, byte)?;
+                request.push_vec(&mut encoded, &mut capacity, byte)?;
             }
             _ => {
                 admit_scalar_owner(request)?;
-                request.push_vec(&mut out, &mut capacity, b'%')?;
+                request.push_vec(&mut encoded, &mut capacity, b'%')?;
                 admit_scalar_owner(request)?;
-                request.push_vec(&mut out, &mut capacity, HEX[(byte >> 4) as usize])?;
+                request.push_vec(&mut encoded, &mut capacity, HEX[(byte >> 4) as usize])?;
                 admit_scalar_owner(request)?;
-                request.push_vec(&mut out, &mut capacity, HEX[(byte & 0x0f) as usize])?;
+                request.push_vec(&mut encoded, &mut capacity, HEX[(byte & 0x0f) as usize])?;
             }
         }
     }
-    String::from_utf8(out).map_err(|_| {
+    String::from_utf8(encoded).map_err(|_| {
         request_error(
             request,
             format_args!("document path contains invalid UTF-8"),
@@ -522,40 +522,40 @@ fn windows_network_path(path: &str) -> bool {
 
 #[cfg(test)]
 fn percent_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    let mut encoded = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
-                out.push(byte as char)
+                encoded.push(byte as char)
             }
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => encoded.push_str(&format!("%{byte:02X}")),
         }
     }
-    out
+    encoded
 }
 
 #[cfg(test)]
 fn percent_decode(text: &str) -> Result<String, String> {
     let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let Some(hex) = bytes.get(i + 1..i + 3) else {
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let Some(hex) = bytes.get(index + 1..index + 3) else {
                 return Err("file URI has an incomplete percent escape".to_string());
             };
             let hex = std::str::from_utf8(hex)
                 .map_err(|_| "file URI has an invalid percent escape".to_string())?;
             let byte = u8::from_str_radix(hex, 16)
                 .map_err(|_| "file URI has an invalid percent escape".to_string())?;
-            out.push(byte);
-            i += 3;
+            decoded.push(byte);
+            index += 3;
             continue;
         }
-        out.push(bytes[i]);
-        i += 1;
+        decoded.push(bytes[index]);
+        index += 1;
     }
-    String::from_utf8(out).map_err(|_| "file URI contains invalid UTF-8".to_string())
+    String::from_utf8(decoded).map_err(|_| "file URI contains invalid UTF-8".to_string())
 }
 
 #[cfg(test)]

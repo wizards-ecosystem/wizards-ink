@@ -168,11 +168,6 @@ fn a_cancellation_racing_retirement_never_reaches_the_next_request() {
     }
 }
 
-/// The three orderings the racing test above explores, each held still: a
-/// cancel that arrives while a request is in flight reaches that request's
-/// operation; one that arrives after the request retired reaches nothing;
-/// and a stale handle to a retired operation cannot reach the operation the
-/// next request runs under, even when the client reuses the id.
 #[test]
 fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_nothing_new() {
     let cancellations = Cancellations::default();
@@ -217,65 +212,65 @@ fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_no
 
 #[test]
 fn a_cancelled_answer_carries_the_request_cancelled_code() {
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     request_failed(
-        &mut out,
+        &mut output,
         Some(json!(4)),
         &QueryError::Compiler(CompilerError::Cancelled),
     )
     .unwrap();
     request_failed(
-        &mut out,
+        &mut output,
         Some(json!(5)),
         &QueryError::Request("no such position".into()),
     )
     .unwrap();
-    let out = unframe(&out);
-    assert_eq!(reply(&out, 4)["error"]["code"], -32800);
+    let output = unframe(&output);
+    assert_eq!(reply(&output, 4)["error"]["code"], -32800);
     assert_eq!(
-        reply(&out, 4)["error"]["data"]["code"],
+        reply(&output, 4)["error"]["data"]["code"],
         json!("compiler-cancelled")
     );
-    assert_eq!(reply(&out, 5)["error"]["code"], -32803);
+    assert_eq!(reply(&output, 5)["error"]["code"], -32803);
 }
 
 #[test]
 fn no_id_query_failures_retire_active_messages_and_preserve_sticky_stops() {
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let active = CompilerRequest::new(CompilerProfile::default());
     let failure = crate::lsp::request_error(&active, format_args!("invalid notification"));
     let construction = active.usage();
-    crate::lsp::transport::publish_query_failed(&mut out, &active, None, failure).unwrap();
-    assert!(out.is_empty());
+    crate::lsp::transport::publish_query_failed(&mut output, &active, None, failure).unwrap();
+    assert!(output.is_empty());
     assert_eq!(active.usage().work, construction.work + 1);
     assert_eq!(active.try_publish(), Err(CompilerError::Invalidated));
 
     let sticky = CompilerRequest::new(CompilerProfile::default());
     let error = sticky.fail(CompilerError::Cancelled);
     crate::lsp::transport::publish_query_failed(
-        &mut out,
+        &mut output,
         &sticky,
         None,
         QueryError::Compiler(error.clone()),
     )
     .unwrap();
-    assert!(out.is_empty());
+    assert!(output.is_empty());
     assert_eq!(sticky.try_publish(), Err(error));
 }
 
 #[test]
 fn notification_failures_retire_owned_errors_and_preserve_sticky_stops() {
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let active = CompilerRequest::new(CompilerProfile::default());
     let failure = crate::lsp::request_error(&active, format_args!("invalid notification"));
     crate::lsp::transport::publish_notification_failure(
-        &mut out,
+        &mut output,
         &active,
         "document was not changed",
         failure,
     )
     .unwrap();
-    let messages = unframe(&out);
+    let messages = unframe(&output);
     assert_eq!(messages[0]["method"], "window/showMessage");
     assert_eq!(
         messages[0]["params"]["message"],
@@ -329,10 +324,10 @@ fn notification_failures_retire_owned_errors_and_preserve_sticky_stops() {
 
 #[test]
 fn metered_failures_keep_object_data_and_omit_string_data() {
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let request = CompilerRequest::new(CompilerProfile::default());
     crate::lsp::transport::publish_request_failed(
-        &mut out,
+        &mut output,
         &request,
         Some(json!(4)),
         &QueryError::Compiler(CompilerError::Cancelled),
@@ -340,26 +335,26 @@ fn metered_failures_keep_object_data_and_omit_string_data() {
     .unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
     crate::lsp::transport::publish_request_failed(
-        &mut out,
+        &mut output,
         &request,
         Some(json!(5)),
         "no such position",
     )
     .unwrap();
 
-    let out = unframe(&out);
-    assert_eq!(reply(&out, 4)["error"]["code"], -32800);
+    let output = unframe(&output);
+    assert_eq!(reply(&output, 4)["error"]["code"], -32800);
     assert_eq!(
-        reply(&out, 4)["error"]["data"]["code"],
+        reply(&output, 4)["error"]["data"]["code"],
         "compiler-cancelled"
     );
     assert_eq!(
-        reply(&out, 4)["error"]["message"],
+        reply(&output, 4)["error"]["message"],
         "compiler operation cancelled"
     );
-    assert_eq!(reply(&out, 5)["error"]["code"], -32803);
-    assert!(reply(&out, 5)["error"].get("data").is_none());
-    assert_eq!(reply(&out, 5)["error"]["message"], "no such position");
+    assert_eq!(reply(&output, 5)["error"]["code"], -32803);
+    assert!(reply(&output, 5)["error"].get("data").is_none());
+    assert_eq!(reply(&output, 5)["error"]["message"], "no such position");
 }
 
 #[test]
@@ -372,8 +367,7 @@ fn a_bad_frame_is_an_error_not_a_disappearance() {
     let (out, ok) = talk_raw(&input);
     assert!(ok, "the server survived");
     assert_eq!(out[0]["error"]["code"], json!(-32700));
-    // ...and the session kept going.
-    assert!(out.iter().any(|m| m["id"] == json!(7)));
+    assert!(out.iter().any(|message| message["id"] == json!(7)));
 }
 
 #[test]

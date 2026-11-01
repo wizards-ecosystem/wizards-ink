@@ -143,9 +143,7 @@ struct FrameQueueState {
     receiver_open: bool,
 }
 
-/// Cancellations, applied by the reader thread to the request the main loop is
-/// answering or remembered for one it has not reached yet. A cancellation for
-/// a request that already finished, or that never arrived, is ignored.
+/// Cancellations, applied by the reader thread to the request in flight or remembered for a queued one.
 #[derive(Default)]
 pub(super) struct Cancellations {
     state: Mutex<CancellationState>,
@@ -208,8 +206,7 @@ impl Cancellations {
                 }
             }
         };
-        // A handle names one compiler operation, so a cancellation that loses
-        // the race with retirement reaches a finished operation, never the next.
+        // A handle names one operation, so losing the race with retirement never reaches the next.
         if let Some(handle) = cancel {
             handle.cancel();
         }
@@ -237,8 +234,7 @@ impl Cancellations {
 
 #[derive(Default)]
 struct CancellationState {
-    /// Requests handed to the main loop and not begun, with whether a
-    /// cancellation has already arrived for each.
+    /// Requests not yet begun, with whether a cancellation has arrived for each.
     queued: HashMap<String, bool>,
     in_flight: Option<(String, CancellationHandle)>,
 }
@@ -280,8 +276,7 @@ impl Drop for QueuedRequest<'_> {
     }
 }
 
-/// The request the main loop is answering; dropping it ends its cancellation
-/// window.
+/// The request being answered; dropping it ends its cancellation window.
 pub(super) struct InFlight<'cancellations> {
     cancellations: &'cancellations Cancellations,
 }
@@ -497,9 +492,7 @@ impl FrameHeaders {
     }
 }
 
-/// Reads frames on their own thread so a `$/cancelRequest` reaches the request
-/// being answered instead of waiting behind it. The thread ends with the
-/// input; a server that leaves on `exit` leaves it blocked on stdin.
+/// A reader thread, so `$/cancelRequest` reaches the running request; `exit` leaves it blocked on stdin.
 pub(super) fn read_frames(
     mut input: impl BufRead + Send + 'static,
     cancellations: Arc<Cancellations>,

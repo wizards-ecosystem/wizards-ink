@@ -608,9 +608,9 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
             panic!("a reload with a missing import must fail")
         };
         let load = matches!(&failure, QueryError::Compiler(CompilerError::Load(_)));
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         crate::lsp::transport::publish_notification_failure(
-            &mut out,
+            &mut output,
             request,
             if save {
                 "document save reload failed"
@@ -620,7 +620,7 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
             failure,
         )
         .unwrap();
-        (out, load)
+        (output, load)
     };
 
     for save in [false, true] {
@@ -664,8 +664,8 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
         ] {
             let (mut service, uris, versions, published) = opened();
             let request = CompilerRequest::new(request_profile(work, storage));
-            let (out, _) = run(&request, &mut service, &uris, &versions, &published, save);
-            assert_eq!(unframe(&out)[0]["method"], "window/showMessage");
+            let (output, _) = run(&request, &mut service, &uris, &versions, &published, save);
+            assert_eq!(unframe(&output)[0]["method"], "window/showMessage");
             assert!(matches!(
                 request.try_publish(),
                 Err(CompilerError::BudgetExceeded { .. })
@@ -745,13 +745,11 @@ fn a_second_document_does_not_evict_the_first() {
         ],
         &bye(),
     ]));
-    // The first file's diagnostics are still refreshed...
     let found = publishes(&out, "lsp_first.wzi").expect("a publish")["params"]["diagnostics"]
         .as_array()
         .expect("diagnostics")
         .clone();
     assert_eq!(found.len(), 1, "{found:?}");
-    // ...and formatting it still works.
     assert!(reply(&out, 2)["result"].is_array(), "{:?}", reply(&out, 2));
 }
 
@@ -840,8 +838,6 @@ fn a_change_with_nothing_in_it_changes_nothing() {
 
 #[test]
 fn a_range_change_is_ignored_rather_than_obeyed() {
-    // The server advertises whole-document sync; a client sending ranges
-    // must not have its buffer replaced by the fragment.
     let path = scratch("lsp_range.wzi", PROGRAM);
     let document = json!({ "uri": to_uri(&path), "version": 2 });
     let out = talk(&script(&[

@@ -30,8 +30,6 @@ pub(super) fn request_profile(work: u64, storage: u64) -> CompilerProfile {
     .unwrap()
 }
 
-/// Frames a script the way an editor does, runs the server, and unframes
-/// what came back.
 pub(super) fn talk(messages: &[Value]) -> Vec<Value> {
     talk_raw(&frame(messages)).0
 }
@@ -47,13 +45,13 @@ pub(super) fn frame(messages: &[Value]) -> Vec<u8> {
 }
 
 pub(super) fn talk_raw(input: &[u8]) -> (Vec<Value>, bool) {
-    let mut out = Vec::new();
-    let ok = super::run(Cursor::new(input.to_vec()), &mut out).is_ok();
-    (unframe(&out), ok)
+    let mut output = Vec::new();
+    let ok = super::run(Cursor::new(input.to_vec()), &mut output).is_ok();
+    (unframe(&output), ok)
 }
 
 pub(super) fn unframe(bytes: &[u8]) -> Vec<Value> {
-    let mut out = Vec::new();
+    let mut messages = Vec::new();
     let mut rest = bytes;
     while let Some(at) = find(rest, b"\r\n\r\n") {
         let header = std::str::from_utf8(&rest[..at]).expect("utf-8 header");
@@ -64,10 +62,10 @@ pub(super) fn unframe(bytes: &[u8]) -> Vec<Value> {
             .expect("a length");
         let start = at + 4;
         let body = &rest[start..start + length];
-        out.push(serde_json::from_slice(body).expect("a message"));
+        messages.push(serde_json::from_slice(body).expect("a message"));
         rest = &rest[start + length..];
     }
-    out
+    messages
 }
 
 pub(super) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -130,17 +128,17 @@ pub(super) fn script(parts: &[&[Value]]) -> Vec<Value> {
 }
 
 pub(super) fn publishes<'out>(out: &'out [Value], path: &str) -> Option<&'out Value> {
-    out.iter().rfind(|m| {
-        m["method"] == json!("textDocument/publishDiagnostics")
-            && m["params"]["uri"]
+    out.iter().rfind(|message| {
+        message["method"] == json!("textDocument/publishDiagnostics")
+            && message["params"]["uri"]
                 .as_str()
-                .is_some_and(|u| u.contains(path))
+                .is_some_and(|uri| uri.contains(path))
     })
 }
 
 pub(super) fn reply(out: &[Value], id: i64) -> Value {
     out.iter()
-        .find(|m| m["id"] == json!(id))
+        .find(|message| message["id"] == json!(id))
         .unwrap_or_else(|| panic!("a reply to {id}"))
         .clone()
 }
