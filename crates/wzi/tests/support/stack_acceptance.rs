@@ -221,6 +221,7 @@ fn query_service(source: &str, mcp: bool) {
             &response["result"]
         };
         match id {
+            2 | 6 if mcp => assert_eq!(*result, json!({ "result": [] })),
             2 | 6 => assert_eq!(*result, json!([])),
             3 => assert!(!result.is_null()),
             4 => assert!(result["text"].is_string()),

@@ -136,7 +136,7 @@ fn publication_cancel_failure(
 fn legacy_answer_bytes_include_the_envelope_and_text_twin() {
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 
-    const EXPECTED: &str = r#"{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"null","type":"text"}],"isError":false,"structuredContent":null}}"#;
+    const EXPECTED: &str = r#"{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"{\n  \"result\": null\n}","type":"text"}],"isError":false,"structuredContent":{"result":null}}}"#;
     for bytes in [EXPECTED.len(), EXPECTED.len() - 1] {
         let limits = CompilerLimits {
             answer_bytes: bytes as u64,
@@ -1453,4 +1453,27 @@ fn an_oversized_message_is_drained_before_the_next_line() {
             .contains("128-byte limit")
     );
     assert_eq!(lines[1]["id"], json!(2));
+}
+
+#[test]
+fn legacy_structured_content_is_always_an_object_and_matches_its_twin() {
+    let file = scratch("mcp_legacy_object.wzi", "fn main() {}\n");
+    let replies = talk(&[
+        initialize(1, LEGACY_PROTOCOL),
+        initialized(),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"file":file}}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"diagnostics","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"hover","arguments":{"file":file,"line":0,"column":9}}}),
+    ]);
+    let structured = |index: usize| {
+        let result = &replies[index]["result"];
+        assert_eq!(result["isError"], false, "{result}");
+        let twin: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(twin, result["structuredContent"]);
+        result["structuredContent"].clone()
+    };
+    assert!(structured(1)["files"].is_array());
+    assert_eq!(structured(2), json!({ "result": [] }));
+    assert_eq!(structured(3), json!({ "result": null }));
 }

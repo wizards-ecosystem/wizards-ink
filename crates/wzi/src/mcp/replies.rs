@@ -50,6 +50,24 @@ struct TextContent<T> {
 }
 
 #[derive(serde::Serialize)]
+struct WrappedAnswer<'value, T: ?Sized> {
+    result: &'value T,
+}
+
+struct FirstByte(Option<u8>);
+
+impl Write for FirstByte {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = bytes.first().copied();
+        Err(std::io::Error::other("only the first byte is wanted"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(serde::Serialize)]
 struct StructuredToolError<'error> {
     error: &'error QueryError,
 }
@@ -202,7 +220,20 @@ pub(super) fn publish_modern_tool_error(
     )
 }
 
+// The legacy schemas declare `structuredContent` an object; the modern one admits any JSON value.
 pub(super) fn prepare_legacy_tool_response<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    id: &Value,
+    value: &T,
+) -> Result<String, QueryError> {
+    if serializes_as_object(value) {
+        prepare_legacy_object_response(request, id, value)
+    } else {
+        prepare_legacy_object_response(request, id, &WrappedAnswer { result: value })
+    }
+}
+
+fn prepare_legacy_object_response<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,
     value: &T,
@@ -399,6 +430,12 @@ fn prepare_tool_reply<R: serde::Serialize>(
             result,
         },
     )?)
+}
+
+fn serializes_as_object<T: serde::Serialize + ?Sized>(value: &T) -> bool {
+    let mut first = FirstByte(None);
+    let _ = serde_json::to_writer(&mut first, value);
+    first.0 == Some(b'{')
 }
 
 fn text_content<T>(text: T) -> [TextContent<T>; 1] {

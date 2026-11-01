@@ -628,6 +628,9 @@ CLI surface), and fuzzing.
    tool results
    ([ADR-0110](../decisions/0110-tool-protocol-state-and-query-schemas-are-one-contract.md),
    [ADR-0113](../decisions/0113-mcp-eras-and-application-state-are-explicit.md)).
+   A legacy result's `structuredContent` is always an object, as those schemas require, so
+   an answer that is not one arrives as `{"result": ...}` with the same JSON as its text
+   twin. The modern schema admits any JSON value and carries the answer as it is.
 3. Tools never guess: they read WIR-H facts. If a tool wants information the IR lost,
    the fix is to stop erasing it, not to re-derive it heuristically.
 4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic
