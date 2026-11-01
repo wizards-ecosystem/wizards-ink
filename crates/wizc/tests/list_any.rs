@@ -158,7 +158,9 @@ fn any_visits_in_order_stops_at_the_first_match_and_preserves_snapshots() {
 #[test]
 fn any_uses_the_existing_local_shadowing_rule() {
     succeeds(
-        include_str!("fixtures/embedded/programs/list_any/shadowing-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/list_any/any_uses_the_existing_local_shadowing_rule-01.wzi"
+        ),
         None,
         "false false\n",
         TreeExpectation::Agrees,
@@ -168,7 +170,9 @@ fn any_uses_the_existing_local_shadowing_rule() {
 #[test]
 fn any_resumes_a_suspended_callback_without_visiting_after_a_match() {
     succeeds(
-        include_str!("fixtures/embedded/programs/list_any/suspension-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/list_any/any_resumes_a_suspended_callback_without_visiting_after_a_match-01.wzi"
+        ),
         None,
         "1 after 7\n2 after 2\ntrue\n",
         TreeExpectation::RefusesConcurrency,
@@ -179,13 +183,17 @@ fn any_resumes_a_suspended_callback_without_visiting_after_a_match() {
 fn any_preserves_callback_panic_and_cancellation_cleanup() {
     for (source, expected, failure, tree) in [
         (
-            include_str!("fixtures/embedded/programs/list_any/panic-01.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/list_any/any_preserves_callback_panic_and_cancellation_cleanup-01.wzi"
+            ),
             "visited 1\nclosed predicate\nclosed caller\n",
             "panic: predicate failed",
             TreeExpectation::Agrees,
         ),
         (
-            include_str!("fixtures/embedded/programs/list_any/cancellation-01.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/list_any/any_preserves_callback_panic_and_cancellation_cleanup-02.wzi"
+            ),
             "closed predicate\nclosed caller\n",
             "panic: sibling failed",
             TreeExpectation::RefusesConcurrency,
@@ -208,7 +216,9 @@ fn any_preserves_callback_panic_and_cancellation_cleanup() {
 
 #[test]
 fn any_refused_callback_entry_closes_the_caller_owner() {
-    let source = include_str!("fixtures/embedded/programs/list_any/depth-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/list_any/any_refused_callback_entry_closes_the_caller_owner-01.wzi"
+    );
     succeeds(
         source,
         Some("holds"),
@@ -231,11 +241,15 @@ fn any_refused_callback_entry_closes_the_caller_owner() {
 fn any_requires_copy_and_preserves_effects_even_for_an_empty_list() {
     for (source, expected) in [
         (
-            include_str!("fixtures/embedded/programs/list_any/missing_copy-01.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/list_any/any_requires_copy_and_preserves_effects_even_for_an_empty_list-01.wzi"
+            ),
             "missing-bound",
         ),
         (
-            include_str!("fixtures/embedded/programs/list_any/missing_effect-01.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/list_any/any_requires_copy_and_preserves_effects_even_for_an_empty_list-02.wzi"
+            ),
             "missing-effect",
         ),
     ] {

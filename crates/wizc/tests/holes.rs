@@ -173,7 +173,9 @@ fn what_already_has_the_type_is_offered_first() {
 
 #[test]
 fn bare_variants_are_ranked_as_values_and_constructors() {
-    let source = include_str!("fixtures/embedded/programs/holes/bare_variants_are_ranked-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/holes/bare_variants_are_ranked_as_values_and_constructors-01.wzi"
+    );
     let holes = session(source).holes().unwrap();
     let fits: Vec<(&str, &str)> = holes[0]
         .fits
@@ -211,7 +213,9 @@ fn fits_cap_the_ranked_values_after_sorting_the_visible_scope() {
 
 #[test]
 fn written_and_cursor_holes_share_the_complete_refinement_policy() {
-    let source = include_str!("fixtures/embedded/programs/holes/refinement_arity-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/holes/written_and_cursor_holes_share_the_complete_refinement_policy-01.wzi"
+    );
     let offset = source.find("???").unwrap() as u32;
     let written = session(source);
     assert!(!written.checked.has_errors());

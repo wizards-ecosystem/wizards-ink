@@ -38,7 +38,7 @@ fn focused_language_rules_survive_the_flat_resource_control_port() {
         "../../../../tests/fixtures/embedded/programs/determinism/duplicate_map_key_cleanup_has_the_task_owner_that_runs_it-01.wzi"
     );
     let cleanup = include_str!(
-        "../../../../tests/fixtures/embedded/programs/determinism/cleanup_projects_only_live_resource_leaves-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/determinism/cleanup_uses_only_each_live_resource_leaf-01.wzi"
     );
     let panic_only = include_str!(
         "../../../../tests/fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-01.wzi"

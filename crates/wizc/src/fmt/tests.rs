@@ -5,8 +5,9 @@ use super::*;
 const EXPLICIT_OPTION_FORMS: &str = include_str!(
     "../../tests/fixtures/embedded/layout-inputs/type-syntax/explicit_option_forms-01.wzi"
 );
-const CANONICAL_OPTION_FORMS: &str =
-    include_str!("../../tests/fixtures/embedded/programs/fmt/canonical_optional_forms-01.wzi");
+const CANONICAL_OPTION_FORMS: &str = include_str!(
+    "../../tests/fixtures/embedded/programs/fmt/option_types_use_the_canonical_suffix_without_changing_meaning-01.wzi"
+);
 
 fn fmt(source: &str) -> String {
     format(source).expect("formats cleanly")

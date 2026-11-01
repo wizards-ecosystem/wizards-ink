@@ -165,27 +165,27 @@ fn retained_corpus_moves_validate_at_both_ownership_boundaries() {
             ),
         ),
         (
-            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/default-explicit-success-01.wzi",
+            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/an_explicit_argument_skips_its_default_and_preserves_successful_writeback-01.wzi",
             include_str!(
-                "../../../tests/fixtures/embedded/programs/guest_depth_calls/default-explicit-success-01.wzi"
+                "../../../tests/fixtures/embedded/programs/guest_depth_calls/an_explicit_argument_skips_its_default_and_preserves_successful_writeback-01.wzi"
             ),
         ),
         (
-            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/default-panic-01.wzi",
+            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/a_failed_later_default_cleans_completed_defaults_and_caller_owners-01.wzi",
             include_str!(
-                "../../../tests/fixtures/embedded/programs/guest_depth_calls/default-panic-01.wzi"
+                "../../../tests/fixtures/embedded/programs/guest_depth_calls/a_failed_later_default_cleans_completed_defaults_and_caller_owners-01.wzi"
             ),
         ),
         (
-            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/default-partial-01.wzi",
+            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/a_partial_default_constructor_cleans_its_completed_field_before_caller_owners-01.wzi",
             include_str!(
-                "../../../tests/fixtures/embedded/programs/guest_depth_calls/default-partial-01.wzi"
+                "../../../tests/fixtures/embedded/programs/guest_depth_calls/a_partial_default_constructor_cleans_its_completed_field_before_caller_owners-01.wzi"
             ),
         ),
         (
-            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/metadata-defaults-01.wzi",
+            "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/defaults_and_named_arguments_keep_source_acquisition_order-01.wzi",
             include_str!(
-                "../../../tests/fixtures/embedded/programs/guest_depth_calls/metadata-defaults-01.wzi"
+                "../../../tests/fixtures/embedded/programs/guest_depth_calls/defaults_and_named_arguments_keep_source_acquisition_order-01.wzi"
             ),
         ),
         (
@@ -275,7 +275,7 @@ fn retained_corpus_moves_validate_at_both_ownership_boundaries() {
             concat!(
                 include_str!("../../../tests/fixtures/embedded/programs/resources/module-01.wzi"),
                 include_str!(
-                    "../../../tests/fixtures/embedded/programs/resources/nested_tuple_assignment_restores_moved_linear_targets-01.wzi"
+                    "../../../tests/fixtures/embedded/programs/resources/tuple_assignment_preserves_linear_ownership-02.wzi"
                 ),
             ),
         ),
@@ -771,7 +771,7 @@ fn captured_dictionary_and_empty_generic_variant_keep_canonical_classes() {
 #[test]
 fn nominal_resource_dictionary_inout_uses_canonical_erased_requirements() {
     let source = include_str!(
-        "../../../tests/fixtures/embedded/programs/guest_depth_vm/dictionary-resource-inout-01.wzi"
+        "../../../tests/fixtures/embedded/programs/guest_depth_vm/nominal_resource_dictionary_inout_preserves_success_and_abnormal_ownership-01.wzi"
     );
     let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
     let modules = project::with_prelude(vec![module]).unwrap();
@@ -891,7 +891,7 @@ fn scalar_inout_calls_retain_typed_arguments_before_and_after_optimization() {
 #[test]
 fn dictionary_and_compound_assignment_loads_declare_counted() {
     let source = include_str!(
-        "../../../tests/fixtures/embedded/programs/vm/register_classes_are_declared_at_each_write-01.wzi"
+        "../../../tests/fixtures/embedded/programs/vm/dictionary_and_compound_assignment_loads_declare_counted-01.wzi"
     );
     let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
     let modules = project::with_prelude(vec![module]).unwrap();

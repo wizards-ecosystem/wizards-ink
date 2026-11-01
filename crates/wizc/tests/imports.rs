@@ -1,9 +1,11 @@
 use wizc::project::{self, ModuleData};
 
-const ALIAS_MAIN: &str =
-    include_str!("fixtures/embedded/programs/imports/the_written_binding_is_the_qualifier-01.wzi");
-const ALIAS_GEOMETRY: &str =
-    include_str!("fixtures/embedded/programs/imports/the_written_binding_is_the_qualifier-02.wzi");
+const ALIAS_MAIN: &str = include_str!(
+    "fixtures/embedded/programs/imports/the_written_binding_is_the_only_qualifier-01.wzi"
+);
+const ALIAS_GEOMETRY: &str = include_str!(
+    "fixtures/embedded/programs/imports/the_written_binding_is_the_only_qualifier-02.wzi"
+);
 const COLLISIONS: &[(&str, &str)] = &[
     (
         include_str!("fixtures/embedded/templates/imports/two_imports_cannot_overwrite-01.wzi"),
@@ -90,19 +92,19 @@ fn ambiguous_imported_variants_name_their_local_type_bindings() {
         module(
             "main",
             include_str!(
-                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-01.wzi"
+                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_local_type_bindings-01.wzi"
             ),
         ),
         module(
             "alpha",
             include_str!(
-                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-02.wzi"
+                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_local_type_bindings-02.wzi"
             ),
         ),
         module(
             "beta",
             include_str!(
-                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-02.wzi"
+                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_local_type_bindings-02.wzi"
             ),
         ),
     ];
@@ -124,7 +126,7 @@ fn imported_variant_case_guidance_uses_the_local_type_binding() {
         module(
             "main",
             include_str!(
-                "fixtures/embedded/programs/imports/imported_variant_case_uses_the_local_binding-01.wzi"
+                "fixtures/embedded/programs/imports/imported_variant_case_guidance_uses_the_local_type_binding-01.wzi"
             ),
         ),
         module("lexer", TYPE_IMPORT_LEXER),
@@ -234,26 +236,30 @@ fn a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark() {
     let written = module(
         "main",
         include_str!(
-            "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-01.wzi"
+            "fixtures/embedded/programs/imports/an_implicit_binding_answers_every_query_like_a_written_one-01.wzi"
         ),
     );
     assert_eq!(codes(&[written]), ["redundant-import-alias"]);
     let bare = module(
         "main",
         include_str!(
-            "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-02.wzi"
+            "fixtures/embedded/programs/imports/an_implicit_binding_answers_every_query_like_a_written_one-02.wzi"
         ),
     );
     assert_eq!(codes(&[bare]), Vec::<&str>::new());
     let rejected = module(
         "main",
-        include_str!("fixtures/embedded/programs/imports/a_rejected_import_is_a_mark-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/imports/a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark-01.wzi"
+        ),
     );
     assert_eq!(codes(&[rejected]), ["unknown-module"]);
     // One mark answers the type namespace too: a rejected type import reports nothing beyond the import's own error.
     let both = module(
         "main",
-        include_str!("fixtures/embedded/programs/imports/a_rejected_import_is_a_mark-02.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/imports/a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark-02.wzi"
+        ),
     );
     assert_eq!(codes(&[both]), ["unknown-type", "unknown-module"]);
     let aliases = module(
@@ -270,10 +276,10 @@ fn a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark() {
 #[test]
 fn an_implicit_binding_answers_every_query_like_a_written_one() {
     const WRITTEN: &str = include_str!(
-        "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-01.wzi"
+        "fixtures/embedded/programs/imports/an_implicit_binding_answers_every_query_like_a_written_one-01.wzi"
     );
     const BARE: &str = include_str!(
-        "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-02.wzi"
+        "fixtures/embedded/programs/imports/an_implicit_binding_answers_every_query_like_a_written_one-02.wzi"
     );
 
     fn session(source: &str) -> wizc::api::Session {

@@ -242,8 +242,9 @@ fn a_type_is_nameable_too() {
 
 #[test]
 fn bare_variants_are_symbols_with_value_and_constructor_types() {
-    let source =
-        include_str!("fixtures/embedded/programs/queries/bare_variants_are_queryable-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/bare_variants_are_symbols_with_value_and_constructor_types-01.wzi"
+    );
     let session = session(source);
     assert!(
         session.diagnostics().unwrap().is_empty(),
@@ -953,7 +954,7 @@ fn map_entry_method_identities_use_full_call_viability() {
 #[test]
 fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
     let value_read = session(include_str!(
-        "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-01.wzi"
+        "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_the_two_invalid_receiver_identities-01.wzi"
     ));
     // The message has to name both identities: the failing one alone leaves the reader looking at a signature that matches what the diagnostic quotes.
     let value = reported(&value_read);
@@ -968,7 +969,7 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
     );
 
     let option_write = session(include_str!(
-        "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-02.wzi"
+        "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_the_two_invalid_receiver_identities-02.wzi"
     ));
     let option = reported(&option_write);
     assert_eq!(
@@ -983,7 +984,7 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
 
     // A nested entry and a field through an entry have no read identity at all.
     let derived = session(include_str!(
-        "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-03.wzi"
+        "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_the_two_invalid_receiver_identities-03.wzi"
     ));
     let nested_note =
         ". A nested map entry is a place, so it needs an `inout` first parameter".to_string();
@@ -1036,10 +1037,10 @@ fn members_follow_home_module_shadowing_and_prelude_precedence() {
 #[test]
 fn receiver_home_functions_stay_out_of_bare_prelude_overloads() {
     let main_source = include_str!(
-        "fixtures/embedded/programs/queries/home_module_functions_stay_out_of_bare_overloads-01.wzi"
+        "fixtures/embedded/programs/queries/receiver_home_functions_stay_out_of_bare_prelude_overloads-01.wzi"
     );
     let shapes_source = include_str!(
-        "fixtures/embedded/programs/queries/home_module_functions_stay_out_of_bare_overloads-02.wzi"
+        "fixtures/embedded/programs/queries/receiver_home_functions_stay_out_of_bare_prelude_overloads-02.wzi"
     );
     let session = Session::from_modules(
         vec![
@@ -1171,7 +1172,7 @@ fn map_place_members_follow_capture_mutability() {
     assert!(escaping.iter().any(|symbol| symbol.name == "is_some"));
 
     let immutable_source = include_str!(
-        "fixtures/embedded/programs/queries/map_entry_members_on_immutable_maps_stay_read_only-01.wzi"
+        "fixtures/embedded/programs/queries/map_place_members_follow_capture_mutability-02.wzi"
     );
     let immutable = session(immutable_source);
     assert!(immutable.diagnostics().unwrap().is_empty());
@@ -1211,8 +1212,9 @@ fn member_matching_shares_each_generic_substitution() {
 
 #[test]
 fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shadowing() {
-    let source =
-        include_str!("fixtures/embedded/programs/queries/receiver_bounds_filter_members-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shadowing-01.wzi"
+    );
     let session = session(source);
     let codes = codes(&session);
     assert!(codes.contains(&"missing-bound"), "{codes:?}");
@@ -1264,8 +1266,9 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
             .unwrap(),
         Some("List<T>".to_string())
     );
-    let shadow_source =
-        include_str!("fixtures/embedded/programs/queries/receiver_bound_shadowing-01.wzi");
+    let shadow_source = include_str!(
+        "fixtures/embedded/programs/queries/receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shadowing-02.wzi"
+    );
     let shadow_session = Session::from_modules(
         vec![project::analyze_source("main", "main.wzi", shadow_source.to_string()).unwrap()],
         0,
@@ -1285,7 +1288,7 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
 #[test]
 fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     let source = include_str!(
-        "fixtures/embedded/programs/queries/unresolved_receivers_use_full_call_inputs-01.wzi"
+        "fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-01.wzi"
     );
     let checked = session(source);
     assert!(
@@ -1342,7 +1345,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     );
 
     let hole_source = include_str!(
-        "fixtures/embedded/programs/queries/hole_receivers_use_full_call_context-01.wzi"
+        "fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-02.wzi"
     );
     let hole_session = session(hole_source);
     assert!(!hole_session.checked.has_errors());
@@ -1352,14 +1355,14 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     assert_eq!(holes[1].expected, "List<Int>");
 
     let overload_source = include_str!(
-        "fixtures/embedded/programs/queries/unresolved_receiver_overloads_stay_first_input_local-01.wzi"
+        "fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-03.wzi"
     );
     let overloads = session(overload_source);
     let codes = codes(&overloads);
     assert_eq!(codes, vec!["cannot-infer", "cannot-infer"]);
 
     let ambiguous_source = include_str!(
-        "fixtures/embedded/programs/queries/ambiguous_bare_variants_do_not_gain_members-01.wzi"
+        "fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-04.wzi"
     );
     let ambiguous = session(ambiguous_source);
     assert!(
@@ -1378,7 +1381,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     assert!(members_after(&ambiguous, "main.wzi", ambiguous_source, "Same.", 0).is_empty());
 
     let shadow_source = include_str!(
-        "fixtures/embedded/programs/queries/other_enum_variant_shadows_type_in_value_context-01.wzi"
+        "fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-05.wzi"
     );
     let shadow = session(shadow_source);
     assert!(
@@ -1401,7 +1404,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     );
 
     let field_source = include_str!(
-        "fixtures/embedded/programs/queries/contextual_receivers_preserve_callable_field_ambiguity-01.wzi"
+        "fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-06.wzi"
     );
     let field = session(field_source);
     let field_codes: Vec<_> = field
@@ -1413,7 +1416,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     assert!(field_codes.contains(&"ambiguous-call"), "{field_codes:?}");
 
     let inout_source = include_str!(
-        "fixtures/embedded/programs/queries/contextual_inout_receivers_preserve_place_diagnostics-01.wzi"
+        "fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-07.wzi"
     );
     let inout = session(inout_source);
     let inout_codes: Vec<_> = inout
@@ -1504,7 +1507,7 @@ fn members_recover_every_expression_shape_at_a_true_trailing_operator() {
 #[test]
 fn ordinary_members_follow_place_and_capture_mutability() {
     let source = include_str!(
-        "fixtures/embedded/programs/queries/receiver_mutability_filters_members-01.wzi"
+        "fixtures/embedded/programs/queries/ordinary_members_follow_place_and_capture_mutability-01.wzi"
     );
     let session = session(source);
     assert!(
@@ -1578,10 +1581,10 @@ fn enum_qualifiers_offer_their_variants() {
 #[test]
 fn service_members_preserve_lsp_receiver_contexts() {
     let source = include_str!(
-        "fixtures/embedded/layout-inputs/lsp/completion_preserves_member_receiver_laws-01.wzi"
+        "fixtures/embedded/layout-inputs/lsp/completion_preserves_leading_dot_and_optional_receiver_laws-01.wzi"
     );
     let types_source = include_str!(
-        "fixtures/embedded/programs/lsp/completion_preserves_member_receiver_laws-02.wzi"
+        "fixtures/embedded/programs/lsp/completion_preserves_leading_dot_and_optional_receiver_laws-02.wzi"
     );
     let main = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
     let types = project::analyze_source("types", "types.wzi", types_source.to_string()).unwrap();

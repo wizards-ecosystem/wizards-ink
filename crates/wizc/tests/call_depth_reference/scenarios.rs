@@ -8,11 +8,15 @@ const SEQUENTIAL: &str =
 const TRANSFER: &str =
     include_str!("../fixtures/embedded/programs/guest_depth_tree/transferred-01.wzi");
 const CLEANUP: &str = include_str!("../fixtures/embedded/programs/guest_depth_tree/cleanup-01.wzi");
-const TASKS: &str = include_str!("../fixtures/embedded/programs/guest_depth_vm/task-roots-01.wzi");
-const CHILD_FAILURE: &str =
-    include_str!("../fixtures/embedded/programs/guest_depth_vm/child-failure-01.wzi");
-const CHILD_CLEANUP_FAILURE: &str =
-    include_str!("../fixtures/embedded/programs/guest_depth_vm/child-cleanup-failure-01.wzi");
+const TASKS: &str = include_str!(
+    "../fixtures/embedded/programs/guest_depth_vm/children_inherit_the_limit_and_do_not_inherit_occupied_depth_or_ancestry-01.wzi"
+);
+const CHILD_FAILURE: &str = include_str!(
+    "../fixtures/embedded/programs/guest_depth_vm/a_child_limit_cancels_and_closes_its_waiting_sibling_before_root_cleanup-01.wzi"
+);
+const CHILD_CLEANUP_FAILURE: &str = include_str!(
+    "../fixtures/embedded/programs/guest_depth_vm/child_depth_failure_keeps_waiting_cleanup_failure_and_replays_after_quiescence-01.wzi"
+);
 const TERMINATION: &str =
     include_str!("../fixtures/embedded/programs/guest_depth_tree/termination-cleanup-01.wzi");
 const NESTED_TERMINATION: &str = include_str!(

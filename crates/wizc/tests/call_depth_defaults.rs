@@ -4,12 +4,15 @@ mod driver;
 use wizc::authority::Launch;
 use wizc::{execution, interp, project, runtime};
 
-const FAILURE: &str =
-    include_str!("fixtures/embedded/programs/guest_depth_calls/default-panic-01.wzi");
-const SUCCESS: &str =
-    include_str!("fixtures/embedded/programs/guest_depth_calls/default-explicit-success-01.wzi");
-const PARTIAL: &str =
-    include_str!("fixtures/embedded/programs/guest_depth_calls/default-partial-01.wzi");
+const FAILURE: &str = include_str!(
+    "fixtures/embedded/programs/guest_depth_calls/a_failed_later_default_cleans_completed_defaults_and_caller_owners-01.wzi"
+);
+const SUCCESS: &str = include_str!(
+    "fixtures/embedded/programs/guest_depth_calls/an_explicit_argument_skips_its_default_and_preserves_successful_writeback-01.wzi"
+);
+const PARTIAL: &str = include_str!(
+    "fixtures/embedded/programs/guest_depth_calls/a_partial_default_constructor_cleans_its_completed_field_before_caller_owners-01.wzi"
+);
 
 fn profile() -> execution::ExecutionProfile {
     execution::ExecutionOptions { max_call_depth: 2 }

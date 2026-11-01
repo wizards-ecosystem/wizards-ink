@@ -222,7 +222,7 @@ fn tuple_assignment_keeps_its_selected_owners() {
         "{}{}",
         include_str!("fixtures/embedded/programs/resources/module-01.wzi"),
         include_str!(
-            "fixtures/embedded/programs/resources/tuple_assignment_restores_moved_linear_targets-01.wzi"
+            "fixtures/embedded/programs/resources/tuple_assignment_preserves_linear_ownership-01.wzi"
         )
     );
     let modules = modules(source);
@@ -254,7 +254,9 @@ fn failed_copy_field_inout_preserves_the_nominal_parent() {
 
 #[test]
 fn nested_or_patterns_bind_the_selected_alternative() {
-    let source = include_str!("fixtures/embedded/programs/pattern_owner/nested_bindings-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/pattern_owner/nested_alternatives_reuse_inherited_slots_on_both_backends-01.wzi"
+    );
     let modules = modules(source.to_owned());
     let checked = project::check_modules(&modules, 0).unwrap();
     let units = units(&modules);
@@ -269,10 +271,10 @@ fn nested_or_patterns_bind_the_selected_alternative() {
 #[test]
 fn copy_inout_seating_preserves_values_and_nominal_failure_observers() {
     let ordinary = include_str!(
-        "fixtures/embedded/programs/wirm_ownership/ordinary_inout_seating_reuses_unique_list_backing-01.wzi"
+        "fixtures/embedded/programs/wirm_ownership/copy_inout_seating_preserves_values_and_nominal_failure_observers-01.wzi"
     );
     let aliases = include_str!(
-        "fixtures/embedded/programs/wirm_ownership/inout_seating_preserves_shared_list_aliases-01.wzi"
+        "fixtures/embedded/programs/wirm_ownership/copy_inout_seating_preserves_values_and_nominal_failure_observers-02.wzi"
     );
     let mut cases = vec![
         (ordinary.to_owned(), "[1, 2, 3]\n[4, 5, 6]\n", false),

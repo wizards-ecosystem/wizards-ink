@@ -21,18 +21,21 @@ const CLEANUP: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/cleanup-01.wzi");
 const TRANSFERRED: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/transferred-01.wzi");
-const TASK_ROOTS: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_vm/task-roots-01.wzi");
-const CHILD_FAILURE: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_vm/child-failure-01.wzi");
+const TASK_ROOTS: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_vm/children_inherit_the_limit_and_do_not_inherit_occupied_depth_or_ancestry-01.wzi"
+);
+const CHILD_FAILURE: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_vm/a_child_limit_cancels_and_closes_its_waiting_sibling_before_root_cleanup-01.wzi"
+);
 const REFUSED_SPAWN: &str = include_str!(
-    "../../../tests/fixtures/embedded/programs/guest_depth_vm/refused-cleanup-spawn-01.wzi"
+    "../../../tests/fixtures/embedded/programs/guest_depth_vm/a_zero_limit_cleanup_spawn_has_an_unpublished_child_identity-01.wzi"
 );
 const REFUSED_MOVE: &str = include_str!(
-    "../../../tests/fixtures/embedded/programs/guest_depth_vm/refused-cleanup-spawn-02.wzi"
+    "../../../tests/fixtures/embedded/programs/guest_depth_vm/a_refused_spawn_closes_what_it_would_have_moved-01.wzi"
 );
-const PRESTART_CANCEL: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_vm/prestart-cancel-01.wzi");
+const PRESTART_CANCEL: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_vm/cancellation_retires_a_reserved_child_without_running_its_body-01.wzi"
+);
 const RETURN_DELIVERY: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_vm/return-delivery-01.wzi");
 

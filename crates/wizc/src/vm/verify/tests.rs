@@ -624,7 +624,7 @@ fn existing_checked_programs_preserve_structural_contracts() {
             "../../../tests/fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"
         ),
         include_str!(
-            "../../../tests/fixtures/embedded/programs/vm/computed_range_slices_agree-01.wzi"
+            "../../../tests/fixtures/embedded/programs/vm/named_returned_and_stored_ranges_slice_everywhere-01.wzi"
         ),
         include_str!(
             "../../../tests/fixtures/embedded/programs/vm/typed_empty_collection_constructors_agree-01.wzi"
@@ -636,7 +636,7 @@ fn existing_checked_programs_preserve_structural_contracts() {
             "../../../tests/fixtures/embedded/programs/vm/every_pattern_form_agrees-01.wzi"
         ),
         include_str!(
-            "../../../tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi"
+            "../../../tests/fixtures/embedded/programs/memory/compiled_defaults_use_the_callee_generic_owner-01.wzi"
         ),
         include_str!(
             "../../../tests/fixtures/embedded/programs/memory/an_abandoned_owner_moves_into_its_cleanup-01.wzi"

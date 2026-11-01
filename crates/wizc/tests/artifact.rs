@@ -118,7 +118,7 @@ fn an_entry_is_mandatory() {
 #[test]
 fn defaults_and_generic_signatures_are_explicitly_refused_by_version_one() {
     let default = build(include_str!(
-        "fixtures/embedded/programs/artifact/a_default_argument_is_explicitly_outside_portable_v1-01.wzi"
+        "fixtures/embedded/programs/artifact/defaults_and_generic_signatures_are_explicitly_refused_by_version_one-01.wzi"
     ))
     .unwrap_err();
     assert!(matches!(
@@ -130,7 +130,7 @@ fn defaults_and_generic_signatures_are_explicitly_refused_by_version_one() {
     ));
 
     let generic = build(include_str!(
-        "fixtures/embedded/programs/artifact/a_generic_signature_is_explicitly_outside_portable_v1-01.wzi"
+        "fixtures/embedded/programs/artifact/defaults_and_generic_signatures_are_explicitly_refused_by_version_one-02.wzi"
     ))
     .unwrap_err();
     assert!(matches!(generic, BuildError::UnsupportedSignature { .. }));
@@ -296,7 +296,7 @@ fn a_refused_domain_is_the_same_on_every_build() {
 fn fixed_width_and_raw_domains_are_refused_by_name_in_version_one() {
     assert_eq!(
         build(include_str!(
-            "fixtures/embedded/programs/artifact/a_fixed_width_domain_is_refused_by_name-01.wzi"
+            "fixtures/embedded/programs/artifact/fixed_width_and_raw_domains_are_refused_by_name_in_version_one-01.wzi"
         )),
         Err(BuildError::UnsupportedDomain {
             body: "checksum".to_string(),
@@ -305,7 +305,7 @@ fn fixed_width_and_raw_domains_are_refused_by_name_in_version_one() {
     );
     assert_eq!(
         build(include_str!(
-            "fixtures/embedded/programs/artifact/a_fixed_width_domain_is_refused_by_name-02.wzi"
+            "fixtures/embedded/programs/artifact/fixed_width_and_raw_domains_are_refused_by_name_in_version_one-02.wzi"
         )),
         Err(BuildError::UnsupportedDomain {
             body: "main".to_string(),
@@ -314,7 +314,7 @@ fn fixed_width_and_raw_domains_are_refused_by_name_in_version_one() {
     );
     assert!(matches!(
         build(include_str!(
-            "fixtures/embedded/programs/artifact/a_fixed_width_domain_is_refused_by_name-03.wzi"
+            "fixtures/embedded/programs/artifact/fixed_width_and_raw_domains_are_refused_by_name_in_version_one-03.wzi"
         )),
         Err(BuildError::UnsupportedInstruction {
             instruction: "fixed-width, raw float, or bit operator",

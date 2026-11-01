@@ -419,10 +419,10 @@ fn assert_map_duality_details(all: &[serde_json::Value]) {
 #[test]
 fn completion_preserves_leading_dot_and_optional_receiver_laws() {
     let text = include_str!(
-        "../../wizc/tests/fixtures/embedded/layout-inputs/lsp/completion_preserves_member_receiver_laws-01.wzi"
+        "../../wizc/tests/fixtures/embedded/layout-inputs/lsp/completion_preserves_leading_dot_and_optional_receiver_laws-01.wzi"
     );
     let types = include_str!(
-        "../../wizc/tests/fixtures/embedded/programs/lsp/completion_preserves_member_receiver_laws-02.wzi"
+        "../../wizc/tests/fixtures/embedded/programs/lsp/completion_preserves_leading_dot_and_optional_receiver_laws-02.wzi"
     );
     let after = |needle: &str| {
         let offset = text.find(needle).expect("cursor marker") + needle.len();
@@ -593,13 +593,13 @@ fn completion_filters_bounds_and_receiver_mutability() {
     const MUTABILITY_URI: &str = "file:///mutability.wzi";
     const CONSTRUCTORS_URI: &str = "file:///constructors.wzi";
     let bounds = include_str!(
-        "../../wizc/tests/fixtures/embedded/programs/queries/receiver_bounds_filter_members-01.wzi"
+        "../../wizc/tests/fixtures/embedded/programs/queries/receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shadowing-01.wzi"
     );
     let mutability = include_str!(
-        "../../wizc/tests/fixtures/embedded/programs/queries/receiver_mutability_filters_members-01.wzi"
+        "../../wizc/tests/fixtures/embedded/programs/queries/ordinary_members_follow_place_and_capture_mutability-01.wzi"
     );
     let constructors = include_str!(
-        "../../wizc/tests/fixtures/embedded/programs/queries/unresolved_receivers_use_full_call_inputs-01.wzi"
+        "../../wizc/tests/fixtures/embedded/programs/queries/unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form-01.wzi"
     );
     let positions = [
         (BOUNDS_URI, after_n(bounds, "funcs.", 0)),
@@ -753,10 +753,10 @@ fn completion_does_not_reexport_a_modules_private_type_import() {
 fn home_module_functions_are_dot_members_but_not_bare_overloads() {
     const SHAPES_URI: &str = "file:///shapes.wzi";
     let main = include_str!(
-        "../../wizc/tests/fixtures/embedded/programs/queries/home_module_functions_stay_out_of_bare_overloads-01.wzi"
+        "../../wizc/tests/fixtures/embedded/programs/queries/receiver_home_functions_stay_out_of_bare_prelude_overloads-01.wzi"
     );
     let shapes = include_str!(
-        "../../wizc/tests/fixtures/embedded/programs/queries/home_module_functions_stay_out_of_bare_overloads-02.wzi"
+        "../../wizc/tests/fixtures/embedded/programs/queries/receiver_home_functions_stay_out_of_bare_prelude_overloads-02.wzi"
     );
     let member = after_n(main, "box.", 0);
     let dot_name = after_n(main, "box.ma", 0);

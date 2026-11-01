@@ -102,7 +102,7 @@ fn an_item_after_a_broken_one_is_still_checked() {
 #[test]
 fn a_type_error_inside_a_canonical_while_body_is_reported() {
     let found = codes(include_str!(
-        "fixtures/embedded/programs/resilience/a_type_error_inside_a_while_body_is_reported-01.wzi"
+        "fixtures/embedded/programs/resilience/a_type_error_inside_a_canonical_while_body_is_reported-01.wzi"
     ));
     assert_eq!(found, vec!["type-mismatch"]);
 }
@@ -837,7 +837,9 @@ fn contextual_refusals_leave_ordinary_names_and_arguments_intact() {
         wizc::fmt::format(source),
         Err(wizc::fmt::FormatError::Diagnostics(_))
     ));
-    let ordinary = include_str!("fixtures/embedded/programs/faucet/contextual_identifiers-01.wzi");
+    let ordinary = include_str!(
+        "fixtures/embedded/programs/faucet/contextual_refusals_leave_ordinary_names_and_arguments_intact-01.wzi"
+    );
     assert!(codes(ordinary).is_empty());
     let formatted = wizc::fmt::format(ordinary).unwrap();
     assert!(codes(&formatted).is_empty());

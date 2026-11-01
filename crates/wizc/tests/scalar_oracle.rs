@@ -698,7 +698,7 @@ fn int_bit_operators_are_complete_native_functions_with_host_answers() {
     use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
 
     let source = include_str!(
-        "fixtures/embedded/programs/scalar_oracle/int_bit_operators_are_complete_native_functions-01.wzi"
+        "fixtures/embedded/programs/scalar_oracle/int_bit_operators_are_complete_native_functions_with_host_answers-01.wzi"
     );
     let (modules, checked) = checked(source);
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
@@ -775,7 +775,7 @@ fn int_bit_operators_are_complete_native_functions_with_host_answers() {
 fn fixed_width_values_move_like_int_on_every_backend() {
     backends::assert_everywhere(
         include_str!(
-            "fixtures/embedded/programs/scalar_oracle/fixed_width_values_move_like_int-01.wzi"
+            "fixtures/embedded/programs/scalar_oracle/fixed_width_values_move_like_int_on_every_backend-01.wzi"
         ),
         "Pixel(red: 255, green: 128, blue: 0) Pixel(red: 127, green: 128, blue: 0) false ffffffff\n\
          [3: 2, 1: 1, 255: 1] [3, 1, 255]\n\
@@ -795,7 +795,7 @@ fn fixed_width_values_move_like_int_on_every_backend() {
 fn wide_integers_match_and_update_in_place_on_every_backend() {
     backends::assert_everywhere(
         include_str!(
-            "fixtures/embedded/programs/scalar_oracle/wide_integers_match_and_update_in_place-01.wzi"
+            "fixtures/embedded/programs/scalar_oracle/wide_integers_match_and_update_in_place_on_every_backend-01.wzi"
         ),
         "zero negative small large\n\
          340282366920938463463374607431768211455\n\
@@ -808,14 +808,14 @@ fn wide_integers_match_and_update_in_place_on_every_backend() {
 fn module_values_compute_in_their_domain_on_every_backend() {
     backends::assert_everywhere(
         include_str!(
-            "fixtures/embedded/programs/scalar_oracle/module_values_compute_in_their_domain-01.wzi"
+            "fixtures/embedded/programs/scalar_oracle/module_values_compute_in_their_domain_on_every_backend-01.wzi"
         ),
         "255 -170141183460469231731687303715884105728 15\n",
         None,
     );
     backends::traps_everywhere(
         include_str!(
-            "fixtures/embedded/programs/scalar_oracle/module_values_compute_in_their_domain-02.wzi"
+            "fixtures/embedded/programs/scalar_oracle/module_values_compute_in_their_domain_on_every_backend-02.wzi"
         ),
         "Uint8 overflow in `+`",
         1,

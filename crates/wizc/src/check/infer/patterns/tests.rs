@@ -285,7 +285,7 @@ fn each_alternative_has_exactly_the_same_name_set() {
 #[test]
 fn nested_alternatives_reuse_inherited_slots_on_both_backends() {
     const SOURCE: &str = include_str!(
-        "../../../../tests/fixtures/embedded/programs/pattern_owner/nested_bindings-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/pattern_owner/nested_alternatives_reuse_inherited_slots_on_both_backends-01.wzi"
     );
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap(),
@@ -345,7 +345,7 @@ fn nested_alternatives_reuse_inherited_slots_on_both_backends() {
 #[test]
 fn omitted_added_and_substituted_bindings_are_rejected() {
     const SOURCE: &str = include_str!(
-        "../../../../tests/fixtures/embedded/programs/pattern_owner/mismatched_bindings-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/pattern_owner/omitted_added_and_substituted_bindings_are_rejected-01.wzi"
     );
     let module = crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap();
     assert!(module.syntax_diagnostics().is_empty());
@@ -427,7 +427,7 @@ fn equal_name_sets_still_require_compatible_binding_types() {
 #[test]
 fn struct_field_diagnostics_follow_child_then_field_then_completion_order() {
     const SOURCE: &str = include_str!(
-        "../../../../tests/fixtures/embedded/programs/pattern_owner/field_diagnostics-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/pattern_owner/struct_field_diagnostics_follow_child_then_field_then_completion_order-01.wzi"
     );
     let module = crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap();
     assert!(module.syntax_diagnostics().is_empty());

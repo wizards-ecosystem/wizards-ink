@@ -98,11 +98,11 @@ fn loop_carried(function: &cranelift::codegen::ir::Function) -> Vec<Carried> {
 
 fn retained_linear_caller(dictionary: bool) -> (Program, BodyId, usize) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi");
+        .join("tests/fixtures/embedded/programs/guest_depth_vm/a_native_resource_limit_hands_the_frames_back_with_their_resume_plans-01.wzi");
     let mut program = compile_source(
         &path,
         include_str!(
-            "../../../tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi"
+            "../../../tests/fixtures/embedded/programs/guest_depth_vm/a_native_resource_limit_hands_the_frames_back_with_their_resume_plans-01.wzi"
         )
         .to_owned(),
     );
@@ -648,7 +648,7 @@ fn a_call_result_delivered_in_the_same_state_constructs_in_its_arena() {
 fn a_direct_scalar_relay_retains_call_fuel_and_trap_continuations() {
     let program = compile_file(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/embedded/programs/guest_depth_vm/native-trap-handback-02.wzi"),
+            .join("tests/fixtures/embedded/programs/guest_depth_vm/a_native_trap_hands_the_frames_back_with_their_resume_plans-02.wzi"),
     );
     let named = |name| {
         BodyId(

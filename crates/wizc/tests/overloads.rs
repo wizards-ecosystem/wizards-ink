@@ -295,7 +295,9 @@ fn a_shadowed_home_module_function_answers_the_arity_it_declared() {
 fn a_bound_rejected_local_still_shadows() {
     let session = program(&[(
         "main",
-        include_str!("fixtures/embedded/programs/queries/receiver_bound_shadowing-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/queries/receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shadowing-02.wzi"
+        ),
     )]);
     let codes: Vec<&str> = session
         .diagnostics()
@@ -719,7 +721,7 @@ fn a_callable_field_wins_when_ufcs_has_wrong_arity() {
 #[test]
 fn argument_types_make_each_interpretation_win_in_its_direction() {
     let field = session(include_str!(
-        "fixtures/embedded/programs/overloads/a_callable_field_wins_when_ufcs_argument_type_is_wrong-01.wzi"
+        "fixtures/embedded/programs/overloads/argument_types_make_each_interpretation_win_in_its_direction-01.wzi"
     ));
     assert!(
         field.diagnostics().unwrap().is_empty(),
@@ -730,7 +732,7 @@ fn argument_types_make_each_interpretation_win_in_its_direction() {
     assert_eq!(tree_output(&field), "4\n");
 
     let ufcs = session(include_str!(
-        "fixtures/embedded/programs/overloads/ufcs_wins_when_callable_field_argument_type_is_wrong-01.wzi"
+        "fixtures/embedded/programs/overloads/argument_types_make_each_interpretation_win_in_its_direction-02.wzi"
     ));
     assert!(
         ufcs.diagnostics().unwrap().is_empty(),
@@ -744,7 +746,7 @@ fn argument_types_make_each_interpretation_win_in_its_direction() {
 #[test]
 fn a_delayed_generic_bound_is_part_of_ufcs_viability() {
     let opened = session(include_str!(
-        "fixtures/embedded/programs/overloads/a_generic_ufcs_bound_failure_leaves_the_callable_field-01.wzi"
+        "fixtures/embedded/programs/overloads/a_delayed_generic_bound_is_part_of_ufcs_viability-01.wzi"
     ));
     assert!(
         opened.diagnostics().unwrap().is_empty(),
@@ -758,7 +760,7 @@ fn a_delayed_generic_bound_is_part_of_ufcs_viability() {
 #[test]
 fn generic_ufcs_arguments_share_one_unification_transaction() {
     let opened = session(include_str!(
-        "fixtures/embedded/programs/overloads/generic_ufcs_arguments_share_one_inference_transaction-01.wzi"
+        "fixtures/embedded/programs/overloads/generic_ufcs_arguments_share_one_unification_transaction-01.wzi"
     ));
     assert!(
         opened.diagnostics().unwrap().is_empty(),
@@ -772,7 +774,7 @@ fn generic_ufcs_arguments_share_one_unification_transaction() {
 #[test]
 fn an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place() {
     let immutable = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_immutable_receiver_rejects_only_the_inout_ufcs_candidate-01.wzi"
+        "fixtures/embedded/programs/overloads/an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place-01.wzi"
     ));
     assert!(
         immutable.diagnostics().unwrap().is_empty(),
@@ -784,7 +786,7 @@ fn an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place() {
 
     // Arguments are evaluated before exclusive access begins, so one that reads the receiver leaves the `inout` candidate viable.
     let both = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_argument_that_reads_the_receiver_leaves_both_candidates_viable-01.wzi"
+        "fixtures/embedded/programs/overloads/an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place-02.wzi"
     ));
     let codes: Vec<_> = both
         .diagnostics()
@@ -798,7 +800,7 @@ fn an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place() {
 #[test]
 fn a_failed_field_probe_leaks_no_escaping_capture_state() {
     let opened = session(include_str!(
-        "fixtures/embedded/programs/overloads/a_failed_escaping_field_probe_leaves_a_nonescaping_ufcs_closure_intact-01.wzi"
+        "fixtures/embedded/programs/overloads/a_failed_field_probe_leaks_no_escaping_capture_state-01.wzi"
     ));
     assert!(
         opened.diagnostics().unwrap().is_empty(),
@@ -812,7 +814,7 @@ fn a_failed_field_probe_leaks_no_escaping_capture_state() {
 #[test]
 fn ambiguity_keeps_shared_context_for_an_unannotated_closure() {
     const SOURCE: &str = include_str!(
-        "fixtures/embedded/programs/overloads/an_ambiguous_unannotated_closure_uses_the_shared_argument_context-01.wzi"
+        "fixtures/embedded/programs/overloads/ambiguity_keeps_shared_context_for_an_unannotated_closure-01.wzi"
     );
     let opened = session(SOURCE);
     let found = opened.diagnostics().unwrap();
@@ -867,7 +869,7 @@ fn return_only_bounds_do_not_disambiguate_a_dot_call() {
 #[test]
 fn an_unconstrained_candidate_return_is_potentially_viable() {
     const SOURCE: &str = include_str!(
-        "fixtures/embedded/programs/overloads/an_unconstrained_candidate_return_remains_potentially_viable-01.wzi"
+        "fixtures/embedded/programs/overloads/an_unconstrained_candidate_return_is_potentially_viable-01.wzi"
     );
     let opened = session(SOURCE);
     let found = opened.diagnostics().unwrap();
@@ -924,10 +926,10 @@ fn a_later_argument_can_settle_a_shared_outer_expected_type() {
 #[test]
 fn shared_result_context_never_resolves_collisions_by_source_order() {
     let forward = codes(include_str!(
-        "fixtures/embedded/programs/overloads/shared_result_context_does_not_resolve_collisions_in_source_order-01.wzi"
+        "fixtures/embedded/programs/overloads/shared_result_context_never_resolves_collisions_by_source_order-01.wzi"
     ));
     let reversed = codes(include_str!(
-        "fixtures/embedded/programs/overloads/shared_result_context_does_not_resolve_collisions_in_source_order-02.wzi"
+        "fixtures/embedded/programs/overloads/shared_result_context_never_resolves_collisions_by_source_order-02.wzi"
     ));
     assert_eq!(forward, vec!["ambiguous-call", "ambiguous-call"]);
     assert_eq!(reversed, forward);
@@ -936,7 +938,7 @@ fn shared_result_context_never_resolves_collisions_by_source_order() {
 #[test]
 fn parent_shape_and_finish_obligations_do_not_disambiguate_inputs() {
     const NUMERIC: &str = include_str!(
-        "fixtures/embedded/programs/overloads/a_numeric_parent_does_not_disambiguate_callable_inputs-01.wzi"
+        "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-01.wzi"
     );
     let numeric = session(NUMERIC);
     let found = numeric.diagnostics().unwrap();
@@ -959,7 +961,7 @@ fn parent_shape_and_finish_obligations_do_not_disambiguate_inputs() {
     assert_eq!(codes(&function), vec!["numeric-op"]);
 
     const BOUND: &str = include_str!(
-        "fixtures/embedded/programs/overloads/an_outer_bound_does_not_disambiguate_callable_inputs-01.wzi"
+        "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-02.wzi"
     );
     let bound = session(BOUND);
     let found = bound.diagnostics().unwrap();
@@ -976,7 +978,7 @@ fn parent_shape_and_finish_obligations_do_not_disambiguate_inputs() {
     assert_eq!(codes(&function), vec!["missing-bound"]);
 
     const FORMAT: &str = include_str!(
-        "fixtures/embedded/programs/overloads/a_format_requirement_does_not_disambiguate_callable_inputs-01.wzi"
+        "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-03.wzi"
     );
     let formatted = session(FORMAT);
     let found = formatted.diagnostics().unwrap();
@@ -1012,7 +1014,7 @@ fn optional_result_context_does_not_disambiguate_inputs() {
 #[test]
 fn a_local_ufcs_function_shadows_a_matching_builtin_in_both_spellings() {
     let opened = session(include_str!(
-        "fixtures/embedded/programs/overloads/a_local_ufcs_function_shadows_a_matching_builtin-01.wzi"
+        "fixtures/embedded/programs/overloads/a_local_ufcs_function_shadows_a_matching_builtin_in_both_spellings-01.wzi"
     ));
     assert!(
         opened.diagnostics().unwrap().is_empty(),
@@ -1057,7 +1059,7 @@ fn a_typed_hole_keeps_both_callable_interpretations_viable() {
     assert!(!hole.diagnostic.message.contains("Int"), "{hole:?}");
 
     let reordered = session(include_str!(
-        "fixtures/embedded/programs/overloads/a_typed_hole_in_an_ambiguity_has_no_candidate_context-01.wzi"
+        "fixtures/embedded/programs/overloads/a_typed_hole_keeps_both_callable_interpretations_viable-02.wzi"
     ));
     let reordered_diagnostics = reordered.diagnostics().unwrap();
     let reordered_hole = reordered_diagnostics
@@ -1099,7 +1101,7 @@ fn an_ambiguous_closure_pattern_leaves_no_candidate_tables() {
 #[test]
 fn nested_callable_probes_restore_each_input_context() {
     const SOURCE: &str = include_str!(
-        "fixtures/embedded/programs/overloads/nested_callable_probes_restore_each_context-01.wzi"
+        "fixtures/embedded/programs/overloads/nested_callable_probes_restore_each_input_context-01.wzi"
     );
     let opened = session(SOURCE);
     let found = opened.diagnostics().unwrap();
@@ -1149,14 +1151,14 @@ fn nested_callable_probes_restore_each_input_context() {
 #[test]
 fn nested_collisions_are_candidate_neutral_boundaries() {
     let used = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_ambiguous_argument_still_uses_its_local-01.wzi"
+        "fixtures/embedded/programs/overloads/nested_collisions_are_candidate_neutral_boundaries-01.wzi"
     ));
     let found = used.diagnostics().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].diagnostic.code, "ambiguous-call");
 
     let nested = session(include_str!(
-        "fixtures/embedded/programs/overloads/nested_collisions_are_potential_inside_candidate_probes-01.wzi"
+        "fixtures/embedded/programs/overloads/nested_collisions_are_candidate_neutral_boundaries-02.wzi"
     ));
     let found = nested.diagnostics().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
@@ -1183,17 +1185,17 @@ fn nested_collisions_are_candidate_neutral_boundaries() {
 #[test]
 fn structural_input_recovery_is_total_and_scope_aware() {
     let hidden_use = codes(include_str!(
-        "fixtures/embedded/programs/overloads/an_ambiguous_nested_input_recovers_a_hidden_local_use-01.wzi"
+        "fixtures/embedded/programs/overloads/structural_input_recovery_is_total_and_scope_aware-01.wzi"
     ));
     assert_eq!(hidden_use, vec!["ambiguous-call"]);
 
     let block_shadow = codes(include_str!(
-        "fixtures/embedded/programs/overloads/an_ambiguous_input_block_keeps_shadowed_outer_local_unused-01.wzi"
+        "fixtures/embedded/programs/overloads/structural_input_recovery_is_total_and_scope_aware-02.wzi"
     ));
     assert_eq!(block_shadow, vec!["unused-binding", "ambiguous-call"]);
 
     let closure_shadow = codes(include_str!(
-        "fixtures/embedded/programs/overloads/an_ambiguous_input_closure_keeps_shadowed_outer_local_unused-01.wzi"
+        "fixtures/embedded/programs/overloads/structural_input_recovery_is_total_and_scope_aware-03.wzi"
     ));
     assert_eq!(closure_shadow, vec!["unused-binding", "ambiguous-call"]);
 
@@ -1206,7 +1208,7 @@ fn structural_input_recovery_is_total_and_scope_aware() {
 #[test]
 fn structural_resource_shapes_remain_overload_candidates() {
     let opened = session(include_str!(
-        "fixtures/embedded/programs/overloads/illegal_resource_shapes_stay_definitive_under_potential_closure_inputs-01.wzi"
+        "fixtures/embedded/programs/overloads/structural_resource_shapes_remain_overload_candidates-01.wzi"
     ));
     let codes: Vec<_> = opened
         .diagnostics()
@@ -1220,7 +1222,7 @@ fn structural_resource_shapes_remain_overload_candidates() {
 #[test]
 fn a_nested_collision_stays_potential_through_a_numeric_parent() {
     const SOURCE: &str = include_str!(
-        "fixtures/embedded/programs/overloads/a_nested_collision_is_potential_through_a_numeric_parent-01.wzi"
+        "fixtures/embedded/programs/overloads/a_nested_collision_stays_potential_through_a_numeric_parent-01.wzi"
     );
     let opened = session(SOURCE);
     let found = opened.diagnostics().unwrap();
@@ -1255,7 +1257,7 @@ fn a_nested_collision_stays_potential_through_a_numeric_parent() {
     assert_eq!(tree_output(&function), "-20\n");
 
     const GENERIC_SOURCE: &str = include_str!(
-        "fixtures/embedded/programs/overloads/a_nested_collision_taints_an_unresolved_closure_return-01.wzi"
+        "fixtures/embedded/programs/overloads/a_nested_collision_stays_potential_through_a_numeric_parent-02.wzi"
     );
     let generic = session(GENERIC_SOURCE);
     let found = generic.diagnostics().unwrap();
@@ -1290,7 +1292,7 @@ fn a_nested_collision_stays_potential_through_a_numeric_parent() {
 #[test]
 fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
     let type_sibling = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_independent_sibling_type_rejects_a_potential_candidate-01.wzi"
+        "fixtures/embedded/programs/overloads/independent_inputs_still_reject_a_candidate_with_a_potential_sibling-01.wzi"
     ));
     assert!(
         type_sibling.diagnostics().unwrap().is_empty(),
@@ -1301,7 +1303,7 @@ fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
     assert_eq!(tree_output(&type_sibling), "3\n");
 
     let reversed = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_independent_sibling_before_a_potential_argument_is_still_definitive-01.wzi"
+        "fixtures/embedded/programs/overloads/independent_inputs_still_reject_a_candidate_with_a_potential_sibling-02.wzi"
     ));
     assert!(
         reversed.diagnostics().unwrap().is_empty(),
@@ -1312,7 +1314,7 @@ fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
     assert_eq!(tree_output(&reversed), "3\n");
 
     let ufcs = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_independent_sibling_type_can_leave_only_the_ufcs_candidate-01.wzi"
+        "fixtures/embedded/programs/overloads/independent_inputs_still_reject_a_candidate_with_a_potential_sibling-03.wzi"
     ));
     assert!(
         ufcs.diagnostics().unwrap().is_empty(),
@@ -1323,7 +1325,7 @@ fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
     assert_eq!(tree_output(&ufcs), "22\n");
 
     let arity = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_independent_arity_error_rejects_a_potential_candidate-01.wzi"
+        "fixtures/embedded/programs/overloads/independent_inputs_still_reject_a_candidate_with_a_potential_sibling-04.wzi"
     ));
     assert!(
         arity.diagnostics().unwrap().is_empty(),
@@ -1334,7 +1336,7 @@ fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
     assert_eq!(tree_output(&arity), "3\n");
 
     let label = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_independent_label_error_rejects_a_potential_candidate-01.wzi"
+        "fixtures/embedded/programs/overloads/independent_inputs_still_reject_a_candidate_with_a_potential_sibling-05.wzi"
     ));
     assert!(
         label.diagnostics().unwrap().is_empty(),
@@ -1345,7 +1347,7 @@ fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
     assert_eq!(tree_output(&label), "22\n");
 
     let inout = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_independent_inout_error_rejects_a_potential_candidate-01.wzi"
+        "fixtures/embedded/programs/overloads/independent_inputs_still_reject_a_candidate_with_a_potential_sibling-06.wzi"
     ));
     assert!(
         inout.diagnostics().unwrap().is_empty(),
@@ -1356,7 +1358,7 @@ fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
     assert_eq!(tree_output(&inout), "3\n");
 
     let bound = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_independent_bound_rejects_a_potential_candidate-01.wzi"
+        "fixtures/embedded/programs/overloads/independent_inputs_still_reject_a_candidate_with_a_potential_sibling-07.wzi"
     ));
     assert!(
         bound.diagnostics().unwrap().is_empty(),
@@ -1448,7 +1450,7 @@ fn a_nested_builtin_probe_commits_only_inside_its_parent() {
 #[test]
 fn neither_viable_interpretation_uses_the_ordinary_ufcs_diagnostic() {
     let opened = session(include_str!(
-        "fixtures/embedded/programs/overloads/neither_viable_interpretation_keeps_the_ordinary_ufcs_diagnostic-01.wzi"
+        "fixtures/embedded/programs/overloads/neither_viable_interpretation_uses_the_ordinary_ufcs_diagnostic-01.wzi"
     ));
     let found = opened.diagnostics().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
@@ -1459,7 +1461,7 @@ fn neither_viable_interpretation_uses_the_ordinary_ufcs_diagnostic() {
 #[test]
 fn an_inout_ufcs_ambiguity_inserts_ref_in_its_function_fix() {
     const SOURCE: &str = include_str!(
-        "fixtures/embedded/programs/overloads/an_inout_ufcs_ambiguity_has_two_compiling_fixes-01.wzi"
+        "fixtures/embedded/programs/overloads/an_inout_ufcs_ambiguity_inserts_ref_in_its_function_fix-01.wzi"
     );
     let opened = session(SOURCE);
     let found = opened.diagnostics().unwrap();
@@ -1515,7 +1517,7 @@ fn neither_call_shape_keeps_the_ufcs_argument_diagnostic() {
 #[test]
 fn labels_and_inout_select_ufcs_when_a_callable_field_cannot_take_them() {
     let labelled = session(include_str!(
-        "fixtures/embedded/programs/overloads/a_label_disambiguates_a_callable_field_from_ufcs-01.wzi"
+        "fixtures/embedded/programs/overloads/labels_and_inout_select_ufcs_when_a_callable_field_cannot_take_them-01.wzi"
     ));
     assert!(
         labelled.diagnostics().unwrap().is_empty(),
@@ -1525,7 +1527,7 @@ fn labels_and_inout_select_ufcs_when_a_callable_field_cannot_take_them() {
     assert_eq!(vm_output(&labelled), "13\n");
 
     let inout = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_inout_argument_disambiguates_a_callable_field_from_ufcs-01.wzi"
+        "fixtures/embedded/programs/overloads/labels_and_inout_select_ufcs_when_a_callable_field_cannot_take_them-02.wzi"
     ));
     assert!(
         inout.diagnostics().unwrap().is_empty(),

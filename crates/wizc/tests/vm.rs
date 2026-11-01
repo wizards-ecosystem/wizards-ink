@@ -396,7 +396,7 @@ fn native_checked_primitives_cross_generic_boundaries() {
 #[test]
 fn native_character_options_materialize_across_generic_boundaries() {
     let source = include_str!(
-        "fixtures/embedded/programs/vm/native_character_materialization_crosses_generic_boundary-01.wzi"
+        "fixtures/embedded/programs/vm/native_character_options_materialize_across_generic_boundaries-01.wzi"
     );
     let native = native_run_counted(source, "materialize_character", false);
     let vm = vm_run_counted(source);
@@ -422,13 +422,13 @@ fn native_code_point_panics_cross_a_generic_boundary() {
     for (source, found) in [
         (
             include_str!(
-                "fixtures/embedded/programs/vm/native_code_point_panic_crosses_generic_boundary-01.wzi"
+                "fixtures/embedded/programs/vm/native_code_point_panics_cross_a_generic_boundary-01.wzi"
             ),
             2,
         ),
         (
             include_str!(
-                "fixtures/embedded/programs/vm/native_code_point_panic_crosses_generic_boundary-02.wzi"
+                "fixtures/embedded/programs/vm/native_code_point_panics_cross_a_generic_boundary-02.wzi"
             ),
             0,
         ),
@@ -690,7 +690,7 @@ fn native_recursive_calls_preserve_scheduler_turns() {
 #[test]
 fn native_recursive_calls_continue_through_heap_frames() {
     let source = include_str!(
-        "fixtures/embedded/programs/vm/native_recursive_calls_fall_back_safely_at_machine_depth-01.wzi"
+        "fixtures/embedded/programs/vm/native_recursive_calls_continue_through_heap_frames-01.wzi"
     );
     assert_eq!(
         native_call(source, "descend"),
@@ -1125,8 +1125,12 @@ fn bitwise_int_operators_agree() {
 #[test]
 fn jumps_in_expression_positions_never_lower_to_missing() {
     for source in [
-        include_str!("fixtures/embedded/programs/vm/empty_match_arm_agrees-01.wzi"),
-        include_str!("fixtures/embedded/programs/vm/break_in_or_else_agrees-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/vm/jumps_in_expression_positions_never_lower_to_missing-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/vm/jumps_in_expression_positions_never_lower_to_missing-02.wzi"
+        ),
     ] {
         let modules = modules(source.to_string());
         let checked = project::check_modules(&modules, 0).unwrap();
@@ -1279,8 +1283,10 @@ fn return_exits_a_test_body_on_both_backends() {
             project::analyze_source(
                 "main",
                 "main.wzi",
-                include_str!("fixtures/embedded/programs/vm/return_exits_a_test_body_agree-01.wzi")
-                    .to_string(),
+                include_str!(
+                    "fixtures/embedded/programs/vm/return_exits_a_test_body_on_both_backends-01.wzi"
+                )
+                .to_string(),
             )
             .unwrap(),
         ])
@@ -1489,7 +1495,9 @@ fn list_and_string_slices_agree() {
 fn list_slice_windows_copy_only_when_mutated_and_write_back_once() {
     let out = agree(
         "List slice COW windows",
-        include_str!("fixtures/embedded/programs/vm/list_slice_cow_windows_agree-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/vm/list_slice_windows_copy_only_when_mutated_and_write_back_once-01.wzi"
+        ),
     );
     assert_eq!(
         out,
@@ -1501,7 +1509,9 @@ fn list_slice_windows_copy_only_when_mutated_and_write_back_once() {
 fn named_returned_and_stored_ranges_slice_everywhere() {
     let out = agree(
         "computed Range slices",
-        include_str!("fixtures/embedded/programs/vm/computed_range_slices_agree-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/vm/named_returned_and_stored_ranges_slice_everywhere-01.wzi"
+        ),
     );
     assert_eq!(
         out,
@@ -1657,11 +1667,15 @@ fn adversarial_unicode_text_agrees() {
 fn code_point_needs_exactly_one_character() {
     for (source, found) in [
         (
-            include_str!("fixtures/embedded/programs/vm/code_point_needs_one_character-01.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/vm/code_point_needs_exactly_one_character-01.wzi"
+            ),
             2,
         ),
         (
-            include_str!("fixtures/embedded/programs/vm/code_point_needs_one_character-02.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/vm/code_point_needs_exactly_one_character-02.wzi"
+            ),
             0,
         ),
     ] {
@@ -1832,23 +1846,17 @@ fn string_range_failures_agree() {
     for (label, source, message) in [
         (
             "character range bounds",
-            include_str!(
-                "fixtures/embedded/programs/vm/string_range_slices_trap_consistently-01.wzi"
-            ),
+            include_str!("fixtures/embedded/programs/vm/string_range_failures_agree-01.wzi"),
             "slice 0..3 is out of bounds (length 2)",
         ),
         (
             "UTF-8 byte boundary",
-            include_str!(
-                "fixtures/embedded/programs/vm/string_range_slices_trap_consistently-02.wzi"
-            ),
+            include_str!("fixtures/embedded/programs/vm/string_range_failures_agree-02.wzi"),
             "string byte slice does not fall on character boundaries",
         ),
         (
             "backwards inclusive range",
-            include_str!(
-                "fixtures/embedded/programs/vm/string_range_slices_trap_consistently-03.wzi"
-            ),
+            include_str!("fixtures/embedded/programs/vm/string_range_failures_agree-03.wzi"),
             "slice 1..=0 is out of bounds (length 2)",
         ),
     ] {

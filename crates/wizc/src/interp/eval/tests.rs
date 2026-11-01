@@ -1153,7 +1153,7 @@ fn main() uses io {
 #[test]
 fn copy_inout_transfer_requires_unobserved_direct_storage() {
     let source = include_str!(
-        "../../../tests/fixtures/embedded/programs/wirm_ownership/ordinary_inout_seating_reuses_unique_list_backing-01.wzi"
+        "../../../tests/fixtures/embedded/programs/wirm_ownership/copy_inout_seating_preserves_values_and_nominal_failure_observers-01.wzi"
     );
     let (modules, checked) = load(source);
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
@@ -1203,13 +1203,13 @@ fn ordinary_copy_inout_seating_avoids_cow_and_shared_aliases_still_detach() {
     for (source, shared) in [
         (
             include_str!(
-                "../../../tests/fixtures/embedded/programs/wirm_ownership/ordinary_inout_seating_reuses_unique_list_backing-01.wzi"
+                "../../../tests/fixtures/embedded/programs/wirm_ownership/copy_inout_seating_preserves_values_and_nominal_failure_observers-01.wzi"
             ),
             false,
         ),
         (
             include_str!(
-                "../../../tests/fixtures/embedded/programs/wirm_ownership/inout_seating_preserves_shared_list_aliases-01.wzi"
+                "../../../tests/fixtures/embedded/programs/wirm_ownership/copy_inout_seating_preserves_values_and_nominal_failure_observers-02.wzi"
             ),
             true,
         ),
@@ -1296,7 +1296,7 @@ fn retained_nominal_copy_inout_preserves_primary_and_suppressed_failure() {
 #[test]
 fn copy_inout_cell_stays_observable_during_callback_reentry() {
     let source = include_str!(
-        "../../../tests/fixtures/embedded/programs/wirm_ownership/inout_seating_preserves_shared_list_aliases-01.wzi"
+        "../../../tests/fixtures/embedded/programs/wirm_ownership/copy_inout_seating_preserves_values_and_nominal_failure_observers-02.wzi"
     );
     let (output, result) = run(source, 32, "main");
     assert!(result.is_ok());

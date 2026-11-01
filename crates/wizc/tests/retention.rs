@@ -18,35 +18,18 @@ static LIVE: AtomicUsize = AtomicUsize::new(0);
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-const OUTSIDE_FILE: &str = include_str!(
-    "fixtures/embedded/programs/retention/an_outside_file_anchors_a_buffer_session-01.wzi"
-);
+const OUTSIDE_FILE: &str =
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-01.wzi");
 
 const OUTSIDE_BUFFERS: [&str; 8] = [
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-01.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-02.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-03.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-04.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-05.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-06.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-07.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-08.wzi"
-    ),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-02.wzi"),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-03.wzi"),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-04.wzi"),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-05.wzi"),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-06.wzi"),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-07.wzi"),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-08.wzi"),
+    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-09.wzi"),
 ];
 
 /// A warmed session at every arena bound, so one more of anything trips it.

@@ -387,7 +387,7 @@ fn lazy_constant_edges_only_trap_when_demanded() {
 #[test]
 fn constructors_and_collections_keep_first_trap_source_order() {
     let ((walk, walked), (compile, compiled)) = both_runs(include_str!(
-        "fixtures/embedded/programs/const_stack/source_order_selects_the_first_constant_trap-01.wzi"
+        "fixtures/embedded/programs/const_stack/constructors_and_collections_keep_first_trap_source_order-01.wzi"
     ));
     assert!(walked.is_empty());
     assert_eq!(compiled, walked);

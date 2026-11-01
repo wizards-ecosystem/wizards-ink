@@ -2,10 +2,13 @@ use wizc::{artifact, project};
 use wizrt::{CallSite, Callee, ExecutionError, ExecutionLimits, Image, Instruction, ResourceLimit};
 
 const ENTRY: &str = include_str!("fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
-const CHAIN: &str = include_str!("fixtures/embedded/programs/guest_depth_artifact/chain-01.wzi");
+const CHAIN: &str = include_str!(
+    "fixtures/embedded/programs/guest_depth_artifact/compiled_scalar_images_obey_the_independently_declared_call_boundaries-01.wzi"
+);
 const LOOP: &str = include_str!("fixtures/embedded/programs/guest_depth_artifact/loop-01.wzi");
-const SEQUENTIAL: &str =
-    include_str!("fixtures/embedded/programs/guest_depth_artifact/sequential-01.wzi");
+const SEQUENTIAL: &str = include_str!(
+    "fixtures/embedded/programs/guest_depth_artifact/compiled_scalar_images_obey_the_independently_declared_call_boundaries-02.wzi"
+);
 
 #[derive(Default)]
 struct Capture {

@@ -23,7 +23,9 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 fn neither_backend_executes_a_program_with_checking_errors() {
     let modules = program(&[(
         "main",
-        include_str!("fixtures/embedded/programs/execution_contract/checking_errors-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/execution_contract/neither_backend_executes_a_program_with_checking_errors-01.wzi"
+        ),
     )]);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.has_errors());
@@ -83,7 +85,9 @@ fn a_missing_or_reordered_unit_is_refused_before_compilation() {
         ),
         (
             "helper",
-            include_str!("fixtures/embedded/programs/execution_contract/helper-01.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/execution_contract/a_missing_or_reordered_unit_is_refused_before_compilation-01.wzi"
+            ),
         ),
     ]);
     let checked = project::check_modules(&modules, 0).unwrap();

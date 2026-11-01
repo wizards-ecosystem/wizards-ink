@@ -324,7 +324,7 @@ fn an_assert_message_interpolates_its_values() {
 #[test]
 fn finite_float_arithmetic_and_numeric_order_are_consistent() {
     let out = ok_output(include_str!(
-        "fixtures/embedded/programs/run/float_semantics_are_ieee-01.wzi"
+        "fixtures/embedded/programs/run/finite_float_arithmetic_and_numeric_order_are_consistent-01.wzi"
     ));
     assert_eq!(out, "0.30000000000000004 true false\n");
 }
@@ -373,7 +373,7 @@ fn every_format_spec_renders_what_the_table_says() {
 #[test]
 fn interpolation_holes_hold_whole_expressions_and_nested_strings() {
     let out = ok_output(include_str!(
-        "fixtures/embedded/programs/resilience/valid_interpolation_boundaries-01.wzi"
+        "fixtures/embedded/programs/resilience/interpolation_holes_hold_whole_expressions_and_nested_strings-01.wzi"
     ));
     assert_eq!(out, "wizzy {literal} nested wizzy 3\nmulti wizzy\nyes\n\n");
 }

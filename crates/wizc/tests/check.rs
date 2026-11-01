@@ -324,7 +324,7 @@ fn naming_grammar_is_checked_exactly() {
 #[test]
 fn lowercase_pattern_names_never_silently_become_variants() {
     let source = include_str!(
-        "fixtures/embedded/programs/check/lowercase_pattern_names_never_become_variants-01.wzi"
+        "fixtures/embedded/programs/check/lowercase_pattern_names_never_silently_become_variants-01.wzi"
     );
     assert_code(source, "variant-case");
     assert!(
@@ -416,11 +416,11 @@ fn nullary_variants_are_never_called() {
 #[test]
 fn struct_variant_collisions_follow_written_shape_and_expected_type() {
     assert_clean(include_str!(
-        "fixtures/embedded/programs/check/struct_variant_collisions_follow_written_shape-01.wzi"
+        "fixtures/embedded/programs/check/struct_variant_collisions_follow_written_shape_and_expected_type-01.wzi"
     ));
     assert_code(
         include_str!(
-            "fixtures/embedded/programs/check/a_bare_struct_variant_value_needs_a_constraint-01.wzi"
+            "fixtures/embedded/programs/check/struct_variant_collisions_follow_written_shape_and_expected_type-02.wzi"
         ),
         "ambiguous-variant",
     );
@@ -1519,8 +1519,9 @@ fn project_modules_respect_pub() {
 
 #[test]
 fn opaque_types_are_transparent_only_to_their_defining_module() {
-    let vault =
-        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-01.wzi");
+    let vault = include_str!(
+        "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-01.wzi"
+    );
     let check = |main: &str| {
         let build = |name: &str, source: &str| {
             let lexed = syntax::lex(source).unwrap();
@@ -1561,12 +1562,13 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
             .collect::<Vec<_>>()
     };
 
-    let clean =
-        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-02.wzi");
+    let clean = include_str!(
+        "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-02.wzi"
+    );
     assert!(check(clean).is_empty(), "{:?}", check(clean));
 
     let value_access = check(include_str!(
-        "fixtures/embedded/programs/check/opaque_types_seal_construction-03.wzi"
+        "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-03.wzi"
     ));
     assert!(
         value_access
@@ -1590,9 +1592,15 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
     );
 
     for source in [
-        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-04.wzi"),
-        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-05.wzi"),
-        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-07.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-06.wzi"
+        ),
     ] {
         let found = check(source);
         assert!(
@@ -1604,7 +1612,7 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
     }
 
     let resource = check(include_str!(
-        "fixtures/embedded/programs/check/opaque_types_seal_construction-06.wzi"
+        "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-07.wzi"
     ));
     assert!(
         resource.iter().any(|(code, _)| code == "missing-bound"),
@@ -2014,14 +2022,15 @@ fn ranges_are_values_and_patterns_remain_patterns() {
 #[test]
 fn optional_suffix_is_the_option_type() {
     assert_clean(include_str!(
-        "fixtures/embedded/programs/check/optional_suffix_is_option-01.wzi"
+        "fixtures/embedded/programs/check/optional_suffix_is_the_option_type-01.wzi"
     ));
 }
 
 #[test]
 fn collection_constructor_arity_is_checked() {
-    let source =
-        include_str!("fixtures/embedded/programs/check/collection_constructor_type_arity-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/check/collection_constructor_arity_is_checked-01.wzi"
+    );
     assert_code(source, "type-arity");
     assert_code(source, "arity");
 }

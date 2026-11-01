@@ -166,7 +166,9 @@ fn closures_inherit_copy_and_data_bounds_for_ownership_classes() {
 
 #[test]
 fn an_intentional_alias_still_copies_without_changing_its_snapshot() {
-    let source = include_str!("../fixtures/embedded/programs/memory/alias_then_unique_pop-01.wzi");
+    let source = include_str!(
+        "../fixtures/embedded/programs/memory/an_intentional_alias_still_copies_without_changing_its_snapshot-01.wzi"
+    );
     for tree in [true, false] {
         let (output, counters) = counted(source.to_string(), tree);
         assert_eq!(output, "3 1\n");
@@ -176,7 +178,9 @@ fn an_intentional_alias_still_copies_without_changing_its_snapshot() {
 
 #[test]
 fn compiled_defaults_use_the_callee_generic_owner() {
-    let source = include_str!("../fixtures/embedded/programs/memory/generic_default_bounds-01.wzi");
+    let source = include_str!(
+        "../fixtures/embedded/programs/memory/compiled_defaults_use_the_callee_generic_owner-01.wzi"
+    );
     let session = super::session(source);
     let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
     let program = vm::compile(&session.checked, &units).expect("default fixture compiles");
@@ -245,7 +249,9 @@ fn indexed_and_keyed_pushes_keep_unique_storage() {
 
 #[test]
 fn indexed_and_keyed_mutation_preserve_outer_and_inner_snapshots() {
-    let source = include_str!("../fixtures/embedded/programs/memory/indexed_keyed_aliases-01.wzi");
+    let source = include_str!(
+        "../fixtures/embedded/programs/memory/indexed_and_keyed_mutation_preserve_outer_and_inner_snapshots-01.wzi"
+    );
     for &backend in BACKENDS {
         let (output, failure, counters) = observed(source.to_string(), backend);
         assert!(failure.is_none(), "{backend:?}: {failure:?}");
@@ -256,7 +262,9 @@ fn indexed_and_keyed_mutation_preserve_outer_and_inner_snapshots() {
 
 #[test]
 fn a_panic_retires_taken_indexed_and_keyed_arguments() {
-    let source = include_str!("../fixtures/embedded/programs/memory/indexed_keyed_panic-01.wzi");
+    let source = include_str!(
+        "../fixtures/embedded/programs/memory/a_panic_retires_taken_indexed_and_keyed_arguments-01.wzi"
+    );
     for keyed in [false, true] {
         let source = source.replace("let keyed = false", &format!("let keyed = {keyed}"));
         for &backend in BACKENDS {
@@ -269,8 +277,9 @@ fn a_panic_retires_taken_indexed_and_keyed_arguments() {
 
 #[test]
 fn cancellation_retires_taken_indexed_and_keyed_arguments() {
-    let source =
-        include_str!("../fixtures/embedded/programs/memory/indexed_keyed_cancellation-01.wzi");
+    let source = include_str!(
+        "../fixtures/embedded/programs/memory/cancellation_retires_taken_indexed_and_keyed_arguments-01.wzi"
+    );
     for keyed in [false, true] {
         let source = source.replace("let keyed = false", &format!("let keyed = {keyed}"));
         for &backend in BACKENDS
@@ -286,7 +295,9 @@ fn cancellation_retires_taken_indexed_and_keyed_arguments() {
 
 #[test]
 fn depth_refusal_retires_taken_indexed_and_keyed_arguments() {
-    let source = include_str!("../fixtures/embedded/programs/memory/indexed_keyed_panic-01.wzi");
+    let source = include_str!(
+        "../fixtures/embedded/programs/memory/a_panic_retires_taken_indexed_and_keyed_arguments-01.wzi"
+    );
     for keyed in [false, true] {
         let source = source.replace("let keyed = false", &format!("let keyed = {keyed}"));
         for &backend in BACKENDS {

@@ -330,7 +330,7 @@ fn a_guard_exit_closes_the_untaken_scrutinee_once() {
 #[test]
 fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {
     let (output, panic) = both_outputs(include_str!(
-        "fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi"
+        "fixtures/embedded/programs/resources/generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves-01.wzi"
     ));
     assert!(panic.is_empty(), "{panic}");
     assert_eq!(
@@ -516,7 +516,7 @@ fn parameter_patterns_transfer_resource_ownership_to_their_bindings() {
 #[test]
 fn desc_is_structural_like_every_other_enum() {
     clean(include_str!(
-        "fixtures/embedded/programs/resources/desc_cannot_hide_a_resource-01.wzi"
+        "fixtures/embedded/programs/resources/desc_is_structural_like_every_other_enum-01.wzi"
     ));
 }
 
@@ -947,7 +947,7 @@ fn an_operand_that_never_yields_ends_its_expression() {
 fn natural_scope_end_closes_live_resources() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/resources/a_scope_may_not_end_with_one_live-01.wzi"
+            "fixtures/embedded/programs/resources/natural_scope_end_closes_live_resources-01.wzi"
         )),
         "closed a\n"
     );
@@ -1229,7 +1229,7 @@ fn a_read_parameter_cannot_be_given_away() {
 fn mutating_iteration_borrows_each_resource_element() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/resources/mutating_iteration_borrows_resource_elements-01.wzi"
+            "fixtures/embedded/programs/resources/mutating_iteration_borrows_each_resource_element-01.wzi"
         )),
         "a\nb\nclosed b\nclosed a\n"
     );
@@ -1238,7 +1238,7 @@ fn mutating_iteration_borrows_each_resource_element() {
 #[test]
 fn mutating_iteration_unwinds_a_taken_resource_without_writeback() {
     let (out, panic) = both_outputs(include_str!(
-        "fixtures/embedded/programs/resources/mutating_iteration_unwinds_a_taken_resource-01.wzi"
+        "fixtures/embedded/programs/resources/mutating_iteration_unwinds_a_taken_resource_without_writeback-01.wzi"
     ));
     assert_eq!(out, "a\nclosed a\nclosed b\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
@@ -1353,19 +1353,19 @@ fn a_resource_may_not_be_captured() {
 fn structural_aggregates_may_contain_resources() {
     for body in [
         include_str!(
-            "fixtures/embedded/programs/resources/a_resource_may_not_sit_inside_another_type-01.wzi"
+            "fixtures/embedded/programs/resources/structural_aggregates_may_contain_resources-01.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/resources/a_resource_may_not_sit_inside_another_type-02.wzi"
+            "fixtures/embedded/programs/resources/structural_aggregates_may_contain_resources-02.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/resources/a_resource_may_not_sit_inside_another_type-03.wzi"
+            "fixtures/embedded/programs/resources/structural_aggregates_may_contain_resources-03.wzi"
         ),
     ] {
         assert_eq!(output(body), "closed a\n", "{body}");
     }
     clean(include_str!(
-        "fixtures/embedded/programs/resources/a_transformed_recursive_argument_cannot_hide_a_resource-01.wzi"
+        "fixtures/embedded/programs/resources/structural_aggregates_may_contain_resources-04.wzi"
     ));
 }
 
@@ -1473,7 +1473,7 @@ fn map_assignment_cannot_discard_a_linear_value() {
 fn tuple_assignment_preserves_linear_ownership() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/resources/tuple_assignment_restores_moved_linear_targets-01.wzi"
+            "fixtures/embedded/programs/resources/tuple_assignment_preserves_linear_ownership-01.wzi"
         )),
         concat!(
             "closed old-first\n",
@@ -1484,7 +1484,7 @@ fn tuple_assignment_preserves_linear_ownership() {
     );
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/resources/nested_tuple_assignment_restores_moved_linear_targets-01.wzi"
+            "fixtures/embedded/programs/resources/tuple_assignment_preserves_linear_ownership-02.wzi"
         )),
         concat!(
             "closed old-first\n",
@@ -1495,13 +1495,13 @@ fn tuple_assignment_preserves_linear_ownership() {
     );
     assert_eq!(
         codes(include_str!(
-            "fixtures/embedded/programs/resources/tuple_assignment_cannot_overwrite_live_linear_targets-01.wzi"
+            "fixtures/embedded/programs/resources/tuple_assignment_preserves_linear_ownership-03.wzi"
         )),
         vec!["resource-overwritten", "resource-overwritten"]
     );
 
     let (out, panic) = both_outputs(include_str!(
-        "fixtures/embedded/programs/resources/a_trapping_tuple_assignment_closes_every_rhs_resource_once-01.wzi"
+        "fixtures/embedded/programs/resources/tuple_assignment_preserves_linear_ownership-04.wzi"
     ));
     assert_eq!(
         out,
@@ -1594,7 +1594,7 @@ fn cancellation_runs_shielded_cleanup_that_may_suspend() {
 #[test]
 fn function_signatures_may_carry_structural_linear_types() {
     clean(include_str!(
-        "fixtures/embedded/programs/resources/closure_arguments_cannot_hide_illegal_resource_shapes-01.wzi"
+        "fixtures/embedded/programs/resources/function_signatures_may_carry_structural_linear_types-01.wzi"
     ));
 }
 
@@ -1609,7 +1609,7 @@ fn option_and_result_may_carry_one() {
 fn a_wrapped_resource_is_cleaned_at_an_exit() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/resources/a_wrapped_resource_left_live_at_an_exit_is_an_error-01.wzi"
+            "fixtures/embedded/programs/resources/a_wrapped_resource_is_cleaned_at_an_exit-01.wzi"
         )),
         "closed b\nclosed a\nOk(0)\n"
     );
@@ -1745,7 +1745,7 @@ fn temporary_cleanup_uses_the_normal_suppression_and_ordering_rules() {
 #[test]
 fn cancellation_cleans_an_owned_temporary_held_by_an_evaluation_context() {
     let (out, panic) = vm_output(include_str!(
-        "fixtures/embedded/programs/resources/owned_expression_temporary_is_cleaned_on_cancellation-01.wzi"
+        "fixtures/embedded/programs/resources/cancellation_cleans_an_owned_temporary_held_by_an_evaluation_context-01.wzi"
     ));
     assert_eq!(out, "closed waiting operand\n");
     assert!(panic.starts_with("panic: boom\n"), "{panic}");

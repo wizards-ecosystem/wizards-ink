@@ -1,10 +1,10 @@
 use super::*;
 
 const NAMED: &str = include_str!(
-    "../../../../../tests/fixtures/embedded/programs/guest_depth_calls/named-order-01.wzi"
+    "../../../../../tests/fixtures/embedded/programs/guest_depth_calls/cancellation_distinguishes_context_order_from_transferred_parameter_order-01.wzi"
 );
 const PARTIAL: &str = include_str!(
-    "../../../../../tests/fixtures/embedded/programs/guest_depth_calls/partial-field-01.wzi"
+    "../../../../../tests/fixtures/embedded/programs/guest_depth_calls/cancellation_distinguishes_context_order_from_transferred_parameter_order-02.wzi"
 );
 
 fn ledger(value: &Value, expected: &str) {

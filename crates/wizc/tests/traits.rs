@@ -555,10 +555,10 @@ fn a_bound_flows_through_a_generic_struct() {
 fn signature_trait_checks_ignore_declaration_order() {
     for source in [
         include_str!(
-            "fixtures/embedded/programs/traits/trait_checks_ignore_declaration_order-01.wzi"
+            "fixtures/embedded/programs/traits/signature_trait_checks_ignore_declaration_order-01.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/traits/trait_checks_ignore_declaration_order-02.wzi"
+            "fixtures/embedded/programs/traits/signature_trait_checks_ignore_declaration_order-02.wzi"
         ),
     ] {
         assert_eq!(
@@ -571,10 +571,10 @@ fn signature_trait_checks_ignore_declaration_order() {
 #[test]
 fn signature_trait_checks_see_imported_nominal_bodies_in_either_module_order() {
     const MAIN: &str = include_str!(
-        "fixtures/embedded/programs/traits/trait_checks_see_imported_nominal_bodies-01.wzi"
+        "fixtures/embedded/programs/traits/signature_trait_checks_see_imported_nominal_bodies_in_either_module_order-01.wzi"
     );
     const KEYS: &str = include_str!(
-        "fixtures/embedded/programs/traits/trait_checks_see_imported_nominal_bodies-02.wzi"
+        "fixtures/embedded/programs/traits/signature_trait_checks_see_imported_nominal_bodies_in_either_module_order-02.wzi"
     );
 
     for keys_first in [false, true] {
@@ -596,12 +596,12 @@ fn signature_trait_checks_see_imported_nominal_bodies_in_either_module_order() {
 fn recursive_derivation_tracks_transformed_arguments_without_expanding_them() {
     rejects(
         include_str!(
-            "fixtures/embedded/programs/traits/a_transformed_recursive_argument_still_has_to_hash-01.wzi"
+            "fixtures/embedded/programs/traits/recursive_derivation_tracks_transformed_arguments_without_expanding_them-01.wzi"
         ),
         "map-key-type",
     );
     clean(include_str!(
-        "fixtures/embedded/programs/traits/growing_polymorphic_recursion_derives_structurally-01.wzi"
+        "fixtures/embedded/programs/traits/recursive_derivation_tracks_transformed_arguments_without_expanding_them-02.wzi"
     ));
 }
 
@@ -626,14 +626,20 @@ fn pure_recursive_data_can_cross_identity_boundaries() {
 #[test]
 fn identity_owned_payloads_reject_transitive_identities() {
     for source in [
-        include_str!("fixtures/embedded/programs/traits/a_channel_cannot_own_a_closure-01.wzi"),
         include_str!(
-            "fixtures/embedded/programs/traits/a_channel_cannot_own_itself_through_a_nominal-01.wzi"
+            "fixtures/embedded/programs/traits/identity_owned_payloads_reject_transitive_identities-01.wzi"
         ),
-        include_str!("fixtures/embedded/programs/traits/a_task_result_cannot_be_a_channel-01.wzi"),
-        include_str!("fixtures/embedded/programs/traits/a_task_result_cannot_be_a_function-01.wzi"),
         include_str!(
-            "fixtures/embedded/programs/traits/inferred_channel_messages_still_require_data-01.wzi"
+            "fixtures/embedded/programs/traits/identity_owned_payloads_reject_transitive_identities-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/traits/identity_owned_payloads_reject_transitive_identities-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/traits/identity_owned_payloads_reject_transitive_identities-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/traits/identity_owned_payloads_reject_transitive_identities-05.wzi"
         ),
     ] {
         assert_eq!(codes(source), vec!["missing-bound"], "{source}");
@@ -827,7 +833,9 @@ fn a_serializer_and_decoder_conform_explicitly() {
 #[test]
 fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
     let out = agreed_output(
-        include_str!("fixtures/embedded/programs/json/derived_codecs_write_one_encoding-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/json/a_derived_codec_writes_one_encoding_and_reads_it_back-01.wzi"
+        ),
         &[],
     );
     let expected = [
@@ -854,7 +862,9 @@ fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
 #[test]
 fn a_document_that_does_not_fit_is_refused_at_its_path() {
     let out = agreed_output(
-        include_str!("fixtures/embedded/programs/json/derived_codecs_read_with_paths-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/json/a_document_that_does_not_fit_is_refused_at_its_path-01.wzi"
+        ),
         &[],
     );
     let expected = [

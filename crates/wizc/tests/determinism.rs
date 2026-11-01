@@ -216,12 +216,12 @@ fn runtime_driver_operations_have_one_task_owner() {
 #[test]
 fn implicit_cleanup_belongs_to_the_task_that_runs_it() {
     let source = include_str!(
-        "fixtures/embedded/programs/determinism/implicit_cleanup_has_the_task_owner_that_runs_it-01.wzi"
+        "fixtures/embedded/programs/determinism/implicit_cleanup_belongs_to_the_task_that_runs_it-01.wzi"
     );
     assert!(codes(source).contains(&"nondeterministic-driver"));
 
     let generic = include_str!(
-        "fixtures/embedded/programs/determinism/implicit_cleanup_has_the_task_owner_that_runs_it-02.wzi"
+        "fixtures/embedded/programs/determinism/implicit_cleanup_belongs_to_the_task_that_runs_it-02.wzi"
     );
     let found = codes(generic);
     assert!(found.contains(&"nondeterministic-driver"), "{found:?}");
@@ -231,7 +231,7 @@ fn implicit_cleanup_belongs_to_the_task_that_runs_it() {
     );
 
     let unresolved = include_str!(
-        "fixtures/embedded/programs/determinism/implicit_cleanup_has_the_task_owner_that_runs_it-03.wzi"
+        "fixtures/embedded/programs/determinism/implicit_cleanup_belongs_to_the_task_that_runs_it-03.wzi"
     );
     assert!(
         codes(unresolved).contains(&"deterministic-cleanup-unknown"),
@@ -411,7 +411,7 @@ fn channel_identities_survive_ordinary_storage() {
 #[test]
 fn cleanup_uses_only_each_live_resource_leaf() {
     let source = include_str!(
-        "fixtures/embedded/programs/determinism/cleanup_projects_only_live_resource_leaves-01.wzi"
+        "fixtures/embedded/programs/determinism/cleanup_uses_only_each_live_resource_leaf-01.wzi"
     );
     assert!(codes(source).is_empty(), "{:?}", codes(source));
 }
@@ -419,12 +419,12 @@ fn cleanup_uses_only_each_live_resource_leaf() {
 #[test]
 fn indexed_aggregate_updates_are_precise_or_conservative() {
     let precise = include_str!(
-        "fixtures/embedded/programs/determinism/indexed_aggregates_update_channel_identity-01.wzi"
+        "fixtures/embedded/programs/determinism/indexed_aggregate_updates_are_precise_or_conservative-01.wzi"
     );
     assert!(codes(precise).is_empty(), "{:?}", codes(precise));
 
     let dynamic = include_str!(
-        "fixtures/embedded/programs/determinism/indexed_aggregates_update_channel_identity-02.wzi"
+        "fixtures/embedded/programs/determinism/indexed_aggregate_updates_are_precise_or_conservative-02.wzi"
     );
     let found = codes(dynamic);
     assert!(found.contains(&"nondeterministic-channel"), "{found:?}");
@@ -433,12 +433,12 @@ fn indexed_aggregate_updates_are_precise_or_conservative() {
 #[test]
 fn repeated_generic_nominals_keep_their_type_argument_dependencies() {
     let source = include_str!(
-        "fixtures/embedded/programs/determinism/generic_nominals_keep_each_channel_instantiation-01.wzi"
+        "fixtures/embedded/programs/determinism/repeated_generic_nominals_keep_their_type_argument_dependencies-01.wzi"
     );
     assert!(codes(source).is_empty(), "{:?}", codes(source));
 
     let variants = include_str!(
-        "fixtures/embedded/programs/determinism/variant_paths_keep_channel_identity-01.wzi"
+        "fixtures/embedded/programs/determinism/repeated_generic_nominals_keep_their_type_argument_dependencies-02.wzi"
     );
     assert!(codes(variants).is_empty(), "{:?}", codes(variants));
 }
@@ -447,17 +447,17 @@ fn repeated_generic_nominals_keep_their_type_argument_dependencies() {
 fn helper_allocations_are_fresh_but_forwarded_channels_are_not() {
     for source in [
         include_str!(
-            "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-01.wzi"
+            "fixtures/embedded/programs/determinism/helper_allocations_are_fresh_but_forwarded_channels_are_not-01.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-02.wzi"
+            "fixtures/embedded/programs/determinism/helper_allocations_are_fresh_but_forwarded_channels_are_not-02.wzi"
         ),
     ] {
         assert!(codes(source).is_empty(), "{:?}", codes(source));
     }
 
     let forwarded = codes(include_str!(
-        "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-03.wzi"
+        "fixtures/embedded/programs/determinism/helper_allocations_are_fresh_but_forwarded_channels_are_not-03.wzi"
     ));
     assert!(
         forwarded.contains(&"nondeterministic-channel"),
@@ -466,7 +466,7 @@ fn helper_allocations_are_fresh_but_forwarded_channels_are_not() {
 
     // This program has one owner per role and fails only through the cut-off.
     let recursive = codes(include_str!(
-        "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-04.wzi"
+        "fixtures/embedded/programs/determinism/helper_allocations_are_fresh_but_forwarded_channels_are_not-04.wzi"
     ));
     assert_eq!(recursive, ["deterministic-channel-unknown"]);
 }
@@ -981,7 +981,7 @@ fn nothing_observable_comes_from_an_address() {
 #[test]
 fn finite_float_arithmetic_is_exactly_ieee() {
     let source = include_str!(
-        "fixtures/embedded/programs/determinism/float_arithmetic_is_exactly_ieee-01.wzi"
+        "fixtures/embedded/programs/determinism/finite_float_arithmetic_is_exactly_ieee-01.wzi"
     );
     // `a` is 2^53, so adding one rounds away under IEEE-754.
     assert_eq!(

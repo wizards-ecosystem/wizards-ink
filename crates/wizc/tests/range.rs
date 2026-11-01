@@ -88,7 +88,7 @@ fn main_range_constructions(source: &str) -> usize {
 fn range_is_an_ordinary_structural_value() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/range/value_semantics-01.wzi"
+            "fixtures/embedded/programs/range/range_is_an_ordinary_structural_value-01.wzi"
         )),
         "1 4 false\n\
          1:4:false\n\
@@ -103,7 +103,7 @@ fn range_is_an_ordinary_structural_value() {
 fn literal_and_stored_range_loops_share_all_boundaries() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/range/loop_boundaries-01.wzi"
+            "fixtures/embedded/programs/range/literal_and_stored_range_loops_share_all_boundaries-01.wzi"
         )),
         "3 4 0 0 0 1 1 3\n"
     );
@@ -111,9 +111,13 @@ fn literal_and_stored_range_loops_share_all_boundaries() {
 
 #[test]
 fn a_literal_range_loop_does_not_construct_a_range_value() {
-    let literal = include_str!("fixtures/embedded/programs/range/literal_loop_no_value-01.wzi");
+    let literal = include_str!(
+        "fixtures/embedded/programs/range/a_literal_range_loop_does_not_construct_a_range_value-01.wzi"
+    );
     assert_eq!(main_range_constructions(literal), 0);
 
-    let value = include_str!("fixtures/embedded/programs/range/value_semantics-01.wzi");
+    let value = include_str!(
+        "fixtures/embedded/programs/range/range_is_an_ordinary_structural_value-01.wzi"
+    );
     assert!(main_range_constructions(value) > 0);
 }

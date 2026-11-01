@@ -8,7 +8,7 @@ use crate::vm::compile::compile;
 #[test]
 fn defaults_and_named_arguments_keep_source_acquisition_order() {
     let source = include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_calls/metadata-defaults-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_calls/defaults_and_named_arguments_keep_source_acquisition_order-01.wzi"
     );
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),

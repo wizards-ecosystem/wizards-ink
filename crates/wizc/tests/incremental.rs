@@ -8,18 +8,24 @@ use wizc::diagnostics::Severity;
 use wizc::project::analyze_source;
 use wizc::{QueryCounts, SemanticQueryCounts};
 
-const SESSION_FIRST: &str =
-    include_str!("fixtures/embedded/programs/incremental/session_edit-01.wzi");
-const SESSION_SECOND: &str =
-    include_str!("fixtures/embedded/programs/incremental/session_edit-02.wzi");
+const SESSION_FIRST: &str = include_str!(
+    "fixtures/embedded/programs/incremental/a_session_routes_edits_through_the_query_spine-01.wzi"
+);
+const SESSION_SECOND: &str = include_str!(
+    "fixtures/embedded/programs/incremental/a_session_routes_edits_through_the_query_spine-02.wzi"
+);
 const VALID_MODULE: &str = include_str!("fixtures/embedded/programs/incremental/module-01.wzi");
 const BROKEN_MODULE: &str =
     include_str!("fixtures/embedded/syntax-errors/incremental/module-02.wzi");
-const IMPORTING: &str = include_str!("fixtures/embedded/programs/incremental/imported_edit-01.wzi");
-const IMPORTED_FIRST: &str =
-    include_str!("fixtures/embedded/programs/incremental/imported_edit-02.wzi");
-const IMPORTED_SECOND: &str =
-    include_str!("fixtures/embedded/programs/incremental/imported_edit-03.wzi");
+const IMPORTING: &str = include_str!(
+    "fixtures/embedded/programs/incremental/an_imported_module_edit_invalidates_only_its_frontend_queries-01.wzi"
+);
+const IMPORTED_FIRST: &str = include_str!(
+    "fixtures/embedded/programs/incremental/an_imported_module_edit_invalidates_only_its_frontend_queries-02.wzi"
+);
+const IMPORTED_SECOND: &str = include_str!(
+    "fixtures/embedded/programs/incremental/an_imported_module_edit_invalidates_only_its_frontend_queries-03.wzi"
+);
 const UNFINISHED: &str = include_str!(
     "fixtures/embedded/syntax-errors/queries/unfinished_programs_remain_queryable-01.wzi"
 );
@@ -1658,7 +1664,7 @@ fn a_changed_function_signature_rechecks_only_its_callers() {
 #[test]
 fn a_changed_cleanup_summary_reruns_the_effect_results_of_its_callers() {
     let first = include_str!(
-        "fixtures/embedded/programs/incremental/a_changed_cleanup_summary_reruns_its_callers-01.wzi"
+        "fixtures/embedded/programs/incremental/a_changed_cleanup_summary_reruns_the_effect_results_of_its_callers-01.wzi"
     );
     let second = first.replace(
         "pass<T>(value: T) -> T {\n    value",
@@ -1782,7 +1788,7 @@ fn a_conformance_body_edit_within_the_requirement_ceiling_stops_at_the_bounded_c
 #[test]
 fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
     let first = include_str!(
-        "fixtures/embedded/programs/incremental/a_conformance_method_in_a_recursive_component-01.wzi"
+        "fixtures/embedded/programs/incremental/a_conformance_method_in_a_recursive_component_shrinks_with_its_summary-01.wzi"
     );
     let second = first.replace("        print(\"touched\")\n", "");
     assert_ne!(first, second);

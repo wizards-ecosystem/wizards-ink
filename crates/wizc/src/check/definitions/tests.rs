@@ -16,7 +16,9 @@ use crate::compiler_control::{
 use crate::project;
 
 pub(super) const SOURCES: &[&str] = &[
-    include_str!("../../../tests/fixtures/embedded/programs/incremental/session_edit-01.wzi"),
+    include_str!(
+        "../../../tests/fixtures/embedded/programs/incremental/a_session_routes_edits_through_the_query_spine-01.wzi"
+    ),
     include_str!(
         "../../../tests/fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"
     ),

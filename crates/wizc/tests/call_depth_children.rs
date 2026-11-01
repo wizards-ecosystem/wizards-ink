@@ -8,8 +8,9 @@ use wizc::project;
 use wizc::runtime::{ProductionDriver, RuntimeDriver, SimulationDriver};
 use wizc::vm::{Program, Vm};
 
-const SOURCE: &str =
-    include_str!("fixtures/embedded/programs/guest_depth_vm/child-cleanup-failure-01.wzi");
+const SOURCE: &str = include_str!(
+    "fixtures/embedded/programs/guest_depth_vm/child_depth_failure_keeps_waiting_cleanup_failure_and_replays_after_quiescence-01.wzi"
+);
 const OUTPUT: &str = "closed failing\nclosed waiting\nclosed root\n";
 
 struct Backend<'program> {

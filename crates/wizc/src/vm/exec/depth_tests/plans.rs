@@ -8,49 +8,49 @@ use super::*;
 
 const TAKEN_OWNER_TRAP: [&str; 2] = [
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/taken-owner-trap-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/final_preflight_failure_keeps_every_owner_in_the_pending_plan-01.wzi"
     ),
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/taken-owner-trap-02.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/final_preflight_failure_keeps_every_owner_in_the_pending_plan-02.wzi"
     ),
 ];
 const CALLEE_FAILURE: [&str; 2] = [
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/callee-failure-after-dispatch-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/a_callee_failure_after_dispatch_runs_the_callers_resume_plan-01.wzi"
     ),
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/callee-failure-after-dispatch-02.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/a_callee_failure_after_dispatch_runs_the_callers_resume_plan-02.wzi"
     ),
 ];
 const RELEASE_CANCELLATION: [&str; 2] = [
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/release-cancellation-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/cancellation_at_an_inserted_release_runs_the_realigned_plan-01.wzi"
     ),
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/release-cancellation-02.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/cancellation_at_an_inserted_release_runs_the_realigned_plan-02.wzi"
     ),
 ];
 const NATIVE_TRAP: [&str; 2] = [
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/native-trap-handback-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/a_native_trap_hands_the_frames_back_with_their_resume_plans-01.wzi"
     ),
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/native-trap-handback-02.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/a_native_trap_hands_the_frames_back_with_their_resume_plans-02.wzi"
     ),
 ];
 const NATIVE_LIMIT: [&str; 2] = [
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/a_native_resource_limit_hands_the_frames_back_with_their_resume_plans-01.wzi"
     ),
     include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-02.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/a_native_resource_limit_hands_the_frames_back_with_their_resume_plans-02.wzi"
     ),
 ];
 const DEFAULT_FAILURE: &str = include_str!(
-    "../../../../tests/fixtures/embedded/programs/guest_depth_calls/default-panic-01.wzi"
+    "../../../../tests/fixtures/embedded/programs/guest_depth_calls/a_failed_later_default_cleans_completed_defaults_and_caller_owners-01.wzi"
 );
 const DEFAULT_SUCCESS: &str = include_str!(
-    "../../../../tests/fixtures/embedded/programs/guest_depth_calls/default-explicit-success-01.wzi"
+    "../../../../tests/fixtures/embedded/programs/guest_depth_calls/an_explicit_argument_skips_its_default_and_preserves_successful_writeback-01.wzi"
 );
 
 /// A root frame pushed with `args` and stepped on the VM alone to `pc`.
@@ -1912,7 +1912,7 @@ fn a_scalar_dictionary_target_keeps_native_return_and_trap_handback() {
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn nominal_resource_dictionary_inout_preserves_success_and_abnormal_ownership() {
     let source = include_str!(
-        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/dictionary-resource-inout-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/nominal_resource_dictionary_inout_preserves_success_and_abnormal_ownership-01.wzi"
     );
     let (_, checked, program) = compile(source);
     let main = program.fns[named(&checked, "main").0 as usize];

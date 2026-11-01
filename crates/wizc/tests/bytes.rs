@@ -205,8 +205,9 @@ fn large_slices_are_windows_that_report_what_they_retain() {
 
 #[test]
 fn a_retained_slice_keeps_its_backing_and_tooling_says_so() {
-    let source =
-        include_str!("fixtures/embedded/programs/bytes/a_retained_slice_keeps_its_backing-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/bytes/a_retained_slice_keeps_its_backing_and_tooling_says_so-01.wzi"
+    );
     let (output, counters) = counted(source);
     assert_eq!(output, "Bytes[00 01 02 03]\n");
     assert_eq!(
