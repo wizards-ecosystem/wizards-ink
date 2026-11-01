@@ -258,27 +258,6 @@ pub(crate) fn prepare_query_error<R>(
     response
 }
 
-#[cfg(test)]
-pub(crate) fn publish_prepared_query<T>(
-    request: &CompilerRequest,
-    result: Result<T, QueryError>,
-) -> Result<T, QueryError> {
-    match result {
-        Ok(value) => Ok(value),
-        Err(error @ QueryError::Request(_)) => {
-            request.try_publish()?;
-            Err(error)
-        }
-        Err(error @ QueryError::Compiler(_)) => match request.poll() {
-            Ok(()) => {
-                request.try_publish()?;
-                Err(error)
-            }
-            Err(sticky) => Err(QueryError::Compiler(sticky)),
-        },
-    }
-}
-
 pub(crate) fn rename_query_error(
     request: &CompilerRequest,
     error: wizc::api::RenameError,

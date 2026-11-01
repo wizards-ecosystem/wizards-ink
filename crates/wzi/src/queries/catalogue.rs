@@ -1,6 +1,6 @@
 use std::fmt;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use super::answers::{QueryError, request_error};
@@ -287,7 +287,6 @@ pub(super) enum QueryKind {
     Sarif,
 }
 
-/// One query the service answers, with the shape of its parameters.
 pub(crate) struct Query {
     pub(super) kind: QueryKind,
     pub name: &'static str,
@@ -322,31 +321,106 @@ pub(super) fn validate_query(
     params: &Value,
     transport_params: &[&str],
 ) -> Result<QueryKind, QueryError> {
-    let mut found = None;
-    for query in QUERIES {
-        request.work(1)?;
-        request.lookup(wire_len(request, method.len())?)?;
-        if query.name == method {
-            found = Some(query);
-            break;
-        }
-    }
-    let Some(query) = found else {
-        return if method.is_empty() {
-            Err(request_error(
-                request,
-                format_args!("a request needs a `method`"),
-            ))
-        } else {
-            Err(request_error(request, format_args!("no query `{method}`")))
-        };
-    };
+    let query = find_query(request, method)?;
     let object = params.as_object().ok_or_else(|| {
         request_error(
             request,
             format_args!("`{method}` parameters must be an object"),
         )
     })?;
+    reject_unknown_params(request, method, query, object, transport_params)?;
+    require_params(request, method, query, object)?;
+    check_param_types(request, method, query, object)?;
+    check_exclusive_groups(request, method, query, object)?;
+    Ok(query.kind)
+}
+
+pub(super) fn required_text<'value>(
+    request: &CompilerRequest,
+    params: &'value Value,
+    name: &str,
+    missing: fmt::Arguments<'_>,
+) -> Result<&'value str, QueryError> {
+    let value = params
+        .get(name)
+        .ok_or_else(|| request_error(request, missing))?;
+    value_text(request, value, name)
+}
+
+pub(super) fn value_text<'value>(
+    request: &CompilerRequest,
+    value: &'value Value,
+    name: &str,
+) -> Result<&'value str, QueryError> {
+    request.work(1)?;
+    request.lookup(wire_len(request, name.len())?)?;
+    value
+        .as_str()
+        .ok_or_else(|| request_error(request, format_args!("`{name}` must be a string")))
+}
+
+pub(super) fn number(
+    request: &CompilerRequest,
+    value: &Value,
+    name: &str,
+) -> Result<u32, QueryError> {
+    // Truncating to `u32` would answer for a different position.
+    request.work(1)?;
+    request.lookup(wire_len(request, name.len())?)?;
+    value
+        .as_u64()
+        .and_then(|position| u32::try_from(position).ok())
+        .ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("`{name}` must be a number that fits a file"),
+            )
+        })
+}
+
+const fn text(name: &'static str, rule: ParamRule, about: &'static str) -> Param {
+    Param {
+        name,
+        kind: ParamType::String,
+        rule,
+        about,
+    }
+}
+
+const fn position(name: &'static str, about: &'static str) -> Param {
+    Param {
+        name,
+        kind: ParamType::Position,
+        rule: ParamRule::Required,
+        about,
+    }
+}
+
+fn find_query(request: &CompilerRequest, method: &str) -> Result<&'static Query, QueryError> {
+    for query in QUERIES {
+        request.work(1)?;
+        request.lookup(wire_len(request, method.len())?)?;
+        if query.name == method {
+            return Ok(query);
+        }
+    }
+    if method.is_empty() {
+        Err(request_error(
+            request,
+            format_args!("a request needs a `method`"),
+        ))
+    } else {
+        Err(request_error(request, format_args!("no query `{method}`")))
+    }
+}
+
+fn reject_unknown_params(
+    request: &CompilerRequest,
+    method: &str,
+    query: &Query,
+    object: &Map<String, Value>,
+    transport_params: &[&str],
+) -> Result<(), QueryError> {
     for name in object.keys() {
         request.work(1)?;
         request.lookup(wire_len(request, name.len())?)?;
@@ -374,6 +448,15 @@ pub(super) fn validate_query(
             ));
         }
     }
+    Ok(())
+}
+
+fn require_params(
+    request: &CompilerRequest,
+    method: &str,
+    query: &Query,
+    object: &Map<String, Value>,
+) -> Result<(), QueryError> {
     for param in query.params {
         request.work(1)?;
         if param.rule == ParamRule::Required {
@@ -386,6 +469,15 @@ pub(super) fn validate_query(
             }
         }
     }
+    Ok(())
+}
+
+fn check_param_types(
+    request: &CompilerRequest,
+    method: &str,
+    query: &Query,
+    object: &Map<String, Value>,
+) -> Result<(), QueryError> {
     for param in query.params {
         request.work(1)?;
         request.lookup(wire_len(request, param.name.len())?)?;
@@ -407,6 +499,15 @@ pub(super) fn validate_query(
             ));
         }
     }
+    Ok(())
+}
+
+fn check_exclusive_groups(
+    request: &CompilerRequest,
+    method: &str,
+    query: &Query,
+    object: &Map<String, Value>,
+) -> Result<(), QueryError> {
     for (index, param) in query.params.iter().enumerate() {
         request.work(1)?;
         let ParamRule::ExactlyOne(group) = param.rule else {
@@ -443,57 +544,7 @@ pub(super) fn validate_query(
             ));
         }
     }
-    Ok(query.kind)
-}
-
-pub(super) fn value_text<'value>(
-    request: &CompilerRequest,
-    value: &'value Value,
-    name: &str,
-) -> Result<&'value str, QueryError> {
-    request.work(1)?;
-    request.lookup(wire_len(request, name.len())?)?;
-    value
-        .as_str()
-        .ok_or_else(|| request_error(request, format_args!("`{name}` must be a string")))
-}
-
-pub(super) fn number(
-    request: &CompilerRequest,
-    value: &Value,
-    name: &str,
-) -> Result<u32, QueryError> {
-    // Truncating to `u32` would answer for a *different* position, which is
-    // worse than refusing.
-    request.work(1)?;
-    request.lookup(wire_len(request, name.len())?)?;
-    value
-        .as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| {
-            request_error(
-                request,
-                format_args!("`{name}` must be a number that fits a file"),
-            )
-        })
-}
-
-const fn text(name: &'static str, rule: ParamRule, about: &'static str) -> Param {
-    Param {
-        name,
-        kind: ParamType::String,
-        rule,
-        about,
-    }
-}
-
-const fn position(name: &'static str, about: &'static str) -> Param {
-    Param {
-        name,
-        kind: ParamType::Position,
-        rule: ParamRule::Required,
-        about,
-    }
+    Ok(())
 }
 
 fn wire_len(request: &CompilerRequest, value: usize) -> Result<u64, QueryError> {

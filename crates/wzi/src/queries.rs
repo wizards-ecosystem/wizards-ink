@@ -1,13 +1,5 @@
-//! The compiler-question catalogue shared by the plain service and MCP.
-//!
-//! The CLI, JSON-RPC service, LSP server, and MCP server are thin clients of one
-//! compiler query engine ([docs/design/compiler-architecture.md]). The service
-//! and MCP literally share this catalogue. LSP maps the editor operations it
-//! supports through [`Service`], rather than exposing every catalogue entry.
-//!
-//! Catalogued `members` answers with a list, so "no member access" and "no
-//! candidates" both answer `[]`; LSP keeps that distinction through the typed
-//! compiler query. Widening the wire answer is an [ADR-0110] schema change.
+//! The compiler-question catalogue shared by the plain service and MCP; LSP maps its operations through [`Service`].
+//! `members` answers `[]` for no member access and for no candidates; widening that is an [ADR-0110] schema change.
 
 #[path = "queries/answers.rs"]
 mod answers;
@@ -18,8 +10,6 @@ mod edit;
 #[path = "queries/limits.rs"]
 mod limits;
 
-#[cfg(test)]
-pub(crate) use answers::publish_prepared_query;
 pub(crate) use answers::{
     QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_query_answer, prepare_query_error,
     rename_query_error, request_error,
@@ -35,26 +25,23 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
 
-use catalogue::{QueryKind, number, validate_query, value_text};
+use catalogue::{QueryKind, number, required_text, validate_query, value_text};
 use edit::BufferChange;
 use limits::{
-    ServiceLimits, add_retirement_work, append_transferred_values,
-    charge_program_membership_retirement_walk, collect_program_membership_with_request,
+    ServiceLimits, append_transferred_values, charge_collection_retirement_walk, checked_sum,
+    collect_program_membership_with_request, dropped_programs_retirement_work,
     open_program_after_target_retirement_work, open_program_retirement_work,
     option_scalar_retirement_work, program_target_retirement_work, resident_target_text_bytes,
     service_base_retirement_work,
 };
 
-/// A workspace: one session per program the client has opened. An editor has
-/// several files open at once, and opening the second must not blind the
-/// server to the first.
+/// A workspace: one session per program the client has opened.
 pub(crate) struct Service {
     programs: Vec<OpenProgram>,
     buffers: Vec<(String, String)>,
     /// The one most recently opened or edited, for queries with no file.
     current: Option<usize>,
-    /// The directory every opened file must be under, when the client is not
-    /// the one who chose the files. `None` answers about any path it is given.
+    /// The directory every opened file must be under; `None` answers about any path it is given.
     root: Option<Arc<wizc::project::ConfinedSourceRoot>>,
     limits: ServiceLimits,
 }
@@ -96,7 +83,7 @@ impl Service {
         request.work(1)?;
         request.work(1)?;
         for program in &self.programs {
-            work = add_retirement_work(
+            work = checked_sum(
                 request,
                 work,
                 open_program_retirement_work(request, program)?,
@@ -106,7 +93,7 @@ impl Service {
         request.work(1)?;
         for _ in &self.buffers {
             request.work(3)?;
-            work = add_retirement_work(request, work, 3)?;
+            work = checked_sum(request, work, 3)?;
         }
 
         option_scalar_retirement_work(request, self.current.is_some())?;
@@ -115,7 +102,6 @@ impl Service {
         Ok(work)
     }
 
-    /// The session that knows a file, if any.
     #[cfg(test)]
     pub(crate) fn session_of(&self, file: &str) -> Option<&Session> {
         self.find(file).map(|index| &self.programs[index].session)
@@ -128,13 +114,10 @@ impl Service {
         }
     }
 
-    /// Every open program, so a whole-workspace answer misses nothing.
     pub(crate) fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.programs.iter().map(|program| &program.session)
     }
 
-    /// Opens a program from source the client is holding, which may never have
-    /// been written to disk.
     #[cfg(test)]
     pub(crate) fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
@@ -180,11 +163,6 @@ impl Service {
         )
     }
 
-    /// Forgets a document the client closed.
-    ///
-    /// Only the program it *anchors* goes with it: closing a module someone
-    /// peeked at must not take the file that imports it, which is still open
-    /// in front of the user.
     #[cfg(test)]
     pub(crate) fn close(&mut self, file: &str) -> Result<(), QueryError> {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
@@ -224,9 +202,6 @@ impl Service {
         )
     }
 
-    /// Runs one query. `Err` is a message for the client, never a panic: a
-    /// service that dies on a malformed request is a service an editor cannot
-    /// keep open.
     #[cfg(test)]
     pub(crate) fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
         self.call_with_transport(method, params, &[])
@@ -291,124 +266,10 @@ impl Service {
         request.poll()?;
         let kind = validate_query(request, method, params, transport_params)?;
         match kind {
-            QueryKind::Open => {
-                // Opening a file that is already covered is a no-op, not a
-                // second copy that `edit` will never reach.
-                if let Some(file) = params.get("file").and_then(Value::as_str)
-                    && let Some(index) = self.find_with_request(request, file)?
-                {
-                    let files = self.programs[index]
-                        .session
-                        .view()
-                        .files_with_request(request)?;
-                    let response = prepare_query_answer(
-                        request,
-                        QueryAnswer::Files {
-                            files,
-                            workspace: None,
-                        },
-                        prepare,
-                    )?;
-                    request.work(1)?;
-                    request.try_publish()?;
-                    self.current = Some(index);
-                    return Ok(response);
-                }
-                let target_retirement = program_target_retirement_work(request)?;
-                request.work(target_retirement)?;
-                let target = if let Some(file) = params.get("file") {
-                    ProgramTarget::File(PathBuf::from(
-                        request.copy_text(value_text(request, file, "file")?)?,
-                    ))
-                } else if let Some(root) = params.get("root") {
-                    ProgramTarget::Project(PathBuf::from(
-                        request.copy_text(value_text(request, root, "root")?)?,
-                    ))
-                } else {
-                    return Err(request_error(
-                        request,
-                        format_args!("open needs exactly one of `file` or `root`"),
-                    ));
-                };
-                self.open_target_prepared_with_request(
-                    request,
-                    target,
-                    ProjectLoadMode::Stop,
-                    prepare,
-                )
-            }
-            QueryKind::Edit => {
-                let file = value_text(
-                    request,
-                    params
-                        .get("file")
-                        .ok_or_else(|| request_error(request, format_args!("edit needs `file`")))?,
-                    "file",
-                )?;
-                let source = value_text(
-                    request,
-                    params.get("source").ok_or_else(|| {
-                        request_error(request, format_args!("edit needs `source`"))
-                    })?,
-                    "source",
-                )?;
-                self.change_buffer_prepared_with_request(
-                    request,
-                    BufferChange::Edit { file, source },
-                    || prepare_query_answer(request, QueryAnswer::Edited, prepare),
-                )
-            }
+            QueryKind::Open => self.open_query(request, params, prepare),
+            QueryKind::Edit => self.edit_query(request, params, prepare),
             QueryKind::AuthorityTransition => {
-                let file = value_text(request, &params["file"], "file")?;
-                let source = value_text(request, &params["source"], "source")?;
-                let revision = params["expectedRevision"].as_u64().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("expectedRevision must be an unsigned integer"),
-                    )
-                })?;
-                if let Some(root) = &self.root {
-                    root.admit_with_request(request, Path::new(file))?;
-                }
-                let mut selected = None;
-                for (index, program) in self.programs.iter().enumerate() {
-                    request.work(1)?;
-                    if program
-                        .session
-                        .index_of_with_request(request, file)?
-                        .is_some()
-                    {
-                        if selected.is_some() {
-                            return Err(request_error(
-                                request,
-                                format_args!("`{file}` belongs to more than one published program"),
-                            ));
-                        }
-                        selected = Some(index);
-                    }
-                }
-                let index = selected
-                    .ok_or_else(|| request_error(request, format_args!("`{file}` is not open")))?;
-                let before = At {
-                    line: number(request, &params["beforeLine"], "beforeLine")?,
-                    column: number(request, &params["beforeColumn"], "beforeColumn")?,
-                };
-                let after = At {
-                    line: number(request, &params["afterLine"], "afterLine")?,
-                    column: number(request, &params["afterColumn"], "afterColumn")?,
-                };
-                let answer = self.programs[index]
-                    .session
-                    .authority_transition_utf16_with_request(
-                        request, file, source, revision, before, after,
-                    )?;
-                let response = prepare_query_answer(
-                    request,
-                    QueryAnswer::AuthorityTransition(answer),
-                    prepare,
-                )?;
-                request.try_publish()?;
-                Ok(response)
+                self.authority_transition_query(request, params, prepare)
             }
             kind => {
                 let value = self.read_query(request, kind, params)?;
@@ -465,31 +326,11 @@ impl Service {
                 ProgramTarget::Virtual(_) => {}
             }
         }
-        let mut existing = None;
         for (index, program) in self.programs.iter().enumerate() {
             request.work(1)?;
             if program.target.same_as_with_request(request, &target)? {
-                existing = Some(index);
-                break;
+                return self.answer_open_program(request, index, prepare);
             }
-        }
-        if let Some(index) = existing {
-            let files = self.programs[index]
-                .session
-                .view()
-                .files_with_request(request)?;
-            let response = prepare_query_answer(
-                request,
-                QueryAnswer::Files {
-                    files,
-                    workspace: None,
-                },
-                prepare,
-            )?;
-            request.work(1)?;
-            request.try_publish()?;
-            self.current = Some(index);
-            return Ok(response);
         }
         let session = self.load_target(request, &target, failure)?;
         let abandoned_retirement = open_program_after_target_retirement_work(request, &session)?;
@@ -511,18 +352,9 @@ impl Service {
             .len()
             .checked_add(1)
             .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-        charge_program_membership_retirement_walk(request, &retained)?;
-        let mut committed_retirement = 0;
-        for (program, keep) in self.programs.iter().zip(&retained) {
-            request.work(1)?;
-            if !keep {
-                committed_retirement = add_retirement_work(
-                    request,
-                    committed_retirement,
-                    open_program_retirement_work(request, program)?,
-                )?;
-            }
-        }
+        charge_collection_retirement_walk(request, retained.len())?;
+        let committed_retirement =
+            dropped_programs_retirement_work(request, &self.programs, &retained)?;
         let commit_work = u64::try_from(self.programs.len())
             .map_err(|_| request.fail(CompilerError::AllocationFailed))?
             .checked_add(4)
@@ -573,12 +405,87 @@ impl Service {
         Ok(response)
     }
 
-    fn find_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-    ) -> Result<Option<usize>, CompilerError> {
-        self.view().find_with_request(request, file)
+    fn open_query<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        params: &Value,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        // A covered file opens nothing: a second copy is one `edit` never reaches.
+        if let Some(file) = params.get("file").and_then(Value::as_str)
+            && let Some(index) = self.find_with_request(request, file)?
+        {
+            return self.answer_open_program(request, index, prepare);
+        }
+        let target_retirement = program_target_retirement_work(request)?;
+        request.work(target_retirement)?;
+        let target = if let Some(file) = params.get("file") {
+            ProgramTarget::File(PathBuf::from(
+                request.copy_text(value_text(request, file, "file")?)?,
+            ))
+        } else if let Some(root) = params.get("root") {
+            ProgramTarget::Project(PathBuf::from(
+                request.copy_text(value_text(request, root, "root")?)?,
+            ))
+        } else {
+            return Err(request_error(
+                request,
+                format_args!("open needs exactly one of `file` or `root`"),
+            ));
+        };
+        self.open_target_prepared_with_request(request, target, ProjectLoadMode::Stop, prepare)
+    }
+
+    fn edit_query<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        params: &Value,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        let file = required_text(request, params, "file", format_args!("edit needs `file`"))?;
+        let source = required_text(
+            request,
+            params,
+            "source",
+            format_args!("edit needs `source`"),
+        )?;
+        self.change_buffer_prepared_with_request(
+            request,
+            BufferChange::Edit { file, source },
+            || prepare_query_answer(request, QueryAnswer::Edited, prepare),
+        )
+    }
+
+    fn authority_transition_query<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        params: &Value,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        let file = value_text(request, &params["file"], "file")?;
+        let source = value_text(request, &params["source"], "source")?;
+        let revision = expected_revision(request, params)?;
+        if let Some(root) = &self.root {
+            root.admit_with_request(request, Path::new(file))?;
+        }
+        let index = self.sole_program_of(request, file)?;
+        let before = At {
+            line: number(request, &params["beforeLine"], "beforeLine")?,
+            column: number(request, &params["beforeColumn"], "beforeColumn")?,
+        };
+        let after = At {
+            line: number(request, &params["afterLine"], "afterLine")?,
+            column: number(request, &params["afterColumn"], "afterColumn")?,
+        };
+        let answer = self.programs[index]
+            .session
+            .authority_transition_utf16_with_request(
+                request, file, source, revision, before, after,
+            )?;
+        let response =
+            prepare_query_answer(request, QueryAnswer::AuthorityTransition(answer), prepare)?;
+        request.try_publish()?;
+        Ok(response)
     }
 
     fn read_query<'request>(
@@ -599,207 +506,83 @@ impl Service {
                 Ok(QueryAnswer::Diagnostics(self.view().diagnostics(request)?))
             }
             QueryKind::TypeAt => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::TypeAt(
-                    session.type_at_with_request(request, file, offset)?,
+                    at.session
+                        .type_at_with_request(request, at.file, at.offset)?,
                 ))
             }
             QueryKind::ExpectedType => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::ExpectedType(
-                    session.expected_type_with_request(request, file, offset)?,
+                    at.session
+                        .expected_type_with_request(request, at.file, at.offset)?,
                 ))
             }
             QueryKind::AllowedEffects => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::AllowedEffects(
-                    session.allowed_effects_with_request(request, file, offset)?,
+                    at.session
+                        .allowed_effects_with_request(request, at.file, at.offset)?,
                 ))
             }
             QueryKind::Symbols => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::Symbols(
-                    session.symbols_with_request(request, file, offset)?,
+                    at.session
+                        .symbols_with_request(request, at.file, at.offset)?,
                 ))
             }
             QueryKind::Members => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::Symbols(
-                    session.members_with_request(request, file, offset)?,
+                    at.session
+                        .members_with_request(request, at.file, at.offset)?,
                 ))
             }
             QueryKind::Hover => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::Hover(
-                    session.hover_with_request(request, file, offset)?,
+                    at.session.hover_with_request(request, at.file, at.offset)?,
                 ))
             }
             QueryKind::Definition => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::Definition(
-                    session.definition_with_request(request, file, offset)?,
+                    at.session
+                        .definition_with_request(request, at.file, at.offset)?,
                 ))
             }
-            QueryKind::Rename => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let new_name = value_text(
-                    request,
-                    params.get("new_name").ok_or_else(|| {
-                        request_error(request, format_args!("rename needs `new_name`"))
-                    })?,
-                    "new_name",
-                )?;
-                let session = self.for_file_with_request(request, file)?;
-                session
-                    .rename_with_request(request, file, offset, new_name)
-                    .map(QueryAnswer::Rename)
-                    .map_err(|failure| rename_query_error(request, failure))
-            }
-            QueryKind::Holes => {
-                self.any_open_with_request(request)?;
-                let mut all = Vec::new();
-                let mut capacity = 0;
-                for session in self.sessions() {
-                    request.work(1)?;
-                    let holes = session.holes_with_request(request)?;
-                    append_transferred_values(request, &mut all, &mut capacity, holes)?;
-                }
-                Ok(QueryAnswer::Holes(all))
-            }
+            QueryKind::Rename => self.rename_query(request, params),
+            QueryKind::Holes => Ok(QueryAnswer::Holes(
+                self.gather_from_sessions(request, |session| session.holes_with_request(request))?,
+            )),
             QueryKind::Fits => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::Fits(
-                    session.fits_with_request(request, file, offset)?,
+                    at.session.fits_with_request(request, at.file, at.offset)?,
                 ))
             }
             QueryKind::ContextFor => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let session = self.for_file_with_request(request, file)?;
+                let at = self.session_at(request, params)?;
                 Ok(QueryAnswer::ContextFor(
-                    session.context_for_with_request(request, file, offset)?,
+                    at.session
+                        .context_for_with_request(request, at.file, at.offset)?,
                 ))
             }
-            QueryKind::PrefixTypability => {
-                let (file, offset) = self.position_with_request(request, params)?;
-                let revision = params["expectedRevision"].as_u64().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("expectedRevision must be an unsigned integer"),
-                    )
-                })?;
-                let session = self.for_file_with_request(request, file)?;
-                Ok(QueryAnswer::PrefixTypability(
-                    session.prefix_typability_with_request(request, file, offset, revision)?,
-                ))
-            }
-            QueryKind::Effects => {
-                self.any_open_with_request(request)?;
-                let mut all = Vec::new();
-                let mut capacity = 0;
-                for session in self.sessions() {
-                    request.work(1)?;
-                    let effects = session.effects_with_request(request)?;
-                    append_transferred_values(request, &mut all, &mut capacity, effects)?;
-                }
-                Ok(QueryAnswer::Effects(all))
-            }
-            QueryKind::Capabilities => {
-                let file = value_text(
-                    request,
-                    params.get("file").ok_or_else(|| {
-                        request_error(request, format_args!("capabilities needs `file`"))
-                    })?,
-                    "file",
-                )?;
-                let session = self.for_file_with_request(request, file)?;
-                Ok(QueryAnswer::Capabilities(
-                    wizc::authority::manifest_with_request(session, request)?,
-                ))
-            }
-            QueryKind::Format => {
-                let file = value_text(
-                    request,
-                    params.get("file").ok_or_else(|| {
-                        request_error(request, format_args!("format needs `file`"))
-                    })?,
-                    "file",
-                )?;
-                let session = self.for_file_with_request(request, file)?;
-                match session.format_with_request(request, file) {
-                    Ok(Some(text)) => Ok(QueryAnswer::Formatted(text)),
-                    Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
-                        Ok(QueryAnswer::FormatDiagnostics(diagnostics))
-                    }
-                    Err(wizc::fmt::FormatError::Compiler(error)) => Err(error.into()),
-                    Ok(None) => Err(request_error(request, format_args!("`{file}` is not open"))),
-                }
-            }
-            QueryKind::Explain => {
-                let code = value_text(
-                    request,
-                    params.get("code").ok_or_else(|| {
-                        request_error(request, format_args!("explain needs `code`"))
-                    })?,
-                    "code",
-                )?;
-                admit_scalar_owner(request)?;
-                Ok(QueryAnswer::Explain {
-                    code: request.copy_text(code)?,
-                    explanation: wizc::explain::explain_with_request(request, code)?,
-                })
-            }
+            QueryKind::PrefixTypability => self.prefix_typability_query(request, params),
+            QueryKind::Effects => Ok(QueryAnswer::Effects(
+                self.gather_from_sessions(request, |session| {
+                    session.effects_with_request(request)
+                })?,
+            )),
+            QueryKind::Capabilities => self.capabilities_query(request, params),
+            QueryKind::Format => self.format_query(request, params),
+            QueryKind::Explain => explain_query(request, params),
             QueryKind::Explained => Ok(QueryAnswer::Explained(
                 wizc::explain::explained_with_request(request)?,
             )),
-            QueryKind::Sarif => {
-                self.any_open_with_request(request)?;
-                let mut found = Vec::new();
-                let mut found_capacity = 0;
-                let mut sources = Vec::new();
-                let mut source_capacity = 0;
-                for session in self.sessions() {
-                    request.work(1)?;
-                    let diagnostics = session.diagnostics_with_request(request)?;
-                    append_transferred_values(
-                        request,
-                        &mut found,
-                        &mut found_capacity,
-                        diagnostics,
-                    )?;
-                    let required = sources
-                        .len()
-                        .checked_add(session.modules.len())
-                        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-                    if sources.is_empty() && required != 0 {
-                        admit_scalar_collection_owner(request)?;
-                    }
-                    request.reserve_vec(&mut sources, &mut source_capacity, required)?;
-                    for module in &session.modules {
-                        admit_scalar_owner(request)?;
-                        request.push_vec(
-                            &mut sources,
-                            &mut source_capacity,
-                            (module.path.as_str(), module.source.as_str()),
-                        )?;
-                    }
-                }
-                let report = wizc::api::owned_sarif_report_with_request(request, found, &sources)?;
-                let retirement = u64::try_from(sources.len())
-                    .ok()
-                    .and_then(|work| work.checked_add(u64::from(!sources.is_empty())))
-                    .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-                request.work(retirement)?;
-                drop(sources);
-                Ok(QueryAnswer::Sarif(report))
-            }
+            QueryKind::Sarif => self.sarif_query(request),
         }
     }
 
@@ -814,6 +597,38 @@ impl Service {
         Ok(())
     }
 
+    fn find_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        self.view().find_with_request(request, file)
+    }
+
+    fn answer_open_program<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        index: usize,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        let files = self.programs[index]
+            .session
+            .view()
+            .files_with_request(request)?;
+        let response = prepare_query_answer(
+            request,
+            QueryAnswer::Files {
+                files,
+                workspace: None,
+            },
+            prepare,
+        )?;
+        request.work(1)?;
+        request.try_publish()?;
+        self.current = Some(index);
+        Ok(response)
+    }
+
     fn load_target(
         &self,
         request: &CompilerRequest,
@@ -823,18 +638,174 @@ impl Service {
         target.load_confined_with_failure(request, &self.buffers, self.root.as_deref(), failure)
     }
 
+    fn sole_program_of(&self, request: &CompilerRequest, file: &str) -> Result<usize, QueryError> {
+        let mut selected = None;
+        for (index, program) in self.programs.iter().enumerate() {
+            request.work(1)?;
+            if program
+                .session
+                .index_of_with_request(request, file)?
+                .is_some()
+            {
+                if selected.is_some() {
+                    return Err(request_error(
+                        request,
+                        format_args!("`{file}` belongs to more than one published program"),
+                    ));
+                }
+                selected = Some(index);
+            }
+        }
+        selected.ok_or_else(|| request_error(request, format_args!("`{file}` is not open")))
+    }
+
+    fn session_at<'params>(
+        &self,
+        request: &CompilerRequest,
+        params: &'params Value,
+    ) -> Result<SessionAt<'_, 'params>, QueryError> {
+        let (file, offset) = self.position_with_request(request, params)?;
+        let session = self.for_file_with_request(request, file)?;
+        Ok(SessionAt {
+            session,
+            file,
+            offset,
+        })
+    }
+
+    fn rename_query<'request>(
+        &self,
+        request: &'request CompilerRequest,
+        params: &Value,
+    ) -> Result<QueryAnswer<'request>, QueryError> {
+        let (file, offset) = self.position_with_request(request, params)?;
+        let new_name = required_text(
+            request,
+            params,
+            "new_name",
+            format_args!("rename needs `new_name`"),
+        )?;
+        let session = self.for_file_with_request(request, file)?;
+        session
+            .rename_with_request(request, file, offset, new_name)
+            .map(QueryAnswer::Rename)
+            .map_err(|failure| rename_query_error(request, failure))
+    }
+
+    fn gather_from_sessions<T>(
+        &self,
+        request: &CompilerRequest,
+        mut gather: impl FnMut(&Session) -> Result<Vec<T>, CompilerError>,
+    ) -> Result<Vec<T>, QueryError> {
+        self.any_open_with_request(request)?;
+        let mut all = Vec::new();
+        let mut capacity = 0;
+        for session in self.sessions() {
+            request.work(1)?;
+            let values = gather(session)?;
+            append_transferred_values(request, &mut all, &mut capacity, values)?;
+        }
+        Ok(all)
+    }
+
+    fn prefix_typability_query<'request>(
+        &self,
+        request: &'request CompilerRequest,
+        params: &Value,
+    ) -> Result<QueryAnswer<'request>, QueryError> {
+        let (file, offset) = self.position_with_request(request, params)?;
+        let revision = expected_revision(request, params)?;
+        let session = self.for_file_with_request(request, file)?;
+        Ok(QueryAnswer::PrefixTypability(
+            session.prefix_typability_with_request(request, file, offset, revision)?,
+        ))
+    }
+
+    fn capabilities_query<'request>(
+        &self,
+        request: &'request CompilerRequest,
+        params: &Value,
+    ) -> Result<QueryAnswer<'request>, QueryError> {
+        let file = required_text(
+            request,
+            params,
+            "file",
+            format_args!("capabilities needs `file`"),
+        )?;
+        let session = self.for_file_with_request(request, file)?;
+        Ok(QueryAnswer::Capabilities(
+            wizc::authority::manifest_with_request(session, request)?,
+        ))
+    }
+
+    fn format_query<'request>(
+        &self,
+        request: &'request CompilerRequest,
+        params: &Value,
+    ) -> Result<QueryAnswer<'request>, QueryError> {
+        let file = required_text(request, params, "file", format_args!("format needs `file`"))?;
+        let session = self.for_file_with_request(request, file)?;
+        match session.format_with_request(request, file) {
+            Ok(Some(text)) => Ok(QueryAnswer::Formatted(text)),
+            Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
+                Ok(QueryAnswer::FormatDiagnostics(diagnostics))
+            }
+            Err(wizc::fmt::FormatError::Compiler(error)) => Err(error.into()),
+            Ok(None) => Err(request_error(request, format_args!("`{file}` is not open"))),
+        }
+    }
+
+    fn sarif_query<'request>(
+        &self,
+        request: &'request CompilerRequest,
+    ) -> Result<QueryAnswer<'request>, QueryError> {
+        self.any_open_with_request(request)?;
+        let mut found = Vec::new();
+        let mut found_capacity = 0;
+        let mut sources = Vec::new();
+        let mut source_capacity = 0;
+        for session in self.sessions() {
+            request.work(1)?;
+            let diagnostics = session.diagnostics_with_request(request)?;
+            append_transferred_values(request, &mut found, &mut found_capacity, diagnostics)?;
+            let required = sources
+                .len()
+                .checked_add(session.modules.len())
+                .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+            if sources.is_empty() && required != 0 {
+                admit_scalar_collection_owner(request)?;
+            }
+            request.reserve_vec(&mut sources, &mut source_capacity, required)?;
+            for module in &session.modules {
+                admit_scalar_owner(request)?;
+                request.push_vec(
+                    &mut sources,
+                    &mut source_capacity,
+                    (module.path.as_str(), module.source.as_str()),
+                )?;
+            }
+        }
+        let report = wizc::api::owned_sarif_report_with_request(request, found, &sources)?;
+        let retirement = u64::try_from(sources.len())
+            .ok()
+            .and_then(|work| work.checked_add(u64::from(!sources.is_empty())))
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        request.work(retirement)?;
+        drop(sources);
+        Ok(QueryAnswer::Sarif(report))
+    }
+
     /// A file and an offset from an editor's line and column.
     fn position_with_request<'params>(
         &self,
         request: &CompilerRequest,
         params: &'params Value,
     ) -> Result<(&'params str, u32), QueryError> {
-        let file = value_text(
+        let file = required_text(
             request,
-            params
-                .get("file")
-                .ok_or_else(|| request_error(request, format_args!("this query needs `file`")))?,
+            params,
             "file",
+            format_args!("this query needs `file`"),
         )?;
         let line = number(
             request,
@@ -876,10 +847,10 @@ impl Service {
     }
 }
 
-impl Default for Service {
-    fn default() -> Self {
-        Self::new()
-    }
+struct SessionAt<'session, 'params> {
+    session: &'session Session,
+    file: &'params str,
+    offset: u32,
 }
 
 struct OpenProgram {
@@ -1116,11 +1087,58 @@ enum ProjectLoadMode {
     Recover,
 }
 
+#[cfg(test)]
+pub(crate) fn publish_prepared_query<T>(
+    request: &CompilerRequest,
+    result: Result<T, QueryError>,
+) -> Result<T, QueryError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error @ QueryError::Request(_)) => {
+            request.try_publish()?;
+            Err(error)
+        }
+        Err(error @ QueryError::Compiler(_)) => match request.poll() {
+            Ok(()) => {
+                request.try_publish()?;
+                Err(error)
+            }
+            Err(sticky) => Err(QueryError::Compiler(sticky)),
+        },
+    }
+}
+
 fn path_text_with_request<'path>(
     request: &CompilerRequest,
     path: &'path Path,
 ) -> Result<&'path str, CompilerError> {
     wizc::project::module_path_text_with_request(request, path)
+}
+
+fn expected_revision(request: &CompilerRequest, params: &Value) -> Result<u64, QueryError> {
+    params["expectedRevision"].as_u64().ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("expectedRevision must be an unsigned integer"),
+        )
+    })
+}
+
+fn explain_query<'request>(
+    request: &'request CompilerRequest,
+    params: &Value,
+) -> Result<QueryAnswer<'request>, QueryError> {
+    let code = required_text(
+        request,
+        params,
+        "code",
+        format_args!("explain needs `code`"),
+    )?;
+    admit_scalar_owner(request)?;
+    Ok(QueryAnswer::Explain {
+        code: request.copy_text(code)?,
+        explanation: wizc::explain::explain_with_request(request, code)?,
+    })
 }
 
 #[cfg(test)]

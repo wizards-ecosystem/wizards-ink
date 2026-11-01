@@ -85,20 +85,20 @@ impl ResidentUsage {
         for program in programs {
             request.work(1)?;
             let program = program?;
-            usage.programs = checked_resident_add(request, usage.programs, 1)?;
+            usage.programs = checked_sum(request, usage.programs, 1)?;
             usage.program_modules =
-                checked_resident_add(request, usage.program_modules, program.module_occurrences)?;
+                checked_sum(request, usage.program_modules, program.module_occurrences)?;
             usage.program_text_bytes =
-                checked_resident_add(request, usage.program_text_bytes, program.text_bytes)?;
+                checked_sum(request, usage.program_text_bytes, program.text_bytes)?;
         }
         usage.program_text_bytes =
-            checked_resident_add(request, usage.program_text_bytes, target_text_bytes)?;
+            checked_sum(request, usage.program_text_bytes, target_text_bytes)?;
         for (file, source) in buffers {
             request.work(1)?;
-            usage.buffers = checked_resident_add(request, usage.buffers, 1)?;
+            usage.buffers = checked_sum(request, usage.buffers, 1)?;
             for text in [file, source] {
                 request.work(1)?;
-                usage.buffer_text_bytes = checked_resident_add(
+                usage.buffer_text_bytes = checked_sum(
                     request,
                     usage.buffer_text_bytes,
                     resident_text_bytes(request, text)?,
@@ -123,7 +123,7 @@ pub(super) fn resident_target_text_bytes<'targets>(
             }
             ProgramTarget::Virtual(file) => file.len(),
         };
-        bytes = checked_resident_add(
+        bytes = checked_sum(
             request,
             bytes,
             u64::try_from(length).map_err(|_| request.fail(CompilerError::AllocationFailed))?,
@@ -151,7 +151,7 @@ pub(super) fn collect_program_membership_with_request(
     })();
     if let Err(error) = collected {
         if request.poll().is_ok() {
-            charge_program_membership_retirement_walk(request, &retained)?;
+            charge_collection_retirement_walk(request, retained.len())?;
         }
         drop(retained);
         return Err(error);
@@ -159,15 +159,34 @@ pub(super) fn collect_program_membership_with_request(
     Ok(retained)
 }
 
-pub(super) fn charge_program_membership_retirement_walk(
+pub(super) fn charge_collection_retirement_walk(
     request: &CompilerRequest,
-    retained: &[bool],
+    length: usize,
 ) -> Result<(), CompilerError> {
     request.work(1)?;
-    for _ in retained {
+    for _ in 0..length {
         request.work(1)?;
     }
     Ok(())
+}
+
+pub(super) fn dropped_programs_retirement_work(
+    request: &CompilerRequest,
+    programs: &[OpenProgram],
+    retained: &[bool],
+) -> Result<u64, CompilerError> {
+    let mut work = 0;
+    for (program, keep) in programs.iter().zip(retained) {
+        request.work(1)?;
+        if !keep {
+            work = checked_sum(
+                request,
+                work,
+                open_program_retirement_work(request, program)?,
+            )?;
+        }
+    }
+    Ok(work)
 }
 
 pub(super) fn append_transferred_values<T>(
@@ -202,7 +221,7 @@ pub(super) fn option_scalar_retirement_work(
 ) -> Result<u64, CompilerError> {
     request.work(1)?;
     if present {
-        add_retirement_work(request, 1, scalar_retirement_work(request)?)
+        checked_sum(request, 1, scalar_retirement_work(request)?)
     } else {
         Ok(1)
     }
@@ -214,8 +233,21 @@ pub(super) fn service_base_retirement_work(
     confined: bool,
 ) -> Result<u64, CompilerError> {
     let mut work = 3;
-    work = add_retirement_work(request, work, 1 + u64::from(current))?;
-    add_retirement_work(request, work, 1 + u64::from(confined))
+    work = checked_sum(request, work, 1 + u64::from(current))?;
+    checked_sum(request, work, 1 + u64::from(confined))
+}
+
+pub(super) fn open_program_retirement_work(
+    request: &CompilerRequest,
+    program: &OpenProgram,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let work = checked_sum(request, 1, program_target_retirement_work(request)?)?;
+    checked_sum(
+        request,
+        work,
+        program.session.retirement_work_with_request(request)?,
+    )
 }
 
 pub(super) fn program_target_retirement_work(
@@ -225,31 +257,15 @@ pub(super) fn program_target_retirement_work(
     Ok(2)
 }
 
-pub(super) fn open_program_retirement_work(
-    request: &CompilerRequest,
-    program: &OpenProgram,
-) -> Result<u64, CompilerError> {
-    open_program_parts_retirement_work(request, &program.target, &program.session)
-}
-
 pub(super) fn open_program_after_target_retirement_work(
     request: &CompilerRequest,
     session: &Session,
 ) -> Result<u64, CompilerError> {
     request.work(1)?;
-    add_retirement_work(request, 1, session.retirement_work_with_request(request)?)
+    checked_sum(request, 1, session.retirement_work_with_request(request)?)
 }
 
-pub(super) fn add_retirement_work(
-    request: &CompilerRequest,
-    left: u64,
-    right: u64,
-) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
-fn checked_resident_add(
+pub(super) fn checked_sum(
     request: &CompilerRequest,
     left: u64,
     right: u64,
@@ -265,18 +281,4 @@ fn resident_text_bytes(request: &CompilerRequest, text: &str) -> Result<u64, Com
 fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
     request.work(1)?;
     Ok(1)
-}
-
-fn open_program_parts_retirement_work(
-    request: &CompilerRequest,
-    _target: &ProgramTarget,
-    session: &Session,
-) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    let work = add_retirement_work(request, 1, program_target_retirement_work(request)?)?;
-    add_retirement_work(
-        request,
-        work,
-        session.retirement_work_with_request(request)?,
-    )
 }

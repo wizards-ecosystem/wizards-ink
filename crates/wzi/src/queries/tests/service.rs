@@ -267,8 +267,6 @@ fn cancellation_at_catalogue_open_admission_preserves_service_capacity_and_state
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
 }
 
-/// A service that has answered many buffers must own no more than one that
-/// is open: what it retains follows the client, not the history.
 #[test]
 fn repeated_buffer_cycles_leave_no_program_or_buffer_behind() {
     let source = |value: usize| format!("fn main() -> Int {{ {value} }}\n");
