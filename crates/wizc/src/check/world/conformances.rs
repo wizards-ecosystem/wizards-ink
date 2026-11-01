@@ -1,5 +1,5 @@
 //! Interfaces and conformances as nominal facts
-//! ([ADR-0133](../../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+//! ([ADR-0133]).
 
 mod lowering;
 

@@ -1,5 +1,5 @@
 //! Function values flowing into typed positions
-//! ([ADR-0037](../../../../../docs/decisions/0037-surface-forks.md) section 4).
+//! ([ADR-0037] section 4).
 
 use crate::ast::ExprId;
 use crate::check::transaction::copy::{BeforeImage, charge_before_image};

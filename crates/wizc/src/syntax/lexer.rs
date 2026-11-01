@@ -1450,7 +1450,7 @@ pub(crate) fn hidden(character: char) -> Option<(&'static str, &'static str)> {
         '\u{2060}' => Some(("a word joiner", NOTHING)),
         '\u{FEFF}' => Some(("a byte-order mark away from the start of the file", NOTHING)),
         '\u{2061}'..='\u{2064}' => Some(("an invisible operator", NOTHING)),
-        // ADR-0138: viewers break the line here; the lexer never saw a newline.
+        // Viewers break the line here; the lexer never saw a newline ([ADR-0138]).
         '\u{2028}' => Some(("a line separator", "renders as a line break")),
         '\u{2029}' => Some(("a paragraph separator", "renders as a line break")),
         '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' => Some(("a Hangul filler", NOTHING)),

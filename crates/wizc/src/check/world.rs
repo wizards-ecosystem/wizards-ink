@@ -608,7 +608,7 @@ pub enum TypeDef {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ValueDef {
     /// One name, one or more functions, resolved on the first argument's
-    /// type ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2).
+    /// type ([ADR-0037] §2).
     Fns(FunctionSet),
     Const(ConstId),
     Builtins(Vec<BuiltinId>),

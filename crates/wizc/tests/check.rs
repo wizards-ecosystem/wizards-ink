@@ -904,7 +904,7 @@ fn a_labeled_variant_takes_the_struct_rules() {
     }
 }
 
-/// [ADR-0156]: the base moves whole, so a linear field it still holds cannot be replaced.
+/// The base moves whole, so a linear field it still holds cannot be replaced ([ADR-0156]).
 #[test]
 fn a_struct_update_starts_with_its_base() {
     for source in [

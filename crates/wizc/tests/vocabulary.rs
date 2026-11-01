@@ -178,7 +178,7 @@ fn identifiers_the_lexer_refuses_are_all_spelled_out() {
     }
 }
 
-/// Actors and `Shared<T>` are M6 under ADR-0135, and foreign code has two boundaries under ADR-0128.
+/// Actors and `Shared<T>` are M6 under [ADR-0135], and foreign code has two boundaries under [ADR-0128].
 #[test]
 fn a_reserved_word_names_its_current_record() {
     let cases: [(&str, &str, &[&str]); 5] = [

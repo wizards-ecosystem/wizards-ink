@@ -488,7 +488,7 @@ fn import_binding_and_module_renames_are_distinct_transactions() {
     assert!(module_change.renames[0].new_file.ends_with("entities.wzi"));
 }
 
-/// [ADR-0136]: a rename writes the `as` it now needs and removes one that repeats the segment.
+/// A rename writes the `as` it now needs and removes one that repeats the segment ([ADR-0136]).
 #[test]
 fn implicit_import_bindings_rename_like_written_ones() {
     let root = implicit_project(include_str!(

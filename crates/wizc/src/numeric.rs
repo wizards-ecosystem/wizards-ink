@@ -1,5 +1,5 @@
 //! The fixed-width integer and raw IEEE domains, which every backend computes through this module
-//! ([ADR-0134](../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md), [ADR-0157](../../../docs/decisions/0157-numeric-domains-preserve-their-values.md)).
+//! ([ADR-0134], [ADR-0157]).
 
 use std::cmp::Ordering;
 use std::fmt;

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// The sections CONTRIBUTING's template requires of every record from ADR-0125 on, in order; earlier records are exempt by that same rule.
+/// The sections CONTRIBUTING's template requires of every record from [ADR-0125] on, in order; earlier records are exempt by that same rule.
 const REQUIRED_SECTIONS: [&str; 9] = [
     "Problem",
     "Program",

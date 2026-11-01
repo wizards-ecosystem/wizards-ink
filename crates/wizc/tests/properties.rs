@@ -4,7 +4,7 @@
 //! 3. **Formatting is idempotent.**
 //! 4. **Success is stable.** Output the formatter accepted is itself formattable.
 //!
-//! Seeds are in the failure messages ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+//! Seeds are in the failure messages ([ADR-0030]).
 
 mod shrink;
 
@@ -500,7 +500,7 @@ fn an_empty_and_a_whitespace_only_file_are_programs() {
 
 #[test]
 fn the_checker_survives_a_program_that_did_not_parse() {
-    // ADR-0029: every parse tree elaborates.
+    // Every parse tree elaborates ([ADR-0029]).
     for text in [
         include_str!(
             "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-01.wzi"

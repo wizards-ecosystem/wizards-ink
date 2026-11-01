@@ -1,5 +1,5 @@
 //! The JSON codecs the compiler derives
-//! ([ADR-0159](../../../../../docs/decisions/0159-json-preserves-optional-states.md)).
+//! ([ADR-0159]).
 
 use crate::ast;
 use crate::check::effects::EffectSet;

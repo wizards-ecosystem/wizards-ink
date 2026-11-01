@@ -1,5 +1,5 @@
 //! What the checker says about interfaces, conformances and the bounds that
-//! name them ([ADR-0133](../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+//! name them ([ADR-0133]).
 
 use std::cell::Cell;
 

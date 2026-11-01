@@ -72,7 +72,7 @@ impl Site {
     }
 }
 
-// ADR-0088 counts by task, so one spawn site reached by two call paths is two owners.
+// [ADR-0088] counts by task, so one spawn site reached by two call paths is two owners.
 #[derive(Clone, Copy, Debug)]
 enum TaskOwner {
     Scope(Site),

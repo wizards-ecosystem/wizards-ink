@@ -1,5 +1,5 @@
-//! The generated-corpus harness ([ADR-0041](../../../docs/decisions/0041-evidence-source.md)): every program through the toolchain on both backends, sorted by what fails.
-//! `generated/programs/*.wzi` is not checked in, so with no population every test here passes and says so ([ADR-0016](../../../docs/decisions/0016-corpus-split-and-gates.md)).
+//! The generated-corpus harness ([ADR-0041]): every program through the toolchain on both backends, sorted by what fails.
+//! `generated/programs/*.wzi` is not checked in, so with no population every test here passes and says so ([ADR-0016]).
 
 use std::path::{Path, PathBuf};
 
@@ -25,7 +25,7 @@ enum Verdict {
 }
 
 impl Verdict {
-    /// Only bucket 1 of ADR-0041's three is mechanically decidable, and this is that decision; the other two need a reader.
+    /// Only bucket 1 of [ADR-0041]'s three is mechanically decidable, and this is that decision; the other two need a reader.
     fn is_compiler_bug(&self) -> bool {
         matches!(
             self,

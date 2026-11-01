@@ -30,7 +30,7 @@ pub struct NativeTier<'program> {
 }
 
 /// `fn main()` on the VM with guest stdout in `out`; `seed` fixes every `std.random` draw
-/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+/// ([ADR-0030]).
 pub fn run_main(
     checked: &Checked,
     units: &[ModuleUnit<'_>],

@@ -46,7 +46,7 @@ pub struct Name {
 #[derive(Clone, Default, Debug)]
 pub struct Module {
     pub items: Vec<Item>,
-    /// The JSON codecs derived after the written items ([ADR-0159](../../../docs/decisions/0159-json-preserves-optional-states.md)).
+    /// The JSON codecs derived after the written items ([ADR-0159]).
     pub derived: Option<Derived>,
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
@@ -222,7 +222,7 @@ pub enum Item {
     Conform(ConformDef),
 }
 
-/// `interface Name<Params> { fn requirement(...) }` ([ADR-0133](../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+/// `interface Name<Params> { fn requirement(...) }` ([ADR-0133]).
 #[derive(Clone, Debug)]
 pub struct InterfaceDef {
     pub docs: String,
@@ -287,7 +287,7 @@ pub struct UsesClause {
     pub span: Span,
 }
 
-/// An unbounded parameter supports only what every type supports (ADR-0012); each bound is written as a type: `Ord`, `Iterator<Int>`.
+/// An unbounded parameter supports only what every type supports ([ADR-0012]); each bound is written as a type: `Ord`, `Iterator<Int>`.
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: Name,
@@ -416,7 +416,7 @@ pub struct Expr {
     pub span: Span,
 }
 
-/// `return`, `break` and `continue` have type `Never` ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)), so they unify with whatever the position wants.
+/// `return`, `break` and `continue` have type `Never` ([ADR-0045]), so they unify with whatever the position wants.
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Missing(Vec<ExprId>),
@@ -425,7 +425,7 @@ pub enum ExprKind {
     Break,
     Continue,
     Return(Option<ExprId>),
-    /// An exact integer; its domain comes from context ([ADR-0157](../../../docs/decisions/0157-numeric-domains-preserve-their-values.md)). A `-` written flush against the digits is part of the literal.
+    /// An exact integer; its domain comes from context ([ADR-0157]). A `-` written flush against the digits is part of the literal.
     Int(Exact),
     Float(FloatLit),
     Bool(bool),
@@ -698,7 +698,7 @@ pub struct Pat {
 #[derive(Clone, Debug)]
 pub enum PatKind {
     Missing(Vec<ExprId>),
-    /// `_` with the arguments it does not take: lowering refuses them, and keeping them lets their names still bind ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    /// `_` with the arguments it does not take: lowering refuses them, and keeping them lets their names still bind ([ADR-0029]).
     Wildcard(Vec<PatId>),
     Path {
         segments: Vec<Name>,

@@ -543,7 +543,7 @@ impl Patterns<'_, '_> {
                 }
                 self.bind_struct_pattern(input, id, type_args, pat_args, span)?;
             }
-            // The pattern still binds its names so the arm's body is checked ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
+            // The pattern still binds its names so the arm's body is checked ([ADR-0029]).
             (other, Some(_), _) => {
                 let shown = self.checker.show(other)?;
                 shown.retire_in(self.checker.budget, |shown| {

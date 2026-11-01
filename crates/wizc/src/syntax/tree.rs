@@ -101,7 +101,7 @@ impl SyntaxTree {
     }
 }
 
-/// Whether a token carries no meaning for the grammar; an unreadable token is not trivia, so it is marked where it stands ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
+/// Whether a token carries no meaning for the grammar; an unreadable token is not trivia, so it is marked where it stands ([ADR-0029]).
 pub fn is_trivia(kind: TokenKind) -> bool {
     matches!(
         kind,

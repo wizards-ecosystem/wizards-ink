@@ -1071,7 +1071,7 @@ fn conditional_patterns_bind_only_when_they_match() {
     );
 }
 
-/// [ADR-0136]: left to right, stopping at the first comparison that fails.
+/// Left to right, stopping at the first comparison that fails ([ADR-0136]).
 #[test]
 fn an_ordering_chain_evaluates_each_operand_once() {
     let output = agree(
@@ -1524,7 +1524,7 @@ fn named_returned_and_stored_ranges_slice_everywhere() {
     );
 }
 
-/// [ADR-0095]: a removal leaves a tombstone; the churn case crosses the threshold where a mis-rebuilt index would show.
+/// A removal leaves a tombstone; the churn case crosses the threshold where a mis-rebuilt index would show ([ADR-0095]).
 #[test]
 fn a_removed_map_entry_leaves_its_neighbours() {
     let output = agree(
@@ -2339,7 +2339,7 @@ fn an_inclusive_range_reaches_its_last_element() {
     assert_eq!(vm, walked, "the backends disagree");
 }
 
-/// ADR-0069: `Ord` on `Float` is numeric; signed zeros compare equal, so stable operations keep the first.
+/// `Ord` on `Float` is numeric; signed zeros compare equal, so stable operations keep the first ([ADR-0069]).
 #[test]
 fn min_and_max_agree_with_less_than() {
     let source =

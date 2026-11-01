@@ -1,4 +1,4 @@
-//! ADR-0137's permit and continuation controls on the native tier's direct calls.
+//! [ADR-0137]'s permit and continuation controls on the native tier's direct calls.
 //! Each control and its success counterpart run natively, natively with memory counters (tree arena off), and on the VM, and all agree.
 #![cfg(not(target_family = "wasm"))]
 

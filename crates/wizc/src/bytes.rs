@@ -1,5 +1,5 @@
 //! The numbers a `Bytes` value reads and writes at an offset, and their byte order
-//! ([ADR-0134](../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
+//! ([ADR-0134]).
 
 use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat, Target};
 

@@ -842,7 +842,7 @@ fn a_serializer_and_decoder_conform_explicitly() {
     );
 }
 
-/// [ADR-0159]: compares a derived codec's output with a handwritten document, then reads it back to the same value.
+/// Compares a derived codec's output with a handwritten document, then reads it back to the same value ([ADR-0159]).
 #[test]
 fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
     let out = agreed_output(

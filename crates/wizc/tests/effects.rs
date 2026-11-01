@@ -1146,7 +1146,7 @@ fn the_fixpoint_is_not_quadratic_in_call_depth() {
     );
 }
 
-/// ADR-0092 and ADR-0093 both move where a name resolves, and capture summaries must follow.
+/// [ADR-0092] and [ADR-0093] both move where a name resolves, and capture summaries must follow.
 #[test]
 fn authority_follows_a_home_module_dot_call_and_an_imported_variant() {
     let modules = [
@@ -1189,7 +1189,7 @@ fn authority_cannot_hide_behind_a_home_module_dot_call() {
     );
 }
 
-/// [ADR-0120]: one name, two callees in one module, so inference follows the fall-through.
+/// One name, two callees in one module, so inference follows the fall-through ([ADR-0120]).
 #[test]
 fn authority_follows_a_shadowed_fall_through() {
     let modules = [
@@ -1507,7 +1507,7 @@ fn an_initializer_cannot_call_a_held_function() {
     );
 }
 
-/// ADR-0169.
+/// [ADR-0169].
 #[test]
 fn an_inout_function_slot_keeps_its_row() {
     for (fixture, expected) in [

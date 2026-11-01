@@ -1,4 +1,4 @@
-//! `f(&x)` is a move, so mutation happens where the value lives ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md), [ADR-0010](../../../docs/decisions/0010-memory-optimized-rc.md)).
+//! `f(&x)` is a move, so mutation happens where the value lives ([ADR-0003], [ADR-0010]).
 //! Both backends are timed, because the gate between them does not measure how long either takes.
 
 use std::time::{Duration, Instant};

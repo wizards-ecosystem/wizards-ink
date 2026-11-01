@@ -1,4 +1,4 @@
-//! The JSON codec of every struct and enum a module that imports `std.json` declares ([ADR-0159](../../../../docs/decisions/0159-json-preserves-optional-states.md)):
+//! The JSON codec of every struct and enum a module that imports `std.json` declares ([ADR-0159]):
 //! a `conform` block generated as Wizzy source and lowered after the written items.
 
 use crate::ast::{Derived, EnumDef, GenericParam, Item, Module, Name, StructDef, Variant};

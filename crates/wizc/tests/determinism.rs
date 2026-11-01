@@ -1,5 +1,5 @@
 //! The determinism rules as tests.
-//! [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md).
+//! [ADR-0030].
 
 use std::fmt::Write as _;
 
@@ -1208,7 +1208,7 @@ fn budgeted_children_replay_their_typed_failure_and_quiescent_cleanup() {
 
 #[test]
 fn a_seed_is_the_whole_of_a_run() {
-    // ADR-0030: scheduling is deterministic already, so randomness is the only other input.
+    // Scheduling is deterministic already, so randomness is the only other input ([ADR-0030]).
     let source =
         include_str!("fixtures/embedded/programs/determinism/a_seed_is_the_whole_of_a_run-01.wzi");
     let first = run_with(source, 42);
@@ -1237,7 +1237,7 @@ fn concurrency_is_reproducible_without_a_seed_at_all() {
     }
 }
 
-/// ADR-0166's acceptance; the tree walker may refuse a snippet that spawns tasks by name.
+/// [ADR-0166]'s acceptance; the tree walker may refuse a snippet that spawns tasks by name.
 #[test]
 #[cfg(not(target_family = "wasm"))]
 fn predictability_keys_hold_on_every_backend() {

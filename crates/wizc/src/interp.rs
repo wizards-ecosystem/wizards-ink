@@ -262,7 +262,7 @@ pub struct TestRun {
     pub failure_detail: Option<Panic>,
 }
 
-/// The entry module's `fn main()`, with guest stdout on `out` and `seed` fixing every `std.random` draw ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+/// The entry module's `fn main()`, with guest stdout on `out` and `seed` fixing every `std.random` draw ([ADR-0030]).
 pub fn run_main(
     checked: &Checked,
     units: &[ModuleUnit<'_>],

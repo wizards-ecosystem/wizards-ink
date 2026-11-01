@@ -1397,7 +1397,7 @@ impl Vm<'_> {
             return Err(self.raise_boxed(module, span, format!("{what} by zero")));
         }
         // `MIN % -1` is 0, which fits
-        // ([ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)).
+        // ([ADR-0013]).
         let value = if remainder {
             Some(x.wrapping_rem(y))
         } else {

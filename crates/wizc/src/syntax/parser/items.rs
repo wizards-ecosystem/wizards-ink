@@ -11,7 +11,7 @@ use super::driver::Rule;
 use super::{Parser, T};
 
 impl Parser<'_, '_, '_> {
-    /// `interface Name<Params> { fn requirement(...) -> T uses ... }` ([ADR-0133](../../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+    /// `interface Name<Params> { fn requirement(...) -> T uses ... }` ([ADR-0133]).
     pub(super) fn interface_item(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.eat(T::Pub)?;

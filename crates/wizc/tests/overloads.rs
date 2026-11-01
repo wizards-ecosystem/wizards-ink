@@ -403,7 +403,7 @@ fn a_qualified_overload_needs_a_resolved_first_argument() {
 
 #[test]
 fn a_module_with_two_resources_can_have_both_consumed_from_outside() {
-    // `std.fs` needs a `FileHandle` and a `Dir` (ADR-0037 §2); UFCS is module-local, so `fs.close(h)` is the only way a consumer ends one.
+    // `std.fs` needs a `FileHandle` and a `Dir` ([ADR-0037] §2); UFCS is module-local, so `fs.close(h)` is the only way a consumer ends one.
     let session = program(&[
         (
             "main",

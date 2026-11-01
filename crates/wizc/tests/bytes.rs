@@ -1,4 +1,4 @@
-//! `Bytes` (G-049, ADR-0134): slices, copy-on-write, file I/O, UTF-8, sends and native fallback.
+//! `Bytes` (G-049, [ADR-0134]): slices, copy-on-write, file I/O, UTF-8, sends and native fallback.
 
 #[path = "support/backends.rs"]
 mod backends;

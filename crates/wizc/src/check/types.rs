@@ -217,7 +217,7 @@ impl Ty {
     }
 }
 
-/// What a call of a function type may exercise ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) section 4).
+/// What a call of a function type may exercise ([ADR-0037] section 4).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Row {
     /// Bare at the top of a declared parameter's type: whatever the argument does.
@@ -538,7 +538,7 @@ impl Unifier {
         self.resolve_settled_prepaid_with(ty, &Controlled(budget))
     }
 
-    /// Binds every variable still free in a type to `Error` ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
+    /// Binds every variable still free in a type to `Error` ([ADR-0029]).
     pub fn mark(&mut self, ty: &Ty) {
         ordinary(self.mark_with(ty, &Ordinary, &UnifierStorage::empty(), || Ty::Error));
     }

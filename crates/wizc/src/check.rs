@@ -1083,7 +1083,7 @@ fn check_all(
     if sound(budget, phase.tables)? {
         phase.check_linearity(recording.as_ref().zip(archive.as_mut()))?;
     }
-    // Effects run on a broken program too ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    // Effects run on a broken program too ([ADR-0029]).
     let report = sound(budget, phase.tables)?;
     let effects = phase.infer_effects(report, recording.as_ref().zip(archive.as_mut()))?;
     if report {

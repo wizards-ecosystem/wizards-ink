@@ -390,7 +390,7 @@ fn a_reused_register_declares_its_own_class() {
     );
 }
 
-/// ADR-0164: in a call, a nested field and a dot-call.
+/// In a call, a nested field and a dot-call ([ADR-0164]).
 #[test]
 fn a_read_loan_leaves_its_sibling_free() {
     everywhere(

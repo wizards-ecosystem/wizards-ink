@@ -1,4 +1,4 @@
-//! A broken file is still a file the compiler has answers about ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+//! A broken file is still a file the compiler has answers about ([ADR-0029]).
 
 use std::fmt::Write as _;
 
@@ -512,7 +512,7 @@ fn one_mistake_is_reported_once() {
     }
 }
 
-/// ADR-0029: the tree elaborates.
+/// The tree elaborates ([ADR-0029]).
 #[test]
 fn the_arguments_of_an_unknown_call_are_still_checked() {
     let source = include_str!(
@@ -580,7 +580,7 @@ fn an_else_on_its_own_line_is_read_anyway() {
     );
 }
 
-/// ADR-0029: the tree elaborates.
+/// The tree elaborates ([ADR-0029]).
 #[test]
 fn an_item_with_no_name_still_has_its_body_checked() {
     for source in [

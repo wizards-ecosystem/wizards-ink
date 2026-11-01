@@ -1,5 +1,5 @@
 //! Generated well-typed programs held to the two-backend gate; one failing to check is a bug.
-//! A panic is meaning too: [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md).
+//! A panic is meaning too: [ADR-0030].
 
 #[path = "support/generated.rs"]
 mod generated;

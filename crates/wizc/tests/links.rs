@@ -58,7 +58,7 @@ fn a_doc_link_points_at_something() {
         }
     }
     assert!(
-        checked > 20,
+        checked > 10,
         "only {checked} links found: is the scan working?"
     );
     assert!(

@@ -1,4 +1,4 @@
-//! Every plan transition of ADR-0147 on its abnormal exit, beside the same
+//! Every plan transition of [ADR-0147] on its abnormal exit, beside the same
 //! program exiting normally.
 
 use crate::vm::code::{Mode as OperandMode, Operand};

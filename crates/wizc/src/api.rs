@@ -774,7 +774,7 @@ pub struct FnEffects {
     pub unknown: bool,
     /// Nominal authority origins with their provenance.
     pub origins: Vec<CaptureOrigin>,
-    /// What its signature claims beyond what it does ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)).
+    /// What its signature claims beyond what it does ([ADR-0034]).
     pub reserved: Vec<String>,
     /// Parameters this function forwards its callers' effects through.
     pub forwards: Vec<String>,
@@ -817,7 +817,7 @@ pub struct Fit {
     pub callable: Option<CallableFacts>,
 }
 
-/// Everything that bears on one gap in a program ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+/// Everything that bears on one gap in a program ([ADR-0029]).
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct HoleContext {
     #[serde(flatten)]

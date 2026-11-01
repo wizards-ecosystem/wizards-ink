@@ -355,7 +355,7 @@ pub(super) fn lower_with_meter(
     })
 }
 
-// An error tree stays one of the pieces: dropping it turns `f(a, x)` into a call with one argument ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+// An error tree stays one of the pieces: dropping it turns `f(a, x)` into a call with one argument ([ADR-0029]).
 fn is_expr_kind(kind: NodeKind) -> bool {
     matches!(
         kind,

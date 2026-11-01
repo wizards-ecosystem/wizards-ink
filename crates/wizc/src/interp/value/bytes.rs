@@ -11,7 +11,6 @@ use super::{Heap, HeapPayload, Value};
 /// Contiguous binary data: shared storage plus this value's window. A slice shares in O(1); a
 /// write to shared storage first copies only the window ([ADR-0134]).
 ///
-/// [ADR-0134]: ../../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md
 #[derive(Clone)]
 pub struct WzBytes {
     storage: Heap<Vec<u8>>,

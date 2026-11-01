@@ -1,5 +1,5 @@
 //! A paragraph claiming a proof names its evidence class.
-//! [ADR-0042](../../../docs/decisions/0042-theory-sequencing.md) §3.
+//! [ADR-0042] §3.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +15,7 @@ const CLAIMS: &[&str] = &[
     "deadlock freedom",
 ];
 
-/// The six classes of ADR-0125 in backticks, and `cited` for a result someone else published.
+/// The six classes of [ADR-0125] in backticks, and `cited` for a result someone else published.
 const CLASSES: &[&str] = &[
     "`implemented`",
     "`tested`",

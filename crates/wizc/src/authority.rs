@@ -29,7 +29,7 @@ pub struct Manifest {
     /// What `wzi test` can do; a `test` block carries no clause of its own.
     pub tests: ManifestCategory,
     pub full_authority: bool,
-    /// Why this manifest might understate: inference reads past a wrong `uses` clause but not an unresolved call ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    /// Why this manifest might understate: inference reads past a wrong `uses` clause but not an unresolved call ([ADR-0029]).
     pub unsound: Option<String>,
 }
 

@@ -1,5 +1,5 @@
 //! `try` across two error types, converted through the prelude's `ConvertsTo`
-//! ([ADR-0158](../../../../../docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
+//! ([ADR-0158]).
 
 use crate::ast::ExprId;
 use crate::check::transaction::copy::{BeforeImage, charge_before_image};

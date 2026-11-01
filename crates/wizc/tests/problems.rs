@@ -1,4 +1,4 @@
-//! The graded algorithm catalogue required by ADR-0068.
+//! The graded algorithm catalogue required by [ADR-0068].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};

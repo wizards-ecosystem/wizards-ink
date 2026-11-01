@@ -72,7 +72,7 @@ pub(super) fn resolve_bounds_after_with<M: DeclarationPolicy>(
     Ok(bounds)
 }
 
-/// The key an item is registered under: its name, or for a name the parser could not read, a key no identifier can spell (ADR-0029).
+/// The key an item is registered under: its name, or for a name the parser could not read, a key no identifier can spell ([ADR-0029]).
 pub fn key_of(name: &ast::Name) -> String {
     ordinary(key_of_with(&Ordinary, name))
 }

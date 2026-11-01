@@ -88,7 +88,7 @@ fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
     None
 }
 
-/// A bare id is a start edge and `(hold)` a hold edge (ADR-0149); any other marker is refused.
+/// A bare id is a start edge and `(hold)` a hold edge ([ADR-0149]); any other marker is refused.
 fn dependencies(cell: &str) -> Result<BTreeSet<String>, String> {
     if cell == "none" {
         return Ok(BTreeSet::new());

@@ -18,7 +18,7 @@ use crate::interp::value::{
 use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
 
-/// The seed a test runs on ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
+/// The seed a test runs on ([ADR-0030]).
 pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;
 
 pub type Flow<T> = Result<T, Box<Signal>>;
@@ -301,7 +301,7 @@ impl<'checked> Interp<'checked> {
                     return Err(self.panic_at(module, span, "modulo by zero"));
                 }
                 // `MIN % -1` is 0, which fits
-                // ([ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)).
+                // ([ADR-0013]).
                 Value::Int(a.wrapping_rem(b))
             }
             Lt => Value::Bool(a < b),
@@ -933,7 +933,7 @@ impl<'checked> Interp<'checked> {
     }
 
     /// `act` on a place's root where it lives, since reading it out first would make the slot a
-    /// second owner and every uniqueness check under it copy ([ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md)).
+    /// second owner and every uniqueness check under it copy ([ADR-0010]).
     fn at_root<T>(
         &mut self,
         frame: &mut Frame,
@@ -1259,7 +1259,7 @@ struct Place {
     span: Span,
 }
 
-/// A seed nobody chose, reported when a program fails ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
+/// A seed nobody chose, reported when a program fails ([ADR-0030]).
 pub fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
