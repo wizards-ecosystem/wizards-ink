@@ -1,4 +1,4 @@
-use crate::ast::{Item, Module};
+use crate::ast::{ExprKind, Item, Module};
 use crate::span::Span;
 
 fn lowered(source: &str) -> Module {
@@ -89,4 +89,29 @@ fn a_module_that_does_not_import_std_json_derives_no_codec() {
     assert!(module.derived.is_none());
     let typed = lowered("import std.json.Value\n\nstruct Point {\n    x: Int\n}\n");
     assert!(typed.derived.is_some());
+}
+
+fn checked_codes(source: &str) -> Vec<&'static str> {
+    let module = crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+    let modules = crate::project::with_prelude(vec![module]).unwrap();
+    crate::project::check_modules(&modules, 0)
+        .unwrap()
+        .module_tables()
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect()
+}
+
+#[test]
+fn an_empty_enum_derives_a_codec_with_no_match_on_its_value() {
+    let source = "import std.json\n\nenum Empty {}\n\nstruct Holder {\n    empty: Empty?\n}\n\nfn main() {}\n";
+    let module = lowered(source);
+    let matches = module
+        .exprs
+        .iter()
+        .filter(|expr| matches!(expr.kind, ExprKind::Match { .. }))
+        .filter(|expr| module.is_derived_span(expr.span))
+        .count();
+    assert_eq!(matches, 1);
+    assert_eq!(checked_codes(source), [] as [&str; 0]);
 }

@@ -146,19 +146,21 @@ impl Writer<'_, '_> {
         let applied = self.applied(&def.name, &def.generics)?;
         let enum_name = &def.name.text;
         self.header(&applied)?;
-        self.line(2, "match value {")?;
-        for variant in &def.variants {
-            self.meter.work(1)?;
-            let name = &variant.name.text;
-            let binders = self.binders(variant)?;
-            self.format_line(3, format_args!("{enum_name}.{name}{binders} => {{"))?;
-            let tag = self.quoted(name)?;
-            self.format_line(4, format_args!("out.open_variant({tag})"))?;
-            self.encode_payload(variant)?;
-            self.line(4, "out.close_object()")?;
-            self.line(3, "}")?;
+        if !def.variants.is_empty() {
+            self.line(2, "match value {")?;
+            for variant in &def.variants {
+                self.meter.work(1)?;
+                let name = &variant.name.text;
+                let binders = self.binders(variant)?;
+                self.format_line(3, format_args!("{enum_name}.{name}{binders} => {{"))?;
+                let tag = self.quoted(name)?;
+                self.format_line(4, format_args!("out.open_variant({tag})"))?;
+                self.encode_payload(variant)?;
+                self.line(4, "out.close_object()")?;
+                self.line(3, "}")?;
+            }
+            self.line(2, "}")?;
         }
-        self.line(2, "}")?;
         self.middle(&applied)?;
         let wanted = self.quoted(enum_name)?;
         self.format_line(
