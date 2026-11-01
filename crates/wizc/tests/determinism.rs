@@ -1024,6 +1024,56 @@ fn main() {
 }
 
 #[test]
+fn an_imprecise_cleanup_leaf_still_counts_for_a_send() {
+    let rejected = r#"
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) uses io {
+    match marker {
+        Marker(name: name) => print(name)
+    }
+}
+
+struct Wrap<T> {
+    inner: T
+}
+
+fn main() uses io {
+    scope deterministic {
+        let channel_of_wraps: Channel<Wrap<Wrap<Marker>>> = channel(1)
+        channel_of_wraps.send(Wrap(inner: Wrap(inner: Marker(name: "a"))))
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-scope"]);
+    let accepted = r#"
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) {
+    match marker {
+        Marker(name: _) => {}
+    }
+}
+
+struct Wrap<T> {
+    inner: T
+}
+
+fn main() {
+    scope deterministic {
+        let channel_of_wraps: Channel<Wrap<Wrap<Marker>>> = channel(1)
+        channel_of_wraps.send(Wrap(inner: Wrap(inner: Marker(name: "a"))))
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

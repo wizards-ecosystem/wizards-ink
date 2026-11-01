@@ -35,9 +35,6 @@ impl<'budget> Checker<'budget, '_> {
         for index in 0..leaves.len {
             self.budget.work(1)?;
             let leaf = self.workspace.cleanup_leaf(leaves, index);
-            if leaf.imprecise {
-                continue;
-            }
             self.read_summary(leaf.close)?;
             if !self.effects.fns[leaf.close.0 as usize].is_authority_free_in(self.budget)? {
                 effectful = Some(leaf.close);
