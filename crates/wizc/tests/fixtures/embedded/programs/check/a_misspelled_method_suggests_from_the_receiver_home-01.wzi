@@ -1,0 +1,11 @@
+pub struct Thing {
+    value: Int
+}
+
+pub fn frobnicate(self: Thing) -> Int {
+    self.value
+}
+
+pub fn thing() -> Thing {
+    Thing(value: 1)
+}

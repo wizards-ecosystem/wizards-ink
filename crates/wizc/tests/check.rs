@@ -46,7 +46,7 @@ fn code_count(codes: &[String], code: &str) -> usize {
     codes.iter().filter(|found| found.as_str() == code).count()
 }
 
-fn imported_module_codes(imported: (&str, &str), main: &str) -> Vec<String> {
+fn imported_module_diagnostics(imported: (&str, &str), main: &str) -> Vec<(String, String)> {
     let imported_module = wizc::lower::lower(imported.1).unwrap();
     let main_module = wizc::lower::lower(main).unwrap();
     let checked = wizc::check::check_program(
@@ -57,7 +57,19 @@ fn imported_module_codes(imported: (&str, &str), main: &str) -> Vec<String> {
         1,
     )
     .unwrap();
-    table_codes(&checked)
+    checked
+        .module_tables()
+        .iter()
+        .flat_map(|tables| &tables.diagnostics)
+        .map(|diagnostic| (diagnostic.code.to_string(), diagnostic.message.clone()))
+        .collect()
+}
+
+fn imported_module_codes(imported: (&str, &str), main: &str) -> Vec<String> {
+    imported_module_diagnostics(imported, main)
+        .into_iter()
+        .map(|(code, _)| code)
+        .collect()
 }
 
 fn assert_clean(source: &str) {
@@ -1782,6 +1794,22 @@ fn a_binder_is_refutable_only_where_it_selects_a_variant() {
         "fixtures/embedded/programs/check/a_binder_is_refutable_only_where_it_selects_a_variant-04.wzi"
     ));
     assert_eq!(code_count(&open_scrutinee, "refutable-binder"), 1);
+}
+
+#[test]
+fn a_misspelled_method_suggests_from_the_receiver_home() {
+    let shapes = include_str!(
+        "fixtures/embedded/programs/check/a_misspelled_method_suggests_from_the_receiver_home-01.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/check/a_misspelled_method_suggests_from_the_receiver_home-02.wzi"
+    );
+    let diagnostics = imported_module_diagnostics(("shapes", shapes), main);
+    let [(code, message)] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(code, "unknown-method");
+    assert!(message.ends_with("Did you mean `frobnicate`?"), "{message}");
 }
 
 #[test]

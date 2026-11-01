@@ -72,7 +72,7 @@ impl Checker<'_> {
         }
         let known = self.known(receiver)?;
         let result = (|| {
-            let home = match receiver {
+            let home = match &known {
                 Ty::Struct(id, _) => Some(self.world.struct_info(*id).module),
                 Ty::Enum(id, _) => Some(self.world.enum_info(*id).module),
                 _ => None,
