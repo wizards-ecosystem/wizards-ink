@@ -647,7 +647,8 @@ pub(crate) fn local_imports(
                     meter,
                     &ty.text,
                     crate::naming::NameClass::UpperCamel,
-                )? {
+                )? || name.text == "std"
+                {
                     continue;
                 }
                 name

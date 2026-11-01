@@ -243,7 +243,8 @@ impl World {
         let (module_path, type_name) = match import.path.split_last() {
             Some((last, prefix))
                 if !prefix.is_empty()
-                    && meter.is_canonical(&last.text, NameClass::UpperCamel)? =>
+                    && meter.is_canonical(&last.text, NameClass::UpperCamel)?
+                    && !matches!(prefix, [root] if root.text == "std") =>
             {
                 (prefix, Some(last.text.as_str()))
             }

@@ -432,6 +432,34 @@ fn a_type_import_never_binds_a_reserved_type_name() {
 }
 
 #[test]
+fn a_std_path_never_names_a_project_module() {
+    let (mut world, main, mut users) = world();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut diagnostics = Vec::new();
+    let project_std = world.register_module("std", &ast::Module::default(), &mut diagnostics);
+    users.insert("std".into(), project_std);
+    let ast = module([import(&["std", "Foo"], None, 0)]);
+    world
+        .resolve_imports_in(
+            &budget,
+            main,
+            &ast,
+            &users,
+            &mut diagnostics,
+            &TableStorage::default(),
+        )
+        .unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "unknown-module");
+    assert!(
+        diagnostics[0]
+            .message
+            .starts_with("`std.Foo` does not exist yet")
+    );
+    assert!(world.module(main).marked_imports.contains("Foo"));
+}
+
+#[test]
 fn ordinary_import_admits_every_owner_before_abnormal_exit() {
     const ADMISSIONS: [u64; 5] = [1, 1, 1, 1, 1];
     let (mut world, main, users) = world();

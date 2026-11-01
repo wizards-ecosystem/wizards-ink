@@ -132,6 +132,24 @@ fn missing_buffer_error_has_exact_and_sticky_request_boundaries() {
 }
 
 #[test]
+fn a_type_import_under_std_loads_no_project_module() {
+    let module = analyze_source(
+        "main",
+        "main.wzi",
+        "import std.Foo
+import alpha.Beta
+"
+        .to_string(),
+    )
+    .unwrap();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        super::local_imports(&request, module.ast()).unwrap(),
+        ["alpha"]
+    );
+}
+
+#[test]
 fn local_import_owners_have_exact_partial_and_cancelled_boundaries() {
     let module = analyze_source(
         "main",
