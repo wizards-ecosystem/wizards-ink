@@ -2207,3 +2207,11 @@ fn a_declaration_is_located_and_named_one_way() {
         Some(name)
     );
 }
+
+#[test]
+fn a_standard_module_offers_its_functions() {
+    let source =
+        include_str!("fixtures/embedded/programs/queries/qualifier_needs_an_identifier-01.wzi");
+    let names = member_names(&session(source), "main.wzi", source, "    fs.", 0);
+    assert!(names.contains(&"exists".to_string()), "{names:?}");
+}

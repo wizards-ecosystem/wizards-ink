@@ -700,7 +700,8 @@ impl Projection<'_, '_> {
             {
                 self.value_symbol(name, definition).map(Some)
             }
-            ValueDef::Builtins(_) | ValueDef::Const(_) | ValueDef::Variant(_, _) => Ok(None),
+            ValueDef::Builtins(_) => self.value_symbol(name, definition).map(Some),
+            ValueDef::Const(_) | ValueDef::Variant(_, _) => Ok(None),
         }
     }
 
