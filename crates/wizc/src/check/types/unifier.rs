@@ -34,7 +34,7 @@ impl Slot {
     }
 }
 
-pub(crate) struct UnifierStorage {
+pub(in crate::check) struct UnifierStorage {
     pub(super) bindings: Cell<u64>,
     pub(super) trail: Cell<u64>,
     pub(super) row_trail: Cell<u64>,
@@ -42,7 +42,7 @@ pub(crate) struct UnifierStorage {
 }
 
 impl UnifierStorage {
-    pub(crate) fn new(unifier: &Unifier) -> Self {
+    pub(in crate::check) fn new(unifier: &Unifier) -> Self {
         assert!(unifier.bindings.is_empty(), "an unbound unifier");
         assert!(!unifier.has_open_transaction(), "a settled unifier");
         Self::empty()

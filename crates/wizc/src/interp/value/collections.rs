@@ -111,15 +111,15 @@ impl WzMap {
     }
 
     /// How many positions the iteration protocol walks, tombstones included.
-    pub(crate) fn physical_len(&self) -> usize {
+    pub(super) fn physical_len(&self) -> usize {
         self.entries.len()
     }
 
-    pub(crate) fn live_at_or_after(&self, at: usize) -> usize {
+    pub(super) fn live_at_or_after(&self, at: usize) -> usize {
         first_live(&self.entries, at.max(self.front))
     }
 
-    pub(crate) fn entry_at(&self, at: usize) -> &(MapKey, Value) {
+    pub(super) fn entry_at(&self, at: usize) -> &(MapKey, Value) {
         self.entries[at].as_ref().expect("a live position")
     }
 
@@ -219,15 +219,15 @@ impl WzSet {
     }
 
     /// How many positions the iteration protocol walks, tombstones included.
-    pub(crate) fn physical_len(&self) -> usize {
+    pub(super) fn physical_len(&self) -> usize {
         self.entries.len()
     }
 
-    pub(crate) fn live_at_or_after(&self, at: usize) -> usize {
+    pub(super) fn live_at_or_after(&self, at: usize) -> usize {
         first_live(&self.entries, at.max(self.front))
     }
 
-    pub(crate) fn element_at(&self, at: usize) -> &MapKey {
+    pub(super) fn element_at(&self, at: usize) -> &MapKey {
         self.entries[at].as_ref().expect("a live position")
     }
 

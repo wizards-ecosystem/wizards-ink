@@ -24,7 +24,7 @@ pub struct SlotEffects {
 }
 
 impl SlotEffects {
-    pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_for(&Controlled(budget))
     }
 
@@ -42,7 +42,7 @@ impl SlotEffects {
         Ok(slots)
     }
 
-    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
+    pub(super) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let mut rebound = Self::new_in(rebind.budget)?;
         for ((owner, slot), effects) in &self.entries {
             rebind.budget.work(1)?;
@@ -61,7 +61,7 @@ impl SlotEffects {
         Ok(rebound)
     }
 
-    pub(crate) fn effects_in(
+    pub(super) fn effects_in(
         &self,
         budget: &dyn Budget,
         key: &SlotKey,
@@ -80,7 +80,7 @@ impl SlotEffects {
         Ok(found)
     }
 
-    pub(crate) fn row_in(
+    pub(super) fn row_in(
         &self,
         budget: &dyn Budget,
         row: u32,
@@ -92,7 +92,7 @@ impl SlotEffects {
     }
 
     /// Whether folding `found` into the row variable `row` grew it.
-    pub(crate) fn absorb_row_in(
+    pub(super) fn absorb_row_in(
         &mut self,
         budget: &dyn Budget,
         row: u32,
@@ -114,7 +114,7 @@ impl SlotEffects {
     }
 
     /// Whether folding `found` into the slot, created empty if new, grew its summary.
-    pub(crate) fn absorb_in(
+    pub(super) fn absorb_in(
         &mut self,
         budget: &dyn Budget,
         key: SlotKey,

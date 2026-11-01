@@ -38,7 +38,7 @@ use limits::{
 };
 
 /// A workspace: one session per program the client has opened.
-pub(crate) struct Service {
+pub(super) struct Service {
     programs: Vec<OpenProgram>,
     buffers: Vec<(String, String)>,
     /// The one most recently opened or edited, for queries with no file.
@@ -49,7 +49,7 @@ pub(crate) struct Service {
 }
 
 impl Service {
-    pub(crate) fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             programs: Vec::new(),
             buffers: Vec::new(),
@@ -59,14 +59,14 @@ impl Service {
         }
     }
 
-    pub(crate) fn within(root: Arc<wizc::project::ConfinedSourceRoot>) -> Self {
+    pub(super) fn within(root: Arc<wizc::project::ConfinedSourceRoot>) -> Self {
         Self {
             root: Some(root),
             ..Self::new()
         }
     }
 
-    pub(crate) fn within_with_request(
+    pub(super) fn within_with_request(
         request: &CompilerRequest,
         root: &Arc<wizc::project::ConfinedSourceRoot>,
     ) -> Result<Self, CompilerError> {
@@ -75,7 +75,7 @@ impl Service {
         Ok(Self::within(Arc::clone(root)))
     }
 
-    pub(crate) fn retirement_work_with_request(
+    pub(super) fn retirement_work_with_request(
         &self,
         request: &CompilerRequest,
     ) -> Result<u64, CompilerError> {
@@ -105,30 +105,30 @@ impl Service {
     }
 
     #[cfg(test)]
-    pub(crate) fn session_of(&self, file: &str) -> Option<&Session> {
+    pub(super) fn session_of(&self, file: &str) -> Option<&Session> {
         self.find(file).map(|index| &self.programs[index].session)
     }
 
-    pub(crate) fn view(&self) -> WorkspaceView<'_> {
+    pub(super) fn view(&self) -> WorkspaceView<'_> {
         WorkspaceView {
             programs: WorkspacePrograms::Published(&self.programs),
             current: self.current,
         }
     }
 
-    pub(crate) fn sessions(&self) -> impl Iterator<Item = &Session> {
+    pub(super) fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.programs.iter().map(|program| &program.session)
     }
 
     #[cfg(test)]
-    pub(crate) fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
+    pub(super) fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let opened = self.open_buffer_with_request(&request, file, source);
         publish_prepared_query(&request, opened)
     }
 
     #[cfg(test)]
-    pub(crate) fn open_buffer_with_request(
+    pub(super) fn open_buffer_with_request(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -138,7 +138,7 @@ impl Service {
     }
 
     #[cfg(test)]
-    pub(crate) fn open_buffer_prepared_with_request<R>(
+    pub(super) fn open_buffer_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -148,7 +148,7 @@ impl Service {
         self.open_buffer_view_prepared_with_request(request, file, source, |_| prepare())
     }
 
-    pub(crate) fn open_buffer_view_prepared_with_request<R>(
+    pub(super) fn open_buffer_view_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -166,14 +166,14 @@ impl Service {
     }
 
     #[cfg(test)]
-    pub(crate) fn close(&mut self, file: &str) -> Result<(), QueryError> {
+    pub(super) fn close(&mut self, file: &str) -> Result<(), QueryError> {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let closed = self.close_with_request(&request, file);
         publish_prepared_query(&request, closed)
     }
 
     #[cfg(test)]
-    pub(crate) fn close_with_request(
+    pub(super) fn close_with_request(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -182,7 +182,7 @@ impl Service {
     }
 
     #[cfg(test)]
-    pub(crate) fn close_prepared_with_request<R>(
+    pub(super) fn close_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -191,7 +191,7 @@ impl Service {
         self.close_view_prepared_with_request(request, file, |_| prepare())
     }
 
-    pub(crate) fn close_view_prepared_with_request<R>(
+    pub(super) fn close_view_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -205,13 +205,13 @@ impl Service {
     }
 
     #[cfg(test)]
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
+    pub(super) fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
         self.call_with_transport(method, params, &[])
     }
 
     /// Permits names owned by a frontend wrapper without copying its payload.
     #[cfg(test)]
-    pub(crate) fn call_with_transport(
+    pub(super) fn call_with_transport(
         &mut self,
         method: &str,
         params: &Value,
@@ -229,7 +229,7 @@ impl Service {
     }
 
     #[cfg(test)]
-    pub(crate) fn call_with_request(
+    pub(super) fn call_with_request(
         &mut self,
         request: &CompilerRequest,
         method: &str,
@@ -244,7 +244,7 @@ impl Service {
         )
     }
 
-    pub(crate) fn open_project_recoverable_prepared_with_request<'request, R>(
+    pub(super) fn open_project_recoverable_prepared_with_request<'request, R>(
         &mut self,
         request: &'request CompilerRequest,
         root: &str,
@@ -257,7 +257,7 @@ impl Service {
         self.open_target_prepared_with_request(request, target, ProjectLoadMode::Recover, prepare)
     }
 
-    pub(crate) fn call_prepared_with_request<'request, R>(
+    pub(super) fn call_prepared_with_request<'request, R>(
         &mut self,
         request: &'request CompilerRequest,
         method: &str,
@@ -281,7 +281,7 @@ impl Service {
     }
 
     #[cfg(test)]
-    pub(crate) fn read_with_request(
+    pub(super) fn read_with_request(
         &self,
         request: &CompilerRequest,
         method: &str,
@@ -294,7 +294,7 @@ impl Service {
         prepare_query_answer(request, answer, |answer| Ok(answer.to_value()))
     }
 
-    pub(crate) fn for_file_with_request(
+    pub(super) fn for_file_with_request(
         &self,
         request: &CompilerRequest,
         file: &str,
@@ -857,22 +857,22 @@ enum WorkspacePrograms<'open_program> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct WorkspaceView<'programs> {
+pub(super) struct WorkspaceView<'programs> {
     programs: WorkspacePrograms<'programs>,
     current: Option<usize>,
 }
 
 impl<'programs> WorkspaceView<'programs> {
-    pub(crate) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'programs>> {
+    pub(super) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'programs>> {
         (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
     }
 
     #[cfg(test)]
-    pub(crate) fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
+    pub(super) fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
         self.get(self.find(file)?)
     }
 
-    pub(crate) fn session_of_with_request(
+    pub(super) fn session_of_with_request(
         self,
         request: &CompilerRequest,
         file: &str,
@@ -883,7 +883,7 @@ impl<'programs> WorkspaceView<'programs> {
         }
     }
 
-    pub(crate) fn positions_with_request<'request>(
+    pub(super) fn positions_with_request<'request>(
         self,
         request: &'request CompilerRequest,
         file: &str,
@@ -906,7 +906,7 @@ impl<'programs> WorkspaceView<'programs> {
         Ok(None)
     }
 
-    pub(crate) fn diagnostics(
+    pub(super) fn diagnostics(
         self,
         request: &CompilerRequest,
     ) -> Result<Vec<FileDiagnostic>, QueryError> {
@@ -1080,7 +1080,7 @@ enum ProjectLoadMode {
 }
 
 #[cfg(test)]
-pub(crate) fn publish_prepared_query<T>(
+pub(super) fn publish_prepared_query<T>(
     request: &CompilerRequest,
     result: Result<T, QueryError>,
 ) -> Result<T, QueryError> {

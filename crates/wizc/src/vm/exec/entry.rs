@@ -84,7 +84,7 @@ impl<'program> Vm<'program> {
         Ok(())
     }
 
-    pub(crate) fn bound_matrix_aggregate(
+    pub(in crate::vm) fn bound_matrix_aggregate(
         &mut self,
         options: crate::vm::fault_matrix::MatrixOptions,
         ordinary: u64,

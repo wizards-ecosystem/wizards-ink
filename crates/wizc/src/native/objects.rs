@@ -250,7 +250,7 @@ impl NativeObject {
     }
 }
 
-pub(crate) enum NativeOwned {
+pub(super) enum NativeOwned {
     Scalar(NativeValue),
     Object(NativeObject),
 }

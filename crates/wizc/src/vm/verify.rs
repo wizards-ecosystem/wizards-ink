@@ -886,7 +886,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-pub(crate) fn verify_enum_variant_arities(program: &Program) -> Result<(), ExecutionError> {
+pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), ExecutionError> {
     let site = Site::default();
     site.require(
         u32::try_from(program.enum_variant_arities.len()).is_ok()

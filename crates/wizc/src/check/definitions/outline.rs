@@ -11,7 +11,7 @@ use crate::compiler_control::materialize::{
 
 use super::identity::{DefinitionKeys, Identity, SourceModule, owned_text, source_slice};
 
-pub(in crate::check) enum Atom {
+pub(super) enum Atom {
     Scalar(u64),
     Text(String),
     Definition(Arc<Identity>),
@@ -64,34 +64,26 @@ impl Outline {
         Ok(handle.create(|| Arc::clone(outline)).into_inner())
     }
 
-    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let atoms = retire::admit(budget, 1, Vec::new)?;
         Ok(owner.create(|| Self { atoms, capacity: 0 }).into_inner())
     }
 
-    pub(in crate::check) fn scalar(
-        &mut self,
-        budget: &dyn Budget,
-        value: u64,
-    ) -> Result<(), CompilerError> {
+    pub(super) fn scalar(&mut self, budget: &dyn Budget, value: u64) -> Result<(), CompilerError> {
         budget.nodes(1)?;
         self.push(budget, retire::admit(budget, 1, || Atom::Scalar(value))?)
     }
 
-    pub(in crate::check) fn text(
-        &mut self,
-        budget: &dyn Budget,
-        text: &str,
-    ) -> Result<(), CompilerError> {
+    pub(super) fn text(&mut self, budget: &dyn Budget, text: &str) -> Result<(), CompilerError> {
         budget.nodes(1)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let text = owned_text(budget, text)?;
         self.push(budget, owner.create(|| Atom::Text(text)).into_inner())
     }
 
-    pub(in crate::check) fn definition(
+    pub(super) fn definition(
         &mut self,
         budget: &dyn Budget,
         key: &Arc<Identity>,
@@ -102,7 +94,7 @@ impl Outline {
         self.push(budget, owner.create(|| Atom::Definition(key)).into_inner())
     }
 
-    pub(in crate::check) fn ty(
+    pub(super) fn ty(
         &mut self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -199,7 +191,7 @@ impl Outline {
         retire::finish(budget, pending, outcome)
     }
 
-    pub(in crate::check) fn effects(
+    pub(super) fn effects(
         &mut self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -212,7 +204,7 @@ impl Outline {
         Ok(())
     }
 
-    pub(in crate::check) fn effect(
+    pub(super) fn effect(
         &mut self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -230,7 +222,7 @@ impl Outline {
         self.text(budget, world.effects.path(effect))
     }
 
-    pub(in crate::check) fn function(
+    pub(super) fn function(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -318,7 +310,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(in crate::check) fn structure(
+    pub(super) fn structure(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -345,7 +337,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(in crate::check) fn enumeration(
+    pub(super) fn enumeration(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -373,7 +365,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(in crate::check) fn interface(
+    pub(super) fn interface(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -403,7 +395,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(in crate::check) fn conformance(
+    pub(super) fn conformance(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -463,7 +455,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(in crate::check) fn constant(
+    pub(super) fn constant(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -475,7 +467,7 @@ impl Outline {
         Ok(output)
     }
 
-    pub(in crate::check) fn constant_signature(
+    pub(super) fn constant_signature(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
@@ -635,11 +627,11 @@ impl Retirement for Outline {
 pub(in crate::check) struct Version {
     pub(in crate::check) key: Arc<Identity>,
     pub(in crate::check) outline: Outline,
-    pub(in crate::check) index: u32,
+    pub(super) index: u32,
 }
 
 impl Version {
-    pub(in crate::check) fn share(
+    pub(super) fn share(
         budget: &dyn Budget,
         version: &Arc<Self>,
     ) -> Result<Arc<Self>, CompilerError> {
@@ -994,7 +986,7 @@ impl Catalog {
         )
     }
 
-    pub(in crate::check) fn dependency_closure<'catalog>(
+    pub(super) fn dependency_closure<'catalog>(
         &'catalog self,
         budget: &dyn Budget,
         outlines: &[&'catalog Outline],

@@ -9,7 +9,7 @@ use crate::native::{
 use crate::span::Span;
 use crate::vm::code::{BodyId, Mode as OperandMode, Operand, Place, Proj, Root, ScalarType};
 
-pub(crate) const SHORT_WITH_BRANCH: &str = "\
+pub(in crate::native) const SHORT_WITH_BRANCH: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     var skipped = 0
@@ -23,7 +23,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const SHORT: &str = "\
+pub(in crate::native) const SHORT: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     for i in 0..100 {
@@ -33,7 +33,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const SHARED_WITH_BRANCH: &str = "\
+pub(in crate::native) const SHARED_WITH_BRANCH: &str = "\
 fn main() uses io {
     var xs = [1, 2, 3, 4, 5, 6, 7, 8]
     let ys = xs
@@ -48,7 +48,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const SHARED: &str = "\
+pub(in crate::native) const SHARED: &str = "\
 fn main() uses io {
     var xs = [1, 2, 3, 4, 5, 6, 7, 8]
     let ys = xs
@@ -59,7 +59,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const SUMMED_WITH_BRANCH: &str = "\
+pub(in crate::native) const SUMMED_WITH_BRANCH: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     var skipped = 0
@@ -75,7 +75,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const SUMMED: &str = "\
+pub(in crate::native) const SUMMED: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     for i in 0..100 {
@@ -87,7 +87,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const NESTED: &str = "\
+pub(in crate::native) const NESTED: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     var rounds = 0
@@ -101,7 +101,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const SEQUENTIAL: &str = "\
+pub(in crate::native) const SEQUENTIAL: &str = "\
 fn main() uses io {
     var xs: List<Int> = []
     for k in 0..2 {
@@ -114,7 +114,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const IN_BOUNDS: &str = "\
+pub(in crate::native) const IN_BOUNDS: &str = "\
 fn main() uses io {
     var xs: List<Int> = []
     for k in 0..8 {
@@ -131,7 +131,7 @@ fn main() uses io {
 }
 ";
 
-pub(crate) const CONTINUATION: &str = "fn same(values: List<Int>) -> List<Int> {
+pub(in crate::native) const CONTINUATION: &str = "fn same(values: List<Int>) -> List<Int> {
     values
 }
 
@@ -197,12 +197,12 @@ fn main() uses io {
 ";
 
 #[derive(PartialEq, Eq, Debug)]
-pub(crate) struct Outcome {
+pub(in crate::native) struct Outcome {
     stdout: String,
     trap: Option<(String, FailureCause, ModuleId, Span)>,
 }
 
-pub(crate) fn compile(source: &str) -> (crate::check::Checked, Program) {
+pub(in crate::native) fn compile(source: &str) -> (crate::check::Checked, Program) {
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.to_string())
             .expect("the fixture analyzes"),
@@ -264,7 +264,7 @@ fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
 }
 
 /// The VM's outcome and the native run's transitions, once both agree on the output and any trap.
-pub(crate) fn compare(
+pub(in crate::native) fn compare(
     program: &Program,
     checked: &crate::check::Checked,
     native: &NativeProgram,

@@ -24,7 +24,7 @@ impl World {
         }
     }
 
-    pub(crate) fn validate_opaque_copy_contracts_in(
+    pub(in crate::check) fn validate_opaque_copy_contracts_in(
         &self,
         budget: &dyn Budget,
         module_id: ModuleId,
@@ -44,7 +44,7 @@ impl World {
         ordinary(self.check_public_signatures_with(&Ordinary, module_id, diagnostics, &()));
     }
 
-    pub(crate) fn check_public_signatures_in(
+    pub(in crate::check) fn check_public_signatures_in(
         &self,
         budget: &dyn Budget,
         module_id: ModuleId,

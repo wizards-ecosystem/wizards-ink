@@ -125,7 +125,7 @@ pub(in crate::check::world) fn nominal<M: Producer, Id>(
     record(meter, || Ok(make(id, children)))
 }
 
-pub(in crate::check::world) fn signature<M: Producer>(
+pub(super) fn signature<M: Producer>(
     meter: &M,
     name: &'static str,
     generics: u32,

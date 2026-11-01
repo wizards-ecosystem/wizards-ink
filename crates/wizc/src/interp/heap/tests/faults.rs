@@ -108,7 +108,7 @@ enum Exit {
 }
 
 /// The platform allocator under this thread's plan: it returns null for the planned allocation.
-pub(crate) unsafe fn planned_alloc(layout: Layout) -> *mut u8 {
+pub(in crate::interp::heap) unsafe fn planned_alloc(layout: Layout) -> *mut u8 {
     let mut plan = PLAN.get();
     plan.allocations += 1;
     let fail = plan.fail_at == Some(plan.allocations);
@@ -127,7 +127,7 @@ pub(crate) unsafe fn planned_alloc(layout: Layout) -> *mut u8 {
 }
 
 /// The platform deallocator, counting every node this thread frees.
-pub(crate) unsafe fn planned_dealloc(ptr: *mut u8, layout: Layout) {
+pub(in crate::interp::heap) unsafe fn planned_dealloc(ptr: *mut u8, layout: Layout) {
     let mut plan = PLAN.get();
     plan.frees += 1;
     PLAN.set(plan);
@@ -135,7 +135,7 @@ pub(crate) unsafe fn planned_dealloc(ptr: *mut u8, layout: Layout) {
     unsafe { std::alloc::dealloc(ptr, layout) }
 }
 
-pub(crate) fn record_root_load() {
+pub(in crate::interp::heap) fn record_root_load() {
     let mut plan = PLAN.get();
     plan.root_loads += 1;
     PLAN.set(plan);

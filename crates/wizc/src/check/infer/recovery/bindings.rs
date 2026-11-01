@@ -155,11 +155,7 @@ impl Bindings {
         Ok(())
     }
 
-    pub(in crate::check::infer) fn resolve(
-        &self,
-        budget: &dyn Budget,
-        name: &str,
-    ) -> CheckResult<Option<&[Span]>> {
+    pub(super) fn resolve(&self, budget: &dyn Budget, name: &str) -> CheckResult<Option<&[Span]>> {
         budget.lookup(u64::try_from(name.len()).map_err(|_| budget.overflow_error())?)?;
         Ok(self
             .active

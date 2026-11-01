@@ -411,7 +411,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn written_hole_with_request(
+    pub(super) fn written_hole_with_request(
         &self,
         request: &CompilerRequest,
         file: &str,
@@ -422,7 +422,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn written_context_with_request(
+    pub(super) fn written_context_with_request(
         &self,
         request: &CompilerRequest,
         file: &str,

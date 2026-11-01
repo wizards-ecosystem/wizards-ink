@@ -219,7 +219,7 @@ where
 
 impl<T: 'static> Journal<T> {
     #[cfg(test)]
-    pub(in crate::check) fn modify<U: Clone + 'static>(
+    pub(super) fn modify<U: Clone + 'static>(
         &mut self,
         at: impl Fn(&mut T) -> &mut U + 'static,
         update: impl FnOnce(&mut U),

@@ -14,7 +14,7 @@ use super::{
 
 impl<'paths> Workspace<'paths> {
     /// Cuts the facts back to the lengths of `mark`, dropping what an unsettled loop turn recorded.
-    pub(crate) fn facts_rewind(
+    pub(in crate::check::determinism) fn facts_rewind(
         &mut self,
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
@@ -64,7 +64,7 @@ impl<'paths> Workspace<'paths> {
         budget.poll()
     }
 
-    pub(crate) fn diagnostic_logged(
+    pub(in crate::check::determinism) fn diagnostic_logged(
         &mut self,
         budget: &dyn Budget,
         module: ModuleId,
@@ -74,27 +74,27 @@ impl<'paths> Workspace<'paths> {
             .map(|_| ())
     }
 
-    pub(crate) fn diagnostic_log_len(&self) -> usize {
+    pub(in crate::check::determinism) fn diagnostic_log_len(&self) -> usize {
         self.diagnostic_log.values.len()
     }
 
-    pub(crate) fn diagnostic_log_pop(
+    pub(in crate::check::determinism) fn diagnostic_log_pop(
         &mut self,
         budget: &dyn Budget,
     ) -> Result<Option<ModuleId>, CompilerError> {
         self.diagnostic_log.pop_shallow(budget)
     }
 
-    pub(crate) fn formula(&self, id: usize) -> ChannelFormula {
+    pub(in crate::check::determinism) fn formula(&self, id: usize) -> ChannelFormula {
         self.formulas.values[id]
     }
 
-    pub(crate) fn formula_params(&self, formula: ChannelFormula) -> &[u32] {
+    pub(in crate::check::determinism) fn formula_params(&self, formula: ChannelFormula) -> &[u32] {
         &self.formula_params.values[formula.params.start..formula.params.start + formula.params.len]
     }
 
     #[cfg(test)]
-    pub(crate) fn emit_canonical_formula(
+    pub(in crate::check::determinism) fn emit_canonical_formula(
         &mut self,
         budget: &dyn Budget,
         always: bool,
@@ -119,7 +119,7 @@ impl<'paths> Workspace<'paths> {
         })
     }
 
-    pub(crate) fn publish_channel_shapes(
+    pub(in crate::check::determinism) fn publish_channel_shapes(
         &mut self,
         budget: &dyn Budget,
         params: &[u32],
@@ -218,11 +218,11 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    pub(crate) fn cleanup_start(&self) -> usize {
+    pub(in crate::check::determinism) fn cleanup_start(&self) -> usize {
         self.cleanup_leaves.values.len()
     }
 
-    pub(crate) fn push_cleanup_leaf(
+    pub(in crate::check::determinism) fn push_cleanup_leaf(
         &mut self,
         budget: &dyn Budget,
         leaf: CleanupLeaf<'paths>,
@@ -231,7 +231,7 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    pub(crate) fn cleanup_segment(
+    pub(in crate::check::determinism) fn cleanup_segment(
         &self,
         budget: &dyn Budget,
         start: usize,
@@ -239,11 +239,15 @@ impl<'paths> Workspace<'paths> {
         self.cleanup_leaves.segment_from(budget, start)
     }
 
-    pub(crate) fn cleanup_leaf(&self, segment: Segment, index: usize) -> CleanupLeaf<'paths> {
+    pub(in crate::check::determinism) fn cleanup_leaf(
+        &self,
+        segment: Segment,
+        index: usize,
+    ) -> CleanupLeaf<'paths> {
         self.cleanup_leaves.values[segment.start + index]
     }
 
-    pub(crate) fn loop_fresh(
+    pub(in crate::check::determinism) fn loop_fresh(
         &self,
         budget: &dyn Budget,
         channel: ChannelId,
@@ -257,7 +261,7 @@ impl<'paths> Workspace<'paths> {
         Ok(anchor.module == of.module && of.start <= anchor.start && anchor.end <= of.end)
     }
 
-    pub(crate) fn reach_init(
+    pub(in crate::check::determinism) fn reach_init(
         &mut self,
         budget: &dyn Budget,
         count: usize,
@@ -269,7 +273,7 @@ impl<'paths> Workspace<'paths> {
         budget.poll()
     }
 
-    pub(crate) fn reach_mark(
+    pub(in crate::check::determinism) fn reach_mark(
         &mut self,
         budget: &dyn Budget,
         function: usize,
@@ -286,11 +290,11 @@ impl<'paths> Workspace<'paths> {
         Ok(changed)
     }
 
-    pub(crate) fn reaches(&self, function: FnId) -> bool {
+    pub(in crate::check::determinism) fn reaches(&self, function: FnId) -> bool {
         self.reaches.values[function.0 as usize]
     }
 
-    pub(crate) fn reach_edge(
+    pub(in crate::check::determinism) fn reach_edge(
         &mut self,
         budget: &dyn Budget,
         caller: usize,
@@ -301,7 +305,10 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    pub(crate) fn propagate_reach(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+    pub(in crate::check::determinism) fn propagate_reach(
+        &mut self,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
         let count =
             u64::try_from(self.reach_edges.values.len()).map_err(|_| budget.overflow_error())?;
         budget.sort(count, 12)?;
@@ -366,7 +373,7 @@ impl<'paths> Workspace<'paths> {
         pending.finish(budget, result)
     }
 
-    pub(crate) fn reach_push(
+    pub(in crate::check::determinism) fn reach_push(
         &mut self,
         budget: &dyn Budget,
         module: ModuleId,
@@ -377,7 +384,7 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    pub(crate) fn reach_pop(
+    pub(in crate::check::determinism) fn reach_pop(
         &mut self,
         budget: &dyn Budget,
     ) -> Result<Option<(ModuleId, ExprId)>, CompilerError> {
@@ -386,7 +393,12 @@ impl<'paths> Workspace<'paths> {
             .map(|step| step.map(|step| (step.module, step.expr)))
     }
 
-    pub(crate) fn facts_start(&self, module: ModuleId, scope: Site, body: ExprId) -> ScopeFacts {
+    pub(in crate::check::determinism) fn facts_start(
+        &self,
+        module: ModuleId,
+        scope: Site,
+        body: ExprId,
+    ) -> ScopeFacts {
         ScopeFacts {
             module,
             scope,
@@ -410,7 +422,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn fact_driver(
+    pub(in crate::check::determinism) fn fact_driver(
         &mut self,
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
@@ -428,7 +440,7 @@ impl<'paths> Workspace<'paths> {
             })
     }
 
-    pub(crate) fn fact_channel(
+    pub(in crate::check::determinism) fn fact_channel(
         &mut self,
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
@@ -459,7 +471,7 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    pub(crate) fn fact_retirement(
+    pub(in crate::check::determinism) fn fact_retirement(
         &mut self,
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
@@ -469,7 +481,7 @@ impl<'paths> Workspace<'paths> {
             .push_tail_segment(budget, &mut facts.retirements, || fact)
     }
 
-    pub(crate) fn fact_unknown(
+    pub(in crate::check::determinism) fn fact_unknown(
         &mut self,
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
@@ -485,7 +497,7 @@ impl<'paths> Workspace<'paths> {
             .push_tail_segment(budget, &mut facts.unknown, || candidate)
     }
 
-    pub(crate) fn canonicalize_facts(
+    pub(in crate::check::determinism) fn canonicalize_facts(
         &mut self,
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
@@ -495,19 +507,35 @@ impl<'paths> Workspace<'paths> {
         self.canonicalize_unknown_facts(budget, facts)
     }
 
-    pub(crate) fn driver_fact(&self, facts: ScopeFacts, index: usize) -> DriverFact {
+    pub(in crate::check::determinism) fn driver_fact(
+        &self,
+        facts: ScopeFacts,
+        index: usize,
+    ) -> DriverFact {
         self.driver_facts.values[facts.drivers.start + index]
     }
 
-    pub(crate) fn channel_fact(&self, facts: ScopeFacts, index: usize) -> ChannelFact {
+    pub(in crate::check::determinism) fn channel_fact(
+        &self,
+        facts: ScopeFacts,
+        index: usize,
+    ) -> ChannelFact {
         self.channel_facts.values[facts.channels.start + index]
     }
 
-    pub(crate) fn retirement_fact(&self, facts: ScopeFacts, index: usize) -> RetirementFact {
+    pub(in crate::check::determinism) fn retirement_fact(
+        &self,
+        facts: ScopeFacts,
+        index: usize,
+    ) -> RetirementFact {
         self.retirement_facts.values[facts.retirements.start + index]
     }
 
-    pub(crate) fn unknown_fact(&self, facts: ScopeFacts, index: usize) -> UnknownFact {
+    pub(in crate::check::determinism) fn unknown_fact(
+        &self,
+        facts: ScopeFacts,
+        index: usize,
+    ) -> UnknownFact {
         self.unknown_facts.values[facts.unknown.start + index]
     }
 

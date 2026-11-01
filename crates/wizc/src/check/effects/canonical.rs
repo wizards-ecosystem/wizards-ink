@@ -97,7 +97,7 @@ impl Effects {
         ordinary(self.clause_for(&Ordinary, set))
     }
 
-    pub(crate) fn clause_in(
+    pub(super) fn clause_in(
         &self,
         budget: &dyn Budget,
         set: &EffectSet,
@@ -105,7 +105,7 @@ impl Effects {
         self.clause_for(&Controlled(budget), set)
     }
 
-    pub(in crate::check) fn clause_for<M: Producer>(
+    pub(super) fn clause_for<M: Producer>(
         &self,
         meter: &M,
         set: &EffectSet,

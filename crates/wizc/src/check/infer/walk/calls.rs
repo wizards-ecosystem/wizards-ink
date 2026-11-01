@@ -49,7 +49,7 @@ struct ContextualReceiver {
 }
 
 impl Walk<'_> {
-    pub(in crate::check::infer) fn method_ufcs(
+    pub(super) fn method_ufcs(
         &mut self,
         expr: ExprId,
         target: CallTarget,

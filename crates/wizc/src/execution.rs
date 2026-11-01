@@ -2,7 +2,7 @@
 
 mod depth;
 
-pub(crate) use depth::{CallDepth, CallOwnership, DepthRefusal};
+pub(super) use depth::{CallDepth, CallOwnership, DepthRefusal};
 
 use std::fmt;
 
@@ -97,8 +97,8 @@ impl std::error::Error for ConfigurationError {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TaskKey {
-    pub(crate) slot: u32,
-    pub(crate) generation: u64,
+    pub(super) slot: u32,
+    pub(super) generation: u64,
 }
 
 impl TaskKey {
@@ -191,7 +191,7 @@ impl FailureCause {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum CallAdmission {
+pub(super) enum CallAdmission {
     Guest,
     Cleanup,
     Synthetic,

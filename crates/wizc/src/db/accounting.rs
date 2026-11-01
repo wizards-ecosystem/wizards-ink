@@ -3,7 +3,7 @@ mod ledger;
 mod plan;
 mod store;
 
-pub(crate) use store::ArenaStore;
+pub(super) use store::ArenaStore;
 #[cfg(test)]
 pub(super) use store::{RELEASE_ON_LEASING_THREAD, observe_returns};
 

@@ -15,7 +15,7 @@ mod statements;
 mod storage;
 
 pub(crate) use observation::{ObservedBinding, ObservedOwnership, observe, retire_observation};
-pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
+pub(super) use storage::ModuleOutput as AnalysisResult;
 
 use std::collections::HashMap;
 
@@ -399,7 +399,7 @@ impl<'budget> Walk<'budget> {
 }
 
 /// Plans a function's body and parameter defaults as if every type parameter had `Copy`.
-pub(in crate::check) fn analyze_assuming_copy(
+pub(super) fn analyze_assuming_copy(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
@@ -421,7 +421,7 @@ pub(in crate::check) fn analyze_assuming_copy(
 }
 
 /// The check of every function and test body, which exposes no partial table update.
-pub(in crate::check) fn check(
+pub(super) fn check(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
@@ -469,7 +469,7 @@ pub(in crate::check) fn check(
     publish(budget, tables, table_storage, output)
 }
 
-pub(in crate::check) fn analyze_definition(
+pub(super) fn analyze_definition(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],

@@ -1,18 +1,18 @@
-pub(crate) mod calls;
-pub(crate) mod captures;
-pub(crate) mod cleanup;
-pub(crate) mod loops;
-pub(crate) mod suspension;
+pub(super) mod calls;
+pub(super) mod captures;
+pub(super) mod cleanup;
+pub(super) mod loops;
+pub(super) mod suspension;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum ReturnKind {
+pub(super) enum ReturnKind {
     Tail,
     EarlyOk,
     EarlyErr,
 }
 
 impl ReturnKind {
-    pub(crate) fn mode(self) -> i64 {
+    pub(super) fn mode(self) -> i64 {
         match self {
             Self::Tail => 0,
             Self::EarlyOk => 1,
@@ -22,7 +22,7 @@ impl ReturnKind {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Case {
+pub(super) struct Case {
     pub seed: u64,
     pub booleans: [bool; 3],
     pub return_kind: ReturnKind,
@@ -32,7 +32,7 @@ pub(crate) struct Case {
 }
 
 #[derive(PartialEq, Eq, Debug)]
-pub(crate) struct Observation {
+pub(super) struct Observation {
     pub events: Vec<u8>,
     pub packed: i64,
     pub guard: bool,
@@ -42,7 +42,7 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
-    pub(crate) fn output(&self) -> String {
+    pub(super) fn output(&self) -> String {
         let mut output = String::new();
         for event in &self.events {
             output.push_str(&format!("e:{event}\n"));
@@ -128,7 +128,7 @@ enum Phase {
     Continue(Result<i64, i64>),
 }
 
-pub(crate) fn cases() -> Vec<Case> {
+pub(super) fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for mask in 0..8 {
         for return_kind in [ReturnKind::Tail, ReturnKind::EarlyOk, ReturnKind::EarlyErr] {
@@ -149,7 +149,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases
 }
 
-pub(crate) fn evaluate(case: &Case) -> Observation {
+pub(super) fn evaluate(case: &Case) -> Observation {
     assert!(case.indices.iter().all(|index| *index < 2));
     let mut phase = Phase::Callee;
     let mut events = Vec::new();

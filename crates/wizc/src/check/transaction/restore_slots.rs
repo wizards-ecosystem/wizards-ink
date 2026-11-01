@@ -59,7 +59,7 @@ impl MapStorage {
         self.reserve(budget, values, usize::from(new_entry))
     }
 
-    pub(in crate::check) fn reserve_existing<K: Eq + Hash, V>(
+    pub(super) fn reserve_existing<K: Eq + Hash, V>(
         &self,
         budget: &dyn Budget,
         values: &mut HashMap<K, V>,

@@ -65,7 +65,7 @@ impl Retirement for Progress<'_> {
 pub(in crate::check) struct Components {
     pub(in crate::check) members: Vec<Vec<usize>>,
     pub(in crate::check) owners: Vec<usize>,
-    pub(in crate::check) callers: Vec<Vec<usize>>,
+    pub(super) callers: Vec<Vec<usize>>,
 }
 
 impl Retirement for Components {

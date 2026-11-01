@@ -10,7 +10,7 @@ use super::{
 };
 
 impl<'paths> Workspace<'paths> {
-    pub(crate) fn return_frame_push(
+    pub(in crate::check::determinism) fn return_frame_push(
         &mut self,
         budget: &dyn Budget,
         parent: ReturnStackId,
@@ -23,7 +23,7 @@ impl<'paths> Workspace<'paths> {
             .map(Some)
     }
 
-    pub(crate) fn return_frame_add(
+    pub(in crate::check::determinism) fn return_frame_add(
         &mut self,
         budget: &dyn Budget,
         frame: ReturnStackId,
@@ -41,7 +41,7 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    pub(crate) fn return_frame_pop(
+    pub(in crate::check::determinism) fn return_frame_pop(
         &mut self,
         budget: &dyn Budget,
         frame: ReturnStackId,
@@ -54,7 +54,7 @@ impl<'paths> Workspace<'paths> {
         Ok((value, frame.parent))
     }
 
-    pub(crate) fn return_frame_discard(
+    pub(in crate::check::determinism) fn return_frame_discard(
         &self,
         budget: &dyn Budget,
         frame: ReturnStackId,
@@ -68,7 +68,7 @@ impl<'paths> Workspace<'paths> {
         Ok(parent)
     }
 
-    pub(crate) fn site_stack_push(
+    pub(in crate::check::determinism) fn site_stack_push(
         &mut self,
         budget: &dyn Budget,
         parent: SiteStackId,
@@ -79,15 +79,15 @@ impl<'paths> Workspace<'paths> {
             .map(Some)
     }
 
-    pub(crate) fn site_stack_top(&self, stack: SiteStackId) -> Option<Site> {
+    pub(in crate::check::determinism) fn site_stack_top(&self, stack: SiteStackId) -> Option<Site> {
         stack.map(|id| self.site_stacks.values[id].site)
     }
 
-    pub(crate) fn site_stack_pop(&self, stack: SiteStackId) -> SiteStackId {
+    pub(in crate::check::determinism) fn site_stack_pop(&self, stack: SiteStackId) -> SiteStackId {
         stack.and_then(|id| self.site_stacks.values[id].parent)
     }
 
-    pub(crate) fn fn_stack_contains(
+    pub(in crate::check::determinism) fn fn_stack_contains(
         &self,
         budget: &dyn Budget,
         stack: FnStackId,
@@ -106,7 +106,7 @@ impl<'paths> Workspace<'paths> {
         Ok(self.memberships.get(budget, members, function.0)?.is_some())
     }
 
-    pub(crate) fn fn_stack_push(
+    pub(in crate::check::determinism) fn fn_stack_push(
         &mut self,
         budget: &dyn Budget,
         parent: FnStackId,
@@ -141,11 +141,11 @@ impl<'paths> Workspace<'paths> {
         Ok(Some(index))
     }
 
-    pub(crate) fn fn_stack_pop(&self, stack: FnStackId) -> FnStackId {
+    pub(in crate::check::determinism) fn fn_stack_pop(&self, stack: FnStackId) -> FnStackId {
         stack.and_then(|id| self.fn_stacks.values[id].parent)
     }
 
-    pub(crate) fn type_stack_push(
+    pub(in crate::check::determinism) fn type_stack_push(
         &mut self,
         budget: &dyn Budget,
         parent: TypeStackId,
@@ -156,15 +156,15 @@ impl<'paths> Workspace<'paths> {
             .map(Some)
     }
 
-    pub(crate) fn type_stack_top(&self, stack: TypeStackId) -> Segment {
+    pub(in crate::check::determinism) fn type_stack_top(&self, stack: TypeStackId) -> Segment {
         stack.map_or(Segment::EMPTY, |id| self.type_stacks.values[id].args)
     }
 
-    pub(crate) fn type_stack_pop(&self, stack: TypeStackId) -> TypeStackId {
+    pub(in crate::check::determinism) fn type_stack_pop(&self, stack: TypeStackId) -> TypeStackId {
         stack.and_then(|id| self.type_stacks.values[id].parent)
     }
 
-    pub(crate) fn nominal_push(
+    pub(in crate::check::determinism) fn nominal_push(
         &mut self,
         budget: &dyn Budget,
         parent: NominalStackId,
@@ -210,7 +210,7 @@ impl<'paths> Workspace<'paths> {
         Ok(Some(index))
     }
 
-    pub(crate) fn nominal_contains(
+    pub(in crate::check::determinism) fn nominal_contains(
         &self,
         budget: &dyn Budget,
         stack: NominalStackId,
@@ -234,7 +234,7 @@ impl<'paths> Workspace<'paths> {
         Ok(found.is_some())
     }
 
-    pub(crate) fn push_type_prepaid(
+    pub(in crate::check::determinism) fn push_type_prepaid(
         &mut self,
         budget: &dyn Budget,
         ty: crate::check::types::PrepaidTy,
@@ -245,7 +245,7 @@ impl<'paths> Workspace<'paths> {
         Ok(index)
     }
 
-    pub(crate) fn push_type(
+    pub(in crate::check::determinism) fn push_type(
         &mut self,
         budget: &dyn Budget,
         ty: Ty,
@@ -256,22 +256,22 @@ impl<'paths> Workspace<'paths> {
         Ok(index)
     }
 
-    pub(crate) fn type_ref(&self, ty: TypeRef<'paths>) -> &Ty {
+    pub(in crate::check::determinism) fn type_ref(&self, ty: TypeRef<'paths>) -> &Ty {
         match ty {
             TypeRef::Borrowed(ty) => ty,
             TypeRef::Stored(id) => &self.types.values[id],
         }
     }
 
-    pub(crate) fn type_slice(&self, segment: Segment) -> &[Ty] {
+    pub(in crate::check::determinism) fn type_slice(&self, segment: Segment) -> &[Ty] {
         &self.types.values[segment.start..segment.start + segment.len]
     }
 
-    pub(crate) fn begin_types(&self) -> usize {
+    pub(in crate::check::determinism) fn begin_types(&self) -> usize {
         self.types.values.len()
     }
 
-    pub(crate) fn finish_types(
+    pub(in crate::check::determinism) fn finish_types(
         &self,
         budget: &dyn Budget,
         start: usize,

@@ -1,11 +1,11 @@
 pub mod builtins;
 pub mod eval;
 mod failure;
-pub(crate) mod heap;
+pub(super) mod heap;
 mod key;
 pub mod value;
 
-pub(crate) use crate::execution::CallAdmission;
+pub(super) use crate::execution::CallAdmission;
 
 use std::fmt;
 use std::io::Write;
@@ -113,7 +113,7 @@ pub struct ModuleUnit<'source> {
 }
 
 impl<'source> ModuleUnit<'source> {
-    pub(crate) fn bound(module: &'source crate::project::ModuleData) -> Self {
+    pub(super) fn bound(module: &'source crate::project::ModuleData) -> Self {
         Self {
             name: module.name.clone(),
             path: module.path.clone(),
@@ -147,12 +147,12 @@ pub struct Panic {
     pub span: Span,
     pub stack: Vec<StackEntry>,
     pub suppressed: Vec<Self>,
-    pub(crate) unwind_module: ModuleId,
-    pub(crate) unwind_span: Span,
+    pub(super) unwind_module: ModuleId,
+    pub(super) unwind_span: Span,
 }
 
 impl Panic {
-    pub(crate) fn resource_limit(
+    pub(super) fn resource_limit(
         limit: ResourceLimit,
         module: ModuleId,
         span: Span,
@@ -249,7 +249,7 @@ pub fn run_main(
     production_result(outcome, &stderr)
 }
 
-pub(crate) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<(), String> {
+pub(super) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<(), String> {
     match (outcome.code, outcome.entry_error, outcome.failure) {
         (0, None, None) => Ok(()),
         (_, _, Some(failure)) => Err(failure),
@@ -324,7 +324,7 @@ pub fn run_main_with_profile(
 }
 
 /// What the checked entry ABI takes, the only place a `Caps` is made.
-pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
+pub(super) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
     match entry.abi {
         MainAbi::Ambient => Vec::new(),
         MainAbi::RootCaps => {
@@ -337,7 +337,7 @@ pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -
     }
 }
 
-pub(crate) fn main_outcome(
+pub(super) fn main_outcome(
     result: Result<value::Value, Box<Panic>>,
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -450,7 +450,7 @@ pub fn run_tests_with_profile(
     Ok(TestOutcome { tests })
 }
 
-pub(crate) fn validate_execution(
+pub(super) fn validate_execution(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
 ) -> Result<(), ExecutionError> {

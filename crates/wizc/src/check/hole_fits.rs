@@ -248,7 +248,7 @@ pub(crate) struct HoleFits<'expected> {
 
 impl<'expected> HoleFits<'expected> {
     #[cfg(test)]
-    pub(crate) fn new(
+    pub(super) fn new(
         expected: &'expected Ty,
         allowed: &'expected [String],
         enclosing: Option<&'expected str>,
@@ -271,7 +271,7 @@ impl<'expected> HoleFits<'expected> {
     }
 
     #[cfg(test)]
-    pub(crate) fn accepts(&self, name: &str, effects: &[String]) -> bool {
+    pub(super) fn accepts(&self, name: &str, effects: &[String]) -> bool {
         super::types::materialize::ordinary(self.accepts_for(
             &super::types::materialize::Ordinary,
             name,
@@ -289,7 +289,7 @@ impl<'expected> HoleFits<'expected> {
     }
 
     #[cfg(test)]
-    pub(crate) fn consider(&mut self, candidate: Candidate<'_>) {
+    pub(super) fn consider(&mut self, candidate: Candidate<'_>) {
         super::types::materialize::ordinary(
             self.consider_for(&super::types::materialize::Ordinary, candidate),
         )
@@ -501,7 +501,7 @@ pub(crate) fn prepare_choice_text_transfer(
 }
 
 #[cfg(test)]
-pub(crate) fn retire_choice_collection(
+pub(super) fn retire_choice_collection(
     budget: &dyn Budget,
     choices: Vec<Choice>,
 ) -> Result<(), CompilerError> {

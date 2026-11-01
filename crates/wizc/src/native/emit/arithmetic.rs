@@ -30,7 +30,7 @@ pub(super) enum CheckedOp {
     Mul,
 }
 
-pub(crate) fn native_number(program: &Program, index: u32) -> Option<NativeValue> {
+pub(in crate::native) fn native_number(program: &Program, index: u32) -> Option<NativeValue> {
     let number = program.numbers.get(index as usize)?;
     let value = match *number {
         crate::vm::code::Number::Fixed(value) => crate::interp::value::Value::Fixed(value),
@@ -40,7 +40,7 @@ pub(crate) fn native_number(program: &Program, index: u32) -> Option<NativeValue
 }
 
 /// Cranelift has no raw float remainder, so that stays on the VM.
-pub(crate) fn native_numeric(numeric: crate::vm::code::Numeric) -> bool {
+pub(in crate::native) fn native_numeric(numeric: crate::vm::code::Numeric) -> bool {
     match numeric.kind {
         NumKind::Raw(_) => numeric.op != NumOp::Rem,
         kind => ScalarType::of(kind).is_some(),

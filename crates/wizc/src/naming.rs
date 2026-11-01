@@ -22,7 +22,7 @@ pub fn is_canonical(name: &str, class: NameClass) -> bool {
     result.unwrap_or_else(|never| match never {})
 }
 
-pub(crate) fn is_canonical_in(
+pub(super) fn is_canonical_in(
     budget: &dyn Budget,
     name: &str,
     class: NameClass,
@@ -51,7 +51,7 @@ pub fn canonicalize(name: &str, class: NameClass) -> Option<String> {
     result.unwrap_or_else(|never| match never {})
 }
 
-pub(crate) fn canonicalize_in(
+pub(super) fn canonicalize_in(
     budget: &dyn Budget,
     name: &str,
     class: NameClass,

@@ -60,7 +60,7 @@ impl Request {
     }
 
     #[cfg(test)]
-    pub(crate) fn analyze(
+    pub(super) fn analyze(
         &self,
         db: &dyn Db,
         module: ModuleFile,

@@ -576,14 +576,14 @@ impl<'out> Server<'out> {
 }
 
 #[cfg(test)]
-pub(crate) fn run(
+pub(super) fn run(
     input: impl BufRead + Send + 'static,
     out: &mut dyn Write,
 ) -> std::io::Result<()> {
     run_with_profile(CompilerProfile::default(), input, out)
 }
 
-pub(crate) fn run_with_profile(
+pub(super) fn run_with_profile(
     profile: CompilerProfile,
     input: impl BufRead + Send + 'static,
     out: &mut dyn Write,

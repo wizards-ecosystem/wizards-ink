@@ -8,7 +8,7 @@ pub(super) mod rebind;
 
 pub(super) use body::BodyResult;
 pub(super) use dependencies::LookupRecorder;
-pub(crate) use identity::SourceModule;
+pub(super) use identity::SourceModule;
 
 use std::collections::HashMap;
 use std::fmt;

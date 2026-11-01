@@ -15,7 +15,7 @@ use super::{Request, RequestLease};
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(in crate::db) struct AdmittedSource {
     pub(in crate::db) file: Arc<str>,
-    pub(in crate::db) text: Arc<str>,
+    pub(super) text: Arc<str>,
 }
 
 #[derive(Default)]
@@ -256,7 +256,7 @@ enum FilePlan {
 }
 
 impl Request {
-    pub(in crate::db) fn source_admission(
+    pub(super) fn source_admission(
         &self,
         path: &str,
         text: &str,
@@ -264,7 +264,7 @@ impl Request {
         self.admitting(text)?.admit(&self.control, path, text)
     }
 
-    pub(in crate::db::operation) fn immutable_source_admission(
+    pub(super) fn immutable_source_admission(
         &self,
         path: Arc<str>,
         text: Arc<str>,

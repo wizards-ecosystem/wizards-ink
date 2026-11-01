@@ -152,7 +152,7 @@ impl WzList {
         value
     }
 
-    pub(crate) fn sort_by(&mut self, compare: impl FnMut(&Value, &Value) -> Ordering) {
+    pub(super) fn sort_by(&mut self, compare: impl FnMut(&Value, &Value) -> Ordering) {
         self.as_mut_slice().sort_by(compare);
     }
 
@@ -472,14 +472,14 @@ impl Value {
         }
     }
 
-    pub(crate) fn int_literal(value: Exact, ty: Option<&Ty>) -> Self {
+    pub(super) fn int_literal(value: Exact, ty: Option<&Ty>) -> Self {
         let kind = ty.and_then(Ty::int_kind).unwrap_or(IntKind::I64);
         Self::integer(
             FixedInt::from_exact(kind, value).expect("the checker admits only literals that fit"),
         )
     }
 
-    pub(crate) fn float_literal(value: FloatLit, ty: Option<&Ty>) -> Self {
+    pub(super) fn float_literal(value: FloatLit, ty: Option<&Ty>) -> Self {
         match ty {
             Some(Ty::Raw(FloatKind::F32)) => Self::Raw(RawFloat::from_f32(
                 value
@@ -670,11 +670,11 @@ impl Value {
         Self::Str(WzString::new(text.as_ref()))
     }
 
-    pub(crate) fn character(character: char) -> Self {
+    pub(super) fn character(character: char) -> Self {
         Self::Str(WzString::from_char(character))
     }
 
-    pub(crate) fn interned_str(text: &str) -> Self {
+    pub(super) fn interned_str(text: &str) -> Self {
         if let Some(character) = text.chars().next()
             && character.len_utf8() == text.len()
         {
@@ -1042,15 +1042,15 @@ pub(crate) fn take_field(value: Value, at: usize) -> Value {
     }
 }
 
-pub(crate) fn drain_payload<T: HeapPayload>(payload: &mut T, work: &mut Vec<Value>) {
+pub(super) fn drain_payload<T: HeapPayload>(payload: &mut T, work: &mut Vec<Value>) {
     payload.drain_into(work);
 }
 
-pub(crate) fn reset_payload<T: HeapPayload>(payload: &mut T, value: T) {
+pub(super) fn reset_payload<T: HeapPayload>(payload: &mut T, value: T) {
     payload.reset(value);
 }
 
-pub(crate) fn drain_values(mut work: Vec<Value>) {
+pub(super) fn drain_values(mut work: Vec<Value>) {
     drain_values_for(&mut work, 1024);
     if work.is_empty() {
         return;

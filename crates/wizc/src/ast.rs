@@ -1,5 +1,5 @@
 #[cfg(debug_assertions)]
-pub(crate) mod invariants;
+pub(super) mod invariants;
 mod walk;
 
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ pub struct ClosureId {
 }
 
 impl ClosureId {
-    pub(crate) fn new(owner: ItemId, ordinal: u32) -> Self {
+    pub(super) fn new(owner: ItemId, ordinal: u32) -> Self {
         Self { owner, ordinal }
     }
 }
@@ -120,7 +120,7 @@ impl Module {
         }
     }
 
-    pub(crate) fn cut_short_in(
+    pub(super) fn cut_short_in(
         &self,
         budget: &dyn crate::compiler_control::materialize::Budget,
         id: ExprId,
@@ -141,7 +141,7 @@ impl Module {
         self.closure_exprs[&id]
     }
 
-    pub(crate) fn record_closure(&mut self, expr: ExprId, id: ClosureId) {
+    pub(super) fn record_closure(&mut self, expr: ExprId, id: ClosureId) {
         assert!(
             self.closure_ids.insert(expr, id).is_none(),
             "one closure identity per expression"
@@ -152,7 +152,7 @@ impl Module {
         );
     }
 
-    pub(crate) fn reserve_closure_metadata(
+    pub(super) fn reserve_closure_metadata(
         &mut self,
         meter: &crate::db::phase::PhaseMeter<'_>,
         capacity: &mut [u64; 2],
@@ -166,7 +166,7 @@ impl Module {
         meter.reserve_map(&mut self.closure_exprs, &mut capacity[1], required)
     }
 
-    pub(crate) fn reserve_cut_short_metadata(
+    pub(super) fn reserve_cut_short_metadata(
         &mut self,
         meter: &crate::db::phase::PhaseMeter<'_>,
         capacity: &mut u64,

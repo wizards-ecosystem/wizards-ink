@@ -8,14 +8,14 @@ use super::{
 };
 
 impl Workspace<'_> {
-    pub(crate) fn begin_captures(
+    pub(in crate::check::determinism) fn begin_captures(
         &self,
         budget: &dyn Budget,
     ) -> Result<BindingBatch, CompilerError> {
         BindingBatch::new(budget)
     }
 
-    pub(crate) fn push_capture(
+    pub(in crate::check::determinism) fn push_capture(
         &self,
         budget: &dyn Budget,
         captures: &mut BindingBatch,
@@ -64,7 +64,7 @@ impl Workspace<'_> {
         }
     }
 
-    pub(crate) fn env_from_capture_build(
+    pub(in crate::check::determinism) fn env_from_capture_build(
         &mut self,
         budget: &dyn Budget,
         captures: BindingBatch,
@@ -86,7 +86,7 @@ impl Workspace<'_> {
         ))
     }
 
-    pub(crate) fn env_from_captures(
+    pub(in crate::check::determinism) fn env_from_captures(
         &mut self,
         budget: &dyn Budget,
         captures: CaptureSnapshot,
@@ -106,7 +106,7 @@ impl Workspace<'_> {
         ))
     }
 
-    pub(crate) fn env_local(
+    pub(in crate::check::determinism) fn env_local(
         &self,
         budget: &dyn Budget,
         env: EnvId,
@@ -117,7 +117,7 @@ impl Workspace<'_> {
             .map(|binding| binding.value))
     }
 
-    pub(crate) fn env_local_callable(
+    pub(in crate::check::determinism) fn env_local_callable(
         &self,
         budget: &dyn Budget,
         env: EnvId,
@@ -128,7 +128,7 @@ impl Workspace<'_> {
             .map(|binding| binding.callable))
     }
 
-    pub(crate) fn env_local_born(
+    pub(in crate::check::determinism) fn env_local_born(
         &self,
         budget: &dyn Budget,
         env: EnvId,
@@ -139,7 +139,7 @@ impl Workspace<'_> {
             .and_then(|binding| binding.born))
     }
 
-    pub(crate) fn env_local_parts(
+    pub(in crate::check::determinism) fn env_local_parts(
         &self,
         budget: &dyn Budget,
         env: EnvId,
@@ -150,7 +150,7 @@ impl Workspace<'_> {
             .map_or((None, None), |binding| (binding.value, binding.callable)))
     }
 
-    pub(crate) fn env_capture(
+    pub(in crate::check::determinism) fn env_capture(
         &self,
         budget: &dyn Budget,
         env: EnvId,
@@ -161,7 +161,7 @@ impl Workspace<'_> {
             .map(|binding| binding.value))
     }
 
-    pub(crate) fn env_capture_callable(
+    pub(in crate::check::determinism) fn env_capture_callable(
         &self,
         budget: &dyn Budget,
         env: EnvId,
@@ -172,7 +172,7 @@ impl Workspace<'_> {
             .map(|binding| binding.callable))
     }
 
-    pub(crate) fn env_capture_parts(
+    pub(in crate::check::determinism) fn env_capture_parts(
         &self,
         budget: &dyn Budget,
         env: EnvId,
@@ -183,7 +183,7 @@ impl Workspace<'_> {
             .map(|binding| (binding.value, binding.callable)))
     }
 
-    pub(crate) fn env_bind_local_updates(
+    pub(in crate::check::determinism) fn env_bind_local_updates(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -225,7 +225,7 @@ impl Workspace<'_> {
         self.env_with_local_batch(budget, record, batch)
     }
 
-    pub(crate) fn env_bind_local(
+    pub(in crate::check::determinism) fn env_bind_local(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -240,7 +240,7 @@ impl Workspace<'_> {
         })
     }
 
-    pub(crate) fn env_set_local_value(
+    pub(in crate::check::determinism) fn env_set_local_value(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -254,7 +254,7 @@ impl Workspace<'_> {
         })
     }
 
-    pub(crate) fn env_set_local_callable(
+    pub(in crate::check::determinism) fn env_set_local_callable(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -268,7 +268,7 @@ impl Workspace<'_> {
         })
     }
 
-    pub(crate) fn env_set_local_value_and_callable(
+    pub(in crate::check::determinism) fn env_set_local_value_and_callable(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -283,7 +283,7 @@ impl Workspace<'_> {
         })
     }
 
-    pub(crate) fn env_set_capture_value(
+    pub(in crate::check::determinism) fn env_set_capture_value(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -294,7 +294,7 @@ impl Workspace<'_> {
     }
 
     #[cfg(test)]
-    pub(crate) fn env_set_capture_callable(
+    pub(in crate::check::determinism) fn env_set_capture_callable(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -304,7 +304,7 @@ impl Workspace<'_> {
         self.rebuild_env_capture(budget, env, index, None, Some(callable))
     }
 
-    pub(crate) fn env_set_capture_value_and_callable(
+    pub(in crate::check::determinism) fn env_set_capture_value_and_callable(
         &mut self,
         budget: &dyn Budget,
         env: EnvId,
@@ -316,7 +316,7 @@ impl Workspace<'_> {
     }
 
     /// Whether `wide` holds every binding of `narrow` it has; one it lacks is rebound each turn.
-    pub(crate) fn env_covers(
+    pub(in crate::check::determinism) fn env_covers(
         &self,
         budget: &dyn Budget,
         wide: EnvId,
@@ -351,7 +351,7 @@ impl Workspace<'_> {
     }
 
     /// `head` with every binding `entry` does not cover made unknown, so a growing loop still ends.
-    pub(crate) fn env_widen(
+    pub(in crate::check::determinism) fn env_widen(
         &mut self,
         budget: &dyn Budget,
         entry: EnvId,
@@ -418,7 +418,7 @@ impl Workspace<'_> {
         grown.finish(budget, widened)
     }
 
-    pub(crate) fn env_merge(
+    pub(in crate::check::determinism) fn env_merge(
         &mut self,
         budget: &dyn Budget,
         left: EnvId,

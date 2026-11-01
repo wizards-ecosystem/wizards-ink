@@ -118,7 +118,7 @@ pub(super) fn retire_file_renames(
     })
 }
 
-pub(crate) fn retire_workspace_change(
+pub(in crate::api) fn retire_workspace_change(
     budget: &dyn Budget,
     change: &WorkspaceChange,
 ) -> Result<(), CompilerError> {

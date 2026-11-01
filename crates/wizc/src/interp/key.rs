@@ -118,7 +118,7 @@ impl MapKey {
         values.pop().expect("one value from one key")
     }
 
-    pub(crate) fn root_ref(&self) -> KeyRef<'_> {
+    pub(super) fn root_ref(&self) -> KeyRef<'_> {
         KeyRef {
             arena: &self.arena,
             root: self.root,
@@ -280,13 +280,13 @@ impl fmt::Debug for MapKey {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct KeyRef<'arena> {
+pub(super) struct KeyRef<'arena> {
     arena: &'arena KeyArena,
     root: usize,
 }
 
 impl<'arena> KeyRef<'arena> {
-    pub(crate) fn view(self) -> KeyView<'arena> {
+    pub(super) fn view(self) -> KeyView<'arena> {
         match &self.arena.nodes[self.root] {
             KeyNode::Int(value) => KeyView::Int(*value),
             KeyNode::Fixed(value) => KeyView::Fixed(*value),
@@ -304,7 +304,7 @@ impl<'arena> KeyRef<'arena> {
     }
 
     #[must_use]
-    pub(crate) fn child(self, root: usize) -> Self {
+    pub(super) fn child(self, root: usize) -> Self {
         Self {
             arena: self.arena,
             root,
@@ -312,7 +312,7 @@ impl<'arena> KeyRef<'arena> {
     }
 }
 
-pub(crate) enum KeyView<'text> {
+pub(super) enum KeyView<'text> {
     Int(i64),
     Fixed(FixedInt),
     Str(&'text str),

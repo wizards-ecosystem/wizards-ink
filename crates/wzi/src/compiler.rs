@@ -1,6 +1,6 @@
 mod admission;
 
-pub(crate) use admission::{
+pub(super) use admission::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
     charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
     retire_scalar_owner, scalar_retirement_work,
@@ -12,13 +12,13 @@ use wizc::compiler_control::{
     CompilerAnswer, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
 };
 
-pub(crate) struct Output<'request> {
+pub(super) struct Output<'request> {
     stdout: CompilerAnswer<'request>,
     stderr: CompilerAnswer<'request>,
 }
 
 impl<'request> Output<'request> {
-    pub(crate) fn new(request: &'request CompilerRequest) -> Result<Self, CompilerError> {
+    pub(super) fn new(request: &'request CompilerRequest) -> Result<Self, CompilerError> {
         Ok(Self {
             stdout: request.answer()?,
             stderr: request.answer()?,
@@ -41,32 +41,32 @@ impl<'request> Output<'request> {
     }
 }
 
-pub(crate) struct PreparedOutput {
+pub(super) struct PreparedOutput {
     stdout: String,
     stderr: String,
 }
 
 impl PreparedOutput {
-    pub(crate) fn print(self) {
+    pub(super) fn print(self) {
         print!("{}", self.stdout);
         eprint!("{}", self.stderr);
     }
 
     #[cfg(test)]
-    pub(crate) fn into_parts(self) -> (String, String) {
+    pub(super) fn into_parts(self) -> (String, String) {
         (self.stdout, self.stderr)
     }
 }
 
 #[derive(Clone, Default, Debug, clap::Args)]
-pub(crate) struct CompilerArgs {
+pub(super) struct CompilerArgs {
     /// Compiler limits as a JSON object; omitted fields use the supported defaults
     #[arg(long = "compiler-limits", value_name = "JSON", value_parser = parse_profile)]
     limits: Option<CompilerProfile>,
 }
 
 impl CompilerArgs {
-    pub(crate) fn profile(&self) -> CompilerProfile {
+    pub(super) fn profile(&self) -> CompilerProfile {
         self.limits.unwrap_or_default()
     }
 }

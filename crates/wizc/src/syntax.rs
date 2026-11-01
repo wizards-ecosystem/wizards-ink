@@ -1,6 +1,6 @@
 mod diagnostics;
 #[cfg(debug_assertions)]
-pub(crate) mod invariants;
+pub(super) mod invariants;
 pub mod kind;
 pub mod lexer;
 pub mod parser;
@@ -8,8 +8,8 @@ pub mod token;
 pub mod tree;
 
 pub use diagnostics::diagnostics;
-pub(crate) use diagnostics::diagnostics_with_budget;
-pub(crate) use diagnostics::visit_with_budget;
+pub(super) use diagnostics::diagnostics_with_budget;
+pub(super) use diagnostics::visit_with_budget;
 
 use std::sync::Arc;
 

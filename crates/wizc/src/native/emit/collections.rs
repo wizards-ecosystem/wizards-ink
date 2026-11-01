@@ -95,7 +95,7 @@ pub(super) fn borrow_reg(
 }
 
 /// The owner holds an integer list, shared or not, of at least the length the accesses need.
-pub(crate) fn emit_int_list_guard(
+pub(in crate::native) fn emit_int_list_guard(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     pc: usize,

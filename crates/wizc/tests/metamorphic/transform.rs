@@ -41,7 +41,7 @@ impl Target {
     }
 
     /// The same rewrite of the pieces a shrinker kept, which were at `kept` in the program it was chosen for.
-    pub(crate) fn after_shrinking(&self, kept: &[usize]) -> Option<Self> {
+    pub(super) fn after_shrinking(&self, kept: &[usize]) -> Option<Self> {
         let position = |at: usize| kept.iter().position(|&original| original == at);
         Some(match self {
             Self::Rename { .. } | Self::Inline { .. } => self.clone(),
@@ -86,7 +86,7 @@ fn bound_before(pieces: &[Piece], at: usize) -> Vec<(String, Ty)> {
         .collect()
 }
 
-pub(crate) fn choose_rename(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
+pub(super) fn choose_rename(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
     let mut names: Vec<&str> = Vec::new();
     for name in pieces.iter().flat_map(|piece| piece.code.names()) {
         if !names.contains(&name) {
@@ -104,7 +104,7 @@ pub(crate) fn choose_rename(pieces: &[Piece], rng: &mut impl Choices) -> Option<
 }
 
 /// `to` is a name the program does not contain, so each binding keeps exactly its own reads.
-pub(crate) fn rename(pieces: &[Piece], from: &str, to: &str) -> Option<Vec<Piece>> {
+pub(super) fn rename(pieces: &[Piece], from: &str, to: &str) -> Option<Vec<Piece>> {
     let named = pieces
         .iter()
         .any(|piece| piece.code.names().any(|name| name == from));
@@ -167,7 +167,7 @@ fn next_of_kind(pieces: &[Piece], at: usize) -> Option<usize> {
     (at + 1..pieces.len()).find(|&next| pieces[next].item == pieces[at].item)
 }
 
-pub(crate) fn choose_reorder(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
+pub(super) fn choose_reorder(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
     let pairs: Vec<(usize, usize)> = (0..pieces.len())
         .filter_map(|first| Some((first, next_of_kind(pieces, first)?)))
         .filter(|&(first, second)| independent(&pieces[first], &pieces[second]))
@@ -179,7 +179,7 @@ pub(crate) fn choose_reorder(pieces: &[Piece], rng: &mut impl Choices) -> Option
     Some(Target::Reorder { first, second })
 }
 
-pub(crate) fn reorder(pieces: &[Piece], first: usize, second: usize) -> Option<Vec<Piece>> {
+pub(super) fn reorder(pieces: &[Piece], first: usize, second: usize) -> Option<Vec<Piece>> {
     if first >= pieces.len()
         || next_of_kind(pieces, first) != Some(second)
         || !independent(&pieces[first], &pieces[second])
@@ -210,7 +210,7 @@ fn inlinable(pieces: &[Piece], at: usize) -> Option<&str> {
     (!value.traps && reads(pieces, name, at) == 1).then_some(name.as_str())
 }
 
-pub(crate) fn choose_inline(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
+pub(super) fn choose_inline(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
     let names: Vec<&str> = (0..pieces.len())
         .filter_map(|at| inlinable(pieces, at))
         .collect();
@@ -222,7 +222,7 @@ pub(crate) fn choose_inline(pieces: &[Piece], rng: &mut impl Choices) -> Option<
     })
 }
 
-pub(crate) fn inline(pieces: &[Piece], name: &str) -> Option<Vec<Piece>> {
+pub(super) fn inline(pieces: &[Piece], name: &str) -> Option<Vec<Piece>> {
     let at = (0..pieces.len()).find(|&at| inlinable(pieces, at) == Some(name))?;
     let value = pieces[at].value.clone()?;
     let mut rewritten = pieces.to_vec();
@@ -258,7 +258,7 @@ fn substitute(code: &Code, name: &str, value: &Code) -> Code {
     substituted
 }
 
-pub(crate) fn choose_extract(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
+pub(super) fn choose_extract(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
     let statements = statements(pieces);
     if statements.is_empty() {
         return None;
@@ -282,7 +282,7 @@ fn list(codes: Vec<Code>) -> Code {
 }
 
 /// Read bindings become by-value parameters; a declared binding a later statement reads writes back through `inout` into a `var` the caller declares first; `uses io` exactly when the run prints.
-pub(crate) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
+pub(super) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
     let statements = statements(pieces);
     let start = statements.iter().position(|at| Some(at) == run.first())?;
     if statements.get(start..start + run.len())? != run {
@@ -390,7 +390,7 @@ pub(crate) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
     Some(rewritten)
 }
 
-pub(crate) fn choose_dead_branch(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
+pub(super) fn choose_dead_branch(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
     let statements = statements(pieces);
     let at = statements
         .get(rng.below(statements.len() + 1))
@@ -407,7 +407,7 @@ pub(crate) fn choose_dead_branch(pieces: &[Piece], rng: &mut impl Choices) -> Op
 }
 
 /// A branch no run takes, whose body checks because every binding of `main` it reads is declared before it.
-pub(crate) fn dead_branch(
+pub(super) fn dead_branch(
     pieces: &[Piece],
     at: usize,
     body: &Code,

@@ -173,7 +173,7 @@ impl LookupRecorder {
         )
     }
 
-    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let values = retire::admit(budget, 1, Vec::new)?;
@@ -257,7 +257,7 @@ impl LookupRecorder {
         )
     }
 
-    pub(in crate::check) fn type_path(
+    pub(super) fn type_path(
         &self,
         budget: &dyn Budget,
         module: ModuleId,

@@ -4,7 +4,7 @@
 /// The shortest prefix-closed subsequence of `pieces` that `fails` still accepts.
 /// The chunk size halves after a pass that drops nothing, and the search ends after such a pass at size one.
 /// `fails` answers `false` on a candidate that is no longer a valid program, rather than panicking.
-pub(crate) fn smallest<T: Clone>(pieces: &[T], fails: impl Fn(&[T]) -> bool) -> Vec<T> {
+pub(super) fn smallest<T: Clone>(pieces: &[T], fails: impl Fn(&[T]) -> bool) -> Vec<T> {
     let mut kept = pieces.to_vec();
     let mut chunk = kept.len().div_ceil(2).max(1);
     loop {

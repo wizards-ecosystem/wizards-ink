@@ -6,17 +6,17 @@ mod check_output;
 mod frontend;
 mod input;
 mod intern;
-pub(crate) mod operation;
-pub(crate) mod phase;
+pub(super) mod operation;
+pub(super) mod phase;
 mod queries;
 mod root;
 mod spine;
 
 pub use accounting::ArenaCounts;
-pub(crate) use accounting::{AnalysisPurpose, AnalysisRole};
-pub(crate) use input::{ModuleFile, Program, SourceFile};
-pub(crate) use queries::{single_source, single_source_with_request};
-pub(crate) use spine::Versions;
+pub(super) use accounting::{AnalysisPurpose, AnalysisRole};
+pub(super) use input::{ModuleFile, Program, SourceFile};
+pub(super) use queries::{single_source, single_source_with_request};
+pub(super) use spine::Versions;
 
 use std::fmt;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ pub struct QueryCounts {
 }
 
 #[derive(Default)]
-pub(crate) struct QueryCounters {
+pub(super) struct QueryCounters {
     lex: AtomicU64,
     parse: AtomicU64,
     lower: AtomicU64,
@@ -73,7 +73,7 @@ pub struct SemanticQueryCounts {
     pub shape_component_solves: u64,
 }
 
-pub(crate) trait Db {
+pub(super) trait Db {
     fn query_counters(&self) -> &QueryCounters;
     fn operation_context(&self) -> &operation::OperationContext;
     fn arena_store(&self) -> &Arc<accounting::ArenaStore>;
@@ -81,7 +81,7 @@ pub(crate) trait Db {
 }
 
 #[derive(Default)]
-pub(crate) struct Database {
+pub(super) struct Database {
     counters: QueryCounters,
     operation: operation::OperationContext,
     arenas: Arc<accounting::ArenaStore>,
@@ -90,7 +90,7 @@ pub(crate) struct Database {
 
 #[cfg(test)]
 impl Database {
-    pub(crate) fn query_counts(&self) -> QueryCounts {
+    pub(super) fn query_counts(&self) -> QueryCounts {
         self.counters.snapshot()
     }
 }
@@ -153,13 +153,13 @@ impl RootDatabase {
     }
 
     /// `work` as one use of this database or inside the open one; the opener releases its roots.
-    pub(crate) fn with_database<'db, T>(&'db self, work: impl FnOnce(&'db Database) -> T) -> T {
+    pub(super) fn with_database<'db, T>(&'db self, work: impl FnOnce(&'db Database) -> T) -> T {
         let _use = self.database.uses.open();
         work(&self.database)
     }
 
     /// The database for a session's requests, whose admissions stay until the request drops.
-    pub(crate) fn database(&self) -> &Database {
+    pub(super) fn database(&self) -> &Database {
         &self.database
     }
 }

@@ -148,7 +148,7 @@ pub(super) fn ceilings(
 }
 
 /// The authority in `ground` that no effect of `ceiling` covers.
-pub(in crate::check) fn outside_ceiling(
+pub(super) fn outside_ceiling(
     budget: &dyn Budget,
     world: &World,
     ceiling: &EffectSet,

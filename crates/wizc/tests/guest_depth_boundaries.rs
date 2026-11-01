@@ -72,6 +72,6 @@ fn mutating_iteration_at_typed_depth_refusal_keeps_binder_and_remaining_owners()
 }
 
 mod core_reference {
-    pub(crate) mod cleanup;
-    pub(crate) mod suspension;
+    pub(super) mod cleanup;
+    pub(super) mod suspension;
 }

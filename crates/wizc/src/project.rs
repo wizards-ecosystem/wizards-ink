@@ -12,7 +12,7 @@ mod paths;
 mod provenance;
 mod read;
 
-pub(crate) use analysis::{
+pub(super) use analysis::{
     PreviousCheck, check_modules_recording_with_world_inner, check_path_role_with_request,
     check_role_with_request, input as module_input, prelude as prelude_with_request,
 };
@@ -30,10 +30,10 @@ pub use identity::{
     file_key, file_key_with_request, is_virtual_uri, is_virtual_uri_with_request, same_file,
     same_file_with_request,
 };
-pub(crate) use identity::{
+pub(super) use identity::{
     file_key_arc_with_request, file_key_with_budget, path_text_with_request,
 };
-pub(crate) use loading::{
+pub(super) use loading::{
     ModuleOrigin, append_prelude_with_analyzer, append_prelude_with_analyzer_capacity,
     load_program_with_analyzer, load_project_recoverable_with_analyzer, load_project_with_analyzer,
     local_imports,
@@ -48,20 +48,20 @@ pub use loading::{
     load_project_with_request, load_project_with_sources,
 };
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use loading::{
+pub(super) use loading::{
     load_program_confined_with_analyzer, load_project_confined_with_analyzer,
 };
-pub(crate) use materialize::copy_modules;
+pub(super) use materialize::copy_modules;
 #[doc(hidden)]
 pub use paths::copy_path_with_request;
-pub(crate) use paths::{
+pub(super) use paths::{
     charge_path_retirement_walk, join_path_with_request, path_extension_is_with_request,
     path_file_name_is_with_request, path_file_stem_is_with_request, replace_file_name_with_request,
 };
 pub use paths::{
     module_path_text_with_request, module_stem_text_with_request, path_display_with_request,
 };
-pub(crate) use provenance::AnalysisIdentity;
+pub(super) use provenance::AnalysisIdentity;
 pub use read::{read_source_in_batch_with_request, read_source_with_request};
 
 use std::fmt;
@@ -79,7 +79,7 @@ use crate::lower::Lowered;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
-pub(crate) const MODULE_DATA_RETIREMENT_WORK: u64 = 9;
+pub(super) const MODULE_DATA_RETIREMENT_WORK: u64 = 9;
 
 /// The prelude's reserved display name, not its identity: a host path cannot forge prelude status.
 pub const PRELUDE: &str = "<prelude>";
@@ -242,7 +242,7 @@ pub struct ModuleData {
     pub source: String,
     pub lexed: Arc<Lexed>,
     pub parsed: Arc<Parsed>,
-    pub(crate) lowered: Arc<Lowered>,
+    pub(super) lowered: Arc<Lowered>,
     execution_identity: Arc<AnalysisIdentity>,
     /// The embedded source this module came from instead of a file.
     standard: Option<&'static crate::standard::StandardSource>,
@@ -257,7 +257,7 @@ impl ModuleData {
         crate::interp::ModuleUnit::bound(self)
     }
 
-    pub(crate) fn execution_identity(&self) -> &Arc<AnalysisIdentity> {
+    pub(super) fn execution_identity(&self) -> &Arc<AnalysisIdentity> {
         &self.execution_identity
     }
 
@@ -271,7 +271,7 @@ impl ModuleData {
     }
 
     /// The analyzed input's name: a standard source's own, whatever `name` has since become.
-    pub(crate) fn input_name(&self) -> &str {
+    pub(super) fn input_name(&self) -> &str {
         self.standard.map_or(&self.name, |source| source.name)
     }
 
@@ -286,7 +286,7 @@ impl ModuleData {
 }
 
 #[cfg(test)]
-pub(crate) fn reanalyze_source(
+pub(super) fn reanalyze_source(
     request: &CompilerRequest,
     db: &crate::RootDatabase,
     role: &crate::db::AnalysisRole,
@@ -313,7 +313,7 @@ pub(crate) fn reanalyze_source(
 }
 
 #[cfg(test)]
-pub(crate) fn check_modules_recording_inner(
+pub(super) fn check_modules_recording_inner(
     budget: &dyn crate::compiler_control::materialize::Budget,
     modules: &[ModuleData],
     entry: usize,

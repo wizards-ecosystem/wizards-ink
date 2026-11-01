@@ -64,7 +64,7 @@ impl ModuleData {
         }
     }
 
-    pub(crate) fn validate_analysis(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
+    pub(super) fn validate_analysis(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         budget.work(1)?;
         let original = &self.execution_identity;
         if !text_eq(budget, &self.name, &original.name)?

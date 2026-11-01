@@ -66,7 +66,7 @@ pub(in crate::check) struct Projection {
 }
 
 impl Projection {
-    pub(in crate::check) fn retained_owners(
+    pub(in crate::check::definitions) fn retained_owners(
         &self,
         budget: &dyn Budget,
         counts: &mut crate::check::RetainedSemanticOwners,
@@ -176,7 +176,7 @@ impl Projection {
         Ok(bindings)
     }
 
-    pub(in crate::check) fn resolve_bindings<'current_identity>(
+    pub(in crate::check::definitions) fn resolve_bindings<'current_identity>(
         &self,
         budget: &dyn Budget,
         world: &World,
@@ -212,7 +212,7 @@ impl Projection {
         ))
     }
 
-    pub(in crate::check) fn bindings(
+    pub(in crate::check::definitions) fn bindings(
         &self,
         budget: &dyn Budget,
         catalog: &Catalog,
@@ -255,7 +255,7 @@ impl Projection {
         }
     }
 
-    pub(in crate::check) fn key_count(&self) -> usize {
+    pub(in crate::check::definitions) fn key_count(&self) -> usize {
         self.uses.len()
     }
 
@@ -334,7 +334,7 @@ impl Retirement for Projection {
     }
 }
 
-pub(in crate::check) enum ProjectionBindings<'bindings> {
+pub(in crate::check::definitions) enum ProjectionBindings<'bindings> {
     Borrowed(&'bindings Bindings),
     Owned(Box<Bindings>),
 }
@@ -371,7 +371,7 @@ pub(in crate::check) struct BindingContext<'context> {
 }
 
 impl BindingContext<'_> {
-    pub(in crate::check) fn rebound<T>(
+    pub(in crate::check::definitions) fn rebound<T>(
         self,
         budget: &dyn Budget,
         projection: &Projection,
@@ -413,7 +413,7 @@ pub(in crate::check) struct BodySite<'site> {
 }
 
 impl BodySite<'_> {
-    pub(in crate::check) fn observed<T>(
+    pub(in crate::check::definitions) fn observed<T>(
         self,
         budget: &dyn Budget,
         rebind: impl FnOnce(&Rebinding<'_>) -> Result<T, CompilerError>,
@@ -788,13 +788,13 @@ impl Binder<'_> {
     }
 }
 
-pub(in crate::check) struct BindingCollector {
+pub(in crate::check::definitions) struct BindingCollector {
     uses: RefCell<HashSet<BindingUse>>,
     capacity: Cell<u64>,
 }
 
 impl BindingCollector {
-    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(in crate::check::definitions) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let uses = retire::admit(budget, 1, HashSet::new)?;

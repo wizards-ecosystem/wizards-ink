@@ -21,16 +21,16 @@ pub(in crate::check) enum Kind {
 }
 
 pub(in crate::check) struct Identity {
-    pub(in crate::check) fingerprint: u64,
-    pub(in crate::check) kind: Kind,
-    pub(in crate::check) module: String,
-    pub(in crate::check) name: String,
+    pub(super) fingerprint: u64,
+    pub(super) kind: Kind,
+    pub(super) module: String,
+    pub(super) name: String,
     owner: String,
     dispatch: String,
 }
 
 impl Identity {
-    pub(in crate::check) fn create(
+    pub(super) fn create(
         budget: &dyn Budget,
         kind: Kind,
         module: &str,
@@ -93,7 +93,7 @@ impl Identity {
         Ok(true)
     }
 
-    pub(in crate::check) fn share(
+    pub(super) fn share(
         budget: &dyn Budget,
         identity: &Arc<Self>,
     ) -> Result<Arc<Self>, CompilerError> {
@@ -114,8 +114,8 @@ impl Retirement for Identity {
 }
 
 pub(crate) struct SourceModule<'ast> {
-    pub(crate) ast: &'ast crate::ast::Module,
-    pub(crate) text: &'ast str,
+    pub(in crate::check) ast: &'ast crate::ast::Module,
+    pub(in crate::check) text: &'ast str,
 }
 
 impl Retirement for SourceModule<'_> {
@@ -239,10 +239,10 @@ impl<'names> KeyNames<'names> {
 }
 
 pub(in crate::check) struct DefinitionKeys {
-    pub(in crate::check) modules: Vec<Arc<Identity>>,
+    pub(super) modules: Vec<Arc<Identity>>,
     pub(in crate::check) functions: Vec<Arc<Identity>>,
     pub(in crate::check) constants: Vec<Arc<Identity>>,
-    pub(in crate::check) tests: Vec<Arc<Identity>>,
+    pub(super) tests: Vec<Arc<Identity>>,
     pub(in crate::check) structs: Vec<Arc<Identity>>,
     pub(in crate::check) enums: Vec<Arc<Identity>>,
     pub(in crate::check) interfaces: Vec<Arc<Identity>>,
@@ -251,7 +251,7 @@ pub(in crate::check) struct DefinitionKeys {
 }
 
 impl DefinitionKeys {
-    pub(in crate::check) fn create(
+    pub(super) fn create(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],
@@ -440,17 +440,14 @@ impl Retirement for Arc<Identity> {
     }
 }
 
-pub(in crate::check) fn owned_text(
-    budget: &dyn Budget,
-    value: &str,
-) -> Result<String, CompilerError> {
+pub(super) fn owned_text(budget: &dyn Budget, value: &str) -> Result<String, CompilerError> {
     budget.nodes(1)?;
     let owner = RetirementPermit::new(budget, 1)?;
     let value = copy_text(budget, value)?;
     Ok(owner.create(|| value).into_inner())
 }
 
-pub(in crate::check) fn source_slice<'text>(
+pub(super) fn source_slice<'text>(
     budget: &dyn Budget,
     text: &'text str,
     span: crate::span::Span,

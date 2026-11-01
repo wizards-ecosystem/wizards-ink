@@ -12,11 +12,11 @@ mod verify;
 mod walk;
 mod walker;
 
-pub(in crate::check) use registry::EffectDeclarations;
+pub(super) use registry::EffectDeclarations;
 pub use set::EffectSet;
 pub use slots::SlotEffects;
-pub(in crate::check) use solver::{check, components as recursive_components};
-pub(in crate::check) use summary::OrderedSet;
+pub(super) use solver::{check, components as recursive_components};
+pub(super) use summary::OrderedSet;
 pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 
 use std::collections::HashMap;
@@ -102,16 +102,16 @@ impl Retirement for EffectAnalysis {
     }
 }
 
-pub(in crate::check) struct BodyEffects {
-    pub(in crate::check) summary: FnEffects,
-    pub(in crate::check) slots: SlotEffects,
-    pub(in crate::check) calls: OrderedSet<FnId>,
-    pub(in crate::check) diagnostics: TransferredVec<Diagnostic>,
-    pub(in crate::check) erased: bool,
+pub(super) struct BodyEffects {
+    pub(super) summary: FnEffects,
+    pub(super) slots: SlotEffects,
+    pub(super) calls: OrderedSet<FnId>,
+    pub(super) diagnostics: TransferredVec<Diagnostic>,
+    pub(super) erased: bool,
 }
 
 impl BodyEffects {
-    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
+    pub(super) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let budget = rebind.budget;
         let summary = self.summary.rebound(rebind)?;
         let slots = self.slots.rebound(rebind)?;

@@ -13,10 +13,10 @@ use super::module::AdmittedModule;
 
 /// One admitted program: its modules in order, its entry and its fallback prelude.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(in crate::db) struct AdmittedProgram {
-    pub(in crate::db) modules: Arc<[AdmittedModule]>,
-    pub(in crate::db) entry: usize,
-    pub(in crate::db) implicit_prelude: Option<AdmittedModule>,
+pub(super) struct AdmittedProgram {
+    pub(super) modules: Arc<[AdmittedModule]>,
+    pub(super) entry: usize,
+    pub(super) implicit_prelude: Option<AdmittedModule>,
 }
 
 #[derive(Default)]

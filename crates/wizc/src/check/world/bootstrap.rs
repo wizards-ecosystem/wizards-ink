@@ -193,7 +193,7 @@ impl World {
         ordinary(build(&Ordinary))
     }
 
-    pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(in crate::check) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         build(&Controlled(budget))
     }
 
@@ -201,7 +201,7 @@ impl World {
         ordinary(self.publish_prelude_with(&Ordinary, module_id));
     }
 
-    pub(crate) fn publish_prelude_in(
+    pub(in crate::check) fn publish_prelude_in(
         &mut self,
         budget: &dyn Budget,
         module_id: ModuleId,

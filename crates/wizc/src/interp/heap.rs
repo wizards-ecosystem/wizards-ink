@@ -573,7 +573,7 @@ pub struct Heap<T: 'static> {
 }
 
 impl<T: 'static> Heap<T> {
-    pub(crate) fn new_built(
+    pub(super) fn new_built(
         drain: fn(&mut T, &mut Vec<Value>),
         reset: fn(&mut T, T),
         build: impl FnOnce(Option<T>) -> T,
@@ -607,7 +607,7 @@ impl<T: 'static> Heap<T> {
         }
     }
 
-    pub(crate) fn new_with(
+    pub(super) fn new_with(
         value: T,
         drain: fn(&mut T, &mut Vec<Value>),
         reset: fn(&mut T, T),
@@ -673,7 +673,7 @@ impl<T: 'static> Heap<T> {
         self.word() == 1
     }
 
-    pub(crate) fn strong_count(&self) -> usize {
+    pub(super) fn strong_count(&self) -> usize {
         let word = self.word();
         if word == IMMORTAL {
             IMMORTAL
@@ -713,7 +713,7 @@ impl<T: 'static> Heap<T> {
     }
 
     #[cfg(test)]
-    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+    pub(super) fn ptr_eq(&self, other: &Self) -> bool {
         self.ptr == other.ptr
     }
 
@@ -741,7 +741,7 @@ impl<T: 'static> Heap<T> {
 
 impl Heap<String> {
     /// The process root's node for `text`, published by the first load of that text ([ADR-0146]).
-    pub(crate) fn literal(text: &str) -> Self {
+    pub(super) fn literal(text: &str) -> Self {
         #[cfg(test)]
         tests::faults::record_root_load();
         let found = literal_root().get(text).copied();
@@ -911,7 +911,7 @@ pub(crate) fn deactivate_task() {
     let _ = engine(|engine| engine.active_task = None);
 }
 
-pub(crate) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
+pub(super) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
     if values.is_empty() {
         return Ok(());
     }
@@ -946,7 +946,7 @@ pub(crate) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
 
 /// A chunk to retire this turn, and whether it outlived its thread. Orphans go first: nothing else
 /// will ask for them.
-pub(crate) fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
+pub(super) fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
     let measured = tracking();
     engine(|engine| {
         let (queue, orphaned) = match engine.orphaned.chunks.is_empty() {
@@ -968,7 +968,7 @@ pub(crate) fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
     .flatten()
 }
 
-pub(crate) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
+pub(super) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
     if values.is_empty() {
         return;
     }
@@ -1004,7 +1004,7 @@ pub(crate) fn orphaned_deferred_remains() -> bool {
     .unwrap_or(false)
 }
 
-pub(crate) fn record_deferred_drained(values: usize) {
+pub(super) fn record_deferred_drained(values: usize) {
     count(|counters| {
         counters.deferred_drained += values as u64;
         counters.deferred_turns += 1;
@@ -1012,7 +1012,7 @@ pub(crate) fn record_deferred_drained(values: usize) {
     });
 }
 
-pub(crate) fn record_unbudgeted_drained(values: usize) {
+pub(super) fn record_unbudgeted_drained(values: usize) {
     count(|counters| counters.unbudgeted_drained += values as u64);
 }
 
@@ -1080,18 +1080,18 @@ pub(crate) fn record_cow_clone(elements: usize) {
     });
 }
 
-pub(crate) fn record_byte_slice(retained: usize) {
+pub(super) fn record_byte_slice(retained: usize) {
     count(|counters| {
         counters.byte_slices += 1;
         counters.byte_slice_retained += retained as u64;
     });
 }
 
-pub(crate) fn record_bytes_copied(copied: usize) {
+pub(super) fn record_bytes_copied(copied: usize) {
     count(|counters| counters.bytes_copied += copied as u64);
 }
 
-pub(crate) fn record_immortal_hit() {
+pub(super) fn record_immortal_hit() {
     count(|counters| counters.immortal_hits += 1);
 }
 

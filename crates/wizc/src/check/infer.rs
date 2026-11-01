@@ -21,7 +21,7 @@ mod transactions;
 mod walk;
 
 pub use exclusivity::Seg;
-pub(crate) use resources::{PreparedDiagnosticCapacity, TableStorage};
+pub(super) use resources::{PreparedDiagnosticCapacity, TableStorage};
 
 use std::collections::{HashMap, HashSet};
 
@@ -301,15 +301,15 @@ struct CheckerInput<'input> {
     param_bounds: Vec<TraitSet>,
 }
 
-pub(in crate::check) struct BodyInput<'input> {
-    pub(in crate::check) budget: &'input dyn Budget,
-    pub(in crate::check) world: &'input World,
-    pub(in crate::check) module_id: ModuleId,
-    pub(in crate::check) ast: &'input ast::Module,
-    pub(in crate::check) const_tys: &'input [Ty],
-    pub(in crate::check) tables: ModuleTables,
-    pub(in crate::check) table_storage: &'input TableStorage,
-    pub(in crate::check) lookups: Option<&'input super::definitions::LookupRecorder>,
+pub(super) struct BodyInput<'input> {
+    pub(super) budget: &'input dyn Budget,
+    pub(super) world: &'input World,
+    pub(super) module_id: ModuleId,
+    pub(super) ast: &'input ast::Module,
+    pub(super) const_tys: &'input [Ty],
+    pub(super) tables: ModuleTables,
+    pub(super) table_storage: &'input TableStorage,
+    pub(super) lookups: Option<&'input super::definitions::LookupRecorder>,
 }
 
 impl<'input> BodyInput<'input> {
@@ -912,10 +912,7 @@ inference_checker! {
     }
 }
 
-pub(in crate::check) fn check_fn_body(
-    input: BodyInput<'_>,
-    fn_id: FnId,
-) -> CheckResult<ModuleTables> {
+pub(super) fn check_fn_body(input: BodyInput<'_>, fn_id: FnId) -> CheckResult<ModuleTables> {
     let (budget, world, ast) = (input.budget, input.world, input.ast);
     let info = world.fn_info(fn_id);
     let generics = fn_generic_names(budget, ast, info.body)?;
@@ -979,7 +976,7 @@ pub(in crate::check) fn check_fn_body(
     checker.finish()
 }
 
-pub(in crate::check) fn check_test_body(
+pub(super) fn check_test_body(
     input: BodyInput<'_>,
     test_index: usize,
 ) -> CheckResult<ModuleTables> {
@@ -998,7 +995,7 @@ pub(in crate::check) fn check_test_body(
     checker.finish()
 }
 
-pub(in crate::check) fn check_const_body(
+pub(super) fn check_const_body(
     input: BodyInput<'_>,
     const_id: ConstId,
     value: ExprId,

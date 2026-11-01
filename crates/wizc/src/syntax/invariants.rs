@@ -12,7 +12,7 @@ struct Frame {
     significant: Option<Span>,
 }
 
-pub(crate) fn tree(
+pub(super) fn tree(
     source: &str,
     lexed: &Lexed,
     tree: &SyntaxTree,
@@ -110,7 +110,7 @@ pub(crate) fn tree(
     Ok(next_token == lexed.tokens.len() && next_token > 0 && end as usize == source.len())
 }
 
-pub(crate) fn lexed(
+pub(super) fn lexed(
     source: &str,
     lexed: &Lexed,
     budget: &dyn Budget,

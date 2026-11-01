@@ -608,11 +608,11 @@ impl<'budget> Checker<'budget, '_> {
     }
 }
 
-pub(in crate::check) struct DeterminismReads {
-    pub(in crate::check) bodies: OrderedSet<FnId>,
-    pub(in crate::check) effects: OrderedSet<FnId>,
-    pub(in crate::check) reach_true: OrderedSet<FnId>,
-    pub(in crate::check) reach_false: OrderedSet<FnId>,
+pub(super) struct DeterminismReads {
+    pub(super) bodies: OrderedSet<FnId>,
+    pub(super) effects: OrderedSet<FnId>,
+    pub(super) reach_true: OrderedSet<FnId>,
+    pub(super) reach_false: OrderedSet<FnId>,
 }
 
 impl DeterminismReads {
@@ -665,13 +665,13 @@ impl Retirement for DeterminismReads {
     }
 }
 
-pub(in crate::check) struct BodyDiagnostics {
-    pub(in crate::check) diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
-    pub(in crate::check) reads: DeterminismReads,
+pub(super) struct BodyDiagnostics {
+    pub(super) diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
+    pub(super) reads: DeterminismReads,
 }
 
 impl BodyDiagnostics {
-    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
+    pub(super) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let reads = self.reads.rebound(rebind)?;
         let mut diagnostics = TransferredVec::new(rebind.budget)?;
         for (module, diagnostic) in self.diagnostics.as_slice() {
@@ -712,13 +712,13 @@ impl Retirement for BodyDiagnostics {
     }
 }
 
-pub(in crate::check) struct ReachResult {
-    pub(in crate::check) local: bool,
-    pub(in crate::check) calls: OrderedSet<FnId>,
+pub(super) struct ReachResult {
+    pub(super) local: bool,
+    pub(super) calls: OrderedSet<FnId>,
 }
 
 impl ReachResult {
-    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 2)?;
         let calls = OrderedSet::new_in(budget)?;
@@ -730,7 +730,7 @@ impl ReachResult {
             .into_inner())
     }
 
-    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
+    pub(super) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let mut result = Self::new(rebind.budget)?;
         result.local = self.local;
         for callee in &self.calls {

@@ -23,14 +23,14 @@ pub use builtins::{
     builtin_normal_cleanup_params, builtin_value_cleanup_params,
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
-pub(crate) use conformances::{BoundScope, Entailment};
+pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{
     BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
 };
 pub use declarations::key_of;
 pub use functions::FunctionSet;
-pub(crate) use receiver::{UfcsCandidates, UfcsSelection};
-pub(in crate::check) use type_lowering::TypeLoweringScope;
+pub(super) use receiver::{UfcsCandidates, UfcsSelection};
+pub(super) use type_lowering::TypeLoweringScope;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -48,7 +48,7 @@ use crate::span::Span;
 use resources::ResourceShapes;
 use storage::{ModuleStorage, WorldStorage};
 
-pub(in crate::check) struct RejectedSignature {
+pub(super) struct RejectedSignature {
     pub names: Vec<String>,
     pub bounds: Vec<TraitSet>,
     pub witnesses: Vec<BoundWitness>,
@@ -208,11 +208,11 @@ impl World {
         self.trait_tables.entries()
     }
 
-    pub(in crate::check) fn trait_tables(&self) -> &traits::TableCache {
+    pub(super) fn trait_tables(&self) -> &traits::TableCache {
         &self.trait_tables
     }
 
-    pub(crate) fn is_linear_in(
+    pub(super) fn is_linear_in(
         &self,
         budget: &dyn Budget,
         from: ModuleId,
@@ -402,7 +402,7 @@ impl World {
     }
 
     /// Whether a row admits `effect`: some member of it covers the effect.
-    pub(crate) fn row_admits_in(
+    pub(super) fn row_admits_in(
         &self,
         budget: &dyn Budget,
         row: &EffectRow,
@@ -416,7 +416,7 @@ impl World {
         Ok(false)
     }
 
-    pub(crate) fn builtin_row_in(
+    pub(super) fn builtin_row_in(
         &self,
         budget: &dyn Budget,
         kind: Builtin,
@@ -770,7 +770,7 @@ impl TestInfo {
 }
 
 #[derive(Debug)]
-pub(crate) enum SignatureTypeCheck {
+pub(super) enum SignatureTypeCheck {
     MapKey {
         key: Ty,
         bounds: Vec<TraitSet>,
@@ -821,7 +821,7 @@ pub enum ReceiverUse {
 }
 
 impl ReceiverUse {
-    pub(crate) fn accepts(self, inout: bool) -> bool {
+    pub(super) fn accepts(self, inout: bool) -> bool {
         match self {
             Self::Any => true,
             Self::Read => !inout,

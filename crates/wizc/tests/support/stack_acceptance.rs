@@ -2,7 +2,7 @@ use wizc::api::Session;
 use wizc::stack_profile::{Report, inputs, measure};
 use wizc::{docgen, fmt, project, vm};
 
-pub(crate) fn exercise() -> Vec<Report> {
+pub(super) fn exercise() -> Vec<Report> {
     inputs::cases()
         .into_iter()
         .map(|(label, source)| {

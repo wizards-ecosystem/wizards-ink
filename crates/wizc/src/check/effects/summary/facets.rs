@@ -40,14 +40,14 @@ impl FacetSet {
         ordinary(self.insert_for(&Ordinary, value))
     }
 
-    pub(crate) fn insert_in(
+    pub(in crate::check::effects) fn insert_in(
         &mut self,
         budget: &dyn Budget,
         value: BehaviorFacet,
     ) -> Result<bool, CompilerError> {
         self.insert_for(&Controlled(budget), value)
     }
-    pub(crate) fn contains_in(
+    pub(in crate::check::effects) fn contains_in(
         &self,
         budget: &dyn Budget,
         value: &BehaviorFacet,

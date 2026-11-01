@@ -291,7 +291,7 @@ impl World {
         }
     }
 
-    pub(crate) fn refresh_resource_shapes_in(
+    pub(in crate::check) fn refresh_resource_shapes_in(
         &mut self,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
@@ -329,7 +329,7 @@ impl World {
         self.holds_resource_with_bounds(ty, &[])
     }
 
-    pub(crate) fn holds_resource_in(
+    pub(in crate::check) fn holds_resource_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -342,7 +342,7 @@ impl World {
         ordinary(self.holds_resource_with(ty, bounds, &Ordinary))
     }
 
-    pub(crate) fn holds_resource_with_bounds_in(
+    pub(super) fn holds_resource_with_bounds_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -357,7 +357,7 @@ impl World {
             .collect()
     }
 
-    pub(crate) fn cleanup_params_in(
+    pub(in crate::check) fn cleanup_params_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -373,7 +373,7 @@ impl World {
         }
     }
 
-    pub(crate) fn resolve_resource_cleanups_in(
+    pub(in crate::check) fn resolve_resource_cleanups_in(
         &mut self,
         budget: &dyn Budget,
         module_id: ModuleId,

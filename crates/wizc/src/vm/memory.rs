@@ -10,7 +10,7 @@ mod releases;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use liveness::live_in;
-pub(crate) use physical::{annotate_disposition, annotate_vacancies};
+pub(super) use physical::{annotate_disposition, annotate_vacancies};
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -138,7 +138,7 @@ impl OwnershipFlow {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Acquisition {
+pub(super) struct Acquisition {
     pub pc: usize,
     pub reg: Reg,
     pub binding: bool,
@@ -187,7 +187,7 @@ impl RetainedRegisters<'_> {
     }
 }
 
-pub(crate) fn optimize(program: &mut Program) {
+pub(super) fn optimize(program: &mut Program) {
     strengthen_inout_seating(program);
     let borrowable = borrowable_params(program);
     let load_classes: Vec<_> = program

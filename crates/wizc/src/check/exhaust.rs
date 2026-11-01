@@ -1166,7 +1166,7 @@ impl retire::Retirement for Workspace<'_> {
     }
 }
 
-pub(in crate::check) fn check_match<'world>(
+pub(super) fn check_match<'world>(
     world: &'world World,
     module: ModuleId,
     ast: &'world ast::Module,

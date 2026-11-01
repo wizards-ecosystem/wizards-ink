@@ -93,7 +93,7 @@ pub use failures::{
     FailureMetadata, FailureOrigin, FailureProbe, FailureProbePhase, FailureSite, FailureSiteId,
     FailureSiteKind,
 };
-pub(crate) use failures::{cleanup_boundaries, host_error, panic_boundary, resource_limit};
+pub(super) use failures::{cleanup_boundaries, host_error, panic_boundary, resource_limit};
 pub(crate) use {binary, constant, local_operand, local_place, operand, unary};
 
 use std::sync::Arc;
@@ -178,11 +178,11 @@ impl Operand {
         Self::new(Root::Local(reg), mode)
     }
 
-    pub(crate) fn empty(self) -> bool {
+    pub(super) fn empty(self) -> bool {
         self.place.path == 0
     }
 
-    pub(crate) fn local_value(self) -> bool {
+    pub(super) fn local_value(self) -> bool {
         self.empty()
             && matches!(self.place.root, Root::Local(_))
             && matches!(self.mode, Mode::Copy | Mode::Move)
@@ -265,7 +265,7 @@ impl CleanupPlan {
         }
     }
 
-    pub(crate) const fn pending_call(entries: Vec<CleanupDrop>, resume: u32) -> Self {
+    pub(super) const fn pending_call(entries: Vec<CleanupDrop>, resume: u32) -> Self {
         Self {
             retiring: None,
             vacancies: Vec::new(),
@@ -423,7 +423,7 @@ pub enum Op {
 }
 
 impl Op {
-    pub(crate) fn operand_domain(self) -> bool {
+    pub(super) fn operand_domain(self) -> bool {
         match self {
             Self::Assign(_, source) | Self::Some(_, source) | Self::IterElem(_, source, _) => {
                 source.local_value()
@@ -573,7 +573,7 @@ pub struct ParamDecl {
 
 impl ParamDecl {
     /// A frame owns a linear parameter unless the caller lent it `read`.
-    pub(crate) fn owns_linear(&self) -> bool {
+    pub(super) fn owns_linear(&self) -> bool {
         self.ownership == OwnershipClass::Linear && self.mode != ParamMode::Read
     }
 }
@@ -643,7 +643,7 @@ impl Body {
         self.params.len() as u32
     }
 
-    pub(crate) fn enters_copy(&self, pc: usize) -> bool {
+    pub(super) fn enters_copy(&self, pc: usize) -> bool {
         self.copy_calls.binary_search(&(pc as u32)).is_ok()
     }
 
@@ -732,7 +732,7 @@ impl Program {
     }
 
     /// Whether a call's parameter is `read`, so its argument may be borrowed.
-    pub(crate) fn reads_param(&self, callee: Callee, param: usize) -> bool {
+    pub(super) fn reads_param(&self, callee: Callee, param: usize) -> bool {
         match callee {
             Callee::Builtin(id) => param == 0 && self.builtins[id.0 as usize].first_read,
             _ => self
@@ -742,7 +742,7 @@ impl Program {
         }
     }
 
-    pub(crate) fn resolve_callee(&self, callee: Callee) -> Callee {
+    pub(super) fn resolve_callee(&self, callee: Callee) -> Callee {
         match callee {
             Callee::Dictionary(_) => {
                 Callee::Fn(self.function(callee).expect("a verified dictionary target"))
@@ -751,7 +751,7 @@ impl Program {
         }
     }
 
-    pub(crate) fn finish_places(&mut self) {
+    pub(super) fn finish_places(&mut self) {
         if self.paths.first().is_some_and(Vec::is_empty) {
             return;
         }
@@ -809,7 +809,7 @@ impl Program {
     }
 
     /// The body a closure value runs: its site's Copy body when the creating frame ran a Copy plan.
-    pub(crate) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
+    pub(super) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
         let key = (closure.module.0, closure.site);
         let bodies = if closure.copy {
             &self.copy_closure_bodies
@@ -831,14 +831,14 @@ impl Program {
     }
 
     /// The body a call enters: the callee's Copy body from a site compiled for it, else the general one.
-    pub(crate) fn call_target(&self, function: FnId, copy: bool) -> BodyId {
+    pub(super) fn call_target(&self, function: FnId, copy: bool) -> BodyId {
         match self.copy_fns.get(function.0 as usize).copied().flatten() {
             Some(body) if copy => body,
             _ => self.fns[function.0 as usize],
         }
     }
 
-    pub(crate) fn belongs_to(&self, checked: &crate::check::Checked) -> bool {
+    pub(super) fn belongs_to(&self, checked: &crate::check::Checked) -> bool {
         self.checked_identity
             .as_ref()
             .is_some_and(|identity| Arc::ptr_eq(identity, checked.execution_identity()))
@@ -848,7 +848,7 @@ impl Program {
         &self.bodies[id.0 as usize]
     }
 
-    pub(crate) fn intern_string(&mut self, text: &str) -> u32 {
+    pub(super) fn intern_string(&mut self, text: &str) -> u32 {
         if let Some(index) = self.strings.iter().position(|string| string == text) {
             return index as u32;
         }
@@ -856,7 +856,7 @@ impl Program {
         self.strings.len() as u32 - 1
     }
 
-    pub(crate) fn intern_number(&mut self, number: Number) -> u32 {
+    pub(super) fn intern_number(&mut self, number: Number) -> u32 {
         if let Some(index) = self.numbers.iter().position(|pooled| *pooled == number) {
             return index as u32;
         }
@@ -864,7 +864,7 @@ impl Program {
         self.numbers.len() as u32 - 1
     }
 
-    pub(crate) fn intern_spec(&mut self, spec: FormatSpec) -> u32 {
+    pub(super) fn intern_spec(&mut self, spec: FormatSpec) -> u32 {
         if let Some(index) = self.specs.iter().position(|pooled| *pooled == spec) {
             return index as u32;
         }
@@ -872,12 +872,12 @@ impl Program {
         self.specs.len() as u32 - 1
     }
 
-    pub(crate) fn intern_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
+    pub(super) fn intern_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
         self.captures.push(captures);
         self.captures.len() as u32 - 1
     }
 
-    pub(crate) fn intern_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
+    pub(super) fn intern_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
         if writebacks.is_empty() {
             return 0;
         }
@@ -926,7 +926,7 @@ pub enum CaptureSrc {
 }
 
 /// A scope plan is its own resume plan.
-pub(crate) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
+pub(super) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
     match cleanups[plan as usize].kind {
         PlanKind::Scope => plan,
         PlanKind::PendingCall { resume } => resume,

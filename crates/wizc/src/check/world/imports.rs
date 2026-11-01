@@ -87,7 +87,7 @@ impl World {
         ));
     }
 
-    pub(crate) fn resolve_imports_in(
+    pub(in crate::check) fn resolve_imports_in(
         &mut self,
         budget: &dyn Budget,
         module_id: ModuleId,

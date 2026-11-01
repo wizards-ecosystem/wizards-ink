@@ -27,7 +27,11 @@ pub(super) enum VariantMatch {
 }
 
 impl Projection<'_, '_> {
-    pub(crate) fn fn_at(&self, index: usize, offset: u32) -> Result<Option<FnId>, CompilerError> {
+    pub(in crate::api) fn fn_at(
+        &self,
+        index: usize,
+        offset: u32,
+    ) -> Result<Option<FnId>, CompilerError> {
         let meter = self.meter();
         let module = module_id(index);
         let mut best: Option<(FnId, u32)> = None;
@@ -50,7 +54,7 @@ impl Projection<'_, '_> {
         Ok(best.map(|(id, _)| id))
     }
 
-    pub(crate) fn show(&self, ty: &Ty) -> Result<String, CompilerError> {
+    pub(in crate::api) fn show(&self, ty: &Ty) -> Result<String, CompilerError> {
         display_owned_type(ty, &self.session.checked.world, self.meter())
     }
 

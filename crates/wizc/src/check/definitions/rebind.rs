@@ -64,13 +64,13 @@ pub(in crate::check) struct ModuleBinding {
     pub(in crate::check) exprs: HashMap<u32, ExprId>,
     pub(in crate::check) pats: HashMap<u32, PatId>,
     pub(in crate::check) spans: Vec<SpanBinding>,
-    pub(in crate::check) expr_capacity: u64,
-    pub(in crate::check) pat_capacity: u64,
-    pub(in crate::check) span_capacity: u64,
+    pub(super) expr_capacity: u64,
+    pub(super) pat_capacity: u64,
+    pub(super) span_capacity: u64,
 }
 
 impl ModuleBinding {
-    pub(in crate::check) fn new(budget: &dyn Budget, target: usize) -> Result<Self, CompilerError> {
+    pub(super) fn new(budget: &dyn Budget, target: usize) -> Result<Self, CompilerError> {
         budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let exprs = retire::admit(budget, 1, HashMap::new)?;
@@ -109,7 +109,7 @@ pub(in crate::check) struct Bindings {
 }
 
 impl Bindings {
-    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(9)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let modules = retire::admit(budget, 1, HashMap::new)?;
@@ -175,7 +175,7 @@ impl Rebinding<'_> {
         Ok(crate::check::types::ModuleId(target))
     }
 
-    pub(in crate::check) fn owned<T>(
+    pub(super) fn owned<T>(
         &self,
         make: impl FnOnce() -> Result<T, CompilerError>,
     ) -> Result<T, CompilerError> {
@@ -184,11 +184,11 @@ impl Rebinding<'_> {
         owner.create(make).into_inner()
     }
 
-    pub(in crate::check) fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
+    pub(super) fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
         self.owned(|| Ok(value))
     }
 
-    pub(in crate::check) fn vector<T, U>(
+    pub(super) fn vector<T, U>(
         &self,
         values: &[T],
         mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
@@ -260,7 +260,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(in crate::check) fn tables(
+    pub(super) fn tables(
         &self,
         source: &ModuleTables,
         target: &mut ModuleTables,
@@ -367,11 +367,7 @@ impl Rebinding<'_> {
         self.budget.poll()
     }
 
-    pub(in crate::check) fn expr_in(
-        &self,
-        module: usize,
-        id: ExprId,
-    ) -> Result<ExprId, CompilerError> {
+    pub(super) fn expr_in(&self, module: usize, id: ExprId) -> Result<ExprId, CompilerError> {
         self.observe(BindingUse::Expr(module, id))?;
         let module = self.module(module)?;
         if let Some((expressions, _, _)) = module.identity {
@@ -387,7 +383,7 @@ impl Rebinding<'_> {
         self.expr_in(self.module, id)
     }
 
-    pub(in crate::check) fn pat(&self, id: PatId) -> Result<PatId, CompilerError> {
+    pub(super) fn pat(&self, id: PatId) -> Result<PatId, CompilerError> {
         self.observe(BindingUse::Pat(self.module, id))?;
         let module = self.module(self.module)?;
         if let Some((_, patterns, _)) = module.identity {
@@ -451,7 +447,7 @@ impl Rebinding<'_> {
         )
     }
 
-    pub(in crate::check) fn ty_prepaid(
+    pub(super) fn ty_prepaid(
         &self,
         ty: &Ty,
     ) -> Result<crate::check::types::PrepaidTy, CompilerError> {
@@ -470,7 +466,7 @@ impl Rebinding<'_> {
         self.semantic(Kind::Effect, &self.bindings.effects, id.0)
     }
 
-    pub(in crate::check) fn row(
+    pub(super) fn row(
         &self,
         row: &crate::check::types::Row,
     ) -> Result<crate::check::types::Row, CompilerError> {
@@ -481,7 +477,7 @@ impl Rebinding<'_> {
         Ok(self.function(id)?.id)
     }
 
-    pub(in crate::check) fn name(&self, name: NameRes) -> Result<NameRes, CompilerError> {
+    pub(super) fn name(&self, name: NameRes) -> Result<NameRes, CompilerError> {
         Ok(match name {
             NameRes::Local(_) | NameRes::Capture(_) | NameRes::Builtin(_) => name,
             NameRes::Fn(id) => NameRes::Fn(self.function(id)?.id),
@@ -498,7 +494,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(in crate::check) fn target(&self, target: CallTarget) -> Result<CallTarget, CompilerError> {
+    pub(super) fn target(&self, target: CallTarget) -> Result<CallTarget, CompilerError> {
         Ok(match target {
             CallTarget::Fn(id) => CallTarget::Fn(self.function(id)?.id),
             CallTarget::StructCtor(id) => {
@@ -530,7 +526,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(in crate::check) fn argument(
+    pub(super) fn argument(
         &self,
         target: CallTarget,
         argument: ArgSource,
@@ -546,7 +542,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(in crate::check) fn evidence(&self, evidence: Evidence) -> Result<Evidence, CompilerError> {
+    pub(super) fn evidence(&self, evidence: Evidence) -> Result<Evidence, CompilerError> {
         Ok(match evidence {
             Evidence::Bound(_) => evidence,
             Evidence::Conformance(id) => Evidence::Conformance(self.semantic(
@@ -557,7 +553,7 @@ impl Rebinding<'_> {
         })
     }
 
-    pub(in crate::check) fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
+    pub(super) fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
         self.budget.nodes(1)?;
         let owner = RetirementPermit::new(self.budget, 1)?;
         match pattern {

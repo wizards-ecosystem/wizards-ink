@@ -7,7 +7,7 @@ pub mod effects;
 mod entry;
 pub mod escape;
 pub mod exhaust;
-pub(crate) mod hole_fits;
+pub(super) mod hole_fits;
 pub mod infer;
 pub mod inhabited;
 pub mod linear;
@@ -22,16 +22,16 @@ pub mod types;
 pub mod world;
 
 pub use copy_variants::Decline;
-pub(crate) use copy_variants::Ownership;
+pub(super) use copy_variants::Ownership;
 pub use definitions::{
     DeterminismResultIdentity, EffectResultIdentity, InferenceKind, InferenceResult,
     InferenceResultIdentity, LinearityResultIdentity, ReachResultIdentity, RetainedSemanticOwners,
     ShapeKind, ShapeResult, ShapeResultIdentity,
 };
-pub(crate) use definitions::{
+pub(super) use definitions::{
     InferenceArchive, InferenceCounters, InferenceRequest, WorldReuse, with_inference_sources,
 };
-pub(crate) use output::{
+pub(super) use output::{
     FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
 };
 
@@ -72,11 +72,11 @@ pub struct MainEntry {
 /// A whole checked program: the entry module plus everything it imports.
 #[derive(Debug)]
 pub struct Checked {
-    pub(crate) world: Arc<World>,
-    pub(crate) module_tables: Vec<ModuleTables>,
-    pub(crate) const_tys: Vec<Ty>,
-    pub(crate) effects: effects::EffectAnalysis,
-    pub(crate) entry: ModuleId,
+    pub(super) world: Arc<World>,
+    pub(super) module_tables: Vec<ModuleTables>,
+    pub(super) const_tys: Vec<Ty>,
+    pub(super) effects: effects::EffectAnalysis,
+    pub(super) entry: ModuleId,
     main: Option<MainEntry>,
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
@@ -125,15 +125,15 @@ impl Checked {
         })
     }
 
-    pub(crate) fn execution_modules(&self) -> Option<&[ExecutionModule]> {
+    pub(super) fn execution_modules(&self) -> Option<&[ExecutionModule]> {
         self.execution_modules.as_deref()
     }
 
-    pub(crate) fn execution_identity(&self) -> &Arc<()> {
+    pub(super) fn execution_identity(&self) -> &Arc<()> {
         &self.execution_identity
     }
 
-    pub(crate) fn replacement_read(
+    pub(super) fn replacement_read(
         &self,
         module: ModuleId,
         body: ast::ExprId,
@@ -146,7 +146,7 @@ impl Checked {
     }
 
     /// The ownership plan a frame of `module` runs: the general one, or the named Copy plan.
-    pub(crate) fn ownership(&self, module: ModuleId, copy: Option<FnId>) -> Ownership<'_> {
+    pub(super) fn ownership(&self, module: ModuleId, copy: Option<FnId>) -> Ownership<'_> {
         let tables = self.tables(module);
         match copy {
             Some(function) => self
@@ -159,7 +159,7 @@ impl Checked {
     }
 
     /// A function's bounds with `Copy` on every parameter, when it has a Copy plan.
-    pub(crate) fn copy_bounds(&self, function: FnId) -> Option<&[traits::TraitSet]> {
+    pub(super) fn copy_bounds(&self, function: FnId) -> Option<&[traits::TraitSet]> {
         self.copy_plan
             .as_ref()
             .and_then(|plan| plan.bounds(function))
@@ -177,7 +177,7 @@ impl Checked {
     }
 
     /// The function whose Copy plan covers `body`: its own, a parameter default's or a closure's.
-    pub(crate) fn copy_owner(&self, module: ModuleId, body: ast::ExprId) -> Option<FnId> {
+    pub(super) fn copy_owner(&self, module: ModuleId, body: ast::ExprId) -> Option<FnId> {
         self.copy_plan
             .as_ref()
             .and_then(|plan| plan.owner(module, body))
@@ -185,18 +185,18 @@ impl Checked {
 
     /// Forgets the Copy plans: the control for a cost they remove.
     #[cfg(test)]
-    pub(crate) fn drop_copy_plan(&mut self) {
+    pub(super) fn drop_copy_plan(&mut self) {
         self.copy_plan = None;
     }
 
     /// Whether this direct call enters its callee's Copy plan from the given kind of frame.
-    pub(crate) fn copy_call(&self, module: ModuleId, call: ast::ExprId, from_copy: bool) -> bool {
+    pub(super) fn copy_call(&self, module: ModuleId, call: ast::ExprId, from_copy: bool) -> bool {
         self.copy_plan
             .as_ref()
             .is_some_and(|plan| plan.copy_call(module, call, from_copy))
     }
 
-    pub(crate) fn const_plan(
+    pub(super) fn const_plan(
         &self,
         target: ConstId,
         mut resolved: impl FnMut(ConstId) -> bool,
@@ -220,7 +220,7 @@ impl Checked {
 }
 
 #[derive(Debug)]
-pub(crate) struct ExecutionModule {
+pub(super) struct ExecutionModule {
     pub name: String,
     pub path: String,
     pub source: String,
@@ -230,7 +230,7 @@ pub(crate) struct ExecutionModule {
     pub malformed: bool,
 }
 
-pub(crate) struct AstIdentity(pub usize);
+pub(super) struct AstIdentity(pub usize);
 
 impl fmt::Debug for AstIdentity {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -244,7 +244,7 @@ pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
     pub name_resolutions: HashMap<ast::ExprId, NameRes>,
     pub marked_names: HashMap<ast::ExprId, MarkedName>,
-    pub(crate) storage_roots: HashMap<ast::ExprId, StorageRoot>,
+    pub(super) storage_roots: HashMap<ast::ExprId, StorageRoot>,
     pub call_resolutions: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
     /// For a call to a function with interface bounds, how its types meet each bound, in order.
@@ -287,7 +287,7 @@ pub struct ModuleTables {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct StorageRoot {
+pub(super) struct StorageRoot {
     pub body: ast::ExprId,
     pub slot: u32,
 }
@@ -433,9 +433,9 @@ pub enum CaptureSource {
 
 /// Where the standard sources sit among a program's modules.
 #[derive(Clone, Copy)]
-pub(crate) struct StandardModules {
-    pub(crate) prelude: usize,
-    pub(crate) json: Option<usize>,
+pub(super) struct StandardModules {
+    pub(super) prelude: usize,
+    pub(super) json: Option<usize>,
 }
 
 struct Declarations {
@@ -837,7 +837,7 @@ impl Phase<'_> {
 }
 
 /// The operands `expr` evaluates, up to and including the first that diverges at any depth.
-pub(crate) fn diverging_operands(
+pub(super) fn diverging_operands(
     tables: &ModuleTables,
     ast: &ast::Module,
     expr: ast::ExprId,
@@ -851,7 +851,7 @@ pub(crate) fn diverging_operands(
 }
 
 /// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
-pub(crate) fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+pub(super) fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         if never_yields(tables, ast, expr) {
@@ -862,7 +862,7 @@ pub(crate) fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::Expr
     false
 }
 
-pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+pub(super) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
     matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
 }
@@ -872,7 +872,7 @@ pub fn index_projection(base: &Ty, kind: Option<IndexKind>) -> Option<(Ty, bool)
     index_projection_target(base, kind).map(|(ty, through_map)| (ty.clone(), through_map))
 }
 
-pub(crate) fn index_projection_in(
+pub(super) fn index_projection_in(
     budget: &dyn Budget,
     base: &Ty,
     kind: Option<IndexKind>,
@@ -895,7 +895,7 @@ pub fn check_program(
     standalone::check(modules, entry, CompilerProfile::default())
 }
 
-pub(crate) fn check_program_with_prelude(
+pub(super) fn check_program_with_prelude(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
@@ -915,7 +915,7 @@ pub(crate) fn check_program_with_prelude(
     all.finish_checked(budget, result)
 }
 
-pub(crate) fn check_loaded_program(
+pub(super) fn check_loaded_program(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
@@ -924,7 +924,7 @@ pub(crate) fn check_loaded_program(
     check_all(budget, modules, entry, standard, None)
 }
 
-pub(crate) fn check_loaded_program_recording(
+pub(super) fn check_loaded_program_recording(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,

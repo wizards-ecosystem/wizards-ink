@@ -104,7 +104,7 @@ impl Stmt {
 
 impl Module {
     #[cfg(debug_assertions)]
-    pub(crate) fn expression_children_valid_in(
+    pub(super) fn expression_children_valid_in(
         &self,
         budget: &dyn Budget,
         expr: ExprId,

@@ -71,7 +71,7 @@ impl Projection<'_, '_> {
         Ok(output)
     }
 
-    pub(crate) fn first_non_missing_widening(
+    pub(in crate::api) fn first_non_missing_widening(
         &self,
         index: usize,
         offset: u32,
@@ -99,7 +99,7 @@ impl Projection<'_, '_> {
         finish_collection(meter, widening, allocated, result, |_, _| Ok(()))
     }
 
-    pub(crate) fn map_place_projection_type(
+    pub(in crate::api) fn map_place_projection_type(
         &self,
         index: usize,
         expr: ExprId,
@@ -142,7 +142,7 @@ impl Projection<'_, '_> {
         }))
     }
 
-    pub(crate) fn place_projection_type(
+    pub(in crate::api) fn place_projection_type(
         &self,
         index: usize,
         mut expression: ExprId,
@@ -235,7 +235,7 @@ impl Projection<'_, '_> {
         copy_owned_ty(self.meter(), ty)
     }
 
-    pub(crate) fn option_ty(&self, ty: &Ty) -> Result<Ty, CompilerError> {
+    pub(in crate::api) fn option_ty(&self, ty: &Ty) -> Result<Ty, CompilerError> {
         let meter = self.meter();
         let mut arguments = Vec::new();
         let mut capacity = 0;
@@ -246,7 +246,7 @@ impl Projection<'_, '_> {
         Ok(Ty::Enum(self.session.checked.world.option, arguments))
     }
 
-    pub(crate) fn retire_map_place_projection(
+    pub(in crate::api) fn retire_map_place_projection(
         &self,
         projection: MapPlaceProjection,
     ) -> Result<(), CompilerError> {
@@ -259,7 +259,7 @@ impl Projection<'_, '_> {
         retirement
     }
 
-    pub(crate) fn append_fields(
+    pub(in crate::api) fn append_fields(
         &mut self,
         module: ModuleId,
         receiver: &Ty,
@@ -365,7 +365,7 @@ impl Projection<'_, '_> {
         Ok(output)
     }
 
-    pub(crate) fn append_qualifier_candidates(
+    pub(in crate::api) fn append_qualifier_candidates(
         &mut self,
         index: usize,
         qualifier: &MemberQualifier,
@@ -474,7 +474,7 @@ impl Projection<'_, '_> {
         Ok(output)
     }
 
-    pub(crate) fn module_members(
+    pub(in crate::api) fn module_members(
         &mut self,
         target: ModuleId,
         types_only: bool,
@@ -601,7 +601,7 @@ impl Projection<'_, '_> {
         })
     }
 
-    pub(crate) fn append_ufcs_candidates(
+    pub(in crate::api) fn append_ufcs_candidates(
         &mut self,
         module: ModuleId,
         receiver: DotReceiver<'_>,
@@ -714,7 +714,7 @@ impl Projection<'_, '_> {
     }
 }
 
-pub(crate) fn sort_member_names(
+pub(in crate::api) fn sort_member_names(
     request: &CompilerRequest,
     mut output: Vec<Symbol>,
 ) -> Result<Vec<Symbol>, CompilerError> {
@@ -726,7 +726,7 @@ pub(crate) fn sort_member_names(
     Ok(output)
 }
 
-pub(crate) fn finish_qualifier_members(
+pub(in crate::api) fn finish_qualifier_members(
     request: &CompilerRequest,
     output: Vec<Symbol>,
 ) -> Result<Vec<Symbol>, CompilerError> {
@@ -789,7 +789,7 @@ pub(crate) fn finish_qualifier_members(
     Ok(unique)
 }
 
-pub(crate) fn finish_members(
+pub(in crate::api) fn finish_members(
     request: &CompilerRequest,
     output: Vec<Symbol>,
 ) -> Result<Vec<Symbol>, CompilerError> {

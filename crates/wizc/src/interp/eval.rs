@@ -44,7 +44,7 @@ pub struct Interp<'checked> {
 }
 
 impl<'checked> Interp<'checked> {
-    pub(crate) fn with_profile(
+    pub(super) fn with_profile(
         checked: &'checked Checked,
         units: &'checked [ModuleUnit<'checked>],
         driver: &'checked mut dyn crate::runtime::RuntimeDriver,
@@ -69,11 +69,11 @@ impl<'checked> Interp<'checked> {
     }
 
     /// The domain the checker gave a numeric literal.
-    pub(crate) fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'checked Ty> {
+    pub(super) fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'checked Ty> {
         self.tables(module).expr_tys.get(&expr)
     }
 
-    pub(crate) fn panic_at(
+    pub(super) fn panic_at(
         &self,
         module: ModuleId,
         span: Span,
@@ -95,7 +95,7 @@ impl<'checked> Interp<'checked> {
         self.call_named_fn_with(id, Vec::new())
     }
 
-    pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Flow<Value> {
+    pub(super) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Flow<Value> {
         let info = self.world().fn_info(id);
         assert!(
             info.witnesses.is_empty(),
@@ -132,7 +132,7 @@ impl<'checked> Interp<'checked> {
         self.eval_entry(&mut frame, body, callee, &[]).map(|_| ())
     }
 
-    pub(crate) fn some_value(&self, inner: Value) -> Value {
+    pub(super) fn some_value(&self, inner: Value) -> Value {
         Value::Enum {
             id: self.world().option,
             variant: 0,
@@ -140,7 +140,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    pub(crate) fn apply_binop(
+    pub(super) fn apply_binop(
         &self,
         op: BinOp,
         l: Value,

@@ -19,7 +19,7 @@ impl World {
         ordinary(self.check_overloads_with(&Ordinary, module_id, diagnostics, &()));
     }
 
-    pub(crate) fn check_overloads_in(
+    pub(in crate::check) fn check_overloads_in(
         &self,
         budget: &dyn Budget,
         module_id: ModuleId,

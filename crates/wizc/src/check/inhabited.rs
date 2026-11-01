@@ -73,7 +73,7 @@ pub fn check(
     Ok(diagnostics)
 }
 
-pub(crate) fn check_in(
+pub(super) fn check_in(
     budget: &dyn Budget,
     world: &World,
     diagnostics: &mut [Vec<Diagnostic>],
@@ -82,7 +82,7 @@ pub(crate) fn check_in(
     check_slots(budget, world, diagnostics, storage)
 }
 
-pub(crate) fn check_tables_in(
+pub(super) fn check_tables_in(
     budget: &dyn Budget,
     world: &World,
     tables: &mut [ModuleTables],

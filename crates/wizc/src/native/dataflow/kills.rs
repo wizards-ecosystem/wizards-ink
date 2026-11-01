@@ -5,7 +5,7 @@ use crate::vm::code::{
 };
 
 /// Every register the instruction may change; `Spawn`'s thunk and `Concat`'s window are killed though only read.
-pub(crate) fn kills(op: Op, program: &Program) -> Vec<Reg> {
+pub(in crate::native) fn kills(op: Op, program: &Program) -> Vec<Reg> {
     let mut killed = Vec::new();
     each_kill(op, program, |reg| killed.push(reg));
     killed

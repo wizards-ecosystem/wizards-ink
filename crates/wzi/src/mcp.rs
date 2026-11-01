@@ -381,7 +381,7 @@ impl Workspaces {
     }
 }
 
-pub(crate) fn run_with_profile(
+pub(super) fn run_with_profile(
     profile: CompilerProfile,
     root: &Path,
     input: &mut dyn BufRead,

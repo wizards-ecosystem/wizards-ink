@@ -112,7 +112,7 @@ impl Projection<'_, '_> {
     }
 
     /// The expected type of the hole at `offset`, without ranking its fits.
-    pub(crate) fn written_hole_type(
+    pub(in crate::api) fn written_hole_type(
         &mut self,
         file: &str,
         offset: u32,
@@ -131,7 +131,7 @@ impl Projection<'_, '_> {
         Ok(None)
     }
 
-    pub(crate) fn written_hole(
+    pub(in crate::api) fn written_hole(
         &mut self,
         file: &str,
         offset: u32,

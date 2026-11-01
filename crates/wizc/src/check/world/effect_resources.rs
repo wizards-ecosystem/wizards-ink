@@ -121,7 +121,7 @@ impl World {
         ordinary(self.cleanup_fns_for(&Ordinary, ty))
     }
 
-    pub(crate) fn cleanup_fns_in(
+    pub(in crate::check) fn cleanup_fns_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -133,7 +133,7 @@ impl World {
         ordinary(self.carriable_effects_for(&Ordinary))
     }
 
-    pub(crate) fn carriable_effects_in(
+    pub(in crate::check) fn carriable_effects_in(
         &self,
         budget: &dyn Budget,
     ) -> Result<Vec<&'static str>, CompilerError> {
@@ -145,7 +145,7 @@ impl World {
         ordinary(self.deterministically_forbidden_for(&Ordinary, path))
     }
 
-    pub(crate) fn deterministically_forbidden_in(
+    pub(in crate::check) fn deterministically_forbidden_in(
         &self,
         budget: &dyn Budget,
         path: &str,

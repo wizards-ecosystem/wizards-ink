@@ -1348,7 +1348,7 @@ mod handoff_model {
     use std::collections::HashSet;
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum State {
+    pub(super) enum State {
         SenderOwned,
         InFlight,
         ReceiverOwned,
@@ -1356,7 +1356,7 @@ mod handoff_model {
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Owner {
+    pub(super) enum Owner {
         Sender,
         Store,
         Receiver,
@@ -1365,7 +1365,7 @@ mod handoff_model {
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Handoff {
+    pub(super) enum Handoff {
         /// A channel of capacity zero: the store is the waiting receiver's delivery.
         Rendezvous,
         /// A channel with room: the store is its buffer.
@@ -1376,7 +1376,7 @@ mod handoff_model {
         TaskResult,
     }
 
-    pub(crate) const HANDOFFS: [Handoff; 4] = [
+    pub(super) const HANDOFFS: [Handoff; 4] = [
         Handoff::Rendezvous,
         Handoff::Buffered,
         Handoff::SpawnArgument,
@@ -1384,13 +1384,13 @@ mod handoff_model {
     ];
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Party {
+    pub(super) enum Party {
         Sender,
         Receiver,
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Event {
+    pub(super) enum Event {
         /// The store accepts the value: a send completes, a spawn registers, a task returns.
         Commit,
         /// The receiving side takes it: a receive returns, the task starts, a join returns.
@@ -1407,7 +1407,7 @@ mod handoff_model {
         ScopeExit,
     }
 
-    pub(crate) const EVENTS: [Event; 11] = [
+    pub(super) const EVENTS: [Event; 11] = [
         Event::Commit,
         Event::Take,
         Event::Close,
@@ -1422,7 +1422,7 @@ mod handoff_model {
     ];
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) struct Machine {
+    pub(super) struct Machine {
         pub handoff: Handoff,
         pub state: State,
         pub closed: bool,
@@ -1434,7 +1434,7 @@ mod handoff_model {
     }
 
     impl Machine {
-        pub(crate) fn new(handoff: Handoff) -> Self {
+        pub(super) fn new(handoff: Handoff) -> Self {
             Self {
                 handoff,
                 state: State::SenderOwned,
@@ -1446,7 +1446,7 @@ mod handoff_model {
             }
         }
 
-        pub(crate) fn owner(&self) -> Option<Owner> {
+        pub(super) fn owner(&self) -> Option<Owner> {
             match self.state {
                 State::SenderOwned => Some(Owner::Sender),
                 State::InFlight => Some(self.store()),
@@ -1468,7 +1468,7 @@ mod handoff_model {
             self.closer = Some(by);
         }
 
-        pub(crate) fn admits(&self, event: Event) -> bool {
+        pub(super) fn admits(&self, event: Event) -> bool {
             let channel = matches!(self.handoff, Handoff::Rendezvous | Handoff::Buffered);
             match event {
                 Event::Commit => {
@@ -1510,7 +1510,7 @@ mod handoff_model {
             }
         }
 
-        pub(crate) fn step(&mut self, event: Event) {
+        pub(super) fn step(&mut self, event: Event) {
             assert!(self.admits(event), "{self:?} does not admit {event:?}");
             match (self.state, event) {
                 (State::SenderOwned, Event::Commit) => self.state = State::InFlight,
@@ -1558,7 +1558,7 @@ mod handoff_model {
         }
 
         /// Exactly one owner until the value retires, and one discharge after.
-        pub(crate) fn check(&self) {
+        pub(super) fn check(&self) {
             match self.state {
                 State::Retired => {
                     assert_eq!(self.discharges, 1, "{self:?}");
@@ -1572,7 +1572,7 @@ mod handoff_model {
         }
 
         /// The termination protocol: every party and store left retires and closes what it owns.
-        pub(crate) fn quiesce(&mut self) {
+        pub(super) fn quiesce(&mut self) {
             match self.state {
                 State::SenderOwned => self.retire(Owner::Sender),
                 State::InFlight => self.retire(self.store()),
@@ -1598,7 +1598,7 @@ mod handoff_model {
         }
 
         /// Ownership and its close, each unwinding party, the channel closing and the outcome.
-        pub(crate) fn observable(handoff: Handoff, events: &[Event]) -> (Vec<Seen>, Outcome) {
+        pub(super) fn observable(handoff: Handoff, events: &[Event]) -> (Vec<Seen>, Outcome) {
             let mut machine = Self::new(handoff);
             let mut seen = vec![Seen::SenderOwns];
             let mut outcome = Outcome::Finished;
@@ -1640,7 +1640,7 @@ mod handoff_model {
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub(crate) enum Seen {
+    pub(super) enum Seen {
         SenderOwns,
         ReceiverOwns,
         Retired,
@@ -1649,7 +1649,7 @@ mod handoff_model {
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub(crate) enum Outcome {
+    pub(super) enum Outcome {
         Finished,
         Panicked(Party),
         /// A task outside the handoff panicked, and its cancellation is the run's first failure.
@@ -1658,7 +1658,7 @@ mod handoff_model {
     }
 
     /// The distinct machines reached by every admitted interleaving up to `depth`, then quiescence.
-    pub(crate) fn explore(handoff: Handoff, depth: usize) -> HashSet<Machine> {
+    pub(super) fn explore(handoff: Handoff, depth: usize) -> HashSet<Machine> {
         let mut reached = HashSet::new();
         let mut frontier = vec![Machine::new(handoff)];
         for _ in 0..=depth {

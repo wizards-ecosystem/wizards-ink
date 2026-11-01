@@ -7,7 +7,7 @@ use crate::compiler_control::materialize::Budget;
 use super::{ContextId, ContextNode, IndexKey, PathId, PathNode, Projection, Stack, Workspace};
 
 impl<'paths> Workspace<'paths> {
-    pub(crate) fn text_cmp(
+    pub(in crate::check::determinism) fn text_cmp(
         &self,
         budget: &dyn Budget,
         left: &str,
@@ -90,7 +90,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn path_prepend(
+    pub(in crate::check::determinism) fn path_prepend(
         &mut self,
         budget: &dyn Budget,
         head: Projection<'paths>,
@@ -101,11 +101,14 @@ impl<'paths> Workspace<'paths> {
             .map(Some)
     }
 
-    pub(crate) fn path_first(&self, path: PathId) -> Option<Projection<'paths>> {
+    pub(in crate::check::determinism) fn path_first(
+        &self,
+        path: PathId,
+    ) -> Option<Projection<'paths>> {
         path.map(|id| self.paths.values[id].head)
     }
 
-    pub(crate) fn path_tail(&self, path: PathId) -> PathId {
+    pub(in crate::check::determinism) fn path_tail(&self, path: PathId) -> PathId {
         path.and_then(|id| self.paths.values[id].tail)
     }
 
@@ -133,7 +136,7 @@ impl<'paths> Workspace<'paths> {
         projections.finish(budget, result)
     }
 
-    pub(crate) fn path_cmp(
+    pub(in crate::check::determinism) fn path_cmp(
         &self,
         budget: &dyn Budget,
         mut left: PathId,
@@ -159,7 +162,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn path_starts_with(
+    pub(in crate::check::determinism) fn path_starts_with(
         &self,
         budget: &dyn Budget,
         mut path: PathId,
@@ -181,7 +184,7 @@ impl<'paths> Workspace<'paths> {
         Ok(true)
     }
 
-    pub(crate) fn context_push(
+    pub(in crate::check::determinism) fn context_push(
         &mut self,
         budget: &dyn Budget,
         parent: ContextId,
@@ -209,7 +212,7 @@ impl<'paths> Workspace<'paths> {
             .map(Some)
     }
 
-    pub(crate) fn context_parent(&self, context: ContextId) -> ContextId {
+    pub(in crate::check::determinism) fn context_parent(&self, context: ContextId) -> ContextId {
         context.and_then(|id| self.contexts.values[id].parent)
     }
 
@@ -258,7 +261,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn index_keys_overlap(
+    pub(in crate::check::determinism) fn index_keys_overlap(
         &self,
         budget: &dyn Budget,
         left: IndexKey<'paths>,

@@ -20,7 +20,11 @@ use super::{
 };
 
 impl Projection<'_, '_> {
-    pub(crate) fn locate(&mut self, index: usize, span: Span) -> Result<Location, CompilerError> {
+    pub(in crate::api) fn locate(
+        &mut self,
+        index: usize,
+        span: Span,
+    ) -> Result<Location, CompilerError> {
         let meter = self.request.control();
         meter.work(1)?;
         if span.start > span.end {

@@ -1,5 +1,5 @@
-pub(crate) const INTS: [i64; 7] = [i64::MIN, -2, -1, 0, 1, 2, i64::MAX];
-pub(crate) const FLOATS: [f64; 11] = [
+pub(super) const INTS: [i64; 7] = [i64::MIN, -2, -1, 0, 1, 2, i64::MAX];
+pub(super) const FLOATS: [f64; 11] = [
     -f64::MAX,
     -1.0,
     -f64::MIN_POSITIVE,
@@ -13,10 +13,10 @@ pub(crate) const FLOATS: [f64; 11] = [
     f64::MAX,
 ];
 
-pub(crate) type Answer = Result<Value, Trap>;
+pub(super) type Answer = Result<Value, Trap>;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Binary {
+pub(super) enum Binary {
     Add,
     Sub,
     Mul,
@@ -31,7 +31,7 @@ pub(crate) enum Binary {
 }
 
 impl Binary {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::Add,
         Self::Sub,
         Self::Mul,
@@ -45,7 +45,7 @@ impl Binary {
         Self::Ge,
     ];
 
-    pub(crate) fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Add => "add",
             Self::Sub => "sub",
@@ -63,7 +63,7 @@ impl Binary {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Value {
+pub(super) enum Value {
     Int(i64),
     Float(u64),
     Bool(bool),
@@ -71,7 +71,7 @@ pub(crate) enum Value {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Trap {
+pub(super) enum Trap {
     Add,
     Sub,
     Mul,
@@ -98,7 +98,7 @@ fn compare(op: Binary, order: std::cmp::Ordering) -> Value {
     })
 }
 
-pub(crate) fn integer(op: Binary, a: i64, b: i64) -> Answer {
+pub(super) fn integer(op: Binary, a: i64, b: i64) -> Answer {
     let (result, failure) = match op {
         Binary::Add => (i128::from(a) + i128::from(b), Trap::Add),
         Binary::Sub => (i128::from(a) - i128::from(b), Trap::Sub),
@@ -120,13 +120,13 @@ pub(crate) fn integer(op: Binary, a: i64, b: i64) -> Answer {
     i64::try_from(result).map(Value::Int).map_err(|_| failure)
 }
 
-pub(crate) fn integer_neg(a: i64) -> Answer {
+pub(super) fn integer_neg(a: i64) -> Answer {
     i64::try_from(-i128::from(a))
         .map(Value::Int)
         .map_err(|_| Trap::Neg)
 }
 
-pub(crate) fn float(op: Binary, a: f64, b: f64) -> Answer {
+pub(super) fn float(op: Binary, a: f64, b: f64) -> Answer {
     assert!(a.is_finite() && b.is_finite());
     let (result, failure) = match op {
         Binary::Add => (a + b, Trap::FloatAdd),
@@ -153,7 +153,7 @@ pub(crate) fn float(op: Binary, a: f64, b: f64) -> Answer {
     }
 }
 
-pub(crate) fn sum(limit: i64, break_continue: bool) -> Value {
+pub(super) fn sum(limit: i64, break_continue: bool) -> Value {
     let sum = (0..limit)
         .take_while(|&index| !break_continue || index < 5)
         .filter(|&index| !break_continue || index != 2)

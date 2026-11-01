@@ -952,7 +952,7 @@ impl HoleAt {
     }
 }
 
-pub(crate) fn publish_unbounded<T>(
+pub(super) fn publish_unbounded<T>(
     work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     publish_under(CompilerProfile::INTERNAL_UNBOUNDED, work)

@@ -2,7 +2,7 @@ mod facets;
 mod ordered;
 
 pub(super) use facets::FacetSet;
-pub(crate) use ordered::OrderedSet;
+pub(in crate::check) use ordered::OrderedSet;
 
 use crate::check::definitions::rebind::Rebinding;
 use crate::check::effects::{EffectId, EffectSet};
@@ -71,7 +71,7 @@ pub struct FnEffects {
 }
 
 impl FnEffects {
-    pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_for(&Controlled(budget))
     }
 
@@ -114,7 +114,7 @@ impl FnEffects {
         self.copy_for(&Controlled(budget))
     }
 
-    pub(crate) fn absorb_in(
+    pub(super) fn absorb_in(
         &mut self,
         budget: &dyn Budget,
         other: &Self,
@@ -122,7 +122,7 @@ impl FnEffects {
         self.absorb_for(&Controlled(budget), other, false)
     }
 
-    pub(crate) fn absorb_direct_in(
+    pub(super) fn absorb_direct_in(
         &mut self,
         budget: &dyn Budget,
         other: &Self,
@@ -130,15 +130,18 @@ impl FnEffects {
         self.absorb_for(&Controlled(budget), other, true)
     }
 
-    pub(crate) fn captured_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn captured_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         self.copy_with_origins(&Controlled(budget), true)
     }
 
-    pub(crate) fn is_empty_in(&self, budget: &dyn Budget) -> Result<bool, CompilerError> {
+    pub(super) fn is_empty_in(&self, budget: &dyn Budget) -> Result<bool, CompilerError> {
         self.empty_for(&Controlled(budget), false)
     }
 
-    pub(crate) fn is_authority_free_in(&self, budget: &dyn Budget) -> Result<bool, CompilerError> {
+    pub(in crate::check) fn is_authority_free_in(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<bool, CompilerError> {
         self.empty_for(&Controlled(budget), true)
     }
 

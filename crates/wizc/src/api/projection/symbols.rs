@@ -14,7 +14,7 @@ use super::texts::{copy_selected_texts, retire_string_set};
 use super::{Projection, push_slot, retire_scalar_collection};
 
 impl Projection<'_, '_> {
-    pub(crate) fn variant_symbol(
+    pub(in crate::api) fn variant_symbol(
         &mut self,
         name: &str,
         id: EnumId,
@@ -194,7 +194,7 @@ impl Projection<'_, '_> {
         })
     }
 
-    pub(crate) fn visible_binding(
+    pub(in crate::api) fn visible_binding(
         &self,
         index: usize,
         name: &str,
@@ -499,7 +499,7 @@ pub(super) fn sort_symbols(
     Ok(symbols)
 }
 
-pub(crate) fn append_symbol(
+pub(in crate::api) fn append_symbol(
     request: &CompilerRequest,
     output: &mut Vec<Symbol>,
     capacity: &mut u64,

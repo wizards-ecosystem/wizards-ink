@@ -79,7 +79,7 @@ pub struct AggregateRefusal {
     pub cleanup_incomplete: bool,
 }
 
-pub(crate) struct Ledger {
+pub(in crate::vm) struct Ledger {
     pub options: MatrixOptions,
     pub usage: AggregateUsage,
     pub cleanup_incomplete: bool,
@@ -87,7 +87,7 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    pub(crate) fn new(options: MatrixOptions) -> Result<Self, String> {
+    pub(in crate::vm) fn new(options: MatrixOptions) -> Result<Self, String> {
         Ok(Self {
             options: options.validate()?,
             usage: AggregateUsage::default(),
@@ -96,7 +96,7 @@ impl Ledger {
         })
     }
 
-    pub(crate) fn admit(&mut self, bytes: usize) -> Result<(), AggregateReason> {
+    pub(in crate::vm) fn admit(&mut self, bytes: usize) -> Result<(), AggregateReason> {
         let total = self
             .usage
             .report_bytes
@@ -110,7 +110,7 @@ impl Ledger {
         Ok(())
     }
 
-    pub(crate) fn release(&mut self, bytes: usize) {
+    pub(super) fn release(&mut self, bytes: usize) {
         self.usage.report_bytes = self
             .usage
             .report_bytes
@@ -126,7 +126,7 @@ impl Ledger {
         self.usage.report_bytes = bytes;
     }
 
-    pub(crate) fn case(&mut self) -> Result<(), AggregateReason> {
+    pub(super) fn case(&mut self) -> Result<(), AggregateReason> {
         if self.usage.admitted_cases == self.options.max_fault_cases {
             return Err(AggregateReason::CaseLimit);
         }
@@ -138,14 +138,14 @@ impl Ledger {
         Ok(())
     }
 
-    pub(crate) fn allowances(&self) -> (u64, u64) {
+    pub(super) fn allowances(&self) -> (u64, u64) {
         (
             self.options.aggregate_steps_per_phase - self.usage.ordinary_steps,
             self.options.aggregate_steps_per_phase - self.usage.cleanup_steps,
         )
     }
 
-    pub(crate) fn steps(&mut self, usage: &MatrixUsage) {
+    pub(super) fn steps(&mut self, usage: &MatrixUsage) {
         self.usage.ordinary_steps = self
             .usage
             .ordinary_steps
@@ -442,13 +442,16 @@ impl Payload for MatrixReport {
 
 plain!(u8, u32, usize, crate::vm::coverage::InstructionSite);
 
-pub(crate) fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), AggregateReason> {
+pub(in crate::vm) fn reserve<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), AggregateReason> {
     values
         .try_reserve_exact(additional)
         .map_err(|_| AggregateReason::ReportAllocation)
 }
 
-pub(crate) fn bytes(value: &[u8]) -> Result<Vec<u8>, AggregateReason> {
+pub(super) fn bytes(value: &[u8]) -> Result<Vec<u8>, AggregateReason> {
     let mut copy = Vec::new();
     copy.try_reserve_exact(value.len())
         .map_err(|_| AggregateReason::ReportAllocation)?;
@@ -456,7 +459,7 @@ pub(crate) fn bytes(value: &[u8]) -> Result<Vec<u8>, AggregateReason> {
     Ok(copy)
 }
 
-pub(crate) fn file_texts(
+pub(super) fn file_texts(
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BTreeMap<String, String>, AggregateReason> {
     files
@@ -465,11 +468,11 @@ pub(crate) fn file_texts(
         .collect()
 }
 
-pub(crate) fn file_text(value: &[u8]) -> Result<String, AggregateReason> {
+pub(super) fn file_text(value: &[u8]) -> Result<String, AggregateReason> {
     text(std::str::from_utf8(value).map_err(|_| AggregateReason::BinaryFile)?)
 }
 
-pub(crate) fn text(value: &str) -> Result<String, AggregateReason> {
+pub(in crate::vm) fn text(value: &str) -> Result<String, AggregateReason> {
     let mut copy = String::new();
     copy.try_reserve_exact(value.len())
         .map_err(|_| AggregateReason::ReportAllocation)?;

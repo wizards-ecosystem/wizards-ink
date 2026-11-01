@@ -5,7 +5,7 @@ mod compile;
 pub mod coverage;
 pub mod exec;
 pub mod fault_matrix;
-pub(crate) mod memory;
+pub(super) mod memory;
 mod testing;
 mod verify;
 

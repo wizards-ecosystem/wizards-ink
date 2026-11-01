@@ -12,7 +12,7 @@ use crate::compiler_control::materialize::{Budget, reserve_vec};
 use super::{BodyContext, CheckResult, ModuleTables, Probes};
 
 #[derive(Default)]
-pub(crate) struct TableStorage {
+pub(in crate::check) struct TableStorage {
     pub(in crate::check) diagnostics: Cell<u64>,
     pub(in crate::check) name_resolutions: MapStorage,
     pub(in crate::check) marked_names: MapStorage,
@@ -143,7 +143,7 @@ impl TableStorage {
 
 #[derive(Clone, Copy)]
 #[must_use]
-pub(crate) struct PreparedDiagnosticCapacity {
+pub(in crate::check) struct PreparedDiagnosticCapacity {
     initial: u64,
     next: u64,
 }

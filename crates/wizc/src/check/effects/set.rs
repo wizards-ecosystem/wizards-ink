@@ -50,7 +50,7 @@ impl EffectSet {
         ordinary(self.insert_for(&Ordinary, id))
     }
 
-    pub(crate) fn insert_in(
+    pub(in crate::check) fn insert_in(
         &mut self,
         budget: &dyn Budget,
         id: EffectId,
@@ -93,7 +93,7 @@ impl EffectSet {
         ordinary(self.contains_for(&Ordinary, id))
     }
 
-    pub(crate) fn contains_in(
+    pub(super) fn contains_in(
         &self,
         budget: &dyn Budget,
         id: EffectId,
@@ -113,7 +113,7 @@ impl EffectSet {
         self.extend_for(&Controlled(budget), other)
     }
 
-    pub(in crate::check) fn extend_for<M: Producer>(
+    pub(super) fn extend_for<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
@@ -158,7 +158,7 @@ impl EffectSet {
         retirement
     }
 
-    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         let mut output = Self::new_for(meter)?;
         meter.grow(&mut output.items, &mut output.capacity, self.items.len())?;
         for index in 0..self.items.len() {
@@ -171,7 +171,7 @@ impl EffectSet {
         Ok(output)
     }
 
-    pub(crate) fn equal_in(
+    pub(super) fn equal_in(
         &self,
         budget: &dyn Budget,
         other: &Self,
@@ -179,7 +179,7 @@ impl EffectSet {
         self.equal_for(&Controlled(budget), other)
     }
 
-    pub(in crate::check) fn equal_for<M: Materializer>(
+    pub(super) fn equal_for<M: Materializer>(
         &self,
         meter: &M,
         other: &Self,
@@ -200,7 +200,7 @@ impl EffectSet {
         Ok(true)
     }
 
-    pub(in crate::check) fn retirement_work_for<M: Materializer>(
+    pub(super) fn retirement_work_for<M: Materializer>(
         &self,
         meter: &M,
     ) -> Result<usize, M::Error> {

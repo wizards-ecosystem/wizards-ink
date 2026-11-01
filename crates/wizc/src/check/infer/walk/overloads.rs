@@ -31,7 +31,7 @@ struct Overload {
 }
 
 impl<'budget> Walk<'budget> {
-    pub(in crate::check::infer) fn overload(
+    pub(super) fn overload(
         &mut self,
         expr: ExprId,
         name: String,
@@ -73,7 +73,7 @@ Ok(())
         Ok(())
     }
 
-    pub(in crate::check::infer) fn named_overload(
+    pub(super) fn named_overload(
         &mut self,
         expr: ExprId,
         name: String,

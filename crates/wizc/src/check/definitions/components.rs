@@ -79,11 +79,7 @@ pub(in crate::check) struct ModuleCoordinates {
 }
 
 impl ModuleCoordinates {
-    pub(in crate::check) fn owner_at(
-        &self,
-        budget: &dyn Budget,
-        span: Span,
-    ) -> Result<usize, CompilerError> {
+    pub(super) fn owner_at(&self, budget: &dyn Budget, span: Span) -> Result<usize, CompilerError> {
         let (mut low, mut high) = (1, self.owners.len());
         while low < high {
             budget.lookup(8)?;
@@ -108,7 +104,7 @@ impl ModuleCoordinates {
         }
     }
 
-    pub(in crate::check) fn expression(
+    pub(super) fn expression(
         &self,
         budget: &dyn Budget,
         owner: usize,
@@ -127,7 +123,7 @@ impl ModuleCoordinates {
             .copied())
     }
 
-    pub(in crate::check) fn pattern(
+    pub(super) fn pattern(
         &self,
         budget: &dyn Budget,
         owner: usize,
@@ -339,7 +335,7 @@ pub(in crate::check) struct CoordinateData {
 }
 
 impl CoordinateData {
-    pub(in crate::check) fn same_allocation(
+    pub(super) fn same_allocation(
         budget: &dyn Budget,
         current: &Arc<Self>,
         captured: &Weak<Self>,
@@ -362,7 +358,7 @@ pub(in crate::check) struct Coordinates {
 }
 
 impl Coordinates {
-    pub(in crate::check) fn weak_data(
+    pub(super) fn weak_data(
         &self,
         budget: &dyn Budget,
     ) -> Result<Weak<CoordinateData>, CompilerError> {
@@ -425,7 +421,7 @@ impl Coordinates {
         Ok(record.create(|| Self { data, mappings }).into_inner())
     }
 
-    pub(in crate::check) fn find_shared_owner(
+    pub(super) fn find_shared_owner(
         &self,
         budget: &dyn Budget,
         key: &Arc<Identity>,
@@ -434,7 +430,7 @@ impl Coordinates {
             .resolve(budget, key, || self.find_owner(budget, key))
     }
 
-    pub(in crate::check) fn find_owner(
+    pub(super) fn find_owner(
         &self,
         budget: &dyn Budget,
         key: &Identity,

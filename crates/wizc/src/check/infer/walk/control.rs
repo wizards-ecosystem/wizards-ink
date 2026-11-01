@@ -27,7 +27,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    pub(in crate::check::infer) fn statement(&mut self, statement: ast::Stmt) -> CheckResult<()> {
+    pub(super) fn statement(&mut self, statement: ast::Stmt) -> CheckResult<()> {
         self.next(move |checker, walk| {
             match statement.kind {
                 ast::StmtKind::Let {

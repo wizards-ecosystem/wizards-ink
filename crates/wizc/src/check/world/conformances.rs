@@ -136,7 +136,7 @@ pub enum Head {
 }
 
 impl Head {
-    pub(crate) fn of(ty: &Ty) -> Option<Self> {
+    pub(super) fn of(ty: &Ty) -> Option<Self> {
         Some(match ty {
             Ty::Int => Self::Int,
             Ty::Fixed(kind) => Self::Fixed(*kind),
@@ -158,7 +158,7 @@ impl Head {
     }
 
     /// The module that declared the type, or `None` for an intrinsic type.
-    pub(crate) fn owner(self, world: &World) -> Option<ModuleId> {
+    pub(super) fn owner(self, world: &World) -> Option<ModuleId> {
         match self {
             Self::Struct(id) => Some(world.struct_info(id).module),
             Self::Enum(id) => Some(world.enum_info(id).module),
@@ -167,7 +167,7 @@ impl Head {
     }
 
     /// The head applied to `Param(0..count)`: the conforming type as its own conformance sees it.
-    pub(in crate::check) fn applied_to_params<M: Producer>(
+    pub(super) fn applied_to_params<M: Producer>(
         self,
         meter: &M,
         count: u32,
@@ -271,7 +271,7 @@ pub enum Evidence {
 }
 
 #[derive(PartialEq, Eq, Debug)]
-pub(crate) enum Entailment {
+pub(in crate::check) enum Entailment {
     Holds(Vec<Evidence>),
     Missing,
     /// The type is not known yet, or already failed; nothing is reported.
@@ -280,14 +280,14 @@ pub(crate) enum Entailment {
 
 /// The bounds in force where a question is asked.
 #[derive(Clone, Copy)]
-pub(crate) struct BoundScope<'traits> {
-    pub(crate) traits: &'traits [TraitSet],
-    pub(crate) interfaces: &'traits [BoundWitness],
+pub(in crate::check) struct BoundScope<'traits> {
+    pub(in crate::check) traits: &'traits [TraitSet],
+    pub(in crate::check) interfaces: &'traits [BoundWitness],
 }
 
 /// Where an implementation's signature parts from its requirement's.
 #[derive(PartialEq, Debug)]
-pub(crate) enum Mismatch {
+pub(super) enum Mismatch {
     TypeParameters,
     Arity,
     Inout(usize),
@@ -303,7 +303,7 @@ pub(crate) enum Mismatch {
 
 impl World {
     /// Where `implementation` parts from `requirement`, read with `Self` as the head and the interface's parameters as its arguments.
-    pub(in crate::check) fn implementation_mismatch<M: Producer>(
+    pub(super) fn implementation_mismatch<M: Producer>(
         &self,
         meter: &M,
         conformance: &ConformanceInfo,
@@ -391,12 +391,12 @@ impl World {
     }
 
     /// Whether the program itself declared this module, rather than the standard library or the prelude.
-    pub(crate) fn declared_by_program(&self, module: ModuleId) -> bool {
+    pub(in crate::check) fn declared_by_program(&self, module: ModuleId) -> bool {
         module.0 as usize >= STD_MODULES && !self.is_prelude(module)
     }
 
     /// Whether `ty` meets `interface<args>` where the bounds in `scope` hold.
-    pub(crate) fn entails_in(
+    pub(in crate::check) fn entails_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -499,13 +499,13 @@ impl World {
     }
 
     /// The prelude's error-conversion interface, which `try` converts through.
-    pub(crate) fn converts_to(&self) -> Option<InterfaceId> {
+    pub(in crate::check) fn converts_to(&self) -> Option<InterfaceId> {
         let prelude = self.prelude_module?;
         self.module(prelude).interfaces.get("ConvertsTo").copied()
     }
 
     /// A conformance other than `chosen` that also applies: a use that reaches two names both rather than picking one.
-    pub(crate) fn competing_conformance_in(
+    pub(in crate::check) fn competing_conformance_in(
         &self,
         budget: &dyn Budget,
         chosen: ConformanceId,
@@ -553,7 +553,7 @@ impl World {
     }
 
     /// The type arguments a call of a conformance's function takes for `ty`'s head.
-    pub(crate) fn head_arguments_in(
+    pub(in crate::check) fn head_arguments_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -574,7 +574,7 @@ impl World {
     }
 
     /// `Type` to `Interface<args>` in module `m`, as the conformance writes it.
-    pub(crate) fn conformance_text_in(
+    pub(in crate::check) fn conformance_text_in(
         &self,
         budget: &dyn Budget,
         id: ConformanceId,
@@ -601,7 +601,7 @@ impl World {
     }
 
     /// The conformance before `id` for the same type and interface pair: one in a module `id`'s imports from first, then module and source order.
-    pub(in crate::check) fn first_overlap<M: Producer>(
+    pub(super) fn first_overlap<M: Producer>(
         &self,
         meter: &M,
         id: ConformanceId,
@@ -643,7 +643,7 @@ impl World {
     }
 
     /// The checks on each conformance a module declares: ownership, no earlier cover of the pair, and each implementation's signature.
-    pub(crate) fn check_conformances_in(
+    pub(in crate::check) fn check_conformances_in(
         &self,
         budget: &dyn Budget,
         module_id: ModuleId,

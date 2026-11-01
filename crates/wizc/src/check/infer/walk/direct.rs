@@ -112,7 +112,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    pub(in crate::check::infer) fn value_call(
+    pub(super) fn value_call(
         &mut self,
         expr: ExprId,
         callee: Ty,

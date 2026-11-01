@@ -35,7 +35,7 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Outcome, CompilerEr
     publish_default(|request| merge_with_request(request, &db, base, ours, theirs))
 }
 
-pub(crate) fn merge_with_request(
+pub(super) fn merge_with_request(
     request: &CompilerRequest,
     db: &RootDatabase,
     base: &str,

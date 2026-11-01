@@ -327,7 +327,7 @@ pub(crate) fn append_owned_text(
     append_text_with_charge(meter, output, capacity, text, retirement)
 }
 
-pub(crate) fn append_bytes_with_charge(
+pub(super) fn append_bytes_with_charge(
     meter: &(impl Budget + ?Sized),
     output: &mut Vec<u8>,
     logical_capacity: &mut u64,
@@ -369,7 +369,7 @@ pub(crate) fn append_text(
     )
 }
 
-pub(crate) fn append_text_with_charge(
+pub(super) fn append_text_with_charge(
     meter: &(impl Budget + ?Sized),
     output: &mut String,
     logical_capacity: &mut u64,

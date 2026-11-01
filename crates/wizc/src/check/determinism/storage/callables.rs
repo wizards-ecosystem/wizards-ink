@@ -12,7 +12,7 @@ use super::{
 };
 
 impl Workspace<'_> {
-    pub(crate) fn callable_unknown(
+    pub(in crate::check::determinism) fn callable_unknown(
         &mut self,
         budget: &dyn Budget,
     ) -> Result<CallableValueId, CompilerError> {
@@ -32,7 +32,7 @@ impl Workspace<'_> {
         Ok(callable)
     }
 
-    pub(crate) fn callable_single(
+    pub(in crate::check::determinism) fn callable_single(
         &mut self,
         budget: &dyn Budget,
         target: CallableTarget,
@@ -41,7 +41,7 @@ impl Workspace<'_> {
         Ok(self.publish_single_callable(prepared, target))
     }
 
-    pub(crate) fn callable_closure(
+    pub(in crate::check::determinism) fn callable_closure(
         &mut self,
         budget: &dyn Budget,
         module: ModuleId,
@@ -63,7 +63,7 @@ impl Workspace<'_> {
         ))
     }
 
-    pub(crate) fn callable_merge(
+    pub(in crate::check::determinism) fn callable_merge(
         &mut self,
         budget: &dyn Budget,
         left: CallableValueId,
@@ -128,14 +128,21 @@ impl Workspace<'_> {
         }
     }
 
-    pub(crate) fn callable_info(&self, value: CallableValueId) -> (Segment, bool) {
+    pub(in crate::check::determinism) fn callable_info(
+        &self,
+        value: CallableValueId,
+    ) -> (Segment, bool) {
         value.map_or((Segment::EMPTY, false), |id| {
             let record = self.callables.values[id];
             (record.targets, record.unknown)
         })
     }
 
-    pub(crate) fn callable_target(&self, segment: Segment, index: usize) -> CallableTarget {
+    pub(in crate::check::determinism) fn callable_target(
+        &self,
+        segment: Segment,
+        index: usize,
+    ) -> CallableTarget {
         self.callable_targets.values[segment.start + index]
     }
 

@@ -1,7 +1,7 @@
 pub(super) mod module;
 pub(super) mod target;
 
-pub(in crate::db) use module::AdmittedModule;
+pub(super) use module::AdmittedModule;
 
 use std::sync::Arc;
 
@@ -153,7 +153,7 @@ impl Request {
             .map(|_| ())
     }
 
-    pub(in crate::db) fn module_admission(
+    pub(super) fn module_admission(
         &self,
         path: &str,
         text: &str,

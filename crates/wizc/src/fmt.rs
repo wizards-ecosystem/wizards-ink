@@ -304,7 +304,7 @@ pub fn format(source: &str) -> Result<String, FormatError> {
     result
 }
 
-pub(crate) fn format_with_request(
+pub(super) fn format_with_request(
     request: &CompilerRequest,
     db: &RootDatabase,
     source: &str,

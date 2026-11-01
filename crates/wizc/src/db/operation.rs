@@ -1,7 +1,7 @@
 mod admission;
 mod source;
 
-pub(in crate::db) use admission::ProgramInputs;
+pub(super) use admission::ProgramInputs;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -345,14 +345,14 @@ impl<T> Drop for RequestLease<'_, T> {
 
 /// Requests' roots and ledgers in databases, held by a request or by a use for its length.
 #[derive(Default)]
-pub(in crate::db) struct Bindings {
+pub(super) struct Bindings {
     values: Vec<Binding>,
     capacity: u64,
 }
 
 impl Bindings {
     /// `request`'s root and ledger in `store`, created on first use.
-    pub(in crate::db) fn bind(
+    pub(super) fn bind(
         &mut self,
         request: &Request,
         store: &Arc<ArenaStore>,

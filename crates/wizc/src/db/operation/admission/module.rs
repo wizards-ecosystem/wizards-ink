@@ -9,10 +9,10 @@ use crate::db::operation::source::{AdmittedSource, find_file, record, retain_tex
 /// One admitted module: its name, the spelling it was named by, and its source.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(in crate::db) struct AdmittedModule {
-    pub(in crate::db) name: Arc<str>,
-    pub(in crate::db) original_path: Arc<str>,
+    pub(super) name: Arc<str>,
+    pub(super) original_path: Arc<str>,
     pub(in crate::db) source: AdmittedSource,
-    pub(in crate::db) standard: bool,
+    pub(super) standard: bool,
 }
 
 #[derive(Default)]

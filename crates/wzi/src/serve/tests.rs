@@ -50,7 +50,7 @@ pub(crate) fn callable_cases() -> Vec<(String, bool, bool)> {
     callable_cases_for(CALLABLE_TARGETS)
 }
 
-pub(crate) fn callable_cases_for(base: &str) -> Vec<(String, bool, bool)> {
+pub(super) fn callable_cases_for(base: &str) -> Vec<(String, bool, bool)> {
     let unchanged = base.replacen("    1", "    2", 1);
     let growth = base.replacen("    1", "    print(\"answering\")\n    1", 1);
     let ceiling = base

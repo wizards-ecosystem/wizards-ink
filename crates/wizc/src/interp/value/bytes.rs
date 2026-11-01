@@ -37,12 +37,12 @@ impl WzBytes {
         self.len
     }
 
-    pub(crate) fn storage_count(&self) -> usize {
+    pub(super) fn storage_count(&self) -> usize {
         self.storage.strong_count()
     }
 
     #[must_use]
-    pub(crate) fn slice(&self, start: usize, end: usize) -> Self {
+    pub(in crate::interp) fn slice(&self, start: usize, end: usize) -> Self {
         debug_assert!(start <= end && end <= self.len);
         record_byte_slice(self.storage.len() - (end - start));
         Self {

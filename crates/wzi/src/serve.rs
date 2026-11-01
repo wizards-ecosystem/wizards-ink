@@ -25,7 +25,7 @@ struct ErrorResponse<'id> {
     error: &'id QueryError,
 }
 
-pub(crate) fn run_with_profile(
+pub(super) fn run_with_profile(
     profile: CompilerProfile,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
@@ -175,4 +175,4 @@ fn query_description(query: &Query) -> Value {
 
 #[cfg(test)]
 #[path = "serve/tests.rs"]
-pub(crate) mod tests;
+pub(super) mod tests;

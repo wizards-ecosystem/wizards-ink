@@ -40,7 +40,7 @@ pub(super) fn read_source(
     source(control, file, path, failure)
 }
 
-pub(in crate::project) fn precharge_file_open_and_retirement(
+pub(super) fn precharge_file_open_and_retirement(
     request: &CompilerRequest,
 ) -> Result<(), CompilerError> {
     request.control().charge_work(2)

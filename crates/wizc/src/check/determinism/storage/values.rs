@@ -11,7 +11,7 @@ use super::{
 };
 
 impl<'paths> Workspace<'paths> {
-    pub(crate) fn channel_cmp(
+    pub(in crate::check::determinism) fn channel_cmp(
         &self,
         budget: &dyn Budget,
         left: ChannelId,
@@ -50,7 +50,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn begin_value(&self) -> ValueBuild {
+    pub(in crate::check::determinism) fn begin_value(&self) -> ValueBuild {
         ValueBuild {
             known: Segment {
                 start: self.known_channels.values.len(),
@@ -83,7 +83,7 @@ impl<'paths> Workspace<'paths> {
             .push_tail_segment(budget, &mut value.unknown, || path)
     }
 
-    pub(crate) fn value_push_external(
+    pub(in crate::check::determinism) fn value_push_external(
         &mut self,
         budget: &dyn Budget,
         value: &mut ValueBuild,
@@ -100,7 +100,7 @@ impl<'paths> Workspace<'paths> {
         )
     }
 
-    pub(crate) fn value_push_unknown_path(
+    pub(in crate::check::determinism) fn value_push_unknown_path(
         &mut self,
         budget: &dyn Budget,
         value: &mut ValueBuild,
@@ -126,7 +126,7 @@ impl<'paths> Workspace<'paths> {
         self.append_built_unknown(budget, value, path)
     }
 
-    pub(crate) fn finish_value_build(
+    pub(in crate::check::determinism) fn finish_value_build(
         &mut self,
         budget: &dyn Budget,
         value: ValueBuild,
@@ -138,7 +138,7 @@ impl<'paths> Workspace<'paths> {
         value.map(|id| self.values.values[id])
     }
 
-    pub(crate) fn value_created(
+    pub(in crate::check::determinism) fn value_created(
         &mut self,
         budget: &dyn Budget,
         site: Site,
@@ -156,7 +156,10 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, value)
     }
 
-    pub(crate) fn value_unknown(&mut self, budget: &dyn Budget) -> Result<ValueId, CompilerError> {
+    pub(in crate::check::determinism) fn value_unknown(
+        &mut self,
+        budget: &dyn Budget,
+    ) -> Result<ValueId, CompilerError> {
         if self.unknown_value.is_some() {
             budget.work(1)?;
             budget.poll()?;
@@ -170,7 +173,7 @@ impl<'paths> Workspace<'paths> {
     }
 
     #[cfg(test)]
-    pub(crate) fn value_with_unknown_path(
+    pub(in crate::check::determinism) fn value_with_unknown_path(
         &mut self,
         budget: &dyn Budget,
         path: PathId,
@@ -180,7 +183,7 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, value)
     }
 
-    pub(crate) fn value_merge(
+    pub(in crate::check::determinism) fn value_merge(
         &mut self,
         budget: &dyn Budget,
         left: ValueId,
@@ -278,7 +281,7 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, value)
     }
 
-    pub(crate) fn value_prefixed(
+    pub(in crate::check::determinism) fn value_prefixed(
         &mut self,
         budget: &dyn Budget,
         value: ValueId,
@@ -305,7 +308,7 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, prefixed)
     }
 
-    pub(crate) fn value_projected(
+    pub(in crate::check::determinism) fn value_projected(
         &mut self,
         budget: &dyn Budget,
         value: ValueId,
@@ -365,7 +368,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn value_join_list(
+    pub(in crate::check::determinism) fn value_join_list(
         &mut self,
         budget: &dyn Budget,
         values: ValueListId,
@@ -413,7 +416,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn value_projected_path(
+    pub(in crate::check::determinism) fn value_projected_path(
         &mut self,
         budget: &dyn Budget,
         mut value: ValueId,
@@ -429,7 +432,7 @@ impl<'paths> Workspace<'paths> {
         Ok(value)
     }
 
-    pub(crate) fn value_replace(
+    pub(in crate::check::determinism) fn value_replace(
         &mut self,
         budget: &dyn Budget,
         base: ValueId,
@@ -488,7 +491,7 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    pub(crate) fn value_direct(
+    pub(in crate::check::determinism) fn value_direct(
         &self,
         budget: &dyn Budget,
         value: ValueId,
@@ -520,11 +523,15 @@ impl<'paths> Workspace<'paths> {
         ))
     }
 
-    pub(crate) fn direct_channel(&self, segment: Segment, index: usize) -> ChannelId {
+    pub(in crate::check::determinism) fn direct_channel(
+        &self,
+        segment: Segment,
+        index: usize,
+    ) -> ChannelId {
         self.known_channels.values[segment.start + index].id
     }
 
-    pub(crate) fn value_known_entries(
+    pub(in crate::check::determinism) fn value_known_entries(
         &self,
         value: ValueId,
     ) -> impl Iterator<Item = (PathId, ChannelId)> + '_ {

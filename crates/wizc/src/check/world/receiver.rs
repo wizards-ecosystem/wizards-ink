@@ -36,7 +36,7 @@ impl UfcsCandidates {
         self.functions.is_empty() && self.builtins.is_empty()
     }
 
-    pub(crate) fn selection(&self) -> UfcsSelection {
+    pub(in crate::check) fn selection(&self) -> UfcsSelection {
         match self.functions.as_slice() {
             [id] => UfcsSelection::Function(*id),
             [_, _, ..] => UfcsSelection::MultipleFunctions,
@@ -48,7 +48,7 @@ impl UfcsCandidates {
         }
     }
 
-    pub(crate) fn for_checking(mut self) -> Self {
+    pub(in crate::check) fn for_checking(mut self) -> Self {
         if self.is_empty() {
             std::mem::swap(&mut self.functions, &mut self.rejected_functions);
             std::mem::swap(&mut self.builtins, &mut self.rejected_builtins);
@@ -82,20 +82,24 @@ impl UfcsCandidates {
 
 impl UfcsCandidates {
     #[cfg(test)]
-    pub(crate) fn one_function_in(budget: &dyn Budget, id: FnId) -> Result<Self> {
+    pub(in crate::check) fn one_function_in(budget: &dyn Budget, id: FnId) -> Result<Self> {
         let mut value = Self::new_in(budget)?;
         let result = value.function(budget, &id, false);
         value.finish_build_in(budget, result)
     }
 
     #[cfg(test)]
-    pub(crate) fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self> {
+    pub(super) fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self> {
         let mut value = Self::new_in(budget)?;
         let result = value.builtin(budget, &id, false);
         value.finish_build_in(budget, result)
     }
 
-    pub(crate) fn finish_in<R: Copy>(self, budget: &dyn Budget, result: Result<R>) -> Result<R> {
+    pub(in crate::check) fn finish_in<R: Copy>(
+        self,
+        budget: &dyn Budget,
+        result: Result<R>,
+    ) -> Result<R> {
         retire::finish(budget, self, result)
     }
 
@@ -108,7 +112,7 @@ impl UfcsCandidates {
         self.finish_in(budget, result)
     }
 
-    pub(crate) fn retire_in(self, budget: &dyn Budget) -> Result<()> {
+    pub(in crate::check) fn retire_in(self, budget: &dyn Budget) -> Result<()> {
         self.finish_in(budget, Ok(()))
     }
 
@@ -196,7 +200,7 @@ impl Retirement for UfcsCandidates {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum UfcsSelection {
+pub(in crate::check) enum UfcsSelection {
     None,
     Function(FnId),
     MultipleFunctions,
@@ -299,7 +303,7 @@ struct ReceiverQuery<'query> {
 }
 
 impl World {
-    pub(crate) fn ufcs_candidates_in(
+    pub(in crate::check) fn ufcs_candidates_in(
         &self,
         module: ModuleId,
         name: &str,
@@ -319,7 +323,7 @@ impl World {
         )
     }
 
-    pub(crate) fn direct_receiver_candidates_in(
+    pub(in crate::check) fn direct_receiver_candidates_in(
         &self,
         module: ModuleId,
         name: &str,
@@ -339,7 +343,7 @@ impl World {
         )
     }
 
-    pub(crate) fn shadowed_dot_candidates_in(
+    pub(in crate::check) fn shadowed_dot_candidates_in(
         &self,
         module: ModuleId,
         name: &str,
@@ -361,7 +365,7 @@ impl World {
         )
     }
 
-    pub(crate) fn shadowed_direct_candidates_in(
+    pub(in crate::check) fn shadowed_direct_candidates_in(
         &self,
         module: ModuleId,
         name: &str,
@@ -395,7 +399,7 @@ impl World {
         self.restrict_to_use(found, receiver_use, budget)
     }
 
-    pub(crate) fn ufcs_candidate_pool_in(
+    pub(in crate::check) fn ufcs_candidate_pool_in(
         &self,
         module: ModuleId,
         name: &str,
@@ -435,7 +439,7 @@ impl World {
         found.finish_build_in(budget, result)
     }
 
-    pub(crate) fn function_candidates_in(
+    pub(in crate::check) fn function_candidates_in(
         &self,
         module: ModuleId,
         set: &[FnId],
@@ -473,7 +477,7 @@ impl World {
         candidates.finish_build_in(budget, result)
     }
 
-    pub(crate) fn builtin_param_bounds_in(
+    pub(in crate::check) fn builtin_param_bounds_in(
         &self,
         id: BuiltinId,
         budget: &dyn Budget,

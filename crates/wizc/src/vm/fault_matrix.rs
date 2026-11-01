@@ -1,4 +1,4 @@
-pub(crate) mod bounds;
+pub(super) mod bounds;
 
 pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsage};
 
@@ -93,7 +93,7 @@ impl SimulationWorld {
         self.validate_owned().map_err(WorldError::message)
     }
 
-    pub(crate) fn validate_borrowed(&self) -> Result<(), String> {
+    pub(super) fn validate_borrowed(&self) -> Result<(), String> {
         self.validate_entries().map_err(WorldError::message)
     }
 
@@ -317,7 +317,7 @@ pub struct MatrixLimit {
     pub unfinished_bodies: Vec<u32>,
 }
 
-pub(crate) struct Control {
+pub(super) struct Control {
     remaining: u64,
     cleanup_remaining: u64,
     limit: u64,
@@ -328,7 +328,7 @@ pub(crate) struct Control {
 }
 
 impl Control {
-    pub(crate) fn new(options: MatrixOptions) -> Result<Self, String> {
+    pub(super) fn new(options: MatrixOptions) -> Result<Self, String> {
         let options = options.validate()?;
         Ok(Self {
             remaining: options.steps_per_phase,
@@ -341,7 +341,7 @@ impl Control {
         })
     }
 
-    pub(crate) fn aggregate(
+    pub(super) fn aggregate(
         options: MatrixOptions,
         ordinary: u64,
         cleanup: u64,
@@ -355,7 +355,7 @@ impl Control {
         Ok(control)
     }
 
-    pub(crate) fn admit(&mut self, shielded: bool) -> bool {
+    pub(super) fn admit(&mut self, shielded: bool) -> bool {
         if self.refusal.is_none() && self.remaining > 0 {
             self.remaining -= 1;
             return true;
@@ -386,7 +386,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn usage(&self) -> MatrixUsage {
+    pub(super) fn usage(&self) -> MatrixUsage {
         MatrixUsage {
             ordinary_steps: self.ordinary_limit - self.remaining,
             cleanup_steps: self.cleanup_limit - self.cleanup_remaining,
@@ -394,13 +394,13 @@ impl Control {
         }
     }
 
-    pub(crate) fn unfinished(&mut self, bodies: Vec<u32>) {
+    pub(super) fn unfinished(&mut self, bodies: Vec<u32>) {
         if let Some(refusal) = &mut self.refusal {
             refusal.unfinished_bodies = bodies;
         }
     }
 
-    pub(crate) fn refusal(&self) -> Option<&MatrixLimit> {
+    pub(super) fn refusal(&self) -> Option<&MatrixLimit> {
         self.refusal.as_ref()
     }
 }
@@ -563,10 +563,10 @@ impl CaseOutcome {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct MatrixProgram<'run> {
-    pub(crate) program: &'run super::code::Program,
-    pub(crate) checked: &'run crate::check::Checked,
-    pub(crate) units: &'run [crate::interp::ModuleUnit<'run>],
+pub(super) struct MatrixProgram<'run> {
+    pub(super) program: &'run super::code::Program,
+    pub(super) checked: &'run crate::check::Checked,
+    pub(super) units: &'run [crate::interp::ModuleUnit<'run>],
 }
 
 pub fn run(
@@ -584,7 +584,7 @@ pub fn run(
     run_with_ledger(subject, request, &mut ledger, None)
 }
 
-pub(crate) fn run_with_ledger(
+pub(super) fn run_with_ledger(
     subject: MatrixProgram<'_>,
     request: MatrixRequest<'_>,
     ledger: &mut bounds::Ledger,

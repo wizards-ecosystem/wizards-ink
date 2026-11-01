@@ -23,7 +23,7 @@ use super::{
     EmitContext, emit_helper_call, emit_register_helper_call, emit_state_helper_call, store_reg,
 };
 
-pub(crate) fn direct_static_tree_body(
+pub(in crate::native) fn direct_static_tree_body(
     body: BodyId,
     parameters: &[Vec<DirectParameterKind>],
     guarded_returns: &[Vec<DirectGuardedReturn>],
@@ -287,7 +287,7 @@ pub(super) fn emit_tree_construct_schema(
     builder.switch_to_block(joined);
 }
 
-pub(crate) fn emit_direct_predicate(
+pub(in crate::native) fn emit_direct_predicate(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     pc: usize,
@@ -340,7 +340,7 @@ pub(crate) fn emit_direct_predicate(
     }
 }
 
-pub(crate) fn direct_scalar_kind_at(
+pub(in crate::native) fn direct_scalar_kind_at(
     context: EmitContext<'_>,
     mut before: usize,
     mut reg: Reg,

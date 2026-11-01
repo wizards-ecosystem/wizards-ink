@@ -18,7 +18,7 @@ pub(crate) enum Loop {
 
 /// A loop between passes; `locals` is what ending a pass restores, `first` holds before a pass.
 #[derive(Clone, Debug)]
-pub(crate) enum Pass {
+pub(super) enum Pass {
     /// The next value of a `for` range, before its end.
     Next {
         index: String,
@@ -45,7 +45,7 @@ pub(crate) enum Pass {
 }
 
 impl Pass {
-    pub(crate) fn locals(&self) -> usize {
+    pub(super) fn locals(&self) -> usize {
         match self {
             Self::Next { locals, .. } | Self::Test { locals, .. } | Self::Decide { locals, .. } => {
                 *locals
@@ -54,7 +54,7 @@ impl Pass {
     }
 }
 
-pub(crate) enum Begin {
+pub(super) enum Begin {
     /// Evaluate `start`, then `end`, then begin with `start`.
     Range {
         start: Expr,
@@ -65,7 +65,7 @@ pub(crate) enum Begin {
     Pass(Pass),
 }
 
-pub(crate) enum Step {
+pub(super) enum Step {
     /// Evaluate the test, then decide.
     Test(Expr, Pass),
     /// Bind the index to this value, if there is one, run the body, then `again`.
@@ -80,7 +80,7 @@ pub(crate) enum Step {
     },
 }
 
-pub(crate) fn begin(form: &Loop, locals: usize) -> Begin {
+pub(super) fn begin(form: &Loop, locals: usize) -> Begin {
     match form {
         Loop::For {
             index,
@@ -102,7 +102,7 @@ pub(crate) fn begin(form: &Loop, locals: usize) -> Begin {
     }
 }
 
-pub(crate) fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals: usize) -> Pass {
+pub(super) fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals: usize) -> Pass {
     Pass::Next {
         index,
         next: start,
@@ -114,7 +114,7 @@ pub(crate) fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals
 }
 
 /// `decided` is the value of a `while` test, present exactly when `pass` is `Decide`.
-pub(crate) fn step(pass: Pass, decided: Option<bool>) -> Step {
+pub(super) fn step(pass: Pass, decided: Option<bool>) -> Step {
     match pass {
         Pass::Next {
             index,

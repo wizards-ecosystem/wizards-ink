@@ -17,7 +17,7 @@ impl FunctionSet {
         ordinary(Self::new_for(&Ordinary))
     }
 
-    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(2)?;
@@ -27,7 +27,7 @@ impl FunctionSet {
         })
     }
 
-    pub(in crate::check) fn push_for<M: Producer>(
+    pub(super) fn push_for<M: Producer>(
         &mut self,
         meter: &M,
         make: impl FnOnce() -> FnId,
@@ -50,7 +50,7 @@ impl FunctionSet {
         self.copy_for(&Controlled(budget))
     }
 
-    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         let mut copy = Self::new_for(meter)?;
         for id in &self.ids {
             meter.work(1)?;

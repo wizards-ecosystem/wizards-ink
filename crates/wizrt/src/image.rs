@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub const MAX_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
-pub(crate) const MAX_ITEMS: usize = 1_048_576;
+pub(super) const MAX_ITEMS: usize = 1_048_576;
 const MAX_REGISTERS: u32 = 1_048_576;
 const MAX_VALIDATION_CELLS: usize = MAX_ARTIFACT_BYTES;
 const MAX_VALIDATION_TRANSFERS: usize = 3 * MAX_VALIDATION_CELLS;
@@ -38,7 +38,7 @@ impl ImportSet {
         self.0 & import.0 == import.0
     }
 
-    pub(crate) const fn from_bits(bits: u8) -> Option<Self> {
+    pub(super) const fn from_bits(bits: u8) -> Option<Self> {
         if bits & !(Self::STDOUT.0 | Self::STDERR.0) == 0 {
             Some(Self(bits))
         } else {
@@ -59,7 +59,7 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    pub(crate) const fn arity(self) -> u32 {
+    pub(super) const fn arity(self) -> u32 {
         1
     }
 }

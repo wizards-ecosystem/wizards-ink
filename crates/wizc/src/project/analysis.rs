@@ -154,7 +154,7 @@ pub(crate) fn check_role_with_request(
     })
 }
 
-pub(crate) fn check_modules_in(
+pub(super) fn check_modules_in(
     request: &CompilerRequest,
     db: &RootDatabase,
     role: &AnalysisRole,

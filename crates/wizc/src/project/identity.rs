@@ -29,7 +29,7 @@ pub(crate) fn path_text_with_request(
     path_text_with_control(request.control(), path)
 }
 
-pub(crate) fn path_text_with_control(
+pub(super) fn path_text_with_control(
     control: &CompilerControl,
     path: &Path,
 ) -> Result<String, CompilerError> {
@@ -92,7 +92,7 @@ pub fn is_virtual_uri_with_request(
     is_virtual_uri_with_budget(request.control(), text)
 }
 
-pub(crate) fn is_virtual_uri_with_budget(
+pub(super) fn is_virtual_uri_with_budget(
     budget: &dyn Budget,
     text: &str,
 ) -> Result<bool, CompilerError> {

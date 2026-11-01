@@ -19,10 +19,10 @@ mod stack;
 mod state;
 mod tasks;
 
-pub(crate) use helpers::{native_value, scalar_ref};
-pub(crate) use objects::{NativeObject, NativePendingHandle, NativeSlot};
-pub(crate) use state::NativeState;
-pub(crate) use tasks::{NativeScalarTask, NativeTaskStatus};
+pub(super) use helpers::{native_value, scalar_ref};
+pub(super) use objects::{NativeObject, NativePendingHandle, NativeSlot};
+pub(super) use state::NativeState;
+pub(super) use tasks::{NativeScalarTask, NativeTaskStatus};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -256,7 +256,7 @@ pub enum NativeTrapKind {
 }
 
 impl NativeTrapKind {
-    pub(crate) fn message(self) -> &'static str {
+    pub(super) fn message(self) -> &'static str {
         match self {
             Self::AddOverflow => "Int overflow in `+`",
             Self::SubOverflow => "Int overflow in `-`",
@@ -354,7 +354,7 @@ struct NativeExit {
     count: u32,
 }
 
-pub(crate) enum NativeChunk {
+pub(super) enum NativeChunk {
     Returned(NativeValue),
     Trapped(NativeTrap),
     ResourceLimit(ResourceLimit),
@@ -394,7 +394,7 @@ impl NativeProgram {
         Self::compile_observed(program, &mut |_, _| {})
     }
 
-    pub(crate) fn belongs_to(&self, program: &Program) -> bool {
+    pub(super) fn belongs_to(&self, program: &Program) -> bool {
         Arc::ptr_eq(&self.program_identity, &program.identity)
     }
 
@@ -454,7 +454,7 @@ impl NativeProgram {
         }
     }
 
-    pub(crate) fn supports_closure(&self, body: BodyId, captures: &[NativeValue]) -> bool {
+    pub(super) fn supports_closure(&self, body: BodyId, captures: &[NativeValue]) -> bool {
         self.bodies
             .get(body.0 as usize)
             .and_then(Option::as_ref)
@@ -470,7 +470,7 @@ impl NativeProgram {
             })
     }
 
-    pub(crate) fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
+    pub(super) fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
         if !compiled.closure_complete && !compiled.complete {
             return Err(format!("body {} has no native closure lowering", body.0));
@@ -485,7 +485,7 @@ impl NativeProgram {
         ))
     }
 
-    pub(crate) fn start_closure(
+    pub(super) fn start_closure(
         &self,
         body: BodyId,
         captures: &[NativeValue],
@@ -515,7 +515,7 @@ impl NativeProgram {
     }
 
     /// Keeps the state only when nothing it holds can outlive the task.
-    pub(crate) fn keep_closure_state(&self, state: NativeState) {
+    pub(super) fn keep_closure_state(&self, state: NativeState) {
         let arena_idle = Rc::strong_count(&state.tree_arena.storage) == 1
             && state.tree_arena.storage.borrow().fields.capacity() == 0;
         let tasks_idle = state
@@ -540,7 +540,7 @@ impl NativeProgram {
             .unwrap_or(false)
     }
 
-    pub(crate) fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
+    pub(super) fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
         self.bodies
             .get(body.0 as usize)
             .and_then(Option::as_ref)
@@ -596,7 +596,7 @@ impl NativeProgram {
         result
     }
 
-    pub(crate) fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
+    pub(super) fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
         if !compiled.complete {
             return Err(format!("body {} has no complete native lowering", body.0));
@@ -638,7 +638,7 @@ impl NativeProgram {
         Ok(state)
     }
 
-    pub(crate) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
+    pub(super) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
         count_transition(|count| count.region_starts += 1);
         Ok(NativeState::new(

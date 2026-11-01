@@ -3,7 +3,7 @@
 
 mod tasks;
 
-pub(in crate::check) use tasks::check_body as check_task_handles;
+pub(super) use tasks::check_body as check_task_handles;
 
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
 use crate::compiler_control::materialize::{Budget, text_eq};
@@ -328,7 +328,7 @@ pub fn nonescaping_params(
     Ok(nonescaping_params_in(request.control(), module, def)?.into_inner())
 }
 
-pub(in crate::check) fn nonescaping_params_in(
+pub(super) fn nonescaping_params_in(
     budget: &dyn Budget,
     module: &ast::Module,
     def: &ast::FnDef,

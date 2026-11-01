@@ -1,7 +1,7 @@
 //! A relation held over the generated corpus: each program and its rewrite run on the tree walker,
 //! the VM and the VM with native code, and every backend must answer the same for both.
 
-pub(crate) mod transform;
+pub(super) mod transform;
 
 use std::fmt::Debug;
 
@@ -20,10 +20,10 @@ const CASES: usize = 60;
 const DRAWS: usize = 40 * CASES;
 
 /// A rewrite of a program's pieces; `None` when its target does not apply.
-pub(crate) type Rewrite<'value> = &'value (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
+pub(super) type Rewrite<'value> = &'value (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Relation {
+pub(super) enum Relation {
     Rename,
     Reorder,
     Inline,
@@ -32,7 +32,7 @@ pub(crate) enum Relation {
 }
 
 impl Relation {
-    pub(crate) fn choose(self, pieces: &[Piece], rng: &mut Rng) -> Option<Target> {
+    pub(super) fn choose(self, pieces: &[Piece], rng: &mut Rng) -> Option<Target> {
         match self {
             Self::Rename => transform::choose_rename(pieces, rng),
             Self::Reorder => transform::choose_reorder(pieces, rng),
@@ -67,7 +67,7 @@ impl Relation {
 }
 
 #[derive(Debug)]
-pub(crate) struct Observed {
+pub(super) struct Observed {
     ran: Ran,
     #[cfg(not(target_family = "wasm"))]
     native: NativeRan,
@@ -76,7 +76,7 @@ pub(crate) struct Observed {
 }
 
 /// The panic compares by message because a rewrite moves the code it names; a generated program never calls `exit`, so exit status is 0 exactly when it does not panic.
-pub(crate) fn agrees(before: &Ran, after: &Ran) -> bool {
+pub(super) fn agrees(before: &Ran, after: &Ran) -> bool {
     let same = |before: &(String, String), after: &(String, String)| {
         before.0 == after.0 && first_line(&before.1) == first_line(&after.1)
     };
@@ -155,7 +155,7 @@ fn sources(seed: u64, case: usize, pieces: &[Piece], target: &Target) -> (String
 }
 
 /// A disagreement fails the run with the smallest program that still shows it.
-pub(crate) fn holds(relation: Relation) {
+pub(super) fn holds(relation: Relation) {
     let observed = over_corpus(relation, |seed, case, pieces, target| {
         let (original, changed) = sources(seed, case, pieces, target);
         let before = observation(&original).unwrap_or_else(|why| {
@@ -219,7 +219,7 @@ fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
     clippy::too_many_arguments,
     reason = "one report for every backend's observation"
 )]
-pub(crate) fn report<T: Debug>(
+pub(super) fn report<T: Debug>(
     relation: Relation,
     seed: u64,
     case: usize,

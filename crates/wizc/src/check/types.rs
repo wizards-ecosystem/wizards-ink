@@ -1,14 +1,14 @@
 mod debug;
 mod drop;
-pub(in crate::check) mod materialize;
+pub(super) mod materialize;
 mod settlement;
 mod unifier;
 mod unify;
 mod walk;
 
-pub(in crate::check) use materialize::PrepaidText;
-pub(crate) use unifier::UnifierStorage;
-pub(in crate::check) use walk::PrepaidTy;
+pub(super) use materialize::PrepaidText;
+pub(super) use unifier::UnifierStorage;
+pub(super) use walk::PrepaidTy;
 
 use std::fmt;
 
@@ -119,7 +119,7 @@ impl Ty {
         walk::copy(self, &Controlled(budget))
     }
 
-    pub(in crate::check) fn copy_rebinding_in(
+    pub(super) fn copy_rebinding_in(
         &self,
         budget: &dyn Budget,
         structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
@@ -131,7 +131,7 @@ impl Ty {
         walk::copy_rebinding(self, budget, structs, enums, rebind_row(budget, effects))
     }
 
-    pub(in crate::check) fn copy_rebinding_prepaid_in(
+    pub(super) fn copy_rebinding_prepaid_in(
         &self,
         budget: &dyn Budget,
         structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
@@ -143,27 +143,20 @@ impl Ty {
         walk::copy_rebinding_prepaid(self, budget, structs, enums, rebind_row(budget, effects))
     }
 
-    pub(in crate::check) fn copy_prepaid_in(
-        &self,
-        budget: &dyn Budget,
-    ) -> Result<PrepaidTy, CompilerError> {
+    pub(super) fn copy_prepaid_in(&self, budget: &dyn Budget) -> Result<PrepaidTy, CompilerError> {
         walk::copy_prepaid(self, &Controlled(budget))
     }
 
-    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         walk::copy(self, meter)
     }
 
-    pub(in crate::check) fn equal_for<M: Producer>(
-        &self,
-        other: &Self,
-        meter: &M,
-    ) -> Result<bool, M::Error> {
+    pub(super) fn equal_for<M: Producer>(&self, other: &Self, meter: &M) -> Result<bool, M::Error> {
         walk::equal(self, other, meter)
     }
 
     /// Equality where an error type matches anything.
-    pub(in crate::check) fn agrees_for<M: Producer>(
+    pub(super) fn agrees_for<M: Producer>(
         &self,
         other: &Self,
         meter: &M,
@@ -171,7 +164,7 @@ impl Ty {
         walk::agree(self, other, meter)
     }
 
-    pub(in crate::check) fn instantiate_for<M: Producer>(
+    pub(super) fn instantiate_for<M: Producer>(
         &self,
         meter: &M,
         args: &[Self],
@@ -188,7 +181,7 @@ impl Ty {
     }
 
     /// Rewrites each type variable for another unifier, where row variables meet any row.
-    pub(in crate::check) fn rewrite_vars_in(
+    pub(super) fn rewrite_vars_in(
         &self,
         budget: &dyn Budget,
         mut rewrite: impl FnMut(u32) -> Result<PrepaidTy, CompilerError>,
@@ -218,10 +211,7 @@ impl Ty {
         walk::retirement_work(self, budget)
     }
 
-    pub(in crate::check) fn retirement_work_for<M: Producer>(
-        &self,
-        meter: &M,
-    ) -> Result<usize, M::Error> {
+    pub(super) fn retirement_work_for<M: Producer>(&self, meter: &M) -> Result<usize, M::Error> {
         walk::retirement_work_for(self, meter)
     }
 }
@@ -282,7 +272,7 @@ impl EffectRow {
     }
 
     /// Whether the row owns an allocation, which its type retires with it.
-    pub(in crate::check) fn is_owned(&self) -> bool {
+    pub(super) fn is_owned(&self) -> bool {
         self.0.is_some()
     }
 }
@@ -299,7 +289,7 @@ pub struct Unifier {
 }
 
 impl Unifier {
-    pub(in crate::check) fn intern_in(
+    pub(super) fn intern_in(
         &mut self,
         ty: &Ty,
         budget: &dyn Budget,
@@ -308,11 +298,11 @@ impl Unifier {
         self.intern_with(ty, &Controlled(budget), storage)
     }
 
-    pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(super) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_with(&Controlled(budget))
     }
 
-    pub(crate) fn with_temporary_in<R: Copy>(
+    pub(super) fn with_temporary_in<R: Copy>(
         budget: &dyn Budget,
         run: impl FnOnce(&mut Self, &UnifierStorage) -> Result<R, CompilerError>,
     ) -> Result<R, CompilerError> {
@@ -463,7 +453,7 @@ impl Unifier {
         self.transactions != 0 || !self.trail.is_empty() || !self.row_trail.is_empty()
     }
 
-    pub(crate) fn fresh_row_in(
+    pub(super) fn fresh_row_in(
         &mut self,
         budget: &dyn Budget,
         storage: &UnifierStorage,
@@ -472,7 +462,7 @@ impl Unifier {
     }
 
     /// Fully resolves for another unifier: free type variables become `Error`, free rows meet any row.
-    pub(crate) fn resolve_detached_in(
+    pub(super) fn resolve_detached_in(
         &self,
         ty: &Ty,
         budget: &dyn Budget,
@@ -480,7 +470,7 @@ impl Unifier {
         self.resolve_detached_with(ty, &Controlled(budget))
     }
 
-    pub(crate) fn unify_rows_in(
+    pub(super) fn unify_rows_in(
         &mut self,
         left: &Row,
         right: &Row,
@@ -491,7 +481,7 @@ impl Unifier {
     }
 
     /// The row a row variable is bound to, followed to its end; an unbound variable answers for itself.
-    pub(crate) fn row_in(&self, row: &Row, budget: &dyn Budget) -> Result<Row, CompilerError> {
+    pub(super) fn row_in(&self, row: &Row, budget: &dyn Budget) -> Result<Row, CompilerError> {
         self.row_with(row, &Controlled(budget))
     }
 
@@ -499,7 +489,7 @@ impl Unifier {
         ordinary(self.fresh_with(&Ordinary, &UnifierStorage::empty()))
     }
 
-    pub(crate) fn fresh_in(
+    pub(super) fn fresh_in(
         &mut self,
         budget: &dyn Budget,
         storage: &UnifierStorage,
@@ -511,7 +501,7 @@ impl Unifier {
         ordinary(self.fresh_many_with(count, &Ordinary, &UnifierStorage::empty()))
     }
 
-    pub(crate) fn fresh_many_in(
+    pub(super) fn fresh_many_in(
         &mut self,
         count: usize,
         budget: &dyn Budget,
@@ -525,7 +515,7 @@ impl Unifier {
         ordinary(self.shallow_with(ty, &Ordinary))
     }
 
-    pub(crate) fn shallow_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+    pub(super) fn shallow_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
         self.shallow_with(ty, &Controlled(budget))
     }
 
@@ -534,12 +524,12 @@ impl Unifier {
         ordinary(self.resolve_with(ty, &Ordinary))
     }
 
-    pub(crate) fn resolve_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+    pub(super) fn resolve_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
         self.resolve_with(ty, &Controlled(budget))
     }
 
     /// Fully resolves a type with settled rows: free variables become `Error`, an unreached row is authority-free.
-    pub(in crate::check) fn resolve_settled_prepaid_in(
+    pub(super) fn resolve_settled_prepaid_in(
         &self,
         ty: &Ty,
         budget: &dyn Budget,
@@ -552,7 +542,7 @@ impl Unifier {
         ordinary(self.mark_with(ty, &Ordinary, &UnifierStorage::empty(), || Ty::Error));
     }
 
-    pub(crate) fn mark_in(
+    pub(super) fn mark_in(
         &mut self,
         ty: &Ty,
         budget: &dyn Budget,
@@ -562,7 +552,7 @@ impl Unifier {
     }
 
     /// Binds every variable still free in a type to `Never`, which only a hole could produce.
-    pub(crate) fn settle_uninhabited_in(
+    pub(super) fn settle_uninhabited_in(
         &mut self,
         ty: &Ty,
         budget: &dyn Budget,
@@ -571,7 +561,7 @@ impl Unifier {
         self.mark_with(ty, &Controlled(budget), storage, || Ty::Never)
     }
 
-    pub(crate) fn occurs_in(
+    pub(super) fn occurs_in(
         &self,
         var: u32,
         ty: &Ty,
@@ -585,7 +575,7 @@ impl Unifier {
         ordinary(self.known_with(ty, &Ordinary))
     }
 
-    pub(crate) fn known_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+    pub(super) fn known_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
         self.known_with(ty, &Controlled(budget))
     }
 
@@ -594,7 +584,7 @@ impl Unifier {
         ordinary(self.size_exceeds_with(ty, limit, &Ordinary))
     }
 
-    pub(crate) fn size_exceeds_in(
+    pub(super) fn size_exceeds_in(
         &self,
         ty: &Ty,
         limit: usize,
@@ -607,7 +597,7 @@ impl Unifier {
         ordinary(self.is_resolved_with(ty, &Ordinary))
     }
 
-    pub(crate) fn is_resolved_in(
+    pub(super) fn is_resolved_in(
         &self,
         ty: &Ty,
         budget: &dyn Budget,
@@ -619,7 +609,7 @@ impl Unifier {
         ordinary(self.unify_with(left, right, &Ordinary, &UnifierStorage::empty()))
     }
 
-    pub(crate) fn unify_in(
+    pub(super) fn unify_in(
         &mut self,
         left: &Ty,
         right: &Ty,
@@ -629,7 +619,7 @@ impl Unifier {
         self.unify_with(left, right, &Controlled(budget), storage)
     }
 
-    pub(crate) fn is_compatible_in(
+    pub(super) fn is_compatible_in(
         &mut self,
         left: &Ty,
         right: &Ty,
@@ -651,7 +641,7 @@ impl Unifier {
         ordinary(self.join_with(a, b, &Ordinary))
     }
 
-    pub(crate) fn join_in(
+    pub(super) fn join_in(
         &self,
         left: &Ty,
         right: &Ty,
@@ -715,7 +705,7 @@ impl TypeNames for WithParams<'_> {
 }
 
 /// Renames the effects of a row, keeping it in identity order.
-pub(in crate::check) fn rebind_row(
+pub(super) fn rebind_row(
     budget: &dyn Budget,
     mut effects: impl FnMut(
         crate::check::effects::EffectId,
@@ -774,7 +764,7 @@ pub(crate) fn display_for_parent_in(
     .map(PrepaidText::into_inner)
 }
 
-pub(in crate::check) fn display_prepaid_in(
+pub(super) fn display_prepaid_in(
     ty: &Ty,
     names: &dyn TypeNames,
     budget: &dyn Budget,

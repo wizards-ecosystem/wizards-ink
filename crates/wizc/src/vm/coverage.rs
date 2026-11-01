@@ -184,7 +184,7 @@ pub struct Report {
 }
 
 impl Report {
-    pub(crate) fn merge(&mut self, other: Self) {
+    pub(super) fn merge(&mut self, other: Self) {
         for (site, other) in self.sites.iter_mut().zip(other.sites) {
             site.counts.add(&other.counts);
         }
@@ -213,7 +213,7 @@ impl Report {
     }
 }
 
-pub(crate) struct Collector {
+pub(super) struct Collector {
     counts: Vec<Vec<Counts>>,
     failures: Vec<Vec<SemanticSite>>,
     bindings: Vec<(
@@ -227,7 +227,7 @@ pub(crate) struct Collector {
 }
 
 impl Collector {
-    pub(crate) fn new(program: &Program) -> Self {
+    pub(super) fn new(program: &Program) -> Self {
         Self {
             failures: program
                 .bodies()
@@ -258,12 +258,12 @@ impl Collector {
         }
     }
 
-    pub(crate) fn instruction(&mut self, body: BodyId, pc: usize) {
+    pub(super) fn instruction(&mut self, body: BodyId, pc: usize) {
         let counts = &mut self.counts[body.0 as usize][pc];
         counts.executions = counts.executions.saturating_add(1);
     }
 
-    pub(crate) fn branch(&mut self, body: BodyId, pc: usize, taken: bool) {
+    pub(super) fn branch(&mut self, body: BodyId, pc: usize, taken: bool) {
         let counts = &mut self.counts[body.0 as usize][pc];
         if taken {
             counts.taken = counts.taken.saturating_add(1);
@@ -308,7 +308,7 @@ impl Collector {
         self.observe_details(anchor, category, phase, outcome, None);
     }
 
-    pub(crate) fn observe_panic(
+    pub(super) fn observe_panic(
         &mut self,
         anchor: CodeAnchor,
         phase: &str,
@@ -330,7 +330,7 @@ impl Collector {
         );
     }
 
-    pub(crate) fn host(&mut self, observation: HostObservation) {
+    pub(super) fn host(&mut self, observation: HostObservation) {
         self.observe(
             observation.anchor,
             FailureSiteKind::HostError,
@@ -344,7 +344,7 @@ impl Collector {
         self.host_outcomes.push(observation);
     }
 
-    pub(crate) fn cleanup_queued(
+    pub(super) fn cleanup_queued(
         &mut self,
         anchor: CodeAnchor,
         mode: CleanupMode,
@@ -376,15 +376,15 @@ impl Collector {
         id
     }
 
-    pub(crate) fn cleanup_entered(&mut self, id: u64) {
+    pub(super) fn cleanup_entered(&mut self, id: u64) {
         self.cleanups[id as usize].entered = true;
     }
 
-    pub(crate) fn cleanup_completed(&mut self, id: u64) {
+    pub(super) fn cleanup_completed(&mut self, id: u64) {
         self.cleanups[id as usize].completed = true;
     }
 
-    pub(crate) fn cleanup_failed(&mut self, id: u64, message: String) {
+    pub(super) fn cleanup_failed(&mut self, id: u64, message: String) {
         let cleanup = &mut self.cleanups[id as usize];
         if cleanup.failed.is_some() {
             return;
@@ -394,7 +394,7 @@ impl Collector {
         self.observe(anchor, FailureSiteKind::Cleanup, "cleanupFailed", "failed");
     }
 
-    pub(crate) fn report(mut self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
+    pub(super) fn report(mut self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
         let homes = homes(program);
         self.fold_copies(&homes);
         let mut sites = Vec::new();
@@ -578,14 +578,14 @@ struct Home {
     sites: Vec<Option<u32>>,
 }
 
-pub(crate) struct Driver<'inner> {
+pub(super) struct Driver<'inner> {
     inner: &'inner mut dyn crate::runtime::RuntimeDriver,
-    pub(crate) anchor: Option<CodeAnchor>,
-    pub(crate) outcomes: Vec<HostObservation>,
+    pub(super) anchor: Option<CodeAnchor>,
+    pub(super) outcomes: Vec<HostObservation>,
 }
 
 impl<'inner> Driver<'inner> {
-    pub(crate) fn new(inner: &'inner mut dyn crate::runtime::RuntimeDriver) -> Self {
+    pub(super) fn new(inner: &'inner mut dyn crate::runtime::RuntimeDriver) -> Self {
         Self {
             inner,
             anchor: None,

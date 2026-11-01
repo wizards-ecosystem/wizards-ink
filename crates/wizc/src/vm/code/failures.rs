@@ -52,7 +52,7 @@ pub struct FailureMetadata {
 }
 
 impl FailureMetadata {
-    pub(crate) fn declare(
+    pub(in crate::vm) fn declare(
         &mut self,
         kind: FailureSiteKind,
         origin: FailureOrigin,
@@ -71,7 +71,7 @@ impl FailureMetadata {
         self.declare(kind, FailureOrigin::Source { module, span })
     }
 
-    pub(crate) fn complete(&mut self, program: &Program, body: &Body) {
+    pub(in crate::vm) fn complete(&mut self, program: &Program, body: &Body) {
         let cleanup = cleanup_boundaries(program, body);
         let site = self.declare(FailureSiteKind::ResourceLimit, FailureOrigin::HostEntry);
         self.entry_probes.push(FailureProbe {
@@ -114,7 +114,7 @@ impl FailureMetadata {
         }
     }
 
-    pub(crate) fn continuation(&self, probes: &[FailureProbe]) -> Vec<FailureProbe> {
+    pub(in crate::vm) fn continuation(&self, probes: &[FailureProbe]) -> Vec<FailureProbe> {
         probes
             .iter()
             .copied()
@@ -140,7 +140,7 @@ impl FailureMetadata {
 }
 
 impl Program {
-    pub(crate) fn complete_failure_metadata(&mut self) {
+    pub(in crate::vm) fn complete_failure_metadata(&mut self) {
         for index in 0..self.bodies.len() {
             let mut metadata = self.bodies[index]
                 .failure_metadata
@@ -158,20 +158,20 @@ impl Program {
     }
 }
 
-pub(crate) fn host_error(program: &Program, op: Op) -> bool {
+pub(in crate::vm) fn host_error(program: &Program, op: Op) -> bool {
     matches!(op, Op::Call(_, Callee::Value(_), ..))
         || matches!(op, Op::Call(_, callee, ..) if matches!(program.resolve_callee(callee), Callee::Builtin(id)
         if matches!(program.builtins[id.0 as usize].kind,
         Builtin::FsReadText | Builtin::FsWriteText | Builtin::FsReadBytes | Builtin::FsWriteBytes | Builtin::FsListDir | Builtin::IoReadLine | Builtin::Print | Builtin::IoEprint)))
 }
 
-pub(crate) fn resource_limit(program: &Program, op: Op) -> bool {
+pub(in crate::vm) fn resource_limit(program: &Program, op: Op) -> bool {
     matches!(op, Op::Spawn(..))
         || matches!(op, Op::Call(_, callee, ..)
             if matches!(program.resolve_callee(callee), Callee::Fn(_) | Callee::Value(_)))
 }
 
-pub(crate) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {
+pub(in crate::vm) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {
     let nonempty = |index: u32| {
         let plan = &program.cleanups[index as usize];
         !plan.entries.is_empty() || !plan.vacancies.is_empty() || plan.retiring.is_some()
@@ -208,7 +208,7 @@ pub(crate) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {
     boundaries
 }
 
-pub(crate) fn panic_boundary(op: Op) -> bool {
+pub(in crate::vm) fn panic_boundary(op: Op) -> bool {
     matches!(
         op,
         Op::Panic(..)

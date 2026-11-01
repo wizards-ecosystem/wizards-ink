@@ -1,22 +1,22 @@
 //! One operation's declared compiler limits and transient control outcome.
 
-pub(crate) mod allocation;
+pub(super) mod allocation;
 mod answer;
-pub(crate) mod diagnostics;
-pub(crate) mod materialize;
+pub(super) mod diagnostics;
+pub(super) mod materialize;
 mod operation;
 
 pub use crate::db::operation::Request as CompilerRequest;
 pub use answer::CompilerAnswer;
-pub(crate) use answer::{prepare as prepare_answer_json, prepare_text as prepare_answer_text};
+pub(super) use answer::{prepare as prepare_answer_json, prepare_text as prepare_answer_text};
 pub use operation::CancellationHandle;
-pub(crate) use operation::CompilerControl;
+pub(super) use operation::CompilerControl;
 
 use std::fmt;
 
 pub const ACCOUNTING_VERSION: u32 = 1;
-pub(crate) const LOGICAL_NODE_BYTES: u64 = 64;
-pub(crate) const LOGICAL_SLOT_BYTES: u64 = 8;
+pub(super) const LOGICAL_NODE_BYTES: u64 = 64;
+pub(super) const LOGICAL_SLOT_BYTES: u64 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -87,7 +87,7 @@ pub struct CompilerProfile {
 }
 
 impl CompilerProfile {
-    pub(crate) const INTERNAL_UNBOUNDED: Self = Self {
+    pub(super) const INTERNAL_UNBOUNDED: Self = Self {
         limits: CompilerLimits {
             source_bytes: u64::MAX,
             operation_source_bytes: u64::MAX,
@@ -271,7 +271,7 @@ pub struct CompilerUsage {
 
 impl CompilerUsage {
     #[inline]
-    pub(crate) fn checked_add(self, other: Self) -> Option<Self> {
+    pub(super) fn checked_add(self, other: Self) -> Option<Self> {
         Some(Self {
             operation_source_bytes: self
                 .operation_source_bytes
@@ -286,7 +286,7 @@ impl CompilerUsage {
         })
     }
 
-    pub(crate) fn checked_sub(self, other: Self) -> Option<Self> {
+    pub(super) fn checked_sub(self, other: Self) -> Option<Self> {
         Some(Self {
             operation_source_bytes: self
                 .operation_source_bytes
@@ -313,7 +313,7 @@ impl CompilerUsage {
     }
 }
 
-pub(crate) fn canonical_sort_work(items: u64, key_bytes: u64) -> Option<u64> {
+pub(super) fn canonical_sort_work(items: u64, key_bytes: u64) -> Option<u64> {
     if items < 2 {
         return Some(0);
     }
@@ -321,7 +321,7 @@ pub(crate) fn canonical_sort_work(items: u64, key_bytes: u64) -> Option<u64> {
     items.checked_add(key_bytes)?.checked_mul(2 * rounds)
 }
 
-pub(crate) fn logical_capacity_growth(current: u64, required: u64) -> Option<u64> {
+pub(super) fn logical_capacity_growth(current: u64, required: u64) -> Option<u64> {
     if required <= current {
         return Some(current);
     }
@@ -333,13 +333,13 @@ pub(crate) fn logical_capacity_growth(current: u64, required: u64) -> Option<u64
     Some(grown.max(required))
 }
 
-pub(crate) fn publish_default<T>(
+pub(super) fn publish_default<T>(
     work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     publish_under(CompilerProfile::default(), work)
 }
 
-pub(crate) fn publish_under<T>(
+pub(super) fn publish_under<T>(
     profile: CompilerProfile,
     work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {

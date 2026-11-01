@@ -7,7 +7,7 @@ use super::{
 };
 
 impl<'paths> Workspace<'paths> {
-    pub(crate) fn value_list_push(
+    pub(in crate::check::determinism) fn value_list_push(
         &mut self,
         budget: &dyn Budget,
         parent: ValueListId,
@@ -23,11 +23,11 @@ impl<'paths> Workspace<'paths> {
         Ok(ValueListId { root, len })
     }
 
-    pub(crate) fn value_list_len(&self, list: ValueListId) -> usize {
+    pub(in crate::check::determinism) fn value_list_len(&self, list: ValueListId) -> usize {
         list.len as usize
     }
 
-    pub(crate) fn value_list_get(
+    pub(in crate::check::determinism) fn value_list_get(
         &self,
         budget: &dyn Budget,
         list: ValueListId,
@@ -47,7 +47,7 @@ impl<'paths> Workspace<'paths> {
         Ok(Some(entry.0))
     }
 
-    pub(crate) fn value_from_list(
+    pub(in crate::check::determinism) fn value_from_list(
         &mut self,
         budget: &dyn Budget,
         list: ValueListId,
@@ -87,7 +87,7 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, aggregate)
     }
 
-    pub(crate) fn callable_list_push(
+    pub(in crate::check::determinism) fn callable_list_push(
         &mut self,
         budget: &dyn Budget,
         parent: CallableListId,
@@ -106,7 +106,7 @@ impl<'paths> Workspace<'paths> {
         Ok(CallableListId { root, len })
     }
 
-    pub(crate) fn callable_list_get(
+    pub(in crate::check::determinism) fn callable_list_get(
         &self,
         budget: &dyn Budget,
         list: CallableListId,
@@ -126,7 +126,7 @@ impl<'paths> Workspace<'paths> {
         Ok(Some(entry.0))
     }
 
-    pub(crate) fn map_push(
+    pub(in crate::check::determinism) fn map_push(
         &mut self,
         budget: &dyn Budget,
         parent: MapListId,
@@ -144,7 +144,7 @@ impl<'paths> Workspace<'paths> {
             .map(Some)
     }
 
-    pub(crate) fn map_entry(
+    pub(in crate::check::determinism) fn map_entry(
         &self,
         entry: MapListId,
     ) -> Option<(

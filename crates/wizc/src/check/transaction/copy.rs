@@ -28,7 +28,7 @@ macro_rules! keys {
     )*};
 }
 
-pub(crate) trait BeforeImage: Clone {
+pub(in crate::check) trait BeforeImage: Clone {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError>;
 }
 
@@ -129,7 +129,7 @@ impl BeforeImage for crate::check::CallRes {
     }
 }
 
-pub(crate) trait Key: Eq + Hash + BeforeImage {
+pub(in crate::check) trait Key: Eq + Hash + BeforeImage {
     fn bytes(&self) -> u64;
 }
 
@@ -154,7 +154,7 @@ scalars!(
 
 keys!(u32 => 4, usize => 8, i32 => 4, ExprId => 4, PatId => 4, Span => 8);
 
-pub(crate) fn record(budget: &dyn Budget) -> Result<(), CompilerError> {
+pub(in crate::check) fn record(budget: &dyn Budget) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.nodes(1)
 }

@@ -9,11 +9,7 @@ use crate::span::Span;
 use super::Walk;
 
 impl<'budget> Walk<'budget> {
-    pub(in crate::check::infer) fn place(
-        &mut self,
-        expr: ExprId,
-        need_mut: bool,
-    ) -> CheckResult<()> {
+    pub(super) fn place(&mut self, expr: ExprId, need_mut: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let span = checker.ast.expr(expr).span;
             match materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)? {
@@ -70,11 +66,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    pub(in crate::check::infer) fn assignment_target(
-        &mut self,
-        target: ExprId,
-        compound: bool,
-    ) -> CheckResult<()> {
+    pub(super) fn assignment_target(&mut self, target: ExprId, compound: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let span = checker.ast.expr(target).span;
             walk.next(move |checker, walk| {

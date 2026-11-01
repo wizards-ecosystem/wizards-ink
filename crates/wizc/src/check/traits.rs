@@ -9,7 +9,7 @@ mod solver;
 mod tables;
 
 pub use bounds::TraitSet;
-pub(in crate::check) use tables::{OpaqueOwners, TableCache};
+pub(super) use tables::{OpaqueOwners, TableCache};
 
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ModuleId, Ty};
@@ -65,7 +65,7 @@ impl Trait {
         ordinary(bounds::parse_with(name, &Ordinary))
     }
 
-    pub(crate) fn parse_in(budget: &dyn Budget, name: &str) -> Result<Option<Self>, CompilerError> {
+    pub(super) fn parse_in(budget: &dyn Budget, name: &str) -> Result<Option<Self>, CompilerError> {
         bounds::parse_with(name, &Controlled(budget))
     }
 
@@ -97,7 +97,7 @@ pub fn close(values: impl IntoIterator<Item = Trait>) -> TraitSet {
     ordinary(bounds::close_with(values, &Ordinary))
 }
 
-pub(crate) fn close_in(budget: &dyn Budget, values: &[Trait]) -> Result<TraitSet, CompilerError> {
+pub(super) fn close_in(budget: &dyn Budget, values: &[Trait]) -> Result<TraitSet, CompilerError> {
     bounds::close_with(values.iter().copied(), &Controlled(budget))
 }
 
@@ -125,7 +125,7 @@ pub fn blame_from(
     blame_from_in(request.control(), world, from, ty, wanted, bounds)
 }
 
-pub(crate) fn holds_from_in(
+pub(super) fn holds_from_in(
     budget: &dyn Budget,
     world: &World,
     from: ModuleId,
@@ -136,7 +136,7 @@ pub(crate) fn holds_from_in(
     holds_with(world, from, ty, wanted, bounds, &Controlled(budget))
 }
 
-pub(crate) fn blame_from_in(
+pub(super) fn blame_from_in(
     budget: &dyn Budget,
     world: &World,
     from: ModuleId,
@@ -147,7 +147,7 @@ pub(crate) fn blame_from_in(
     blame_with(world, from, ty, wanted, bounds, &Controlled(budget))
 }
 
-pub(in crate::check) fn holds_from_ordinary(
+pub(super) fn holds_from_ordinary(
     world: &World,
     from: ModuleId,
     ty: &Ty,

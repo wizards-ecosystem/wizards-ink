@@ -78,7 +78,7 @@ struct SignaturePlan {
 }
 
 impl World {
-    pub(crate) fn lower_signatures(
+    pub(in crate::check) fn lower_signatures(
         &mut self,
         budget: &dyn Budget,
         module_id: ModuleId,
@@ -97,7 +97,7 @@ impl World {
         Ok(self.commit_signature_plan(module_id, plan))
     }
 
-    pub(crate) fn validate_signature_types_in(
+    pub(in crate::check) fn validate_signature_types_in(
         &self,
         budget: &dyn Budget,
         module_id: ModuleId,

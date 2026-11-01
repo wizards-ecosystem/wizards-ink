@@ -28,7 +28,7 @@ struct Candidate<'ast> {
 
 impl World {
     /// `std.json`'s `Json`, when the program imports `std.json`.
-    pub(crate) fn json_interface(&self) -> Option<InterfaceId> {
+    pub(in crate::check) fn json_interface(&self) -> Option<InterfaceId> {
         let json = self.json_module?;
         self.module(json)
             .interfaces
@@ -39,7 +39,7 @@ impl World {
 
     /// Whether code in `module` may call `interface`'s requirements through a
     /// bound: `std.json`'s codecs are called only by `std.json`.
-    pub(crate) fn requirements_callable_in(
+    pub(in crate::check) fn requirements_callable_in(
         &self,
         interface: InterfaceId,
         module: ModuleId,
@@ -50,7 +50,7 @@ impl World {
 
     /// Whether `module` imports `std.json`, by module or by a type inside it:
     /// only such a module's types derive codecs.
-    pub(crate) fn imports_json(&self, module: ModuleId) -> bool {
+    pub(in crate::check) fn imports_json(&self, module: ModuleId) -> bool {
         let Some(json) = self.json_module else {
             return false;
         };
@@ -71,7 +71,7 @@ impl World {
     }
 
     /// Registers the derived codec of every type whose parts all have one.
-    pub(crate) fn register_derived_codecs_in(
+    pub(in crate::check) fn register_derived_codecs_in(
         &mut self,
         budget: &dyn Budget,
         modules: &[(String, &ast::Module)],

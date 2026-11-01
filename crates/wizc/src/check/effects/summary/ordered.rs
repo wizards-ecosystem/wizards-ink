@@ -46,7 +46,7 @@ impl<T> OrderedSet<T> {
         &self.values
     }
 
-    pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(in crate::check) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_for(&Controlled(budget))
     }
 

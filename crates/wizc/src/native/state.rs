@@ -325,11 +325,11 @@ impl NativeState {
         true
     }
 
-    pub(crate) fn take_owned(&mut self, reg: Reg) -> Option<GuestValue> {
+    pub(super) fn take_owned(&mut self, reg: Reg) -> Option<GuestValue> {
         self.take_native_object(reg).map(NativeObject::into_value)
     }
 
-    pub(crate) fn take_native_object(&mut self, reg: Reg) -> Option<NativeObject> {
+    pub(super) fn take_native_object(&mut self, reg: Reg) -> Option<NativeObject> {
         if self.registers[reg as usize * 2 + 1] == SLOT_TREE_OBJECT {
             let handle = self.registers[reg as usize * 2];
             self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;

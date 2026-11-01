@@ -54,7 +54,7 @@ impl Recording {
         self.profile
     }
 
-    pub(crate) fn matrix_parts(
+    pub(super) fn matrix_parts(
         seed: u64,
         profile: ExecutionProfile,
         decisions: Vec<usize>,
@@ -476,7 +476,7 @@ impl SimulationDriver {
         driver
     }
 
-    pub(crate) fn take_matrix_record(&mut self) -> MatrixRecord {
+    pub(super) fn take_matrix_record(&mut self) -> MatrixRecord {
         MatrixRecord {
             host_occurrences: std::mem::take(&mut self.host_occurrences),
             fault_files: self.fault_files.take(),
@@ -1004,7 +1004,7 @@ impl RuntimeDriver for SimulationDriver {
     }
 }
 
-pub(crate) struct MatrixRecord {
+pub(super) struct MatrixRecord {
     pub host_occurrences: Vec<HostOccurrence>,
     pub fault_files: Option<BTreeMap<String, Vec<u8>>>,
     pub fault_stdin: Option<Vec<String>>,

@@ -466,7 +466,7 @@ struct VacancyClaim {
     returns: Vec<Vec<Place>>,
 }
 
-pub(crate) fn annotate_disposition(
+pub(in crate::vm) fn annotate_disposition(
     program: &mut Program,
     id: BodyId,
     events: &[Acquisition],
@@ -503,7 +503,10 @@ pub(crate) fn annotate_disposition(
     }
 }
 
-pub(crate) fn annotate_vacancies(program: &mut Program, plans: &mut HashMap<CleanupPlan, u32>) {
+pub(in crate::vm) fn annotate_vacancies(
+    program: &mut Program,
+    plans: &mut HashMap<CleanupPlan, u32>,
+) {
     for index in 0..program.bodies.len() {
         for claim in vacancy_claims(program, &program.bodies[index]) {
             apply_vacancy_claim(program, plans, index, claim);

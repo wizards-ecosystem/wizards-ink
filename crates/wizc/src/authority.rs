@@ -162,7 +162,7 @@ pub struct LaunchRefusal {
     pub withheld: Vec<String>,
 }
 
-pub(crate) fn leaves_inference_complete(code: &str) -> bool {
+pub(super) fn leaves_inference_complete(code: &str) -> bool {
     matches!(
         code,
         "missing-effect" | "dead-effect" | "wrong-effects" | "uncanonical-effects"
@@ -184,7 +184,7 @@ pub fn manifest_with_request(
     session.authority_manifest_with_request(request)
 }
 
-pub(crate) fn is_full_authority(path: &str) -> bool {
+pub(super) fn is_full_authority(path: &str) -> bool {
     FULL_AUTHORITY.iter().any(|top| {
         path == *top
             || path

@@ -28,7 +28,7 @@ struct StructCall {
 
 impl<'budget> Walk<'budget> {
     /// A `..base` argument where no struct is constructed.
-    pub(in crate::check::infer) fn refuse_update(
+    pub(super) fn refuse_update(
         &mut self,
         checker: &mut Checker<'budget>,
         args: Vec<ast::Arg>,
@@ -43,7 +43,7 @@ impl<'budget> Walk<'budget> {
         self.ignored_arguments(args)
     }
 
-    pub(in crate::check::infer) fn variant_call(
+    pub(super) fn variant_call(
         &mut self,
         expr: ExprId,
         enumeration: EnumId,
@@ -174,7 +174,7 @@ Ok(())
         Ok(())
     }
 
-    pub(in crate::check::infer) fn struct_call(
+    pub(super) fn struct_call(
         &mut self,
         expr: ExprId,
         id: StructId,

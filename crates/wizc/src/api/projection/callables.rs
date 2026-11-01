@@ -181,7 +181,7 @@ impl Projection<'_, '_> {
         Ok(facts)
     }
 
-    pub(crate) fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
+    pub(in crate::api) fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
         let meter = self.meter();
         let world = &self.session.checked.world;
         let index = id.0 as usize;

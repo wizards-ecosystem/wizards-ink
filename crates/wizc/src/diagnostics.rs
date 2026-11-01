@@ -32,7 +32,7 @@ pub struct TextEdit {
 }
 
 #[derive(Default)]
-pub(crate) struct EditSelection<'values> {
+pub(super) struct EditSelection<'values> {
     values: Vec<&'values TextEdit>,
     capacity: u64,
     owner: Option<Prepaid<()>>,
@@ -129,15 +129,15 @@ impl Diagnostic {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum PositionColumns {
+pub(super) enum PositionColumns {
     Scalar,
     Utf16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct SourcePosition {
-    pub(crate) line: u32,
-    pub(crate) column: u32,
+pub(super) struct SourcePosition {
+    pub(super) line: u32,
+    pub(super) column: u32,
 }
 
 #[derive(Debug)]
@@ -166,14 +166,14 @@ impl WideCharacter {
 }
 
 #[derive(Debug)]
-pub(crate) struct SourceIndex {
+pub(super) struct SourceIndex {
     length: u32,
     newlines: Vec<u32>,
     wide: Vec<WideCharacter>,
 }
 
 impl SourceIndex {
-    pub(crate) fn new(budget: &dyn Budget, source: &str) -> Result<Self, CompilerError> {
+    pub(super) fn new(budget: &dyn Budget, source: &str) -> Result<Self, CompilerError> {
         let length = u32::try_from(source.len()).map_err(|_| budget.overflow_error())?;
         admit_aggregate_owner(budget)?;
         let mut index = Self {
@@ -219,7 +219,7 @@ impl SourceIndex {
         Ok(index)
     }
 
-    pub(crate) fn at(
+    pub(super) fn at(
         &self,
         budget: &dyn Budget,
         offset: u32,
@@ -254,7 +254,7 @@ impl SourceIndex {
         Ok(Some(SourcePosition { line, column }))
     }
 
-    pub(crate) fn offset(
+    pub(super) fn offset(
         &self,
         budget: &dyn Budget,
         line: u32,
@@ -311,7 +311,7 @@ impl SourceIndex {
         Ok(Some(offset))
     }
 
-    pub(crate) fn charge_retirement_walk(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
+    pub(super) fn charge_retirement_walk(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         retire_aggregate_owner(budget)?;
         retire_collection(
             budget,
@@ -704,7 +704,7 @@ pub fn apply_with_request(
     apply_selected_with_request(request, source, selected)
 }
 
-pub(crate) fn apply_selected_with_request(
+pub(super) fn apply_selected_with_request(
     request: &CompilerRequest,
     source: &str,
     mut edits: EditSelection<'_>,
@@ -766,7 +766,7 @@ pub fn charge_retirement_walk_with_request(
     )
 }
 
-pub(crate) fn retire_diagnostic(
+pub(super) fn retire_diagnostic(
     budget: &dyn Budget,
     diagnostic: &Diagnostic,
 ) -> Result<(), CompilerError> {
