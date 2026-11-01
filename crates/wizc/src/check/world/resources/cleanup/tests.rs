@@ -11,10 +11,10 @@ use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 
-struct CancelAt {
-    control: CompilerControl,
-    work: u64,
-    fired: Cell<bool>,
+pub(in crate::check::world) struct CancelAt {
+    pub(in crate::check::world) control: CompilerControl,
+    pub(in crate::check::world) work: u64,
+    pub(in crate::check::world) fired: Cell<bool>,
 }
 
 impl Budget for CancelAt {
@@ -125,16 +125,16 @@ impl Drop for PopProbe {
     }
 }
 
-struct AdmissionBudget {
+pub(in crate::check::world) struct AdmissionBudget {
     control: CompilerControl,
     target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
+    pub(in crate::check::world) admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
+    pub(in crate::check::world) fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -144,7 +144,7 @@ impl AdmissionBudget {
         }
     }
 
-    fn assert_stopped_without_cleanup_charge(&self, target: usize) {
+    pub(in crate::check::world) fn assert_stopped_without_cleanup_charge(&self, target: usize) {
         assert_eq!(self.seen.get(), target);
         assert_eq!(
             self.control.usage(),
@@ -193,7 +193,7 @@ impl Budget for AdmissionBudget {
     }
 }
 
-fn limited(work: u64, storage: u64) -> CompilerControl {
+pub(in crate::check::world) fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
         CompilerLimits {
             work,
@@ -205,7 +205,7 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn exact<T: std::fmt::Debug + PartialEq>(
+pub(in crate::check::world) fn exact<T: std::fmt::Debug + PartialEq>(
     work: u64,
     storage: u64,
     expected: T,
@@ -233,7 +233,7 @@ fn exact<T: std::fmt::Debug + PartialEq>(
     }
 }
 
-fn world_with(kinds: &[Builtin]) -> World {
+pub(in crate::check::world) fn world_with(kinds: &[Builtin]) -> World {
     let mut world = World::new();
     world.structs.clear();
     world.enums.clear();
@@ -460,123 +460,6 @@ fn remembered_nominal_ids_retain_capacity_and_precharge_complete_scalar_keys() {
 }
 
 #[test]
-fn carriable_paths_preserve_sorting_duplicates_and_exact_collection_bills() {
-    let empty = world_with(&[]);
-    exact(3, 64, Vec::<&str>::new(), |budget| {
-        empty.carriable_effects_in(budget)
-    });
-    let one = world_with(&[Builtin::Print]);
-    exact(6, 96, vec!["io"], |budget| one.carriable_effects_in(budget));
-    let duplicate = world_with(&[Builtin::TimeNowMs, Builtin::TimeSleepMs]);
-    exact(41, 96, vec!["time"], |budget| {
-        duplicate.carriable_effects_in(budget)
-    });
-    let mixed = world_with(&[Builtin::TimeNowMs, Builtin::Print, Builtin::TimeSleepMs]);
-    let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    assert_eq!(mixed.carriable_effects_in(&budget).unwrap(), ["io", "time"]);
-    assert_eq!(mixed.carriable_effects(), ["io", "time"]);
-}
-
-#[test]
-fn forbidden_paths_keep_exact_and_dotted_prefix_semantics_with_typed_refusal() {
-    let empty = world_with(&[]);
-    exact(1, 0, false, |budget| {
-        empty.deterministically_forbidden_in(budget, "time")
-    });
-    let print = world_with(&[Builtin::Print]);
-    exact(3, 0, false, |budget| {
-        print.deterministically_forbidden_in(budget, "io")
-    });
-    let time = world_with(&[Builtin::TimeNowMs]);
-    for (path, work, expected) in [
-        ("time", 13, true),
-        ("time.extra", 17, true),
-        ("timer", 17, false),
-        ("ti", 6, false),
-    ] {
-        exact(work, 0, expected, |budget| {
-            time.deterministically_forbidden_in(budget, path)
-        });
-    }
-    let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    for (path, expected) in [
-        ("", false),
-        ("time.", true),
-        ("time..extra", true),
-        ("time.\u{e9}", true),
-        ("time\u{e9}", false),
-        ("ti\u{e9}me", false),
-        ("ti\u{1f600}", false),
-        ("TIME", false),
-    ] {
-        assert_eq!(
-            time.deterministically_forbidden_in(&budget, path).unwrap(),
-            expected
-        );
-        assert_eq!(time.deterministically_forbidden(path), expected);
-    }
-}
-
-#[test]
-fn cancelled_world_queries_never_return_partial_success() {
-    let world = world_with(&[Builtin::TimeNowMs]);
-    let stopped = limited(12, 448);
-    assert!(stopped.cancel_handle().cancel());
-    assert_eq!(
-        world.cleanup_fns_in(&stopped, &Ty::Int),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(
-        world.carriable_effects_in(&stopped),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(
-        world.deterministically_forbidden_in(&stopped, "time"),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(stopped.usage(), CompilerUsage::default());
-    let cleanup = CancelAt {
-        control: limited(21, 352),
-        work: 21,
-        fired: Cell::new(false),
-    };
-    assert_eq!(
-        world.cleanup_fns_in(&cleanup, &Ty::Int),
-        Err(CompilerError::Cancelled)
-    );
-    assert!(cleanup.fired.get());
-    assert_eq!(cleanup.control.usage().work, 21);
-    assert_eq!(cleanup.control.usage().storage, 352);
-    assert_eq!(cleanup.control.poll(), Err(CompilerError::Cancelled));
-    let print = world_with(&[Builtin::Print]);
-    let paths = CancelAt {
-        control: limited(6, 96),
-        work: 6,
-        fired: Cell::new(false),
-    };
-    assert_eq!(
-        print.carriable_effects_in(&paths),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(paths.control.usage().work, 6);
-    assert_eq!(paths.control.usage().storage, 96);
-    let forbidden = CancelAt {
-        control: limited(13, 0),
-        work: 13,
-        fired: Cell::new(false),
-    };
-    assert_eq!(
-        world.deterministically_forbidden_in(&forbidden, "time"),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(forbidden.control.usage().work, 13);
-    assert_eq!(
-        world.deterministically_forbidden_in(&limited(13, 0), "time"),
-        Ok(true)
-    );
-}
-
-#[test]
 fn prepaid_pop_transfers_some_and_none_with_exact_shell_accounting() {
     let drops = Rc::new(Cell::new(0));
     let mut sequence = pop_sequence(Some(PopProbe(Rc::clone(&drops))));
@@ -693,32 +576,4 @@ fn every_cleanup_owner_is_admitted_before_failure_cancellation_and_panic() {
         assert_eq!(ty, before);
     }
     assert_eq!(world.cleanup_fns(&ty), [FnId(7)]);
-}
-
-#[test]
-fn every_carriable_path_owner_is_admitted_before_failure_cancellation_and_panic() {
-    const ADMISSIONS: usize = 3;
-    let world = world_with(&[Builtin::TimeNowMs, Builtin::TimeSleepMs]);
-    let success = AdmissionBudget::new(None);
-    assert_eq!(world.carriable_effects_in(&success).unwrap(), ["time"]);
-    assert_eq!(success.admitted.borrow().as_slice(), vec![1; ADMISSIONS]);
-
-    for target in 1..=ADMISSIONS {
-        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
-            let budget = AdmissionBudget::new(Some((target, stop)));
-            let result = world.carriable_effects_in(&budget);
-            match stop {
-                InjectedStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-                InjectedStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-                InjectedStop::Panic => unreachable!(),
-            }
-            budget.assert_stopped_without_cleanup_charge(target);
-        }
-
-        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
-        let result = catch_unwind(AssertUnwindSafe(|| world.carriable_effects_in(&budget)));
-        assert!(result.is_err());
-        budget.assert_stopped_without_cleanup_charge(target);
-    }
-    assert_eq!(world.carriable_effects(), ["time"]);
 }

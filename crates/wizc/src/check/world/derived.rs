@@ -71,7 +71,7 @@ impl World {
             .is_some_and(|conformance| self.conformance_info(conformance).derived)
     }
 
-    /// Registers the derived codec of every type whose parts all have one.
+    /// The derived codec registration of every type whose parts all have one.
     pub(in crate::check) fn register_derived_codecs_in(
         &mut self,
         budget: &dyn Budget,

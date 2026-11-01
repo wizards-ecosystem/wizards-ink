@@ -1,3 +1,4 @@
+pub(super) mod cleanup;
 mod formula;
 
 use std::collections::BTreeSet;
@@ -14,8 +15,6 @@ use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{FnInfo, STD_MODULES, StructInfo, ValueDef, World};
 use formula::Formula;
-
-pub(super) struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
 
 #[derive(Default, Debug)]
 pub(super) struct ResourceShapes {
@@ -94,10 +93,9 @@ impl ResourceShapes {
         let mut walk = Walk::default();
         meter.poll()?;
         walk.step(meter, || Step::Visit(ty))?;
-        while !walk.steps.is_empty() {
+        while let Some(step) = walk.steps.pop() {
             meter.work(2)?;
             meter.poll()?;
-            let step = walk.steps.pop().expect("a pending resource step");
             meter.work(1)?;
             match step {
                 Step::Merge { count, direct } => {
@@ -128,13 +126,14 @@ impl ResourceShapes {
                     | Ty::Fn(..) => {
                         walk.value(meter, Formula::new(false, meter)?)?;
                     }
-                    Ty::Task(inner) => {
-                        walk.step(meter, || Step::Visit(inner))?;
-                    }
                     Ty::Param(index) => {
                         walk.value(meter, Formula::param(*index, meter)?)?;
                     }
-                    Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
+                    Ty::Task(inner)
+                    | Ty::List(inner)
+                    | Ty::Set(inner)
+                    | Ty::Deque(inner)
+                    | Ty::Heap(inner) => {
                         walk.step(meter, || Step::Visit(inner))?;
                     }
                     Ty::Map(key, item) => {
@@ -169,7 +168,7 @@ impl ResourceShapes {
         }
         meter.work(3)?;
         meter.poll()?;
-        assert_eq!(walk.values.len(), 1);
+        assert_eq!(walk.values.len(), 1, "one formula per resource walk");
         let formula = walk.values.pop().expect("a complete resource formula");
         walk.prepare_drop(meter)?;
         Ok(formula)
@@ -256,34 +255,14 @@ impl<'steps> Walk<'steps> {
 }
 
 impl World {
-    pub(super) fn prepare_unsettle_trait_tables_with<M: Producer>(
-        &mut self,
-        meter: &M,
-    ) -> Result<PreparedTraitTableUnsettle, M::Error> {
-        if !self.trait_tables.is_settled() {
-            meter.poll()?;
-            return Ok(PreparedTraitTableUnsettle(None));
-        }
-        let trait_tables = traits::TableCache::unsettled(meter)?;
-        self.trait_tables.prepare_drop(meter)?;
-        meter.poll()?;
-        Ok(PreparedTraitTableUnsettle(Some(trait_tables)))
-    }
-
-    pub(super) fn commit_unsettle_trait_tables(&mut self, prepared: PreparedTraitTableUnsettle) {
-        if let Some(trait_tables) = prepared.0 {
-            self.trait_tables = trait_tables;
-        }
-    }
-
-    pub(in crate::check) fn refresh_resource_shapes_in(
+    pub(in crate::check) fn refresh_shapes_and_trait_tables_in(
         &mut self,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
-        self.refresh_resource_shapes_with(&Controlled(budget))
+        self.refresh_shapes_and_trait_tables_with(&Controlled(budget))
     }
 
-    pub(super) fn refresh_resource_shapes_with<M: Producer>(
+    pub(super) fn refresh_shapes_and_trait_tables_with<M: Producer>(
         &mut self,
         meter: &M,
     ) -> Result<(), M::Error> {

@@ -1246,7 +1246,7 @@ fn check_signatures(
             storage,
         )?);
     }
-    world.refresh_resource_shapes_in(budget)?;
+    world.refresh_shapes_and_trait_tables_in(budget)?;
     budget.work(1)?;
     budget.poll()?;
     for (checks, (id, table, storage)) in signature_checks.into_iter().zip(slots.each()) {

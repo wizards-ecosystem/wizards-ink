@@ -203,7 +203,7 @@ fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
     let desc = world.desc;
     world.enums[desc.0 as usize].opaque = true;
     world
-        .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
+        .refresh_shapes_and_trait_tables_in(&crate::compiler_control::CompilerControl::new(
             CompilerProfile::default(),
         ))
         .unwrap();
@@ -224,7 +224,7 @@ fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
     world.structs[range.0 as usize].opaque = true;
     world.structs[range.0 as usize].resource = true;
     world
-        .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
+        .refresh_shapes_and_trait_tables_in(&crate::compiler_control::CompilerControl::new(
             CompilerProfile::default(),
         ))
         .unwrap();

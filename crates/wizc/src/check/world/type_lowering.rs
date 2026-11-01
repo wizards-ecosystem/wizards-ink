@@ -95,7 +95,7 @@ impl Lowering {
             self.pending.is_empty(),
             "a finished lowering has no pending step"
         );
-        assert_eq!(self.values.len(), 1);
+        assert_eq!(self.values.len(), 1, "one lowered type remains");
         Ok(self.values.pop().expect("a lowered type"))
     }
 }

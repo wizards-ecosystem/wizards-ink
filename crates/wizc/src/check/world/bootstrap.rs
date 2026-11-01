@@ -347,7 +347,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         trait_tables: traits::TableCache::unsettled(meter)?,
         storage,
     };
-    world.refresh_resource_shapes_with(meter)?;
+    world.refresh_shapes_and_trait_tables_with(meter)?;
     meter.poll()?;
     Ok(world)
 }

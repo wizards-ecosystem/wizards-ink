@@ -924,7 +924,9 @@ fn prelude_publication_propagates_sort_failure_before_mutation() {
 fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
     let mut world = World::new();
     world.structs[world.range.0 as usize].resource = true;
-    world.refresh_resource_shapes_with(&Ordinary).unwrap();
+    world
+        .refresh_shapes_and_trait_tables_with(&Ordinary)
+        .unwrap();
     let resource = Ty::Struct(world.range, Vec::new());
     let copy = [traits::close([Trait::Copy])];
     let data = [traits::close([Trait::Data])];
@@ -1473,7 +1475,9 @@ fn deeply_nested_linear_shapes_fit_a_small_host_stack() {
         .spawn(|| {
             let mut world = World::new();
             world.structs[world.range.0 as usize].resource = true;
-            world.refresh_resource_shapes_with(&Ordinary).unwrap();
+            world
+                .refresh_shapes_and_trait_tables_with(&Ordinary)
+                .unwrap();
             let resource = Ty::Struct(world.range, Vec::new());
 
             let mut wrapped = resource.clone();

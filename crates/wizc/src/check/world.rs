@@ -3,7 +3,7 @@ mod builtins;
 mod conformances;
 mod declarations;
 mod derived;
-mod effect_resources;
+mod effect_resolution;
 mod functions;
 mod imports;
 mod materialize;
@@ -214,6 +214,26 @@ impl World {
 
     pub(super) fn trait_tables(&self) -> &traits::TableCache {
         &self.trait_tables
+    }
+
+    fn prepare_unsettle_trait_tables_with<M: Producer>(
+        &mut self,
+        meter: &M,
+    ) -> Result<PreparedTraitTableUnsettle, M::Error> {
+        if !self.trait_tables.is_settled() {
+            meter.poll()?;
+            return Ok(PreparedTraitTableUnsettle(None));
+        }
+        let trait_tables = traits::TableCache::unsettled(meter)?;
+        self.trait_tables.prepare_drop(meter)?;
+        meter.poll()?;
+        Ok(PreparedTraitTableUnsettle(Some(trait_tables)))
+    }
+
+    fn commit_unsettle_trait_tables(&mut self, prepared: PreparedTraitTableUnsettle) {
+        if let Some(trait_tables) = prepared.0 {
+            self.trait_tables = trait_tables;
+        }
     }
 
     pub(super) fn is_linear_in(
@@ -851,6 +871,8 @@ impl ReceiverUse {
         }
     }
 }
+
+struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
 
 impl TypeNames for std::sync::Arc<World> {
     fn struct_name(&self, id: StructId) -> &str {

@@ -195,7 +195,7 @@ fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
     ] {
         let mut world = empty_world();
         let budget = limited(work, storage);
-        let result = world.refresh_resource_shapes_in(&budget);
+        let result = world.refresh_shapes_and_trait_tables_in(&budget);
         if succeeds {
             result.unwrap();
             assert_eq!(
@@ -219,7 +219,7 @@ fn every_empty_fixpoint_owner_is_admitted_before_abnormal_exit() {
     const ADMISSIONS: [u64; 5] = [3, 2, 2, 2, 1];
     let mut world = empty_world();
     let budget = AdmissionBudget::new(None);
-    world.refresh_resource_shapes_in(&budget).unwrap();
+    world.refresh_shapes_and_trait_tables_in(&budget).unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
     assert_eq!(
         budget.control.usage(),
@@ -242,11 +242,11 @@ fn every_empty_fixpoint_owner_is_admitted_before_abnormal_exit() {
             let budget = AdmissionBudget::new(Some((target, stop)));
             match stop {
                 InjectedStop::Error | InjectedStop::Cancel => {
-                    assert_result(&world.refresh_resource_shapes_in(&budget), stop);
+                    assert_result(&world.refresh_shapes_and_trait_tables_in(&budget), stop);
                 }
                 InjectedStop::Panic => {
                     let result = catch_unwind(AssertUnwindSafe(|| {
-                        world.refresh_resource_shapes_in(&budget)
+                        world.refresh_shapes_and_trait_tables_in(&budget)
                     }));
                     assert!(result.is_err());
                 }
@@ -508,7 +508,7 @@ fn recursive_shapes_reach_the_same_fixed_point_and_keep_fixed_resources() {
     });
     let expected = ordinary(ResourceShapes::solve(&world, &Ordinary));
     let budget = CompilerControl::new(CompilerProfile::default());
-    world.refresh_resource_shapes_in(&budget).unwrap();
+    world.refresh_shapes_and_trait_tables_in(&budget).unwrap();
     for (actual, expected) in world
         .resource_shapes
         .structs
@@ -533,7 +533,7 @@ fn recursive_shapes_reach_the_same_fixed_point_and_keep_fixed_resources() {
     world.structs[1]
         .fields
         .push(("fixed".into(), Ty::Struct(StructId(2), Vec::new())));
-    world.refresh_resource_shapes_in(&budget).unwrap();
+    world.refresh_shapes_and_trait_tables_in(&budget).unwrap();
     assert!(
         world
             .holds_resource_with_bounds_in(&budget, &ty, &copy)
@@ -596,11 +596,13 @@ fn formula_equality_ignores_retained_capacity_and_compares_ordered_members() {
 fn cancellation_after_preparation_preserves_the_published_shape_owner() {
     let mut world = empty_world();
     world.structs.push(structure("T", Vec::new(), false));
-    world.refresh_resource_shapes_with(&Ordinary).unwrap();
+    world
+        .refresh_shapes_and_trait_tables_with(&Ordinary)
+        .unwrap();
     let before = world.resource_shapes.structs.as_ptr();
     let budget = CancelAtPublication(limited(19, 224));
     assert_eq!(
-        world.refresh_resource_shapes_in(&budget),
+        world.refresh_shapes_and_trait_tables_in(&budget),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(world.resource_shapes.structs.as_ptr(), before);
@@ -621,14 +623,16 @@ fn every_final_world_publication_stop_preserves_resource_and_trait_state() {
     fn prepared_world() -> World {
         let mut world = empty_world();
         world.structs.push(structure("T", Vec::new(), false));
-        world.refresh_resource_shapes_with(&Ordinary).unwrap();
+        world
+            .refresh_shapes_and_trait_tables_with(&Ordinary)
+            .unwrap();
         world
     }
 
     let mut successful = prepared_world();
     let count = PollBudget::new(None);
     successful
-        .refresh_resource_shapes_with(&Controlled(&count))
+        .refresh_shapes_and_trait_tables_with(&Controlled(&count))
         .unwrap();
     let final_poll = count.seen.get();
     assert_ne!(final_poll, 0);
@@ -646,14 +650,14 @@ fn every_final_world_publication_stop_preserves_resource_and_trait_state() {
         match stop {
             InjectedStop::Error | InjectedStop::Cancel => {
                 assert_result(
-                    &world.refresh_resource_shapes_with(&Controlled(&budget)),
+                    &world.refresh_shapes_and_trait_tables_with(&Controlled(&budget)),
                     stop,
                 );
             }
             InjectedStop::Panic => {
                 assert!(
                     catch_unwind(AssertUnwindSafe(|| {
-                        world.refresh_resource_shapes_with(&Controlled(&budget))
+                        world.refresh_shapes_and_trait_tables_with(&Controlled(&budget))
                     }))
                     .is_err()
                 );

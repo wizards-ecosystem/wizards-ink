@@ -35,7 +35,7 @@ fn empty_world() -> World {
 
 fn settle(world: &mut World) {
     world
-        .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
+        .refresh_shapes_and_trait_tables_in(&crate::compiler_control::CompilerControl::new(
             CompilerProfile::default(),
         ))
         .unwrap();

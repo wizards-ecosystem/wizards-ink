@@ -633,7 +633,7 @@ fn naming_and_registration_publish_one_batch_only_after_the_final_poll() {
 
     let mut counted_world = World::new();
     counted_world
-        .refresh_resource_shapes_with(&Ordinary)
+        .refresh_shapes_and_trait_tables_with(&Ordinary)
         .unwrap();
     let counted_storage = TableStorage::default();
     let mut counted_diagnostics = Vec::new();
@@ -662,7 +662,9 @@ fn naming_and_registration_publish_one_batch_only_after_the_final_poll() {
         InjectedStop::Panic,
     ] {
         let mut world = World::new();
-        world.refresh_resource_shapes_with(&Ordinary).unwrap();
+        world
+            .refresh_shapes_and_trait_tables_with(&Ordinary)
+            .unwrap();
         let storage = TableStorage::default();
         let mut diagnostics = Vec::new();
         let before = snapshot(&world, &diagnostics, &storage);
