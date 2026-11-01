@@ -922,7 +922,7 @@ impl Context<'_> {
                 }
             }
             for (field, field_ty) in &info.fields {
-                let actual = field_ty.instantiate_with(&Controlled(self.budget), args)?;
+                let actual = field_ty.instantiate_with(args, &Controlled(self.budget))?;
                 if !self.has_json_codec(&actual)? {
                     let at = format_text(self.budget, format_args!("`{}.{field}`", info.name))?;
                     return self.json_rejection(&actual, Some(at), seen).map(Some);
@@ -961,7 +961,7 @@ impl Context<'_> {
             }
             for (variant, payload) in &info.variants {
                 for part_ty in payload {
-                    let actual = part_ty.instantiate_with(&Controlled(self.budget), args)?;
+                    let actual = part_ty.instantiate_with(args, &Controlled(self.budget))?;
                     if !self.has_json_codec(&actual)? {
                         let at = format_text(
                             self.budget,

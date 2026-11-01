@@ -13,10 +13,6 @@ impl Rewrite<'_> {
     pub(super) fn materialized_error<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         PrepaidTy::new(meter, || Ty::Error).map(Self::Replace)
     }
-
-    pub(super) fn prepaid(value: PrepaidTy) -> Self {
-        Self::Replace(value)
-    }
 }
 
 pub(super) enum Build<'ty> {
@@ -43,10 +39,6 @@ impl PrepaidTy {
     fn reserve<M: Producer>(meter: &M) -> Result<TyPermit, M::Error> {
         meter.prepay_retirement(1)?;
         Ok(TyPermit)
-    }
-
-    fn finish(self) -> Ty {
-        self.0
     }
 }
 
@@ -137,12 +129,12 @@ pub(super) fn instantiate<M: Producer>(ty: &Ty, args: &[Ty], meter: &M) -> Resul
         Ty::Param(index) => {
             meter.work(1)?;
             let value = if let Some(argument) = args.get(*index as usize) {
-                rebuild_prepaid(argument, meter, |ty| Ok(Rewrite::Descend(ty)))?
+                copy_prepaid(argument, meter)?
             } else {
                 meter.nodes(1)?;
                 PrepaidTy::new(meter, || Ty::Error)?
             };
-            Ok(Rewrite::prepaid(value))
+            Ok(Rewrite::Replace(value))
         }
         _ => Ok(Rewrite::Descend(ty)),
     })
@@ -155,7 +147,7 @@ pub(super) fn rebuild_with<'ty, M: Producer>(
 ) -> Result<Ty, M::Error> {
     let value = rebuild_prepaid(ty, meter, rewrite)?;
     meter.poll()?;
-    Ok(value.finish())
+    Ok(value.transfer())
 }
 
 pub(super) fn rebuild_prepaid<'ty, M: Producer>(
@@ -176,9 +168,9 @@ pub(super) fn copy_rebinding(
     budget: &dyn Budget,
     structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
     enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
-    effects: impl FnMut(&Row) -> Result<Row, CompilerError>,
+    rows: impl FnMut(&Row) -> Result<Row, CompilerError>,
 ) -> Result<Ty, CompilerError> {
-    copy_rebinding_prepaid(ty, budget, structs, enums, effects).map(PrepaidTy::transfer)
+    copy_rebinding_prepaid(ty, budget, structs, enums, rows).map(PrepaidTy::transfer)
 }
 
 pub(super) fn copy_rebinding_prepaid(
@@ -186,7 +178,7 @@ pub(super) fn copy_rebinding_prepaid(
     budget: &dyn Budget,
     structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
     enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
-    mut effects: impl FnMut(&Row) -> Result<Row, CompilerError>,
+    mut rows: impl FnMut(&Row) -> Result<Row, CompilerError>,
 ) -> Result<PrepaidTy, CompilerError> {
     let value = rebuild_nominals(
         ty,
@@ -194,7 +186,7 @@ pub(super) fn copy_rebinding_prepaid(
         |ty| Ok(Rewrite::Descend(ty)),
         structs,
         enums,
-        &mut effects,
+        &mut rows,
         Ok,
     )?;
     budget.poll()?;
@@ -259,9 +251,9 @@ pub(super) fn rebuild_nominals<'ty, M: Producer>(
             }
         }
         assert_eq!(completed.len(), 1);
-        let output = completed.pop(meter)?.expect("rebuilt type");
+        let rebuilt = completed.pop(meter)?.expect("rebuilt type");
         meter.poll()?;
-        Ok(output)
+        Ok(rebuilt)
     })();
     let result = completed.finish_prepaid_ty(meter, result);
     pending.finish_prepaid_ty(meter, result)
@@ -711,11 +703,11 @@ fn split_completed<M: Producer>(
 ) -> Result<Vec<Ty>, M::Error> {
     let count = completed.len() - start;
     meter.prepay_retirement(1)?;
-    let mut output = Vec::new();
-    meter.grow(&mut output, &mut 0, count)?;
-    output.extend(completed.drain_from(meter, start)?.map(PrepaidTy::transfer));
+    let mut items = Vec::new();
+    meter.grow(&mut items, &mut 0, count)?;
+    items.extend(completed.drain_from(meter, start)?.map(PrepaidTy::transfer));
     meter.poll()?;
-    Ok(output)
+    Ok(items)
 }
 
 fn boxed_completed<M: Producer>(
@@ -752,9 +744,9 @@ fn anonymous_param<M: Producer>(index: u32, meter: &M) -> Result<PrepaidText, M:
     const LETTERS: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
     meter.work(1)?;
     if let Some(letter) = LETTERS.get(index as usize) {
-        let mut output = PrepaidText::empty(meter)?;
-        meter.append(output.as_mut(), &mut 0, letter)?;
-        Ok(output)
+        let mut name = PrepaidText::empty(meter)?;
+        meter.append(name.as_mut(), &mut 0, letter)?;
+        Ok(name)
     } else {
         meter.work(1)?;
         PrepaidText::formatted(meter, format_args!("T{index}"))

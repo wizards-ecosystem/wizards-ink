@@ -322,7 +322,7 @@ impl Solved {
         }
     }
 
-    pub(super) fn release<M: Materializer>(self, meter: &M) -> Result<(), M::Error> {
+    pub(super) fn retire<M: Materializer>(self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         meter.poll()?;
         match self {

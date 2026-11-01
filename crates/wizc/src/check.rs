@@ -115,8 +115,8 @@ impl Checked {
         self.main
     }
 
-    /// The entry module's `fn main`, if it has one.
-    pub fn main_fn(&self) -> Option<crate::check::types::FnId> {
+    /// The function of [`Self::main_entry`], when one checked.
+    pub fn main_fn(&self) -> Option<FnId> {
         self.main.map(|entry| entry.function)
     }
 
@@ -994,7 +994,7 @@ fn operands(
             .chain(args.iter().map(|arg| arg.value))
             .collect()
         }
-        ExprKind::List(elems) | ExprKind::Tuple(elems) => elems.clone(),
+        ExprKind::List(items) | ExprKind::Tuple(items) => items.clone(),
         _ => return None,
     })
 }

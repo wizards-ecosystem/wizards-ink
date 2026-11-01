@@ -65,24 +65,11 @@ impl PrepaidText {
         meter: &M,
         result: Result<R, M::Error>,
     ) -> Result<R, M::Error> {
-        match result {
-            Ok(result) => {
-                let retirement = (|| {
-                    meter.poll()?;
-                    meter.work(1)?;
-                    meter.poll()
-                })();
-                drop(self);
-                retirement?;
-                Ok(result)
-            }
-            Err(error) => {
-                let stopped = meter.poll();
-                drop(self);
-                stopped?;
-                Err(error)
-            }
-        }
+        finish_owner(meter, self, result, |_| {
+            meter.poll()?;
+            meter.work(1)?;
+            meter.poll()
+        })
     }
 }
 
@@ -129,7 +116,7 @@ pub(in crate::check) trait Producer: Materializer {
     fn box_prepaid_ty(&self, value: PrepaidTy) -> Result<Box<Ty>, Self::Error>;
 }
 
-pub(super) trait WorkspaceEntry: workspace_entry::Sealed {}
+pub(super) trait WorkspaceEntry {}
 
 impl WorkspaceEntry for PrepaidTy {}
 
@@ -469,21 +456,6 @@ impl Producer for Ordinary {
     }
 }
 
-impl workspace_entry::Sealed for PrepaidTy {}
-
-impl workspace_entry::Sealed for &Ty {}
-
-impl workspace_entry::Sealed for (&Ty, &Ty) {}
-
-impl workspace_entry::Sealed for Build<'_> {}
-
-impl workspace_entry::Sealed for Print<'_> {}
-
-impl workspace_entry::Sealed for OwnedPair {}
-
-#[cfg(test)]
-impl workspace_entry::Sealed for u32 {}
-
 pub(in crate::check) fn finish_owner<M: Materializer, O, R>(
     meter: &M,
     owner: O,
@@ -492,17 +464,23 @@ pub(in crate::check) fn finish_owner<M: Materializer, O, R>(
 ) -> Result<R, M::Error> {
     let result = match result {
         Ok(result) => result,
-        Err(error) => {
-            let stopped = meter.poll();
-            drop(owner);
-            stopped?;
-            return Err(error);
-        }
+        Err(error) => return abandon_owner(meter, owner, error),
     };
     let retirement = retirement(&owner);
     drop(owner);
     retirement?;
     Ok(result)
+}
+
+pub(in crate::check) fn abandon_owner<M: Materializer, O, R>(
+    meter: &M,
+    owner: O,
+    error: M::Error,
+) -> Result<R, M::Error> {
+    let stopped = meter.poll();
+    drop(owner);
+    stopped?;
+    Err(error)
 }
 
 pub(in crate::check) fn ordinary<T>(result: Result<T, Infallible>) -> T {
@@ -524,10 +502,6 @@ fn ordinary_growth(length: usize, capacity: u64, additional: usize) -> (u64, usi
         .checked_sub(length)
         .expect("a coherent logical capacity");
     (next, additional)
-}
-
-mod workspace_entry {
-    pub(in crate::check::types) trait Sealed {}
 }
 
 #[cfg(test)]

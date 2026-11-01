@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ast;
+use crate::check::CallTarget;
 use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::retire;
@@ -156,16 +157,15 @@ impl World {
     }
 
     /// Whether a call's parameter is `read`: the caller keeps the argument.
-    pub fn param_is_read(&self, target: &crate::check::CallTarget, param: usize) -> bool {
-        use crate::check::CallTarget as T;
+    pub fn param_is_read(&self, target: &CallTarget, param: usize) -> bool {
         match target {
-            T::Fn(id) => self
+            CallTarget::Fn(id) => self
                 .fn_info(*id)
                 .params
                 .get(param)
                 .is_some_and(|param| param.read),
-            T::Builtin(id) => param == 0 && self.builtin(*id).first_read,
-            T::Requirement {
+            CallTarget::Builtin(id) => param == 0 && self.builtin(*id).first_read,
+            CallTarget::Requirement {
                 interface,
                 requirement,
                 ..
@@ -173,7 +173,10 @@ impl World {
                 .params
                 .get(param)
                 .is_some_and(|param| param.read),
-            T::StructCtor(_) | T::StructUpdate(_) | T::Variant(..) | T::Value => false,
+            CallTarget::StructCtor(_)
+            | CallTarget::StructUpdate(_)
+            | CallTarget::Variant(..)
+            | CallTarget::Value => false,
         }
     }
 

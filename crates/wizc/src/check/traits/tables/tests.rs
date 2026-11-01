@@ -568,7 +568,7 @@ fn settled_miss_and_hit_have_exact_key_and_publication_costs() {
             let world = empty_world();
             let cache = settled_for(owner);
             let solved = cache.solve(&world, Trait::Show, from, &meter)?;
-            solved.release(&meter)?;
+            solved.retire(&meter)?;
             assert_eq!(cache.entries(), 1);
             Ok(())
         });
@@ -577,9 +577,9 @@ fn settled_miss_and_hit_have_exact_key_and_publication_costs() {
             let world = empty_world();
             let cache = settled_for(owner);
             let warm = ordinary(cache.solve(&world, Trait::Show, from, &Ordinary));
-            ordinary(warm.release(&Ordinary));
+            ordinary(warm.retire(&Ordinary));
             let solved = cache.solve(&world, Trait::Show, from, &meter)?;
-            solved.release(&meter)?;
+            solved.retire(&meter)?;
             assert_eq!(cache.entries(), 1);
             Ok(())
         });
@@ -684,12 +684,12 @@ fn hit_and_miss_admissions_leave_only_complete_memo_entries() {
 
         let cache = settled_for(owner);
         let warm = ordinary(cache.solve(&world, Trait::Show, from, &Ordinary));
-        ordinary(warm.release(&Ordinary));
+        ordinary(warm.retire(&Ordinary));
         let success = AdmissionBudget::new(None);
         let solved = cache
             .solve(&world, Trait::Show, from, &Controlled(&success))
             .unwrap();
-        solved.release(&Controlled(&success)).unwrap();
+        solved.retire(&Controlled(&success)).unwrap();
         assert_eq!(success.admitted.borrow().as_slice(), hit);
 
         let cache = settled_for(owner);
@@ -697,14 +697,14 @@ fn hit_and_miss_admissions_leave_only_complete_memo_entries() {
         let solved = cache
             .solve(&world, Trait::Show, from, &Controlled(&success))
             .unwrap();
-        solved.release(&Controlled(&success)).unwrap();
+        solved.retire(&Controlled(&success)).unwrap();
         assert_eq!(success.admitted.borrow().as_slice(), miss);
 
         for target in 1..=hit.len() {
             for stop in STOPS {
                 let cache = settled_for(owner);
                 let warm = ordinary(cache.solve(&world, Trait::Show, from, &Ordinary));
-                ordinary(warm.release(&Ordinary));
+                ordinary(warm.retire(&Ordinary));
                 let budget = AdmissionBudget::new(Some((target, stop)));
                 assert_stop(stop, || {
                     cache.solve(&world, Trait::Show, from, &Controlled(&budget))
@@ -856,7 +856,7 @@ fn solved_release_polls_before_each_destructive_step() {
             empty_table(Trait::Show, ModuleId(u32::MAX)),
             &Ordinary,
         ));
-        assert_stop(stop, || solved.release(&Controlled(&budget)));
+        assert_stop(stop, || solved.retire(&Controlled(&budget)));
         budget.assert_stopped();
 
         for target in 1..=2 {
@@ -865,7 +865,7 @@ fn solved_release_polls_before_each_destructive_step() {
                 Arc::new(empty_table(Trait::Show, ModuleId(u32::MAX))),
                 &Ordinary,
             ));
-            assert_stop(stop, || solved.release(&Controlled(&budget)));
+            assert_stop(stop, || solved.retire(&Controlled(&budget)));
             budget.assert_stopped();
         }
     }
@@ -922,7 +922,7 @@ fn hit_and_miss_have_a_final_poll_after_the_solved_wrapper_exists() {
         let cache = settled();
         if hit {
             let warm = ordinary(cache.solve(&world, Trait::Show, ModuleId(u32::MAX), &Ordinary));
-            ordinary(warm.release(&Ordinary));
+            ordinary(warm.retire(&Ordinary));
         }
         cache
             .solve(&world, Trait::Show, ModuleId(u32::MAX), &Controlled(&count))
@@ -934,7 +934,7 @@ fn hit_and_miss_have_a_final_poll_after_the_solved_wrapper_exists() {
             if hit {
                 let warm =
                     ordinary(cache.solve(&world, Trait::Show, ModuleId(u32::MAX), &Ordinary));
-                ordinary(warm.release(&Ordinary));
+                ordinary(warm.retire(&Ordinary));
             }
             let budget = PollBudget::new(final_poll, stop);
             assert_stop(stop, || {

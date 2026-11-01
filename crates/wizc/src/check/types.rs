@@ -12,6 +12,7 @@ pub(super) use walk::PrepaidTy;
 
 use std::fmt;
 
+use crate::check::effects::EffectId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::numeric::{FloatKind, IntKind};
@@ -106,7 +107,7 @@ impl Ty {
     }
 
     pub fn is_unit(&self) -> bool {
-        matches!(self, Self::Tuple(elems) if elems.is_empty())
+        matches!(self, Self::Tuple(items) if items.is_empty())
     }
 
     /// Substitutes `Param(i)` with `args[i]`, instantiating a generic signature.
@@ -124,9 +125,7 @@ impl Ty {
         budget: &dyn Budget,
         structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
         enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
-        effects: impl FnMut(
-            crate::check::effects::EffectId,
-        ) -> Result<crate::check::effects::EffectId, CompilerError>,
+        effects: impl FnMut(EffectId) -> Result<EffectId, CompilerError>,
     ) -> Result<Self, CompilerError> {
         walk::copy_rebinding(self, budget, structs, enums, rebind_row(budget, effects))
     }
@@ -136,9 +135,7 @@ impl Ty {
         budget: &dyn Budget,
         structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
         enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
-        effects: impl FnMut(
-            crate::check::effects::EffectId,
-        ) -> Result<crate::check::effects::EffectId, CompilerError>,
+        effects: impl FnMut(EffectId) -> Result<EffectId, CompilerError>,
     ) -> Result<PrepaidTy, CompilerError> {
         walk::copy_rebinding_prepaid(self, budget, structs, enums, rebind_row(budget, effects))
     }
@@ -170,8 +167,8 @@ impl Ty {
 
     pub(super) fn instantiate_with<M: Producer>(
         &self,
-        meter: &M,
         args: &[Self],
+        meter: &M,
     ) -> Result<Self, M::Error> {
         walk::instantiate(self, args, meter)
     }
@@ -194,7 +191,7 @@ impl Ty {
             self,
             &Controlled(budget),
             |ty| match ty {
-                Self::Var(index) => rewrite(*index).map(walk::Rewrite::prepaid),
+                Self::Var(index) => rewrite(*index).map(walk::Rewrite::Replace),
                 _ => Ok(walk::Rewrite::Descend(ty)),
             },
             Ok,
@@ -252,7 +249,7 @@ impl Row {
 
 /// A canonical set of nominal effects, in identity order. Empty is authority-free.
 #[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
-pub struct EffectRow(Option<std::sync::Arc<[crate::check::effects::EffectId]>>);
+pub struct EffectRow(Option<std::sync::Arc<[EffectId]>>);
 
 impl EffectRow {
     pub fn free() -> Self {
@@ -260,14 +257,14 @@ impl EffectRow {
     }
 
     /// The row of `effects`, which are canonical and in identity order.
-    pub fn of(effects: &[crate::check::effects::EffectId]) -> Self {
+    pub fn of(effects: &[EffectId]) -> Self {
         if effects.is_empty() {
             return Self(None);
         }
         Self(Some(effects.into()))
     }
 
-    pub fn effects(&self) -> &[crate::check::effects::EffectId] {
+    pub fn effects(&self) -> &[EffectId] {
         self.0.as_deref().unwrap_or(&[])
     }
 
@@ -635,14 +632,14 @@ impl Unifier {
             .into_compatibility(&materializer)
     }
 
-    /// Whether `a` and `b` could unify, without committing any bindings.
-    pub fn probe(&self, a: &Ty, b: &Ty) -> bool {
-        ordinary(self.probe_with(a, b, &Ordinary))
+    /// Whether `left` and `right` could unify, without committing any bindings.
+    pub fn probe(&self, left: &Ty, right: &Ty) -> bool {
+        ordinary(self.probe_with(left, right, &Ordinary))
     }
 
     /// The joined type of two branches: divergence defers to the other side.
-    pub fn join(&self, a: &Ty, b: &Ty) -> Ty {
-        ordinary(self.join_with(a, b, &Ordinary))
+    pub fn join(&self, left: &Ty, right: &Ty) -> Ty {
+        ordinary(self.join_with(left, right, &Ordinary))
     }
 
     pub(super) fn join_in(
@@ -675,7 +672,7 @@ pub trait TypeNames {
         None
     }
     /// The dotted path of an effect a function type's row names.
-    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str;
+    fn effect_path(&self, id: EffectId) -> &str;
 }
 
 /// A world plus the type-parameter names of one definition.
@@ -703,7 +700,7 @@ impl TypeNames for WithParams<'_> {
         self.params.get(index as usize).map(String::as_str)
     }
 
-    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
+    fn effect_path(&self, id: EffectId) -> &str {
         self.names.effect_path(id)
     }
 }
@@ -711,9 +708,7 @@ impl TypeNames for WithParams<'_> {
 /// Renames the effects of a row, keeping it in identity order.
 pub(super) fn rebind_row(
     budget: &dyn Budget,
-    mut effects: impl FnMut(
-        crate::check::effects::EffectId,
-    ) -> Result<crate::check::effects::EffectId, CompilerError>,
+    mut effects: impl FnMut(EffectId) -> Result<EffectId, CompilerError>,
 ) -> impl FnMut(&Row) -> Result<Row, CompilerError> {
     move |row| {
         let Row::Uses(row) = row else {

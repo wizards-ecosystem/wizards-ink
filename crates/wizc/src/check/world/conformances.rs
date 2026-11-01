@@ -346,7 +346,7 @@ impl World {
                 if given.default.is_some() {
                     return Ok(Some(Mismatch::Default(index)));
                 }
-                let expected = wanted.ty.instantiate_with(meter, &substitution)?;
+                let expected = wanted.ty.instantiate_with(&substitution, meter)?;
                 // A bare function parameter forwards whatever it is passed, so it accepts any row.
                 let agrees = match (&expected, &given.ty) {
                     (
@@ -373,7 +373,7 @@ impl World {
             }
             let expected = requirement
                 .return_type
-                .instantiate_with(meter, &substitution)?;
+                .instantiate_with(&substitution, meter)?;
             if !expected.agrees_with(&implementation.return_type, meter)? {
                 return Ok(Some(Mismatch::Result(expected)));
             }
@@ -1058,7 +1058,7 @@ fn instantiate_tys<M: Producer>(
     for value in values {
         meter.work(1)?;
         meter.grow(&mut instantiated, &mut capacity, 1)?;
-        instantiated.push(value.instantiate_with(meter, &substitution)?);
+        instantiated.push(value.instantiate_with(&substitution, meter)?);
     }
     prepare_ty_vector_drop(&substitution, meter)?;
     drop(substitution);

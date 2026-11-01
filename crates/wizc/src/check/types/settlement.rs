@@ -4,6 +4,7 @@ use crate::check::transaction::retire::{add, optional_retirement_work};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map};
 
+use super::materialize::{Controlled, finish_owner};
 use super::{Ty, Unifier, UnifierCheckpoint};
 
 struct Restored<'values> {
@@ -73,28 +74,16 @@ impl<'values> Restored<'values> {
         budget: &dyn Budget,
         result: Result<R, CompilerError>,
     ) -> Result<R, CompilerError> {
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                let stopped = budget.poll();
-                drop(self);
-                stopped?;
-                return Err(error);
-            }
-        };
-        let retirement = (|| {
+        finish_owner(&Controlled(budget), self, result, |owner| {
             budget.poll()?;
             budget.work(1)?;
-            let entries = u64::try_from(self.values.len())
+            let entries = u64::try_from(owner.values.len())
                 .map_err(|_| budget.overflow_error())?
                 .checked_mul(3)
                 .ok_or_else(|| budget.overflow_error())?;
             budget.work(entries)?;
             budget.poll()
-        })();
-        drop(self);
-        retirement?;
-        Ok(result)
+        })
     }
 }
 

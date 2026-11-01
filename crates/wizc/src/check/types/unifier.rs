@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use super::materialize::{Materializer, PrepaidWorkspace, Producer};
+use super::materialize::{Materializer, PrepaidWorkspace, Producer, abandon_owner};
 use super::walk::{self, Rewrite};
 use super::{Row, Ty, Unifier};
 
@@ -790,12 +790,7 @@ fn finish_temporary<M: Producer, R>(
 ) -> Result<R, M::Error> {
     let result = match result {
         Ok(result) => result,
-        Err(error) => {
-            let stopped = meter.poll();
-            drop(temporary);
-            stopped?;
-            return Err(error);
-        }
+        Err(error) => return abandon_owner(meter, temporary, error),
     };
     let retirement = (|| {
         let work = temporary.retirement_work_with(meter)?;
@@ -807,12 +802,7 @@ fn finish_temporary<M: Producer, R>(
             drop(temporary);
             Ok(result)
         }
-        Err(error) => {
-            let stopped = meter.poll();
-            drop(temporary);
-            stopped?;
-            Err(error)
-        }
+        Err(error) => abandon_owner(meter, temporary, error),
     }
 }
 

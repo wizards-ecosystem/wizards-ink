@@ -69,7 +69,7 @@ impl Trait {
         bounds::parse_with(name, &Controlled(budget))
     }
 
-    /// Bounds a bound implies: an ordering and a hash both induce equality.
+    /// Traits a bound implies directly.
     pub fn implied(self) -> &'static [Self] {
         match self {
             Self::Ord | Self::Hash => &[Self::Eq],
@@ -78,7 +78,7 @@ impl Trait {
         }
     }
 
-    /// Why a type does not have this trait, in one clause.
+    /// What a type with this trait can do, as the clause after "must".
     pub fn requirement(self) -> &'static str {
         match self {
             Self::Show => "have a text form",
@@ -167,7 +167,7 @@ fn holds_with<M: Policy>(
 ) -> Result<bool, M::Error> {
     let table = world.trait_tables().solve(world, wanted, from, meter)?;
     let result = table.table().holds(ty, bounds, meter)?;
-    table.release(meter)?;
+    table.retire(meter)?;
     meter.poll()?;
     Ok(result)
 }
@@ -182,7 +182,7 @@ fn blame_with<M: Policy>(
 ) -> Result<Option<Ty>, M::Error> {
     let table = world.trait_tables().solve(world, wanted, from, meter)?;
     let result = blame::find(world, table.table(), ty, bounds, meter)?;
-    table.release(meter)?;
+    table.retire(meter)?;
     meter.poll()?;
     Ok(result)
 }

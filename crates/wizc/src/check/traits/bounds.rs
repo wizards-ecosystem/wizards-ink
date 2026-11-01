@@ -216,7 +216,7 @@ pub(super) fn close_with<M: Producer>(
     values: impl IntoIterator<Item = Trait>,
     meter: &M,
 ) -> Result<TraitSet, M::Error> {
-    let mut output = TraitSet::new_with(meter)?;
+    let mut closed = TraitSet::new_with(meter)?;
     let mut pending = 0_u8;
     let mut values = values.into_iter();
     loop {
@@ -224,7 +224,7 @@ pub(super) fn close_with<M: Producer>(
         let Some(value) = values.next() else {
             break;
         };
-        if output.insert_with(value, meter)? {
+        if closed.insert_with(value, meter)? {
             meter.work(1)?;
             pending |= bit(value);
         }
@@ -236,14 +236,14 @@ pub(super) fn close_with<M: Producer>(
         let value = ALL[index];
         for implied in value.implied() {
             meter.work(1)?;
-            if output.insert_with(*implied, meter)? {
+            if closed.insert_with(*implied, meter)? {
                 meter.work(1)?;
                 pending |= bit(*implied);
             }
         }
     }
     meter.poll()?;
-    Ok(output)
+    Ok(closed)
 }
 
 fn bit(value: Trait) -> u8 {

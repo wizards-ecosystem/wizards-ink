@@ -1,6 +1,6 @@
 use std::ptr;
 
-use super::materialize::{Materializer, PrepaidWorkspace, Producer};
+use super::materialize::{Materializer, PrepaidWorkspace, Producer, abandon_owner};
 use super::walk;
 use super::{Ty, Unifier, UnifierStorage};
 
@@ -61,12 +61,7 @@ impl PrepaidMismatch {
                 drop(self);
                 Ok(())
             }
-            Err(error) => {
-                let stopped = meter.poll();
-                drop(self);
-                stopped?;
-                Err(error)
-            }
+            Err(error) => abandon_owner(meter, self, error),
         }
     }
 }
@@ -110,7 +105,8 @@ impl Unifier {
             retire_whole_pair(meter, left, right)?;
             return Ok(UnifyOutcome::Compatible);
         }
-        if matches!((&left, &right), (Ty::Var(x), Ty::Var(y)) if x == y) || same_leaf(&left, &right)
+        if matches!((&left, &right), (Ty::Var(left_var), Ty::Var(right_var)) if left_var == right_var)
+            || same_leaf(&left, &right)
         {
             retire_leaf_pair(meter, left, right)?;
             return Ok(UnifyOutcome::Compatible);
@@ -203,7 +199,9 @@ impl Unifier {
             (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => {
                 retire_whole_pair(meter, left, right)?;
             }
-            (Ty::Var(x), Ty::Var(y)) if x == y => retire_leaf_pair(meter, left, right)?,
+            (Ty::Var(left_var), Ty::Var(right_var)) if left_var == right_var => {
+                retire_leaf_pair(meter, left, right)?;
+            }
             (Ty::Var(var), _) => {
                 let var = *var;
                 if self.occurs_with(var, &right, meter)? {
@@ -298,13 +296,7 @@ fn retire_whole_pair<M: Producer>(meter: &M, left: Ty, right: Ty) -> Result<(), 
             drop(right);
             Ok(())
         }
-        Err(error) => {
-            let stopped = meter.poll();
-            drop(left);
-            drop(right);
-            stopped?;
-            Err(error)
-        }
+        Err(error) => abandon_owner(meter, (left, right), error),
     }
 }
 

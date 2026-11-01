@@ -429,7 +429,7 @@ fn codec_signature(
     let mut params = bootstrap::materialize::vector(meter)?;
     meter.grow(&mut params, &mut 0, written.params.len())?;
     for (wanted, param) in written.params.iter().zip(&def.params) {
-        let ty = wanted.ty.instantiate_with(meter, substitution)?;
+        let ty = wanted.ty.instantiate_with(substitution, meter)?;
         let owned = copy_ty_for_world(&ty, meter)?;
         prepare_ty_drop(&ty, meter)?;
         drop(ty);
@@ -450,7 +450,7 @@ fn codec_signature(
             })
         })?);
     }
-    let return_type = written.return_type.instantiate_with(meter, substitution)?;
+    let return_type = written.return_type.instantiate_with(substitution, meter)?;
     let owned_return_type = copy_ty_for_world(&return_type, meter)?;
     prepare_ty_drop(&return_type, meter)?;
     drop(return_type);

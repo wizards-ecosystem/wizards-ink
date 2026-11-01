@@ -384,7 +384,7 @@ impl World {
         } else if remember(meter, seen, id.0)? {
             for index in 0..info.fields.len() {
                 push_type(meter, pending, || {
-                    info.fields[index].1.instantiate_with(meter, args)
+                    info.fields[index].1.instantiate_with(args, meter)
                 })?;
             }
         }
@@ -409,7 +409,7 @@ impl World {
                 meter.work(1)?;
                 let payload = &info.variants[variant].1;
                 for part in payload {
-                    push_type(meter, pending, || part.instantiate_with(meter, args))?;
+                    push_type(meter, pending, || part.instantiate_with(args, meter))?;
                 }
             }
         }
