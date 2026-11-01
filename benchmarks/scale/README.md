@@ -17,7 +17,7 @@ on the reference machine of the retained record: the laptop runner since
 [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
 the owner's desktop in the records before it. A threshold is met only by a retained
 `gate-<date>.json`. A bound the laptop misses only because it is slower than that desktop
-is re-based by a measured host ratio in a superseding record, never by estimate
+is re-based by a measured host ratio in a superseding or amending record, never by estimate
 ([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)).
 Tier A's cold-open bound is the one re-based so far: 7.41 s on the laptop
 ([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).

@@ -4,7 +4,7 @@ Sequencing rule: **design from programs inward.** Each milestone ships the spec 
 examples first, implementation second, and no later milestone is declared held until its
 gate is met. Nothing on this roadmap silently overrides an accepted decision: records live
 in [docs/decisions/](docs/decisions/), revisiting one requires new evidence and a
-superseding record. The [reconciliation record](docs/research/godfile-reconciliation-2026-09-04.md)
+superseding or amending record. The [reconciliation record](docs/research/godfile-reconciliation-2026-09-04.md)
 accounts for the planning document, described in the [program map](#program-map), that this
 program absorbed.
 [STATUS.md](STATUS.md) states what is true of the tree today; this file owns future work.
@@ -147,8 +147,12 @@ exempt their function's `uses` clause from checking, and trap identically on bot
 backends when reached; `holes` and `fits` rank what would fill one (what already has
 the type, then what would after a call) and drop any candidate whose effects the
 enclosing clause does not allow. `expectedType`, `allowedEffects` and `contextFor` each take
-a file, line and column and answer for that position, whether or not a hole is written there;
-all three have shipped ([ADR-0029](docs/decisions/0029-marked-core.md)). Partial-program execution
+a file, line and column and answer on the recovered expression paths the query API supports,
+whether or not a hole is written there; all three have shipped
+([ADR-0029](docs/decisions/0029-marked-core.md)). A bare missing right-hand side recovers as
+`Unit` and offers no `fits`, not every incomplete parser state is a hole position, and
+`contextFor` returns nothing at a position with no expression to fill
+([compiler architecture](docs/design/compiler-architecture.md)). Partial-program execution
 (running *around* a hole rather than trapping at it, the marked calculus taken all the
 way to execution) is deferred from active scope under
 [Roadmap subtraction](#roadmap-subtraction); M1 ships the queries and the M1 checker
@@ -360,9 +364,9 @@ the day attenuation lands.
 The component boundary ([ADR-0026](docs/decisions/0026-interop-components.md)) is also
 the Wasm backend: a Wizzy program *is* a component, receives only explicit imports and
 capabilities, and may be simulated with replacement capabilities. Today that backend is
-not started. CI compiles `wizc` for `wasm32-unknown-unknown` with warnings denied, so
-target-specific dead code is caught as it appears and the backend has a clean place to
-start; that is a compile target, not a backend: nothing emits or executes Wasm, and the
+not started. CI type-checks `wizc` for `wasm32-unknown-unknown` with `cargo clippy` and
+warnings denied, so target-specific dead code is caught as it appears and the backend has a
+clean place to start; that is a type-check that generates no code, not a backend: nothing emits or executes Wasm, and the
 executable Wasm smoke row of the memory gate is still outstanding
 ([benchmarks/memory/README.md](benchmarks/memory/README.md)). Beside it, the native C-ABI
 boundary is a declarative binding contract with a generated safe wrapper; ordinary source
@@ -687,7 +691,7 @@ item re-enters only when identity-level evidence changes, which the identity reg
 
 **Active before the Foundation Baseline (M1 and M2)**
 
-- the final six-part ergonomics package (G-040 to G-045, G-055)
+- the final six ergonomic changes (G-040 to G-045, G-055)
 - explicit user interfaces (G-046, G-057)
 - systems numerics and `Bytes` (G-048 to G-050)
 - stored-function effect rows (G-047)

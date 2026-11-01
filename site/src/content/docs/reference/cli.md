@@ -35,8 +35,8 @@ rest take the whole project.
 | `fmt`                  | Write, or with `--check` report, the one canonical source style. There are no style options.                                                                                                                 |
 
 There is no `add`, `audit`, package-install, native-output, component-output, or
-Wasm-output command. CI compiles the compiler itself for a Wasm target; that is not a Wasm
-backend for Wizzy programs.
+Wasm-output command. CI type-checks the compiler itself for a Wasm target and generates no code; that
+is not a Wasm backend for Wizzy programs.
 
 `check` writes compiler diagnostics to stdout because they are its report. Other commands
 write compiler diagnostics to stderr, keeping stdout available for program output and

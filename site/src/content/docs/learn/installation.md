@@ -19,10 +19,12 @@ If you have repository access, build the compiler from source:
 2. Get a system linker:
    - Linux: `cc` from your distribution's `build-essential` or `gcc` package.
    - Windows: the `x86_64-pc-windows-gnu` host, the route every retained Windows run used.
-     Choose that host when you customize the rustup install, or run
-     `rustup set default-host x86_64-pc-windows-gnu`. Its toolchain ships its own linker, so
-     nothing else is needed. The MSVC host needs the build tools the rustup installer
-     offers, and it has not been run.
+     On a machine with no Visual Studio, `rustup-init` first offers the Visual C++
+     prerequisites: choose option 3, "Don't install the prerequisites". At its next menu
+     choose "Customize installation" and give `x86_64-pc-windows-gnu` as the default host. If
+     rustup is already installed, run `rustup set default-host x86_64-pc-windows-gnu`. That
+     host's toolchain ships its own linker, so nothing else is needed. The MSVC host needs the
+     build tools the rustup installer offers, and it has not been run.
    - macOS: `xcode-select --install`, which opens an installer that must finish before you
      build. macOS has never been exercised.
 3. Clone and build:

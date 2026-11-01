@@ -268,14 +268,17 @@ const structuredData = {
           <p>
             Seven native-tier workloads are timed against paired Go programs,
             and the project's gate asks for at most 1.5x Go's time. On one
-            Windows machine (Intel Core i7-13700KF), source-bound records hold all
-            seven rows at commit 12e1564 on 2026-09-02, miss four on 2026-09-23,
-            and hold all seven again at commit bd730d6 on 2026-09-28. The gate is
-            not held on the laptop reference machine (Intel Core i7-10510U,
-            Linux): at commit 80cf76c on 2026-10-29, unique copy-on-write mutation
-            and the 100k green-task fan-out exceed it in both samples, and the
-            other five rows hold. These native-tier results are not a general
-            speed claim.
+            Windows machine (Intel Core i7-13700KF, rustc 1.97.1, Go 1.27.0),
+            five-sample records taken from clean commits hold all seven rows at
+            commit 12e1564 on 2026-09-02, miss four at commit b3a2f79 on
+            2026-09-23 (recursive allocation churn, unique copy-on-write
+            mutation, the 100k green-task fan-out and same-frame reuse), and hold
+            all seven again at commit bd730d6 on 2026-09-28. The gate is not held
+            on the laptop reference machine (Intel Core i7-10510U, Linux, rustc
+            1.97.1, Go 1.27.0): in two five-sample records at commit 80cf76c on
+            2026-10-29, unique copy-on-write mutation and the 100k green-task
+            fan-out exceed it in both, and the other five rows hold. These
+            native-tier results are not a general speed claim.
             {" "}<a href={sitePath("design/evidence/memory-results/")}
               >Read every row</a
             >.

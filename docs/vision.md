@@ -42,9 +42,10 @@ for a declared language level under
 [ADR-0126](decisions/0126-stability-is-earned-in-stages.md), changed only through a
 migration), `current implementation` (what the tree does today, replaceable without a
 record), `experiment` (running for evidence, not promised), and `deferred` (accepted or
-refused for delivery, not a shipped guarantee). A crucible is one of the permanent programs
-of [G-110](../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) that judge
-every feature. The evidence that reopens an identity
+refused for delivery, not a shipped guarantee). A crucible is a real program or corpus that
+presses on the language's claims; the permanent ones, in
+[G-110](../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface), judge every
+feature. The evidence that reopens an identity
 choice is one of: a failing representative program, a security finding, a proof conflict,
 or a reproducible measurement. Nothing else does.
 

@@ -82,7 +82,8 @@ match n {
 ## Exhaustiveness
 
 `match` must cover every possible value of the scrutinee's type; a non-exhaustive match
-is a **compile error** that names one missing case as an example:
+is a **compile error** that names one missing case as an example, or `_` for a type whose
+values the checker does not enumerate (`String`, `Float`, an opaque type from another module):
 
 ```text
 error[non-exhaustive]: this match is missing cases, for example: Empty

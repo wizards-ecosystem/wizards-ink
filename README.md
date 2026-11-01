@@ -27,9 +27,10 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | Release | Private [progress snapshots](docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
-Versions name gates, not maturity, so this tree runs the `v0.1` and `v0.2` language surfaces
-while the toolchain is pre-0.1. [STATUS.md](STATUS.md) explains versions, milestones and
-G-numbers.
+Versions name gates, not maturity. Gate versions start at `v0.3`; `v0.1` and `v0.2` are only
+the names of earlier language surfaces and their example corpora, so this tree runs those
+surfaces while the toolchain is pre-0.1. [STATUS.md](STATUS.md) explains versions, milestones
+and G-numbers.
 
 ## Getting started
 
@@ -43,10 +44,12 @@ You also need Git and a system linker. On each system, the linker comes from:
   `cargo build --locked` stops with ``error: linker `cc` not found``; install it and run the
   command again.
 - **Windows:** the `x86_64-pc-windows-gnu` host, the route every retained Windows run used.
-  Choose that host when you customize the rustup install, or run
-  `rustup set default-host x86_64-pc-windows-gnu`. Its toolchain ships its own linker, so
-  nothing else is needed. The MSVC host needs the build tools the rustup installer offers, and
-  it has not been run. Without them the failure should name `link.exe`; under Git Bash that
+  On a machine with no Visual Studio, `rustup-init` first offers the Visual C++ prerequisites:
+  choose option 3, "Don't install the prerequisites". At its next menu choose "Customize
+  installation" and give `x86_64-pc-windows-gnu` as the default host. If rustup is already
+  installed, run `rustup set default-host x86_64-pc-windows-gnu`. That host's toolchain ships
+  its own linker, so nothing else is needed. The MSVC host needs the build tools the rustup
+  installer offers, and it has not been run. Without them the failure should name `link.exe`; under Git Bash that
   name is Git's own `link` command, so expect ``linking with `link.exe` failed``.
 - **macOS:** `xcode-select --install`, which opens an installer that must finish before you
   build. macOS has never been exercised. Without the Command Line Tools, expect
@@ -96,7 +99,8 @@ Pages under `site/src/content/docs/` are written for the built site, which is no
 Read in the repository, their relative links are site routes that do not resolve here, and a
 tag such as `<WizzyExample name="intro" />` stands for `examples/site/intro.wzi`
 (`typed_hole` is in `examples/site/diagnostics/`). The commands on those pages work as
-written wherever the toolchain builds, which has not been shown on macOS. For the rendered pages and working links, run the
+written wherever the toolchain builds, which has not been shown on macOS or on the MSVC
+Windows host. For the rendered pages and working links, run the
 [local site preview](site/README.md#local-development).
 
 ## What the language does

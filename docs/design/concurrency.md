@@ -90,11 +90,11 @@ independence, without promising equal first failures under different legal sched
 ## Structured tasks: `spawn` + `scope`
 
 ```wzi
-fn dashboard(id: Int) -> Page uses net {
+fn dashboard(id: Int) -> Page uses fs.read {
     scope {
-        let profile = spawn fetch_profile(id)
-        let orders = spawn fetch_orders(id)
-        let friends = spawn fetch_friends(id)
+        let profile = spawn load_profile(id)
+        let orders = spawn load_orders(id)
+        let friends = spawn load_friends(id)
         render(profile.join(), orders.join(), friends.join())
     }
 }

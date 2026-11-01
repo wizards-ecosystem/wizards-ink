@@ -186,9 +186,9 @@ have no spec chapter yet, and they land at M6, after the first public preview
 Tagged strings are deferred from active scope. The theory track's T1 through T7 are
 `specified`; none is `argued` or `mechanized`.
 
-**Neither foreign boundary is implemented.** CI compiles `wizc` for `wasm32-unknown-unknown`
-with warnings denied, which keeps target-specific dead code from accumulating. A compile
-target is not a backend: nothing emits or executes Wasm, and nothing generates or checks a
+**Neither foreign boundary is implemented.** CI type-checks `wizc` for
+`wasm32-unknown-unknown` with `cargo clippy` and warnings denied, which keeps target-specific
+dead code from accumulating and generates no code. A type-check is not a backend: nothing emits or executes Wasm, and nothing generates or checks a
 native C-ABI binding
 ([ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md)).
 
@@ -268,13 +268,14 @@ One retained record is
 [benchmarks/memory/gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json), measured
 2026-09-02: five samples over seven workloads, all within the project's 1.5× Go gate at
 0.226× to 1.284×, with matching checksums, balanced counters, and `tested` native hot
-paths. It is bound to a clean commit and tree, on one Windows machine with one CPU and one
-toolchain pairing. It is not a general claim that Wizzy is faster than Go, and it says
+paths. It is bound to clean commit `12e1564` and its tree, on one Windows machine (Intel Core
+i7-13700KF) with `rustc 1.97.1` and Go 1.27.0. It is not a general claim that Wizzy is faster than Go, and it says
 nothing about variance across machines. The same machine missed the gate on four rows on
-2026-09-23 (`alloc_churn`, `cow_unique`, `green_fanout` and `frame_reuse`) and held all seven
+2026-09-23 at `b3a2f79` (`alloc_churn`, `cow_unique`, `green_fanout` and `frame_reuse`) and held all seven
 again on 2026-09-27 and on 2026-09-28, the last at `bd730d6`. At `80cf76c` the gate was measured twice on the
 laptop reference machine
-[ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names,
+[ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names
+(Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time,
 and it is not held there: `cow_unique` and `green_fanout` exceed 1.5 times Go in both
 samples ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
 No M1 row or stage takes the gate as acceptance. Full method and every retained run are in

@@ -108,7 +108,7 @@ fn save(r: Report) -> Result<(), fs.Error>
     uses fs.write
 { ... }
 
-fn main() uses io, fs.write, net { ... }          // complete authority projection
+fn main() uses io, fs.write { ... }               // complete authority projection
 ```
 
 The alternatives were rejected for these reasons: with fully inferred, invisible effects, a
@@ -191,8 +191,8 @@ does in other effect-typed languages. The rule is Flix's (`cited` in
 - A bare `fn(A) -> B` in a **struct field, return position or `inout` parameter** means
   **authority-free**.
   Storing or returning an authority-using function writes the authority row into the type:
-  `on_click: fn() -> Unit uses net` (parenthesised when there is more than one:
-  `uses (net, fs.write)`, so its comma cannot be read as a parameter separator).
+  `on_click: fn() uses fs.read` (parenthesised when there is more than one:
+  `uses (fs, io)`, so its comma cannot be read as a parameter separator).
   This is the only place effect syntax is hand-adjacent. `wzi fix` does not write rows
   yet; the diagnostic names the row to write. How rows are ordered, and what a structural
   annotation does to behavior facets, is

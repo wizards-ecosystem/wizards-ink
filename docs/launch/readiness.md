@@ -96,8 +96,8 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
 
 ### Crucibles
 
-A crucible is a real program or corpus that presses on the language's claims and judges every
-feature. G-110 names four permanent ones, which keep judging features after this gate: the
+A crucible is a real program or corpus that presses on the language's claims. G-110 names four
+permanent ones, which judge every feature and keep judging after this gate: the
 algorithm corpus, a package and interop application, a backend artifact store, and the compiler
 itself.
 

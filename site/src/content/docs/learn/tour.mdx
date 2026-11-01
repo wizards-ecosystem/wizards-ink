@@ -40,7 +40,7 @@ explains the mechanism.
 A function that can fail returns `Result<T, E>`. Writing `try` in front of a call unwraps
 an `Ok` or returns the `Err` from the current function, so every failure point is visible
 at the left edge of a line. `match` handles a failure locally, and a `match` must cover
-every case; the compiler names the missing one. Panics are for bugs such as an index out
+every case; a missing case is a compile error that gives an example of one. Panics are for bugs such as an index out
 of bounds, and ordinary code cannot catch them.
 [`errors.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/v0.1/errors.wzi)
 in the acceptance corpus uses all four, and
