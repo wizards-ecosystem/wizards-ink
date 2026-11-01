@@ -2,7 +2,7 @@ use super::*;
 
 use std::fmt;
 
-use crate::compiler_control::{CompilerLimits, CompilerProfile};
+use crate::compiler_control::{CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES};
 use crate::db::Database;
 use crate::db::accounting::{AnalysisPurpose, PhaseKey};
 
@@ -687,7 +687,7 @@ fn a_conflicting_input_handle_invalidates_and_keeps_the_first() {
 
 #[test]
 fn cancellation_or_a_panic_at_each_input_cache_boundary_leaves_no_entry() {
-    use crate::db::arena::tests::{Fault, ProbeBudget};
+    use crate::db::tests::{Fault, ProbeBudget};
 
     let generous = || CompilerControl::new(CompilerProfile::default());
     let probe = ProbeBudget::new(generous(), Fault::None);
@@ -911,4 +911,125 @@ fn overlapping_bindings_stop_the_shared_request_before_publication() {
         request.control().try_publish(),
         Err(CompilerError::Invalidated)
     );
+}
+
+/// A record: one unit of work and a node with two slots.
+pub(super) const RECORD_STORAGE: u64 = 64 + 2 * LOGICAL_SLOT_BYTES;
+
+/// The first growth of any table or map, to four slots.
+pub(super) const FOUR_SLOTS: u64 = 4 * LOGICAL_SLOT_BYTES;
+
+/// A bucket opened in a map with room: the lookup and the shell's retirement.
+pub(super) const FRESH_BUCKET_WORK: u64 = (8 + 1) + 1;
+
+/// A one-byte version's visit and comparison, equal or differing at its byte.
+pub(super) const ONE_BYTE_VERSION: u64 = 1 + (1 + 2);
+
+pub(super) struct AliasBoundary<'control> {
+    pub(super) control: &'control CompilerControl,
+    pub(super) calls: std::cell::Cell<usize>,
+    pub(super) stop: Option<(usize, u8)>,
+}
+
+impl AliasBoundary<'_> {
+    fn step(&self) -> Result<(), CompilerError> {
+        let call = self.calls.get() + 1;
+        self.calls.set(call);
+        if let Some((stop, mode)) = self.stop
+            && call == stop
+        {
+            match mode {
+                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
+                1 => {
+                    self.control.cancel_handle().cancel();
+                }
+                _ => panic!("alias admission boundary"),
+            }
+        }
+        self.control.poll()
+    }
+}
+
+impl Budget for AliasBoundary<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.step()?;
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.step()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
+
+pub(super) fn bill(work: u64, storage: u64) -> CompilerUsage {
+    CompilerUsage {
+        work,
+        storage,
+        ..CompilerUsage::default()
+    }
+}
+
+/// A new text of `bytes` bytes: its copy's work and storage, and its source bytes.
+pub(super) fn copied(bytes: u64) -> CompilerUsage {
+    CompilerUsage {
+        work: bytes,
+        storage: bytes,
+        operation_source_bytes: bytes,
+        ..CompilerUsage::default()
+    }
+}
+
+/// A Windows file key folds ASCII case, one unit per component byte.
+pub(super) fn folding(bytes: u64) -> u64 {
+    if cfg!(windows) { bytes } else { 0 }
+}
+
+/// A spelling of an unheld file with an empty text: entry, find, two records, a bucket, commit.
+pub(super) fn fresh_file(canonical: CompilerUsage, file: u64, opened: bool) -> CompilerUsage {
+    canonical
+        .checked_add(bill(
+            1 + (file + 2) + 9 + 2 + file + FRESH_BUCKET_WORK + 1,
+            2 * RECORD_STORAGE + file + 2 * FOUR_SLOTS + if opened { 2 * FOUR_SLOTS } else { 0 },
+        ))
+        .unwrap()
+}
+
+/// Admitting "" with an empty text into an empty registry.
+pub(super) fn empty_admission() -> CompilerUsage {
+    fresh_file(empty_canonical(), "p\0".len() as u64, true)
+}
+
+/// Readmitting "" beside the walk: entry, canonical form, the file's find, receipt and commit.
+pub(super) fn known_empty_spelling(version_walk: u64) -> CompilerUsage {
+    empty_canonical()
+        .checked_add(bill(
+            1 + 4 + (9 + 1 + (1 + 2 * 2)) + version_walk + 1 + 1,
+            RECORD_STORAGE,
+        ))
+        .unwrap()
+}
+
+/// "aa" through "ee", empty: the first opens the table and map, the fifth moves both to eight.
+pub(super) fn five_files() -> CompilerUsage {
+    let canonical = bill(2 + 2 + (1 + 2) + 3 + 1 + folding(2) + 2, 4);
+    let file = "p\0aa".len() as u64;
+    let mut total = fresh_file(canonical, file, true)
+        .checked_add(bill(2 * 4, 2 * FOUR_SLOTS))
+        .unwrap();
+    for _ in 1..5 {
+        total = total
+            .checked_add(fresh_file(canonical, file, false))
+            .unwrap();
+    }
+    total
+}
+
+/// "" as "p\0": two scans, the prefix's retirement, two bytes into four, one empty component.
+fn empty_canonical() -> CompilerUsage {
+    bill(2 + (1 + 2) + (1 + 1), 4)
 }

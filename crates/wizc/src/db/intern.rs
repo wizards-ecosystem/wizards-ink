@@ -259,4 +259,4 @@ pub(super) fn fingerprint(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;

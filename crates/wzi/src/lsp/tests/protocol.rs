@@ -6,7 +6,7 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::lsp::identity::to_uri;
 use crate::lsp::protocol::ClientCapabilities;
 use crate::queries::QueryError;
-use crate::serve::tests::PROGRAM;
+use crate::serve::test_support::PROGRAM;
 
 #[test]
 fn initialize_announces_what_the_server_can_do() {

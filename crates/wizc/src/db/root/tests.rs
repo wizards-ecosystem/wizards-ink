@@ -13,7 +13,7 @@ use crate::compiler_control::{
 use crate::db::accounting::{
     AnalysisPurpose, AnalysisRole, ArenaCounts, RELEASE_ON_LEASING_THREAD, observe_returns,
 };
-use crate::db::arena::tests::{Fault, ProbeBudget};
+use crate::db::tests::{Fault, ProbeBudget};
 use crate::db::{Db, SourceFile};
 
 /// Each arena reserves record and free-list slots alike: eight for six texts, four elsewhere.

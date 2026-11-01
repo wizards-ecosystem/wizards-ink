@@ -10,9 +10,9 @@ use std::sync::Mutex;
 
 use crate::ast::Module;
 use crate::compiler_control::{CompilerLimits, LOGICAL_SLOT_BYTES};
-use crate::db::arena::tests::{Fault, ProbeBudget};
-use crate::db::intern::tests::Collision;
 use crate::db::root::ScopedRoot;
+use crate::db::tests::Collision;
+use crate::db::tests::{Fault, ProbeBudget};
 use crate::project::AnalysisIdentity;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;

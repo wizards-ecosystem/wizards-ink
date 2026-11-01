@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::hash::BuildHasherDefault;
 
 use crate::compiler_control::{CompilerControl, CompilerLimits};
-use crate::db::intern::tests::Collision;
-use crate::db::operation::source::tests::{FOUR_SLOTS, FRESH_BUCKET_WORK, bill};
+use crate::db::operation::tests::{FOUR_SLOTS, FRESH_BUCKET_WORK, bill};
+use crate::db::tests::Collision;
 
 /// A target's receipt and retained copy: records of no slot and of one.
 const COPIES_WORK: u64 = 1 + 1;
@@ -322,7 +322,7 @@ fn repeated_target_uses_owned_text_fingerprints_without_scanning_source() {
 
 #[test]
 fn text_fingerprint_owners_unwind_at_every_admission_and_poll_boundary() {
-    use crate::db::operation::source::tests::AliasBoundary;
+    use crate::db::operation::tests::AliasBoundary;
     let control = generous();
     let measured = AliasBoundary {
         control: &control,

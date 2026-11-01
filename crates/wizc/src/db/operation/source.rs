@@ -359,4 +359,4 @@ pub(super) fn bytes(budget: &dyn Budget, text: &str) -> Result<u64, CompilerErro
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;

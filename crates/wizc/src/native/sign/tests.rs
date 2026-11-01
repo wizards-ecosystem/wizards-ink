@@ -6,7 +6,7 @@ mod guards;
 use super::*;
 
 use crate::check::types::FnId;
-use crate::native::dataflow::tests::round_robin;
+use crate::native::dataflow::test_support::round_robin;
 use crate::native::tests::program;
 use crate::native::{NativeOutcome, NativeProgram, NativeTrap, NativeTrapKind, NativeValue};
 use crate::span::Span;

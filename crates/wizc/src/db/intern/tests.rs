@@ -4,24 +4,14 @@ use std::hash::BuildHasherDefault;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use crate::db::arena::tests::{Fault, ProbeBudget};
+use crate::db::tests::Collision;
+use crate::db::tests::{Fault, ProbeBudget};
 
 /// Work a fresh bucket costs over an existing one: the shell's retirement; the map had room.
 const PLAIN_FRESH_BUCKET_WORK: u64 = 1;
 
 type Colliding = Interner<BuildHasherDefault<Collision>>;
 type Plain = Interner<RandomState>;
-
-#[derive(Default)]
-pub(in crate::db) struct Collision;
-
-impl Hasher for Collision {
-    fn finish(&self) -> u64 {
-        0
-    }
-
-    fn write(&mut self, _: &[u8]) {}
-}
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(

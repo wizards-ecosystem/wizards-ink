@@ -2,60 +2,12 @@ use super::*;
 
 use std::hash::BuildHasherDefault;
 
-use crate::compiler_control::{
-    CompilerControl, CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES,
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile};
+use crate::db::operation::tests::{
+    AliasBoundary, FOUR_SLOTS, ONE_BYTE_VERSION, RECORD_STORAGE, bill, copied, empty_admission,
+    five_files, folding, fresh_file, known_empty_spelling,
 };
-use crate::db::intern::tests::Collision;
-
-/// A record: one unit of work and a node with two slots.
-pub(in crate::db::operation) const RECORD_STORAGE: u64 = 64 + 2 * LOGICAL_SLOT_BYTES;
-/// The first growth of any table or map, to four slots.
-pub(in crate::db::operation) const FOUR_SLOTS: u64 = 4 * LOGICAL_SLOT_BYTES;
-/// A bucket opened in a map with room: the lookup and the shell's retirement.
-pub(in crate::db::operation) const FRESH_BUCKET_WORK: u64 = (8 + 1) + 1;
-/// A one-byte version's visit and comparison, equal or differing at its byte.
-pub(in crate::db::operation) const ONE_BYTE_VERSION: u64 = 1 + (1 + 2);
-
-pub(in crate::db::operation) struct AliasBoundary<'control> {
-    pub(in crate::db::operation) control: &'control CompilerControl,
-    pub(in crate::db::operation) calls: std::cell::Cell<usize>,
-    pub(in crate::db::operation) stop: Option<(usize, u8)>,
-}
-
-impl AliasBoundary<'_> {
-    fn step(&self) -> Result<(), CompilerError> {
-        let call = self.calls.get() + 1;
-        self.calls.set(call);
-        if let Some((stop, mode)) = self.stop
-            && call == stop
-        {
-            match mode {
-                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
-                1 => {
-                    self.control.cancel_handle().cancel();
-                }
-                _ => panic!("alias admission boundary"),
-            }
-        }
-        self.control.poll()
-    }
-}
-
-impl Budget for AliasBoundary<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.step()?;
-        self.control.charge(usage)
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.step()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
-    }
-}
+use crate::db::tests::Collision;
 
 fn request(work: u64, storage: u64) -> Request {
     Request::new(
@@ -67,78 +19,6 @@ fn request(work: u64, storage: u64) -> Request {
         .validate()
         .unwrap(),
     )
-}
-
-pub(in crate::db::operation) fn bill(work: u64, storage: u64) -> CompilerUsage {
-    CompilerUsage {
-        work,
-        storage,
-        ..CompilerUsage::default()
-    }
-}
-
-/// A new text of `bytes` bytes: its copy's work and storage, and its source bytes.
-pub(in crate::db::operation) fn copied(bytes: u64) -> CompilerUsage {
-    CompilerUsage {
-        work: bytes,
-        storage: bytes,
-        operation_source_bytes: bytes,
-        ..CompilerUsage::default()
-    }
-}
-
-/// A Windows file key folds ASCII case, one unit per component byte.
-pub(in crate::db::operation) fn folding(bytes: u64) -> u64 {
-    if cfg!(windows) { bytes } else { 0 }
-}
-
-/// "" as "p\0": two scans, the prefix's retirement, two bytes into four, one empty component.
-fn empty_canonical() -> CompilerUsage {
-    bill(2 + (1 + 2) + (1 + 1), 4)
-}
-
-/// A spelling of an unheld file with an empty text: entry, find, two records, a bucket, commit.
-pub(in crate::db::operation) fn fresh_file(
-    canonical: CompilerUsage,
-    file: u64,
-    opened: bool,
-) -> CompilerUsage {
-    canonical
-        .checked_add(bill(
-            1 + (file + 2) + 9 + 2 + file + FRESH_BUCKET_WORK + 1,
-            2 * RECORD_STORAGE + file + 2 * FOUR_SLOTS + if opened { 2 * FOUR_SLOTS } else { 0 },
-        ))
-        .unwrap()
-}
-
-/// Admitting "" with an empty text into an empty registry.
-pub(in crate::db::operation) fn empty_admission() -> CompilerUsage {
-    fresh_file(empty_canonical(), "p\0".len() as u64, true)
-}
-
-/// Readmitting "" beside the walk: entry, canonical form, the file's find, receipt and commit.
-pub(in crate::db::operation) fn known_empty_spelling(version_walk: u64) -> CompilerUsage {
-    empty_canonical()
-        .checked_add(bill(
-            1 + 4 + (9 + 1 + (1 + 2 * 2)) + version_walk + 1 + 1,
-            RECORD_STORAGE,
-        ))
-        .unwrap()
-}
-
-/// "aa" through "ee", empty: the first opens the table and map, the fifth moves both to eight.
-pub(in crate::db::operation) fn five_files() -> CompilerUsage {
-    let canonical = bill(2 + 2 + (1 + 2) + 3 + 1 + folding(2) + 2, 4);
-    let file = "p\0aa".len() as u64;
-    let mut total = fresh_file(canonical, file, true)
-        .checked_add(bill(2 * 4, 2 * FOUR_SLOTS))
-        .unwrap();
-    for _ in 1..5 {
-        total = total
-            .checked_add(fresh_file(canonical, file, false))
-            .unwrap();
-    }
-    total
 }
 
 /// A registry holding `main.wzi` and then `mail.wzi`, and the second admission's bill.
@@ -180,7 +60,7 @@ fn empty_admission_has_an_exact_bill_and_stops_before_insertion() {
 
 #[test]
 fn source_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
-    use crate::db::arena::tests::{Fault, ProbeBudget};
+    use crate::db::tests::{Fault, ProbeBudget};
 
     for (work, admitted) in [(0, 0), (1_000_000, 1)] {
         let request = request(work, 1_000_000);

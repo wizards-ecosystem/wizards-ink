@@ -7,7 +7,7 @@ use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, Com
 
 use crate::lsp::identity::to_uri;
 use crate::queries::QueryError;
-use crate::serve::tests::scratch;
+use crate::serve::test_support::scratch;
 
 fn assert_owned_text_request_boundary(
     run: impl Fn(&CompilerRequest) -> Result<String, QueryError>,

@@ -4,8 +4,9 @@ use crate::compiler_control::{
 use crate::db::Database;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
-use super::super::tests::{KNOWN_PHASE_WORK, LOWER_DAG, warm_role_work};
 use super::super::*;
+use super::LOWER_DAG;
+use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 
 /// The empty module's analysis: materialization, publication and five reads of its texts.
 const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {

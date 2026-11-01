@@ -806,7 +806,7 @@ fn a_failed_loose_graph_reload_does_not_publish_a_revision() {
 #[test]
 fn authority_transition_preserves_service_state_on_callback_failure_and_cancellation() {
     let before = "pub fn answer() -> Int { 1 }\n";
-    let file = crate::serve::tests::scratch("query_authority_transition.wzi", before);
+    let file = crate::serve::test_support::scratch("query_authority_transition.wzi", before);
     let params = json!({"file":file,"source":"pub fn answer() -> Int { 2 }\n","expectedRevision":0,"beforeLine":0,"beforeColumn":7,"afterLine":0,"afterColumn":7});
     let mut service = Service::new();
     service.call("open", &json!({"file":file})).unwrap();

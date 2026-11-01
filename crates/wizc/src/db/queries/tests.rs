@@ -171,7 +171,7 @@ fn final_operation_poll_panic_does_not_select_or_clone_the_payload() {
 
 #[test]
 fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() {
-    use crate::db::frontend::tests::{KNOWN_PHASE_WORK, warm_role_work};
+    use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 
     let long = "w".repeat(4_096);
     for text in ["", long.as_str()] {

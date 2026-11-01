@@ -206,4 +206,4 @@ impl<T> Default for Arena<T> {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;

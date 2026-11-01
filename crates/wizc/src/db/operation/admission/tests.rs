@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::Database;
 use crate::db::operation::source::AdmittedSource;
-use crate::db::operation::source::tests::{
+use crate::db::operation::tests::{
     FOUR_SLOTS, FRESH_BUCKET_WORK, RECORD_STORAGE, bill, folding, fresh_file,
 };
 
@@ -101,7 +101,7 @@ fn retained_module_admissions_share_metadata_without_skipping_stops() {
 
 #[test]
 fn module_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
-    use crate::db::arena::tests::{Fault, ProbeBudget};
+    use crate::db::tests::{Fault, ProbeBudget};
 
     for work in [0, CompilerLimits::V1.work] {
         let request = Request::new(
@@ -132,7 +132,7 @@ fn module_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
 
 #[test]
 fn target_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
-    use crate::db::arena::tests::{Fault, ProbeBudget};
+    use crate::db::tests::{Fault, ProbeBudget};
 
     for work in [0, CompilerLimits::V1.work] {
         let request = Request::new(

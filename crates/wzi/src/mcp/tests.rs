@@ -4,7 +4,7 @@ use std::io::Cursor;
 
 use serde_json::{Value, json};
 
-use crate::serve::tests::{PROGRAM, scratch};
+use crate::serve::test_support::{PROGRAM, scratch};
 
 impl Workspaces {
     fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, QueryError> {
@@ -1076,7 +1076,7 @@ fn the_modern_workspace_registry_has_a_hard_capacity() {
 
 #[test]
 fn callable_queries_keep_both_mcp_twins_across_body_transitions() {
-    use crate::serve::tests::{
+    use crate::serve::test_support::{
         CALLABLE_TARGETS, assert_callable_facts, callable_cases, callable_position,
     };
     let file = scratch("mcp-callables.wzi", CALLABLE_TARGETS);

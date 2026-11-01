@@ -9,7 +9,7 @@ use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, Com
 use crate::lsp::documents::diagnostic_publications;
 use crate::lsp::identity::to_uri;
 use crate::queries::QueryError;
-use crate::serve::tests::{PROGRAM, scratch};
+use crate::serve::test_support::{PROGRAM, scratch};
 
 fn stage_changed_document(
     request: &CompilerRequest,

@@ -1,156 +1,13 @@
 use super::*;
 
-use crate::check::types::ModuleId;
-use crate::execution::{CallDepth, ExecutionProfile, FailureCause, TaskKey};
+use crate::execution::{CallDepth, ExecutionProfile, TaskKey};
 use crate::interp::value::{Value as GuestValue, WzList};
-use crate::native::{
-    NativeChunk, NativeProgram, NativeTransitions, reset_transitions, transitions,
+use crate::native::tests::{
+    CONTINUATION, IN_BOUNDS, NESTED, Outcome, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
+    SHORT_WITH_BRANCH, SUMMED, SUMMED_WITH_BRANCH, compare, compile,
 };
-use crate::span::Span;
+use crate::native::{NativeChunk, NativeProgram};
 use crate::vm::code::{BodyId, Mode as OperandMode, Operand, Place, Proj, Root, ScalarType};
-
-pub(in crate::native) const SHORT_WITH_BRANCH: &str = "\
-fn main() uses io {
-    var xs = [1, 2]
-    var skipped = 0
-    for i in 0..100 {
-        if i > 1000 {
-            skipped = skipped + 1
-        }
-        xs[i % 8] = 5
-    }
-    print(\"{xs[0]} {skipped}\")
-}
-";
-
-pub(in crate::native) const SHORT: &str = "\
-fn main() uses io {
-    var xs = [1, 2]
-    for i in 0..100 {
-        xs[i % 8] = 5
-    }
-    print(\"{xs[0]}\")
-}
-";
-
-pub(in crate::native) const SHARED_WITH_BRANCH: &str = "\
-fn main() uses io {
-    var xs = [1, 2, 3, 4, 5, 6, 7, 8]
-    let ys = xs
-    var skipped = 0
-    for i in 0..100 {
-        if i > 1000 {
-            skipped = skipped + 1
-        }
-        xs[i % 8] = 5
-    }
-    print(\"{ys[0]} {xs[0]} {ys[7]} {skipped}\")
-}
-";
-
-pub(in crate::native) const SHARED: &str = "\
-fn main() uses io {
-    var xs = [1, 2, 3, 4, 5, 6, 7, 8]
-    let ys = xs
-    for i in 0..100 {
-        xs[i % 8] = 5
-    }
-    print(\"{ys[0]} {xs[0]} {ys[7]}\")
-}
-";
-
-pub(in crate::native) const SUMMED_WITH_BRANCH: &str = "\
-fn main() uses io {
-    var xs = [1, 2]
-    var skipped = 0
-    for i in 0..100 {
-        let a = i % 4
-        let b = i % 3
-        if i > 1000 {
-            skipped = skipped + 1
-        }
-        xs[a + b] = 5
-    }
-    print(\"{xs[0]} {skipped}\")
-}
-";
-
-pub(in crate::native) const SUMMED: &str = "\
-fn main() uses io {
-    var xs = [1, 2]
-    for i in 0..100 {
-        let a = i % 4
-        let b = i % 3
-        xs[a + b] = 5
-    }
-    print(\"{xs[0]}\")
-}
-";
-
-pub(in crate::native) const NESTED: &str = "\
-fn main() uses io {
-    var xs = [1, 2]
-    var rounds = 0
-    for j in 0..3 {
-        rounds = rounds + j
-        for i in 0..100 {
-            xs[i % 8] = 5
-        }
-    }
-    print(\"{xs[0]} {rounds}\")
-}
-";
-
-pub(in crate::native) const SEQUENTIAL: &str = "\
-fn main() uses io {
-    var xs: List<Int> = []
-    for k in 0..2 {
-        xs.push(k)
-    }
-    for i in 0..100 {
-        xs[i % 8] = 5
-    }
-    print(\"{xs[0]}\")
-}
-";
-
-pub(in crate::native) const IN_BOUNDS: &str = "\
-fn main() uses io {
-    var xs: List<Int> = []
-    for k in 0..8 {
-        xs.push(k)
-    }
-    var total = 0
-    for i in 0..20000 {
-        if i % 3 == 0 {
-            total = total + xs[i % 8]
-        }
-        xs[i % 8] = xs[(i + 1) % 8] + 1
-    }
-    print(\"{total} {xs[0]} {xs[7]}\")
-}
-";
-
-pub(in crate::native) const CONTINUATION: &str = "fn same(values: List<Int>) -> List<Int> {
-    values
-}
-
-fn bump(n: Int) -> Int {
-    n + 1
-}
-
-fn main() uses io {
-    var xs = [1, 2, 3, 4, 5, 6, 7, 8]
-    var ys = [0]
-    var t = 0
-    for i in 0..100 {
-        ys = same(xs)
-        xs[i % 8] = i
-        t = bump(t)
-    }
-    print(\"{ys[3]} {xs[3]} {t}\")
-}
-";
 
 const OUT_OF_BOUNDS: &str = "index 2 is out of bounds (length 2)";
 
@@ -196,62 +53,6 @@ fn main() uses io {
 }
 ";
 
-#[derive(PartialEq, Eq, Debug)]
-pub(in crate::native) struct Outcome {
-    stdout: String,
-    trap: Option<(String, FailureCause, ModuleId, Span)>,
-}
-
-pub(in crate::native) fn compile(source: &str) -> (crate::check::Checked, Program) {
-    let modules = crate::project::with_prelude(vec![
-        crate::project::analyze_source("main", "main.wzi", source.to_string())
-            .expect("the fixture analyzes"),
-    ])
-    .expect("the prelude loads");
-    let checked = crate::project::check_modules(&modules, 0).expect("the fixture checks");
-    assert!(
-        checked
-            .module_tables()
-            .iter()
-            .all(|tables| tables.diagnostics.is_empty()),
-        "the fixture checks cleanly"
-    );
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = crate::vm::compile(&checked, &units).expect("the fixture compiles");
-    (checked, program)
-}
-
-fn run(
-    program: &Program,
-    checked: &crate::check::Checked,
-    native: Option<&NativeProgram>,
-) -> Outcome {
-    let main = checked.main_fn().expect("main");
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let mut driver = crate::runtime::ProductionDriver::new(
-        Vec::new(),
-        crate::interp::eval::TEST_SEED,
-        &mut stdout,
-        &mut stderr,
-    );
-    let result = match native {
-        Some(native) => crate::vm::Vm::new_native(program, checked, &mut driver, native)
-            .expect("native vm")
-            .call_named_fn(main),
-        None => crate::vm::Vm::new(program, checked, &mut driver)
-            .expect("vm")
-            .call_named_fn(main),
-    };
-    drop(driver);
-    Outcome {
-        stdout: String::from_utf8(stdout).expect("utf-8"),
-        trap: result
-            .err()
-            .map(|panic| (panic.message, panic.cause, panic.module, panic.span)),
-    }
-}
-
 /// The native program of `source`, requiring that every loop `main` reaches runs natively.
 fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
     let (checked, program) = compile(source);
@@ -261,20 +62,6 @@ fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
         .expect("main body");
     assert_eq!(native.require_native_hot_paths(&program, main), Ok(()));
     (checked, program, native)
-}
-
-/// The VM's outcome and the native run's transitions, once both agree on the output and any trap.
-pub(in crate::native) fn compare(
-    program: &Program,
-    checked: &crate::check::Checked,
-    native: &NativeProgram,
-) -> (Outcome, NativeTransitions) {
-    let vm = run(program, checked, None);
-    reset_transitions();
-    let natively = run(program, checked, Some(native));
-    let transitions = transitions();
-    assert_eq!(natively, vm);
-    (vm, transitions)
 }
 
 /// The VM's outcome, once it and native `main` agree on the output and any trap.

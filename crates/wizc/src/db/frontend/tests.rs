@@ -7,6 +7,7 @@ use crate::compiler_control::{
     LOGICAL_NODE_BYTES,
 };
 use crate::db::Database;
+use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
 /// What a source phase pays beyond its work: its publication, then two reads of its text.
@@ -56,9 +57,6 @@ pub(super) const LOWER_DAG: CompilerUsage = CompilerUsage {
     diagnostics: 0,
     answer_bytes: 0,
 };
-
-/// A phase call on a seeded input: the seed's and ledger's lookups, a visit, the result.
-pub(in crate::db) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
 
 /// A request entry point over one source input.
 type SourceCall = fn(&CompilerRequest, &Database, SourceFile) -> Result<(), CompilerError>;
@@ -147,11 +145,6 @@ fn budget_error(request: &CompilerRequest) -> CompilerError {
         accounting_version: ACCOUNTING_VERSION,
         limits: request.control().limits(),
     }
-}
-
-/// A role's warm retention over a held root of `root` bytes: find, lookup, retention, membership.
-pub(in crate::db) fn warm_role_work(root: u64) -> u64 {
-    (root + 2) + 9 + 1 + 1 + (1 + 2 * root) + 1 + 9 + 2 + (1 + 9)
 }
 
 #[test]

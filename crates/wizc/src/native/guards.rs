@@ -168,4 +168,4 @@ pub(super) fn guarded_loop_entries(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;

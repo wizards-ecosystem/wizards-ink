@@ -3,11 +3,11 @@ use super::*;
 use std::hash::BuildHasherDefault;
 
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest};
-use crate::db::intern::tests::Collision;
-use crate::db::operation::source::tests::{
+use crate::db::operation::tests::{
     FOUR_SLOTS, FRESH_BUCKET_WORK, ONE_BYTE_VERSION, RECORD_STORAGE, bill, copied, empty_admission,
     five_files, known_empty_spelling,
 };
+use crate::db::tests::Collision;
 
 /// Finding the known file "p\0": its fingerprint, bucket lookup, visit and comparison.
 const KNOWN_EMPTY_FILE_WORK: u64 = (2 + 2) + (9 + 1 + (1 + 2 * 2));

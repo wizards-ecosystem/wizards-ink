@@ -537,7 +537,7 @@ fn only_borrows_place_checks_and_element_stores_keep_a_list_guard() {
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot open files under its isolation")]
 fn loops_keep_their_unchecked_list_accesses() {
-    use crate::native::guards::tests::{
+    use crate::native::tests::{
         CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
         SHORT_WITH_BRANCH, SUMMED, SUMMED_WITH_BRANCH, compile,
     };
@@ -600,7 +600,7 @@ fn loops_keep_their_unchecked_list_accesses() {
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn every_native_path_to_an_unchecked_access_runs_its_guard() {
-    use crate::native::guards::tests::{
+    use crate::native::tests::{
         CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
         SHORT_WITH_BRANCH, SUMMED, SUMMED_WITH_BRANCH, compile,
     };

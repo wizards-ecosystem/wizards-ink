@@ -13,7 +13,7 @@ use crate::lsp::features::{
 use crate::lsp::identity::to_uri;
 use crate::lsp::protocol::ClientCapabilities;
 use crate::queries::QueryError;
-use crate::serve::tests::{PROGRAM, scratch};
+use crate::serve::test_support::{PROGRAM, scratch};
 
 fn fitting_owner_boundary(warm: bool) {
     const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
@@ -1682,7 +1682,7 @@ fn completion_puts_what_would_fit_first() {
 
 #[test]
 fn callable_hover_and_completion_track_body_transitions_and_admission() {
-    use crate::serve::tests::{CALLABLE_TARGETS, callable_cases, callable_position};
+    use crate::serve::test_support::{CALLABLE_TARGETS, callable_cases, callable_position};
     let file = scratch("lsp-callables.wzi", CALLABLE_TARGETS);
     let uri = to_uri(&file);
     let mut messages = opened(&file, CALLABLE_TARGETS);
@@ -1739,7 +1739,7 @@ fn callable_hover_and_completion_track_body_transitions_and_admission() {
 
 #[test]
 fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
-    use crate::serve::tests::{CALLABLE_TARGETS, callable_position};
+    use crate::serve::test_support::{CALLABLE_TARGETS, callable_position};
     let mut service = crate::queries::Service::new();
     let file = "untitled:callable-behavior";
     service
@@ -1801,7 +1801,7 @@ fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
 
 #[test]
 fn hover_shows_queue_waits_scope_waits_and_cancellation_delivery() {
-    use crate::serve::tests::callable_position;
+    use crate::serve::test_support::callable_position;
     let source = include_str!(
         "../../../../wizc/tests/fixtures/embedded/programs/runtime_observations/static_suspension_twins.wzi"
     );
@@ -1852,7 +1852,7 @@ fn hover_shows_queue_waits_scope_waits_and_cancellation_delivery() {
 #[test]
 fn callable_publication_limits_keep_hover_and_completion_atomic() {
     use crate::queries::QueryAnswer;
-    use crate::serve::tests::{CALLABLE_TARGETS, callable_position};
+    use crate::serve::test_support::{CALLABLE_TARGETS, callable_position};
     let file = "untitled:callable-publication";
     let (line, column) = callable_position(CALLABLE_TARGETS, "choose(\"body\")");
     let mut service = crate::queries::Service::new();

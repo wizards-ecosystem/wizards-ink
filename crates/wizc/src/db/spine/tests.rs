@@ -8,9 +8,9 @@ use crate::compiler_control::{
     LOGICAL_SLOT_BYTES,
 };
 use crate::db::accounting::ArenaCounts;
-use crate::db::arena::tests::{Fault, ProbeBudget};
 use crate::db::operation::Request;
 use crate::db::root::RootHandle;
+use crate::db::tests::{Fault, ProbeBudget};
 use crate::db::{AnalysisPurpose, AnalysisRole, Database, ModuleFile, Program, frontend, queries};
 
 /// Two versions over one module each: two roots, programs, modules and sources, and four texts.

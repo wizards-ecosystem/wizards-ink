@@ -171,3 +171,6 @@ impl fmt::Debug for RootDatabase {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -138,4 +138,4 @@ fn module_value(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;
