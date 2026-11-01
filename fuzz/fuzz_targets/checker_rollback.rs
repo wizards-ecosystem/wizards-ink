@@ -3,7 +3,42 @@ use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::project;
 
 const INITIAL: &str = include_str!("../fixtures/session_initial.wzi");
-type Published = (String, u64, wizards_ink_fuzz::Diagnostics);
+
+#[derive(PartialEq, Debug)]
+struct Published {
+    source: String,
+    revision: u64,
+    diagnostics: wizards_ink_fuzz::Diagnostics,
+}
+
+fn main() {
+    let data = wizards_ink_fuzz::input();
+    let source = wizards_ink_fuzz::source(&data, 2, 16 * 1024);
+    let mut session = open(INITIAL);
+    let before = published(&session);
+    roll_back_requested_edit(&mut session, &data, &source);
+    assert_eq!(published(&session), before);
+
+    let candidate_answer = discarded_candidate_answer(&mut session, &source);
+    assert_eq!(published(&session), before);
+    let fresh = published(&open(&source));
+    assert_eq!(candidate_answer, fresh.diagnostics);
+
+    session
+        .prepare_edit("main.wzi", source)
+        .expect("bounded candidate prepares within profile v1")
+        .expect("main.wzi remains present")
+        .commit();
+    let committed = published(&session);
+    assert_eq!(committed.source, fresh.source);
+    let expected_revision = if fresh.source == before.source {
+        before.revision
+    } else {
+        before.revision + 1
+    };
+    assert_eq!(committed.revision, expected_revision);
+    assert_eq!(committed.diagnostics, fresh.diagnostics);
+}
 
 fn open(source: &str) -> Session {
     Session::from_modules(
@@ -17,26 +52,22 @@ fn open(source: &str) -> Session {
 }
 
 fn published(session: &Session) -> Published {
-    (
-        session
+    Published {
+        source: session
             .view()
             .source("main.wzi")
             .expect("published source query succeeds")
             .expect("main.wzi source remains published")
             .to_owned(),
-        session
+        revision: session
             .revision("main.wzi")
             .expect("published revision query succeeds")
             .expect("main.wzi revision remains published"),
-        wizards_ink_fuzz::diagnostics(session.view()),
-    )
+        diagnostics: wizards_ink_fuzz::diagnostics(session.view()),
+    }
 }
 
-fn main() {
-    let data = wizards_ink_fuzz::input();
-    let source = wizards_ink_fuzz::source(&data, 2, 16 * 1024);
-    let mut session = open(INITIAL);
-    let before = published(&session);
+fn roll_back_requested_edit(session: &mut Session, data: &[u8], source: &str) {
     let work = u64::from(data.first().copied().unwrap_or_default())
         | (u64::from(data.get(1).copied().unwrap_or_default()) << 8);
     let profile = CompilerLimits {
@@ -50,7 +81,7 @@ fn main() {
     if cancelled {
         assert!(request.cancel_handle().cancel());
     }
-    match session.prepare_edit_with_request(&request, "main.wzi", &source) {
+    match session.prepare_edit_with_request(&request, "main.wzi", source) {
         Ok(Some(candidate)) => {
             assert!(!cancelled);
             assert_ne!(work, 0);
@@ -71,30 +102,15 @@ fn main() {
             assert_eq!(request.try_publish(), Err(error));
         }
     }
-    assert_eq!(published(&session), before);
+}
 
+fn discarded_candidate_answer(
+    session: &mut Session,
+    source: &str,
+) -> wizards_ink_fuzz::Diagnostics {
     let candidate = session
-        .prepare_edit("main.wzi", source.clone())
+        .prepare_edit("main.wzi", source.to_owned())
         .expect("bounded candidate prepares within profile v1")
         .expect("main.wzi remains present");
-    let candidate_answer = wizards_ink_fuzz::diagnostics(candidate.view());
-    drop(candidate);
-    assert_eq!(published(&session), before);
-    let fresh = published(&open(&source));
-    assert_eq!(candidate_answer, fresh.2);
-
-    session
-        .prepare_edit("main.wzi", source)
-        .expect("bounded candidate prepares within profile v1")
-        .expect("main.wzi remains present")
-        .commit();
-    let committed = published(&session);
-    assert_eq!(committed.0, fresh.0);
-    let expected_revision = if fresh.0 == before.0 {
-        before.1
-    } else {
-        before.1 + 1
-    };
-    assert_eq!(committed.1, expected_revision);
-    assert_eq!(committed.2, fresh.2);
+    wizards_ink_fuzz::diagnostics(candidate.view())
 }

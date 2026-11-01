@@ -4,24 +4,33 @@ mod generated;
 use std::io::Read;
 
 use wizc::api::ProgramView;
+use wizc::check::Checked;
 use wizc::compiler_control::{CompilerLimits, CompilerProfile};
 use wizc::diagnostics::Diagnostic;
 use wizc::interp::{self, ModuleUnit};
-use wizc::project;
+use wizc::project::{self, ModuleData};
 use wizc::vm;
 
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
-pub const MAX_INPUT_BYTES: u64 = 1024 * 1024;
+const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 
-pub type Diagnostics = Vec<(String, u32, u32, String)>;
+pub type Diagnostics = Vec<PublishedDiagnostic>;
 
-pub struct ByteChoices<'bytes> {
+#[derive(PartialEq, Eq, Debug)]
+pub struct PublishedDiagnostic {
+    file: String,
+    start: u32,
+    end: u32,
+    message: String,
+}
+
+struct ByteChoices<'bytes> {
     bytes: &'bytes [u8],
     cursor: usize,
 }
 
 impl<'bytes> ByteChoices<'bytes> {
-    pub fn new(bytes: &'bytes [u8]) -> Option<Self> {
+    fn new(bytes: &'bytes [u8]) -> Option<Self> {
         (!bytes.is_empty()).then_some(Self { bytes, cursor: 0 })
     }
 }
@@ -81,30 +90,8 @@ pub fn profile(data: &[u8]) -> CompilerProfile {
 }
 
 pub fn compare_backends(source: &str) -> Result<(), String> {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_owned())
-            .map_err(|error| error.to_string())?,
-    ])
-    .map_err(|error| error.to_string())?;
-    for module in &modules {
-        let found = module.syntax_diagnostics();
-        if !found.is_empty() {
-            return Err(format!(
-                "generated source has syntax diagnostics: {found:?}"
-            ));
-        }
-    }
-    let checked = project::check_modules(&modules, 0).map_err(|error| error.to_string())?;
-    for tables in checked.module_tables() {
-        let errors: Vec<_> = tables
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
-            .collect();
-        if !errors.is_empty() {
-            return Err(format!("generated source does not check: {errors:?}"));
-        }
-    }
+    let modules = syntax_clean_modules(source)?;
+    let checked = clean_check(&modules)?;
     let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
     let arguments = vec!["main.wzi".to_owned()];
     let mut walked = Vec::new();
@@ -147,15 +134,45 @@ pub fn diagnostics(view: ProgramView<'_>) -> Diagnostics {
     view.diagnostics()
         .expect("bounded diagnostics query completes")
         .into_iter()
-        .map(|entry| {
-            (
-                entry.file,
-                entry.diagnostic.span.start,
-                entry.diagnostic.span.end,
-                format!("{}:{}", entry.diagnostic.code, entry.diagnostic.message),
-            )
+        .map(|entry| PublishedDiagnostic {
+            file: entry.file,
+            start: entry.diagnostic.span.start,
+            end: entry.diagnostic.span.end,
+            message: format!("{}:{}", entry.diagnostic.code, entry.diagnostic.message),
         })
         .collect()
+}
+
+fn syntax_clean_modules(source: &str) -> Result<Vec<ModuleData>, String> {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned())
+            .map_err(|error| error.to_string())?,
+    ])
+    .map_err(|error| error.to_string())?;
+    for module in &modules {
+        let found = module.syntax_diagnostics();
+        if !found.is_empty() {
+            return Err(format!(
+                "generated source has syntax diagnostics: {found:?}"
+            ));
+        }
+    }
+    Ok(modules)
+}
+
+fn clean_check(modules: &[ModuleData]) -> Result<Checked, String> {
+    let checked = project::check_modules(modules, 0).map_err(|error| error.to_string())?;
+    for tables in checked.module_tables() {
+        let errors: Vec<_> = tables
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
+            .collect();
+        if !errors.is_empty() {
+            return Err(format!("generated source does not check: {errors:?}"));
+        }
+    }
+    Ok(checked)
 }
 
 #[cfg(test)]
