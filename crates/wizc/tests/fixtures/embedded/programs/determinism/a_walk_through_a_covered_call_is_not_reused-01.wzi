@@ -1,0 +1,17 @@
+fn a(n: Int) -> Channel<Int> {
+    if n > 0 { b(n - 1) } else { channel(1) }
+}
+
+fn b(n: Int) -> Channel<Int> {
+    a(n)
+}
+
+fn main() {
+    scope deterministic {
+        let x = a(1)
+        let y = b(1)
+        let t = spawn x.send(1)
+        y.send(2)
+        t.join()
+    }
+}

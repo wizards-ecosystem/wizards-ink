@@ -5,9 +5,10 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    Activation, CleanupNominal, ContextId, EnvId, FinishedWalk, FnStackId, FnStackNode, NamedWalk,
-    NominalStackId, NominalStackNode, Recursion, ReturnFrame, ReturnStackId, Segment, SiteStackId,
-    SiteStackNode, TrieRoot, TypeStackId, TypeStackNode, ValueId, ValueListId, Workspace,
+    Activation, CallSummary, CleanupNominal, ContextId, EnvId, FinishedWalk, FnStackId,
+    FnStackNode, NamedWalk, NominalStackId, NominalStackNode, Recursion, ReturnFrame,
+    ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot, TypeStackId, TypeStackNode,
+    ValueId, ValueListId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -266,6 +267,9 @@ impl Workspace<'_> {
             }
             if self.activation_covers(budget, node.walk.activation, activation)? {
                 self.fn_stacks.values[id].reentered = true;
+                if self.summary_fresh_in(budget, node.walk.summary, node.walk.context)? {
+                    self.mark_through_covered(stack, id);
+                }
                 return Ok(Recursion::Covered(node.walk.summary));
             }
         }
@@ -274,6 +278,40 @@ impl Workspace<'_> {
         } else {
             Recursion::Exhausted
         })
+    }
+
+    /// The walks above `covered` now hold an allocation of a walk still in progress.
+    fn mark_through_covered(&mut self, mut stack: FnStackId, covered: usize) {
+        while let Some(id) = stack {
+            if id == covered {
+                break;
+            }
+            self.fn_stacks.values[id].through_covered = true;
+            stack = self.fn_stacks.values[id].parent;
+        }
+    }
+
+    pub(in crate::check::determinism) fn fn_stack_through_covered(&self, stack: FnStackId) -> bool {
+        stack.is_some_and(|id| self.fn_stacks.values[id].through_covered)
+    }
+
+    pub(in crate::check::determinism) fn summary_fresh_in(
+        &self,
+        budget: &dyn Budget,
+        summary: CallSummary,
+        context: ContextId,
+    ) -> Result<bool, CompilerError> {
+        if self.value_fresh_in(budget, summary.returned, context)? {
+            return Ok(true);
+        }
+        for index in 0..summary.inout.len() {
+            budget.work(1)?;
+            let value = self.value_list_get(budget, summary.inout, index)?.flatten();
+            if self.value_fresh_in(budget, value, context)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The finished walk with these arguments, whichever task made it.
@@ -435,6 +473,7 @@ impl Workspace<'_> {
                 function,
                 walk,
                 reentered: false,
+                through_covered: false,
                 repeat,
                 parent,
                 members,

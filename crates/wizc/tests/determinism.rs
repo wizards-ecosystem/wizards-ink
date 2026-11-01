@@ -895,6 +895,14 @@ fn a_body_local_from_an_earlier_outer_turn_is_not_carried() {
 }
 
 #[test]
+fn a_walk_through_a_covered_call_is_not_reused() {
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_walk_through_a_covered_call_is_not_reused-01.wzi"
+    );
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

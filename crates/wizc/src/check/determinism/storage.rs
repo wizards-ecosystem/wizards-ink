@@ -384,6 +384,7 @@ struct FnStackNode {
     function: FnId,
     walk: NamedWalk,
     reentered: bool,
+    through_covered: bool,
     repeat: bool,
     parent: FnStackId,
     members: TrieRoot<()>,
@@ -417,6 +418,7 @@ pub(super) struct FinishedWalk {
 /// One walk of a named function, with the state it replaced and may need to walk again.
 #[derive(Clone, Copy)]
 pub(super) struct NamedWalk {
+    pub(super) context: ContextId,
     pub(super) activation: Activation,
     pub(super) suspensions: u64,
     pub(super) summary: CallSummary,

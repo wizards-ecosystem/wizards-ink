@@ -8,9 +8,8 @@ use crate::compiler_control::CompilerError;
 
 use super::driver::{CallArgs, Caller, Frame, LoopTurn, NamedCall, Traversal};
 use super::storage::{
-    Activation, AggregateKind, CallSummary, CallableListId, CallableValueId, ContextId, EnvId,
-    FinishedWalk, NamedWalk, Projection, Recursion, Segment, TypeStackId, UnknownKind, ValueId,
-    ValueListId,
+    Activation, AggregateKind, CallSummary, CallableListId, CallableValueId, EnvId, FinishedWalk,
+    NamedWalk, Projection, Recursion, Segment, TypeStackId, UnknownKind, ValueId, ValueListId,
 };
 use super::{Checker, LOOP_TURNS, Site, WALK_LIMIT};
 
@@ -321,11 +320,15 @@ impl<'budget> Checker<'budget, '_> {
         let spawns = work.state.spawns;
         let recursive = work.state.recursive;
 
+        work.state.call_context =
+            self.workspace
+                .context_push(self.budget, work.state.call_context, call_site)?;
         work.state.active_calls = self.workspace.fn_stack_push(
             self.budget,
             work.state.active_calls,
             id,
             NamedWalk {
+                context: work.state.call_context,
                 activation,
                 suspensions,
                 summary,
@@ -357,9 +360,6 @@ impl<'budget> Checker<'budget, '_> {
         work.state.type_args =
             self.workspace
                 .type_stack_push(self.budget, work.state.type_args, type_args)?;
-        work.state.call_context =
-            self.workspace
-                .context_push(self.budget, work.state.call_context, call_site)?;
         if plural {
             work.state.recursive = work.state.call_context;
         }
@@ -407,7 +407,9 @@ impl<'budget> Checker<'budget, '_> {
             .workspace
             .fn_stack_walk(self.budget, work.state.active_calls)?;
         let reentered = self.workspace.fn_stack_reentered(work.state.active_calls);
-        let context = work.state.call_context;
+        let through_covered = self
+            .workspace
+            .fn_stack_through_covered(work.state.active_calls);
         work.state.call_context = self.workspace.context_parent(work.state.call_context);
         work.state.type_args = self.workspace.type_stack_pop(work.state.type_args);
         work.state.active_calls = self.workspace.fn_stack_pop(work.state.active_calls);
@@ -425,25 +427,29 @@ impl<'budget> Checker<'budget, '_> {
                 return self.enter_named_turn(call, summary, plural, number + 1, work);
             }
         }
-        self.record_finished_walk(call, walk, context, spawned, work)
+        self.record_finished_walk(call, walk, spawned || through_covered, work)
     }
 
-    /// A walk is skipped only when the skip loses nothing: a repeat of a spawn is another task,
-    /// a returned allocation is another channel, and a closure writes to its creator.
+    /// A walk is skipped only when the skip loses nothing: a repeat of a spawn is another task, a
+    /// returned allocation is another channel, also through a covered call, and a closure writes
+    /// to its creator.
     fn record_finished_walk(
         &mut self,
         call: NamedCall,
         walk: NamedWalk,
-        context: ContextId,
-        spawned: bool,
+        repeats_differ: bool,
         work: &Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let result = CallSummary {
             returned: work.value,
             inout: work.actuals,
         };
-        let fresh = self.summary_fresh_in(result, context)?
-            || self.summary_fresh_in(walk.summary, context)?;
+        let fresh = self
+            .workspace
+            .summary_fresh_in(self.budget, result, walk.context)?
+            || self
+                .workspace
+                .summary_fresh_in(self.budget, walk.summary, walk.context)?;
         let closure = self
             .workspace
             .callables_hold_closure(self.budget, call.callable_actuals)?;
@@ -461,35 +467,11 @@ impl<'budget> Checker<'budget, '_> {
                 summary: walk.summary,
                 plural: walk.plural,
                 crossings,
-                memo: !spawned && !fresh && !closure,
+                memo: !repeats_differ && !fresh && !closure,
                 seed: !fresh,
                 previous: None,
             },
         )
-    }
-
-    fn summary_fresh_in(
-        &self,
-        summary: CallSummary,
-        context: ContextId,
-    ) -> Result<bool, CompilerError> {
-        if self
-            .workspace
-            .value_fresh_in(self.budget, summary.returned, context)?
-        {
-            return Ok(true);
-        }
-        for index in 0..summary.inout.len() {
-            self.budget.work(1)?;
-            let value = self
-                .workspace
-                .value_list_get(self.budget, summary.inout, index)?
-                .flatten();
-            if self.workspace.value_fresh_in(self.budget, value, context)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// Past the bound a call is an unknown channel; only a scope's facts make that a rejection.
