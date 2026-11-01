@@ -2,7 +2,7 @@ use super::*;
 
 use std::cell::{Cell, RefCell};
 
-use crate::ast::ExprId;
+use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::retire;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 

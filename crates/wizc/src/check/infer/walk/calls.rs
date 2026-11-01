@@ -1,11 +1,14 @@
 use crate::ast::{self, ExprId};
 use crate::check::infer::primitives::ordinal_in;
+use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
+use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, InterfaceId, Ty};
-use crate::check::world::Builtin;
+use crate::check::world::{Builtin, UfcsCandidates};
 use crate::check::{ArgSource, CallRes, CallTarget};
 use crate::compiler_control::materialize::{
-    append_format, append_text, copy_text, format_text, reserve_vec, text_eq,
+    Budget, RetirementPermit, append_format, append_text, copy_text, format_text, reserve_next,
+    reserve_vec, text_eq,
 };
 use crate::span::Span;
 
@@ -627,4 +630,144 @@ fn labeled_parameter(
         drop(message);
     }
     Ok(selected)
+}
+
+pub(in crate::check::infer) fn without_arg(
+    budget: &dyn Budget,
+    values: Vec<ast::Arg>,
+    excluded: usize,
+) -> CheckResult<Vec<ast::Arg>> {
+    let mut output = Vec::new();
+    let count = values.len() - usize::from(excluded < values.len());
+    reserve_vec(budget, &mut output, &mut 0, count)?;
+    for (index, value) in values.into_iter().enumerate() {
+        budget.work(1)?;
+        if index != excluded {
+            output.push(value);
+        }
+    }
+    Ok(output)
+}
+
+pub(in crate::check::infer) fn given_args(
+    budget: &dyn Budget,
+    count: usize,
+) -> CheckResult<Vec<ArgSource>> {
+    let mut output = Vec::new();
+    reserve_vec(budget, &mut output, &mut 0, count)?;
+    for index in 0..count {
+        budget.work(1)?;
+        let index = u32::try_from(index).map_err(|_| budget.overflow_error())?;
+        output.push(ArgSource::Given(index));
+    }
+    Ok(output)
+}
+
+pub(in crate::check::infer) fn call_targets(
+    budget: &dyn Budget,
+    found: UfcsCandidates,
+) -> CheckResult<Vec<CallTarget>> {
+    let result = (|| {
+        let count = found
+            .functions()
+            .len()
+            .checked_add(found.builtins().len())
+            .ok_or_else(|| budget.overflow_error())?;
+        budget.nodes(1)?;
+        let mut output = RetirementPermit::new(budget, 1)?.create(Vec::new);
+        reserve_vec(budget, output.as_mut(), &mut 0, count)?;
+        for id in found.functions() {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            let target = RetirementPermit::new(budget, 1)?.create(|| CallTarget::Fn(*id));
+            output.as_mut().push(target.into_inner());
+        }
+        for id in found.builtins() {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            let target = RetirementPermit::new(budget, 1)?.create(|| CallTarget::Builtin(*id));
+            output.as_mut().push(target.into_inner());
+        }
+        Ok(output)
+    })();
+    match result {
+        Ok(output) => {
+            found.finish_in(budget, Ok(()))?;
+            Ok(output.into_inner())
+        }
+        Err(error) => Err(retire::reject_owner(budget, found, error)),
+    }
+}
+
+pub(in crate::check::infer) fn possible_targets(
+    budget: &dyn Budget,
+    probes: &[(CallTarget, ProbeOutcome)],
+) -> CheckResult<Vec<CallTarget>> {
+    let mut output = Vec::new();
+    let mut capacity = 0;
+    for (target, probe) in probes {
+        budget.work(1)?;
+        if probe.is_possible() {
+            reserve_next(budget, &mut output, &mut capacity)?;
+            budget.work(1)?;
+            output.push(*target);
+        }
+    }
+    Ok(output)
+}
+
+pub(in crate::check::infer) fn used_bindings<'probes>(
+    budget: &dyn Budget,
+    probes: impl IntoIterator<Item = &'probes ProbeOutcome>,
+    only_possible: bool,
+) -> CheckResult<Vec<(usize, usize)>> {
+    let mut output = Vec::new();
+    let mut capacity = 0;
+    for probe in probes {
+        budget.work(1)?;
+        if only_possible && !probe.is_possible() {
+            continue;
+        }
+        let required = output
+            .len()
+            .checked_add(probe.used.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut output, &mut capacity, required)?;
+        for binding in &probe.used {
+            budget.work(1)?;
+            output.push(*binding);
+        }
+    }
+    let count = u64::try_from(output.len()).map_err(|_| budget.overflow_error())?;
+    budget.work(
+        count
+            .checked_mul(2)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    budget.sort(
+        count,
+        count
+            .checked_mul(16)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    output.sort_unstable();
+    let mut retained = 0;
+    for index in 0..output.len() {
+        budget.work(1)?;
+        let value = output[index];
+        let duplicate = if retained == 0 {
+            false
+        } else {
+            budget.work(2)?;
+            output[retained - 1] == value
+        };
+        if !duplicate {
+            budget.work(1)?;
+            output[retained] = value;
+            retained += 1;
+        }
+    }
+    output.truncate(retained);
+    budget.poll()?;
+    Ok(output)
 }

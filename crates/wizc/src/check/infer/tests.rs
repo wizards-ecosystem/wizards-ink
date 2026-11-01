@@ -1,3 +1,4 @@
+use super::walk::calls;
 use super::*;
 
 use std::cell::{Cell, RefCell};
@@ -418,7 +419,7 @@ fn run_call_targets(
 ) -> CheckResult<Vec<CallTarget>> {
     let found = UfcsCandidates::one_function_in(budget, FnId(7))?;
     budget.arm(target);
-    materialize::call_targets(budget, found)
+    calls::call_targets(budget, found)
 }
 
 fn assert_call_targets_stopped(

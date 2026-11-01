@@ -8,8 +8,8 @@ use crate::check::{CallRes, CallTarget};
 use crate::compiler_control::materialize::{copy_text, format_text, reserve_next, text_eq};
 use crate::span::Span;
 
-use super::Walk;
 use super::probes::{CallInput, CandidateInput, ProbeReceiver, Scope};
+use super::{Walk, calls};
 
 struct Named {
     expr: ExprId,
@@ -253,7 +253,7 @@ impl<'input> Walk<'input> {
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
                 walk.commit(checker, scope)?;
                 walk.result(materialize::error_type(walk.budget)?)?;
-                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
             if let Some(never) = checker.unreached_call(
@@ -264,7 +264,7 @@ impl<'input> Walk<'input> {
             )? {
                 walk.commit(checker, scope)?;
                 walk.result(never)?;
-                walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                walk.unreached_arguments(calls::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
             if !checker.is_resolved(&first_ty)? {
@@ -272,7 +272,7 @@ impl<'input> Walk<'input> {
                 let message = checker.unresolved_call(UnresolvedCall::Function(&name))?;
                 checker.error("cannot-infer", span, message)?;
                 walk.result(materialize::error_type(walk.budget)?)?;
-                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
             let known = checker.known(&first_ty)?;
@@ -297,11 +297,7 @@ impl<'input> Walk<'input> {
                         walk.commit(checker, scope)?;
                         reject_named_overload(checker, &first_ty, &name, span)?;
                         walk.result(materialize::error_type(walk.budget)?)?;
-                        walk.ignored_arguments(materialize::without_arg(
-                            checker.budget,
-                            args,
-                            first,
-                        )?)?;
+                        walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                     }
                     _ => {
                         walk.commit(checker, scope)?;
@@ -311,11 +307,7 @@ impl<'input> Walk<'input> {
                             format_args!("`{name}` matches more than one function in that module"),
                         )?;
                         walk.result(materialize::error_type(walk.budget)?)?;
-                        walk.ignored_arguments(materialize::without_arg(
-                            checker.budget,
-                            args,
-                            first,
-                        )?)?;
+                        walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                     }
                 }
                 Ok(())
@@ -546,8 +538,7 @@ impl<'input> Walk<'input> {
                 )
             })?;
         }
-        let sources =
-            materialize::given_args(checker.budget, call.args.len().min(params.len()).max(1))?;
+        let sources = calls::given_args(checker.budget, call.args.len().min(params.len()).max(1))?;
         let args = call.copy_in(checker.budget)?.args;
         self.next(move |checker, walk| {
             checker.check_exclusivity(&call.args, None, call.span)?;

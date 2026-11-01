@@ -657,7 +657,7 @@ impl<'input> Checker<'input> {
                 self.budget,
             )?
             .for_checking();
-        materialize::call_targets(self.budget, found)
+        walk::calls::call_targets(self.budget, found)
     }
 
     fn contextual_receiver_expected(

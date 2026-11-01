@@ -10,8 +10,8 @@ use crate::compiler_control::materialize::{
 };
 use crate::span::Span;
 
-use super::Walk;
 use super::direct::DirectCall;
+use super::{Walk, calls};
 
 struct StructCall {
     expr: ExprId,
@@ -118,7 +118,7 @@ impl<'input> Walk<'input> {
                     CallRes {
                         inout_sources: checker.empty_inout_sources()?,
                         target: CallTarget::Variant(enumeration, index),
-                        args: materialize::given_args(checker.budget, count)?,
+                        args: calls::given_args(checker.budget, count)?,
                     },
                 )?;
                 walk.result(materialize::enum_type(

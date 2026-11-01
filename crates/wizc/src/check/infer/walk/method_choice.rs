@@ -8,8 +8,8 @@ use crate::compiler_control::materialize::{append_format, append_text, copy_text
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-use super::Walk;
 use super::methods::{Method, MethodInput};
+use super::{Walk, calls};
 
 impl<'input> Walk<'input> {
     pub(super) fn method_choice(
@@ -22,7 +22,7 @@ impl<'input> Walk<'input> {
     ) -> CheckResult<()> {
         let mut candidates = std::mem::take(&mut state.candidates);
         let field_viable = field_probe.is_some_and(ProbeOutcome::is_possible);
-        let viable_candidates = materialize::possible_targets(checker.budget, candidate_probes)?;
+        let viable_candidates = calls::possible_targets(checker.budget, candidate_probes)?;
         if field_probe.is_some_and(|probe| probe.missing)
             || candidate_probes.iter().any(|(_, probe)| probe.missing)
         {
@@ -362,7 +362,7 @@ fn apply_probed_uses(
     candidate_probes: &[(CallTarget, ProbeOutcome)],
     only_possible: bool,
 ) -> CheckResult<()> {
-    let used = materialize::used_bindings(
+    let used = calls::used_bindings(
         checker.budget,
         field_probe
             .into_iter()

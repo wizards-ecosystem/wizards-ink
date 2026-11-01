@@ -13,7 +13,7 @@ use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::span::Span;
 
-use super::Walk;
+use super::{Walk, calls};
 
 type CandidatesDone<'checker> = Box<
     dyn FnOnce(
@@ -163,7 +163,7 @@ impl<'input> Walk<'input> {
             hidden.retire_in(checker.budget)?;
             return finish(checker, self, selected);
         }
-        let hidden = materialize::call_targets(checker.budget, hidden)?;
+        let hidden = calls::call_targets(checker.budget, hidden)?;
         let mut visible = Vec::new();
         let mut capacity = 0;
         let required = found

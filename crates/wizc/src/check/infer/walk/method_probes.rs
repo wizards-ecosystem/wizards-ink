@@ -1,14 +1,14 @@
 use crate::ast::{self, ExprId, ExprKind};
-use crate::check::infer::{CheckResult, Checker, materialize};
+use crate::check::infer::{CheckResult, Checker};
 use crate::check::types::Ty;
 use crate::check::world::ReceiverUse;
 use crate::check::{CallTarget, IndexKind};
 use crate::compiler_control::materialize::{Budget, copy_text, reserve_next};
 use crate::diagnostics::Severity;
 
-use super::Walk;
 use super::methods::MethodInput;
 use super::probes::CandidateInput;
+use super::{Walk, calls};
 
 type ContextDone<'checker> = Box<
     dyn FnOnce(&mut Checker<'checker>, &mut Walk<'checker>, Option<CallTarget>) -> CheckResult<()>
@@ -84,7 +84,7 @@ impl<'input> Walk<'input> {
                 &input.name.text,
                 checker.budget,
             )?;
-            let targets = materialize::call_targets(checker.budget, pool)?;
+            let targets = calls::call_targets(checker.budget, pool)?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
             checker
@@ -130,7 +130,7 @@ impl<'input> Walk<'input> {
                 finish(checker, walk, None)?;
                 return Ok(());
             }
-            let hidden = materialize::call_targets(checker.budget, hidden)?;
+            let hidden = calls::call_targets(checker.budget, hidden)?;
             walk.candidates(
                 input.copy_in(checker.budget)?,
                 candidates,
@@ -141,7 +141,7 @@ impl<'input> Walk<'input> {
                         return Ok(());
                     }
                     walk.candidates(input, hidden, false, move |checker, walk, probes| {
-                        let viable = materialize::possible_targets(checker.budget, &probes)?;
+                        let viable = calls::possible_targets(checker.budget, &probes)?;
                         let selected = match viable.as_slice() {
                             [target] => Some(*target),
                             _ => None,

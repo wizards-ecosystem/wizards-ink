@@ -6,7 +6,7 @@ use crate::check::{CallRes, CallTarget, NameRes};
 use crate::compiler_control::materialize::{copy_text, format_text};
 use crate::span::Span;
 
-use super::Walk;
+use super::{Walk, calls};
 
 pub(super) struct DirectCall {
     pub(super) expr: ExprId,
@@ -298,7 +298,7 @@ impl<'input> Walk<'input> {
                 CallRes {
                     inout_sources: checker.empty_inout_sources()?,
                     target: CallTarget::Value,
-                    args: materialize::given_args(checker.budget, count)?,
+                    args: calls::given_args(checker.budget, count)?,
                 },
             )?;
             walk.result(return_type)?;

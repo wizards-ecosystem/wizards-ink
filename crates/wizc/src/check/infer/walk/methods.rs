@@ -10,8 +10,8 @@ use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, copy_text};
 
-use super::Walk;
 use super::probes::{CallInput, CandidateInput, ProbeReceiver, Scope};
+use super::{Walk, calls};
 
 pub(super) struct MethodInput {
     pub(super) call: CallInput,
@@ -465,7 +465,7 @@ impl<'input> Walk<'input> {
                         let probes = || read_probes.iter().chain(&place_probes);
                         if probes().any(|(_, probe)| probe.missing) {
                             let outcomes = probes().map(|(_, probe)| probe);
-                            let used = materialize::used_bindings(checker.budget, outcomes, false)?;
+                            let used = calls::used_bindings(checker.budget, outcomes, false)?;
                             checker.apply_used(&used)?;
                             walk.result(materialize::error_type(walk.budget)?)?;
                             return Ok(());

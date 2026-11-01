@@ -1,4 +1,4 @@
-mod calls;
+pub(super) mod calls;
 mod constructors;
 mod control;
 mod direct;
