@@ -30,7 +30,7 @@ fn wzi(dir: &Path, args: &[&str]) -> Output {
         .expect("the toolchain runs")
 }
 
-fn out(output: &Output) -> String {
+fn combined_output(output: &Output) -> String {
     let mut text = String::from_utf8_lossy(&output.stdout).to_string();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     text
@@ -52,7 +52,7 @@ fn project(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("temp");
     let made = wzi(&root, &["new", "app"]);
-    assert!(made.status.success(), "{}", out(&made));
+    assert!(made.status.success(), "{}", combined_output(&made));
     root.join("app")
 }
 
@@ -79,13 +79,13 @@ fn authority_transition_uses_one_based_declaration_coordinates_without_writing_s
         "8",
     ];
     let output = wzi(&root, &args);
-    assert!(output.status.success(), "{}", out(&output));
-    assert!(out(&output).contains("Assessment: NoChange"));
-    assert!(out(&output).contains("public authority-bound compatibility: Compatible"));
+    assert!(output.status.success(), "{}", combined_output(&output));
+    assert!(combined_output(&output).contains("Assessment: NoChange"));
+    assert!(combined_output(&output).contains("public authority-bound compatibility: Compatible"));
     let mut json_args = args.to_vec();
     json_args.push("--json");
     let output = wzi(&root, &json_args);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["overall"], "noChange");
     assert_eq!(value["source_pair"]["replacement"], after);
@@ -167,12 +167,16 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
             "8",
         ];
         let output = wzi(&root, &args);
-        assert!(output.status.success(), "{}", out(&output));
-        assert!(out(&output).contains(text), "{}", out(&output));
+        assert!(output.status.success(), "{}", combined_output(&output));
+        assert!(
+            combined_output(&output).contains(text),
+            "{}",
+            combined_output(&output)
+        );
         let mut json_args = args.to_vec();
         json_args.push("--json");
         let output = wzi(&root, &json_args);
-        assert!(output.status.success(), "{}", out(&output));
+        assert!(output.status.success(), "{}", combined_output(&output));
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(value["assessed"], true);
         assert_eq!(value["overall"], overall);
@@ -193,7 +197,7 @@ fn capabilities_reports_callable_declarations_without_widening_entry_authority()
     let root = fixture.parent().unwrap();
     let file = fixture.file_name().unwrap().to_str().unwrap();
     let output = wzi(root, &["capabilities", file, "--json"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     assert!(output.stderr.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["program"]["inferred"], serde_json::json!([]));
@@ -219,17 +223,21 @@ fn capabilities_reports_callable_declarations_without_widening_entry_authority()
     assert_eq!(rows.iter().filter(|row| row["name"] == "choose").count(), 2);
     assert_eq!(value["tests"]["declarations"].as_array().unwrap().len(), 2);
     let output = wzi(root, &["capabilities", file]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     for text in [
         "Reserved headroom: io",
         "Cleanup forwards: T",
         "where pending cancellation is also delivered",
         "does not bound synchronous host-callback duration",
     ] {
-        assert!(out(&output).contains(text), "{}", out(&output));
+        assert!(
+            combined_output(&output).contains(text),
+            "{}",
+            combined_output(&output)
+        );
     }
     let output = wzi(root, &["run", file, "--deny-all"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     assert!(output.stdout.is_empty() && output.stderr.is_empty());
 }
 
@@ -242,7 +250,7 @@ fn every_command_succeeds_inside_a_project() {
             output.status.success(),
             "`wzi {}` failed:\n{}",
             args.join(" "),
-            out(&output)
+            combined_output(&output)
         );
     }
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -260,7 +268,7 @@ fn every_command_takes_the_project_as_an_argument() {
             output.status.success(),
             "`wzi {}` failed:\n{}",
             with_path.join(" "),
-            out(&output)
+            combined_output(&output)
         );
     }
     let _ = std::fs::remove_dir_all(&here);
@@ -277,12 +285,16 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
         "@AGENTS.md\n"
     );
     let ran = wzi(&root, &["run"]);
-    assert!(ran.status.success(), "{}", out(&ran));
-    assert_eq!(out(&ran), "Hello, Wizzy!\n");
+    assert!(ran.status.success(), "{}", combined_output(&ran));
+    assert_eq!(combined_output(&ran), "Hello, Wizzy!\n");
 
     let tested = wzi(&root, &["test"]);
-    assert!(tested.status.success(), "{}", out(&tested));
-    assert!(out(&tested).contains("1 passed"), "{}", out(&tested));
+    assert!(tested.status.success(), "{}", combined_output(&tested));
+    assert!(
+        combined_output(&tested).contains("1 passed"),
+        "{}",
+        combined_output(&tested)
+    );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -294,7 +306,7 @@ fn documentation_output_replaces_one_complete_regular_file() {
 
     let output = wzi(&root, &["doc", "--out", "page.html"]);
 
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let html = std::fs::read_to_string(&page).expect("page");
     assert!(html.contains("<html"), "{html}");
     assert!(!html.contains("incomplete"), "{html}");
@@ -321,7 +333,12 @@ fn documentation_output_never_writes_through_a_symbolic_link() {
 
     let output = wzi(&root, &["doc", "--out", "page.html"]);
 
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     assert_eq!(std::fs::read_to_string(&target).expect("target"), "keep me");
     assert!(
         std::fs::symlink_metadata(&page)
@@ -338,12 +355,17 @@ fn build_emits_a_valid_new_artifact_and_never_replaces_it() {
     let artifact = root.join("hello.wzb");
     let path = artifact.to_str().expect("temporary path is UTF-8");
     let built = wzi(&root, &["build", "--output", path]);
-    assert!(built.status.success(), "{}", out(&built));
+    assert!(built.status.success(), "{}", combined_output(&built));
     let bytes = std::fs::read(&artifact).expect("artifact");
     assert!(wizrt::decode(&bytes).is_ok());
 
     let repeated = wzi(&root, &["build", "--output", path]);
-    assert_eq!(repeated.status.code(), Some(1), "{}", out(&repeated));
+    assert_eq!(
+        repeated.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&repeated)
+    );
     assert_eq!(std::fs::read(&artifact).expect("artifact"), bytes);
     assert_no_build_stage(&root);
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -365,7 +387,12 @@ fn build_never_replaces_an_existing_hard_link_or_directory() {
             hard_link.to_str().expect("temporary path is UTF-8"),
         ],
     );
-    assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&refused)
+    );
     assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
     assert_eq!(std::fs::read_to_string(&hard_link).unwrap(), "keep me");
 
@@ -380,7 +407,12 @@ fn build_never_replaces_an_existing_hard_link_or_directory() {
             directory.to_str().expect("temporary path is UTF-8"),
         ],
     );
-    assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&refused)
+    );
     assert_eq!(
         std::fs::read_to_string(directory.join("sentinel")).unwrap(),
         "keep me"
@@ -406,7 +438,12 @@ fn build_never_follows_an_existing_symbolic_link() {
             artifact.to_str().expect("temporary path is UTF-8"),
         ],
     );
-    assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&refused)
+    );
     assert!(
         std::fs::symlink_metadata(&artifact)
             .unwrap()
@@ -440,8 +477,8 @@ fn racing_builds_publish_exactly_one_complete_artifact() {
         usize::from(first.status.success()) + usize::from(second.status.success()),
         1,
         "first:\n{}\nsecond:\n{}",
-        out(&first),
-        out(&second)
+        combined_output(&first),
+        combined_output(&second)
     );
     let bytes = std::fs::read(&artifact).expect("published artifact");
     assert!(wizrt::decode(&bytes).is_ok());
@@ -471,8 +508,16 @@ fn independent_directories_produce_identical_artifact_bytes() {
             second_artifact.to_str().expect("temporary path is UTF-8"),
         ],
     );
-    assert!(first_build.status.success(), "{}", out(&first_build));
-    assert!(second_build.status.success(), "{}", out(&second_build));
+    assert!(
+        first_build.status.success(),
+        "{}",
+        combined_output(&first_build)
+    );
+    assert!(
+        second_build.status.success(),
+        "{}",
+        combined_output(&second_build)
+    );
     assert_eq!(
         std::fs::read(&first_artifact).unwrap(),
         std::fs::read(&second_artifact).unwrap()
@@ -493,7 +538,7 @@ fn staging_names_do_not_duplicate_a_long_output_filename() {
             artifact.to_str().expect("temporary path is UTF-8"),
         ],
     );
-    assert!(built.status.success(), "{}", out(&built));
+    assert!(built.status.success(), "{}", combined_output(&built));
     assert!(wizrt::decode(&std::fs::read(&artifact).unwrap()).is_ok());
     assert_no_build_stage(&root);
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -516,7 +561,12 @@ fn a_refused_build_leaves_no_artifact_or_stage() {
             artifact.to_str().expect("temporary path is UTF-8"),
         ],
     );
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     assert!(!artifact.exists());
     assert_no_build_stage(&root);
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -534,8 +584,13 @@ fn an_entry_error_is_host_stderr_not_a_guest_exit() {
     .expect("write");
     for args in [&["run"][..], &["run", "--tree-walk"][..]] {
         let output = wzi(&root, args);
-        assert_eq!(output.status.code(), Some(1), "{}", out(&output));
-        assert!(output.stdout.is_empty(), "{}", out(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{}",
+            combined_output(&output)
+        );
+        assert!(output.stdout.is_empty(), "{}", combined_output(&output));
         assert_eq!(String::from_utf8_lossy(&output.stderr), "guest:problem");
     }
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -573,7 +628,7 @@ fn every_predictability_snippet_runs_as_its_answer_key_says() {
             String::from_utf8_lossy(&output.stderr),
         );
         let effects = wzi(&snippets, &["effects", "--json", &file]);
-        assert!(effects.status.success(), "{}", out(&effects));
+        assert!(effects.status.success(), "{}", combined_output(&effects));
         let effects: serde_json::Value = serde_json::from_slice(&effects.stdout).unwrap();
         let words = |value: &serde_json::Value| {
             let words: Vec<&str> = value
@@ -604,8 +659,13 @@ fn a_file_with_no_main_is_a_usage_error_and_not_a_panic() {
     let root = project("nomain");
     std::fs::write(root.join("lib.wzi"), "pub fn f() -> Int {\n    1\n}\n").expect("write");
     let output = wzi(&root, &["run", "lib.wzi"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
-    let text = out(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
+    let text = combined_output(&output);
     assert!(text.contains("has no `fn main()`"), "{text}");
     assert!(text.ends_with('\n'), "a message is a line: {text:?}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -623,10 +683,10 @@ fn a_program_that_does_not_check_fails_and_says_why() {
         let output = wzi(&root, args);
         assert!(!output.status.success(), "`wzi {}` passed", args.join(" "));
         assert!(
-            out(&output).contains("type-mismatch"),
+            combined_output(&output).contains("type-mismatch"),
             "`wzi {}`:\n{}",
             args.join(" "),
-            out(&output)
+            combined_output(&output)
         );
     }
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -642,22 +702,22 @@ fn warnings_go_to_stderr_unless_the_report_is_the_product() {
     .expect("write");
     for args in [&["run"][..], &["run", "--tree-walk"][..]] {
         let output = wzi(&root, args);
-        assert!(output.status.success(), "{}", out(&output));
+        assert!(output.status.success(), "{}", combined_output(&output));
         assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n");
         assert!(
             String::from_utf8_lossy(&output.stderr).contains("redundant-import-alias"),
             "{}",
-            out(&output)
+            combined_output(&output)
         );
     }
     let tested = wzi(&root, &["test"]);
-    assert!(tested.status.success(), "{}", out(&tested));
+    assert!(tested.status.success(), "{}", combined_output(&tested));
     assert!(!String::from_utf8_lossy(&tested.stdout).contains("redundant-import-alias"));
     assert!(String::from_utf8_lossy(&tested.stderr).contains("redundant-import-alias"));
     let checked = wzi(&root, &["check"]);
     assert!(String::from_utf8_lossy(&checked.stdout).contains("redundant-import-alias"));
     let refused = wzi(&root, &["check", "--deny-warnings"]);
-    assert!(!refused.status.success(), "{}", out(&refused));
+    assert!(!refused.status.success(), "{}", combined_output(&refused));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -666,7 +726,7 @@ fn a_missing_file_is_a_message_and_not_a_stack_trace() {
     let root = project("missing");
     let output = wzi(&root, &["check", "nowhere.wzi"]);
     assert_eq!(output.status.code(), Some(1));
-    let text = out(&output);
+    let text = combined_output(&output);
     assert!(text.starts_with("error: cannot read"), "{text}");
     assert!(!text.contains("panicked"), "{text}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -682,15 +742,20 @@ fn fix_applies_a_syntax_fix_before_running_the_program() {
     )
     .expect("write");
     let output = wzi(&root, &["fix"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let fixed = std::fs::read_to_string(&main).expect("read");
     assert!(fixed.contains("i = i + 1"), "{fixed}");
     assert!(!fixed.contains(';'), "{fixed}");
 
     let checked = wzi(&root, &["check"]);
-    assert!(checked.status.success(), "{}", out(&checked));
+    assert!(checked.status.success(), "{}", combined_output(&checked));
     let ran = wzi(&root, &["run"]);
-    assert_eq!(out(&ran), "tick\ntick\n", "{}", out(&ran));
+    assert_eq!(
+        combined_output(&ran),
+        "tick\ntick\n",
+        "{}",
+        combined_output(&ran)
+    );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -701,7 +766,12 @@ fn fix_check_reports_a_syntax_fix_without_writing_it() {
     let before = "fn main() {\n    let value = 1;\n}\n";
     std::fs::write(&main, before).expect("write");
     let output = wzi(&root, &["fix", "--check"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     assert_eq!(std::fs::read_to_string(&main).expect("read"), before);
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
@@ -724,7 +794,7 @@ fn fix_applies_canonical_names_and_module_renames_as_one_project_change() {
     .expect("write main");
 
     let output = wzi(&root, &["fix"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     assert!(!old_module.exists());
     let module = std::fs::read_to_string(&new_module).expect("renamed module");
     let main = std::fs::read_to_string(&main).expect("main");
@@ -735,7 +805,7 @@ fn fix_applies_canonical_names_and_module_renames_as_one_project_change() {
     assert!(main.contains("client_api.parse_url(foo_bar: 1)"), "{main}");
 
     let checked = wzi(&root, &["check"]);
-    assert!(checked.status.success(), "{}", out(&checked));
+    assert!(checked.status.success(), "{}", combined_output(&checked));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -749,14 +819,14 @@ fn fix_removes_an_alias_that_repeats_the_last_segment_and_keeps_a_rename() {
     )
     .expect("write");
     let output = wzi(&root, &["fix"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let fixed = std::fs::read_to_string(&main).expect("read");
     assert!(
         fixed.starts_with("import std.env\nimport std.fs as files\n"),
         "{fixed}"
     );
     let checked = wzi(&root, &["check", "--deny-warnings"]);
-    assert!(checked.status.success(), "{}", out(&checked));
+    assert!(checked.status.success(), "{}", combined_output(&checked));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -775,7 +845,7 @@ fn fix_renames_a_module_with_its_implicit_import_binding() {
     .expect("write main");
 
     let output = wzi(&root, &["fix"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     assert!(!old_module.exists());
     assert!(new_module.exists());
     let main = std::fs::read_to_string(&main).expect("main");
@@ -783,7 +853,7 @@ fn fix_renames_a_module_with_its_implicit_import_binding() {
     assert!(main.contains("http_client.parse_url()"), "{main}");
 
     let checked = wzi(&root, &["check"]);
-    assert!(checked.status.success(), "{}", out(&checked));
+    assert!(checked.status.success(), "{}", combined_output(&checked));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -798,7 +868,12 @@ fn fix_check_computes_the_whole_name_migration_without_writing_any_of_it() {
     std::fs::write(&main, main_before).expect("write main");
 
     let output = wzi(&root, &["fix", "--check"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     assert_eq!(
         std::fs::read_to_string(&old_module).expect("module"),
         module_before
@@ -816,8 +891,17 @@ fn a_name_collision_rejects_the_entire_fix_transaction() {
     std::fs::write(&module, before).expect("write module");
 
     let output = wzi(&root, &["fix"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
-    assert!(out(&output).contains("left unchanged"), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
+    assert!(
+        combined_output(&output).contains("left unchanged"),
+        "{}",
+        combined_output(&output)
+    );
     assert_eq!(std::fs::read_to_string(&module).expect("module"), before);
     assert!(!root.join("src/http_client.wzi").exists());
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
@@ -834,11 +918,16 @@ fn one_unformattable_file_aborts_the_whole_format_transaction() {
     std::fs::write(&broken, broken_before).expect("broken source");
 
     let output = wzi(&root, &["fmt", "src"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
-    assert!(
-        out(&output).contains("no files were changed"),
+    assert_eq!(
+        output.status.code(),
+        Some(1),
         "{}",
-        out(&output)
+        combined_output(&output)
+    );
+    assert!(
+        combined_output(&output).contains("no files were changed"),
+        "{}",
+        combined_output(&output)
     );
     assert_eq!(
         std::fs::read_to_string(&formattable).expect("formattable source"),
@@ -859,7 +948,7 @@ fn overlapping_format_roots_edit_each_file_once() {
     std::fs::write(&main, before).expect("source");
 
     let output = wzi(&root, &["fmt", "src", "src/main.wzi"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     assert_eq!(
         std::fs::read_to_string(&main).expect("formatted source"),
         wizc::fmt::format(before).expect("canonical source")
@@ -877,7 +966,12 @@ fn format_keeps_hard_link_spellings_for_transaction_validation() {
     std::fs::hard_link(&first, &second).expect("source hard link");
 
     let output = wzi(&root, &["fmt", "--json", "src"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("format failure");
     assert_eq!(report["error"]["code"], "duplicate-source");
     assert_eq!(std::fs::read_to_string(&first).expect("source"), before);
@@ -894,7 +988,7 @@ fn format_does_not_follow_a_directory_symlink_cycle() {
     symlink(".", root.join("src/loop")).expect("directory cycle");
 
     let output = wzi(&root, &["fmt", "--check", "src"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -912,7 +1006,7 @@ fn recursive_format_does_not_follow_a_directory_symlink() {
     symlink(&external, root.join("src/external")).expect("directory symlink");
 
     let output = wzi(&root, &["fmt", "src"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     assert_eq!(
         std::fs::read_to_string(&source).expect("external source"),
         before
@@ -933,7 +1027,7 @@ fn format_preserves_a_direct_source_symlink() {
     symlink(&target, &link).expect("source symlink");
 
     let output = wzi(&root, &["fmt", "src/linked.wzi"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     assert!(
         std::fs::symlink_metadata(&link)
             .expect("source symlink")
@@ -960,7 +1054,7 @@ fn format_deduplicates_source_symlink_aliases() {
     symlink(&target, &link).expect("source symlink");
 
     let output = wzi(&root, &["fmt", "--json", "src/main.wzi", "src/alias.wzi"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("format report");
     assert_eq!(report["checked"], 1);
     assert_eq!(report["changed"].as_array().expect("changed").len(), 1);
@@ -985,10 +1079,15 @@ fn format_rejects_a_directory_without_sources() {
     std::fs::create_dir(&empty).expect("empty directory");
 
     let output = wzi(&root, &["fmt", "--json", "empty"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("format failure");
     assert_eq!(report["error"]["code"], "no-sources");
-    assert!(output.stderr.is_empty(), "{}", out(&output));
+    assert!(output.stderr.is_empty(), "{}", combined_output(&output));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -1010,7 +1109,7 @@ fn a_failure_is_reported_in_the_format_that_was_asked_for() {
             serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
                 panic!(
                     "`wzi {command} --json` answered in prose: {e}\n{}",
-                    out(&output)
+                    combined_output(&output)
                 )
             });
         assert_eq!(answer["error"]["code"], "cannot-read", "wzi {command}");
@@ -1027,7 +1126,12 @@ fn a_failure_is_reported_in_the_format_that_was_asked_for() {
 fn a_failure_is_a_sarif_run_that_did_not_succeed() {
     let root = project("sarif-failure");
     let output = wzi(&root, &["check", "no-such-file.wzi", "--format", "sarif"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     let log: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("a SARIF log, not prose");
     let run = &log["runs"][0];
@@ -1045,11 +1149,11 @@ fn a_failure_without_a_format_flag_is_still_prose_on_stderr() {
     let root = project("failure-human");
     let output = wzi(&root, &["check", "no-such-file.wzi"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty(), "{}", out(&output));
+    assert!(output.stdout.is_empty(), "{}", combined_output(&output));
     assert!(
         String::from_utf8_lossy(&output.stderr).starts_with("error: cannot read"),
         "{}",
-        out(&output)
+        combined_output(&output)
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
@@ -1083,7 +1187,7 @@ fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
         assert!(
             String::from_utf8_lossy(&output.stderr).contains("is not a project name"),
             "`wzi new {name:?}`: {}",
-            out(&output)
+            combined_output(&output)
         );
         assert_eq!(
             std::fs::read_to_string(&precious).expect("still there"),
@@ -1093,7 +1197,7 @@ fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
     }
 
     let made = wzi(&root, &["new", "good_name"]);
-    assert!(made.status.success(), "{}", out(&made));
+    assert!(made.status.success(), "{}", combined_output(&made));
     assert!(root.join("good_name/src/main.wzi").is_file());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1108,15 +1212,19 @@ fn an_explicit_format_wins_over_the_json_twin() {
     assert!(
         serde_json::from_slice::<serde_json::Value>(&json.stdout).is_ok(),
         "{}",
-        out(&json)
+        combined_output(&json)
     );
     let human = wzi(&root, &["check", "--json", "--format", "human"]);
     assert!(
         serde_json::from_slice::<serde_json::Value>(&human.stdout).is_err(),
         "`--format human` still gave JSON: {}",
-        out(&human)
+        combined_output(&human)
     );
-    assert!(out(&human).contains("type-mismatch"), "{}", out(&human));
+    assert!(
+        combined_output(&human).contains("type-mismatch"),
+        "{}",
+        combined_output(&human)
+    );
     let sarif = wzi(&root, &["check", "--json", "--format", "sarif"]);
     let log: serde_json::Value = serde_json::from_slice(&sarif.stdout).expect("a SARIF log");
     assert_eq!(log["version"], "2.1.0");
@@ -1158,8 +1266,17 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
         let mut args = vec!["run"];
         args.extend(grant.iter().copied());
         let output = wzi(&root, &args);
-        assert!(output.status.success(), "{:?}: {}", args, out(&output));
-        assert!(out(&output).contains("touched"), "{}", out(&output));
+        assert!(
+            output.status.success(),
+            "{:?}: {}",
+            args,
+            combined_output(&output)
+        );
+        assert!(
+            combined_output(&output).contains("touched"),
+            "{}",
+            combined_output(&output)
+        );
     }
 
     for deny in [vec!["--deny-all"], vec!["--allow", "fs"]] {
@@ -1168,21 +1285,34 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
         let output = wzi(&root, &args);
         assert_eq!(output.status.code(), Some(1), "{:?} was allowed", args);
         assert!(
-            !out(&output).contains("touched"),
+            !combined_output(&output).contains("touched"),
             "{:?} ran the program anyway: {}",
             args,
-            out(&output)
+            combined_output(&output)
         );
-        assert!(out(&output).contains("io"), "{}", out(&output));
+        assert!(
+            combined_output(&output).contains("io"),
+            "{}",
+            combined_output(&output)
+        );
     }
 
     let output = wzi(&root, &["run", "--allow", "nonsense"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
-    assert!(out(&output).contains("nonsense"), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
+    assert!(
+        combined_output(&output).contains("nonsense"),
+        "{}",
+        combined_output(&output)
+    );
 
     std::fs::write(&main, "fn main() {\n    let _ = 1 + 1\n}\n").expect("write");
     let output = wzi(&root, &["run", "--deny-all"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -1199,11 +1329,16 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
         let mut args = vec!["test"];
         args.extend(grant.iter().copied());
         let output = wzi(&root, &args);
-        assert!(output.status.success(), "{:?}: {}", args, out(&output));
         assert!(
-            out(&output).contains("test touches the terminal ... ok"),
+            output.status.success(),
+            "{:?}: {}",
+            args,
+            combined_output(&output)
+        );
+        assert!(
+            combined_output(&output).contains("test touches the terminal ... ok"),
             "{}",
-            out(&output)
+            combined_output(&output)
         );
     }
 
@@ -1212,29 +1347,55 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
         args.extend(deny.iter().copied());
         let output = wzi(&root, &args);
         assert_eq!(output.status.code(), Some(1), "{:?} was allowed", args);
-        assert!(!out(&output).contains("touched"), "{}", out(&output));
-        assert!(!out(&output).contains("passed"), "{}", out(&output));
         assert!(
-            out(&output).contains("these tests use io, which you did not allow"),
+            !combined_output(&output).contains("touched"),
             "{}",
-            out(&output)
+            combined_output(&output)
+        );
+        assert!(
+            !combined_output(&output).contains("passed"),
+            "{}",
+            combined_output(&output)
+        );
+        assert!(
+            combined_output(&output).contains("these tests use io, which you did not allow"),
+            "{}",
+            combined_output(&output)
         );
     }
 
     // Only the tests about to run count: the pure one runs under nothing.
     let output = wzi(&root, &["test", "--deny-all", "--filter", "pure"]);
-    assert!(output.status.success(), "{}", out(&output));
-    assert!(out(&output).contains("1 passed"), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
+    assert!(
+        combined_output(&output).contains("1 passed"),
+        "{}",
+        combined_output(&output)
+    );
 
     let output = wzi(&root, &["test", "--deny-all", "--json"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
     let answer: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|error| panic!("{error}: {}", out(&output)));
+        .unwrap_or_else(|error| panic!("{error}: {}", combined_output(&output)));
     assert_eq!(answer["error"]["code"], "authority-withheld", "{answer}");
 
     let output = wzi(&root, &["test", "--allow", "nonsense"]);
-    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
-    assert!(out(&output).contains("nonsense"), "{}", out(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
+    assert!(
+        combined_output(&output).contains("nonsense"),
+        "{}",
+        combined_output(&output)
+    );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -1259,7 +1420,7 @@ fn a_session_cannot_do_what_it_was_not_allowed() {
             .write_all(b"let x = 1 + 1\nprint(\"{x}\")\n")
             .expect("write");
         let output = child.wait_with_output().expect("the repl ends");
-        (output.status, out(&output))
+        (output.status, combined_output(&output))
     };
     let (status, text) = session(&["--deny-all"]);
     assert!(status.success(), "{text}");
@@ -1293,11 +1454,19 @@ fn a_bare_entry_filename_still_finds_its_imports() {
     .expect("write");
     for spelling in ["main.wzi", "./main.wzi"] {
         let output = wzi(&root, &["check", spelling]);
-        assert!(output.status.success(), "{spelling}: {}", out(&output));
+        assert!(
+            output.status.success(),
+            "{spelling}: {}",
+            combined_output(&output)
+        );
     }
     let output = wzi(&root, &["run", "main.wzi"]);
-    assert!(output.status.success(), "{}", out(&output));
-    assert!(out(&output).contains("42"), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
+    assert!(
+        combined_output(&output).contains("42"),
+        "{}",
+        combined_output(&output)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1311,8 +1480,8 @@ fn an_empty_capability_report_claims_no_authority_not_purity() {
     .expect("write");
 
     let output = wzi(&root, &["capabilities"]);
-    assert!(output.status.success(), "{}", out(&output));
-    let text = out(&output);
+    assert!(output.status.success(), "{}", combined_output(&output));
+    let text = combined_output(&output);
     assert!(
         text.contains("nothing: no compiler-reported authority"),
         "{text}"
@@ -1325,24 +1494,37 @@ fn an_empty_capability_report_claims_no_authority_not_purity() {
 fn explain_answers_for_everything_it_lists() {
     let root = project("explain");
     let listed = wzi(&root, &["explain", "--list", "--json"]);
-    assert!(listed.status.success(), "{}", out(&listed));
-    let codes: Vec<String> = serde_json::from_slice::<Vec<String>>(&listed.stdout)
-        .unwrap_or_else(|error| panic!("a JSON list of codes: {error}\n{}", out(&listed)));
+    assert!(listed.status.success(), "{}", combined_output(&listed));
+    let codes: Vec<String> =
+        serde_json::from_slice::<Vec<String>>(&listed.stdout).unwrap_or_else(|error| {
+            panic!(
+                "a JSON list of codes: {error}\n{}",
+                combined_output(&listed)
+            )
+        });
     assert!(codes.len() > 10, "only {} codes", codes.len());
 
     for code in &codes {
         let output = wzi(&root, &["explain", code]);
-        assert!(output.status.success(), "`{code}`: {}", out(&output));
         assert!(
-            out(&output).lines().count() > 2,
+            output.status.success(),
+            "`{code}`: {}",
+            combined_output(&output)
+        );
+        assert!(
+            combined_output(&output).lines().count() > 2,
             "`{code}` answered in one line: {}",
-            out(&output)
+            combined_output(&output)
         );
     }
 
     let output = wzi(&root, &["explain", "no-such-code"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(out(&output).contains("--list"), "{}", out(&output));
+    assert!(
+        combined_output(&output).contains("--list"),
+        "{}",
+        combined_output(&output)
+    );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -1357,7 +1539,7 @@ fn fix_leaves_a_maybe_incorrect_fixit_and_still_succeeds() {
     )
     .expect("write");
     let output = wzi(&root, &["fix"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let fixed = std::fs::read_to_string(&main).expect("read");
     assert!(!fixed.contains("0;"), "{fixed}");
     assert!(fixed.contains("n++"), "{fixed}");
@@ -1412,8 +1594,8 @@ fn a_failing_test_carries_its_own_output() {
     .expect("write");
 
     let output = wzi(&root, &["test"]);
-    assert!(!output.status.success(), "{}", out(&output));
-    let text = out(&output);
+    assert!(!output.status.success(), "{}", combined_output(&output));
+    let text = combined_output(&output);
 
     let at = |needle: &str| {
         text.find(needle)
@@ -1434,7 +1616,7 @@ fn a_failing_test_carries_its_own_output() {
         "a passing test's output leaked:\n{text}"
     );
 
-    let loud = out(&wzi(&root, &["test", "--nocapture"]));
+    let loud = combined_output(&wzi(&root, &["test", "--nocapture"]));
     assert!(loud.contains("from one"), "{loud}");
     assert!(loud.contains("from three"), "{loud}");
 
@@ -1468,11 +1650,15 @@ fn a_filter_selects_tests_by_name() {
     .expect("write");
 
     let all = wzi(&root, &["test"]);
-    assert!(out(&all).contains("3 passed"), "{}", out(&all));
+    assert!(
+        combined_output(&all).contains("3 passed"),
+        "{}",
+        combined_output(&all)
+    );
 
     let some = wzi(&root, &["test", "--filter", "adding"]);
-    assert!(some.status.success(), "{}", out(&some));
-    let text = out(&some);
+    assert!(some.status.success(), "{}", combined_output(&some));
+    let text = combined_output(&some);
     assert!(text.contains("running 2 tests"), "{text}");
     assert!(
         text.contains("2 passed; 0 failed; 1 filtered out"),
@@ -1481,14 +1667,18 @@ fn a_filter_selects_tests_by_name() {
     assert!(!text.contains("multiplying"), "{text}");
 
     let one = wzi(&root, &["test", "--filter", "adding zero"]);
-    assert!(out(&one).contains("running 1 test\n"), "{}", out(&one));
+    assert!(
+        combined_output(&one).contains("running 1 test\n"),
+        "{}",
+        combined_output(&one)
+    );
 
     let none = wzi(&root, &["test", "--filter", "subtracting"]);
-    assert!(!none.status.success(), "{}", out(&none));
+    assert!(!none.status.success(), "{}", combined_output(&none));
     assert!(
-        out(&none).contains("no test matches `subtracting`"),
+        combined_output(&none).contains("no test matches `subtracting`"),
         "{}",
-        out(&none)
+        combined_output(&none)
     );
 
     let json = wzi(&root, &["test", "--filter", "subtracting", "--json"]);
@@ -1538,7 +1728,7 @@ fn an_incomplete_summary_is_never_rendered_authority_free() {
     .expect("write");
 
     let output = wzi(&root, &["effects"]);
-    let text = out(&output);
+    let text = combined_output(&output);
     assert!(
         text.contains("helper: inferred: nothing found yet (incomplete"),
         "{text}"
@@ -1547,7 +1737,7 @@ fn an_incomplete_summary_is_never_rendered_authority_free() {
     assert!(!text.contains("authority-free"), "{text}");
 
     let output = wzi(&root, &["effects", "--json"]);
-    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.status.success(), "{}", combined_output(&output));
     let packet: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let helper = packet["effects"]
         .as_array()
@@ -1560,11 +1750,11 @@ fn an_incomplete_summary_is_never_rendered_authority_free() {
     assert!(helper.get("effects").is_none());
 
     let output = wzi(&root, &["capabilities"]);
-    assert!(!output.status.success(), "{}", out(&output));
+    assert!(!output.status.success(), "{}", combined_output(&output));
     assert!(
-        out(&output).contains("may be incomplete"),
+        combined_output(&output).contains("may be incomplete"),
         "{}",
-        out(&output)
+        combined_output(&output)
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
@@ -1624,10 +1814,14 @@ fn effects_distinguishes_inferred_authority_from_public_ceilings() {
     ] {
         std::fs::write(root.join("src/main.wzi"), source).unwrap();
         let output = wzi(&root, &["effects"]);
-        assert!(output.status.success(), "{}", out(&output));
-        assert!(out(&output).contains(human), "{}", out(&output));
+        assert!(output.status.success(), "{}", combined_output(&output));
+        assert!(
+            combined_output(&output).contains(human),
+            "{}",
+            combined_output(&output)
+        );
         let output = wzi(&root, &["effects", "--json"]);
-        assert!(output.status.success(), "{}", out(&output));
+        assert!(output.status.success(), "{}", combined_output(&output));
         let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let answer = shown["effects"]
             .as_array()
@@ -1654,7 +1848,7 @@ fn an_incomplete_manifest_answers_in_json_and_fails() {
     .expect("write");
 
     let output = wzi(&root, &["capabilities", "--json"]);
-    assert!(!output.status.success(), "{}", out(&output));
+    assert!(!output.status.success(), "{}", combined_output(&output));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let manifest: serde_json::Value =
         serde_json::from_str(&stdout).unwrap_or_else(|error| panic!("not JSON: {error}\n{stdout}"));
@@ -1686,7 +1880,7 @@ fn constant_callables_and_inout_slots_report_their_rows() {
     ] {
         std::fs::write(root.join("src/main.wzi"), source).unwrap();
         let output = wzi(&root, &["effects", "--json"]);
-        assert!(output.status.success(), "{}", out(&output));
+        assert!(output.status.success(), "{}", combined_output(&output));
         let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let rows = shown["effects"].as_array().unwrap();
         for function in functions {
@@ -1699,7 +1893,7 @@ fn constant_callables_and_inout_slots_report_their_rows() {
         }
 
         let output = wzi(&root, &["capabilities", "--json"]);
-        assert!(output.status.success(), "{}", out(&output));
+        assert!(output.status.success(), "{}", combined_output(&output));
         let manifest: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(manifest["program"]["inferred"][0]["effect"], "io");
         assert_eq!(manifest["full_authority"], false);
@@ -1709,22 +1903,39 @@ fn constant_callables_and_inout_slots_report_their_rows() {
             vec!["run", "--tree-walk", "--deny-all"],
         ] {
             let refused = wzi(&root, &flags);
-            assert!(!refused.status.success(), "{flags:?}: {}", out(&refused));
-            assert!(refused.stdout.is_empty(), "{flags:?}: {}", out(&refused));
             assert!(
-                out(&refused).contains("which you did not allow"),
+                !refused.status.success(),
                 "{flags:?}: {}",
-                out(&refused)
+                combined_output(&refused)
+            );
+            assert!(
+                refused.stdout.is_empty(),
+                "{flags:?}: {}",
+                combined_output(&refused)
+            );
+            assert!(
+                combined_output(&refused).contains("which you did not allow"),
+                "{flags:?}: {}",
+                combined_output(&refused)
             );
         }
         if test {
             let refused = wzi(&root, &["test", "--deny-all"]);
-            assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
-            assert!(!out(&refused).contains("passed"), "{}", out(&refused));
-            assert!(
-                out(&refused).contains("these tests use io, which you did not allow"),
+            assert_eq!(
+                refused.status.code(),
+                Some(1),
                 "{}",
-                out(&refused)
+                combined_output(&refused)
+            );
+            assert!(
+                !combined_output(&refused).contains("passed"),
+                "{}",
+                combined_output(&refused)
+            );
+            assert!(
+                combined_output(&refused).contains("these tests use io, which you did not allow"),
+                "{}",
+                combined_output(&refused)
             );
         }
     }

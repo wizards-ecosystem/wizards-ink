@@ -102,7 +102,7 @@ impl Parts {
             }
             Self::Project(root) => {
                 let (modules, entry) = project::load_project(root).map_err(|_| Skip::Check)?;
-                compile(modules, entry)
+                check_and_lower(modules, entry)
             }
         }
     }
@@ -115,7 +115,7 @@ struct Corpus {
     programs: Vec<(String, Parts)>,
 }
 
-fn compile(modules: Vec<ModuleData>, entry: usize) -> Result<Compiled, Skip> {
+fn check_and_lower(modules: Vec<ModuleData>, entry: usize) -> Result<Compiled, Skip> {
     if modules
         .iter()
         .any(|module| !module.syntax_diagnostics().is_empty())
@@ -146,7 +146,7 @@ fn compiled_group(main: &str, modules: &[(&str, &str)]) -> Result<Compiled, Skip
                 .map_err(|_| Skip::Syntax)?,
         );
     }
-    compile(project::with_prelude(analyzed).map_err(|_| Skip::Check)?, 0)
+    check_and_lower(project::with_prelude(analyzed).map_err(|_| Skip::Check)?, 0)
 }
 
 /// Requires a native region in `native_body`, equal observations and the VM's known answer; returns the native run's transitions.

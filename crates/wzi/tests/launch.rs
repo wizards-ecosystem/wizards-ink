@@ -32,7 +32,7 @@ fn wzi(dir: &Path, args: &[&str]) -> Output {
         .expect("the toolchain runs")
 }
 
-fn out(output: &Output) -> String {
+fn combined_output(output: &Output) -> String {
     let mut text = String::from_utf8_lossy(&output.stdout).to_string();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     text
@@ -54,7 +54,7 @@ fn a_capability_entry_runs_on_both_backends() {
         vec!["run", "main.wzi", "--tree-walk"],
     ] {
         let ran = wzi(&dir, &flags);
-        assert!(ran.status.success(), "{}", out(&ran));
+        assert!(ran.status.success(), "{}", combined_output(&ran));
         assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran\n");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -71,7 +71,7 @@ fn a_narrowing_flag_covers_the_effects_the_entry_was_checked_to_need() {
         ],
     ] {
         let ran = wzi(&dir, &flags);
-        assert!(ran.status.success(), "{flags:?}: {}", out(&ran));
+        assert!(ran.status.success(), "{flags:?}: {}", combined_output(&ran));
         assert_eq!(String::from_utf8_lossy(&ran.stdout), "false\n");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -86,7 +86,11 @@ fn a_refused_launch_never_reaches_the_guest() {
         vec!["run", "main.wzi", "--tree-walk", "--deny-all"],
     ] {
         let refused = wzi(&dir, &flags);
-        assert!(!refused.status.success(), "{flags:?}: {}", out(&refused));
+        assert!(
+            !refused.status.success(),
+            "{flags:?}: {}",
+            combined_output(&refused)
+        );
         assert_eq!(
             String::from_utf8_lossy(&refused.stdout),
             "",
@@ -95,7 +99,7 @@ fn a_refused_launch_never_reaches_the_guest() {
         assert!(
             String::from_utf8_lossy(&refused.stderr).contains("which you did not allow"),
             "{flags:?}: {}",
-            out(&refused)
+            combined_output(&refused)
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -108,7 +112,7 @@ fn an_authority_free_capability_entry_survives_deny_all() {
         "fn consume(_caps: Caps) {}\n\nfn main(caps: Caps) {\n    consume(caps)\n}\n",
     );
     let ran = wzi(&dir, &["run", "main.wzi", "--deny-all"]);
-    assert!(ran.status.success(), "{}", out(&ran));
+    assert!(ran.status.success(), "{}", combined_output(&ran));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -120,7 +124,7 @@ fn a_scoped_grant_is_still_refused() {
     assert!(
         String::from_utf8_lossy(&refused.stderr).contains("narrows an effect to one target"),
         "{}",
-        out(&refused)
+        combined_output(&refused)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -130,11 +134,11 @@ fn building_a_capability_entry_writes_no_artifact() {
     let dir = program("build", ROOT);
     let destination = dir.join("program.wzb");
     let refused = wzi(&dir, &["build", "main.wzi", "--output", "program.wzb"]);
-    assert!(!refused.status.success(), "{}", out(&refused));
+    assert!(!refused.status.success(), "{}", combined_output(&refused));
     assert!(
         String::from_utf8_lossy(&refused.stderr).contains("portable bytecode v1"),
         "{}",
-        out(&refused)
+        combined_output(&refused)
     );
     assert!(!destination.exists(), "a refused build left an artifact");
     let _ = std::fs::remove_dir_all(&dir);
@@ -148,12 +152,12 @@ fn an_existing_artifact_survives_a_refused_build() {
     );
     let destination = dir.join("program.wzb");
     let built = wzi(&dir, &["build", "main.wzi", "--output", "program.wzb"]);
-    assert!(built.status.success(), "{}", out(&built));
+    assert!(built.status.success(), "{}", combined_output(&built));
     let before = std::fs::read(&destination).expect("the artifact");
 
     std::fs::write(dir.join("main.wzi"), ROOT).expect("rewrite program");
     let refused = wzi(&dir, &["build", "main.wzi", "--output", "program.wzb"]);
-    assert!(!refused.status.success(), "{}", out(&refused));
+    assert!(!refused.status.success(), "{}", combined_output(&refused));
     assert_eq!(
         std::fs::read(&destination).expect("the artifact"),
         before,
