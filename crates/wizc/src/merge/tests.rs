@@ -5,14 +5,14 @@ const BASE: &str = "fn work() {\n    let x = 1\n}\n";
 fn merged(base: &str, ours: &str, theirs: &str) -> String {
     match merge(base, ours, theirs).unwrap() {
         Outcome::Merged(text) => text,
-        Outcome::Conflict(why) => panic!("expected a merge, got a conflict: {why}"),
+        Outcome::Conflict(reason) => panic!("expected a merge, got a conflict: {reason}"),
     }
 }
 
 fn conflicted(base: &str, ours: &str, theirs: &str) -> &'static str {
     match merge(base, ours, theirs).unwrap() {
         Outcome::Merged(text) => panic!("expected a conflict, got:\n{text}"),
-        Outcome::Conflict(why) => why,
+        Outcome::Conflict(reason) => reason,
     }
 }
 

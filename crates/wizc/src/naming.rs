@@ -11,6 +11,12 @@ pub enum NameClass {
     UpperCamel,
 }
 
+struct Rendering {
+    text: String,
+    capacity: u64,
+    after_word: bool,
+}
+
 pub fn is_canonical(name: &str, class: NameClass) -> bool {
     let result: Result<_, Infallible> = canonical(name, class, &mut |_| Ok(()));
     result.unwrap_or_else(|never| match never {})
@@ -90,46 +96,6 @@ fn canonical<E>(
     }
 }
 
-fn is_snake<E>(bytes: &[u8], work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
-    let mut start = true;
-    for &byte in bytes {
-        work(1)?;
-        if start {
-            if !byte.is_ascii_lowercase() {
-                return Ok(false);
-            }
-            start = false;
-        } else if byte == b'_' {
-            start = true;
-        } else if !byte.is_ascii_lowercase() && !byte.is_ascii_digit() {
-            return Ok(false);
-        }
-    }
-    Ok(!start)
-}
-
-fn is_upper_camel<E>(bytes: &[u8], work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
-    work(1)?;
-    if !bytes.first().is_some_and(u8::is_ascii_uppercase) {
-        return Ok(false);
-    }
-    let mut previous_upper = true;
-    for &byte in &bytes[1..] {
-        work(1)?;
-        if !byte.is_ascii_alphanumeric() || byte.is_ascii_uppercase() && previous_upper {
-            return Ok(false);
-        }
-        previous_upper = byte.is_ascii_uppercase();
-    }
-    Ok(true)
-}
-
-struct Rendering {
-    text: String,
-    capacity: u64,
-    after_word: bool,
-}
-
 fn render<E>(
     name: &str,
     class: NameClass,
@@ -190,14 +156,38 @@ fn render<E>(
     Ok(Some(text))
 }
 
-fn refuse<E>(
-    text: String,
-    work: &mut impl FnMut(u64) -> Result<(), E>,
-    discard_text: &mut impl FnMut(String) -> Result<(), E>,
-) -> Result<Option<String>, E> {
+fn is_snake<E>(bytes: &[u8], work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
+    let mut start = true;
+    for &byte in bytes {
+        work(1)?;
+        if start {
+            if !byte.is_ascii_lowercase() {
+                return Ok(false);
+            }
+            start = false;
+        } else if byte == b'_' {
+            start = true;
+        } else if !byte.is_ascii_lowercase() && !byte.is_ascii_digit() {
+            return Ok(false);
+        }
+    }
+    Ok(!start)
+}
+
+fn is_upper_camel<E>(bytes: &[u8], work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
     work(1)?;
-    discard_text(text)?;
-    Ok(None)
+    if !bytes.first().is_some_and(u8::is_ascii_uppercase) {
+        return Ok(false);
+    }
+    let mut previous_upper = true;
+    for &byte in &bytes[1..] {
+        work(1)?;
+        if !byte.is_ascii_alphanumeric() || byte.is_ascii_uppercase() && previous_upper {
+            return Ok(false);
+        }
+        previous_upper = byte.is_ascii_uppercase();
+    }
+    Ok(true)
 }
 
 fn all_digits<E>(piece: &str, work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
@@ -236,6 +226,16 @@ fn render_words<E>(
         }
     }
     render_word(&piece[start..], class, rendering, work, append)
+}
+
+fn refuse<E>(
+    text: String,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+    discard_text: &mut impl FnMut(String) -> Result<(), E>,
+) -> Result<Option<String>, E> {
+    work(1)?;
+    discard_text(text)?;
+    Ok(None)
 }
 
 fn render_word<E>(
