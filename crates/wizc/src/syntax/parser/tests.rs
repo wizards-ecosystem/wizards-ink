@@ -213,30 +213,14 @@ fn the_closed_syntax_teaches_its_replacement() {
 fn a_refused_construct_after_pub_is_named_for_its_own_word() {
     for (source, code, word) in [
         (
-            "pub trait Foo {}
-fn main() {}
-",
+            "pub trait Foo {}\nfn main() {}\n",
             "no-user-traits",
             "trait",
         ),
+        ("pub impl Foo {}\nfn main() {}\n", "no-user-traits", "impl"),
+        ("pub do {}\nfn main() {}\n", "no-do-while", "`do"),
         (
-            "pub impl Foo {}
-fn main() {}
-",
-            "no-user-traits",
-            "impl",
-        ),
-        (
-            "pub do {}
-fn main() {}
-",
-            "no-do-while",
-            "`do",
-        ),
-        (
-            "pub query fn f() {}
-fn main() {}
-",
+            "pub query fn f() {}\nfn main() {}\n",
             "reserved-word",
             "`query`",
         ),

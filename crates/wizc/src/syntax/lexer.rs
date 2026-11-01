@@ -1009,7 +1009,7 @@ impl<'source> Lexer<'source, '_, '_> {
             self.bump()?;
         } else {
             // The brace belongs to this escape however it ends, or `"\u{41x}"` also reports a stray `}`.
-            while matches!(self.peek()?, Some(character) if character != '}' && character != '"' && character != '\n')
+            while matches!(self.peek()?, Some(character) if !matches!(character, '}' | '"' | '\n' | '\r'))
             {
                 self.bump()?;
             }

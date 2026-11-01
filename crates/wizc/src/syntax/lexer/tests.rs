@@ -479,6 +479,27 @@ fn a_cr_ends_a_comment_and_an_unclosed_string() {
 }
 
 #[test]
+fn a_broken_unicode_escape_stops_at_a_lone_carriage_return() {
+    let lexed = lex("let a = \"\\u{41x\rlet b = 2}\r");
+    assert_eq!(
+        lexed
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        vec!["invalid-escape", "unterminated-string"]
+    );
+    assert_eq!(
+        lexed
+            .tokens
+            .iter()
+            .filter(|token| token.kind == Let)
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn an_escaped_quote_in_a_hole_is_one_error_each_and_nothing_else() {
     let lexed = lex("let s = \"{f(\\\"a\\\")}\"\nlet t = 1\n");
     let codes: Vec<&str> = lexed
