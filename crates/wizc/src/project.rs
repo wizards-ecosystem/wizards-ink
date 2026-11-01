@@ -67,7 +67,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::ast;
-use crate::compiler_control::materialize::{copy_owned_text, format_owned_text, retire_text};
+use crate::compiler_control::materialize::{copy_prepaid_text, format_prepaid_text, retire_text};
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
     publish_default,
@@ -98,8 +98,8 @@ impl LoadError {
     ) -> Result<Self, CompilerError> {
         let control = request.control();
         Self::admit(control)?;
-        let path = copy_owned_text(control, file)?;
-        let message = format_owned_text(
+        let path = copy_prepaid_text(control, file)?;
+        let message = format_prepaid_text(
             control,
             format_args!("virtual document `{file}` has no open buffer"),
         )?;
@@ -145,7 +145,7 @@ impl LoadError {
         Self::admit(control)?;
         let path = identity::path_text_in(control, path)?;
         let reason = controlled_io_error_reason(error);
-        let message = format_owned_text(control, format_args!("cannot read {path}: {reason}"))?;
+        let message = format_prepaid_text(control, format_args!("cannot read {path}: {reason}"))?;
         Self::finish(control, "cannot-read", path, message)
     }
 
@@ -171,7 +171,7 @@ impl LoadError {
         Self::admit(control)?;
         let path = identity::path_text_in(control, path)?;
         let root = identity::path_text_in(control, root)?;
-        let message = format_owned_text(
+        let message = format_prepaid_text(
             control,
             format_args!("`{path}` is outside `{root}`, which is all this service answers about"),
         )?;
@@ -185,7 +185,7 @@ impl LoadError {
     ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let path = identity::path_text_in(control, path)?;
-        let message = format_owned_text(
+        let message = format_prepaid_text(
             control,
             format_args!("module path has no valid Unicode filename stem: {path}"),
         )?;
@@ -201,7 +201,7 @@ impl LoadError {
         Self::admit(control)?;
         let first = identity::path_text_in(control, first)?;
         let second = identity::path_text_in(control, second)?;
-        let message = format_owned_text(
+        let message = format_prepaid_text(
             control,
             format_args!(
                 "two files are both module `{name}`: {first} and {second}; an `import {name}` cannot say which"
@@ -214,7 +214,7 @@ impl LoadError {
     fn no_sources_in(control: &CompilerControl, root: &Path) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let root = identity::path_text_in(control, root)?;
-        let message = format_owned_text(
+        let message = format_prepaid_text(
             control,
             format_args!("no .wzi files under {root}/src or {root}/tests"),
         )?;

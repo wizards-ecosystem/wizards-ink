@@ -9,8 +9,8 @@ use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
 use crate::check::types::Ty;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, copy_owned_text,
-    finish_owned, format_owned_text, next_len, reserve_map, retire_collection, retire_owned_text,
+    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, copy_prepaid_text,
+    finish_owned, format_prepaid_text, next_len, reserve_map, retire_collection, retire_owned_text,
     retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -129,11 +129,11 @@ impl Session {
                             failure(meter, "overlapping-renames", "the workspace edits overlap")
                         })?
                     }
-                    None => copy_owned_text(meter, &module.source)?,
+                    None => copy_prepaid_text(meter, &module.source)?,
                 };
                 Some(CandidateModule {
-                    name: copy_owned_text(meter, name)?,
-                    path: copy_owned_text(meter, path)?,
+                    name: copy_prepaid_text(meter, name)?,
+                    path: copy_prepaid_text(meter, path)?,
                     source,
                 })
             };
@@ -360,7 +360,7 @@ fn collision_failure(
         }
     }
     let detail = if let Some((index, diagnostic)) = found {
-        format_owned_text(
+        format_prepaid_text(
             budget,
             format_args!(
                 "{} at byte {} `{}`",
@@ -370,12 +370,12 @@ fn collision_failure(
             ),
         )?
     } else {
-        copy_owned_text(
+        copy_prepaid_text(
             budget,
             "the renamed program no longer resolves the same way",
         )?
     };
-    let message = format_owned_text(
+    let message = format_prepaid_text(
         budget,
         format_args!(
             "the rename would introduce `{code}` ({detail}); the project was left unchanged"

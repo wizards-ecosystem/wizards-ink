@@ -2,7 +2,9 @@ use std::convert::Infallible;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, append_owned_text, retire_owned_text, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, append_prepaid_text, retire_owned_text, text_eq,
+};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 
 pub(crate) fn file_key_arc_with_request(
@@ -113,14 +115,14 @@ fn path_text_platform(meter: &CompilerControl, path: &Path) -> Result<String, Co
     let mut output = String::new();
     let mut capacity = 0;
     if let Some(text) = path.to_str() {
-        append_owned_text(meter, &mut output, &mut capacity, text)?;
+        append_prepaid_text(meter, &mut output, &mut capacity, text)?;
         meter.poll()?;
         return Ok(output);
     }
     for decoded in char::decode_utf16(path.as_os_str().encode_wide()) {
         let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
         let mut encoded = [0; 4];
-        append_owned_text(
+        append_prepaid_text(
             meter,
             &mut output,
             &mut capacity,
@@ -222,7 +224,7 @@ fn file_key_for_in(
         file,
         windows,
         |work| budget.work(work),
-        |output, capacity, text| append_owned_text(budget, output, capacity, text),
+        |output, capacity, text| append_prepaid_text(budget, output, capacity, text),
     )?;
     budget.poll()?;
     Ok(key)
@@ -284,10 +286,10 @@ fn path_text_from_bytes(meter: &CompilerControl, bytes: &[u8]) -> Result<String,
     let mut capacity = 0;
     for chunk in bytes.utf8_chunks() {
         if !chunk.valid().is_empty() {
-            append_owned_text(meter, &mut output, &mut capacity, chunk.valid())?;
+            append_prepaid_text(meter, &mut output, &mut capacity, chunk.valid())?;
         }
         if !chunk.invalid().is_empty() {
-            append_owned_text(meter, &mut output, &mut capacity, "\u{fffd}")?;
+            append_prepaid_text(meter, &mut output, &mut capacity, "\u{fffd}")?;
         }
     }
     meter.poll()?;

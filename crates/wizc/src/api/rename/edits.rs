@@ -3,8 +3,8 @@ use std::hash::Hash;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_owned_text,
-    copy_owned_text, finish_owned, format_owned_text, next_len, reserve_map, reserve_set,
+    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_prepaid_text,
+    copy_prepaid_text, finish_owned, format_prepaid_text, next_len, reserve_map, reserve_set,
     retire_collection, retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::diagnostics::TextEdit;
@@ -33,11 +33,11 @@ pub(super) fn apply_edits(
             retire_owned_text(budget, output)?;
             return Ok(None);
         }
-        append_owned_text(budget, &mut output, &mut capacity, &source[copied..start])?;
-        append_owned_text(budget, &mut output, &mut capacity, &edit.replacement)?;
+        append_prepaid_text(budget, &mut output, &mut capacity, &source[copied..start])?;
+        append_prepaid_text(budget, &mut output, &mut capacity, &edit.replacement)?;
         copied = end;
     }
-    append_owned_text(budget, &mut output, &mut capacity, &source[copied..])?;
+    append_prepaid_text(budget, &mut output, &mut capacity, &source[copied..])?;
     budget.poll()?;
     Ok(Some(output))
 }
@@ -193,9 +193,9 @@ fn implicit_import_replacement(
         .get(&occurrence.identity)
         .map_or(segment, String::as_str);
     let replacement = if text_eq(budget, path, bound)? {
-        copy_owned_text(budget, path)?
+        copy_prepaid_text(budget, path)?
     } else {
-        format_owned_text(budget, format_args!("{path} as {bound}"))?
+        format_prepaid_text(budget, format_args!("{path} as {bound}"))?
     };
     Ok(Some((span, replacement)))
 }
@@ -228,6 +228,6 @@ fn alias_removal(
             }
         }
     }
-    let removed = copy_owned_text(budget, "")?;
+    let removed = copy_prepaid_text(budget, "")?;
     Ok(Some((Span::new(path.1, span.end), removed)))
 }

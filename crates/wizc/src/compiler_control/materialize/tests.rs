@@ -361,7 +361,7 @@ fn first_nonempty_owned_text_charge_is_atomic_with_materialization() {
         .validate()
         .unwrap(),
     );
-    let text = copy_owned_text(&exact, "x").unwrap();
+    let text = copy_prepaid_text(&exact, "x").unwrap();
     assert_eq!(text, "x");
     assert_eq!(
         exact.usage(),
@@ -395,7 +395,7 @@ fn first_nonempty_owned_text_charge_is_atomic_with_materialization() {
     ] {
         let refused = CompilerControl::new(limits.validate().unwrap());
         assert!(matches!(
-            copy_owned_text(&refused, "x"),
+            copy_prepaid_text(&refused, "x"),
             Err(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(refused.usage(), CompilerUsage::default());
@@ -406,8 +406,8 @@ fn first_nonempty_owned_text_charge_is_atomic_with_materialization() {
 fn empty_owned_text_construction_formatting_and_retirement_cost_no_work() {
     let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
 
-    assert_eq!(copy_owned_text(&budget, "").unwrap(), "");
-    assert_eq!(format_owned_text(&budget, format_args!("")).unwrap(), "");
+    assert_eq!(copy_prepaid_text(&budget, "").unwrap(), "");
+    assert_eq!(format_prepaid_text(&budget, format_args!("")).unwrap(), "");
     retire_text(&budget, "").unwrap();
 
     assert_eq!(budget.usage(), CompilerUsage::default());
@@ -416,7 +416,7 @@ fn empty_owned_text_construction_formatting_and_retirement_cost_no_work() {
 #[test]
 fn owned_text_admits_one_owner_across_multiple_appends() {
     let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    let mut text = OwnedText::default();
+    let mut text = PrepaidTextBuffer::default();
 
     text.append(&budget, "").unwrap();
     assert_eq!(budget.usage(), CompilerUsage::default());
@@ -467,7 +467,7 @@ fn owned_format_ignores_empty_chunks_until_text_exists() {
 
     let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     assert_eq!(
-        format_owned_text(&budget, format_args!("{EmptyThenText}")).unwrap(),
+        format_prepaid_text(&budget, format_args!("{EmptyThenText}")).unwrap(),
         "x"
     );
     assert_eq!(
@@ -492,13 +492,13 @@ fn cancelled_owned_text_does_not_start_copying_or_formatting() {
 
     let copy = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     assert!(copy.cancel_handle().cancel());
-    assert_eq!(copy_owned_text(&copy, "x"), Err(CompilerError::Cancelled));
+    assert_eq!(copy_prepaid_text(&copy, "x"), Err(CompilerError::Cancelled));
     assert_eq!(copy.usage(), CompilerUsage::default());
 
     let format = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     assert!(format.cancel_handle().cancel());
     assert_eq!(
-        format_owned_text(&format, format_args!("{MustNotFormat}")),
+        format_prepaid_text(&format, format_args!("{MustNotFormat}")),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(format.usage(), CompilerUsage::default());
@@ -517,7 +517,7 @@ fn shared_prepaid_push_publishes_only_after_exact_shell_and_slot_admission() {
     );
     let mut values = Vec::new();
     let mut capacity = 0;
-    push_prepaid(&exact, &mut values, &mut capacity, 7).unwrap();
+    push_admitting_shell(&exact, &mut values, &mut capacity, 7).unwrap();
     assert_eq!(values, [7]);
     assert_eq!(capacity, 4);
 
@@ -537,7 +537,7 @@ fn shared_prepaid_push_publishes_only_after_exact_shell_and_slot_admission() {
         let mut values = Vec::new();
         let mut capacity = 0;
         assert!(matches!(
-            push_prepaid(&refused, &mut values, &mut capacity, 7),
+            push_admitting_shell(&refused, &mut values, &mut capacity, 7),
             Err(CompilerError::BudgetExceeded { .. })
         ));
         assert!(values.is_empty());
@@ -558,7 +558,7 @@ fn post_materialization_poll_stops_do_not_publish_owned_text() {
             target: 1,
             polls: Cell::new(0),
         };
-        let run = || copy_owned_text(&budget, "x");
+        let run = || copy_prepaid_text(&budget, "x");
 
         match stop {
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
@@ -590,7 +590,7 @@ fn formatter_panic_after_a_write_drops_an_admitted_owned_text() {
 
     let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let _ = format_owned_text(&budget, format_args!("{WriteThenPanic}"));
+        let _ = format_prepaid_text(&budget, format_args!("{WriteThenPanic}"));
     }));
 
     assert!(result.is_err());

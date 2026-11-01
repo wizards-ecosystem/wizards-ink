@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::RootDatabase;
 use crate::ast;
 use crate::compiler_control::materialize::{
-    Budget, admit_collection_shell, copy_owned_text, retire_collection, retire_text, text_eq,
+    Budget, admit_collection_shell, copy_prepaid_text, retire_collection, retire_text, text_eq,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, canonical_sort_work,
@@ -101,7 +101,7 @@ impl LoadedModules<'_, '_> {
         standard: &'static crate::standard::StandardSource,
     ) -> Result<(), CompilerError> {
         request.admit_source(standard.path, standard.text)?;
-        let source = copy_owned_text(request.control(), standard.text)?;
+        let source = copy_prepaid_text(request.control(), standard.text)?;
         let module = self.analyze_owned(
             request,
             standard.name,
@@ -170,7 +170,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
                 request.control().charge_work(1)?;
                 if same_file_with_request(request, file, &spelling)? {
                     request.admit_source(&spelling, source)?;
-                    return copy_owned_text(request.control(), source);
+                    return copy_prepaid_text(request.control(), source);
                 }
             }
             let source = self.access.read_source(request, path, self.failure)?;
@@ -286,7 +286,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             return retire_text(meter, import);
         };
         let source = self.read_source(&path)?;
-        let name = copy_owned_text(meter, import)?;
+        let name = copy_prepaid_text(meter, import)?;
         insert_loaded(request, loaded, loaded_capacity, name)?;
         let path = path_text_with_request(request, &path)?;
         let module =
@@ -655,7 +655,7 @@ pub(crate) fn local_imports(
             _ => continue,
         };
         meter.charge_storage(LOGICAL_NODE_BYTES)?;
-        let name = copy_owned_text(meter, &name.text)?;
+        let name = copy_prepaid_text(meter, &name.text)?;
         let required = next_len(meter, imports.len())?;
         meter.reserve_vec(&mut imports, &mut capacity, required)?;
         imports.push(name);
@@ -676,7 +676,7 @@ pub(super) fn module_name_with_request(
             LoadError::invalid_module_path_in(request.control(), path),
         ));
     };
-    copy_owned_text(request.control(), stem)
+    copy_prepaid_text(request.control(), stem)
 }
 
 /// The entry first, followed by its discovered local imports and prelude.

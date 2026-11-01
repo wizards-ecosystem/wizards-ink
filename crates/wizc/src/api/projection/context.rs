@@ -9,8 +9,8 @@ use crate::ast::{self, ExprId};
 use crate::check::linear::{self, ObservedOwnership};
 use crate::check::types::{FnId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, push_prepaid};
-use crate::compiler_control::materialize::{admit_aggregate_owner, copy_owned_text};
+use crate::compiler_control::materialize::{Budget, push_admitting_shell};
+use crate::compiler_control::materialize::{admit_aggregate_owner, copy_prepaid_text};
 use crate::span::Span;
 
 use super::Projection;
@@ -170,11 +170,11 @@ impl Projection<'_, '_> {
                     conditional |= cleanup == CleanupKind::Conditional;
                     admit_aggregate_owner(meter)?;
                     let obligation = CleanupObligation {
-                        name: copy_owned_text(meter, name)?,
-                        ty: copy_owned_text(meter, &ty)?,
+                        name: copy_prepaid_text(meter, name)?,
+                        ty: copy_prepaid_text(meter, &ty)?,
                         cleanup,
                     };
-                    push_prepaid(
+                    push_admitting_shell(
                         meter,
                         &mut obligations,
                         &mut obligation_capacity,
@@ -184,12 +184,12 @@ impl Projection<'_, '_> {
                 let declared_at = self.locate(index, observed.name)?;
                 admit_aggregate_owner(meter)?;
                 let binding = OwnedBinding {
-                    name: copy_owned_text(meter, name)?,
+                    name: copy_prepaid_text(meter, name)?,
                     ty,
                     ownership,
                     declared_at,
                 };
-                push_prepaid(meter, &mut bindings, &mut binding_capacity, binding)?;
+                push_admitting_shell(meter, &mut bindings, &mut binding_capacity, binding)?;
             }
             Ok(())
         })();

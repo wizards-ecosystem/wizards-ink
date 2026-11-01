@@ -1,6 +1,6 @@
 //! Long-form explanations, one per diagnostic code: why the language is like that.
 
-use crate::compiler_control::materialize::{Budget, push_prepaid, text_eq};
+use crate::compiler_control::materialize::{Budget, push_admitting_shell, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 const EXPLANATIONS: &[(&str, &str)] = &[
@@ -2499,7 +2499,7 @@ pub fn explained_with_request(
     let mut capacity = 0;
     for (name, _) in EXPLANATIONS {
         meter.work(1)?;
-        push_prepaid(meter, &mut codes, &mut capacity, *name)?;
+        push_admitting_shell(meter, &mut codes, &mut capacity, *name)?;
     }
     let items = u64::try_from(codes.len()).map_err(|_| meter.overflow_error())?;
     let key_bytes = EXPLANATIONS.iter().try_fold(0u64, |total, (name, _)| {

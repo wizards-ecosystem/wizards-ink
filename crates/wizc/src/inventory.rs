@@ -11,9 +11,9 @@ use crate::check::world::{
     builtin_cleanup_params, builtin_determinism, builtin_effects, builtin_normal_cleanup_params,
 };
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, OwnedText, TEXT_RETIREMENT_WORK,
-    admit_collection_growth, copy_owned_text, finish_owned, format_owned_text, next_len,
-    push_prepaid, reserve_map, retire_collection, retire_owned_text, retire_text, u64_len,
+    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, PrepaidTextBuffer, TEXT_RETIREMENT_WORK,
+    admit_collection_growth, copy_prepaid_text, finish_owned, format_prepaid_text, next_len,
+    push_admitting_shell, reserve_map, retire_collection, retire_owned_text, retire_text, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
@@ -75,7 +75,7 @@ struct OwnedVec<T> {
 
 impl<T> OwnedVec<T> {
     fn push(&mut self, budget: &dyn Budget, value: T) -> Result<(), CompilerError> {
-        push_prepaid(budget, &mut self.values, &mut self.capacity, value)
+        push_admitting_shell(budget, &mut self.values, &mut self.capacity, value)
     }
 }
 
@@ -113,7 +113,7 @@ fn standard_inventory_markdown_with_hook(
     after_row: &mut dyn FnMut(usize) -> Result<(), CompilerError>,
 ) -> Result<String, CompilerError> {
     let meter = request.control();
-    let mut markdown = OwnedText::default();
+    let mut markdown = PrepaidTextBuffer::default();
     markdown.append(meter, MARKDOWN_HEADER)?;
     let entries = match standard_inventory_with_request(request) {
         Ok(entries) => entries,
@@ -318,8 +318,10 @@ fn collect_builtin_scopes(
             };
             for id in ids {
                 budget.work(1)?;
-                let scope =
-                    format_owned_text(budget, format_args!("std.{}", world.modules[module].name))?;
+                let scope = format_prepaid_text(
+                    budget,
+                    format_args!("std.{}", world.modules[module].name),
+                )?;
                 insert_builtin_scope(budget, builtin_scopes, *id, scope)?;
             }
         }
@@ -365,14 +367,14 @@ fn push_builtin_entries(
         );
         budget.lookup(BUILTIN_ID_KEY_BYTES)?;
         let scope = match builtin_scopes.get(&id) {
-            Some(scope) => copy_owned_text(budget, scope)?,
-            None => copy_owned_text(budget, "prelude")?,
+            Some(scope) => copy_prepaid_text(budget, scope)?,
+            None => copy_prepaid_text(budget, "prelude")?,
         };
         budget.poll()?;
         admit_inventory_entry(budget)?;
         let entry = InventoryEntry {
             scope,
-            name: copy_owned_text(budget, builtin.name)?,
+            name: copy_prepaid_text(budget, builtin.name)?,
             signature: builtin_signature(budget, world, builtin)?,
             implementation: "primitive",
             authority: list_or_none(budget, builtin_effects(builtin.kind).iter().copied())?,
@@ -490,15 +492,15 @@ fn effect_free_entry(
 ) -> Result<InventoryEntry, CompilerError> {
     admit_inventory_entry(budget)?;
     Ok(InventoryEntry {
-        scope: copy_owned_text(budget, scope)?,
-        name: copy_owned_text(budget, name)?,
+        scope: copy_prepaid_text(budget, scope)?,
+        name: copy_prepaid_text(budget, name)?,
         signature: match signature {
-            Cow::Borrowed(text) => copy_owned_text(budget, text)?,
+            Cow::Borrowed(text) => copy_prepaid_text(budget, text)?,
             Cow::Owned(text) => text,
         },
         implementation,
-        authority: copy_owned_text(budget, "none")?,
-        behavior: copy_owned_text(budget, "none")?,
+        authority: copy_prepaid_text(budget, "none")?,
+        behavior: copy_prepaid_text(budget, "none")?,
         deterministic_scope: "allowed",
     })
 }
@@ -600,7 +602,7 @@ fn list_or_none<'values>(
     budget: &dyn Budget,
     values: impl IntoIterator<Item = &'values str>,
 ) -> Result<String, CompilerError> {
-    let mut output = OwnedText::default();
+    let mut output = PrepaidTextBuffer::default();
     let mut any = false;
     for value in values {
         budget.work(1)?;
@@ -609,7 +611,7 @@ fn list_or_none<'values>(
     if any {
         Ok(output.into_inner())
     } else {
-        copy_owned_text(budget, "none")
+        copy_prepaid_text(budget, "none")
     }
 }
 
@@ -618,7 +620,7 @@ fn builtin_behavior_description(
     kind: world::Builtin,
 ) -> Result<String, CompilerError> {
     let facts = builtin_behavior(kind);
-    let mut output = OwnedText::default();
+    let mut output = PrepaidTextBuffer::default();
     let mut any = false;
     for (present, name) in [
         (facts.state, "state"),
@@ -654,7 +656,7 @@ fn builtin_behavior_description(
     if any {
         Ok(output.into_inner())
     } else {
-        copy_owned_text(budget, "none")
+        copy_prepaid_text(budget, "none")
     }
 }
 
@@ -695,7 +697,7 @@ fn variant_signature(
     generic_names: &[String],
     payload: &[crate::check::types::Ty],
 ) -> Result<String, CompilerError> {
-    let mut signature = OwnedText::default();
+    let mut signature = PrepaidTextBuffer::default();
     if payload.is_empty() {
         signature.append(budget, name)?;
         append_generics(budget, &mut signature, generic_names, &[])?;
@@ -765,8 +767,8 @@ fn function_entry(
     let behavior = function_behavior(budget, effects, &info.generic_names)?;
     admit_inventory_entry(budget)?;
     Ok(InventoryEntry {
-        scope: copy_owned_text(budget, "prelude")?,
-        name: copy_owned_text(budget, &info.name)?,
+        scope: copy_prepaid_text(budget, "prelude")?,
+        name: copy_prepaid_text(budget, &info.name)?,
         signature,
         implementation: "Wizzy",
         authority,
@@ -784,7 +786,7 @@ fn interface_signature(
         world,
         interface: info,
     };
-    let mut signature = OwnedText::default();
+    let mut signature = PrepaidTextBuffer::default();
     signature.append_format(budget, format_args!("interface {}", info.name))?;
     append_generics(budget, &mut signature, &info.generic_names, &info.bounds)?;
     signature.append(budget, " {")?;
@@ -826,7 +828,7 @@ fn function_signature<'params>(
     return_type: &crate::check::types::Ty,
     type_names: &dyn TypeNames,
 ) -> Result<String, CompilerError> {
-    let mut signature = OwnedText::default();
+    let mut signature = PrepaidTextBuffer::default();
     signature.append_format(budget, format_args!("fn {name}"))?;
     append_generics(budget, &mut signature, generic_names, bounds)?;
     signature.append(budget, "(")?;
@@ -862,7 +864,7 @@ fn charge_trait_set_collection_retirement_walk(
 
 fn append_delimited(
     budget: &dyn Budget,
-    output: &mut OwnedText,
+    output: &mut PrepaidTextBuffer,
     any: &mut bool,
     value: &str,
 ) -> Result<(), CompilerError> {
@@ -880,7 +882,7 @@ fn cleanup_fact(
     names: &[String],
     prefix: &str,
 ) -> Result<Option<String>, CompilerError> {
-    let mut output = OwnedText::default();
+    let mut output = PrepaidTextBuffer::default();
     let mut any = false;
     for index in params {
         budget.work(1)?;
@@ -915,14 +917,14 @@ fn determinism(requirement: DeterminismRequirement) -> &'static str {
 fn type_parameter(budget: &dyn Budget, index: u32) -> Result<String, CompilerError> {
     const NAMES: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
     match NAMES.get(index as usize) {
-        Some(name) => copy_owned_text(budget, name),
-        None => format_owned_text(budget, format_args!("T{index}")),
+        Some(name) => copy_prepaid_text(budget, name),
+        None => format_prepaid_text(budget, format_args!("T{index}")),
     }
 }
 
 fn append_generics(
     budget: &dyn Budget,
-    output: &mut OwnedText,
+    output: &mut PrepaidTextBuffer,
     names: &[String],
     bounds: &[TraitSet],
 ) -> Result<(), CompilerError> {
@@ -963,7 +965,7 @@ fn append_generics(
 
 fn append_displayed_type(
     budget: &dyn Budget,
-    output: &mut OwnedText,
+    output: &mut PrepaidTextBuffer,
     ty: &crate::check::types::Ty,
     names: &dyn TypeNames,
 ) -> Result<(), CompilerError> {
@@ -973,7 +975,7 @@ fn append_displayed_type(
 fn shown_owned_text(budget: &dyn Budget, value: String) -> Result<String, CompilerError> {
     if value.is_empty() {
         drop(value);
-        copy_owned_text(budget, "none")
+        copy_prepaid_text(budget, "none")
     } else {
         Ok(value)
     }
@@ -987,11 +989,11 @@ fn function_behavior(
     let mut facts = OwnedVec::default();
     for facet in &effects.facets {
         budget.work(1)?;
-        let fact = copy_owned_text(budget, facet.name())?;
+        let fact = copy_prepaid_text(budget, facet.name())?;
         facts.push(budget, fact)?;
     }
     if !effects.params.is_empty() {
-        let fact = copy_owned_text(budget, "forwards callback")?;
+        let fact = copy_prepaid_text(budget, "forwards callback")?;
         facts.push(budget, fact)?;
     }
     if let Some(cleanup) = cleanup_fact(
@@ -1003,7 +1005,7 @@ fn function_behavior(
         facts.push(budget, cleanup)?;
     }
     if effects.unknown {
-        let fact = copy_owned_text(budget, "unknown")?;
+        let fact = copy_prepaid_text(budget, "unknown")?;
         facts.push(budget, fact)?;
     }
     sort_strings(budget, &mut facts.values)?;

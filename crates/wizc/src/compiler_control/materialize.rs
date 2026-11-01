@@ -125,18 +125,18 @@ impl<M: Budget + ?Sized> Drop for InvalidateOnDrop<'_, M> {
 }
 
 #[derive(Default)]
-pub(crate) struct OwnedText {
+pub(crate) struct PrepaidTextBuffer {
     value: String,
     logical_capacity: u64,
 }
 
-impl OwnedText {
+impl PrepaidTextBuffer {
     pub(crate) fn append(
         &mut self,
         meter: &(impl Budget + ?Sized),
         text: &str,
     ) -> Result<(), CompilerError> {
-        append_owned_text(meter, &mut self.value, &mut self.logical_capacity, text)
+        append_prepaid_text(meter, &mut self.value, &mut self.logical_capacity, text)
     }
 
     pub(crate) fn append_format(
@@ -145,7 +145,7 @@ impl OwnedText {
         arguments: fmt::Arguments<'_>,
     ) -> Result<(), CompilerError> {
         meter.poll()?;
-        let mut output = OwnedTextWriter {
+        let mut output = PrepaidTextBufferWriter {
             meter,
             output: self,
             error: None,
@@ -159,13 +159,13 @@ impl OwnedText {
     }
 }
 
-struct OwnedTextWriter<'meter, M: ?Sized> {
+struct PrepaidTextBufferWriter<'meter, M: ?Sized> {
     meter: &'meter M,
-    output: &'meter mut OwnedText,
+    output: &'meter mut PrepaidTextBuffer,
     error: Option<CompilerError>,
 }
 
-impl<M: Budget + ?Sized> fmt::Write for OwnedTextWriter<'_, M> {
+impl<M: Budget + ?Sized> fmt::Write for PrepaidTextBufferWriter<'_, M> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         if self.error.is_some() {
             return Err(fmt::Error);
@@ -220,7 +220,7 @@ pub(crate) fn u64_len(meter: &(impl Budget + ?Sized), length: usize) -> Result<u
     u64::try_from(length).map_err(|_| meter.overflow_error())
 }
 
-pub(crate) fn push_prepaid<T>(
+pub(crate) fn push_admitting_shell<T>(
     meter: &(impl Budget + ?Sized),
     values: &mut Vec<T>,
     logical_capacity: &mut u64,
@@ -228,7 +228,7 @@ pub(crate) fn push_prepaid<T>(
 ) -> Result<(), CompilerError> {
     let required = next_len(meter, values.len())?;
     admit_collection_growth(meter, *logical_capacity, required)?;
-    push_prepared_at(meter, values, logical_capacity, required, value)
+    push_after_shell_admitted_at(meter, values, logical_capacity, required, value)
 }
 
 pub(crate) fn admit_collection_growth(
@@ -242,14 +242,14 @@ pub(crate) fn admit_collection_growth(
     Ok(())
 }
 
-pub(crate) fn push_prepared<T>(
+pub(crate) fn push_after_shell_admitted<T>(
     meter: &(impl Budget + ?Sized),
     values: &mut Vec<T>,
     logical_capacity: &mut u64,
     value: T,
 ) -> Result<(), CompilerError> {
     let required = next_len(meter, values.len())?;
-    push_prepared_at(meter, values, logical_capacity, required, value)
+    push_after_shell_admitted_at(meter, values, logical_capacity, required, value)
 }
 
 pub(crate) fn reserve_next<T>(
@@ -310,7 +310,7 @@ pub(crate) fn reserve_set<T: Eq + Hash, S: BuildHasher>(
     meter.poll()
 }
 
-pub(crate) fn append_owned_text(
+pub(crate) fn append_prepaid_text(
     meter: &(impl Budget + ?Sized),
     output: &mut String,
     logical_capacity: &mut u64,
@@ -386,20 +386,20 @@ pub(super) fn append_text_with_charge(
     meter.poll()
 }
 
-pub(crate) fn copy_owned_text(
+pub(crate) fn copy_prepaid_text(
     meter: &(impl Budget + ?Sized),
     text: &str,
 ) -> Result<String, CompilerError> {
-    let mut output = OwnedText::default();
+    let mut output = PrepaidTextBuffer::default();
     output.append(meter, text)?;
     Ok(output.into_inner())
 }
 
-pub(crate) fn format_owned_text(
+pub(crate) fn format_prepaid_text(
     meter: &(impl Budget + ?Sized),
     arguments: fmt::Arguments<'_>,
 ) -> Result<String, CompilerError> {
-    let mut output = OwnedText::default();
+    let mut output = PrepaidTextBuffer::default();
     output.append_format(meter, arguments)?;
     Ok(output.into_inner())
 }
@@ -592,7 +592,7 @@ pub(super) fn finish_format(
     }
 }
 
-fn push_prepared_at<T>(
+fn push_after_shell_admitted_at<T>(
     meter: &(impl Budget + ?Sized),
     values: &mut Vec<T>,
     logical_capacity: &mut u64,

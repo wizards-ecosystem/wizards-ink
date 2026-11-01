@@ -11,8 +11,8 @@ use crate::check::types::FnId;
 use crate::check::world::ValueDef;
 use crate::check::{Checked, PreparedTemporaryChecked};
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, RetirementPermit, finish_owned, reserve_vec, retire_owned_text, retire_text,
-    text_eq,
+    Budget, PrepaidTextBuffer, RetirementPermit, finish_owned, reserve_vec, retire_owned_text,
+    retire_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
@@ -365,8 +365,8 @@ impl Repl {
         statements: &[String],
         clause: &str,
         request: &CompilerRequest,
-    ) -> Result<OwnedText, CompilerError> {
-        let mut text = OwnedText::default();
+    ) -> Result<PrepaidTextBuffer, CompilerError> {
+        let mut text = PrepaidTextBuffer::default();
         for item in items {
             text.append(request.control(), item)?;
             text.append(request.control(), "\n\n")?;
@@ -1159,7 +1159,7 @@ fn rename(
     request: &CompilerRequest,
     db: &RootDatabase,
 ) -> Result<String, CompilerError> {
-    let mut renamed = OwnedText::default();
+    let mut renamed = PrepaidTextBuffer::default();
     let mut copied_to = 0usize;
     for token in &lex(request, db, entry)?.tokens {
         request.work(1)?;

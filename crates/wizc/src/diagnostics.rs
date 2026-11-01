@@ -2,8 +2,9 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, Prepaid, RetirementPermit, admit_aggregate_owner, push_prepaid,
-    retire_aggregate_owner, retire_collection, retire_owned_text, retire_text,
+    Budget, Prepaid, PrepaidTextBuffer, RetirementPermit, admit_aggregate_owner,
+    push_admitting_shell, retire_aggregate_owner, retire_collection, retire_owned_text,
+    retire_text,
 };
 use crate::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::phase::scan;
@@ -192,7 +193,7 @@ impl SourceIndex {
                 .ok_or_else(|| budget.overflow_error())?;
             let end = u32::try_from(offset).map_err(|_| budget.overflow_error())?;
             if character == '\n' {
-                push_prepaid(budget, &mut index.newlines, &mut newline_capacity, end)?;
+                push_admitting_shell(budget, &mut index.newlines, &mut newline_capacity, end)?;
             } else if !character.is_ascii() {
                 excess_utf16 = excess_utf16
                     .checked_add(character.len_utf8() as u32 - character.len_utf16() as u32)
@@ -201,7 +202,7 @@ impl SourceIndex {
                     .checked_add(character.len_utf8() as u32 - 1)
                     .ok_or_else(|| budget.overflow_error())?;
                 budget.nodes(1)?;
-                push_prepaid(
+                push_admitting_shell(
                     budget,
                     &mut index.wide,
                     &mut wide_capacity,
@@ -620,7 +621,7 @@ impl Excerpt {
         } = ExcerptWindow::around(characters, column, width);
         let from_byte = byte_of(budget, line, from, ascii)?;
         let to_byte = byte_of(budget, line, to, ascii)?;
-        let mut shown = OwnedText::default();
+        let mut shown = PrepaidTextBuffer::default();
         if from > 0 {
             shown.append(budget, "...")?;
         }

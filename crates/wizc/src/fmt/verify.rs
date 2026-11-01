@@ -47,7 +47,7 @@ pub(super) fn verify(
         )?;
         let mut diagnostics = Vec::new();
         let mut capacity = 0;
-        crate::compiler_control::materialize::push_prepaid(
+        crate::compiler_control::materialize::push_admitting_shell(
             budget,
             &mut diagnostics,
             &mut capacity,

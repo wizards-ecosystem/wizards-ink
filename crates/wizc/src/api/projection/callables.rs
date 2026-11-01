@@ -5,8 +5,8 @@ use crate::check::types::{FnId, Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_owned_text, format_owned_text, push_prepaid, text_eq,
-    u64_len,
+    Budget, admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
+    text_eq, u64_len,
 };
 
 use super::texts::{add_len, copy_selected_texts, copy_sorted_texts};
@@ -87,21 +87,21 @@ impl Projection<'_, '_> {
         let (declared, rule) = match row {
             Row::Forwarded => (
                 None,
-                copy_owned_text(
+                copy_prepaid_text(
                     meter,
                     "a bare parameter: a call does whatever the function it is passed does",
                 )?,
             ),
             Row::Var(_) => (
                 None,
-                copy_owned_text(
+                copy_prepaid_text(
                     meter,
                     "inferred: a call does whatever the function values that reach it do",
                 )?,
             ),
             Row::Uses(row) if row.is_free() => (
                 Some(Vec::new()),
-                copy_owned_text(
+                copy_prepaid_text(
                     meter,
                     "authority-free: a bare function type outside a parameter has the empty row",
                 )?,
@@ -111,7 +111,7 @@ impl Projection<'_, '_> {
                     meter,
                     row.effects().iter().map(|&id| world.effects.path(id)),
                 )?;
-                let rule = copy_owned_text(
+                let rule = copy_prepaid_text(
                     meter,
                     "written: a call exercises at most the row's authority",
                 )?;
@@ -161,16 +161,16 @@ impl Projection<'_, '_> {
                 .map_or("std", |owner| world.module(owner).name.as_str());
             admit_aggregate_owner(meter)?;
             let origin = CaptureOrigin {
-                module: copy_owned_text(meter, module)?,
-                effect: copy_owned_text(meter, world.effects.path(effect))?,
-                provenance: copy_owned_text(meter, "ambient")?,
+                module: copy_prepaid_text(meter, module)?,
+                effect: copy_prepaid_text(meter, world.effects.path(effect))?,
+                provenance: copy_prepaid_text(meter, "ambient")?,
             };
-            push_prepaid(meter, &mut facts.origins, &mut origins_capacity, origin)?;
+            push_admitting_shell(meter, &mut facts.origins, &mut origins_capacity, origin)?;
         }
         let mut cleanup_capacity = 0;
         for parameter in builtin_cleanup_params(kind) {
             meter.work(1)?;
-            let name = format_owned_text(meter, format_args!("T{parameter}"))?;
+            let name = format_prepaid_text(meter, format_args!("T{parameter}"))?;
             push_node(
                 meter,
                 &mut facts.cleanup_forwards,
@@ -232,11 +232,11 @@ impl Projection<'_, '_> {
             add_len(meter, &mut origin_key_bytes, provenance.len())?;
             admit_aggregate_owner(meter)?;
             let row = CaptureOrigin {
-                module: copy_owned_text(meter, module)?,
-                effect: copy_owned_text(meter, effect)?,
-                provenance: copy_owned_text(meter, provenance)?,
+                module: copy_prepaid_text(meter, module)?,
+                effect: copy_prepaid_text(meter, effect)?,
+                provenance: copy_prepaid_text(meter, provenance)?,
             };
-            push_prepaid(meter, &mut origins, &mut origins_capacity, row)?;
+            push_admitting_shell(meter, &mut origins, &mut origins_capacity, row)?;
         }
         meter.sort(u64_len(meter, origins.len())?, origin_key_bytes)?;
         origins.sort_by(|left, right| {
@@ -258,7 +258,7 @@ impl Projection<'_, '_> {
             let Some(label) = parameter.label.as_deref() else {
                 continue;
             };
-            let label = copy_owned_text(meter, label)?;
+            let label = copy_prepaid_text(meter, label)?;
             push_node(meter, &mut forwards, &mut forwards_capacity, label)?;
         }
         let mut cleanup_forwards = Vec::new();
@@ -269,7 +269,7 @@ impl Projection<'_, '_> {
             else {
                 return Err(meter.stop_error(CompilerError::Invalidated));
             };
-            let name = copy_owned_text(meter, name)?;
+            let name = copy_prepaid_text(meter, name)?;
             push_node(meter, &mut cleanup_forwards, &mut cleanup_capacity, name)?;
         }
         let declared = if info.is_some_and(|info| info.uses_span.is_some()) {
@@ -311,11 +311,11 @@ pub(super) fn copy_callable_facts(
         budget.work(1)?;
         admit_aggregate_owner(budget)?;
         let copied = CaptureOrigin {
-            module: copy_owned_text(budget, &origin.module)?,
-            effect: copy_owned_text(budget, &origin.effect)?,
-            provenance: copy_owned_text(budget, &origin.provenance)?,
+            module: copy_prepaid_text(budget, &origin.module)?,
+            effect: copy_prepaid_text(budget, &origin.effect)?,
+            provenance: copy_prepaid_text(budget, &origin.provenance)?,
         };
-        push_prepaid(budget, &mut origins, &mut capacity, copied)?;
+        push_admitting_shell(budget, &mut origins, &mut capacity, copied)?;
     }
     Ok(CallableFacts {
         inferred,
@@ -330,7 +330,7 @@ pub(super) fn copy_callable_facts(
             facts.cleanup_forwards.iter().map(String::as_str),
         )?,
         row: match &facts.row {
-            Some(row) => Some(copy_owned_text(budget, row)?),
+            Some(row) => Some(copy_prepaid_text(budget, row)?),
             None => None,
         },
     })
@@ -354,7 +354,7 @@ fn difference_texts(
             }
         }
         if !present {
-            let value = copy_owned_text(budget, value)?;
+            let value = copy_prepaid_text(budget, value)?;
             push_node(budget, &mut output, &mut capacity, value)?;
         }
     }

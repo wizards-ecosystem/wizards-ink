@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::compiler_control::materialize::{Budget, append_owned_text};
+use crate::compiler_control::materialize::{Budget, append_prepaid_text};
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES};
 
 use super::{LoadError, stop_load_error};
@@ -42,7 +42,7 @@ pub fn path_display_with_request(
         match std::str::from_utf8(remaining) {
             Ok(text) => {
                 scan_bytes(meter, remaining.len())?;
-                append_owned_text(meter, &mut output, &mut capacity, text)?;
+                append_prepaid_text(meter, &mut output, &mut capacity, text)?;
                 remaining = &[];
             }
             Err(error) => {
@@ -56,8 +56,8 @@ pub fn path_display_with_request(
                 )?;
                 let text = std::str::from_utf8(&remaining[..valid])
                     .map_err(|_| meter.stop_error(CompilerError::Invalidated))?;
-                append_owned_text(meter, &mut output, &mut capacity, text)?;
-                append_owned_text(meter, &mut output, &mut capacity, "\u{fffd}")?;
+                append_prepaid_text(meter, &mut output, &mut capacity, text)?;
+                append_prepaid_text(meter, &mut output, &mut capacity, "\u{fffd}")?;
                 remaining = &remaining[valid + invalid..];
             }
         }

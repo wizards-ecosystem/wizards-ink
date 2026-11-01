@@ -6,7 +6,7 @@ use crate::check::types::EffectRow;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::World;
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, copy_owned_text, format_owned_text, format_text, reserve_next,
+    Budget, PrepaidTextBuffer, copy_prepaid_text, format_prepaid_text, format_text, reserve_next,
     retire_collection,
 };
 use crate::compiler_control::{CompilerError, materialize};
@@ -120,12 +120,12 @@ impl Walker<'_> {
         self.emit_at(expr, "unknown-authority", || {
             let source = unknown_authority_source(&self.module.expr(expr).kind);
             let required = if allowed.is_free() {
-                copy_owned_text(self.budget, "an authority-free function")?
+                copy_prepaid_text(self.budget, "an authority-free function")?
             } else {
                 let held = row_effects(self.budget, allowed)?;
                 let kept = self.world.effects.render_in(self.budget, &held)?;
                 held.retire_in(self.budget)?;
-                let text = format_owned_text(
+                let text = format_prepaid_text(
                     self.budget,
                     format_args!("a function that uses at most {kept}"),
                 )?;
@@ -272,7 +272,7 @@ pub(super) fn join_names(
     separator: &str,
 ) -> Result<String, CompilerError> {
     budget.work(1)?;
-    let mut result = OwnedText::default();
+    let mut result = PrepaidTextBuffer::default();
     for (index, name) in names.iter().enumerate() {
         budget.work(2)?;
         if index != 0 {

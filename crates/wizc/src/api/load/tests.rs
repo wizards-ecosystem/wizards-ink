@@ -107,9 +107,9 @@ fn candidate_input(
         return Ok(None);
     }
     Ok(Some(CandidateModule {
-        name: copy_temporary_text(request.control(), &module.name)?,
-        path: copy_temporary_text(request.control(), &module.path)?,
-        source: copy_temporary_text(request.control(), CANDIDATE_CHANGED)?,
+        name: copy_prepaid_text(request.control(), &module.name)?,
+        path: copy_prepaid_text(request.control(), &module.path)?,
+        source: copy_prepaid_text(request.control(), CANDIDATE_CHANGED)?,
     }))
 }
 

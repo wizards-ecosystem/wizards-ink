@@ -45,7 +45,8 @@ use crate::ast;
 use crate::check::Checked;
 use crate::check::types::ModuleId;
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, RetirementPermit, format_owned_text, retire_owned_text, text_eq, u64_len,
+    Budget, PrepaidTextBuffer, RetirementPermit, copy_prepaid_text, format_prepaid_text,
+    retire_owned_text, text_eq, u64_len,
 };
 use crate::compiler_control::{
     CompilerError, CompilerProfile, CompilerRequest, publish_default, publish_under,
@@ -293,7 +294,7 @@ impl Session {
             return Ok(String::new());
         };
         meter.work(u64_len(meter, text.len())?)?;
-        let mut shown = OwnedText::default();
+        let mut shown = PrepaidTextBuffer::default();
         for (index, word) in text.split_whitespace().enumerate() {
             meter.work(1)?;
             if index != 0 {
@@ -630,8 +631,8 @@ impl Session {
                         return Ok(None);
                     }
                     Ok(Some(load::CandidateModule {
-                        name: copy_temporary_text(meter, &module.name)?,
-                        path: copy_temporary_text(meter, &module.path)?,
+                        name: copy_prepaid_text(meter, &module.name)?,
+                        path: copy_prepaid_text(meter, &module.path)?,
                         source: probed
                             .take()
                             .ok_or_else(|| request.fail(CompilerError::Invalidated))?,
@@ -651,7 +652,7 @@ impl Session {
     ) -> Result<AnalysisRole, CompilerError> {
         let meter = request.control();
         let file = project::file_key_in(meter, &self.modules[index].path)?;
-        let selection = format_owned_text(
+        let selection = format_prepaid_text(
             meter,
             format_args!(
                 "{}:{file}:{offset}:{}:{inserted}",
@@ -1000,20 +1001,11 @@ fn materialize_probe_source(
     at: usize,
     inserted: &str,
 ) -> Result<String, CompilerError> {
-    let mut probed = OwnedText::default();
+    let mut probed = PrepaidTextBuffer::default();
     probed.append(meter, &source[..at])?;
     probed.append(meter, inserted)?;
     probed.append(meter, &source[at..])?;
     Ok(probed.into_inner())
-}
-
-fn copy_temporary_text(
-    meter: &(impl Budget + ?Sized),
-    source: &str,
-) -> Result<String, CompilerError> {
-    let mut copied = OwnedText::default();
-    copied.append(meter, source)?;
-    Ok(copied.into_inner())
 }
 
 fn copy_temporary_source_inputs(
@@ -1021,8 +1013,8 @@ fn copy_temporary_source_inputs(
     path: &str,
     source: &str,
 ) -> Result<(String, String), CompilerError> {
-    let path = copy_temporary_text(meter, path)?;
-    let source = copy_temporary_text(meter, source)?;
+    let path = copy_prepaid_text(meter, path)?;
+    let source = copy_prepaid_text(meter, source)?;
     Ok((path, source))
 }
 

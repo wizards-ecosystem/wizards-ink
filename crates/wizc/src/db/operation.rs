@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, copy_owned_text, format_owned_text, next_len, reserve_map,
+    Budget, RetirementPermit, copy_prepaid_text, format_prepaid_text, next_len, reserve_map,
     reserve_set, run_external_callback, text_eq,
 };
 use crate::compiler_control::{
@@ -173,7 +173,7 @@ impl Request {
 
     #[doc(hidden)]
     pub fn copy_temporary_text(&self, text: &str) -> Result<String, CompilerError> {
-        copy_owned_text(&self.control, text)
+        copy_prepaid_text(&self.control, text)
     }
 
     #[doc(hidden)]
@@ -195,7 +195,7 @@ impl Request {
         &self,
         arguments: fmt::Arguments<'_>,
     ) -> Result<String, CompilerError> {
-        format_owned_text(&self.control, arguments)
+        format_prepaid_text(&self.control, arguments)
     }
 
     #[doc(hidden)]

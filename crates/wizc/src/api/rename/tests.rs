@@ -140,10 +140,10 @@ impl Session {
                             failure(meter, "overlapping-renames", "the workspace edits overlap")
                         })?
                     }
-                    None => crate::api::copy_temporary_text(meter, &module.source)?,
+                    None => copy_prepaid_text(meter, &module.source)?,
                 };
                 meter.lookup(IDENTITY_KEY_BYTES)?;
-                let name = copy_owned_text(
+                let name = copy_prepaid_text(
                     meter,
                     changes
                         .get(&Identity::Module(index))
@@ -155,7 +155,7 @@ impl Session {
                 let analyzed = finish_owned(meter, name, analyzed, |meter, name| {
                     retire_text(meter, name)
                 })?;
-                crate::compiler_control::materialize::push_prepared(
+                crate::compiler_control::materialize::push_after_shell_admitted(
                     meter,
                     &mut modules,
                     &mut modules_capacity,
@@ -250,7 +250,7 @@ fn construct_and_discard_nested_rename_owners(
         0,
         MODULE_KEY_BYTES,
     )?;
-    let replacement = copy_owned_text(request.control(), "replacement")?;
+    let replacement = copy_prepaid_text(request.control(), "replacement")?;
     let edit = TextEdit {
         span: Span::new(0, 1),
         replacement,
@@ -274,8 +274,8 @@ fn construct_and_discard_nested_rename_owners(
     let mut renames = Vec::new();
     let mut renames_capacity = 0;
     let rename = FileRename {
-        old_file: copy_owned_text(request.control(), "old.wzi")?,
-        new_file: copy_owned_text(request.control(), "new.wzi")?,
+        old_file: copy_prepaid_text(request.control(), "old.wzi")?,
+        new_file: copy_prepaid_text(request.control(), "new.wzi")?,
         revision: 0,
     };
     push_owned_node(
@@ -431,7 +431,7 @@ fn nonempty_change_map_has_a_hard_pinned_owner_bill() {
     );
     let mut changes = HashMap::new();
     let mut capacity = 0;
-    let name = copy_owned_text(request.control(), "x").unwrap();
+    let name = copy_prepaid_text(request.control(), "x").unwrap();
     insert_change(
         request.control(),
         &mut changes,
@@ -473,7 +473,7 @@ fn duplicate_change_retires_the_rejected_text_owner() {
     let mut changes = HashMap::new();
     let mut capacity = 0;
     for _ in 0..2 {
-        let name = copy_owned_text(request.control(), "x").unwrap();
+        let name = copy_prepaid_text(request.control(), "x").unwrap();
         insert_change(
             request.control(),
             &mut changes,
@@ -516,7 +516,7 @@ fn nonempty_replacement_set_has_a_hard_pinned_owner_bill() {
     );
     let mut values = HashSet::new();
     let mut capacity = 0;
-    let value = copy_owned_text(request.control(), "x").unwrap();
+    let value = copy_prepaid_text(request.control(), "x").unwrap();
     insert_replacement(request.control(), &mut values, &mut capacity, value).unwrap();
     finish_owned(
         request.control(),
@@ -553,7 +553,7 @@ fn occurrence_collection_retires_its_nonempty_role_owner() {
         .unwrap(),
     );
     let mut occurrences = Occurrences::default();
-    let field = copy_owned_text(request.control(), "field").unwrap();
+    let field = copy_prepaid_text(request.control(), "field").unwrap();
     push(
         request.control(),
         &mut occurrences,
@@ -607,7 +607,7 @@ fn text_owner_admission_refuses_before_materialization() {
         .validate()
         .unwrap(),
     );
-    let error = copy_owned_text(request.control(), "x").unwrap_err();
+    let error = copy_prepaid_text(request.control(), "x").unwrap_err();
 
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(request.usage(), CompilerUsage::default());
@@ -628,7 +628,7 @@ fn duplicate_replacement_retires_the_rejected_text_owner() {
     let mut values = HashSet::new();
     let mut capacity = 0;
     for _ in 0..2 {
-        let value = copy_owned_text(request.control(), "x").unwrap();
+        let value = copy_prepaid_text(request.control(), "x").unwrap();
         insert_replacement(request.control(), &mut values, &mut capacity, value).unwrap();
     }
     assert_eq!(values.len(), 1);
@@ -668,7 +668,7 @@ fn sole_replacement_transfers_its_text_owner() {
     );
     let mut values = HashSet::new();
     let mut capacity = 0;
-    let value = copy_owned_text(request.control(), "x").unwrap();
+    let value = copy_prepaid_text(request.control(), "x").unwrap();
     insert_replacement(request.control(), &mut values, &mut capacity, value).unwrap();
     let value = take_replacement(request.control(), values, capacity).unwrap();
 
@@ -692,7 +692,7 @@ fn rejected_replacement_set_retires_every_text_owner() {
     let mut values = HashSet::new();
     let mut capacity = 0;
     for value in ["x", "y"] {
-        let value = copy_owned_text(request.control(), value).unwrap();
+        let value = copy_prepaid_text(request.control(), value).unwrap();
         insert_replacement(request.control(), &mut values, &mut capacity, value).unwrap();
     }
     let before = request.usage();
@@ -768,7 +768,7 @@ fn early_replacement_rejection_retires_current_and_unvisited_buckets() {
     let mut replacements = HashSet::new();
     let mut replacements_capacity = 0;
     for replacement in ["x", "y"] {
-        let replacement = copy_owned_text(request.control(), replacement).unwrap();
+        let replacement = copy_prepaid_text(request.control(), replacement).unwrap();
         insert_replacement(
             request.control(),
             &mut replacements,
@@ -820,7 +820,7 @@ fn text_owners_cover_every_insertion_exit_after_construction() {
             let run = || -> Result<(), CompilerError> {
                 let mut values = HashSet::new();
                 let mut capacity = 0;
-                let value = copy_owned_text(&budget, "x")?;
+                let value = copy_prepaid_text(&budget, "x")?;
                 if before_insert {
                     budget.poll()?;
                 }

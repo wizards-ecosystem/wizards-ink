@@ -17,7 +17,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::RootDatabase;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, copy_owned_text};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, copy_prepaid_text};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
 use crate::db::phase::scan;
@@ -338,7 +338,7 @@ fn format_file_in(
     let meter = request.control();
     if scan::trim(meter, source)?.is_empty() {
         meter.work(u64::from(!source.is_empty()))?;
-        return Ok(copy_owned_text(meter, source)?);
+        return Ok(copy_prepaid_text(meter, source)?);
     }
     let diagnostics = crate::syntax::diagnostics_in(meter, &lexed, &parsed)?;
     if !diagnostics.is_empty() {

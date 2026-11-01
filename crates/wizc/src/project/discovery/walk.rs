@@ -9,7 +9,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::loading::{LoadFailureMode, access};
 use crate::project::paths::{charge_path_retirement_walk, overflow};
 use crate::project::{
-    LoadError, copy_path_with_request, file_key_with_request, format_owned_text,
+    LoadError, copy_path_with_request, file_key_with_request, format_prepaid_text,
     module_path_text_with_request, path_display_with_request, path_extension_is_with_request, read,
     stop_load_error,
 };
@@ -510,7 +510,7 @@ fn not_regular_error(request: &CompilerRequest, path: &Path) -> Result<LoadError
     let meter = request.control();
     LoadError::admit(meter)?;
     let path = path_display_with_request(request, path)?;
-    let message = format_owned_text(meter, format_args!("{path} is not a regular source file"))?;
+    let message = format_prepaid_text(meter, format_args!("{path} is not a regular source file"))?;
     LoadError::finish(meter, "not-regular-file", path, message)
 }
 
@@ -550,12 +550,12 @@ fn no_sources_error(
     LoadError::admit(meter)?;
     let path = path_display_with_request(request, path)?;
     let message = if defaults {
-        format_owned_text(
+        format_prepaid_text(
             meter,
             format_args!("no .wzi files under {path}/src or {path}/tests"),
         )?
     } else {
-        format_owned_text(
+        format_prepaid_text(
             meter,
             format_args!("no .wzi source files found under {path}"),
         )?

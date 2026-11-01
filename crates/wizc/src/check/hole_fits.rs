@@ -1,7 +1,7 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, COLLECTION_SHELL_RETIREMENT_WORK,
-    TEXT_RETIREMENT_WORK, append_owned_text, retire_admitted_collection, retire_collection,
+    TEXT_RETIREMENT_WORK, append_prepaid_text, retire_admitted_collection, retire_collection,
 };
 
 use super::types::Ty;
@@ -27,7 +27,7 @@ impl ChoiceProducer for Controlled<'_> {
         capacity: &mut u64,
         text: &str,
     ) -> Result<(), Self::Error> {
-        append_owned_text(self.0, output, capacity, text)
+        append_prepaid_text(self.0, output, capacity, text)
     }
 }
 

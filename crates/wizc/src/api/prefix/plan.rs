@@ -2,8 +2,8 @@ use crate::api::member_access::innermost_binding;
 use crate::ast::{self, ExprId};
 use crate::check::ModuleTables;
 use crate::compiler_control::materialize::{
-    Budget, copy_owned_text, push_prepaid, retire_collection, retire_owned_text, retire_text,
-    text_eq, u64_len,
+    Budget, copy_prepaid_text, push_admitting_shell, retire_collection, retire_owned_text,
+    retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 use crate::db::AnalysisRole;
@@ -69,7 +69,10 @@ impl Published<'_, '_, '_> {
         let Some(literal) = literal else {
             return Ok(None);
         };
-        Ok(Some((Some(copy_owned_text(meter, literal)?), self.offset)))
+        Ok(Some((
+            Some(copy_prepaid_text(meter, literal)?),
+            self.offset,
+        )))
     }
 
     fn tail_plan(
@@ -105,7 +108,7 @@ impl Published<'_, '_, '_> {
             literal
         };
         let end = self.ast.expr(block).span.end.saturating_sub(1);
-        Ok(Some((Some(copy_owned_text(meter, literal)?), end)))
+        Ok(Some((Some(copy_prepaid_text(meter, literal)?), end)))
     }
 
     fn arm_plan(
@@ -131,7 +134,7 @@ impl Published<'_, '_, '_> {
         let Some(literal) = self.literal_of(slot, matched)? else {
             return Ok(None);
         };
-        Ok(Some((Some(copy_owned_text(meter, literal)?), at)))
+        Ok(Some((Some(copy_prepaid_text(meter, literal)?), at)))
     }
 
     fn type_of(&self, expr: ExprId) -> Result<Option<String>, CompilerError> {
@@ -172,13 +175,13 @@ impl Published<'_, '_, '_> {
                     continue;
                 }
                 let found = Unused {
-                    name: copy_owned_text(meter, &binding.name)?,
+                    name: copy_prepaid_text(meter, &binding.name)?,
                     ty: self.projection.show(&binding.ty)?,
                     from: binding.visible_from,
                     over: binding.over,
                 };
                 meter.admit_retirement(1)?;
-                push_prepaid(meter, unused, capacity, found)?;
+                push_admitting_shell(meter, unused, capacity, found)?;
             }
             Ok(())
         })();
@@ -236,9 +239,9 @@ impl Session {
                     return Ok(None);
                 };
                 meter.admit_retirement(1)?;
-                push_prepaid(meter, &mut fills, &mut fill_capacity, fill)?;
+                push_admitting_shell(meter, &mut fills, &mut fill_capacity, fill)?;
                 meter.admit_retirement(1)?;
-                push_prepaid(meter, &mut probes, &mut probe_capacity, probe)?;
+                push_admitting_shell(meter, &mut probes, &mut probe_capacity, probe)?;
             }
             published.collect_unused(body.start, &mut unused, &mut unused_capacity)?;
             place_uses(
@@ -464,7 +467,7 @@ fn referenced_before(
             if let Some(binding) = innermost_binding(budget, &tables.bindings, name, at, None)? {
                 let declaration = binding.declaration;
                 budget.admit_retirement(1)?;
-                push_prepaid(budget, &mut used, &mut capacity, declaration)?;
+                push_admitting_shell(budget, &mut used, &mut capacity, declaration)?;
             }
         }
         Ok(())
@@ -535,9 +538,9 @@ fn place_uses(
                 }
             }
             if let Some(frame) = tail {
-                let name = copy_owned_text(budget, &binding.name)?;
+                let name = copy_prepaid_text(budget, &binding.name)?;
                 budget.admit_retirement(1)?;
-                push_prepaid(budget, &mut uses, &mut capacity, (frame, name))?;
+                push_admitting_shell(budget, &mut uses, &mut capacity, (frame, name))?;
                 continue;
             }
             let typed = match operand {
@@ -554,7 +557,7 @@ fn place_uses(
             let Some(fill) = fills.first_mut() else {
                 return Err(budget.stop_error(CompilerError::Invalidated));
             };
-            let name = copy_owned_text(budget, &binding.name)?;
+            let name = copy_prepaid_text(budget, &binding.name)?;
             if let Some(previous) = fill.replace(name) {
                 retire_owned_text(budget, previous)?;
             }
@@ -661,7 +664,7 @@ fn fill_slots(
             let literal = literal_for(slot, &expected);
             retire_owned_text(meter, expected)?;
             let fill = if let Some(literal) = literal {
-                Some(copy_owned_text(meter, literal)?)
+                Some(copy_prepaid_text(meter, literal)?)
             } else {
                 let Some((hole, ty)) = projection.hole_at(file, start + 1)? else {
                     return Ok(Err(NO_SKELETON));
@@ -675,7 +678,7 @@ fn fill_slots(
                 return Ok(Err(NO_FILL));
             };
             meter.admit_retirement(1)?;
-            push_prepaid(meter, fills, capacity, Some(fill))?;
+            push_admitting_shell(meter, fills, capacity, Some(fill))?;
         }
         Ok(Ok(()))
     })
@@ -712,7 +715,7 @@ fn read_skeleton_diagnostics(
         }
         if diagnostic.code == "unused-binding" && span.end <= offset {
             meter.admit_retirement(1)?;
-            return push_prepaid(meter, unused, capacity, span);
+            return push_admitting_shell(meter, unused, capacity, span);
         }
         for (number, (slot, start)) in slots(shape).zip(holes).enumerate() {
             meter.work(1)?;
@@ -784,7 +787,7 @@ fn exact_fit(budget: &dyn Budget, fits: &[Fit]) -> Result<Option<String>, Compil
     for fit in fits {
         budget.work(1)?;
         if fit.kind == "exact" && !fit.text.contains(HOLE) {
-            return copy_owned_text(budget, &fit.text).map(Some);
+            return copy_prepaid_text(budget, &fit.text).map(Some);
         }
     }
     Ok(None)
@@ -822,13 +825,13 @@ fn unused_bindings(
                     continue;
                 }
                 let unused = Unused {
-                    name: copy_owned_text(budget, &binding.name)?,
+                    name: copy_prepaid_text(budget, &binding.name)?,
                     ty: projection.show(&binding.ty)?,
                     from: binding.visible_from,
                     over: binding.over,
                 };
                 budget.admit_retirement(1)?;
-                push_prepaid(budget, &mut found, &mut capacity, unused)?;
+                push_admitting_shell(budget, &mut found, &mut capacity, unused)?;
                 break;
             }
         }

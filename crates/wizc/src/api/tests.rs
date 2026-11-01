@@ -73,7 +73,7 @@ fn collect_probe_modules(
                 .take()
                 .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
         } else {
-            copy_temporary_text(meter, &module.source)?
+            copy_prepaid_text(meter, &module.source)?
         };
         project::admit_module_data_owner(request)?;
         let module = analyze(module, source)?;

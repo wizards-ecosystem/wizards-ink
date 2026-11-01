@@ -17,7 +17,7 @@ use crate::check::effects::EffectId;
 use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    copy_owned_text, finish_owned, format_owned_text, next_len, reserve_map,
+    copy_prepaid_text, finish_owned, format_prepaid_text, next_len, reserve_map,
     retire_aggregate_owner, retire_collection, retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
@@ -369,7 +369,7 @@ impl Session {
                 &mut changes,
                 &mut changes_capacity,
                 identity,
-                copy_owned_text(meter, new_name)?,
+                copy_prepaid_text(meter, new_name)?,
             )?;
             self.materialize_change(
                 request,
@@ -558,7 +558,7 @@ impl Session {
                     .ok_or_else(|| budget.overflow_error())?,
             )?;
             if !canonical || crate::syntax::token::keyword(new_name).is_some() {
-                let message = format_owned_text(
+                let message = format_prepaid_text(
                     budget,
                     format_args!(
                         "`{new_name}` is not a canonical, unreserved name for this declaration"
@@ -667,7 +667,7 @@ impl Session {
         for (module, bucket) in ordered {
             budget.work(1)?;
             let value = WorkspaceEdits {
-                file: copy_owned_text(budget, &self.modules[module].path)?,
+                file: copy_prepaid_text(budget, &self.modules[module].path)?,
                 revision: self.revisions[module],
                 edits: bucket.values,
             };
@@ -684,7 +684,7 @@ impl Session {
     ) -> Result<Option<FileRename>, RenameError> {
         let meter = request.control();
         let old_file = &self.modules[index].path;
-        let file_name = format_owned_text(meter, format_args!("{new_name}.wzi"))?;
+        let file_name = format_prepaid_text(meter, format_args!("{new_name}.wzi"))?;
         let new = project::replace_file_name_with_request(
             request,
             Path::new(old_file),
@@ -737,7 +737,7 @@ impl Session {
                 Ok(()) => destination_exists = true,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    let message = format_owned_text(
+                    let message = format_prepaid_text(
                         meter,
                         format_args!(
                             "cannot inspect rename destination {}: {error}",
@@ -752,7 +752,7 @@ impl Session {
             meter.poll()?;
         }
         if destination_exists {
-            let message = format_owned_text(
+            let message = format_prepaid_text(
                 meter,
                 format_args!(
                     "cannot rename {old_file} to {new_file} because the destination exists"
@@ -763,7 +763,7 @@ impl Session {
             return Err(failure);
         }
         Ok(Some(FileRename {
-            old_file: copy_owned_text(meter, old_file)?,
+            old_file: copy_prepaid_text(meter, old_file)?,
             new_file,
             revision: self.revisions[index],
         }))
@@ -813,7 +813,7 @@ fn publish_rename_result<T>(
 }
 
 fn failure(budget: &dyn Budget, code: &'static str, message: &str) -> RenameError {
-    match admit_aggregate_owner(budget).and_then(|()| copy_owned_text(budget, message)) {
+    match admit_aggregate_owner(budget).and_then(|()| copy_prepaid_text(budget, message)) {
         Ok(message) => RenameError::Rejected(RenameFailure { code, message }),
         Err(error) => RenameError::Compiler(error),
     }
@@ -978,7 +978,7 @@ fn token_replacement(
         matches!(role, Role::ShorthandField { .. })
     })?;
     if let (Some(explicit), Some(field)) = (renamed_explicit, renamed_field) {
-        let replacement = format_owned_text(budget, format_args!("{field}: {explicit}"))?;
+        let replacement = format_prepaid_text(budget, format_args!("{field}: {explicit}"))?;
         insert_replacement(
             budget,
             &mut replacements,
@@ -1000,13 +1000,13 @@ fn token_replacement(
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         let replacement = match &occurrence.role {
             Role::Token | Role::Alias { .. } | Role::ImplicitImport { .. } => {
-                copy_owned_text(budget, new_name)?
+                copy_prepaid_text(budget, new_name)?
             }
             Role::ShorthandExplicit { field } => {
-                format_owned_text(budget, format_args!("{field}: {new_name}"))?
+                format_prepaid_text(budget, format_args!("{field}: {new_name}"))?
             }
             Role::ShorthandField { explicit } => {
-                format_owned_text(budget, format_args!("{new_name}: {explicit}"))?
+                format_prepaid_text(budget, format_args!("{new_name}: {explicit}"))?
             }
         };
         insert_replacement(
