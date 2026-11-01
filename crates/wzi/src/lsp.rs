@@ -1,15 +1,5 @@
 //! `wzi lsp`: the Language Server Protocol over the same queries.
-//!
-//! LSP is a shape, not a source of truth: every answer below is one call into
-//! [`crate::queries`], translated into what an editor expects. Nothing here
-//! knows anything the CLI does not.
-//!
-//! Two translations are the server's own work and nobody else's. Positions
-//! cross the wire in **UTF-16** code units, which is what LSP counts by
-//! default and what the compiler does not, so every position converts in and
-//! every range converts out. And a URI is not a path: it arrives
-//! percent-encoded and has to leave that way, or a client matching documents
-//! by string drops the diagnostics on the floor.
+//! Positions convert between UTF-16 and bytes here, and a URI leaves with the spelling it arrived in.
 
 #[path = "lsp/documents.rs"]
 mod documents;
@@ -26,6 +16,7 @@ mod transport;
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -35,13 +26,13 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::queries::{QueryError, Service, prepare_query_error, request_error};
 
 use documents::{
-    DocumentChange, DocumentState, copy_document_maps, insert_text_entry, insert_version_entry,
-    prepare_documents, publish, remove_entry,
+    DocumentChange, DocumentState, StagedDocumentMaps, copy_document_maps, insert_text_entry,
+    insert_version_entry, prepare_documents, publish, remove_entry,
 };
 use features::{
     CompletionOwners, FormattedDocument, code_actions, completion_items, definition_location,
-    fitting, formatted_edit, lsp_position, member_context, prefix_at, rename_at, selected_position,
-    workspace_edit,
+    formatted_document, formatted_edit, lsp_position, member_context, nameable_completion_owners,
+    prefix_at, rename_at, selected_position, workspace_edit,
 };
 use identity::{
     document_version_with_request, document_with_request, root_path_with_request,
@@ -60,6 +51,517 @@ use transport::{
     write_prepared_message,
 };
 
+struct Server<'out> {
+    out: &'out mut dyn Write,
+    published_uris: HashMap<String, String>,
+    document_uris: HashMap<String, String>,
+    versions: HashMap<String, i64>,
+    service: Service,
+    client_capabilities: ClientCapabilities,
+    initialized: bool,
+    client_initialized: bool,
+    shutting_down: bool,
+}
+
+impl<'out> Server<'out> {
+    fn new(out: &'out mut dyn Write) -> Self {
+        Self {
+            out,
+            published_uris: HashMap::new(),
+            document_uris: HashMap::new(),
+            versions: HashMap::new(),
+            service: Service::new(),
+            client_capabilities: ClientCapabilities::default(),
+            initialized: false,
+            client_initialized: false,
+            shutting_down: false,
+        }
+    }
+
+    fn lifecycle_refusal(&self, method: &str) -> Option<(i32, &'static str)> {
+        if self.shutting_down && method != "exit" {
+            return Some((-32600, "the server is shutting down"));
+        }
+        if self.initialized
+            && !self.client_initialized
+            && !matches!(method, "initialize" | "initialized" | "shutdown" | "exit")
+        {
+            return Some((-32002, "the client has not sent `initialized`"));
+        }
+        if !self.initialized && !matches!(method, "initialize" | "exit") {
+            return Some((-32002, "the server is not initialized"));
+        }
+        None
+    }
+
+    fn dispatch(
+        &mut self,
+        request: &CompilerRequest,
+        method: &str,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<ControlFlow<()>> {
+        match method {
+            "$/cancelRequest" => {}
+            "initialize" => self.initialize(request, id, params)?,
+            "initialized" => self.client_sent_initialized(request)?,
+            "shutdown" => {
+                self.shutting_down = true;
+                reply(self.out, id, ())?;
+            }
+            "exit" => {
+                return if self.shutting_down {
+                    Ok(ControlFlow::Break(()))
+                } else {
+                    Err(std::io::Error::other("exit without shutdown"))
+                };
+            }
+            "textDocument/didOpen" => self.did_open(request, params)?,
+            "textDocument/didChange" => self.did_change(request, params)?,
+            "textDocument/didSave" => self.did_save(request, params)?,
+            "textDocument/didClose" => self.did_close(request, params)?,
+            "textDocument/hover" => self.hover(request, id, params)?,
+            "textDocument/definition" => self.definition(request, id, params)?,
+            "textDocument/rename" => self.rename(request, id, params)?,
+            "textDocument/completion" => self.completion(request, id, params)?,
+            "textDocument/codeAction" => self.code_action(request, id, params)?,
+            "textDocument/formatting" => self.formatting(request, id, params)?,
+            _ => {
+                if let Some(id) = id {
+                    error(self.out, &id, -32601, &format!("no method `{method}`"))?;
+                }
+            }
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    fn initialize(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        if self.initialized {
+            if let Some(id) = id {
+                error(self.out, &id, -32600, "the server is already initialized")?;
+            }
+            return Ok(());
+        }
+        if id.is_none() {
+            return error(
+                self.out,
+                &Value::Null,
+                -32600,
+                "initialize must be a request",
+            );
+        }
+        let capabilities = match ClientCapabilities::from_initialize_with_request(request, params) {
+            Ok(capabilities) => capabilities,
+            Err(error) => return publish_query_failed(self.out, request, id, error),
+        };
+        let root = match root_path_with_request(request, params) {
+            Ok(root) => root,
+            Err(error) => return publish_query_failed(self.out, request, id, error),
+        };
+        let result = initialize_result(capabilities);
+        match prepare_initialize(
+            request,
+            &mut self.service,
+            root.as_deref(),
+            id.as_ref(),
+            &result,
+        ) {
+            Ok((response, warning)) => {
+                self.client_capabilities = capabilities;
+                self.initialized = true;
+                if let Some(body) = response {
+                    write_prepared_message(self.out, &body)?;
+                }
+                if let Some(body) = warning {
+                    write_prepared_message(self.out, &body)?;
+                }
+                Ok(())
+            }
+            Err(error) => publish_query_request_failed(self.out, request, id, error),
+        }
+    }
+
+    fn client_sent_initialized(&mut self, request: &CompilerRequest) -> std::io::Result<()> {
+        if self.client_initialized {
+            return self.notify_failure(
+                request,
+                "client initialization failed",
+                request_error(
+                    request,
+                    format_args!("the client sent `initialized` more than once"),
+                ),
+            );
+        }
+        self.client_initialized = publish(
+            request,
+            &mut self.service,
+            self.out,
+            &mut self.document_uris,
+            &mut self.versions,
+            &mut self.published_uris,
+        )?;
+        Ok(())
+    }
+
+    fn did_open(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
+        const REFUSED: &str = "document was not opened";
+        let (uri, path) = match document_with_request(request, params) {
+            Ok(document) => document,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let (text, version) = match opened_text_and_version(request, params) {
+            Ok(opened) => opened,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let key = match version_key_with_request(request, &path) {
+            Ok(key) => key,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        if let Err(failure) = refuse_reopening(request, &self.versions, &key) {
+            return self.notify_failure(request, REFUSED, failure);
+        }
+        let staged = (|| {
+            let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
+            insert_text_entry(
+                request,
+                &mut staged,
+                request.copy_temporary_text(&key)?,
+                uri,
+            )?;
+            insert_version_entry(request, &mut staged, key, version)?;
+            Ok::<_, QueryError>(staged)
+        })();
+        let change = DocumentChange::Open {
+            file: &path,
+            source: text,
+        };
+        self.apply_change(request, change, staged, "document reload failed")
+    }
+
+    fn did_change(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
+        const REFUSED: &str = "document was not changed";
+        let (_, path) = match document_with_request(request, params) {
+            Ok(document) => document,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let key = match version_key_with_request(request, &path) {
+            Ok(key) => key,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let (version, text) = match changed_version_and_text(request, &self.versions, &key, params)
+        {
+            Ok(changed) => changed,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let staged = (|| {
+            let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
+            insert_version_entry(request, &mut staged, key, version)?;
+            Ok::<_, QueryError>(staged)
+        })();
+        match text {
+            Some(source) => {
+                let change = DocumentChange::Open {
+                    file: &path,
+                    source,
+                };
+                self.apply_change(request, change, staged, "document reload failed")
+            }
+            None => self.apply_change(
+                request,
+                DocumentChange::Unchanged,
+                staged,
+                "diagnostics were not published",
+            ),
+        }
+    }
+
+    fn did_save(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
+        const REFUSED: &str = "document was not saved";
+        let (_, path) = match document_with_request(request, params) {
+            Ok(document) => document,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let key = match version_key_with_request(request, &path) {
+            Ok(key) => key,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let change = match saved_change(request, &self.versions, &key, &path, params) {
+            Ok(change) => change,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let staged = copy_document_maps(request, &self.document_uris, &self.versions);
+        self.apply_change(request, change, staged, "document save reload failed")
+    }
+
+    fn did_close(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
+        const REFUSED: &str = "document was not closed";
+        let (_, path) = match document_with_request(request, params) {
+            Ok(document) => document,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        let key = match version_key_with_request(request, &path) {
+            Ok(key) => key,
+            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+        };
+        if let Err(failure) = require_closable(request, &self.document_uris, &self.versions, &key) {
+            return self.notify_failure(request, REFUSED, failure);
+        }
+        let staged = (|| {
+            let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
+            remove_entry(
+                request,
+                &mut staged.document_uris,
+                &mut staged.precharged_entries,
+                &key,
+            )?;
+            remove_entry(
+                request,
+                &mut staged.versions,
+                &mut staged.precharged_entries,
+                &key,
+            )?;
+            Ok::<_, QueryError>(staged)
+        })();
+        let change = DocumentChange::Close { file: &path };
+        self.apply_change(request, change, staged, "document close failed")
+    }
+
+    fn apply_change(
+        &mut self,
+        request: &CompilerRequest,
+        change: DocumentChange<'_>,
+        staged: Result<StagedDocumentMaps, QueryError>,
+        failed: &str,
+    ) -> std::io::Result<()> {
+        let prepared = staged.and_then(|staged| {
+            prepare_documents(
+                request,
+                &mut self.service,
+                change,
+                staged,
+                DocumentState::new(&self.document_uris, &self.versions, &self.published_uris),
+            )
+        });
+        match prepared {
+            Ok(prepared) => prepared.commit(
+                self.out,
+                &mut self.document_uris,
+                &mut self.versions,
+                &mut self.published_uris,
+            ),
+            Err(failure) => self.notify_failure(request, failed, failure),
+        }
+    }
+
+    fn notify_failure(
+        &mut self,
+        request: &CompilerRequest,
+        context: &str,
+        failure: QueryError,
+    ) -> std::io::Result<()> {
+        publish_notification_failure(self.out, request, context, failure)
+    }
+
+    fn hover(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        let position = match lsp_position(request, params) {
+            Ok(position) => position,
+            Err(message) => return publish_query_failed(self.out, request, id, message),
+        };
+        let hover =
+            selected_position(request, &self.service, &position).and_then(|(session, offset)| {
+                session
+                    .hover_with_request(request, &position.path, offset)
+                    .map_err(QueryError::from)
+            });
+        match hover {
+            Ok(None) => publish_reply(self.out, request, id, ()),
+            Ok(Some(hover)) => {
+                publish_temporary_reply(self.out, request, id, hover, |hover, id| {
+                    prepare_reply(
+                        request,
+                        id,
+                        &HoverReply {
+                            contents: MarkupContent {
+                                kind: "markdown",
+                                value: HoverText(hover),
+                            },
+                        },
+                    )
+                })
+            }
+            Err(message) => publish_query_failed(self.out, request, id, message),
+        }
+    }
+
+    fn definition(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        let position = match lsp_position(request, params) {
+            Ok(position) => position,
+            Err(message) => return publish_query_failed(self.out, request, id, message),
+        };
+        let definition =
+            selected_position(request, &self.service, &position).and_then(|(session, offset)| {
+                session
+                    .definition_with_request(request, &position.path, offset)
+                    .map_err(QueryError::from)
+            });
+        match definition {
+            Ok(None) => publish_reply(self.out, request, id, ()),
+            Ok(Some(location)) => {
+                publish_temporary_reply(self.out, request, id, location, |location, id| {
+                    let reply =
+                        definition_location(request, &self.service, &self.document_uris, location)?;
+                    prepare_reply(request, id, &reply)
+                })
+            }
+            Err(message) => publish_query_failed(self.out, request, id, message),
+        }
+    }
+
+    fn rename(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        match rename_at(request, &self.service, params) {
+            Ok(change) => publish_temporary_reply(self.out, request, id, change, |change, id| {
+                let edit = workspace_edit(
+                    request,
+                    &self.service,
+                    &self.versions,
+                    &self.document_uris,
+                    self.client_capabilities,
+                    change,
+                )?;
+                prepare_reply(request, id, &edit)
+            }),
+            Err(message) => publish_query_failed(self.out, request, id, message),
+        }
+    }
+
+    fn completion(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        let position = match lsp_position(request, params) {
+            Ok(position) => position,
+            Err(message) => return publish_query_failed(self.out, request, id, message),
+        };
+        // A member position with no legal candidates is `Some` of nothing, not a position elsewhere.
+        let member_context = match member_context(request, &self.service, &position) {
+            Ok(context) => context,
+            Err(message) => return publish_query_failed(self.out, request, id, message),
+        };
+        let mut owners = if let Some(symbols) = member_context {
+            CompletionOwners {
+                symbols,
+                ranked: Vec::new(),
+                prefix: None,
+            }
+        } else {
+            match nameable_completion_owners(request, &self.service, &position) {
+                Ok(owners) => owners,
+                Err(message) => {
+                    return publish_query_request_failed(self.out, request, id, message);
+                }
+            }
+        };
+        let prefix = if self.client_capabilities.prefix_typability {
+            prefix_at(request, &self.service, &position)
+        } else {
+            Ok(None)
+        };
+        match prefix {
+            Ok(prefix) => owners.prefix = prefix,
+            Err(message) => {
+                let failure = match owners.retire_with_request(request) {
+                    Ok(()) => message,
+                    Err(error) => QueryError::Compiler(error),
+                };
+                return publish_query_request_failed(self.out, request, id, failure);
+            }
+        }
+        publish_temporary_reply(self.out, request, id, owners, |owners, id| {
+            let items = completion_items(
+                request,
+                &owners.symbols,
+                &owners.ranked,
+                self.client_capabilities,
+            )?;
+            prepare_reply(
+                request,
+                id,
+                &CompletionReply {
+                    incomplete: false,
+                    items: &items,
+                    prefix_typability: owners.prefix.as_ref(),
+                },
+            )
+        })
+    }
+
+    fn code_action(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        if !self.client_capabilities.code_action_literals {
+            return publish_reply(self.out, request, id, &[] as &[CodeAction]);
+        }
+        match code_actions(request, &self.service, &self.document_uris, params) {
+            Ok(actions) => publish_reply(self.out, request, id, &actions),
+            Err(message) => publish_query_failed(self.out, request, id, message),
+        }
+    }
+
+    fn formatting(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        let path = match document_with_request(request, params) {
+            Ok((_, path)) => path,
+            Err(message) => return publish_query_failed(self.out, request, id, message),
+        };
+        match formatted_document(request, &self.service, &path) {
+            Ok(FormattedDocument::Text(text)) => {
+                publish_temporary_reply(self.out, request, id, text, |text, id| {
+                    let edit = formatted_edit(request, &self.service, &path, text)?;
+                    prepare_reply(request, id, &[edit])
+                })
+            }
+            Ok(FormattedDocument::Missing) => {
+                publish_request_failed(self.out, request, id, "the formatted document is not open")
+            }
+            Ok(FormattedDocument::Diagnostics(diagnostics)) => {
+                publish_temporary_reply(self.out, request, id, diagnostics, |_, id| {
+                    prepare_reply(request, id, &())
+                })
+            }
+            Err(message) => publish_query_request_failed(self.out, request, id, message),
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn run(
     input: impl BufRead + Send + 'static,
@@ -75,34 +577,25 @@ pub(crate) fn run_with_profile(
 ) -> std::io::Result<()> {
     #[cfg(feature = "stack-profile")]
     wizc::stack_profile::sample("service.lsp");
-    let mut service = Service::new();
-    let mut versions = HashMap::new();
-    let mut document_uris = HashMap::new();
-    let mut published_uris = HashMap::new();
-    let mut client_capabilities = ClientCapabilities::default();
-    let mut initialized = false;
-    let mut client_initialized = false;
-    let mut shutting_down = false;
+    let mut server = Server::new(out);
     let cancellations = Arc::new(Cancellations::default());
     let frames = read_frames(input, Arc::clone(&cancellations))?;
     loop {
         let message = match frames.recv() {
             Frame::Message(message, _) => message,
             Frame::Eof => return Ok(()),
-            // A bad frame is not a reason to vanish: an editor cannot tell a
-            // crashed server from a quiet one.
             Frame::Malformed(why) => {
-                error(out, Value::Null, -32700, &why)?;
+                error(server.out, &Value::Null, -32700, &why)?;
                 continue;
             }
             Frame::Unrecoverable(why) => {
-                error(out, Value::Null, -32700, &why)?;
+                error(server.out, &Value::Null, -32700, &why)?;
                 return Ok(());
             }
             Frame::Overloaded => {
                 error(
-                    out,
-                    Value::Null,
+                    server.out,
+                    &Value::Null,
                     -32000,
                     "the LSP request backlog limit was exceeded",
                 )?;
@@ -113,84 +606,28 @@ pub(crate) fn run_with_profile(
         let MessageParts { id, method, params } = match message_parts(message) {
             Ok(parts) => parts,
             Err(failure) => {
-                error(out, failure.id, failure.code, failure.message)?;
+                error(server.out, &failure.id, failure.code, failure.message)?;
                 continue;
             }
         };
         let queued = id.as_ref().map(|id| cancellations.queued(id));
-
-        let known_notification = notification_method(&method);
-        let known_request = request_method(&method);
-        if known_notification && id.is_some() {
-            error(
-                out,
-                id.clone().unwrap_or(Value::Null),
-                -32600,
-                &format!("`{method}` is a notification and must not carry an id"),
-            )?;
+        if refuse_misshapen_message(server.out, &method, id.as_ref(), &params)? {
             continue;
         }
-        if known_request && id.is_none() {
-            continue;
-        }
-        if !params.is_object() && !params.is_array() {
-            if let Some(id) = id {
-                error(out, id, -32602, "LSP method parameters must be structured")?;
-            } else if known_notification {
-                show_error(out, "notification parameters must be structured")?;
+        if let Some((code, message)) = server.lifecycle_refusal(&method) {
+            if let Some(id) = &id {
+                error(server.out, id, code, message)?;
             }
             continue;
         }
-        if params.is_array() && (known_request || known_notification) {
-            if let Some(id) = id {
-                error(
-                    out,
-                    id,
-                    -32602,
-                    "standard LSP method parameters must be an object",
-                )?;
-            } else {
-                show_error(
-                    out,
-                    "standard LSP notification parameters must be an object",
-                )?;
-            }
-            continue;
-        }
-
-        if shutting_down && method != "exit" {
-            if let Some(id) = id {
-                error(out, id, -32600, "the server is shutting down")?;
-            }
-            continue;
-        }
-        if initialized
-            && !client_initialized
-            && method != "initialize"
-            && method != "initialized"
-            && method != "shutdown"
-            && method != "exit"
-        {
-            if let Some(id) = id {
-                error(out, id, -32002, "the client has not sent `initialized`")?;
-            }
-            continue;
-        }
-        if !initialized && method != "initialize" && method != "exit" {
-            if let Some(id) = id {
-                error(out, id, -32002, "the server is not initialized")?;
-            }
-            continue;
-        }
-
         let request = CompilerRequest::new(profile);
         let _in_flight = match queued {
             Some(queued) => match queued.begin(request.cancel_handle()) {
                 Ok(in_flight) => Some(in_flight),
                 Err(()) => {
                     error(
-                        out,
-                        id.clone().unwrap_or(Value::Null),
+                        server.out,
+                        id.as_ref().unwrap_or(&Value::Null),
                         -32800,
                         "the request was cancelled",
                     )?;
@@ -199,796 +636,8 @@ pub(crate) fn run_with_profile(
             },
             None => None,
         };
-        match method.as_str() {
-            "$/cancelRequest" => {}
-            "initialize" => {
-                if initialized {
-                    if let Some(id) = id {
-                        error(out, id, -32600, "the server is already initialized")?;
-                    }
-                    continue;
-                }
-                if id.is_none() {
-                    error(out, Value::Null, -32600, "initialize must be a request")?;
-                    continue;
-                }
-                let capabilities =
-                    match ClientCapabilities::from_initialize_with_request(&request, &params) {
-                        Ok(capabilities) => capabilities,
-                        Err(error) => {
-                            publish_query_failed(out, &request, id, error)?;
-                            continue;
-                        }
-                    };
-                let root = match root_path_with_request(&request, &params) {
-                    Ok(root) => root,
-                    Err(error) => {
-                        publish_query_failed(out, &request, id, error)?;
-                        continue;
-                    }
-                };
-                let result = initialize_result(capabilities);
-                match prepare_initialize(
-                    &request,
-                    &mut service,
-                    root.as_deref(),
-                    id.as_ref(),
-                    &result,
-                ) {
-                    Ok((response, warning)) => {
-                        client_capabilities = capabilities;
-                        initialized = true;
-                        if let Some(body) = response {
-                            write_prepared_message(out, &body)?;
-                        }
-                        if let Some(body) = warning {
-                            write_prepared_message(out, &body)?;
-                        }
-                    }
-                    Err(error) => publish_query_request_failed(out, &request, id, error)?,
-                }
-            }
-            "initialized" => {
-                if client_initialized {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "client initialization failed",
-                        request_error(
-                            &request,
-                            format_args!("the client sent `initialized` more than once"),
-                        ),
-                    )?;
-                    continue;
-                }
-                client_initialized = publish(
-                    &request,
-                    &mut service,
-                    out,
-                    &mut document_uris,
-                    &mut versions,
-                    &mut published_uris,
-                )?;
-            }
-            "shutdown" => {
-                shutting_down = true;
-                reply(out, id, ())?;
-            }
-            // LSP: exiting without a `shutdown` first is a failure.
-            "exit" => {
-                return if shutting_down {
-                    Ok(())
-                } else {
-                    Err(std::io::Error::other("exit without shutdown"))
-                };
-            }
-            "textDocument/didOpen" => {
-                let (uri, path) = match document_with_request(&request, &params) {
-                    Ok(document) => document,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not opened",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                let Some(text) = params.pointer("/textDocument/text").and_then(Value::as_str)
-                else {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not opened",
-                        request_error(&request, format_args!("didOpen needs textDocument.text")),
-                    )?;
-                    continue;
-                };
-                if !params
-                    .pointer("/textDocument/languageId")
-                    .is_some_and(Value::is_string)
-                {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not opened",
-                        request_error(
-                            &request,
-                            format_args!("didOpen needs textDocument.languageId"),
-                        ),
-                    )?;
-                    continue;
-                }
-                let version = match document_version_with_request(&request, &params) {
-                    Ok(version) => version,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not opened",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                let key = match version_key_with_request(&request, &path) {
-                    Ok(key) => key,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not opened",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                if let Err(failure) =
-                    request_size(&request, key.len()).and_then(|length| request.lookup(length))
-                {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not opened",
-                        QueryError::Compiler(failure),
-                    )?;
-                    continue;
-                }
-                if versions.contains_key(&key) {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not opened",
-                        request_error(&request, format_args!("it is already open")),
-                    )?;
-                    continue;
-                }
-                let next = (|| {
-                    let mut staged = copy_document_maps(&request, &document_uris, &versions)?;
-                    insert_text_entry(
-                        &request,
-                        &mut staged,
-                        request.copy_temporary_text(&key)?,
-                        uri,
-                    )?;
-                    insert_version_entry(&request, &mut staged, key, version)?;
-                    Ok::<_, QueryError>(staged)
-                })();
-                let prepared = next.and_then(|staged| {
-                    prepare_documents(
-                        &request,
-                        &mut service,
-                        DocumentChange::Open {
-                            file: &path,
-                            source: text,
-                        },
-                        staged,
-                        DocumentState::new(&document_uris, &versions, &published_uris),
-                    )
-                });
-                match prepared {
-                    Ok(prepared) => prepared.commit(
-                        out,
-                        &mut document_uris,
-                        &mut versions,
-                        &mut published_uris,
-                    )?,
-                    Err(failure) => publish_notification_failure(
-                        out,
-                        &request,
-                        "document reload failed",
-                        failure,
-                    )?,
-                }
-            }
-            "textDocument/didChange" => {
-                let (_, path) = match document_with_request(&request, &params) {
-                    Ok(document) => document,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not changed",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                let key = match version_key_with_request(&request, &path) {
-                    Ok(key) => key,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not changed",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                if let Err(failure) =
-                    request_size(&request, key.len()).and_then(|length| request.lookup(length))
-                {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not changed",
-                        QueryError::Compiler(failure),
-                    )?;
-                    continue;
-                }
-                let Some(current_version) = versions.get(&key).copied() else {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not changed",
-                        request_error(&request, format_args!("it is not open")),
-                    )?;
-                    continue;
-                };
-                let version = match document_version_with_request(&request, &params) {
-                    Ok(version) => version,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not changed",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                if version <= current_version {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not changed",
-                        request_error(
-                            &request,
-                            format_args!("version {version} does not follow {current_version}"),
-                        ),
-                    )?;
-                    continue;
-                }
-                // Full sync makes an empty change list a no-op. Every event
-                // must be a complete replacement; if there are several, the
-                // last is the state the client finished with.
-                let Some(changes) = params.get("contentChanges").and_then(Value::as_array) else {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not changed",
-                        request_error(&request, format_args!("didChange needs contentChanges")),
-                    )?;
-                    continue;
-                };
-                if changes.is_empty() {
-                    let next = (|| {
-                        let mut staged = copy_document_maps(&request, &document_uris, &versions)?;
-                        insert_version_entry(&request, &mut staged, key, version)?;
-                        Ok::<_, QueryError>(staged)
-                    })();
-                    let prepared = next.and_then(|staged| {
-                        prepare_documents(
-                            &request,
-                            &mut service,
-                            DocumentChange::Unchanged,
-                            staged,
-                            DocumentState::new(&document_uris, &versions, &published_uris),
-                        )
-                    });
-                    match prepared {
-                        Ok(prepared) => prepared.commit(
-                            out,
-                            &mut document_uris,
-                            &mut versions,
-                            &mut published_uris,
-                        )?,
-                        Err(failure) => publish_notification_failure(
-                            out,
-                            &request,
-                            "diagnostics were not published",
-                            failure,
-                        )?,
-                    }
-                    continue;
-                }
-                let mut invalid_change = None;
-                for change in changes {
-                    if let Err(failure) = request.work(1) {
-                        invalid_change = Some(QueryError::Compiler(failure));
-                        break;
-                    }
-                    if change.get("range").is_some() || !change["text"].is_string() {
-                        invalid_change = Some(request_error(
-                            &request,
-                            format_args!("the server accepts only full-document changes"),
-                        ));
-                        break;
-                    }
-                }
-                if let Some(failure) = invalid_change {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not changed",
-                        failure,
-                    )?;
-                    continue;
-                }
-                let text = changes
-                    .last()
-                    .and_then(|change| change["text"].as_str())
-                    .expect("validated full-document change");
-                let next = (|| {
-                    let mut staged = copy_document_maps(&request, &document_uris, &versions)?;
-                    insert_version_entry(&request, &mut staged, key, version)?;
-                    Ok::<_, QueryError>(staged)
-                })();
-                let prepared = next.and_then(|staged| {
-                    prepare_documents(
-                        &request,
-                        &mut service,
-                        DocumentChange::Open {
-                            file: &path,
-                            source: text,
-                        },
-                        staged,
-                        DocumentState::new(&document_uris, &versions, &published_uris),
-                    )
-                });
-                match prepared {
-                    Ok(prepared) => prepared.commit(
-                        out,
-                        &mut document_uris,
-                        &mut versions,
-                        &mut published_uris,
-                    )?,
-                    Err(failure) => publish_notification_failure(
-                        out,
-                        &request,
-                        "document reload failed",
-                        failure,
-                    )?,
-                }
-            }
-            "textDocument/didSave" => {
-                let (_, path) = match document_with_request(&request, &params) {
-                    Ok(document) => document,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not saved",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                let key = match version_key_with_request(&request, &path) {
-                    Ok(key) => key,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not saved",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                if let Err(failure) =
-                    request_size(&request, key.len()).and_then(|length| request.lookup(length))
-                {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not saved",
-                        QueryError::Compiler(failure),
-                    )?;
-                    continue;
-                }
-                if !versions.contains_key(&key) {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not saved",
-                        request_error(&request, format_args!("it is not open")),
-                    )?;
-                    continue;
-                }
-                let change = match params.get("text") {
-                    Some(Value::String(text)) => DocumentChange::Open {
-                        file: &path,
-                        source: text,
-                    },
-                    Some(_) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not saved",
-                            request_error(&request, format_args!("text must be a string")),
-                        )?;
-                        continue;
-                    }
-                    None => DocumentChange::Unchanged,
-                };
-                let copied = copy_document_maps(&request, &document_uris, &versions);
-                let prepared = copied.and_then(|staged| {
-                    prepare_documents(
-                        &request,
-                        &mut service,
-                        change,
-                        staged,
-                        DocumentState::new(&document_uris, &versions, &published_uris),
-                    )
-                });
-                match prepared {
-                    Ok(prepared) => prepared.commit(
-                        out,
-                        &mut document_uris,
-                        &mut versions,
-                        &mut published_uris,
-                    )?,
-                    Err(failure) => publish_notification_failure(
-                        out,
-                        &request,
-                        "document save reload failed",
-                        failure,
-                    )?,
-                }
-            }
-            "textDocument/didClose" => {
-                let (_, path) = match document_with_request(&request, &params) {
-                    Ok(document) => document,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not closed",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                let key = match version_key_with_request(&request, &path) {
-                    Ok(key) => key,
-                    Err(failure) => {
-                        publish_notification_failure(
-                            out,
-                            &request,
-                            "document was not closed",
-                            failure,
-                        )?;
-                        continue;
-                    }
-                };
-                if let Err(failure) =
-                    request_size(&request, key.len()).and_then(|length| request.lookup(length))
-                {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not closed",
-                        QueryError::Compiler(failure),
-                    )?;
-                    continue;
-                }
-                if !versions.contains_key(&key) {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not closed",
-                        request_error(&request, format_args!("it is not open")),
-                    )?;
-                    continue;
-                }
-                if let Err(failure) =
-                    request_size(&request, key.len()).and_then(|length| request.lookup(length))
-                {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not closed",
-                        QueryError::Compiler(failure),
-                    )?;
-                    continue;
-                }
-                if !document_uris.contains_key(&key) {
-                    publish_notification_failure(
-                        out,
-                        &request,
-                        "document was not closed",
-                        request_error(&request, format_args!("its open URI is missing")),
-                    )?;
-                    continue;
-                }
-                let next = (|| {
-                    let mut staged = copy_document_maps(&request, &document_uris, &versions)?;
-                    remove_entry(
-                        &request,
-                        &mut staged.document_uris,
-                        &mut staged.precharged_entries,
-                        &key,
-                    )?;
-                    remove_entry(
-                        &request,
-                        &mut staged.versions,
-                        &mut staged.precharged_entries,
-                        &key,
-                    )?;
-                    Ok::<_, QueryError>(staged)
-                })();
-                let prepared = next.and_then(|staged| {
-                    prepare_documents(
-                        &request,
-                        &mut service,
-                        DocumentChange::Close { file: &path },
-                        staged,
-                        DocumentState::new(&document_uris, &versions, &published_uris),
-                    )
-                });
-                match prepared {
-                    Ok(prepared) => prepared.commit(
-                        out,
-                        &mut document_uris,
-                        &mut versions,
-                        &mut published_uris,
-                    )?,
-                    Err(failure) => publish_notification_failure(
-                        out,
-                        &request,
-                        "document close failed",
-                        failure,
-                    )?,
-                }
-            }
-            "textDocument/hover" => {
-                let position = match lsp_position(&request, &params) {
-                    Ok(position) => position,
-                    Err(message) => {
-                        publish_query_failed(out, &request, id, message)?;
-                        continue;
-                    }
-                };
-                let hover = selected_position(&request, &service, &position).and_then(
-                    |(session, offset)| {
-                        session
-                            .hover_with_request(&request, &position.path, offset)
-                            .map_err(QueryError::from)
-                    },
-                );
-                match hover {
-                    Ok(None) => publish_reply(out, &request, id, ())?,
-                    Ok(Some(hover)) => {
-                        publish_temporary_reply(out, &request, id, hover, |hover, id| {
-                            prepare_reply(
-                                &request,
-                                id,
-                                &HoverReply {
-                                    contents: MarkupContent {
-                                        kind: "markdown",
-                                        value: HoverText(hover),
-                                    },
-                                },
-                            )
-                        })?
-                    }
-                    Err(message) => publish_query_failed(out, &request, id, message)?,
-                }
-            }
-            "textDocument/definition" => {
-                let position = match lsp_position(&request, &params) {
-                    Ok(position) => position,
-                    Err(message) => {
-                        publish_query_failed(out, &request, id, message)?;
-                        continue;
-                    }
-                };
-                let definition = selected_position(&request, &service, &position).and_then(
-                    |(session, offset)| {
-                        session
-                            .definition_with_request(&request, &position.path, offset)
-                            .map_err(QueryError::from)
-                    },
-                );
-                match definition {
-                    Ok(None) => publish_reply(out, &request, id, ())?,
-                    Ok(Some(location)) => {
-                        publish_temporary_reply(out, &request, id, location, |location, id| {
-                            let reply =
-                                definition_location(&request, &service, &document_uris, location)?;
-                            prepare_reply(&request, id, &reply)
-                        })?
-                    }
-                    Err(message) => publish_query_failed(out, &request, id, message)?,
-                }
-            }
-            "textDocument/rename" => match rename_at(&request, &service, &params) {
-                Ok(change) => publish_temporary_reply(out, &request, id, change, |change, id| {
-                    let edit = workspace_edit(
-                        &request,
-                        &service,
-                        &versions,
-                        &document_uris,
-                        client_capabilities,
-                        change,
-                    )?;
-                    prepare_reply(&request, id, &edit)
-                })?,
-                Err(message) => publish_query_failed(out, &request, id, message)?,
-            },
-            "textDocument/completion" => {
-                let position = match lsp_position(&request, &params) {
-                    Ok(position) => position,
-                    Err(message) => {
-                        publish_query_failed(out, &request, id, message)?;
-                        continue;
-                    }
-                };
-                // After a `.`, offer only what can follow it; everywhere else,
-                // offer everything nameable. A real member position may have
-                // no legal candidates, which is distinct from being elsewhere.
-                let member_context = match member_context(&request, &service, &position) {
-                    Ok(context) => context,
-                    Err(message) => {
-                        publish_query_failed(out, &request, id, message)?;
-                        continue;
-                    }
-                };
-                let mut owners = if let Some(symbols) = member_context {
-                    CompletionOwners {
-                        symbols,
-                        ranked: Vec::new(),
-                        prefix: None,
-                    }
-                } else {
-                    // Away from a dot, the compiler already knows what belongs
-                    // here (a cursor is a hole) so what would fit sorts first.
-                    let ranked = match fitting(&request, &service, &position) {
-                        Ok(ranked) => ranked,
-                        Err(message) => {
-                            publish_query_request_failed(out, &request, id, message)?;
-                            continue;
-                        }
-                    };
-                    let symbols = selected_position(&request, &service, &position).and_then(
-                        |(session, offset)| {
-                            session
-                                .symbols_with_request(&request, &position.path, offset)
-                                .map_err(QueryError::from)
-                        },
-                    );
-                    let symbols = match symbols {
-                        Ok(symbols) => symbols,
-                        Err(message) => {
-                            let failure = match ranked.retire_with_request(&request) {
-                                Ok(()) => message,
-                                Err(error) => QueryError::Compiler(error),
-                            };
-                            publish_query_request_failed(out, &request, id, failure)?;
-                            continue;
-                        }
-                    };
-                    CompletionOwners {
-                        symbols,
-                        ranked,
-                        prefix: None,
-                    }
-                };
-                let prefix = if client_capabilities.prefix_typability {
-                    prefix_at(&request, &service, &position)
-                } else {
-                    Ok(None)
-                };
-                match prefix {
-                    Ok(prefix) => owners.prefix = prefix,
-                    Err(message) => {
-                        let failure = match owners.retire_with_request(&request) {
-                            Ok(()) => message,
-                            Err(error) => QueryError::Compiler(error),
-                        };
-                        publish_query_request_failed(out, &request, id, failure)?;
-                        continue;
-                    }
-                }
-                publish_temporary_reply(out, &request, id, owners, |owners, id| {
-                    let items = completion_items(
-                        &request,
-                        &owners.symbols,
-                        &owners.ranked,
-                        client_capabilities,
-                    )?;
-                    prepare_reply(
-                        &request,
-                        id,
-                        &CompletionReply {
-                            incomplete: false,
-                            items: &items,
-                            prefix_typability: owners.prefix.as_ref(),
-                        },
-                    )
-                })?;
-            }
-            "textDocument/codeAction" => {
-                if !client_capabilities.code_action_literals {
-                    publish_reply(out, &request, id, &[] as &[CodeAction])?;
-                    continue;
-                }
-                // A `MachineApplicable` fix-it is a code action: this is how
-                // `wzi fix`'s repairs reach the editor.
-                match code_actions(&request, &service, &document_uris, &params) {
-                    Ok(actions) => publish_reply(out, &request, id, &actions)?,
-                    Err(message) => publish_query_failed(out, &request, id, message)?,
-                }
-            }
-            "textDocument/formatting" => {
-                let path = match document_with_request(&request, &params) {
-                    Ok((_, path)) => path,
-                    Err(message) => {
-                        publish_query_failed(out, &request, id, message)?;
-                        continue;
-                    }
-                };
-                let formatted = service.for_file_with_request(&request, &path).and_then(
-                    |session| match session.format_with_request(&request, &path) {
-                        Ok(Some(text)) => Ok(FormattedDocument::Text(text)),
-                        Ok(None) => Ok(FormattedDocument::Missing),
-                        Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
-                            Ok(FormattedDocument::Diagnostics(diagnostics))
-                        }
-                        Err(wizc::fmt::FormatError::Compiler(error)) => {
-                            Err(QueryError::Compiler(error))
-                        }
-                    },
-                );
-                match formatted {
-                    Ok(FormattedDocument::Text(text)) => {
-                        publish_temporary_reply(out, &request, id, text, |text, id| {
-                            let edit = formatted_edit(&request, &service, &path, text)?;
-                            prepare_reply(&request, id, &[edit])
-                        })?
-                    }
-                    Ok(FormattedDocument::Missing) => publish_request_failed(
-                        out,
-                        &request,
-                        id,
-                        "the formatted document is not open",
-                    )?,
-                    Ok(FormattedDocument::Diagnostics(diagnostics)) => {
-                        publish_temporary_reply(out, &request, id, diagnostics, |_, id| {
-                            prepare_reply(&request, id, &())
-                        })?
-                    }
-                    Err(message) => publish_query_request_failed(out, &request, id, message)?,
-                }
-            }
-            _ => {
-                if let Some(id) = id {
-                    error(out, id, -32601, &format!("no method `{method}`"))?;
-                }
-            }
+        if server.dispatch(&request, &method, id, &params)?.is_break() {
+            return Ok(());
         }
     }
 }
@@ -1036,6 +685,182 @@ fn prepare_initialize<T: serde::Serialize + ?Sized>(
     let response = prepare_reply(request, id, result)?;
     request.try_publish()?;
     Ok((response, warning))
+}
+
+fn opened_text_and_version<'params>(
+    request: &CompilerRequest,
+    params: &'params Value,
+) -> Result<(&'params str, i64), QueryError> {
+    let Some(text) = params.pointer("/textDocument/text").and_then(Value::as_str) else {
+        return Err(request_error(
+            request,
+            format_args!("didOpen needs textDocument.text"),
+        ));
+    };
+    if !params
+        .pointer("/textDocument/languageId")
+        .is_some_and(Value::is_string)
+    {
+        return Err(request_error(
+            request,
+            format_args!("didOpen needs textDocument.languageId"),
+        ));
+    }
+    Ok((text, document_version_with_request(request, params)?))
+}
+
+fn refuse_reopening(
+    request: &CompilerRequest,
+    versions: &HashMap<String, i64>,
+    key: &str,
+) -> Result<(), QueryError> {
+    charge_key_lookup(request, key)?;
+    if versions.contains_key(key) {
+        return Err(request_error(request, format_args!("it is already open")));
+    }
+    Ok(())
+}
+
+// Full sync: an empty list is a no-op, every event replaces the document and the last one wins.
+fn changed_version_and_text<'params>(
+    request: &CompilerRequest,
+    versions: &HashMap<String, i64>,
+    key: &str,
+    params: &'params Value,
+) -> Result<(i64, Option<&'params str>), QueryError> {
+    let current_version = open_version(request, versions, key)?;
+    let version = document_version_with_request(request, params)?;
+    if version <= current_version {
+        return Err(request_error(
+            request,
+            format_args!("version {version} does not follow {current_version}"),
+        ));
+    }
+    let Some(changes) = params.get("contentChanges").and_then(Value::as_array) else {
+        return Err(request_error(
+            request,
+            format_args!("didChange needs contentChanges"),
+        ));
+    };
+    if changes.is_empty() {
+        return Ok((version, None));
+    }
+    for change in changes {
+        request.work(1)?;
+        if change.get("range").is_some() || !change["text"].is_string() {
+            return Err(request_error(
+                request,
+                format_args!("the server accepts only full-document changes"),
+            ));
+        }
+    }
+    let text = changes
+        .last()
+        .and_then(|change| change["text"].as_str())
+        .expect("validated full-document change");
+    Ok((version, Some(text)))
+}
+
+fn saved_change<'file>(
+    request: &CompilerRequest,
+    versions: &HashMap<String, i64>,
+    key: &str,
+    path: &'file str,
+    params: &'file Value,
+) -> Result<DocumentChange<'file>, QueryError> {
+    open_version(request, versions, key)?;
+    match params.get("text") {
+        Some(Value::String(text)) => Ok(DocumentChange::Open {
+            file: path,
+            source: text,
+        }),
+        Some(_) => Err(request_error(
+            request,
+            format_args!("text must be a string"),
+        )),
+        None => Ok(DocumentChange::Unchanged),
+    }
+}
+
+fn require_closable(
+    request: &CompilerRequest,
+    document_uris: &HashMap<String, String>,
+    versions: &HashMap<String, i64>,
+    key: &str,
+) -> Result<(), QueryError> {
+    open_version(request, versions, key)?;
+    charge_key_lookup(request, key)?;
+    if !document_uris.contains_key(key) {
+        return Err(request_error(
+            request,
+            format_args!("its open URI is missing"),
+        ));
+    }
+    Ok(())
+}
+
+fn refuse_misshapen_message(
+    out: &mut dyn Write,
+    method: &str,
+    id: Option<&Value>,
+    params: &Value,
+) -> std::io::Result<bool> {
+    let known_notification = notification_method(method);
+    let known_request = request_method(method);
+    if known_notification && let Some(id) = id {
+        error(
+            out,
+            id,
+            -32600,
+            &format!("`{method}` is a notification and must not carry an id"),
+        )?;
+        return Ok(true);
+    }
+    if known_request && id.is_none() {
+        return Ok(true);
+    }
+    if !params.is_object() && !params.is_array() {
+        if let Some(id) = id {
+            error(out, id, -32602, "LSP method parameters must be structured")?;
+        } else if known_notification {
+            show_error(out, "notification parameters must be structured")?;
+        }
+        return Ok(true);
+    }
+    if params.is_array() && (known_request || known_notification) {
+        if let Some(id) = id {
+            error(
+                out,
+                id,
+                -32602,
+                "standard LSP method parameters must be an object",
+            )?;
+        } else {
+            show_error(
+                out,
+                "standard LSP notification parameters must be an object",
+            )?;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn charge_key_lookup(request: &CompilerRequest, key: &str) -> Result<(), QueryError> {
+    let length = request_size(request, key.len())?;
+    Ok(request.lookup(length)?)
+}
+
+fn open_version(
+    request: &CompilerRequest,
+    versions: &HashMap<String, i64>,
+    key: &str,
+) -> Result<i64, QueryError> {
+    charge_key_lookup(request, key)?;
+    versions
+        .get(key)
+        .copied()
+        .ok_or_else(|| request_error(request, format_args!("it is not open")))
 }
 
 #[cfg(test)]

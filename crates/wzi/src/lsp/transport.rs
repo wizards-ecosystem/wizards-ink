@@ -441,6 +441,62 @@ impl LspFailure for QueryError {
     }
 }
 
+#[derive(Default)]
+struct FrameHeaders {
+    length: Option<u64>,
+    saw_length: bool,
+    saw_content_type: bool,
+    ambiguous_length: bool,
+    malformed: Option<String>,
+}
+
+impl FrameHeaders {
+    fn record_line(&mut self, line: &[u8]) {
+        if !line.is_ascii() {
+            self.malformed
+                .get_or_insert_with(|| "an LSP header is not ASCII".to_string());
+            return;
+        }
+        let line = std::str::from_utf8(line).expect("ASCII is UTF-8");
+        let Some((name, value)) = line.split_once(':') else {
+            self.malformed
+                .get_or_insert_with(|| "an LSP header needs a `:` separator".to_string());
+            return;
+        };
+        if name.eq_ignore_ascii_case("Content-Length") {
+            let value = value.trim();
+            let parsed = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| value.parse::<u64>().ok())
+                .flatten();
+            if self.saw_length {
+                self.ambiguous_length |= parsed != self.length;
+                self.malformed.get_or_insert_with(|| {
+                    "an LSP message has more than one Content-Length header".to_string()
+                });
+            } else {
+                self.saw_length = true;
+                self.length = parsed;
+                if parsed.is_none() {
+                    self.malformed.get_or_insert_with(|| {
+                        "the LSP Content-Length is not an unsigned decimal integer".to_string()
+                    });
+                }
+            }
+        } else if name.eq_ignore_ascii_case("Content-Type") {
+            if self.saw_content_type {
+                self.malformed.get_or_insert_with(|| {
+                    "an LSP message has more than one Content-Type header".to_string()
+                });
+            } else {
+                self.saw_content_type = true;
+                if let Err(message) = validate_content_type(value.trim()) {
+                    self.malformed.get_or_insert(message);
+                }
+            }
+        }
+    }
+}
+
 /// Reads frames on their own thread so a `$/cancelRequest` reaches the request
 /// being answered instead of waiting behind it. The thread ends with the
 /// input; a server that leaves on `exit` leaves it blocked on stdin.
@@ -536,97 +592,20 @@ pub(super) fn read_message_with_limits(
     header_line_limit: usize,
     header_block_limit: usize,
 ) -> Frame {
-    let mut length = None::<u64>;
-    let mut saw_length = false;
-    let mut saw_content_type = false;
-    let mut ambiguous_length = false;
-    let mut malformed = None;
-    let mut header_bytes = 0usize;
-    let mut saw_header = false;
-    loop {
-        let (line, ending) =
-            match crate::wire::read_line_with_limit_and_ending(input, header_line_limit) {
-                Ok(DetailedLine::Bytes(line, ending)) => (line, ending),
-                Ok(DetailedLine::Eof) if !saw_header => return Frame::Eof,
-                Ok(DetailedLine::Eof) => {
-                    return Frame::Malformed(
-                        "the LSP headers have no terminating blank line".into(),
-                    );
-                }
-                Ok(DetailedLine::TooLong) => {
-                    return Frame::Unrecoverable(format!(
-                        "an LSP header exceeds the {header_line_limit}-byte limit"
-                    ));
-                }
-                Err(error) => return Frame::Io(error),
-            };
-        saw_header = true;
-        if ending != LineEnding::CrLf {
-            malformed.get_or_insert_with(|| "every LSP header line must end with CRLF".to_string());
-        }
-        header_bytes = header_bytes.saturating_add(line.len() + ending.byte_len());
-        if header_bytes > header_block_limit {
-            malformed.get_or_insert_with(|| {
-                format!("LSP headers exceed the {header_block_limit}-byte limit")
-            });
-        }
-        if header_bytes > MAX_HEADER_BYTES {
-            return Frame::Unrecoverable(format!(
-                "LSP headers exceed the {MAX_HEADER_BYTES}-byte transport limit"
-            ));
-        }
-        if line.is_empty() {
-            break;
-        }
-        if !line.is_ascii() {
-            malformed.get_or_insert_with(|| "an LSP header is not ASCII".to_string());
-            continue;
-        }
-        let line = std::str::from_utf8(&line).expect("ASCII is UTF-8");
-        let Some((name, value)) = line.split_once(':') else {
-            malformed.get_or_insert_with(|| "an LSP header needs a `:` separator".to_string());
-            continue;
-        };
-        if name.eq_ignore_ascii_case("Content-Length") {
-            let value = value.trim();
-            let parsed = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-                .then(|| value.parse::<u64>().ok())
-                .flatten();
-            if saw_length {
-                ambiguous_length |= parsed != length;
-                malformed.get_or_insert_with(|| {
-                    "an LSP message has more than one Content-Length header".to_string()
-                });
-            } else {
-                saw_length = true;
-                length = parsed;
-                if parsed.is_none() {
-                    malformed.get_or_insert_with(|| {
-                        "the LSP Content-Length is not an unsigned decimal integer".to_string()
-                    });
-                }
-            }
-        } else if name.eq_ignore_ascii_case("Content-Type") {
-            if saw_content_type {
-                malformed.get_or_insert_with(|| {
-                    "an LSP message has more than one Content-Type header".to_string()
-                });
-            } else {
-                saw_content_type = true;
-                if let Err(message) = validate_content_type(value.trim()) {
-                    malformed.get_or_insert(message);
-                }
-            }
-        }
-    }
-    if ambiguous_length {
+    let headers = match read_frame_headers(input, header_line_limit, header_block_limit) {
+        Ok(headers) => headers,
+        Err(frame) => return frame,
+    };
+    if headers.ambiguous_length {
         return Frame::Unrecoverable(
             "conflicting Content-Length headers make the frame boundary ambiguous".to_string(),
         );
     }
-    let Some(length) = length else {
+    let Some(length) = headers.length else {
         return Frame::Unrecoverable(
-            malformed.unwrap_or_else(|| "a message needs a Content-Length header".to_string()),
+            headers
+                .malformed
+                .unwrap_or_else(|| "a message needs a Content-Length header".to_string()),
         );
     };
     if length > MAX_MESSAGE_BYTES as u64 {
@@ -634,36 +613,24 @@ pub(super) fn read_message_with_limits(
             "the LSP message exceeds the {MAX_MESSAGE_BYTES}-byte transport limit"
         ));
     }
-    if let Some(why) = malformed {
-        return match discard_exact(input, length) {
-            Ok(true) => Frame::Malformed(why),
-            Ok(false) => {
-                Frame::Malformed("the message is shorter than its Content-Length".to_string())
-            }
-            Err(error) => Frame::Io(error),
-        };
+    if let Some(why) = headers.malformed {
+        return discard_malformed(input, length, why);
     }
     if length > message_limit as u64 {
-        return match discard_exact(input, length) {
-            Ok(true) => Frame::Malformed(format!(
-                "the LSP message exceeds the {message_limit}-byte limit"
-            )),
-            Ok(false) => {
-                Frame::Malformed("the message is shorter than its Content-Length".to_string())
-            }
-            Err(error) => Frame::Io(error),
-        };
+        return discard_malformed(
+            input,
+            length,
+            format!("the LSP message exceeds the {message_limit}-byte limit"),
+        );
     }
     let length = length as usize;
     let mut body = Vec::new();
     if body.try_reserve_exact(length).is_err() {
-        return match discard_exact(input, length as u64) {
-            Ok(true) => Frame::Malformed("the LSP message cannot be allocated".to_string()),
-            Ok(false) => {
-                Frame::Malformed("the message is shorter than its Content-Length".to_string())
-            }
-            Err(error) => Frame::Io(error),
-        };
+        return discard_malformed(
+            input,
+            length as u64,
+            "the LSP message cannot be allocated".to_string(),
+        );
     }
     body.resize(length, 0);
     if let Err(error) = input.read_exact(&mut body) {
@@ -778,7 +745,7 @@ pub(super) fn request_failed<E: LspFailure + ?Sized>(
 
 pub(super) fn error(
     out: &mut dyn Write,
-    id: Value,
+    id: &Value,
     code: i32,
     message: &str,
 ) -> std::io::Result<()> {
@@ -786,7 +753,7 @@ pub(super) fn error(
         out,
         &PlainErrorReply {
             error: PlainError { code, message },
-            id: &id,
+            id,
             jsonrpc: "2.0",
         },
     )
@@ -897,33 +864,6 @@ fn valid_request_id(id: &Value) -> bool {
             .is_some()
 }
 
-fn frame_queue(frame_limit: usize, byte_limit: usize) -> (Frames, FrameWriter) {
-    let queue = Arc::new(FrameQueue {
-        state: Mutex::new(FrameQueueState {
-            receiver_open: true,
-            ..FrameQueueState::default()
-        }),
-        ready: Condvar::new(),
-        frame_limit,
-        byte_limit,
-    });
-    (
-        Frames {
-            queue: Arc::clone(&queue),
-        },
-        FrameWriter { queue },
-    )
-}
-
-fn read_message(input: &mut dyn BufRead) -> Frame {
-    read_message_with_limits(
-        input,
-        MAX_MESSAGE_BYTES,
-        MAX_HEADER_LINE_BYTES,
-        MAX_HEADER_BYTES,
-    )
-}
-
 fn validate_content_type(value: &str) -> Result<(), String> {
     let mut parts = value.split(';');
     let media_type = parts.next().unwrap_or_default().trim();
@@ -960,18 +900,89 @@ fn validate_content_type(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result<bool> {
-    while remaining > 0 {
-        let available = input.fill_buf()?;
-        if available.is_empty() {
-            return Ok(false);
+fn frame_queue(frame_limit: usize, byte_limit: usize) -> (Frames, FrameWriter) {
+    let queue = Arc::new(FrameQueue {
+        state: Mutex::new(FrameQueueState {
+            receiver_open: true,
+            ..FrameQueueState::default()
+        }),
+        ready: Condvar::new(),
+        frame_limit,
+        byte_limit,
+    });
+    (
+        Frames {
+            queue: Arc::clone(&queue),
+        },
+        FrameWriter { queue },
+    )
+}
+
+fn read_message(input: &mut dyn BufRead) -> Frame {
+    read_message_with_limits(
+        input,
+        MAX_MESSAGE_BYTES,
+        MAX_HEADER_LINE_BYTES,
+        MAX_HEADER_BYTES,
+    )
+}
+
+fn read_frame_headers(
+    input: &mut dyn BufRead,
+    header_line_limit: usize,
+    header_block_limit: usize,
+) -> Result<FrameHeaders, Frame> {
+    let mut headers = FrameHeaders::default();
+    let mut header_bytes = 0usize;
+    let mut saw_header = false;
+    loop {
+        let (line, ending) =
+            match crate::wire::read_line_with_limit_and_ending(input, header_line_limit) {
+                Ok(DetailedLine::Bytes(line, ending)) => (line, ending),
+                Ok(DetailedLine::Eof) if !saw_header => return Err(Frame::Eof),
+                Ok(DetailedLine::Eof) => {
+                    return Err(Frame::Malformed(
+                        "the LSP headers have no terminating blank line".into(),
+                    ));
+                }
+                Ok(DetailedLine::TooLong) => {
+                    return Err(Frame::Unrecoverable(format!(
+                        "an LSP header exceeds the {header_line_limit}-byte limit"
+                    )));
+                }
+                Err(error) => return Err(Frame::Io(error)),
+            };
+        saw_header = true;
+        if ending != LineEnding::CrLf {
+            headers
+                .malformed
+                .get_or_insert_with(|| "every LSP header line must end with CRLF".to_string());
         }
-        let wanted = usize::try_from(remaining).unwrap_or(usize::MAX);
-        let consumed = available.len().min(wanted);
-        input.consume(consumed);
-        remaining -= consumed as u64;
+        header_bytes = header_bytes.saturating_add(line.len() + ending.byte_len());
+        if header_bytes > header_block_limit {
+            headers.malformed.get_or_insert_with(|| {
+                format!("LSP headers exceed the {header_block_limit}-byte limit")
+            });
+        }
+        if header_bytes > MAX_HEADER_BYTES {
+            return Err(Frame::Unrecoverable(format!(
+                "LSP headers exceed the {MAX_HEADER_BYTES}-byte transport limit"
+            )));
+        }
+        if line.is_empty() {
+            break;
+        }
+        headers.record_line(&line);
     }
-    Ok(true)
+    Ok(headers)
+}
+
+fn discard_malformed(input: &mut dyn BufRead, length: u64, why: String) -> Frame {
+    match discard_exact(input, length) {
+        Ok(true) => Frame::Malformed(why),
+        Ok(false) => Frame::Malformed("the message is shorter than its Content-Length".to_string()),
+        Err(error) => Frame::Io(error),
+    }
 }
 
 fn write_message<T: serde::Serialize + ?Sized>(
@@ -1067,6 +1078,20 @@ fn notify<T: serde::Serialize + ?Sized>(
             params,
         },
     )
+}
+
+fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result<bool> {
+    while remaining > 0 {
+        let available = input.fill_buf()?;
+        if available.is_empty() {
+            return Ok(false);
+        }
+        let wanted = usize::try_from(remaining).unwrap_or(usize::MAX);
+        let consumed = available.len().min(wanted);
+        input.consume(consumed);
+        remaining -= consumed as u64;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

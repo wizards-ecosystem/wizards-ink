@@ -279,6 +279,7 @@ pub(super) enum WorkspaceEdit<'document_changes> {
     },
 }
 
+#[derive(Default)]
 pub(super) struct WorkspaceChanges<'entries> {
     pub(super) entries: Vec<WorkspaceChangeEntry<'entries>>,
 }
@@ -409,37 +410,8 @@ impl ClientCapabilities {
                 format_args!("capabilities must be an object"),
             ));
         }
-        if let Some(encodings) = json_path_with_request(
-            request,
-            params,
-            &["capabilities", "general", "positionEncodings"],
-        )? {
-            let encodings = encodings.as_array().ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("general.positionEncodings must be an array"),
-                )
-            })?;
-            let mut utf16 = false;
-            for encoding in encodings {
-                request.work(1)?;
-                let encoding = encoding.as_str().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("general.positionEncodings must contain strings"),
-                    )
-                })?;
-                request.lookup(request_size(request, encoding.len())?)?;
-                utf16 |= encoding == "utf-16";
-            }
-            if !utf16 {
-                return Err(request_error(
-                    request,
-                    format_args!("the client must support UTF-16 positions"),
-                ));
-            }
-        }
-        let document_changes = match json_path_with_request(
+        require_utf16_positions(request, params)?;
+        let document_changes = optional_boolean(
             request,
             params,
             &[
@@ -448,111 +420,11 @@ impl ClientCapabilities {
                 "workspaceEdit",
                 "documentChanges",
             ],
-        )? {
-            Some(value) => value.as_bool().ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("workspaceEdit.documentChanges must be boolean"),
-                )
-            })?,
-            None => false,
-        };
-        let rename_files = match json_path_with_request(
-            request,
-            params,
-            &[
-                "capabilities",
-                "workspace",
-                "workspaceEdit",
-                "resourceOperations",
-            ],
-        )? {
-            Some(value) => {
-                let operations = value.as_array().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("workspaceEdit.resourceOperations must be an array"),
-                    )
-                })?;
-                let mut rename = false;
-                for operation in operations {
-                    request.work(1)?;
-                    let operation = operation.as_str().ok_or_else(|| {
-                        request_error(
-                            request,
-                            format_args!("workspaceEdit.resourceOperations must contain strings"),
-                        )
-                    })?;
-                    request.lookup(request_size(request, operation.len())?)?;
-                    rename |= operation == "rename";
-                }
-                rename
-            }
-            None => false,
-        };
-        let code_action_literals = match json_path_with_request(
-            request,
-            params,
-            &["capabilities", "textDocument", "codeAction"],
-        )? {
-            Some(value) => {
-                let code_action = value.as_object().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("textDocument.codeAction must be an object"),
-                    )
-                })?;
-                request.lookup(request_size(request, "codeActionLiteralSupport".len())?)?;
-                match code_action.get("codeActionLiteralSupport") {
-                    Some(value) => {
-                        let support = value.as_object().ok_or_else(|| {
-                            request_error(
-                                request,
-                                format_args!("codeActionLiteralSupport must be an object"),
-                            )
-                        })?;
-                        request.work(1)?;
-                        request.lookup(request_size(request, "codeActionKind".len())?)?;
-                        let kind = support
-                            .get("codeActionKind")
-                            .and_then(Value::as_object)
-                            .ok_or_else(|| {
-                                request_error(
-                                    request,
-                                    format_args!(
-                                        "codeActionLiteralSupport.codeActionKind.valueSet must be an array"
-                                    ),
-                                )
-                            })?;
-                        request.lookup(request_size(request, "valueSet".len())?)?;
-                        let kinds = kind.get("valueSet").and_then(Value::as_array)
-                            .ok_or_else(|| {
-                                request_error(
-                                    request,
-                                    format_args!(
-                                        "codeActionLiteralSupport.codeActionKind.valueSet must be an array"
-                                    ),
-                                )
-                            })?;
-                        for kind in kinds {
-                            request.work(1)?;
-                            if !kind.is_string() {
-                                return Err(request_error(
-                                    request,
-                                    format_args!(
-                                        "codeActionLiteralSupport.codeActionKind.valueSet must contain strings"
-                                    ),
-                                ));
-                            }
-                        }
-                        true
-                    }
-                    None => false,
-                }
-            }
-            None => false,
-        };
-        let completion_preselect = match json_path_with_request(
+            format_args!("workspaceEdit.documentChanges must be boolean"),
+        )?;
+        let rename_files = supports_file_renames(request, params)?;
+        let code_action_literals = supports_code_action_literals(request, params)?;
+        let completion_preselect = optional_boolean(
             request,
             params,
             &[
@@ -562,68 +434,15 @@ impl ClientCapabilities {
                 "completionItem",
                 "preselectSupport",
             ],
-        )? {
-            Some(value) => value.as_bool().ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("completionItem.preselectSupport must be boolean"),
-                )
-            })?,
-            None => false,
-        };
-        let completion_kind_mask = match json_path_with_request(
-            request,
-            params,
-            &[
-                "capabilities",
-                "textDocument",
-                "completion",
-                "completionItemKind",
-                "valueSet",
-            ],
-        )? {
-            Some(value) => {
-                let kinds = value.as_array().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("completionItemKind.valueSet must be an array"),
-                    )
-                })?;
-                let mut mask = 0_u32;
-                for kind in kinds {
-                    request.work(1)?;
-                    let kind = kind
-                        .as_u64()
-                        .filter(|kind| *kind <= i32::MAX as u64)
-                        .ok_or_else(|| {
-                            request_error(
-                                request,
-                                format_args!(
-                                    "completionItemKind.valueSet must contain LSP unsigned integers"
-                                ),
-                            )
-                        })?;
-                    if (1..=25).contains(&kind) {
-                        mask |= 1_u32 << kind;
-                    }
-                }
-                mask
-            }
-            None => Self::default().completion_kind_mask,
-        };
-        let prefix_typability = match json_path_with_request(
+            format_args!("completionItem.preselectSupport must be boolean"),
+        )?;
+        let completion_kind_mask = completion_kind_mask(request, params)?;
+        let prefix_typability = optional_boolean(
             request,
             params,
             &["capabilities", "experimental", "wizzyPrefixTypability"],
-        )? {
-            Some(value) => value.as_bool().ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("experimental.wizzyPrefixTypability must be boolean"),
-                )
-            })?,
-            None => false,
-        };
+            format_args!("experimental.wizzyPrefixTypability must be boolean"),
+        )?;
         Ok(Self {
             document_changes,
             rename_files: document_changes && rename_files,
@@ -690,6 +509,46 @@ pub(super) fn initialize_result(capabilities: ClientCapabilities) -> InitializeR
     }
 }
 
+fn completion_kind_mask(request: &CompilerRequest, params: &Value) -> Result<u32, QueryError> {
+    let Some(value) = json_path_with_request(
+        request,
+        params,
+        &[
+            "capabilities",
+            "textDocument",
+            "completion",
+            "completionItemKind",
+            "valueSet",
+        ],
+    )?
+    else {
+        return Ok(ClientCapabilities::default().completion_kind_mask);
+    };
+    let kinds = value.as_array().ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("completionItemKind.valueSet must be an array"),
+        )
+    })?;
+    let mut mask = 0_u32;
+    for kind in kinds {
+        request.work(1)?;
+        let kind = kind
+            .as_u64()
+            .filter(|kind| *kind <= i32::MAX as u64)
+            .ok_or_else(|| {
+                request_error(
+                    request,
+                    format_args!("completionItemKind.valueSet must contain LSP unsigned integers"),
+                )
+            })?;
+        if (1..=25).contains(&kind) {
+            mask |= 1_u32 << kind;
+        }
+    }
+    Ok(mask)
+}
+
 fn text_row(formatter: &mut fmt::Formatter<'_>, label: &str, values: &[String]) -> fmt::Result {
     write!(formatter, "{label}: ")?;
     if let Some((first, rest)) = values.split_first() {
@@ -701,4 +560,158 @@ fn text_row(formatter: &mut fmt::Formatter<'_>, label: &str, values: &[String]) 
     } else {
         formatter.write_str("none")
     }
+}
+
+fn require_utf16_positions(request: &CompilerRequest, params: &Value) -> Result<(), QueryError> {
+    if let Some(encodings) = json_path_with_request(
+        request,
+        params,
+        &["capabilities", "general", "positionEncodings"],
+    )? {
+        let encodings = encodings.as_array().ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("general.positionEncodings must be an array"),
+            )
+        })?;
+        let mut utf16 = false;
+        for encoding in encodings {
+            request.work(1)?;
+            let encoding = encoding.as_str().ok_or_else(|| {
+                request_error(
+                    request,
+                    format_args!("general.positionEncodings must contain strings"),
+                )
+            })?;
+            request.lookup(request_size(request, encoding.len())?)?;
+            utf16 |= encoding == "utf-16";
+        }
+        if !utf16 {
+            return Err(request_error(
+                request,
+                format_args!("the client must support UTF-16 positions"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn optional_boolean(
+    request: &CompilerRequest,
+    params: &Value,
+    path: &[&str],
+    must_be_boolean: fmt::Arguments<'_>,
+) -> Result<bool, QueryError> {
+    match json_path_with_request(request, params, path)? {
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| request_error(request, must_be_boolean)),
+        None => Ok(false),
+    }
+}
+
+fn supports_file_renames(request: &CompilerRequest, params: &Value) -> Result<bool, QueryError> {
+    let Some(value) = json_path_with_request(
+        request,
+        params,
+        &[
+            "capabilities",
+            "workspace",
+            "workspaceEdit",
+            "resourceOperations",
+        ],
+    )?
+    else {
+        return Ok(false);
+    };
+    let operations = value.as_array().ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("workspaceEdit.resourceOperations must be an array"),
+        )
+    })?;
+    let mut rename = false;
+    for operation in operations {
+        request.work(1)?;
+        let operation = operation.as_str().ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("workspaceEdit.resourceOperations must contain strings"),
+            )
+        })?;
+        request.lookup(request_size(request, operation.len())?)?;
+        rename |= operation == "rename";
+    }
+    Ok(rename)
+}
+
+fn supports_code_action_literals(
+    request: &CompilerRequest,
+    params: &Value,
+) -> Result<bool, QueryError> {
+    let Some(value) = json_path_with_request(
+        request,
+        params,
+        &["capabilities", "textDocument", "codeAction"],
+    )?
+    else {
+        return Ok(false);
+    };
+    let code_action = value.as_object().ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("textDocument.codeAction must be an object"),
+        )
+    })?;
+    request.lookup(request_size(request, "codeActionLiteralSupport".len())?)?;
+    let Some(support) = code_action.get("codeActionLiteralSupport") else {
+        return Ok(false);
+    };
+    validate_code_action_literal_support(request, support)?;
+    Ok(true)
+}
+
+fn validate_code_action_literal_support(
+    request: &CompilerRequest,
+    support: &Value,
+) -> Result<(), QueryError> {
+    let support = support.as_object().ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("codeActionLiteralSupport must be an object"),
+        )
+    })?;
+    request.work(1)?;
+    request.lookup(request_size(request, "codeActionKind".len())?)?;
+    let kind = support
+        .get("codeActionKind")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("codeActionLiteralSupport.codeActionKind.valueSet must be an array"),
+            )
+        })?;
+    request.lookup(request_size(request, "valueSet".len())?)?;
+    let kinds = kind
+        .get("valueSet")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("codeActionLiteralSupport.codeActionKind.valueSet must be an array"),
+            )
+        })?;
+    for kind in kinds {
+        request.work(1)?;
+        if !kind.is_string() {
+            return Err(request_error(
+                request,
+                format_args!(
+                    "codeActionLiteralSupport.codeActionKind.valueSet must contain strings"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
-use wizc::api::{FileDiagnostic, RetireWithRequest, SourcePositions};
+use wizc::api::{FileDiagnostic, ProgramView, RetireWithRequest, SourcePositions};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::Severity;
 
@@ -18,6 +18,8 @@ use super::protocol::{DiagnosticPublication, EmptyDiagnostics, LspDiagnostic, Ra
 use super::transport::{
     Notification, prepare_json, publish_notification_failure, write_prepared_message,
 };
+
+type DiagnosticGroups<'diagnostics> = HashMap<String, (Vec<LspDiagnostic<'diagnostics>>, u64)>;
 
 pub(super) enum DocumentChange<'file> {
     Open {
@@ -82,6 +84,53 @@ pub(super) struct StagedDocumentMaps {
     pub(super) versions: HashMap<String, i64>,
     version_capacity: u64,
     pub(super) precharged_entries: usize,
+}
+
+#[derive(Default)]
+struct WorkspaceFiles {
+    seen: HashSet<String>,
+    seen_capacity: u64,
+    files: Vec<String>,
+    files_capacity: u64,
+    owners_admitted: bool,
+}
+
+impl WorkspaceFiles {
+    fn add_session(
+        &mut self,
+        request: &CompilerRequest,
+        session: ProgramView<'_>,
+    ) -> Result<(), QueryError> {
+        request.work(1)?;
+        let session_files = session.files_with_request(request)?;
+        let collected = (|| {
+            for path in &session_files {
+                request.work(1)?;
+                let key = version_key_with_request(request, path)?;
+                request.lookup(request_size(request, key.len())?)?;
+                if !self.seen.contains(&key) {
+                    if !self.owners_admitted {
+                        admit_temporary_lsp_collection(request)?;
+                        admit_temporary_lsp_collection(request)?;
+                        self.owners_admitted = true;
+                    }
+                    let required = request_capacity(request, self.seen.len(), 1)?;
+                    request.reserve_set(&mut self.seen, &mut self.seen_capacity, required)?;
+                    admit_temporary_lsp_scalar(request)?;
+                    request.nodes(1)?;
+                    self.seen.insert(key);
+                    let path = request.copy_temporary_text(path)?;
+                    admit_temporary_lsp_scalar(request)?;
+                    request.push_vec(&mut self.files, &mut self.files_capacity, path)?;
+                }
+            }
+            Ok::<_, QueryError>(())
+        })();
+        session_files
+            .retire_with_request(request)
+            .map_err(QueryError::from)
+            .and(collected)
+    }
 }
 
 pub(super) fn insert_text_entry(
@@ -275,94 +324,34 @@ pub(super) fn prepare_publications(
         let publications =
             diagnostic_publications(request, view, &document_uris, &versions, &found)?;
         charge_diagnostic_publications_retirement_walk(request, &publications)?;
-        let current_entries = document_entry_count(
+        precharge_transition_entries(
             request,
-            current.document_uris.len(),
-            current.versions.len(),
-            current.published_uris.len(),
-        )?;
-        let staged_entries = document_entry_count(
-            request,
+            current,
             document_uris.len(),
             versions.len(),
             publications.len(),
+            precharged_entries,
         )?;
-        let transition_entries = current_entries.max(staged_entries);
-        let additional_entries = transition_entries
-            .checked_sub(precharged_entries)
-            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-        precharge_document_entry_retirement(request, additional_entries)?;
-        admit_temporary_lsp_collection(request)?;
-        let mut next_uris = HashMap::new();
-        let mut next_uris_capacity = 0;
-        request.reserve_map(&mut next_uris, &mut next_uris_capacity, publications.len())?;
-        for (key, params) in &publications {
-            request.work(1)?;
-            let key = request.copy_text(key)?;
-            let uri = request.copy_text(&params.uri)?;
-            request.lookup(request_size(request, key.len())?)?;
-            if next_uris.contains_key(&key) {
-                return Err(request_error(
-                    request,
-                    format_args!("a file has more than one diagnostic publication"),
-                ));
-            }
-            request.nodes(1)?;
-            next_uris.insert(key, uri);
-        }
-        admit_temporary_lsp_collection(request)?;
-        let mut stale_uris = Vec::new();
-        let mut stale_uris_capacity = 0;
-        for (key, uri) in current.published_uris {
-            request.work(1)?;
-            request.lookup(request_size(request, key.len())?)?;
-            if next_uris.get(key) != Some(uri) {
-                let uri = request.copy_temporary_text(uri)?;
-                charge_owned_text_retirement_walk(request, &uri)?;
-                admit_temporary_lsp_scalar(request)?;
-                request.push_vec(&mut stale_uris, &mut stale_uris_capacity, uri)?;
-            }
-        }
-        let stale_key_bytes = stale_uris.iter().try_fold(0u64, |total, uri| {
-            request_work_sum(request, total, request_size(request, uri.len())?)
-        })?;
-        request.sort(request_size(request, stale_uris.len())?, stale_key_bytes)?;
-        stale_uris.sort();
+        let next_uris = next_published_uris(request, &publications)?;
+        let stale_uris = sorted_stale_uris(request, current.published_uris, &next_uris)?;
         admit_scalar_collection_owner(request)?;
         let mut bodies = Vec::new();
         let mut capacity = 0;
         let body_count = request_capacity(request, stale_uris.len(), publications.len())?;
         request.reserve_vec(&mut bodies, &mut capacity, body_count)?;
         for uri in stale_uris {
-            request.work(1)?;
-            admit_scalar_owner(request)?;
-            let body = prepare_json(
+            push_diagnostics_notification(
                 request,
-                &Notification {
-                    jsonrpc: "2.0",
-                    method: "textDocument/publishDiagnostics",
-                    params: &EmptyDiagnostics {
-                        diagnostics: &[],
-                        uri: &uri,
-                    },
+                &mut bodies,
+                &mut capacity,
+                &EmptyDiagnostics {
+                    diagnostics: &[],
+                    uri: &uri,
                 },
             )?;
-            admit_scalar_owner(request)?;
-            request.push_vec(&mut bodies, &mut capacity, body)?;
         }
         for (_, params) in publications {
-            request.work(1)?;
-            admit_scalar_owner(request)?;
-            let body = prepare_json(
-                request,
-                &Notification {
-                    jsonrpc: "2.0",
-                    method: "textDocument/publishDiagnostics",
-                    params: &params,
-                },
-            )?;
-            admit_scalar_owner(request)?;
-            request.push_vec(&mut bodies, &mut capacity, body)?;
+            push_diagnostics_notification(request, &mut bodies, &mut capacity, &params)?;
         }
         request.nodes(1)?;
         admit_scalar_owner(request)?;
@@ -409,130 +398,24 @@ pub(super) fn diagnostic_publications<'diagnostics>(
     diagnostics: &'diagnostics [FileDiagnostic],
 ) -> Result<Vec<(String, DiagnosticPublication<'diagnostics>)>, QueryError> {
     request.work(1)?;
-    if !diagnostics.is_empty() {
-        admit_temporary_lsp_collection(request)?;
-        admit_temporary_lsp_collection(request)?;
-    }
-    let mut by_file: HashMap<String, (Vec<LspDiagnostic<'_>>, u64)> = HashMap::new();
-    let mut by_file_capacity = 0;
-    let mut positions_by_spelling: HashMap<&str, SourcePositions<'_>> = HashMap::new();
-    let mut positions_capacity = 0;
-    let projected: Result<(), QueryError> = (|| {
-        for (index, diagnostic) in diagnostics.iter().enumerate() {
-            request.work(1)?;
-            let file = &diagnostic.file;
-            let key = version_key_with_request(request, file)?;
-            request.lookup(request_size(request, file.len())?)?;
-            if !positions_by_spelling.contains_key(file.as_str()) {
-                let required = request_capacity(request, positions_by_spelling.len(), 1)?;
-                request.reserve_map(
-                    &mut positions_by_spelling,
-                    &mut positions_capacity,
-                    required,
-                )?;
-                let positions = view.positions_with_request(request, file)?.ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("diagnostic {index} refers to unknown file `{file}`"),
-                    )
-                })?;
-                admit_temporary_lsp_scalar(request)?;
-                request.nodes(1)?;
-                positions_by_spelling.insert(file, positions);
-            }
-            request.lookup(request_size(request, file.len())?)?;
-            let positions = positions_by_spelling.get(file.as_str()).ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("diagnostic position index is missing"),
-                )
-            })?;
-            let severity = match diagnostic.diagnostic.severity {
-                Severity::Error => 1,
-                Severity::Warning => 2,
-            };
-            let (start, end) = positions.utf16_span(diagnostic.diagnostic.span)?;
-            request.lookup(request_size(request, key.len())?)?;
-            if !by_file.contains_key(&key) {
-                let required = request_capacity(request, by_file.len(), 1)?;
-                request.reserve_map(&mut by_file, &mut by_file_capacity, required)?;
-                let owned_key = request.copy_temporary_text(&key)?;
-                charge_owned_text_retirement_walk(request, &owned_key)?;
-                admit_temporary_lsp_collection(request)?;
-                admit_temporary_lsp_scalar(request)?;
-                request.nodes(1)?;
-                by_file.insert(owned_key, (Vec::new(), 0));
-            }
-            request.lookup(request_size(request, key.len())?)?;
-            let (mine, capacity) = by_file.get_mut(&key).ok_or_else(|| {
-                request_error(request, format_args!("diagnostic file group is missing"))
-            })?;
-            admit_temporary_lsp_scalar(request)?;
-            request.nodes(1)?;
-            request.push_vec(
-                mine,
-                capacity,
-                LspDiagnostic {
-                    code: diagnostic.diagnostic.code,
-                    message: &diagnostic.diagnostic.message,
-                    range: Range::from_points(start, end),
-                    severity,
-                    source: "wzi",
-                },
-            )?;
-        }
-        Ok(())
-    })();
-    if !diagnostics.is_empty() {
-        retire_source_positions(request, positions_by_spelling)?;
-    }
-    projected?;
+    let mut by_file = diagnostics_by_file(request, view, diagnostics)?;
 
-    // One notification per file, including the clean ones: an editor clears a
-    // file's squiggles only when it is told the file has none.
-    let mut files: Vec<String> = Vec::new();
-    let mut files_capacity = 0;
-    let mut seen = HashSet::new();
-    let mut seen_capacity = 0;
-    let mut file_owners_admitted = false;
+    // One notification per file: an editor clears a file's squiggles only when told it has none.
+    let mut workspace = WorkspaceFiles::default();
     for session in view.sessions() {
-        request.work(1)?;
-        let session_files = session.files_with_request(request)?;
-        let collected = (|| {
-            for path in &session_files {
-                request.work(1)?;
-                let key = version_key_with_request(request, path)?;
-                request.lookup(request_size(request, key.len())?)?;
-                if !seen.contains(&key) {
-                    if !file_owners_admitted {
-                        admit_temporary_lsp_collection(request)?;
-                        admit_temporary_lsp_collection(request)?;
-                        file_owners_admitted = true;
-                    }
-                    let required = request_capacity(request, seen.len(), 1)?;
-                    request.reserve_set(&mut seen, &mut seen_capacity, required)?;
-                    admit_temporary_lsp_scalar(request)?;
-                    request.nodes(1)?;
-                    seen.insert(key);
-                    let path = request.copy_temporary_text(path)?;
-                    admit_temporary_lsp_scalar(request)?;
-                    request.push_vec(&mut files, &mut files_capacity, path)?;
-                }
-            }
-            Ok::<_, QueryError>(())
-        })();
-        session_files
-            .retire_with_request(request)
-            .map_err(QueryError::from)
-            .and(collected)?;
+        workspace.add_session(request, session)?;
     }
-    if !files.is_empty() {
+    if !workspace.files.is_empty() {
         admit_scalar_collection_owner(request)?;
     }
     let mut publications = Vec::new();
     let mut publications_capacity = 0;
-    request.reserve_vec(&mut publications, &mut publications_capacity, files.len())?;
-    for file in files {
+    request.reserve_vec(
+        &mut publications,
+        &mut publications_capacity,
+        workspace.files.len(),
+    )?;
+    for file in workspace.files {
         request.work(1)?;
         let key = version_key_with_request(request, &file)?;
         request.lookup(request_size(request, key.len())?)?;
@@ -591,4 +474,208 @@ fn charge_diagnostic_publications_retirement_walk(
         charge_owned_text_retirement_walk(request, &publication.uri)?;
     }
     Ok(())
+}
+
+fn precharge_transition_entries(
+    request: &CompilerRequest,
+    current: DocumentState<'_>,
+    document_uris: usize,
+    versions: usize,
+    publications: usize,
+    precharged_entries: usize,
+) -> Result<(), CompilerError> {
+    let current_entries = document_entry_count(
+        request,
+        current.document_uris.len(),
+        current.versions.len(),
+        current.published_uris.len(),
+    )?;
+    let staged_entries = document_entry_count(request, document_uris, versions, publications)?;
+    let transition_entries = current_entries.max(staged_entries);
+    let additional_entries = transition_entries
+        .checked_sub(precharged_entries)
+        .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+    precharge_document_entry_retirement(request, additional_entries)
+}
+
+fn next_published_uris(
+    request: &CompilerRequest,
+    publications: &[(String, DiagnosticPublication<'_>)],
+) -> Result<HashMap<String, String>, QueryError> {
+    admit_temporary_lsp_collection(request)?;
+    let mut next_uris = HashMap::new();
+    let mut next_uris_capacity = 0;
+    request.reserve_map(&mut next_uris, &mut next_uris_capacity, publications.len())?;
+    for (key, params) in publications {
+        request.work(1)?;
+        let key = request.copy_text(key)?;
+        let uri = request.copy_text(&params.uri)?;
+        request.lookup(request_size(request, key.len())?)?;
+        if next_uris.contains_key(&key) {
+            return Err(request_error(
+                request,
+                format_args!("a file has more than one diagnostic publication"),
+            ));
+        }
+        request.nodes(1)?;
+        next_uris.insert(key, uri);
+    }
+    Ok(next_uris)
+}
+
+fn sorted_stale_uris(
+    request: &CompilerRequest,
+    published_uris: &HashMap<String, String>,
+    next_uris: &HashMap<String, String>,
+) -> Result<Vec<String>, QueryError> {
+    admit_temporary_lsp_collection(request)?;
+    let mut stale_uris = Vec::new();
+    let mut stale_uris_capacity = 0;
+    for (key, uri) in published_uris {
+        request.work(1)?;
+        request.lookup(request_size(request, key.len())?)?;
+        if next_uris.get(key) != Some(uri) {
+            let uri = request.copy_temporary_text(uri)?;
+            charge_owned_text_retirement_walk(request, &uri)?;
+            admit_temporary_lsp_scalar(request)?;
+            request.push_vec(&mut stale_uris, &mut stale_uris_capacity, uri)?;
+        }
+    }
+    let stale_key_bytes = stale_uris.iter().try_fold(0u64, |total, uri| {
+        request_work_sum(request, total, request_size(request, uri.len())?)
+    })?;
+    request.sort(request_size(request, stale_uris.len())?, stale_key_bytes)?;
+    stale_uris.sort();
+    Ok(stale_uris)
+}
+
+fn push_diagnostics_notification<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    bodies: &mut Vec<String>,
+    capacity: &mut u64,
+    params: &T,
+) -> Result<(), QueryError> {
+    request.work(1)?;
+    admit_scalar_owner(request)?;
+    let body = prepare_json(
+        request,
+        &Notification {
+            jsonrpc: "2.0",
+            method: "textDocument/publishDiagnostics",
+            params,
+        },
+    )?;
+    admit_scalar_owner(request)?;
+    request.push_vec(bodies, capacity, body)?;
+    Ok(())
+}
+
+fn diagnostics_by_file<'diagnostics>(
+    request: &CompilerRequest,
+    view: WorkspaceView<'_>,
+    diagnostics: &'diagnostics [FileDiagnostic],
+) -> Result<DiagnosticGroups<'diagnostics>, QueryError> {
+    if !diagnostics.is_empty() {
+        admit_temporary_lsp_collection(request)?;
+        admit_temporary_lsp_collection(request)?;
+    }
+    let mut by_file: DiagnosticGroups<'diagnostics> = HashMap::new();
+    let mut by_file_capacity = 0;
+    let mut positions_by_spelling: HashMap<&str, SourcePositions<'_>> = HashMap::new();
+    let mut positions_capacity = 0;
+    let projected: Result<(), QueryError> = (|| {
+        for (index, diagnostic) in diagnostics.iter().enumerate() {
+            request.work(1)?;
+            let file = &diagnostic.file;
+            let key = version_key_with_request(request, file)?;
+            let positions = cached_positions(
+                request,
+                view,
+                &mut positions_by_spelling,
+                &mut positions_capacity,
+                index,
+                file,
+            )?;
+            let severity = match diagnostic.diagnostic.severity {
+                Severity::Error => 1,
+                Severity::Warning => 2,
+            };
+            let (start, end) = positions.utf16_span(diagnostic.diagnostic.span)?;
+            let (mine, capacity) =
+                diagnostic_group(request, &mut by_file, &mut by_file_capacity, &key)?;
+            admit_temporary_lsp_scalar(request)?;
+            request.nodes(1)?;
+            request.push_vec(
+                mine,
+                capacity,
+                LspDiagnostic {
+                    code: diagnostic.diagnostic.code,
+                    message: &diagnostic.diagnostic.message,
+                    range: Range::from_points(start, end),
+                    severity,
+                    source: "wzi",
+                },
+            )?;
+        }
+        Ok(())
+    })();
+    if !diagnostics.is_empty() {
+        retire_source_positions(request, positions_by_spelling)?;
+    }
+    projected?;
+    Ok(by_file)
+}
+
+fn cached_positions<'positions, 'diagnostics, 'view>(
+    request: &'view CompilerRequest,
+    view: WorkspaceView<'view>,
+    positions_by_spelling: &'positions mut HashMap<&'diagnostics str, SourcePositions<'view>>,
+    positions_capacity: &mut u64,
+    index: usize,
+    file: &'diagnostics str,
+) -> Result<&'positions SourcePositions<'view>, QueryError> {
+    request.lookup(request_size(request, file.len())?)?;
+    if !positions_by_spelling.contains_key(file) {
+        let required = request_capacity(request, positions_by_spelling.len(), 1)?;
+        request.reserve_map(positions_by_spelling, positions_capacity, required)?;
+        let positions = view.positions_with_request(request, file)?.ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("diagnostic {index} refers to unknown file `{file}`"),
+            )
+        })?;
+        admit_temporary_lsp_scalar(request)?;
+        request.nodes(1)?;
+        positions_by_spelling.insert(file, positions);
+    }
+    request.lookup(request_size(request, file.len())?)?;
+    positions_by_spelling.get(file).ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("diagnostic position index is missing"),
+        )
+    })
+}
+
+fn diagnostic_group<'groups, 'diagnostics>(
+    request: &CompilerRequest,
+    by_file: &'groups mut DiagnosticGroups<'diagnostics>,
+    by_file_capacity: &mut u64,
+    key: &str,
+) -> Result<&'groups mut (Vec<LspDiagnostic<'diagnostics>>, u64), QueryError> {
+    request.lookup(request_size(request, key.len())?)?;
+    if !by_file.contains_key(key) {
+        let required = request_capacity(request, by_file.len(), 1)?;
+        request.reserve_map(by_file, by_file_capacity, required)?;
+        let owned_key = request.copy_temporary_text(key)?;
+        charge_owned_text_retirement_walk(request, &owned_key)?;
+        admit_temporary_lsp_collection(request)?;
+        admit_temporary_lsp_scalar(request)?;
+        request.nodes(1)?;
+        by_file.insert(owned_key, (Vec::new(), 0));
+    }
+    request.lookup(request_size(request, key.len())?)?;
+    by_file
+        .get_mut(key)
+        .ok_or_else(|| request_error(request, format_args!("diagnostic file group is missing")))
 }

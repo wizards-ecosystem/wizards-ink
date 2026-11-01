@@ -4,9 +4,12 @@ use std::fmt;
 
 use serde_json::Value;
 use wizc::api::{
-    Fit, Location, PrefixTypability, RetireWithRequest, Symbol, SymbolKind, WorkspaceChange,
+    FileDiagnostic, FileRename, Fit, Location, PrefixTypability, RetireWithRequest,
+    SourcePositions, Symbol, SymbolKind, WorkspaceChange, WorkspaceEdits,
 };
 use wizc::compiler_control::{CompilerError, CompilerRequest};
+use wizc::diagnostics::FixIt;
+use wizc::span::Span;
 
 use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
 use crate::queries::{QueryError, Service, request_error};
@@ -55,6 +58,119 @@ pub(super) struct LspPosition {
     pub(super) path: String,
     pub(super) line: u32,
     pub(super) character: u32,
+}
+
+#[derive(Default)]
+struct WorkspaceEditOutput<'change> {
+    changes: WorkspaceChanges<'change>,
+    changes_capacity: u64,
+    changes_key_bytes: u64,
+    document_changes: Vec<DocumentEdit<'change>>,
+    document_changes_capacity: u64,
+}
+
+impl<'change> WorkspaceEditOutput<'change> {
+    fn push_file_edits(
+        &mut self,
+        request: &CompilerRequest,
+        capabilities: ClientCapabilities,
+        edits: Vec<TextEdit<'change>>,
+        uri: String,
+        version: Option<i64>,
+    ) -> Result<(), QueryError> {
+        if capabilities.document_changes {
+            admit_temporary_lsp_scalar(request)?;
+            request.nodes(3)?;
+            request.push_vec(
+                &mut self.document_changes,
+                &mut self.document_changes_capacity,
+                DocumentEdit::Text(TextDocumentEdit {
+                    edits,
+                    text_document: VersionedTextDocument { uri, version },
+                }),
+            )?;
+        } else {
+            request.lookup(request_size(request, uri.len())?)?;
+            request.nodes(1)?;
+            self.changes_key_bytes = request_work_sum(
+                request,
+                self.changes_key_bytes,
+                request_size(request, uri.len())?,
+            )?;
+            admit_temporary_lsp_scalar(request)?;
+            request.push_vec(
+                &mut self.changes.entries,
+                &mut self.changes_capacity,
+                WorkspaceChangeEntry { edits, uri },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn push_file_rename(
+        &mut self,
+        request: &CompilerRequest,
+        service: &Service,
+        document_uris: &HashMap<String, String>,
+        rename: &FileRename,
+    ) -> Result<(), QueryError> {
+        let revision = rename.revision;
+        let old_file = rename.old_file.as_str();
+        let new_file = rename.new_file.as_str();
+        let (_, current_revision) = session_at_revision(
+            request,
+            service,
+            old_file,
+            format_args!("file rename refers to unknown file `{old_file}`"),
+        )?;
+        if revision != current_revision {
+            return Err(request_error(
+                request,
+                format_args!(
+                    "file rename for `{old_file}` has stale revision {revision}; current revision is {current_revision}"
+                ),
+            ));
+        }
+        let new_uri = to_uri_with_request(request, new_file)?;
+        charge_owned_text_retirement_walk(request, &new_uri)?;
+        let old_uri = uri_for_with_request(request, old_file, document_uris)?;
+        charge_owned_text_retirement_walk(request, &old_uri)?;
+        admit_temporary_lsp_scalar(request)?;
+        request.nodes(2)?;
+        request.push_vec(
+            &mut self.document_changes,
+            &mut self.document_changes_capacity,
+            DocumentEdit::Rename(RenameFile {
+                kind: "rename",
+                new_uri,
+                old_uri,
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn into_edit(
+        mut self,
+        request: &CompilerRequest,
+        capabilities: ClientCapabilities,
+    ) -> Result<WorkspaceEdit<'change>, QueryError> {
+        if capabilities.document_changes {
+            Ok(WorkspaceEdit::DocumentChanges {
+                document_changes: self.document_changes,
+            })
+        } else {
+            request.sort(
+                request_size(request, self.changes.entries.len())?,
+                self.changes_key_bytes,
+            )?;
+            self.changes
+                .entries
+                .sort_unstable_by(|left, right| left.uri.cmp(&right.uri));
+            Ok(WorkspaceEdit::Changes {
+                changes: self.changes,
+            })
+        }
+    }
 }
 
 pub(super) fn definition_location(
@@ -149,8 +265,7 @@ pub(super) fn completion_items<'symbols>(
     Ok(items)
 }
 
-/// Every machine-applicable fix on a diagnostic overlapping the request's
-/// range, as a workspace edit the editor can apply.
+/// Every machine-applicable fix on a diagnostic overlapping the requested range.
 pub(super) fn code_actions(
     request: &CompilerRequest,
     service: &Service,
@@ -159,52 +274,8 @@ pub(super) fn code_actions(
 ) -> Result<Vec<CodeAction>, QueryError> {
     request.work(1)?;
     let (_, path) = document_with_request(request, params)?;
-    let context = params
-        .get("context")
-        .and_then(Value::as_object)
-        .ok_or_else(|| {
-            request_error(request, format_args!("code action needs a context object"))
-        })?;
-    if !context.get("diagnostics").is_some_and(Value::is_array) {
-        return Err(request_error(
-            request,
-            format_args!("code action context needs a diagnostics array"),
-        ));
-    }
-    if let Some(trigger) = context.get("triggerKind")
-        && !matches!(trigger.as_u64(), Some(1 | 2))
-    {
-        return Err(request_error(
-            request,
-            format_args!("code action triggerKind must be 1 or 2"),
-        ));
-    }
-    if let Some(only) = context.get("only") {
-        let only = only.as_array().ok_or_else(|| {
-            request_error(
-                request,
-                format_args!("code action context.only must be an array"),
-            )
-        })?;
-        let mut accepts_quickfix = false;
-        for kind in only {
-            request.work(1)?;
-            let Some(kind) = kind.as_str() else {
-                return Err(request_error(
-                    request,
-                    format_args!("code action context.only must contain strings"),
-                ));
-            };
-            request.work(request_size(request, kind.len())?)?;
-            accepts_quickfix |= kind.is_empty()
-                || kind == "quickfix"
-                || "quickfix"
-                    .strip_prefix(kind)
-                    .is_some_and(|suffix| suffix.starts_with('.'));
-        }
-        if !accepts_quickfix {
-            return Ok(Vec::new());
-        }
+    if !context_accepts_quickfix(request, params)? {
+        return Ok(Vec::new());
     }
     if service
         .view()
@@ -219,38 +290,7 @@ pub(super) fn code_actions(
         .positions_with_request(request, &path)?
         .ok_or_else(|| request_error(request, format_args!("code action file is not open")))?;
     let actions = (|| {
-        let start_line =
-            u32_at_with_request(request, params, "/range/start/line", "range.start.line")?;
-        let start_character = u32_at_with_request(
-            request,
-            params,
-            "/range/start/character",
-            "range.start.character",
-        )?;
-        let end_line = u32_at_with_request(request, params, "/range/end/line", "range.end.line")?;
-        let end_character = u32_at_with_request(
-            request,
-            params,
-            "/range/end/character",
-            "range.end.character",
-        )?;
-        let start = positions
-            .utf16_offset(start_line, start_character)?
-            .ok_or_else(|| {
-                request_error(request, format_args!("range.start is outside the document"))
-            })?;
-        let end = positions
-            .utf16_offset(end_line, end_character)?
-            .ok_or_else(|| {
-                request_error(request, format_args!("range.end is outside the document"))
-            })?;
-        if start > end {
-            return Err(request_error(
-                request,
-                format_args!("range start must not follow range end"),
-            ));
-        }
-
+        let (start, end) = requested_offsets(request, params, &positions)?;
         admit_temporary_lsp_collection(request)?;
         let mut actions = Vec::new();
         let mut actions_capacity = 0;
@@ -271,51 +311,19 @@ pub(super) fn code_actions(
                     {
                         continue;
                     }
-                    admit_temporary_lsp_collection(request)?;
-                    let mut edits = Vec::new();
-                    let mut edits_capacity = 0;
-                    request.reserve_vec(&mut edits, &mut edits_capacity, fix.edits.len())?;
-                    for edit in &fix.edits {
-                        request.work(1)?;
-                        let (start, end) = positions.utf16_span(edit.span)?;
-                        admit_temporary_lsp_scalar(request)?;
-                        request.nodes(1)?;
-                        request.push_vec(
-                            &mut edits,
-                            &mut edits_capacity,
-                            TextEdit {
-                                new_text: Cow::Owned(
-                                    request.copy_temporary_text(&edit.replacement)?,
-                                ),
-                                range: Range::from_points(start, end),
-                            },
-                        )?;
-                    }
+                    let edits = fix_text_edits(request, &positions, fix)?;
                     let required = request_capacity(request, actions.len(), 1)?;
                     request.reserve_vec(&mut actions, &mut actions_capacity, required)?;
-                    let message = request.copy_temporary_text(&entry.diagnostic.message)?;
-                    let title = request.copy_temporary_text(&fix.message)?;
-                    let (diagnostic_start, diagnostic_end) =
-                        positions.utf16_span(entry.diagnostic.span)?;
-                    let uri = uri_for_with_request(request, &path, document_uris)?;
-                    admit_temporary_lsp_scalar(request)?;
-                    request.nodes(4)?;
-                    request.push_vec(
-                        &mut actions,
-                        &mut actions_capacity,
-                        CodeAction {
-                            diagnostics: [CodeActionDiagnostic {
-                                code: entry.diagnostic.code,
-                                message,
-                                range: Range::from_points(diagnostic_start, diagnostic_end),
-                            }],
-                            edit: CodeActionEdit {
-                                changes: OneFileChanges { edits, uri },
-                            },
-                            kind: "quickfix",
-                            title,
-                        },
+                    let action = fix_code_action(
+                        request,
+                        &positions,
+                        &path,
+                        document_uris,
+                        entry,
+                        fix,
+                        edits,
                     )?;
+                    request.push_vec(&mut actions, &mut actions_capacity, action)?;
                 }
             }
             Ok(actions)
@@ -327,6 +335,50 @@ pub(super) fn code_actions(
     })();
     positions.retire_with_request(request)?;
     actions
+}
+
+pub(super) fn nameable_completion_owners(
+    request: &CompilerRequest,
+    service: &Service,
+    position: &LspPosition,
+) -> Result<CompletionOwners, QueryError> {
+    let ranked = fitting(request, service, position)?;
+    let symbols = selected_position(request, service, position).and_then(|(session, offset)| {
+        session
+            .symbols_with_request(request, &position.path, offset)
+            .map_err(QueryError::from)
+    });
+    let symbols = match symbols {
+        Ok(symbols) => symbols,
+        Err(message) => {
+            return Err(match ranked.retire_with_request(request) {
+                Ok(()) => message,
+                Err(error) => QueryError::Compiler(error),
+            });
+        }
+    };
+    Ok(CompletionOwners {
+        symbols,
+        ranked,
+        prefix: None,
+    })
+}
+
+pub(super) fn formatted_document(
+    request: &CompilerRequest,
+    service: &Service,
+    path: &str,
+) -> Result<FormattedDocument, QueryError> {
+    service
+        .for_file_with_request(request, path)
+        .and_then(|session| match session.format_with_request(request, path) {
+            Ok(Some(text)) => Ok(FormattedDocument::Text(text)),
+            Ok(None) => Ok(FormattedDocument::Missing),
+            Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
+                Ok(FormattedDocument::Diagnostics(diagnostics))
+            }
+            Err(wizc::fmt::FormatError::Compiler(error)) => Err(QueryError::Compiler(error)),
+        })
 }
 
 pub(super) fn formatted_edit<'text>(
@@ -348,12 +400,7 @@ pub(super) fn formatted_edit<'text>(
     })
 }
 
-/// Runs a positional query, converting the editor's UTF-16 column first.
 /// The names that would fit at a position, best first.
-///
-/// `fits` ranks by what already has the type and then by what would have it
-/// after a call, and drops anything the enclosing `uses` clause would not
-/// allow, so completion inherits all three for nothing.
 pub(super) fn fitting(
     request: &CompilerRequest,
     service: &Service,
@@ -368,8 +415,7 @@ pub(super) fn fitting(
     }
 }
 
-/// Whether the document's text before the cursor can still extend to a
-/// well-typed program, at the session's current revision.
+/// Whether the text before the cursor can still extend to a well-typed program.
 pub(super) fn prefix_at(
     request: &CompilerRequest,
     service: &Service,
@@ -477,13 +523,7 @@ pub(super) fn workspace_edit<'change>(
     if has_output_entries {
         admit_temporary_lsp_collection(request)?;
     }
-    let mut document_changes = Vec::new();
-    let mut document_changes_capacity = 0;
-    let mut changes = WorkspaceChanges {
-        entries: Vec::new(),
-    };
-    let mut changes_capacity = 0;
-    let mut changes_key_bytes = 0;
+    let mut output = WorkspaceEditOutput::default();
     if !change.edits.is_empty() {
         admit_temporary_lsp_collection(request)?;
     }
@@ -493,174 +533,24 @@ pub(super) fn workspace_edit<'change>(
         request.work(1)?;
         let file = file_edits.file.as_str();
         let key = version_key_with_request(request, file)?;
-        request.lookup(request_size(request, key.len())?)?;
-        if seen_edit_files.contains(&key) {
+        if !reserve_first_sighting(
+            request,
+            &mut seen_edit_files,
+            &mut seen_edit_files_capacity,
+            &key,
+        )? {
             return Err(request_error(
                 request,
                 format_args!("rename query returned more than one edit group for `{file}`"),
             ));
         }
-        let required = request_capacity(request, seen_edit_files.len(), 1)?;
-        request.reserve_set(
-            &mut seen_edit_files,
-            &mut seen_edit_files_capacity,
-            required,
-        )?;
-        admit_temporary_lsp_scalar(request)?;
-        request.nodes(1)?;
-        let revision = file_edits.revision;
-        let session = service
-            .for_file_with_request(request, file)
-            .map_err(|error| {
-                contextualize_request_error(
-                    request,
-                    error,
-                    format_args!("rename edit group refers to unknown file `{file}`"),
-                )
-            })?;
-        let current_revision = session
-            .revision_with_request(request, file)?
-            .ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("rename edit group refers to unknown file `{file}`"),
-                )
-            })?;
-        if revision != current_revision {
-            return Err(request_error(
-                request,
-                format_args!(
-                    "rename edit group for `{file}` has stale revision {revision}; current revision is {current_revision}"
-                ),
-            ));
-        }
-        let positions = session
-            .view()
-            .positions_with_request(request, file)?
-            .ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("rename edit group refers to unknown file `{file}`"),
-                )
-            })?;
-        let edits = (|| {
-            let source_length = session
-                .source_with_request(request, file)?
-                .ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("rename edit group refers to unknown file `{file}`"),
-                    )
-                })?
-                .len();
-            if !file_edits.edits.is_empty() {
-                admit_temporary_lsp_collection(request)?;
-                admit_temporary_lsp_collection(request)?;
-            }
-            let mut edits = Vec::new();
-            let mut edits_capacity = 0;
-            request.reserve_vec(&mut edits, &mut edits_capacity, file_edits.edits.len())?;
-            let mut spans = Vec::new();
-            let mut spans_capacity = 0;
-            request.reserve_vec(&mut spans, &mut spans_capacity, file_edits.edits.len())?;
-            for (edit_index, edit) in file_edits.edits.iter().enumerate() {
-                request.work(1)?;
-                let span = edit.span;
-                if span.end < span.start {
-                    return Err(request_error(
-                        request,
-                        format_args!(
-                            "rename edit {edit_index} for `{file}` has a reversed byte span"
-                        ),
-                    ));
-                }
-                if span.start as usize > source_length {
-                    return Err(request_error(
-                        request,
-                        format_args!(
-                            "rename edit {edit_index} for `{file}` starts outside the source"
-                        ),
-                    ));
-                }
-                if span.end as usize > source_length {
-                    return Err(request_error(
-                        request,
-                        format_args!(
-                            "rename edit {edit_index} for `{file}` ends outside the source"
-                        ),
-                    ));
-                }
-                admit_temporary_lsp_scalar(request)?;
-                request.push_vec(&mut spans, &mut spans_capacity, span)?;
-                let (start, end) = positions.utf16_span(span)?;
-                admit_temporary_lsp_scalar(request)?;
-                request.nodes(1)?;
-                request.push_vec(
-                    &mut edits,
-                    &mut edits_capacity,
-                    TextEdit {
-                        new_text: Cow::Borrowed(&edit.replacement),
-                        range: Range::from_points(start, end),
-                    },
-                )?;
-            }
-            let span_count = request_size(request, spans.len())?;
-            let span_key_bytes = request_work_product(request, span_count, 8)?;
-            request.sort(span_count, span_key_bytes)?;
-            spans.sort_by_key(|span| (span.start, span.end));
-            for pair in spans.windows(2) {
-                request.work(1)?;
-                let previous = pair[0];
-                let span = pair[1];
-                let overlap = span.start < previous.end && previous.start < span.end
-                    || span.start == span.end
-                        && previous.start == previous.end
-                        && span.start == previous.start;
-                if overlap {
-                    return Err(request_error(
-                        request,
-                        format_args!(
-                            "rename edits for `{file}` overlap at byte span {}..{}",
-                            span.start, span.end
-                        ),
-                    ));
-                }
-            }
-            Ok(edits)
-        })();
-        positions.retire_with_request(request)?;
-        let edits = edits?;
+        let edits = checked_group_edits(request, service, file_edits)?;
         request.lookup(request_size(request, key.len())?)?;
         let version = versions.get(&key).copied();
         let uri = uri_for_with_request(request, file, document_uris)?;
         charge_owned_text_retirement_walk(request, &uri)?;
         seen_edit_files.insert(key);
-        if capabilities.document_changes {
-            admit_temporary_lsp_scalar(request)?;
-            request.nodes(3)?;
-            request.push_vec(
-                &mut document_changes,
-                &mut document_changes_capacity,
-                DocumentEdit::Text(TextDocumentEdit {
-                    edits,
-                    text_document: VersionedTextDocument { uri, version },
-                }),
-            )?;
-        } else {
-            request.lookup(request_size(request, uri.len())?)?;
-            request.nodes(1)?;
-            changes_key_bytes = request_work_sum(
-                request,
-                changes_key_bytes,
-                request_size(request, uri.len())?,
-            )?;
-            admit_temporary_lsp_scalar(request)?;
-            request.push_vec(
-                &mut changes.entries,
-                &mut changes_capacity,
-                WorkspaceChangeEntry { edits, uri },
-            )?;
-        }
+        output.push_file_edits(request, capabilities, edits, uri, version)?;
     }
     if !change.renames.is_empty() {
         admit_temporary_lsp_collection(request)?;
@@ -670,75 +560,18 @@ pub(super) fn workspace_edit<'change>(
     for rename in &change.renames {
         request.work(1)?;
         let old_file = rename.old_file.as_str();
-        let new_file = rename.new_file.as_str();
         let key = version_key_with_request(request, old_file)?;
-        request.lookup(request_size(request, key.len())?)?;
-        if seen_renames.contains(&key) {
+        if !reserve_first_sighting(request, &mut seen_renames, &mut seen_renames_capacity, &key)? {
             return Err(request_error(
                 request,
                 format_args!("rename query returned more than one file operation for `{old_file}`"),
             ));
         }
-        let required = request_capacity(request, seen_renames.len(), 1)?;
-        request.reserve_set(&mut seen_renames, &mut seen_renames_capacity, required)?;
-        admit_temporary_lsp_scalar(request)?;
-        request.nodes(1)?;
         seen_renames.insert(key);
-        let revision = rename.revision;
-        let session = service
-            .for_file_with_request(request, old_file)
-            .map_err(|error| {
-                contextualize_request_error(
-                    request,
-                    error,
-                    format_args!("file rename refers to unknown file `{old_file}`"),
-                )
-            })?;
-        let current_revision = session
-            .revision_with_request(request, old_file)?
-            .ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("file rename refers to unknown file `{old_file}`"),
-                )
-            })?;
-        if revision != current_revision {
-            return Err(request_error(
-                request,
-                format_args!(
-                    "file rename for `{old_file}` has stale revision {revision}; current revision is {current_revision}"
-                ),
-            ));
-        }
-        let new_uri = to_uri_with_request(request, new_file)?;
-        charge_owned_text_retirement_walk(request, &new_uri)?;
-        let old_uri = uri_for_with_request(request, old_file, document_uris)?;
-        charge_owned_text_retirement_walk(request, &old_uri)?;
-        admit_temporary_lsp_scalar(request)?;
-        request.nodes(2)?;
-        request.push_vec(
-            &mut document_changes,
-            &mut document_changes_capacity,
-            DocumentEdit::Rename(RenameFile {
-                kind: "rename",
-                new_uri,
-                old_uri,
-            }),
-        )?;
+        output.push_file_rename(request, service, document_uris, rename)?;
     }
     request.nodes(1)?;
-    if capabilities.document_changes {
-        Ok(WorkspaceEdit::DocumentChanges { document_changes })
-    } else {
-        request.sort(
-            request_size(request, changes.entries.len())?,
-            changes_key_bytes,
-        )?;
-        changes
-            .entries
-            .sort_unstable_by(|left, right| left.uri.cmp(&right.uri));
-        Ok(WorkspaceEdit::Changes { changes })
-    }
+    output.into_edit(request, capabilities)
 }
 
 pub(super) fn contextualize_request_error(
@@ -753,6 +586,21 @@ pub(super) fn contextualize_request_error(
         },
         QueryError::Compiler(error) => QueryError::Compiler(error),
     }
+}
+
+fn session_at_revision<'service>(
+    request: &CompilerRequest,
+    service: &'service Service,
+    file: &str,
+    unknown_file: fmt::Arguments<'_>,
+) -> Result<(&'service wizc::api::Session, u64), QueryError> {
+    let session = service
+        .for_file_with_request(request, file)
+        .map_err(|error| contextualize_request_error(request, error, unknown_file))?;
+    let current_revision = session
+        .revision_with_request(request, file)?
+        .ok_or_else(|| request_error(request, unknown_file))?;
+    Ok((session, current_revision))
 }
 
 fn completion_kind(kind: SymbolKind, capabilities: ClientCapabilities) -> u32 {
@@ -772,27 +620,146 @@ fn completion_kind(kind: SymbolKind, capabilities: ClientCapabilities) -> u32 {
     }
 }
 
-fn u32_at_with_request(
-    request: &CompilerRequest,
-    params: &Value,
-    pointer: &str,
-    name: &str,
-) -> Result<u32, QueryError> {
-    request.work(request_work_sum(
-        request,
-        request_size(request, pointer.len())?,
-        1,
-    )?)?;
-    let value = params
-        .pointer(pointer)
-        .ok_or_else(|| request_error(request, format_args!("request needs {name}")))?;
-    let number = value.as_u64().ok_or_else(|| {
-        request_error(request, format_args!("{name} must be an unsigned integer"))
+fn context_accepts_quickfix(request: &CompilerRequest, params: &Value) -> Result<bool, QueryError> {
+    let context = params
+        .get("context")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            request_error(request, format_args!("code action needs a context object"))
+        })?;
+    if !context.get("diagnostics").is_some_and(Value::is_array) {
+        return Err(request_error(
+            request,
+            format_args!("code action context needs a diagnostics array"),
+        ));
+    }
+    if let Some(trigger) = context.get("triggerKind")
+        && !matches!(trigger.as_u64(), Some(1 | 2))
+    {
+        return Err(request_error(
+            request,
+            format_args!("code action triggerKind must be 1 or 2"),
+        ));
+    }
+    let Some(only) = context.get("only") else {
+        return Ok(true);
+    };
+    let only = only.as_array().ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("code action context.only must be an array"),
+        )
     })?;
-    u32::try_from(number).map_err(|_| request_error(request, format_args!("{name} is too large")))
+    let mut accepts_quickfix = false;
+    for kind in only {
+        request.work(1)?;
+        let Some(kind) = kind.as_str() else {
+            return Err(request_error(
+                request,
+                format_args!("code action context.only must contain strings"),
+            ));
+        };
+        request.work(request_size(request, kind.len())?)?;
+        accepts_quickfix |= kind.is_empty()
+            || kind == "quickfix"
+            || "quickfix"
+                .strip_prefix(kind)
+                .is_some_and(|suffix| suffix.starts_with('.'));
+    }
+    Ok(accepts_quickfix)
 }
 
-/// The whole document, as the range a full-file edit replaces.
+fn requested_offsets(
+    request: &CompilerRequest,
+    params: &Value,
+    positions: &SourcePositions<'_>,
+) -> Result<(u32, u32), QueryError> {
+    let start_line = u32_at_with_request(request, params, "/range/start/line", "range.start.line")?;
+    let start_character = u32_at_with_request(
+        request,
+        params,
+        "/range/start/character",
+        "range.start.character",
+    )?;
+    let end_line = u32_at_with_request(request, params, "/range/end/line", "range.end.line")?;
+    let end_character = u32_at_with_request(
+        request,
+        params,
+        "/range/end/character",
+        "range.end.character",
+    )?;
+    let start = positions
+        .utf16_offset(start_line, start_character)?
+        .ok_or_else(|| {
+            request_error(request, format_args!("range.start is outside the document"))
+        })?;
+    let end = positions
+        .utf16_offset(end_line, end_character)?
+        .ok_or_else(|| request_error(request, format_args!("range.end is outside the document")))?;
+    if start > end {
+        return Err(request_error(
+            request,
+            format_args!("range start must not follow range end"),
+        ));
+    }
+    Ok((start, end))
+}
+
+fn fix_text_edits(
+    request: &CompilerRequest,
+    positions: &SourcePositions<'_>,
+    fix: &FixIt,
+) -> Result<Vec<TextEdit<'static>>, QueryError> {
+    admit_temporary_lsp_collection(request)?;
+    let mut edits = Vec::new();
+    let mut edits_capacity = 0;
+    request.reserve_vec(&mut edits, &mut edits_capacity, fix.edits.len())?;
+    for edit in &fix.edits {
+        request.work(1)?;
+        let (start, end) = positions.utf16_span(edit.span)?;
+        admit_temporary_lsp_scalar(request)?;
+        request.nodes(1)?;
+        request.push_vec(
+            &mut edits,
+            &mut edits_capacity,
+            TextEdit {
+                new_text: Cow::Owned(request.copy_temporary_text(&edit.replacement)?),
+                range: Range::from_points(start, end),
+            },
+        )?;
+    }
+    Ok(edits)
+}
+
+fn fix_code_action(
+    request: &CompilerRequest,
+    positions: &SourcePositions<'_>,
+    path: &str,
+    document_uris: &HashMap<String, String>,
+    entry: &FileDiagnostic,
+    fix: &FixIt,
+    edits: Vec<TextEdit<'static>>,
+) -> Result<CodeAction, QueryError> {
+    let message = request.copy_temporary_text(&entry.diagnostic.message)?;
+    let title = request.copy_temporary_text(&fix.message)?;
+    let (diagnostic_start, diagnostic_end) = positions.utf16_span(entry.diagnostic.span)?;
+    let uri = uri_for_with_request(request, path, document_uris)?;
+    admit_temporary_lsp_scalar(request)?;
+    request.nodes(4)?;
+    Ok(CodeAction {
+        diagnostics: [CodeActionDiagnostic {
+            code: entry.diagnostic.code,
+            message,
+            range: Range::from_points(diagnostic_start, diagnostic_end),
+        }],
+        edit: CodeActionEdit {
+            changes: OneFileChanges { edits, uri },
+        },
+        kind: "quickfix",
+        title,
+    })
+}
+
 fn whole_file(
     request: &CompilerRequest,
     service: &Service,
@@ -815,4 +782,149 @@ fn whole_file(
     positions.retire_with_request(request)?;
     request.nodes(1)?;
     Ok(Some(Range::from_points(start, end)))
+}
+
+fn u32_at_with_request(
+    request: &CompilerRequest,
+    params: &Value,
+    pointer: &str,
+    name: &str,
+) -> Result<u32, QueryError> {
+    request.work(request_work_sum(
+        request,
+        request_size(request, pointer.len())?,
+        1,
+    )?)?;
+    let value = params
+        .pointer(pointer)
+        .ok_or_else(|| request_error(request, format_args!("request needs {name}")))?;
+    let number = value.as_u64().ok_or_else(|| {
+        request_error(request, format_args!("{name} must be an unsigned integer"))
+    })?;
+    u32::try_from(number).map_err(|_| request_error(request, format_args!("{name} is too large")))
+}
+
+fn reserve_first_sighting(
+    request: &CompilerRequest,
+    seen: &mut HashSet<String>,
+    seen_capacity: &mut u64,
+    key: &str,
+) -> Result<bool, QueryError> {
+    request.lookup(request_size(request, key.len())?)?;
+    if seen.contains(key) {
+        return Ok(false);
+    }
+    let required = request_capacity(request, seen.len(), 1)?;
+    request.reserve_set(seen, seen_capacity, required)?;
+    admit_temporary_lsp_scalar(request)?;
+    request.nodes(1)?;
+    Ok(true)
+}
+
+fn checked_group_edits<'change>(
+    request: &CompilerRequest,
+    service: &Service,
+    file_edits: &'change WorkspaceEdits,
+) -> Result<Vec<TextEdit<'change>>, QueryError> {
+    let revision = file_edits.revision;
+    let file = file_edits.file.as_str();
+    let unknown_file = format_args!("rename edit group refers to unknown file `{file}`");
+    let (session, current_revision) = session_at_revision(request, service, file, unknown_file)?;
+    if revision != current_revision {
+        return Err(request_error(
+            request,
+            format_args!(
+                "rename edit group for `{file}` has stale revision {revision}; current revision is {current_revision}"
+            ),
+        ));
+    }
+    let positions = session
+        .view()
+        .positions_with_request(request, file)?
+        .ok_or_else(|| request_error(request, unknown_file))?;
+    let edits = (|| {
+        let source_length = session
+            .source_with_request(request, file)?
+            .ok_or_else(|| request_error(request, unknown_file))?
+            .len();
+        if !file_edits.edits.is_empty() {
+            admit_temporary_lsp_collection(request)?;
+            admit_temporary_lsp_collection(request)?;
+        }
+        let mut edits = Vec::new();
+        let mut edits_capacity = 0;
+        request.reserve_vec(&mut edits, &mut edits_capacity, file_edits.edits.len())?;
+        let mut spans = Vec::new();
+        let mut spans_capacity = 0;
+        request.reserve_vec(&mut spans, &mut spans_capacity, file_edits.edits.len())?;
+        for (edit_index, edit) in file_edits.edits.iter().enumerate() {
+            request.work(1)?;
+            let span = edit.span;
+            if span.end < span.start {
+                return Err(request_error(
+                    request,
+                    format_args!("rename edit {edit_index} for `{file}` has a reversed byte span"),
+                ));
+            }
+            if span.start as usize > source_length {
+                return Err(request_error(
+                    request,
+                    format_args!("rename edit {edit_index} for `{file}` starts outside the source"),
+                ));
+            }
+            if span.end as usize > source_length {
+                return Err(request_error(
+                    request,
+                    format_args!("rename edit {edit_index} for `{file}` ends outside the source"),
+                ));
+            }
+            admit_temporary_lsp_scalar(request)?;
+            request.push_vec(&mut spans, &mut spans_capacity, span)?;
+            let (start, end) = positions.utf16_span(span)?;
+            admit_temporary_lsp_scalar(request)?;
+            request.nodes(1)?;
+            request.push_vec(
+                &mut edits,
+                &mut edits_capacity,
+                TextEdit {
+                    new_text: Cow::Borrowed(&edit.replacement),
+                    range: Range::from_points(start, end),
+                },
+            )?;
+        }
+        refuse_overlapping_spans(request, file, spans)?;
+        Ok(edits)
+    })();
+    positions.retire_with_request(request)?;
+    edits
+}
+
+fn refuse_overlapping_spans(
+    request: &CompilerRequest,
+    file: &str,
+    mut spans: Vec<Span>,
+) -> Result<(), QueryError> {
+    let span_count = request_size(request, spans.len())?;
+    let span_key_bytes = request_work_product(request, span_count, 8)?;
+    request.sort(span_count, span_key_bytes)?;
+    spans.sort_by_key(|span| (span.start, span.end));
+    for pair in spans.windows(2) {
+        request.work(1)?;
+        let previous = pair[0];
+        let span = pair[1];
+        let overlap = span.start < previous.end && previous.start < span.end
+            || span.start == span.end
+                && previous.start == previous.end
+                && span.start == previous.start;
+        if overlap {
+            return Err(request_error(
+                request,
+                format_args!(
+                    "rename edits for `{file}` overlap at byte span {}..{}",
+                    span.start, span.end
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
