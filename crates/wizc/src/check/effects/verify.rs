@@ -8,7 +8,7 @@ use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::{self, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::diagnostics;
-use crate::compiler_control::materialize::{Budget, format_text, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{Budget, format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
@@ -456,11 +456,7 @@ fn difference<'world>(
         let Some(id) = ids.next() else { break };
         if !right.contains_in(budget, id)? {
             budget.work(2)?;
-            let required = names
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut names, &mut capacity, required)?;
+            reserve_next(budget, &mut names, &mut capacity)?;
             Controlled(budget).prepay_retirement(1)?;
             names.push(world.effects.path(id));
         }
@@ -491,11 +487,7 @@ fn dead_kind(
         }
         if !reachable {
             budget.work(1)?;
-            let required = unreachable
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut unreachable, &mut capacity, required)?;
+            reserve_next(budget, &mut unreachable, &mut capacity)?;
             Controlled(budget).prepay_retirement(1)?;
             unreachable.push(*path);
         }

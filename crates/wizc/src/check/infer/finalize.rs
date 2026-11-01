@@ -9,7 +9,7 @@ use crate::check::types::{BuiltinId, Row, Ty, with_display_in};
 use crate::check::world::{BoundScope, Entailment, TypeDef, TypeLoweringScope, ValueDef};
 use crate::check::{CallTarget, InoutMode, InoutSource, ModuleTables};
 use crate::compiler_control::materialize::{
-    Budget, copy_text, format_text, reserve_set, reserve_vec, text_eq,
+    Budget, copy_text, format_text, reserve_next, reserve_set, reserve_vec, text_eq,
 };
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
 use crate::span::Span;
@@ -1038,11 +1038,7 @@ pub(super) fn push<T>(
     value: T,
 ) -> CheckResult<()> {
     budget.work(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
+    reserve_next(budget, values, capacity)?;
     values.push(value);
     Ok(())
 }

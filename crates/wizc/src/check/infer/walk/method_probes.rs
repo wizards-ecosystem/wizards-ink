@@ -3,7 +3,7 @@ use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::types::Ty;
 use crate::check::world::ReceiverUse;
 use crate::check::{CallTarget, IndexKind};
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_vec};
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_next};
 use crate::diagnostics::Severity;
 
 use super::Walk;
@@ -245,16 +245,7 @@ impl<'budget> Walk<'budget> {
             },
             move |checker, walk, probe| {
                 if probe.is_possible() {
-                    let required = selected
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| checker.budget.overflow_error())?;
-                    reserve_vec(
-                        checker.budget,
-                        &mut selected,
-                        &mut selected_capacity,
-                        required,
-                    )?;
+                    reserve_next(checker.budget, &mut selected, &mut selected_capacity)?;
                     checker.budget.work(1)?;
                     selected.push(target);
                 }

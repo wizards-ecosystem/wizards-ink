@@ -10,7 +10,7 @@ use crate::check::transaction::retire::{
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, ModuleId};
 use crate::check::world::{self, World};
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_next, reserve_vec};
 use crate::compiler_control::{CompilerError, logical_capacity_growth};
 use crate::diagnostics::Diagnostic;
 
@@ -426,11 +426,7 @@ fn wake(
         return Err(budget.stop_error(CompilerError::Invalidated));
     };
     if !is_queued {
-        let required = queue
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, queue, capacity, required)?;
+        reserve_next(budget, queue, capacity)?;
         budget.work(2)?;
         budget.nodes(1)?;
         Controlled(budget).prepay_retirement(1)?;
@@ -538,11 +534,7 @@ fn push_index(
     capacity: &mut u64,
     value: usize,
 ) -> Result<(), CompilerError> {
-    let needed = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, needed)?;
+    reserve_next(budget, values, capacity)?;
     budget.nodes(1)?;
     let value = admit(budget, 1, || value)?;
     budget.work(1)?;
@@ -641,11 +633,7 @@ fn group_members(
                 }
             }
         }
-        let needed = members
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut members, &mut member_capacity, needed)?;
+        reserve_next(budget, &mut members, &mut member_capacity)?;
         budget.work(1)?;
         budget.poll()?;
         members.push(group.values);

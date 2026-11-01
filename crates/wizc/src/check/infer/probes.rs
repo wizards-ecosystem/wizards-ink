@@ -10,7 +10,7 @@ use crate::check::transaction::{
 use crate::check::types::{ModuleId, Ty, Unifier, UnifierStorage};
 use crate::check::world::{BoundWitness, World};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
@@ -279,11 +279,7 @@ impl Probes {
             checking.budget.work(1)?;
             if locals.get(body).is_some_and(|length| local < *length) {
                 checking.budget.nodes(1)?;
-                let required = used
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| checking.budget.overflow_error())?;
-                reserve_vec(checking.budget, &mut used, &mut capacity, required)?;
+                reserve_next(checking.budget, &mut used, &mut capacity)?;
                 used.push((body, local));
             }
         }

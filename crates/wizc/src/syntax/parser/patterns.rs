@@ -136,7 +136,7 @@ impl Parser<'_, '_, '_> {
     /// How many tokens the signed integer at `ahead` takes, or zero; a pattern has nothing to subtract from, so `-` is its sign.
     fn signed_int_width(&self, ahead: usize) -> Result<usize, CompilerError> {
         Ok(
-            match (self.nth(ahead)?, self.nth(next_len(ahead, self.meter)?)?) {
+            match (self.nth(ahead)?, self.nth(next_len(self.meter, ahead)?)?) {
                 (T::Int, _) => 1,
                 (T::Minus, T::Int) => 2,
                 _ => 0,

@@ -7,7 +7,7 @@ use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, ma
 use crate::check::types::Ty;
 use crate::check::world::{UfcsCandidates, UfcsSelection};
 use crate::compiler_control::allocation::prepare_box;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::span::Span;
 
@@ -203,11 +203,7 @@ impl<'budget> Walk<'budget> {
                     for (target, probe) in results {
                         checker.budget.work(1)?;
                         if probe.is_possible() {
-                            let required = viable
-                                .len()
-                                .checked_add(1)
-                                .ok_or_else(|| checker.budget.overflow_error())?;
-                            reserve_vec(checker.budget, &mut viable, &mut capacity, required)?;
+                            reserve_next(checker.budget, &mut viable, &mut capacity)?;
                             checker.budget.nodes(1)?;
                             viable.push(target);
                         }
@@ -340,11 +336,7 @@ impl<'budget> Walk<'budget> {
                 let stop = stop_on_possible && result.is_possible();
                 walk.budget.work(1)?;
                 walk.budget.nodes(1)?;
-                let required = results
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| walk.budget.overflow_error())?;
-                reserve_vec(walk.budget, &mut results, &mut capacity, required)?;
+                reserve_next(walk.budget, &mut results, &mut capacity)?;
                 results.push((target, result));
                 if stop {
                     walk.next(move |checker, walk| finish(checker, walk, results))

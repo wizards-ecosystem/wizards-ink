@@ -8,7 +8,7 @@ use crate::check::PatRes;
 use crate::check::transaction::retire;
 use crate::check::types::{EnumId, StructId, Ty, display_prepaid_in};
 use crate::compiler_control::materialize::{
-    Budget, append_text, copy_text, format_text, reserve_set, reserve_vec, text_eq,
+    Budget, append_text, copy_text, format_text, reserve_next, reserve_set, text_eq,
 };
 use crate::db::phase::scan::character;
 use crate::span::Span;
@@ -654,11 +654,7 @@ fn push<T>(
 ) -> CheckResult<()> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
+    reserve_next(budget, values, capacity)?;
     values.push(value);
     Ok(())
 }

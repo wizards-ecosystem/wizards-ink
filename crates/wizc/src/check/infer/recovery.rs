@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::types::ModuleId;
 use crate::check::world::World;
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_set, reserve_vec};
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_next, reserve_set};
 use crate::span::Span;
 
 use super::CheckResult;
@@ -572,11 +572,7 @@ fn push<T>(
 ) -> CheckResult<()> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
+    reserve_next(budget, values, capacity)?;
     values.push(value);
     Ok(())
 }

@@ -9,7 +9,7 @@ use crate::check::world::{UfcsCandidates, ValueDef, World};
 use crate::check::{ArgSource, CallTarget};
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, copy_text, reserve_vec,
+    Budget, Prepaid, RetirementPermit, copy_text, reserve_next, reserve_vec,
 };
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::numeric::{FloatKind, IntKind};
@@ -115,11 +115,7 @@ pub(super) fn possible_targets(
     for (target, probe) in probes {
         budget.work(1)?;
         if probe.is_possible() {
-            let required = output
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut output, &mut capacity, required)?;
+            reserve_next(budget, &mut output, &mut capacity)?;
             budget.work(1)?;
             output.push(*target);
         }

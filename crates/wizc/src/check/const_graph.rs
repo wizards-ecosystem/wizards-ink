@@ -2,7 +2,7 @@ mod dependencies;
 
 use crate::ast;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, format_text, reserve_vec};
+use crate::compiler_control::materialize::{Budget, format_text, reserve_next, reserve_vec};
 use crate::diagnostics::Severity;
 
 use super::ModuleTables;
@@ -34,8 +34,26 @@ impl Retirement for ConstGraph {
     }
 }
 
+#[derive(Clone, Copy)]
+enum VisitState {
+    Unvisited,
+    Visiting,
+    Finished,
+}
+
+impl FixedRetirement for VisitState {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for VisitState {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
 struct Dfs {
-    state: Vec<u8>,
+    state: Vec<VisitState>,
     cycle_roots: Vec<bool>,
     order: Vec<ConstId>,
     order_capacity: u64,
@@ -60,7 +78,7 @@ impl Dfs {
         for _ in 0..count {
             budget.work(2)?;
             budget.nodes(2)?;
-            let state = admit_fixed(budget, || 0_u8)?;
+            let state = admit_fixed(budget, || VisitState::Unvisited)?;
             let cycle_root = admit_fixed(budget, || false)?;
             dfs.state.push(state);
             dfs.cycle_roots.push(cycle_root);
@@ -75,11 +93,11 @@ impl Dfs {
         node: usize,
     ) -> Result<(), CompilerError> {
         budget.work(1)?;
-        if self.state[node] != 0 {
+        if !matches!(self.state[node], VisitState::Unvisited) {
             return Ok(());
         }
         budget.work(1)?;
-        self.state[node] = 1;
+        self.state[node] = VisitState::Visiting;
         push(
             budget,
             &mut self.pending,
@@ -94,10 +112,10 @@ impl Dfs {
                 let dep = dep.0 as usize;
                 budget.work(1)?;
                 match self.state[dep] {
-                    0 => {
+                    VisitState::Unvisited => {
                         budget.work(2)?;
                         self.pending.last_mut().expect("a parent constant frame").1 += 1;
-                        self.state[dep] = 1;
+                        self.state[dep] = VisitState::Visiting;
                         push(
                             budget,
                             &mut self.pending,
@@ -105,16 +123,15 @@ impl Dfs {
                             || (dep, 0),
                         )?;
                     }
-                    1 => {
+                    VisitState::Visiting => {
                         budget.work(2)?;
                         self.pending.last_mut().expect("a parent constant frame").1 += 1;
                         self.cycle_roots[dep] = true;
                     }
-                    2 => {
+                    VisitState::Finished => {
                         budget.work(1)?;
                         self.pending.last_mut().expect("a parent constant frame").1 += 1;
                     }
-                    _ => unreachable!("a constant visit state"),
                 }
                 continue;
             }
@@ -128,7 +145,7 @@ impl Dfs {
             budget.work(retirement)?;
             budget.work(1)?;
             self.pending.pop();
-            self.state[current] = 2;
+            self.state[current] = VisitState::Finished;
             push(budget, &mut self.order, &mut self.order_capacity, || {
                 ConstId(id)
             })?;
@@ -213,11 +230,7 @@ pub(super) fn push<T: FixedRetirement>(
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
+    reserve_next(budget, values, capacity)?;
     values.push(admit_fixed(budget, make)?);
     Ok(())
 }

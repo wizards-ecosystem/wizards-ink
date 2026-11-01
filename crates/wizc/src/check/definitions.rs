@@ -20,7 +20,7 @@ use std::sync::{
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::{
     CompilerError,
-    materialize::{Budget, RetirementPermit, reserve_map, reserve_vec},
+    materialize::{Budget, RetirementPermit, reserve_map, reserve_next, reserve_vec},
 };
 
 use components::{BindingContext, BodySite};
@@ -977,18 +977,6 @@ result_identities!(
     ReachResultIdentity(globals::StoredReach),
     DeterminismResultIdentity(globals::StoredDiagnostics),
 );
-
-fn reserve_next<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-) -> Result<(), CompilerError> {
-    let needed = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, needed)
-}
 
 pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
     budget.work(1)?;

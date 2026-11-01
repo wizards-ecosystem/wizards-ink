@@ -487,7 +487,7 @@ impl Parser<'_, '_, '_> {
         self.push_diagnostic(diagnostic)?;
         if self.at(T::HoleClose)? || self.at(T::HoleRejected)? {
             let span = Span::new(brace.start, self.current_span()?.start);
-            let required = next_len(self.unparsed_holes.len(), self.meter)?;
+            let required = next_len(self.meter, self.unparsed_holes.len())?;
             self.meter.nodes(1)?;
             self.meter
                 .reserve_vec(&mut self.unparsed_holes, &mut self.hole_capacity, required)?;

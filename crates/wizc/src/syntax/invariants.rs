@@ -1,5 +1,5 @@
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 use crate::span::Span;
 
 use super::lexer::Lexed;
@@ -91,11 +91,7 @@ pub(crate) fn tree(
                 }
                 *visited = true;
                 budget.nodes(1)?;
-                let required = stack
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, &mut stack, &mut stack_capacity, required)?;
+                reserve_next(budget, &mut stack, &mut stack_capacity)?;
                 stack.push(Frame {
                     node: child,
                     child: 0,

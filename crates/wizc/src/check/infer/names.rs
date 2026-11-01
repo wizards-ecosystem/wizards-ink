@@ -2,7 +2,7 @@ use crate::ast;
 use crate::check::NameRes;
 use crate::check::types::{FnId, Row};
 use crate::check::world::{TypeDef, ValueDef};
-use crate::compiler_control::materialize::{reserve_vec, text_eq};
+use crate::compiler_control::materialize::{reserve_next, reserve_vec, text_eq};
 
 use super::{CheckResult, Checker, Resolved, materialize};
 
@@ -267,11 +267,7 @@ impl Checker<'_> {
                 .first()
                 .and_then(|param| param.label.as_deref())
             {
-                let required = firsts
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
+                reserve_next(self.budget, &mut firsts, &mut capacity)?;
                 firsts.push(label);
             }
         }
@@ -287,11 +283,7 @@ impl Checker<'_> {
                     .first()
                     .and_then(|param| param.label.as_deref())
                 {
-                    let required = firsts
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                    reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
+                    reserve_next(self.budget, &mut firsts, &mut capacity)?;
                     firsts.push(label);
                 }
             }

@@ -2,7 +2,7 @@ use crate::ast::{self, ExprId, ExprKind};
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire::{self, Transferred};
 use crate::check::{ModuleTables, StorageRoot};
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_next, reserve_vec, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
@@ -161,11 +161,7 @@ impl<'budget> Exclusivity<'budget> {
 
     fn push<T>(&self, values: &mut Vec<T>, capacity: &mut u64, value: T) -> CheckResult<()> {
         self.budget.work(1)?;
-        let required = values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(self.budget, values, capacity, required)?;
+        reserve_next(self.budget, values, capacity)?;
         values.push(value);
         Ok(())
     }

@@ -273,6 +273,15 @@ pub(crate) fn next_len(
     length.checked_add(1).ok_or_else(|| meter.overflow_error())
 }
 
+pub(crate) fn reserve_next<T>(
+    meter: &(impl Budget + ?Sized),
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+) -> Result<(), CompilerError> {
+    let required = next_len(meter, values.len())?;
+    reserve_vec(meter, values, capacity, required)
+}
+
 pub(crate) fn reserve_map<K: Eq + Hash, V>(
     meter: &(impl Budget + ?Sized),
     values: &mut HashMap<K, V>,

@@ -5,7 +5,7 @@ use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::types::{EnumId, StructId, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget};
 use crate::compiler_control::materialize::{
-    append_format, append_text, copy_text, format_text, reserve_vec, text_eq,
+    append_format, append_text, copy_text, format_text, reserve_next, text_eq,
 };
 use crate::span::Span;
 
@@ -80,8 +80,7 @@ impl<'budget> Walk<'budget> {
                 for (label, ty) in labels.iter().zip(payload) {
                     checker.budget.nodes(1)?;
                     let label = copy_text(checker.budget, label)?;
-                    let required = fields.len().checked_add(1).ok_or_else(|| checker.budget.overflow_error())?;
-                    reserve_vec(checker.budget, &mut fields, &mut capacity, required)?;
+                    reserve_next(checker.budget, &mut fields, &mut capacity)?;
                     fields.push((label, ty));
                 }
                 let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
@@ -357,11 +356,7 @@ Ok(())
         for source in state.sources {
             checker.budget.work(1)?;
             if let Some(source) = source.or(update.then_some(ArgSource::Given(0))) {
-                let required = sources
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| checker.budget.overflow_error())?;
-                reserve_vec(checker.budget, &mut sources, &mut capacity, required)?;
+                reserve_next(checker.budget, &mut sources, &mut capacity)?;
                 sources.push(source);
             }
         }

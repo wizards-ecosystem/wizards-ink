@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::check::definitions::globals::{AnalysisPass, ShapeFormula, StoredShape};
+use crate::check::definitions::globals::{AnalysisPass, ShapeFormula, StoredShape, share_handle};
 use crate::check::effects::{OrderedSet, recursive_components};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::Ty;
@@ -370,7 +370,7 @@ impl<'world> Solver<'world> {
                         let candidate = candidates[shape]
                             .as_ref()
                             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                        ShapeFormula::share(budget, &candidate.formula)?
+                        share_handle(budget, &candidate.formula)?
                     } else {
                         self.solved_formula(budget, world, pass, shape)?
                     };
@@ -1054,13 +1054,13 @@ fn store_shape(
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         budget.nodes(1)?;
         let pair = RetirementPermit::new(budget, 2)?;
-        let formula = ShapeFormula::share(budget, formula)?;
+        let formula = share_handle(budget, formula)?;
         dependencies.push(pair.create(|| (dependency, formula)).into_inner());
     }
     let formula = formulas[shape]
         .as_ref()
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-    let formula = ShapeFormula::share(budget, formula)?;
+    let formula = share_handle(budget, formula)?;
     let outcome = pass.shape_store(budget, shape, formula, &dependencies);
     match outcome {
         Ok(owner) => {

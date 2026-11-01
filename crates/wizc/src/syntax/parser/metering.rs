@@ -7,7 +7,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
 
-use super::{Event, Parser};
+use super::{Event, Parser, next_len};
 
 struct TreeFrame {
     kind: NodeKind,
@@ -27,7 +27,7 @@ impl TreeFrame {
     ) -> Result<(), CompilerError> {
         meter.work(1)?;
         meter.nodes(1)?;
-        let required = next_len(self.children.len(), meter)?;
+        let required = next_len(meter, self.children.len())?;
         meter.reserve_vec(&mut self.children, &mut self.child_capacity, required)?;
         meter.work(1)?;
         self.first_start.get_or_insert(span.start);
@@ -75,7 +75,7 @@ impl TreeBuilder<'_, '_, '_> {
                     kind,
                     forward_parent,
                 } => {
-                    let required = next_len(self.wrappers.len(), meter)?;
+                    let required = next_len(meter, self.wrappers.len())?;
                     meter.reserve_vec(&mut self.wrappers, &mut self.wrapper_capacity, required)?;
                     self.wrappers.push(kind);
                     link = forward_parent;
@@ -87,7 +87,7 @@ impl TreeBuilder<'_, '_, '_> {
         }
         for kind in self.wrappers.iter().rev() {
             meter.nodes(1)?;
-            let required = next_len(self.stack.len(), meter)?;
+            let required = next_len(meter, self.stack.len())?;
             meter.reserve_vec(&mut self.stack, &mut self.stack_capacity, required)?;
             self.stack.push(TreeFrame {
                 kind: *kind,
@@ -129,7 +129,7 @@ impl TreeBuilder<'_, '_, '_> {
         };
         let id = NodeId(u32::try_from(self.nodes.len()).map_err(|_| meter.overflow_error())?);
         meter.nodes(1)?;
-        let required = next_len(self.nodes.len(), meter)?;
+        let required = next_len(meter, self.nodes.len())?;
         meter.reserve_vec(&mut self.nodes, &mut self.node_capacity, required)?;
         self.nodes.push(Node {
             kind: frame.kind,
@@ -161,7 +161,7 @@ impl Parser<'_, '_, '_> {
     pub(super) fn push_event(&mut self, event: Event) -> Result<(), CompilerError> {
         self.meter.nodes(1)?;
         self.meter.work(1)?;
-        let required = next_len(self.events.len(), self.meter)?;
+        let required = next_len(self.meter, self.events.len())?;
         self.meter
             .reserve_vec(&mut self.events, &mut self.event_capacity, required)?;
         self.events.push(event);
@@ -170,7 +170,7 @@ impl Parser<'_, '_, '_> {
 
     pub(super) fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
         self.meter.work(1)?;
-        let required = next_len(self.diagnostics.len(), self.meter)?;
+        let required = next_len(self.meter, self.diagnostics.len())?;
         self.meter.reserve_vec(
             &mut self.diagnostics,
             &mut self.diagnostic_capacity,
@@ -227,10 +227,6 @@ pub(super) fn materialize_tree(
         nodes: builder.nodes,
         root,
     })
-}
-
-pub(super) fn next_len(len: usize, meter: &PhaseMeter<'_>) -> Result<usize, CompilerError> {
-    len.checked_add(1).ok_or_else(|| meter.overflow_error())
 }
 
 fn attach_token(

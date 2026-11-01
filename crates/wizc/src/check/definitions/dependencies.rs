@@ -8,11 +8,10 @@ use crate::check::types::{ConstId, InterfaceId, ModuleId};
 use crate::check::world::ReceiverUse;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, hash_text, reserve_map, reserve_vec, text_eq,
+    Budget, RetirementPermit, hash_text, reserve_map, reserve_next, reserve_vec, text_eq,
 };
 
 use super::identity::{DefinitionKeys, Identity, owned_text};
-use super::reserve_next;
 
 pub(in crate::check) enum Lookup {
     Value {

@@ -24,15 +24,6 @@ pub(in crate::check) struct ShapeFormula {
     pub(in crate::check) params: Vec<u32>,
 }
 
-impl ShapeFormula {
-    pub(in crate::check) fn share(
-        budget: &dyn Budget,
-        value: &Arc<Self>,
-    ) -> Result<Arc<Self>, CompilerError> {
-        share_handle(budget, value)
-    }
-}
-
 impl Retirement for ShapeFormula {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(budget, [&self.always as &dyn Retirement, &self.params])
@@ -582,7 +573,7 @@ impl AnalysisPass<'_> {
             budget.nodes(1)?;
             let pair = RetirementPermit::new(budget, 1)?;
             let key = identity::Identity::share(budget, self.shape_key(*id))?;
-            let formula = ShapeFormula::share(budget, formula)?;
+            let formula = share_handle(budget, formula)?;
             copied.push(pair.create(|| (key, formula)).into_inner());
         }
         budget.nodes(2)?;
@@ -887,7 +878,7 @@ impl Retirement for Arc<StoredDiagnostics> {
     }
 }
 
-pub(super) fn share_handle<T>(
+pub(in crate::check) fn share_handle<T>(
     budget: &dyn Budget,
     value: &Arc<T>,
 ) -> Result<Arc<T>, CompilerError> {

@@ -4,7 +4,7 @@ use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit
 use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 
 use super::published_closure_body;
 use super::storage::{ModuleOutput, Result};
@@ -133,11 +133,7 @@ pub(super) fn pattern_nodes(
     while let Some(pat) = pending.pop(budget)? {
         budget.work(1)?;
         budget.nodes(1)?;
-        let required = found
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut found, &mut found_capacity, required)?;
+        reserve_next(budget, &mut found, &mut found_capacity)?;
         found.push(retire::admit_fixed(budget, || pat)?);
         match &ast.pat(pat).kind {
             ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {

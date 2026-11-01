@@ -4,7 +4,7 @@ use crate::check::types::{FnId, Row, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::{
     CompilerError,
-    materialize::{Budget, reserve_vec},
+    materialize::{Budget, reserve_next, reserve_vec},
 };
 use crate::span::Span;
 
@@ -752,11 +752,7 @@ fn poly_args(
             if let Some(ArgSource::Given(index)) = resolved.args.get(param as usize) {
                 budget.work(1)?;
                 budget.nodes(1)?;
-                let required = positions
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, &mut positions, &mut capacity, required)?;
+                reserve_next(budget, &mut positions, &mut capacity)?;
                 Controlled(budget).prepay_retirement(1)?;
                 let index = *index as usize;
                 budget.poll()?;

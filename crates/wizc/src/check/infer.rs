@@ -34,7 +34,7 @@ use crate::check::world::{BoundWitness, ParamSig, ReceiverUse, World};
 use crate::check::{CallTarget, CaptureSource, MarkedName, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, copy_text, reserve_vec, text_eq,
+    Budget, RetirementPermit, copy_text, reserve_next, reserve_vec, text_eq,
 };
 use crate::span::Span;
 
@@ -504,11 +504,7 @@ impl<'input> Checker<'input> {
             self.budget.lookup(8)?;
             if let Some(slot) = slots.get(span) {
                 self.budget.nodes(1)?;
-                let required = used_slots
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut used_slots, &mut capacity, required)?;
+                reserve_next(self.budget, &mut used_slots, &mut capacity)?;
                 used_slots.push(*slot);
             }
         }
@@ -776,11 +772,7 @@ impl<'input> Checker<'input> {
                 {
                     continue;
                 }
-                let required = found
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+                reserve_next(self.budget, &mut found, &mut capacity)?;
                 self.budget.nodes(1)?;
                 found.push(CallTarget::Requirement {
                     interface: witness.interface,
@@ -814,11 +806,7 @@ impl<'input> Checker<'input> {
                 if receives || !text_eq(self.budget, &requirement.name, name)? {
                     continue;
                 }
-                let required = found
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+                reserve_next(self.budget, &mut found, &mut capacity)?;
                 self.budget.nodes(1)?;
                 found.push(CallTarget::Requirement {
                     interface: witness.interface,

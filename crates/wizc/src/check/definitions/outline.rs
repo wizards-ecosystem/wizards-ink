@@ -6,11 +6,10 @@ use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, reserve_map, reserve_set, reserve_vec, text_eq,
+    Budget, RetirementPermit, reserve_map, reserve_next, reserve_set, reserve_vec, text_eq,
 };
 
 use super::identity::{DefinitionKeys, Identity, SourceModule, owned_text, source_slice};
-use super::reserve_next;
 
 pub(in crate::check) enum Atom {
     Scalar(u64),

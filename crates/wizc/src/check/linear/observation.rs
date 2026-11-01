@@ -1,7 +1,7 @@
 use crate::ast;
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_next};
 use crate::span::Span;
 
 use super::storage::{Ownership, Result};
@@ -71,11 +71,7 @@ impl Walk<'_> {
             };
             let name = status.name;
             let ty = status.ty.copy_in(self.budget)?;
-            let required = observed
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| self.budget.overflow_error())?;
-            reserve_vec(self.budget, &mut observed, &mut capacity, required)?;
+            reserve_next(self.budget, &mut observed, &mut capacity)?;
             self.budget.nodes(1)?;
             observed.push(admit(self.budget, 1, || ObservedBinding {
                 name,

@@ -4,7 +4,7 @@ use crate::check::transaction::retire;
 use crate::check::types::{MAX_TYPE_NODES, StructId, Ty, display_prepaid_in};
 use crate::check::{IndexKind, NameRes};
 use crate::compiler_control::materialize::{
-    Budget, append_text, format_text, reserve_vec, text_eq,
+    Budget, append_text, format_text, reserve_next, reserve_vec, text_eq,
 };
 use crate::numeric::{Exact, FloatKind, IntKind};
 use crate::span::Span;
@@ -663,11 +663,7 @@ impl Checker<'_> {
                         ..
                     }
                     | ExprKind::Index { base, .. } => {
-                        let required = pending
-                            .len()
-                            .checked_add(1)
-                            .ok_or_else(|| self.budget.overflow_error())?;
-                        reserve_vec(self.budget, &mut pending, &mut capacity, required)?;
+                        reserve_next(self.budget, &mut pending, &mut capacity)?;
                         self.budget.nodes(1)?;
                         pending.push(retire::admit_fixed(self.budget, || expr)?);
                         expr = *base;

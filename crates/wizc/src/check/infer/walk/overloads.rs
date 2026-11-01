@@ -5,7 +5,7 @@ use crate::check::types::{BuiltinId, FnId, Ty};
 use crate::check::world::{ReceiverUse, UfcsSelection};
 use crate::check::{CallRes, CallTarget};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{copy_text, format_text, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{copy_text, format_text, reserve_next, text_eq};
 use crate::span::Span;
 
 use super::Walk;
@@ -311,11 +311,7 @@ Ok(())
         for arg in state.call.args.iter() {
             self.budget.work(1)?;
             if Some(arg.value) != done {
-                let required = args
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut args, &mut capacity, required)?;
+                reserve_next(self.budget, &mut args, &mut capacity)?;
                 args.push(materialize::copy_arg(self.budget, arg)?);
             }
         }
@@ -616,11 +612,7 @@ impl Checker<'_> {
                 true
             };
             if fits {
-                let required = label_fits
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut label_fits, &mut capacity, required)?;
+                reserve_next(self.budget, &mut label_fits, &mut capacity)?;
                 label_fits.push(id);
             }
         }

@@ -6,7 +6,7 @@ use crate::check::types::EffectRow;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::World;
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, copy_owned_text, format_owned_text, format_text, reserve_vec,
+    Budget, OwnedText, copy_owned_text, format_owned_text, format_text, reserve_next,
     retire_collection,
 };
 use crate::compiler_control::{CompilerError, materialize};
@@ -348,11 +348,7 @@ fn forbidden_names<'world>(
         let path = world.effects.path(effect);
         if world.deterministically_forbidden_in(budget, path)? {
             budget.work(1)?;
-            let required = forbidden
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut forbidden, &mut capacity, required)?;
+            reserve_next(budget, &mut forbidden, &mut capacity)?;
             Controlled(budget).prepay_retirement(1)?;
             forbidden.push(path);
         }

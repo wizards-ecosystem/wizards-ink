@@ -6,7 +6,7 @@ use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty, Unifier};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, reserve_map, reserve_vec,
+    Budget, Prepaid, RetirementPermit, reserve_map, reserve_next, reserve_vec,
 };
 
 use super::builtins::builtin_bounds;
@@ -489,11 +489,7 @@ impl World {
         for _ in 0..info.generics {
             budget.work(1)?;
             let bounds = TraitSet::new_in(budget)?;
-            let required = param_bounds
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut param_bounds, &mut capacity, required)?;
+            reserve_next(budget, &mut param_bounds, &mut capacity)?;
             budget.work(1)?;
             param_bounds.push(bounds);
         }
@@ -816,11 +812,7 @@ fn push_scalar<T: FixedRetirement>(
 ) -> Result<()> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
+    reserve_next(budget, values, capacity)?;
     values.push(admit_fixed(budget, make)?);
     Ok(())
 }

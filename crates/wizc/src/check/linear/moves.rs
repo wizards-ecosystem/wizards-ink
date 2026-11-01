@@ -3,7 +3,7 @@ use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::check::{NameRes, PatRes};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 use crate::span::Span;
 
 use super::storage::{
@@ -704,11 +704,7 @@ fn push_merge_action(
 ) -> Result<()> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let required = actions
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, actions, capacity, required)?;
+    reserve_next(budget, actions, capacity)?;
     let action = admit(budget, 1, make)?;
     budget.poll()?;
     actions.push(action);

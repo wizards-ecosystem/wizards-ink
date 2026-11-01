@@ -27,7 +27,7 @@ use crate::check::transaction::retire::{self, TransferredVec, admit};
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
@@ -652,11 +652,7 @@ fn push_scalar<T: retire::FixedRetirement>(
 ) -> Result<()> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
+    reserve_next(budget, values, capacity)?;
     let value = retire::admit_fixed(budget, make)?;
     budget.poll()?;
     values.push(value);

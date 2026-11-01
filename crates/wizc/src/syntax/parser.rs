@@ -13,6 +13,7 @@ use NodeKind::*;
 use TokenKind as T;
 
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::next_len;
 use crate::db::phase::PhaseMeter;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
@@ -21,7 +22,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{SyntaxTree, is_trivia};
 
-use metering::{materialize_tree, next_len};
+use metering::materialize_tree;
 
 /// Shared budget for nested constructs and left-associated expression chains.
 const MAX_NESTING: u32 = 256;
@@ -557,7 +558,7 @@ pub(crate) fn parse_with_meter(
     for (index, token) in lexed.tokens.iter().enumerate() {
         meter.work(1)?;
         if !is_trivia(token.kind) && token.kind != TokenKind::Eof {
-            let required = next_len(significant.len(), meter)?;
+            let required = next_len(meter, significant.len())?;
             meter.reserve_vec(&mut significant, &mut significant_capacity, required)?;
             meter.work(1)?;
             significant.push(index);

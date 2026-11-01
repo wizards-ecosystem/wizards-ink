@@ -52,7 +52,7 @@ impl Work<'_, '_> {
     pub(super) fn push(&mut self, step: Step) -> Result<(), CompilerError> {
         self.meter.nodes(1)?;
         self.meter.work(1)?;
-        let required = next_len(self.steps.len(), self.meter)?;
+        let required = next_len(self.meter, self.steps.len())?;
         self.meter
             .reserve_vec(&mut self.steps, &mut self.capacity, required)?;
         self.steps.push(step);
