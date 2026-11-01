@@ -1,6 +1,6 @@
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, admit_aggregate_owner, admit_collection_shell, next_len, reserve_vec,
-    retire_aggregate_owner, retire_collection, retire_owned_text, text_eq,
+    Budget, PrepaidTextBuffer, admit_aggregate_owner, admit_collection_shell, next_len,
+    reserve_vec, retire_aggregate_owner, retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::{self, ModuleData};
@@ -754,7 +754,7 @@ fn report_view<'diagnostics>(
 
 fn file_uri_with_request(request: &CompilerRequest, path: &str) -> Result<String, CompilerError> {
     let meter = request.control();
-    let mut uri = OwnedText::default();
+    let mut uri = PrepaidTextBuffer::default();
     if path.starts_with("file://") {
         uri.append(meter, path)?;
         return Ok(uri.into_inner());

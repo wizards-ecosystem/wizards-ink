@@ -12,7 +12,7 @@ use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::check::{IndexKind, index_projection_in};
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner,
-    admit_collection_growth, copy_owned_text, finish_collection, next_len, push_prepaid,
+    admit_collection_growth, copy_prepaid_text, finish_collection, next_len, push_admitting_shell,
     reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -204,7 +204,7 @@ impl Projection<'_, '_> {
         let mut arguments = Vec::new();
         let mut capacity = 0;
         let ty = copy_owned_ty(meter, ty)?;
-        push_prepaid(meter, &mut arguments, &mut capacity, ty)?;
+        push_admitting_shell(meter, &mut arguments, &mut capacity, ty)?;
         admit_ty_vector_owner(meter, &arguments)?;
         meter.poll()?;
         Ok(Ty::Enum(self.view.checked.world.option, arguments))
@@ -246,7 +246,7 @@ impl Projection<'_, '_> {
             retire_ty(meter, &ty)?;
             admit_aggregate_owner(meter)?;
             let symbol = Symbol {
-                name: copy_owned_text(meter, name)?,
+                name: copy_prepaid_text(meter, name)?,
                 kind: SymbolKind::Binding,
                 ty: Some(shown),
                 assignable: false,
@@ -254,7 +254,7 @@ impl Projection<'_, '_> {
                 callable,
                 declared_at: None,
             };
-            push_prepaid(meter, output, capacity, symbol)?;
+            push_admitting_shell(meter, output, capacity, symbol)?;
         }
         meter.poll()
     }
@@ -291,14 +291,14 @@ impl Projection<'_, '_> {
                     let info = world.struct_info(*id);
                     if info.module == current || info.public && !info.opaque {
                         let ty = self.struct_value_ty(*id)?;
-                        push_prepaid(meter, &mut output, &mut capacity, ty)?;
+                        push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
                     }
                 }
                 if let VariantMatch::One(id, variant) = variant {
                     let info = world.enum_info(id);
                     if info.module == current || info.public && !info.opaque {
                         let ty = self.variant_value_ty(id, variant)?;
-                        push_prepaid(meter, &mut output, &mut capacity, ty)?;
+                        push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
                     }
                 }
             }
@@ -321,7 +321,7 @@ impl Projection<'_, '_> {
                 let info = world.struct_info(id);
                 if info.public && !info.opaque {
                     let ty = self.struct_value_ty(id)?;
-                    push_prepaid(meter, &mut output, &mut capacity, ty)?;
+                    push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
                 }
             }
         }
@@ -429,7 +429,7 @@ impl Projection<'_, '_> {
                 key_bytes = key_bytes
                     .checked_add(u64_len(budget, name.len())?)
                     .ok_or_else(|| budget.overflow_error())?;
-                push_prepaid(budget, &mut output, &mut capacity, name)
+                push_admitting_shell(budget, &mut output, &mut capacity, name)
             },
         )?;
         meter.sort(u64_len(meter, output.len())?, key_bytes)?;
@@ -459,7 +459,7 @@ impl Projection<'_, '_> {
             };
             if visible && !crate::check::world::is_anonymous(name) {
                 let symbol = self.type_symbol(name, *definition)?;
-                push_prepaid(meter, &mut output, &mut capacity, symbol)?;
+                push_admitting_shell(meter, &mut output, &mut capacity, symbol)?;
             }
         }
         if !types_only {
@@ -469,7 +469,7 @@ impl Projection<'_, '_> {
                     continue;
                 }
                 if let Some(symbol) = self.public_value_symbol(name, definition)? {
-                    push_prepaid(meter, &mut output, &mut capacity, symbol)?;
+                    push_admitting_shell(meter, &mut output, &mut capacity, symbol)?;
                 }
             }
         }
@@ -501,7 +501,7 @@ impl Projection<'_, '_> {
                 for &id in found.functions() {
                     meter.work(1)?;
                     let symbol = self.function_member(id)?;
-                    push_prepaid(meter, output, capacity, symbol)?;
+                    push_admitting_shell(meter, output, capacity, symbol)?;
                 }
                 return Ok(());
             }
@@ -514,7 +514,7 @@ impl Projection<'_, '_> {
                     copy_selected_texts(meter, callable.inferred.iter().map(String::as_str))?;
                 admit_aggregate_owner(meter)?;
                 let symbol = Symbol {
-                    name: copy_owned_text(meter, name)?,
+                    name: copy_prepaid_text(meter, name)?,
                     kind: SymbolKind::Builtin,
                     ty: Some(ty),
                     assignable: false,
@@ -522,7 +522,7 @@ impl Projection<'_, '_> {
                     callable: Some(callable),
                     declared_at: None,
                 };
-                push_prepaid(meter, output, capacity, symbol)?;
+                push_admitting_shell(meter, output, capacity, symbol)?;
             }
             meter.poll()
         })
@@ -625,7 +625,7 @@ impl Projection<'_, '_> {
         for (_, field) in &info.fields {
             meter.work(1)?;
             let field = instantiate_owned_ty(meter, field, &args)?;
-            push_prepaid(meter, &mut fields, &mut capacity, field)?;
+            push_admitting_shell(meter, &mut fields, &mut capacity, field)?;
         }
         admit_ty_vector_owner(meter, &args)?;
         let result = Ty::Struct(id, args);
@@ -648,7 +648,7 @@ impl Projection<'_, '_> {
         for ty in source {
             meter.work(1)?;
             let ty = instantiate_owned_ty(meter, ty, &args)?;
-            push_prepaid(meter, &mut payload, &mut capacity, ty)?;
+            push_admitting_shell(meter, &mut payload, &mut capacity, ty)?;
         }
         admit_ty_vector_owner(meter, &args)?;
         let result = Ty::Enum(id, args);
@@ -713,7 +713,7 @@ impl Projection<'_, '_> {
         for index in 0..count {
             meter.work(1)?;
             admit_ty_container_owner(meter, 0)?;
-            push_prepaid(meter, &mut args, &mut capacity, Ty::Var(index))?;
+            push_admitting_shell(meter, &mut args, &mut capacity, Ty::Var(index))?;
         }
         meter.poll()?;
         Ok(args)
@@ -807,7 +807,7 @@ fn unique_members<K: Eq + Hash>(
             budget.nodes(1)?;
             budget.work(1)?;
             seen.insert(key);
-            push_prepaid(budget, &mut unique, &mut unique_capacity, symbol)
+            push_admitting_shell(budget, &mut unique, &mut unique_capacity, symbol)
         },
     )?;
     let key_bytes = symbol_key_bytes(meter, &unique, true)?;
@@ -828,9 +828,9 @@ fn qualifier_key(budget: &dyn Budget, symbol: &Symbol) -> Result<QualifierKey, C
     let ty = symbol
         .ty
         .as_deref()
-        .map(|value| copy_owned_text(budget, value))
+        .map(|value| copy_prepaid_text(budget, value))
         .transpose()?;
-    Ok((copy_owned_text(budget, &symbol.name)?, symbol.kind, ty))
+    Ok((copy_prepaid_text(budget, &symbol.name)?, symbol.kind, ty))
 }
 
 fn retire_qualifier_key(budget: &dyn Budget, key: &QualifierKey) -> Result<(), CompilerError> {
@@ -844,7 +844,7 @@ fn retire_qualifier_key(budget: &dyn Budget, key: &QualifierKey) -> Result<(), C
 fn member_key(budget: &dyn Budget, symbol: &Symbol) -> Result<MemberKey, CompilerError> {
     let declared_at = match symbol.declared_at.as_ref() {
         Some(location) => Some((
-            copy_owned_text(budget, &location.file)?,
+            copy_prepaid_text(budget, &location.file)?,
             location.span.start,
             location.span.end,
         )),
@@ -854,10 +854,10 @@ fn member_key(budget: &dyn Budget, symbol: &Symbol) -> Result<MemberKey, Compile
     let ty = symbol
         .ty
         .as_deref()
-        .map(|value| copy_owned_text(budget, value))
+        .map(|value| copy_prepaid_text(budget, value))
         .transpose()?;
     Ok((
-        copy_owned_text(budget, &symbol.name)?,
+        copy_prepaid_text(budget, &symbol.name)?,
         symbol.kind,
         ty,
         effects,
@@ -890,7 +890,7 @@ impl Projection<'_, '_> {
         for parameter in params {
             meter.work(1)?;
             let parameter = copy_owned_ty(meter, parameter)?;
-            push_prepaid(meter, &mut copied, &mut capacity, parameter)?;
+            push_admitting_shell(meter, &mut copied, &mut capacity, parameter)?;
         }
         let return_type = copy_owned_ty(meter, return_type)?;
         let return_type = self.boxed_ty(return_type)?;

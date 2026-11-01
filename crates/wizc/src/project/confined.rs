@@ -74,7 +74,7 @@ impl ConfinedSourceRoot {
         let named = copy_path_with_request(request, &self.named)?;
         let ambient_base = copy_path_with_request(request, &self.ambient_base)?;
         let directory = self.directory.try_clone().map_err(|error| {
-            let error = LoadError::unreadable_with_control(request.control(), &self.named, &error);
+            let error = LoadError::unreadable_in(request.control(), &self.named, &error);
             stop_load_error(request, error)
         })?;
         Ok(Self {

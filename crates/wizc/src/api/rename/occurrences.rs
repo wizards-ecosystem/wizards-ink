@@ -8,8 +8,8 @@ use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, append_owned_text, copy_owned_text, finish_owned,
-    retire_text, u64_len,
+    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, append_prepaid_text, copy_prepaid_text,
+    finish_owned, retire_text, u64_len,
 };
 use crate::span::Span;
 
@@ -252,7 +252,7 @@ impl Session {
             return Ok(());
         };
         let identity = Identity::ImportBinding(index, binding.span);
-        let segment = copy_owned_text(budget, &last.text)?;
+        let segment = copy_prepaid_text(budget, &last.text)?;
         let role = if import.binding.is_some() {
             Role::Alias {
                 segment,
@@ -336,9 +336,9 @@ impl Session {
                 for end in 2..=segments.len() {
                     budget.work(1)?;
                     if !relative.is_empty() {
-                        append_owned_text(budget, &mut relative, &mut relative_capacity, ".")?;
+                        append_prepaid_text(budget, &mut relative, &mut relative_capacity, ".")?;
                     }
-                    append_owned_text(
+                    append_prepaid_text(
                         budget,
                         &mut relative,
                         &mut relative_capacity,
@@ -368,9 +368,9 @@ impl Session {
             for (end, segment) in segments.iter().enumerate() {
                 budget.work(1)?;
                 if !path.is_empty() {
-                    append_owned_text(budget, &mut path, &mut path_capacity, ".")?;
+                    append_prepaid_text(budget, &mut path, &mut path_capacity, ".")?;
                 }
-                append_owned_text(budget, &mut path, &mut path_capacity, &segment.text)?;
+                append_prepaid_text(budget, &mut path, &mut path_capacity, &segment.text)?;
                 let id = if declaration {
                     effect_lookup(budget, &self.checked.world.effects, Some(module), &path)?
                 } else {
@@ -1423,7 +1423,7 @@ fn collect_shorthand(
         index,
         span,
         Role::ShorthandExplicit {
-            field: copy_owned_text(budget, field_name)?,
+            field: copy_prepaid_text(budget, field_name)?,
         },
         false,
     )?;
@@ -1434,7 +1434,7 @@ fn collect_shorthand(
         index,
         span,
         Role::ShorthandField {
-            explicit: copy_owned_text(budget, explicit_text)?,
+            explicit: copy_prepaid_text(budget, explicit_text)?,
         },
         false,
     )

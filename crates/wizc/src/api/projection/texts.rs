@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_owned_text,
-    copy_owned_text, next_len, push_prepaid, reserve_set, retire_collection, retire_text, text_eq,
-    u64_len,
+    Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_prepaid_text,
+    copy_prepaid_text, next_len, push_admitting_shell, reserve_set, retire_collection, retire_text,
+    text_eq, u64_len,
 };
 
 use super::push_node;
@@ -36,13 +36,13 @@ pub(super) fn fit_name<'text>(
     Ok(text)
 }
 
-pub(super) fn append_temporary_text(
+pub(super) fn append_and_retire_text(
     budget: &dyn Budget,
     output: &mut String,
     capacity: &mut u64,
     text: String,
 ) -> Result<(), CompilerError> {
-    let appended = append_owned_text(budget, output, capacity, &text);
+    let appended = append_prepaid_text(budget, output, capacity, &text);
     if appended.is_ok() || budget.poll().is_ok() {
         retire_text(budget, &text)?;
     }
@@ -74,7 +74,7 @@ pub(super) fn dedup_sorted_texts(
             retire_text(budget, &value)?;
             return Ok(());
         }
-        push_prepaid(budget, &mut output, &mut capacity, value)
+        push_admitting_shell(budget, &mut output, &mut capacity, value)
     })?;
     Ok(output)
 }
@@ -94,7 +94,7 @@ pub(super) fn insert_text(
     budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
     reserve_set(budget, values, capacity, required)?;
     budget.nodes(1)?;
-    let value = copy_owned_text(budget, value)?;
+    let value = copy_prepaid_text(budget, value)?;
     budget.work(1)?;
     values.insert(value);
     budget.poll()
@@ -112,7 +112,7 @@ pub(super) fn copy_sorted_texts<'values>(
         key_bytes = key_bytes
             .checked_add(u64_len(budget, value.len())?)
             .ok_or_else(|| budget.overflow_error())?;
-        let value = copy_owned_text(budget, value)?;
+        let value = copy_prepaid_text(budget, value)?;
         push_node(budget, &mut output, &mut capacity, value)?;
     }
     budget.sort(u64_len(budget, output.len())?, key_bytes)?;
@@ -129,7 +129,7 @@ pub(super) fn copy_selected_texts<'values>(
     let mut capacity = 0;
     for value in values {
         budget.work(1)?;
-        let value = copy_owned_text(budget, value)?;
+        let value = copy_prepaid_text(budget, value)?;
         push_node(budget, &mut output, &mut capacity, value)?;
     }
     budget.poll()?;

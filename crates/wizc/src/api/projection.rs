@@ -19,8 +19,8 @@ use crate::check::types::{StructId, Ty, TypeNames, display_for_parent_in as mate
 use crate::check::world::ReceiverUse;
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
-    TEXT_RETIREMENT_WORK, admit_aggregate_owner, copy_owned_text, finish_collection, push_prepaid,
-    retire_collection,
+    TEXT_RETIREMENT_WORK, admit_aggregate_owner, copy_prepaid_text, finish_collection,
+    push_admitting_shell, retire_collection,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::span::Span;
@@ -404,7 +404,7 @@ impl Session {
                 for hole in &self.checked.module_tables[index].holes {
                     meter.work(1)?;
                     let value = projection.describe_hole(index, hole)?;
-                    push_prepaid(meter, &mut output, &mut capacity, value)?;
+                    push_admitting_shell(meter, &mut output, &mut capacity, value)?;
                 }
             }
             meter.poll()?;
@@ -477,7 +477,7 @@ pub(super) fn push_slot<T>(
     value: T,
 ) -> Result<(), CompilerError> {
     budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-    push_prepaid(budget, values, capacity, value)
+    push_admitting_shell(budget, values, capacity, value)
 }
 
 pub(super) fn finish_scalar_buffer<T, U>(
@@ -687,7 +687,7 @@ fn push_node<T>(
     value: T,
 ) -> Result<(), CompilerError> {
     budget.nodes(1)?;
-    push_prepaid(budget, values, capacity, value)
+    push_admitting_shell(budget, values, capacity, value)
 }
 
 #[cfg(test)]
@@ -730,7 +730,7 @@ impl Projection<'_, '_> {
             (start, end)
         };
         admit_aggregate_owner(meter)?;
-        let file = copy_owned_text(meter, &self.view.modules[index].path)?;
+        let file = copy_prepaid_text(meter, &self.view.modules[index].path)?;
         meter.poll()?;
         Ok(Location {
             file,
@@ -758,7 +758,7 @@ impl Projection<'_, '_> {
             .as_str();
         let positions = Index::new(meter, source)?;
         let slot = self.positions.len();
-        push_prepaid(
+        push_admitting_shell(
             meter,
             &mut self.positions,
             &mut self.positions_capacity,

@@ -4,8 +4,8 @@ use crate::check::types::{EnumId, ModuleId, Ty};
 use crate::check::world::{ReceiverUse, TypeDef};
 use crate::check::{Binding, CaptureSource, NameRes};
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, finish_owned, retire_aggregate_owner, retire_text, text_eq,
-    u64_len,
+    Budget, admit_aggregate_owner, copy_prepaid_text, finish_owned, retire_aggregate_owner,
+    retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 use crate::db::{AnalysisRole, SourceFile};
@@ -14,8 +14,8 @@ use crate::span::Span;
 use crate::syntax::token::TokenKind;
 
 use super::{
-    ProgramView, Session, Symbol, copy_temporary_source_inputs, copy_temporary_text, module_id,
-    projection, publish_default,
+    ProgramView, Session, Symbol, copy_temporary_source_inputs, module_id, projection,
+    publish_default,
 };
 
 pub(super) struct MemberAccess {
@@ -984,9 +984,9 @@ fn member_qualifier(
     } else {
         None
     };
-    let name = copy_temporary_text(meter, name)?;
+    let name = copy_prepaid_text(meter, name)?;
     let module = match module {
-        Some((text, at)) => Some((copy_temporary_text(meter, text)?, at)),
+        Some((text, at)) => Some((copy_prepaid_text(meter, text)?, at)),
         None => None,
     };
     admit_aggregate_owner(meter)?;

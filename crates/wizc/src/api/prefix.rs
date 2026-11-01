@@ -5,8 +5,9 @@ mod plan;
 
 use crate::ast;
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, admit_aggregate_owner, admit_collection_growth, copy_owned_text, next_len,
-    push_prepaid, reserve_vec, retire_collection, retire_owned_text, retire_text, text_eq,
+    Budget, PrepaidTextBuffer, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text,
+    next_len, push_admitting_shell, reserve_vec, retire_collection, retire_owned_text, retire_text,
+    text_eq,
 };
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest};
 use crate::diagnostics::{Diagnostic, retire_diagnostic};
@@ -17,7 +18,7 @@ use crate::syntax::token::{Token, TokenKind};
 use super::load::CandidateModule;
 use super::{
     At, FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, TransitionProfile,
-    copy_temporary_text, projection,
+    projection,
 };
 
 const OUTSIDE_FRAGMENT: &str = "the position is not inside a function or test body";
@@ -145,7 +146,7 @@ struct Filled<'values> {
 struct Writer<'meter> {
     meter: &'meter dyn Budget,
     offset: u32,
-    text: OwnedText,
+    text: PrepaidTextBuffer,
     written: usize,
     slots: Vec<u32>,
     capacity: u64,
@@ -359,16 +360,16 @@ impl Session {
             }
             admit_aggregate_owner(meter)?;
             let row = PrefixSource {
-                file: copy_owned_text(meter, &module.path)?,
+                file: copy_prepaid_text(meter, &module.path)?,
                 revision: *revision,
             };
             meter.admit_retirement(1)?;
-            push_prepaid(meter, &mut sources, &mut capacity, row)?;
+            push_admitting_shell(meter, &mut sources, &mut capacity, row)?;
         }
         admit_aggregate_owner(meter)?;
         Ok(PrefixScope {
-            entry: copy_owned_text(meter, &self.modules[self.entry].path)?,
-            file: copy_owned_text(meter, &self.modules[index].path)?,
+            entry: copy_prepaid_text(meter, &self.modules[self.entry].path)?,
+            file: copy_prepaid_text(meter, &self.modules[index].path)?,
             offset,
             revision,
             sources,
@@ -693,12 +694,12 @@ fn candidate_source(
         return Ok(None);
     }
     let meter = request.control();
-    let mut source = OwnedText::default();
+    let mut source = PrepaidTextBuffer::default();
     source.append(meter, prefix)?;
     source.append(meter, suffix)?;
     Ok(Some(CandidateModule {
-        name: copy_temporary_text(meter, &module.name)?,
-        path: copy_temporary_text(meter, &module.path)?,
+        name: copy_prepaid_text(meter, &module.name)?,
+        path: copy_prepaid_text(meter, &module.path)?,
         source: source.into_inner(),
     }))
 }
@@ -823,7 +824,7 @@ fn render(
     let mut writer = Writer {
         meter: budget,
         offset,
-        text: OwnedText::default(),
+        text: PrepaidTextBuffer::default(),
         written: 0,
         slots: Vec::new(),
         capacity: 0,

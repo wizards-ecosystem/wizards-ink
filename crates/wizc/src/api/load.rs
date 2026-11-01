@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use crate::RootDatabase;
 use crate::compiler_control::materialize::{
-    Budget, finish_owned, next_len, retire_collection, retire_owned_text, text_eq,
+    Budget, copy_prepaid_text, finish_owned, next_len, retire_collection, retire_owned_text,
+    text_eq,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
@@ -11,7 +12,7 @@ use crate::compiler_control::{
 use crate::db::{AnalysisRole, Database, ModuleFile, Program, Versions};
 use crate::project::{self, ModuleData, ModuleOrigin};
 
-use super::{ProgramView, Session, copy_temporary_text, positions, publish_default};
+use super::{ProgramView, Session, positions, publish_default};
 
 struct DatabaseModules {
     db: RootDatabase,
@@ -54,8 +55,8 @@ impl DatabaseModules {
         drop(source);
         self.files.push(module);
         request
-            .analyze_in(db, module, &self.role)?
-            .copy_with_meter(meter)
+            .analyze_for_role(db, module, &self.role)?
+            .copy_in(meter)
     }
 }
 
@@ -284,7 +285,7 @@ impl Session {
                 self.push_candidate_files(request, db, &mut changed, &mut files, &mut capacity)?;
                 let program = Program::new(request, db, &files, entry)?;
                 let (pair, version) =
-                    request.checked_program_reusing_in(db, program, role, Some(&previous))?;
+                    request.checked_program_reusing_for_role(db, program, role, Some(&previous))?;
                 let versions = Versions::new(meter, db, version)?;
                 let result = ask(ProgramView::new(&pair.modules, &pair.checked));
                 if let Some(inference) = &pair.inference {
@@ -416,7 +417,7 @@ impl Session {
         meter.charge_work(1)?;
         let database = db.database();
         let program = Program::new(request, database, &module_files, entry)?;
-        let (pair, version) = request.checked_program_in(database, program, &role)?;
+        let (pair, version) = request.checked_program_for_role(database, program, &role)?;
         let versions = Versions::new(meter, database, version)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         meter.charge_storage(LOGICAL_SLOT_BYTES)?;
@@ -465,8 +466,8 @@ fn assemble_buffer_with_analyzer(
 ) -> Result<Session, CompilerError> {
     request.poll()?;
     let name = buffer_module_name_with_request(request, file)?;
-    let name = copy_temporary_text(request.control(), name)?;
-    let source = copy_temporary_text(request.control(), source)?;
+    let name = copy_prepaid_text(request.control(), name)?;
+    let source = copy_prepaid_text(request.control(), source)?;
     let db = RootDatabase::default();
     project::admit_module_data_owner(request)?;
     let module = analyze(request, &db, &name, file, source)?;

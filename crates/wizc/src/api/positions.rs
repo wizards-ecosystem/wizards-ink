@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::check::Checked;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, admit_collection_growth, push_prepared, reserve_vec,
+    Budget, admit_aggregate_owner, admit_collection_growth, push_after_shell_admitted, reserve_vec,
     retire_aggregate_owner, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -233,8 +233,8 @@ pub(super) struct ModuleIndex {
 impl ModuleIndex {
     fn new(budget: &dyn Budget, module: &ModuleData) -> Result<Self, CompilerError> {
         budget.admit_retirement(9)?;
-        let owned = module.copy_with_meter(budget)?;
-        let file = project::file_key_with_budget(budget, &module.path)?;
+        let owned = module.copy_in(budget)?;
+        let file = project::file_key_in(budget, &module.path)?;
         let positions = Index::new(budget, &module.source)?;
         // Derived source has no position in the file, so nothing indexes it.
         let ast = module.ast();
@@ -342,7 +342,7 @@ impl ProgramIndices {
             } else {
                 Arc::new(ModuleIndex::new(budget, module)?)
             };
-            push_prepared(budget, &mut indices, &mut capacity, prepared)?;
+            push_after_shell_admitted(budget, &mut indices, &mut capacity, prepared)?;
         }
         budget.poll()?;
         budget.admit_retirement(2)?;

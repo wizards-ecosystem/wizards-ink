@@ -5,7 +5,7 @@ use crate::check::types::FnId;
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_owned_text, format_owned_text, push_prepaid,
+    Budget, admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
     retire_aggregate_owner, retire_text, text_eq, u64_len,
 };
 
@@ -39,11 +39,11 @@ impl Projection<'_, '_> {
         diagnostics.retire_with_request(self.request)?;
         if let Some(first) = first {
             let tail = if count > 1 {
-                format_owned_text(meter, format_args!(" and {} more", count - 1))?
+                format_prepaid_text(meter, format_args!(" and {} more", count - 1))?
             } else {
-                copy_owned_text(meter, "")?
+                copy_prepaid_text(meter, "")?
             };
-            let reason = format_owned_text(
+            let reason = format_prepaid_text(
                 meter,
                 format_args!(
                     "this program does not check ({first}{tail}), so a call the compiler could not resolve may reach an effect that is not listed here"
@@ -69,14 +69,14 @@ impl Projection<'_, '_> {
                     .get(index)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 if found.unknown {
-                    return copy_owned_text(meter, INCOMPLETE_SUMMARY).map(Some);
+                    return copy_prepaid_text(meter, INCOMPLETE_SUMMARY).map(Some);
                 }
             }
         }
         for found in &self.view.checked.effects.tests {
             meter.work(1)?;
             if found.unknown {
-                return copy_owned_text(meter, INCOMPLETE_SUMMARY).map(Some);
+                return copy_prepaid_text(meter, INCOMPLETE_SUMMARY).map(Some);
             }
         }
         Ok(None)
@@ -114,12 +114,12 @@ impl Projection<'_, '_> {
                 let declared_at = self.locate(source, info.span)?;
                 admit_aggregate_owner(meter)?;
                 let row = crate::authority::ManifestDeclaration {
-                    module: copy_owned_text(meter, &world.module(info.module).name)?,
-                    name: copy_owned_text(meter, &info.name)?,
+                    module: copy_prepaid_text(meter, &world.module(info.module).name)?,
+                    name: copy_prepaid_text(meter, &info.name)?,
                     declared_at,
                     callable: self.summary_facts(summary, None)?,
                 };
-                push_prepaid(meter, &mut declarations, &mut capacity, row)?;
+                push_admitting_shell(meter, &mut declarations, &mut capacity, row)?;
             }
         } else {
             for (index, info) in world.fns.iter().enumerate() {
@@ -143,7 +143,7 @@ impl Projection<'_, '_> {
                 let row = self.authority_declaration(FnId(
                     u32::try_from(index).map_err(|_| meter.overflow_error())?,
                 ))?;
-                push_prepaid(meter, &mut declarations, &mut capacity, row)?;
+                push_admitting_shell(meter, &mut declarations, &mut capacity, row)?;
             }
         }
         let inferred = self.authority_requirements(&ground, matches!(kind, ManifestKind::Tests))?;
@@ -235,8 +235,8 @@ impl Projection<'_, '_> {
             retire_aggregate_owner(meter)?;
             admit_aggregate_owner(meter)?;
             let row = FnEffects {
-                module: copy_owned_text(meter, &world.module(info.module).name)?,
-                function: copy_owned_text(meter, &info.name)?,
+                module: copy_prepaid_text(meter, &world.module(info.module).name)?,
+                function: copy_prepaid_text(meter, &info.name)?,
                 public: info.public,
                 inferred,
                 declared,
@@ -247,7 +247,7 @@ impl Projection<'_, '_> {
                 forwards,
                 cleanup_forwards,
             };
-            push_prepaid(meter, &mut rows, &mut rows_capacity, row)?;
+            push_admitting_shell(meter, &mut rows, &mut rows_capacity, row)?;
         }
         let mut key_bytes = 0u64;
         for row in &rows {
@@ -286,8 +286,8 @@ impl Projection<'_, '_> {
         let declared_at = self.locate(index, info.name_span)?;
         admit_aggregate_owner(meter)?;
         Ok(crate::authority::ManifestDeclaration {
-            module: copy_owned_text(meter, &self.view.checked.world.module(info.module).name)?,
-            name: copy_owned_text(meter, &info.name)?,
+            module: copy_prepaid_text(meter, &self.view.checked.world.module(info.module).name)?,
+            name: copy_prepaid_text(meter, &info.name)?,
             declared_at,
             callable: self.function_facts(id)?,
         })
@@ -335,10 +335,13 @@ impl Projection<'_, '_> {
                     continue;
                 }
                 let name = if tests {
-                    format_owned_text(meter, format_args!("test \"{}\"", world.tests[index].name))?
+                    format_prepaid_text(
+                        meter,
+                        format_args!("test \"{}\"", world.tests[index].name),
+                    )?
                 } else {
                     let info = &world.fns[index];
-                    format_owned_text(
+                    format_prepaid_text(
                         meter,
                         format_args!("{}.{}", world.module(info.module).name, info.name),
                     )?
@@ -368,11 +371,11 @@ impl Projection<'_, '_> {
             meter.work(u64_len(meter, path.len())?)?;
             admit_aggregate_owner(meter)?;
             let row = crate::authority::Requirement {
-                effect: copy_owned_text(meter, path)?,
+                effect: copy_prepaid_text(meter, path)?,
                 full_authority: crate::authority::is_full_authority(path),
                 reached_by,
             };
-            push_prepaid(meter, &mut rows, &mut capacity, row)?;
+            push_admitting_shell(meter, &mut rows, &mut capacity, row)?;
         }
         canonical.retire_in(meter)?;
         let mut bytes = 0;

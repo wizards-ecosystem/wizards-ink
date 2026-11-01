@@ -2,8 +2,8 @@ use crate::ast;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::{FnId, Ty};
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, admit_collection_growth, copy_owned_text, next_len,
-    push_prepaid, reserve_vec, text_eq, u64_len,
+    Budget, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
+    push_admitting_shell, reserve_vec, text_eq, u64_len,
 };
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerRequest,
@@ -205,21 +205,21 @@ impl Session {
             meter.work(1)?;
             admit_aggregate_owner(meter)?;
             let row = TransitionSource {
-                module: copy_owned_text(meter, &module.name)?,
-                file: copy_owned_text(meter, &module.path)?,
-                source: copy_owned_text(meter, &module.source)?,
+                module: copy_prepaid_text(meter, &module.name)?,
+                file: copy_prepaid_text(meter, &module.path)?,
+                source: copy_prepaid_text(meter, &module.source)?,
                 revision: self.revisions.get(index).copied(),
             };
             push_owner(request, &mut context, &mut capacity, row)?;
         }
         admit_aggregate_owner(meter)?;
         let source_pair = TransitionSourcePair {
-            entry: copy_owned_text(meter, &self.modules[self.entry].path)?,
-            file: copy_owned_text(meter, &self.modules[index].path)?,
+            entry: copy_prepaid_text(meter, &self.modules[self.entry].path)?,
+            file: copy_prepaid_text(meter, &self.modules[index].path)?,
             base_revision: expected_revision,
             before_offset,
             after_offset,
-            replacement: copy_owned_text(meter, source)?,
+            replacement: copy_prepaid_text(meter, source)?,
             context,
         };
         let (before, before_id) = snapshot(self.view(), request, index, before_offset)?;
@@ -301,7 +301,7 @@ fn push_owner<T>(
     value: T,
 ) -> Result<(), CompilerError> {
     request.control().admit_retirement(1)?;
-    push_prepaid(request.control(), output, capacity, value)
+    push_admitting_shell(request.control(), output, capacity, value)
 }
 
 fn snapshot(
@@ -488,8 +488,8 @@ fn transition_declaration(
         let summary = &view.checked.effects.fns[index];
         admit_aggregate_owner(meter)?;
         Ok(TransitionDeclaration {
-            module: copy_owned_text(meter, &view.modules[module].name)?,
-            name: copy_owned_text(meter, &info.name)?,
+            module: copy_prepaid_text(meter, &view.modules[module].name)?,
+            name: copy_prepaid_text(meter, &info.name)?,
             is_pub: info.public,
             declared_at: projection.locate(module, info.name_span)?,
             callable: projection.function_facts(FnId(index as u32))?,
@@ -610,14 +610,14 @@ fn behavior_delta(
         after,
         before,
         |left, right| text_eq(meter, left, right),
-        |row| copy_owned_text(meter, row),
+        |row| copy_prepaid_text(meter, row),
     )?;
     let removed = difference(
         request,
         before,
         after,
         |left, right| text_eq(meter, left, right),
-        |row| copy_owned_text(meter, row),
+        |row| copy_prepaid_text(meter, row),
     )?;
     admit_aggregate_owner(meter)?;
     Ok(TextDelta {
@@ -642,9 +642,9 @@ fn provenance_delta(
     let origin_copy = |row: &CaptureOrigin| {
         admit_aggregate_owner(meter)?;
         Ok(CaptureOrigin {
-            module: copy_owned_text(meter, &row.module)?,
-            effect: copy_owned_text(meter, &row.effect)?,
-            provenance: copy_owned_text(meter, &row.provenance)?,
+            module: copy_prepaid_text(meter, &row.module)?,
+            effect: copy_prepaid_text(meter, &row.effect)?,
+            provenance: copy_prepaid_text(meter, &row.provenance)?,
         })
     };
     let added = difference(request, after, before, origin_eq, origin_copy)?;
@@ -765,9 +765,11 @@ fn nominal_authorities(
         if !duplicate {
             admit_aggregate_owner(meter)?;
             let row = NominalAuthority {
-                module: copy_owned_text(meter, module)?,
-                file: file.map(|file| copy_owned_text(meter, file)).transpose()?,
-                effect: copy_owned_text(meter, effect)?,
+                module: copy_prepaid_text(meter, module)?,
+                file: file
+                    .map(|file| copy_prepaid_text(meter, file))
+                    .transpose()?,
+                effect: copy_prepaid_text(meter, effect)?,
             };
             push_owner(request, &mut output, &mut capacity, row)?;
         }
@@ -814,13 +816,13 @@ fn copy_nominal(
     let meter = request.control();
     admit_aggregate_owner(meter)?;
     Ok(NominalAuthority {
-        module: copy_owned_text(meter, &row.module)?,
+        module: copy_prepaid_text(meter, &row.module)?,
         file: row
             .file
             .as_deref()
-            .map(|file| copy_owned_text(meter, file))
+            .map(|file| copy_prepaid_text(meter, file))
             .transpose()?,
-        effect: copy_owned_text(meter, &row.effect)?,
+        effect: copy_prepaid_text(meter, &row.effect)?,
     })
 }
 

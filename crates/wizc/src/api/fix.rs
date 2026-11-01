@@ -63,8 +63,7 @@ impl Session {
             .modules
             .get(index)
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-        let frontend_count =
-            module.visit_frontend_diagnostics_with_budget(request.control(), &mut visit)?;
+        let frontend_count = module.visit_frontend_diagnostics_in(request.control(), &mut visit)?;
         if frontend_count == 0 {
             let table = self
                 .checked

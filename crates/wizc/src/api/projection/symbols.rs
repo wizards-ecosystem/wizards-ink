@@ -8,13 +8,13 @@ use crate::check::types::{EnumId, FnId, ModuleId, Ty, TypeNames, WithParams};
 use crate::check::world::{FnInfo, RequirementNames, TypeDef, ValueDef};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    append_owned_text, copy_owned_text, format_owned_text, next_len, push_prepaid, reserve_set,
-    retire_collection, retire_text, text_eq, u64_len,
+    append_prepaid_text, copy_prepaid_text, format_prepaid_text, next_len, push_admitting_shell,
+    reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::texts::{
-    append_temporary_text, copy_selected_texts, dedup_sorted_texts, retire_string_set,
+    append_and_retire_text, copy_selected_texts, dedup_sorted_texts, retire_string_set,
 };
 use super::{
     Projection, admit_ty_container_owner, display_owned_type, push_node, push_slot,
@@ -49,7 +49,7 @@ impl Projection<'_, '_> {
         let declared_at = self.openable(info.module, info.name_span)?;
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
-            name: copy_owned_text(meter, name)?,
+            name: copy_prepaid_text(meter, name)?,
             kind: SymbolKind::Variant,
             ty: Some(ty),
             assignable: false,
@@ -132,7 +132,7 @@ impl Projection<'_, '_> {
         };
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
-            name: copy_owned_text(meter, name)?,
+            name: copy_prepaid_text(meter, name)?,
             kind,
             ty,
             assignable: false,
@@ -162,7 +162,7 @@ impl Projection<'_, '_> {
         let declared_at = self.openable(module, span)?;
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
-            name: copy_owned_text(meter, name)?,
+            name: copy_prepaid_text(meter, name)?,
             kind,
             ty: None,
             assignable: false,
@@ -181,7 +181,7 @@ impl Projection<'_, '_> {
         let declared_at = self.openable(info.module, info.name_span)?;
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
-            name: copy_owned_text(meter, &info.name)?,
+            name: copy_prepaid_text(meter, &info.name)?,
             kind: SymbolKind::Function,
             ty: Some(ty),
             assignable: false,
@@ -229,7 +229,7 @@ impl Projection<'_, '_> {
                 continue;
             }
             let symbol = self.value_symbol(name, definition)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
 
         self.push_variant_symbols(module, &mut output, &mut output_capacity)?;
@@ -239,12 +239,12 @@ impl Projection<'_, '_> {
                 continue;
             }
             let symbol = self.value_symbol(name, definition)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
         for (name, functions) in &self.view.checked.world.prelude_fns {
             meter.work(1)?;
             let symbol = self.function_value_symbol(name, functions)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
         for (name, definition) in &info.types {
             meter.work(1)?;
@@ -252,7 +252,7 @@ impl Projection<'_, '_> {
                 continue;
             }
             let symbol = self.type_symbol(name, *definition)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
         for name in crate::check::world::RESERVED_TYPE_NAMES {
             meter.work(1)?;
@@ -262,12 +262,12 @@ impl Projection<'_, '_> {
                 SymbolKind::Struct
             };
             let symbol = named_symbol(meter, name, kind)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
         for name in info.imports.keys() {
             meter.work(1)?;
             let symbol = named_symbol(meter, name, SymbolKind::Module)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
         let output = dedup_symbols(meter, output)?;
         sort_symbols(meter, output)
@@ -313,7 +313,7 @@ impl Projection<'_, '_> {
             let declared_at = self.locate(index, binding.declaration)?;
             admit_aggregate_owner(meter)?;
             let symbol = Symbol {
-                name: copy_owned_text(meter, &binding.name)?,
+                name: copy_prepaid_text(meter, &binding.name)?,
                 kind: if binding.parameter {
                     SymbolKind::Parameter
                 } else {
@@ -325,7 +325,7 @@ impl Projection<'_, '_> {
                 callable,
                 declared_at: Some(declared_at),
             };
-            push_prepaid(meter, output, output_capacity, symbol)?;
+            push_admitting_shell(meter, output, output_capacity, symbol)?;
         }
         retire_scalar_collection(meter, &visible)
     }
@@ -382,7 +382,7 @@ impl Projection<'_, '_> {
                 Some((id, variant)) => self.variant_symbol(name, id, variant)?,
                 None => named_symbol(meter, name, SymbolKind::Variant)?,
             };
-            push_prepaid(meter, output, output_capacity, symbol)?;
+            push_admitting_shell(meter, output, output_capacity, symbol)?;
         }
         retire_scalar_collection(meter, &variant_names)
     }
@@ -397,7 +397,7 @@ impl Projection<'_, '_> {
             let meter = self.request.control();
             admit_aggregate_owner(meter)?;
             return Ok(Symbol {
-                name: copy_owned_text(meter, name)?,
+                name: copy_prepaid_text(meter, name)?,
                 kind: SymbolKind::Function,
                 ty: None,
                 assignable: false,
@@ -417,7 +417,7 @@ impl Projection<'_, '_> {
         };
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
-            name: copy_owned_text(meter, name)?,
+            name: copy_prepaid_text(meter, name)?,
             kind: SymbolKind::Function,
             ty: Some(ty),
             assignable: false,
@@ -443,7 +443,7 @@ pub(super) fn dedup_symbols(
         symbols_owned,
         |budget, symbol| {
             budget.lookup(u64_len(budget, symbol.name.len())?)?;
-            let key = (copy_owned_text(budget, &symbol.name)?, symbol.kind);
+            let key = (copy_prepaid_text(budget, &symbol.name)?, symbol.kind);
             if seen.contains(&key) {
                 retire_text(budget, &key.0)?;
                 retire_symbol(budget, &symbol)?;
@@ -456,7 +456,7 @@ pub(super) fn dedup_symbols(
             budget.nodes(1)?;
             budget.work(1)?;
             seen.insert(key);
-            push_prepaid(budget, &mut output, &mut output_capacity, symbol)
+            push_admitting_shell(budget, &mut output, &mut output_capacity, symbol)
         },
     )?;
     retire_collection(
@@ -495,7 +495,7 @@ pub(in crate::api) fn append_symbol(
     capacity: &mut u64,
     symbol: Symbol,
 ) -> Result<(), CompilerError> {
-    push_prepaid(request.control(), output, capacity, symbol)
+    push_admitting_shell(request.control(), output, capacity, symbol)
 }
 
 pub(super) fn prefer_variants(
@@ -510,7 +510,7 @@ pub(super) fn prefer_variants(
         if symbol.kind != SymbolKind::Variant {
             continue;
         }
-        let key = copy_owned_text(budget, &symbol.name)?;
+        let key = copy_prepaid_text(budget, &symbol.name)?;
         budget.lookup(u64_len(budget, key.len())?)?;
         if variant_names.contains(&key) {
             retire_text(budget, &key)?;
@@ -538,7 +538,7 @@ pub(super) fn prefer_variants(
                 !variant_names.contains(&symbol.name)
             };
             if keep {
-                push_prepaid(budget, &mut filtered, &mut capacity, symbol)?;
+                push_admitting_shell(budget, &mut filtered, &mut capacity, symbol)?;
             } else {
                 retire_symbol(budget, &symbol)?;
             }
@@ -600,7 +600,7 @@ fn named_symbol(
 ) -> Result<Symbol, CompilerError> {
     admit_aggregate_owner(budget)?;
     Ok(Symbol {
-        name: copy_owned_text(budget, name)?,
+        name: copy_prepaid_text(budget, name)?,
         kind,
         ty: None,
         assignable: false,
@@ -687,21 +687,21 @@ impl Projection<'_, '_> {
         let meter = self.meter();
         let mut output = String::new();
         let mut capacity = 0;
-        append_owned_text(meter, &mut output, &mut capacity, "fn(")?;
+        append_prepaid_text(meter, &mut output, &mut capacity, "fn(")?;
         for (index, ty) in params.into_iter().enumerate() {
             meter.work(1)?;
             if index != 0 {
-                append_owned_text(meter, &mut output, &mut capacity, ", ")?;
+                append_prepaid_text(meter, &mut output, &mut capacity, ", ")?;
             }
             let shown = display_owned_type(ty, names, meter)?;
-            append_temporary_text(meter, &mut output, &mut capacity, shown)?;
+            append_and_retire_text(meter, &mut output, &mut capacity, shown)?;
         }
-        append_owned_text(meter, &mut output, &mut capacity, ")")?;
+        append_prepaid_text(meter, &mut output, &mut capacity, ")")?;
         meter.work(1)?;
         if !return_type.is_unit() {
-            append_owned_text(meter, &mut output, &mut capacity, " -> ")?;
+            append_prepaid_text(meter, &mut output, &mut capacity, " -> ")?;
             let shown = display_owned_type(return_type, names, meter)?;
-            append_temporary_text(meter, &mut output, &mut capacity, shown)?;
+            append_and_retire_text(meter, &mut output, &mut capacity, shown)?;
         }
         meter.poll()?;
         Ok(output)
@@ -769,7 +769,7 @@ impl Projection<'_, '_> {
             key_bytes = key_bytes
                 .checked_add(u64_len(meter, path.len())?)
                 .ok_or_else(|| meter.overflow_error())?;
-            let name = copy_owned_text(meter, path)?;
+            let name = copy_prepaid_text(meter, path)?;
             push_node(meter, &mut names, &mut capacity, name)?;
         }
         meter.sort(u64_len(meter, names.len())?, key_bytes)?;
@@ -817,7 +817,7 @@ impl Projection<'_, '_> {
             key_bytes = key_bytes
                 .checked_add(u64_len(meter, path.len())?)
                 .ok_or_else(|| meter.overflow_error())?;
-            let path = copy_owned_text(meter, path)?;
+            let path = copy_prepaid_text(meter, path)?;
             push_node(meter, &mut all, &mut capacity, path)?;
         }
         meter.sort(u64_len(meter, all.len())?, key_bytes)?;
@@ -913,24 +913,24 @@ impl Projection<'_, '_> {
         let Some((name, payload)) = info.variants.get(variant as usize) else {
             return Err(meter.stop_error(CompilerError::Invalidated));
         };
-        let mut heading = format_owned_text(meter, format_args!("{}.{name}", info.name))?;
+        let mut heading = format_prepaid_text(meter, format_args!("{}.{name}", info.name))?;
         let labels = info.variant_labels(variant);
         if labels.is_empty() {
             return Ok(heading);
         }
         let mut capacity = 0;
-        append_owned_text(meter, &mut heading, &mut capacity, "(")?;
+        append_prepaid_text(meter, &mut heading, &mut capacity, "(")?;
         for (index, (label, ty)) in labels.iter().zip(payload).enumerate() {
             meter.work(1)?;
             if index != 0 {
-                append_owned_text(meter, &mut heading, &mut capacity, ", ")?;
+                append_prepaid_text(meter, &mut heading, &mut capacity, ", ")?;
             }
-            append_owned_text(meter, &mut heading, &mut capacity, label)?;
-            append_owned_text(meter, &mut heading, &mut capacity, ": ")?;
+            append_prepaid_text(meter, &mut heading, &mut capacity, label)?;
+            append_prepaid_text(meter, &mut heading, &mut capacity, ": ")?;
             let shown = display_owned_type(ty, world, meter)?;
-            append_temporary_text(meter, &mut heading, &mut capacity, shown)?;
+            append_and_retire_text(meter, &mut heading, &mut capacity, shown)?;
         }
-        append_owned_text(meter, &mut heading, &mut capacity, ")")?;
+        append_prepaid_text(meter, &mut heading, &mut capacity, ")")?;
         meter.poll()?;
         Ok(heading)
     }
@@ -950,24 +950,24 @@ impl Projection<'_, '_> {
         };
         let mut result_type = String::new();
         let mut result_type_capacity = 0;
-        append_owned_text(
+        append_prepaid_text(
             meter,
             &mut result_type,
             &mut result_type_capacity,
             &info.name,
         )?;
         if generic_result && info.generics != 0 {
-            append_owned_text(meter, &mut result_type, &mut result_type_capacity, "<")?;
+            append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, "<")?;
             for index in 0..info.generics {
                 meter.work(1)?;
                 if index != 0 {
-                    append_owned_text(meter, &mut result_type, &mut result_type_capacity, ", ")?;
+                    append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, ", ")?;
                 }
                 if let Some(name) = ["T", "U", "V", "W", "X", "Y", "Z"].get(index as usize) {
-                    append_owned_text(meter, &mut result_type, &mut result_type_capacity, name)?;
+                    append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, name)?;
                 } else {
-                    let name = format_owned_text(meter, format_args!("T{index}"))?;
-                    append_temporary_text(
+                    let name = format_prepaid_text(meter, format_args!("T{index}"))?;
+                    append_and_retire_text(
                         meter,
                         &mut result_type,
                         &mut result_type_capacity,
@@ -975,24 +975,24 @@ impl Projection<'_, '_> {
                     )?;
                 }
             }
-            append_owned_text(meter, &mut result_type, &mut result_type_capacity, ">")?;
+            append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, ">")?;
         }
         if payload.is_empty() {
             return Ok(result_type);
         }
         let mut output = String::new();
         let mut capacity = 0;
-        append_owned_text(meter, &mut output, &mut capacity, "fn(")?;
+        append_prepaid_text(meter, &mut output, &mut capacity, "fn(")?;
         for (index, ty) in payload.iter().enumerate() {
             meter.work(1)?;
             if index != 0 {
-                append_owned_text(meter, &mut output, &mut capacity, ", ")?;
+                append_prepaid_text(meter, &mut output, &mut capacity, ", ")?;
             }
             let shown = display_owned_type(ty, world, meter)?;
-            append_temporary_text(meter, &mut output, &mut capacity, shown)?;
+            append_and_retire_text(meter, &mut output, &mut capacity, shown)?;
         }
-        append_owned_text(meter, &mut output, &mut capacity, ") -> ")?;
-        append_temporary_text(meter, &mut output, &mut capacity, result_type)?;
+        append_prepaid_text(meter, &mut output, &mut capacity, ") -> ")?;
+        append_and_retire_text(meter, &mut output, &mut capacity, result_type)?;
         meter.poll()?;
         Ok(output)
     }

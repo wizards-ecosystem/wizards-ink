@@ -7,7 +7,7 @@ use crate::check::types::{FnId, Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_owned_text, push_prepaid, u64_len,
+    Budget, admit_aggregate_owner, copy_prepaid_text, push_admitting_shell, u64_len,
 };
 
 use super::callables::copy_callable_facts;
@@ -73,7 +73,7 @@ impl Projection<'_, '_> {
                     Kind::Exact => "exact",
                     Kind::Refine => "refine",
                 },
-                ty: copy_owned_text(meter, ty)?,
+                ty: copy_prepaid_text(meter, ty)?,
                 required: copy_selected_texts(meter, symbol.required.iter().map(String::as_str))?,
                 callable: symbol
                     .callable
@@ -81,7 +81,7 @@ impl Projection<'_, '_> {
                     .map(|facts| copy_callable_facts(meter, facts))
                     .transpose()?,
             };
-            push_prepaid(meter, &mut output, &mut capacity, fit)?;
+            push_admitting_shell(meter, &mut output, &mut capacity, fit)?;
         }
         drop(choices);
         meter.poll()?;
@@ -113,7 +113,7 @@ impl Projection<'_, '_> {
     }
 
     pub(super) fn hole_text(&self, hole: &crate::check::Hole) -> Result<String, CompilerError> {
-        copy_owned_text(self.meter(), hole.expected.as_deref().unwrap_or("_"))
+        copy_prepaid_text(self.meter(), hole.expected.as_deref().unwrap_or("_"))
     }
 
     /// The expected type of the hole at `offset`, without ranking its fits.
@@ -241,7 +241,12 @@ impl Projection<'_, '_> {
                 for parameter in 0..info.generics {
                     meter.work(1)?;
                     admit_ty_container_owner(meter, 0)?;
-                    push_prepaid(meter, &mut args, &mut args_capacity, Ty::Param(parameter))?;
+                    push_admitting_shell(
+                        meter,
+                        &mut args,
+                        &mut args_capacity,
+                        Ty::Param(parameter),
+                    )?;
                 }
                 admit_ty_vector_owner(meter, &args)?;
                 let result = Ty::Enum(id, args);
@@ -319,7 +324,7 @@ impl Projection<'_, '_> {
                 continue;
             }
             insert_text(meter, &mut seen, &mut seen_capacity, &definition.what)?;
-            push_prepaid(meter, &mut related, &mut related_capacity, definition)?;
+            push_admitting_shell(meter, &mut related, &mut related_capacity, definition)?;
         }
         charge_collection_retirement_walk(meter, seen_types_capacity, seen_types.len())?;
         drop(seen_types);

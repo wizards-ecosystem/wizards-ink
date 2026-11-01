@@ -178,7 +178,7 @@ pub fn workspace_diagnostics_with_request<'programs>(
             diagnostics.into_iter(),
             allocated,
             |budget, diagnostic| {
-                let file = project::file_key_with_budget(budget, &diagnostic.file)?;
+                let file = project::file_key_in(budget, &diagnostic.file)?;
                 let hash = fingerprint(budget, &file, &diagnostic)?;
                 merged.insert(budget, hash, file, diagnostic)
             },

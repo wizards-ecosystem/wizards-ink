@@ -1,6 +1,6 @@
 use crate::check::Checked;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_owned_text,
+    Budget, RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text,
     next_len, retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
@@ -132,7 +132,7 @@ impl<'modules> ProgramView<'modules> {
             admit_collection_growth(meter, capacity, required)?;
             request.reserve_vec(&mut files, &mut capacity, required)?;
             let slot = RetirementPermit::new(meter, 1)?;
-            let path = copy_owned_text(meter, &module.path)?;
+            let path = copy_prepaid_text(meter, &module.path)?;
             files.push(slot.create(|| path).into_inner());
         }
         meter.poll()?;
@@ -146,13 +146,13 @@ impl<'modules> ProgramView<'modules> {
     ) -> Result<Option<SourcePositions<'request>>, CompilerError> {
         let meter = request.control();
         meter.work(1)?;
-        let key = project::file_key_with_budget(meter, file)?;
+        let key = project::file_key_in(meter, file)?;
         for module in self.modules() {
             meter.work(1)?;
             if module.is_standard() {
                 continue;
             }
-            let candidate = project::file_key_with_budget(meter, &module.path)?;
+            let candidate = project::file_key_in(meter, &module.path)?;
             let matches = text_eq(meter, &candidate, &key)? || text_eq(meter, &module.name, file)?;
             retire_owned_text(meter, candidate)?;
             if matches {
@@ -209,7 +209,7 @@ impl<'modules> ProgramView<'modules> {
         let mut capacity = 0;
         for (index, module) in self.modules().enumerate() {
             meter.work(1)?;
-            let syntax = module.syntax_diagnostics_with_budget(meter)?;
+            let syntax = module.syntax_diagnostics_in(meter)?;
             let semantic = &self.checked.module_tables[index].diagnostics;
             let from = all.len();
             let required = from
@@ -288,7 +288,7 @@ fn project_diagnostic(
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     admit_aggregate_owner(budget)?;
     Ok(FileDiagnostic {
-        file: copy_owned_text(budget, path)?,
+        file: copy_prepaid_text(budget, path)?,
         start,
         end,
         diagnostic,

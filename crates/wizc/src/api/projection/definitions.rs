@@ -9,12 +9,12 @@ use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    append_owned_text, copy_owned_text, format_owned_text, next_len, push_prepaid, reserve_set,
-    text_eq, u64_len,
+    append_prepaid_text, copy_prepaid_text, format_prepaid_text, next_len, push_admitting_shell,
+    reserve_set, text_eq, u64_len,
 };
 use crate::span::Span;
 
-use super::texts::append_temporary_text;
+use super::texts::append_and_retire_text;
 use super::{
     Projection, pop_slot, push_slot, retire_empty_collection, retire_scalar_collection, retire_ty,
 };
@@ -92,7 +92,7 @@ impl<'session> Projection<'session, '_> {
             seen.insert(id.0);
             let info = self.view.checked.world.struct_info(id);
             let sealed = info.opaque && info.module != observer;
-            let what = format_owned_text(
+            let what = format_prepaid_text(
                 meter,
                 format_args!(
                     "{}{} {}",
@@ -106,29 +106,29 @@ impl<'session> Projection<'session, '_> {
             let mut nested = Vec::new();
             let mut nested_capacity = 0;
             if !sealed {
-                append_owned_text(meter, &mut signature, &mut signature_capacity, "{\n")?;
+                append_prepaid_text(meter, &mut signature, &mut signature_capacity, "{\n")?;
                 for (index, (name, ty)) in info.fields.iter().enumerate() {
                     meter.work(1)?;
                     if index != 0 {
-                        append_owned_text(meter, &mut signature, &mut signature_capacity, "\n")?;
+                        append_prepaid_text(meter, &mut signature, &mut signature_capacity, "\n")?;
                     }
-                    append_owned_text(meter, &mut signature, &mut signature_capacity, "    ")?;
-                    append_owned_text(meter, &mut signature, &mut signature_capacity, name)?;
-                    append_owned_text(meter, &mut signature, &mut signature_capacity, ": ")?;
+                    append_prepaid_text(meter, &mut signature, &mut signature_capacity, "    ")?;
+                    append_prepaid_text(meter, &mut signature, &mut signature_capacity, name)?;
+                    append_prepaid_text(meter, &mut signature, &mut signature_capacity, ": ")?;
                     let shown = self.show(ty)?;
-                    append_temporary_text(meter, &mut signature, &mut signature_capacity, shown)?;
+                    append_and_retire_text(meter, &mut signature, &mut signature_capacity, shown)?;
                     let referenced = self.referenced_types(ty)?;
                     for nested_id in &referenced {
                         push_slot(meter, &mut nested, &mut nested_capacity, *nested_id)?;
                     }
                     retire_scalar_collection(meter, &referenced)?;
                 }
-                append_owned_text(meter, &mut signature, &mut signature_capacity, "\n}")?;
+                append_prepaid_text(meter, &mut signature, &mut signature_capacity, "\n}")?;
             }
-            let docs = copy_owned_text(meter, &info.docs)?;
+            let docs = copy_prepaid_text(meter, &info.docs)?;
             let at = self.openable(info.module, info.name_span)?;
             admit_aggregate_owner(meter)?;
-            push_prepaid(
+            push_admitting_shell(
                 meter,
                 output,
                 output_capacity,
@@ -341,9 +341,9 @@ impl<'session> Projection<'session, '_> {
     pub(super) fn fn_definition(&mut self, id: FnId) -> Result<Definition, CompilerError> {
         let meter = self.request.control();
         let info = self.view.checked.world.fn_info(id);
-        let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
+        let what = format_prepaid_text(meter, format_args!("fn {}", info.name))?;
         let signature = self.show_fn_signature(info)?;
-        let docs = copy_owned_text(meter, &info.docs)?;
+        let docs = copy_prepaid_text(meter, &info.docs)?;
         let at = self.openable(info.module, info.name_span)?;
         admit_aggregate_owner(meter)?;
         Ok(Definition {

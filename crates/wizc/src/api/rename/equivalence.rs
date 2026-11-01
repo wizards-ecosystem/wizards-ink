@@ -202,7 +202,7 @@ fn virtual_project_entry(
             let path = inputs[index]
                 .as_ref()
                 .map_or(module.path.as_str(), |input| &input.path);
-            let key = project::file_key_with_budget(budget, path)?;
+            let key = project::file_key_in(budget, path)?;
             key_bytes = key_bytes
                 .checked_add(u64_len(budget, key.len())?)
                 .ok_or_else(|| budget.overflow_error())?;

@@ -9,7 +9,7 @@ use crate::check::world::TypeDef;
 use crate::check::{CallTarget, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, append_owned_text, copy_owned_text, finish_owned, format_owned_text, retire_text,
+    Budget, append_prepaid_text, copy_prepaid_text, finish_owned, format_prepaid_text, retire_text,
     text_eq, u64_len,
 };
 use crate::naming::{NameClass, is_canonical_in};
@@ -638,7 +638,7 @@ pub(super) fn imported_effect(
     relative: &str,
 ) -> Result<Option<EffectId>, CompilerError> {
     if target.0 < crate::check::world::STD_MODULES as u32 {
-        let standard = format_owned_text(
+        let standard = format_prepaid_text(
             budget,
             format_args!("{}.{}", world.module(target).name, relative),
         )?;
@@ -660,9 +660,9 @@ pub(super) fn dotted_path(
     for segment in segments {
         budget.work(1)?;
         if !path.is_empty() {
-            append_owned_text(budget, &mut path, &mut capacity, ".")?;
+            append_prepaid_text(budget, &mut path, &mut capacity, ".")?;
         }
-        append_owned_text(budget, &mut path, &mut capacity, &segment.text)?;
+        append_prepaid_text(budget, &mut path, &mut capacity, &segment.text)?;
     }
     Ok(path)
 }
@@ -720,7 +720,7 @@ pub(super) fn follow_implicit_imports(
             }
             budget.lookup(IDENTITY_KEY_BYTES)?;
             if let Some(name) = changes.get(&path.identity) {
-                let name = copy_owned_text(budget, name)?;
+                let name = copy_prepaid_text(budget, name)?;
                 insert_change(budget, changes, capacity, binding.identity, name)?;
                 break;
             }

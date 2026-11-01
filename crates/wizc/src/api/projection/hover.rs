@@ -5,7 +5,7 @@ use crate::check::world::RequirementNames;
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_owned_text, format_owned_text,
+    Budget, admit_aggregate_owner, copy_prepaid_text, format_prepaid_text,
 };
 use crate::span::Span;
 
@@ -80,7 +80,7 @@ impl Projection<'_, '_> {
         let Some((name, _)) = info.fields.get(field as usize) else {
             return Err(meter.stop_error(CompilerError::Invalidated));
         };
-        let what = format_owned_text(meter, format_args!("field {}.{name}", info.name))?;
+        let what = format_prepaid_text(meter, format_args!("field {}.{name}", info.name))?;
         let shown = self.show(&ty)?;
         let callable = self.type_callable(&ty)?;
         retire_ty(meter, &ty)?;
@@ -92,10 +92,10 @@ impl Projection<'_, '_> {
     fn hover_function_call(&mut self, id: FnId) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
         let info = self.view.checked.world.fn_info(id);
-        let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
+        let what = format_prepaid_text(meter, format_args!("fn {}", info.name))?;
         let ty = Some(self.show_fn_signature(info)?);
         let callable = Some(self.function_facts(id)?);
-        let docs = copy_owned_text(meter, &info.docs)?;
+        let docs = copy_prepaid_text(meter, &info.docs)?;
         let span = self.openable(info.module, info.name_span)?;
         self.hover_value(what, ty, callable, docs, span)
     }
@@ -105,14 +105,14 @@ impl Projection<'_, '_> {
         let info = self.view.checked.world.struct_info(id);
         admit_ty_container_owner(meter, 1)?;
         let result = Ty::Struct(id, Vec::new());
-        let what = format_owned_text(meter, format_args!("struct {}", info.name))?;
+        let what = format_prepaid_text(meter, format_args!("struct {}", info.name))?;
         let ty = Some(self.show_signature(
             info.fields.iter().map(|(_, ty)| ty),
             &result,
             &self.view.checked.world,
         )?);
         retire_ty(meter, &result)?;
-        let docs = copy_owned_text(meter, &info.docs)?;
+        let docs = copy_prepaid_text(meter, &info.docs)?;
         let span = self.openable(info.module, info.name_span)?;
         self.hover_value(
             what,
@@ -128,7 +128,7 @@ impl Projection<'_, '_> {
         let info = self.view.checked.world.enum_info(id);
         let what = self.variant_heading(id, variant)?;
         let ty = Some(self.show_variant(id, variant, false)?);
-        let docs = copy_owned_text(meter, &info.docs)?;
+        let docs = copy_prepaid_text(meter, &info.docs)?;
         let span = self.openable(info.module, info.name_span)?;
         self.hover_value(
             what,
@@ -152,7 +152,8 @@ impl Projection<'_, '_> {
             world,
             interface: info,
         };
-        let what = format_owned_text(meter, format_args!("fn {}.{}", info.name, requirement.name))?;
+        let what =
+            format_prepaid_text(meter, format_args!("fn {}.{}", info.name, requirement.name))?;
         let ty = Some(self.show_signature(
             requirement.params.iter().map(|parameter| &parameter.ty),
             &requirement.return_type,
@@ -164,7 +165,7 @@ impl Projection<'_, '_> {
             None
         };
         let callable = Some(self.empty_callable(true, declared)?);
-        let docs = copy_owned_text(meter, &requirement.docs)?;
+        let docs = copy_prepaid_text(meter, &requirement.docs)?;
         let span = self.openable(info.module, requirement.name_span)?;
         self.hover_value(what, ty, callable, docs, span)
     }
@@ -192,20 +193,20 @@ impl Projection<'_, '_> {
                         let info = self.view.checked.world.enum_info(*enumeration);
                         (
                             self.variant_heading(*enumeration, *variant)?,
-                            copy_owned_text(meter, &info.docs)?,
+                            copy_prepaid_text(meter, &info.docs)?,
                             self.openable(info.module, info.name_span)?,
                         )
                     }
                     Some(PatRes::Struct { id, .. }) => {
                         let info = self.view.checked.world.struct_info(*id);
                         (
-                            format_owned_text(meter, format_args!("struct {}", info.name))?,
-                            copy_owned_text(meter, &info.docs)?,
+                            format_prepaid_text(meter, format_args!("struct {}", info.name))?,
+                            copy_prepaid_text(meter, &info.docs)?,
                             self.openable(info.module, info.name_span)?,
                         )
                     }
                     _ => (
-                        copy_owned_text(meter, "binding")?,
+                        copy_prepaid_text(meter, "binding")?,
                         String::new(),
                         Some(self.locate(index, module.pat(pattern).span)?),
                     ),
@@ -236,7 +237,7 @@ impl Projection<'_, '_> {
                 offset,
                 tables.expr_tys.get(&expression).unwrap_or(&Ty::Error),
             )?;
-            let what = copy_owned_text(meter, "marked name")?;
+            let what = copy_prepaid_text(meter, "marked name")?;
             let declaration = Some(self.locate(index, marked.declaration)?);
             return self.hover_value(what, Some(ty), None, String::new(), declaration);
         }
@@ -271,13 +272,13 @@ impl Projection<'_, '_> {
             Some(NameRes::Fn(id)) => {
                 let info = self.view.checked.world.fn_info(*id);
                 (
-                    format_owned_text(meter, format_args!("fn {}", info.name))?,
+                    format_prepaid_text(meter, format_args!("fn {}", info.name))?,
                     Some(self.function_facts(*id)?),
-                    copy_owned_text(meter, &info.docs)?,
+                    copy_prepaid_text(meter, &info.docs)?,
                 )
             }
             Some(NameRes::Builtin(id)) => (
-                format_owned_text(
+                format_prepaid_text(
                     meter,
                     format_args!("fn {}", self.view.checked.world.builtin(*id).name),
                 )?,
@@ -285,12 +286,12 @@ impl Projection<'_, '_> {
                 String::new(),
             ),
             Some(NameRes::Local(_)) => (
-                copy_owned_text(meter, "binding")?,
+                copy_prepaid_text(meter, "binding")?,
                 self.expression_callable(index, expression, offset)?,
                 String::new(),
             ),
             Some(NameRes::Capture(_)) => (
-                copy_owned_text(meter, "capture")?,
+                copy_prepaid_text(meter, "capture")?,
                 self.expression_callable(index, expression, offset)?,
                 String::new(),
             ),
@@ -303,17 +304,17 @@ impl Projection<'_, '_> {
                     .get(id.0 as usize)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 (
-                    format_owned_text(meter, format_args!("const {}", info.name))?,
+                    format_prepaid_text(meter, format_args!("const {}", info.name))?,
                     self.type_callable(ty)?,
-                    copy_owned_text(meter, &info.docs)?,
+                    copy_prepaid_text(meter, &info.docs)?,
                 )
             }
             Some(NameRes::StructCtor(id)) => {
                 let info = self.view.checked.world.struct_info(*id);
                 (
-                    format_owned_text(meter, format_args!("struct {}", info.name))?,
+                    format_prepaid_text(meter, format_args!("struct {}", info.name))?,
                     Some(self.empty_callable(false, None)?),
-                    copy_owned_text(meter, &info.docs)?,
+                    copy_prepaid_text(meter, &info.docs)?,
                 )
             }
             Some(NameRes::Variant(id, variant)) => {
@@ -329,11 +330,11 @@ impl Projection<'_, '_> {
                     } else {
                         Some(self.empty_callable(false, None)?)
                     },
-                    copy_owned_text(meter, &info.docs)?,
+                    copy_prepaid_text(meter, &info.docs)?,
                 )
             }
             _ => (
-                copy_owned_text(meter, "expression")?,
+                copy_prepaid_text(meter, "expression")?,
                 match callee {
                     Some(CallTarget::Builtin(id)) => Some(self.builtin_facts(id)?),
                     _ => self.expression_callable(index, expression, offset)?,
