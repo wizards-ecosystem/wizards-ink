@@ -103,14 +103,14 @@ fn missing_buffer_error_has_exact_and_sticky_request_boundaries() {
         |request: &CompilerRequest| super::LoadError::missing_buffer_with_request(request, file);
 
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = build(&measured).unwrap();
-    assert_eq!(expected.code, "missing-buffer");
-    assert_eq!(expected.path, file);
+    let baseline = build(&measured).unwrap();
+    assert_eq!(baseline.code, "missing-buffer");
+    assert_eq!(baseline.path, file);
     let usage = measured.usage();
     measured.try_publish().unwrap();
 
     let exact = request(usage.work, usage.storage, usage.diagnostics);
-    assert_eq!(build(&exact), Ok(expected));
+    assert_eq!(build(&exact), Ok(baseline));
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
 
@@ -139,13 +139,13 @@ fn local_import_owners_have_exact_partial_and_cancelled_boundaries() {
     )
     .unwrap();
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = super::local_imports(&measured, module.ast()).unwrap();
-    assert_eq!(expected, ["alpha", "beta"]);
+    let baseline = super::local_imports(&measured, module.ast()).unwrap();
+    assert_eq!(baseline, ["alpha", "beta"]);
     let usage = measured.usage();
     measured.try_publish().unwrap();
 
     let exact = request(usage.work, usage.storage, usage.diagnostics);
-    assert_eq!(super::local_imports(&exact, module.ast()), Ok(expected));
+    assert_eq!(super::local_imports(&exact, module.ast()), Ok(baseline));
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
 

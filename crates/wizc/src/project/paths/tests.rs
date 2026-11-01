@@ -66,8 +66,8 @@ fn replacing_a_file_name_has_exact_request_boundaries() {
     let path = std::path::Path::new("root/old.wzi");
     let file_name = std::ffi::OsStr::new("new.wzi");
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = replace_file_name_with_request(&measured, path, file_name).unwrap();
-    assert_eq!(expected, std::path::Path::new("root/new.wzi"));
+    let baseline = replace_file_name_with_request(&measured, path, file_name).unwrap();
+    assert_eq!(baseline, std::path::Path::new("root/new.wzi"));
     let usage = measured.usage();
     assert_eq!(
         usage,
@@ -81,7 +81,7 @@ fn replacing_a_file_name_has_exact_request_boundaries() {
     let exact = request(usage.work, usage.storage, usage.diagnostics);
     assert_eq!(
         replace_file_name_with_request(&exact, path, file_name),
-        Ok(expected)
+        Ok(baseline)
     );
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();

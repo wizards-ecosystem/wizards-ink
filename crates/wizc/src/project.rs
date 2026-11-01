@@ -81,17 +81,10 @@ use crate::syntax::parser::Parsed;
 
 pub(crate) const MODULE_DATA_RETIREMENT_WORK: u64 = 9;
 
-/// What the prelude is called, as a module and as a file.
-///
-/// This is a reserved display name, not the prelude's identity. Prelude status
-/// is private metadata, so a host path or raw checker module cannot forge it.
+/// The prelude's reserved display name, not its identity: a host path cannot forge prelude status.
 pub const PRELUDE: &str = "<prelude>";
 
-/// Why a program could not be loaded, as data.
-///
-/// Loading fails before there is a file to put a span in, so this is not a
-/// [Diagnostic], but a frontend that was asked for JSON still has to answer
-/// in JSON, and prose on stderr is not an answer.
+/// Why a program could not be loaded, as data: loading fails before a [Diagnostic] has a span.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LoadError {
     pub code: &'static str,
@@ -251,8 +244,7 @@ pub struct ModuleData {
     pub parsed: Arc<Parsed>,
     pub(crate) lowered: Arc<Lowered>,
     execution_identity: Arc<AnalysisIdentity>,
-    /// The standard source the compiler supplied this module from, rather
-    /// than a file: the prelude or a module such as `std.json`.
+    /// The embedded source this module came from instead of a file.
     standard: Option<&'static crate::standard::StandardSource>,
 }
 
@@ -273,25 +265,23 @@ impl ModuleData {
         self.standard.is_some_and(|source| source.name == PRELUDE)
     }
 
-    /// Whether the compiler supplied this module from its embedded standard
-    /// sources, as it supplies the prelude.
+    /// Whether this module came from the embedded standard sources.
     pub fn is_standard(&self) -> bool {
         self.standard.is_some()
     }
 
-    /// The name this module's input is analyzed under: a standard source's
-    /// own, whatever `name` has since been set to.
+    /// The analyzed input's name: a standard source's own, whatever `name` has since become.
     pub(crate) fn input_name(&self) -> &str {
         self.standard.map_or(&self.name, |source| source.name)
     }
 
     pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
-        let mut out = crate::syntax::diagnostics(&self.lexed, &self.parsed);
-        if out.is_empty() {
-            out.extend(self.lowered.diagnostics.iter().cloned());
-            out.sort_by_key(|d| (d.span.start, d.span.end));
+        let mut diagnostics = crate::syntax::diagnostics(&self.lexed, &self.parsed);
+        if diagnostics.is_empty() {
+            diagnostics.extend(self.lowered.diagnostics.iter().cloned());
+            diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
         }
-        out
+        diagnostics
     }
 }
 
@@ -335,15 +325,6 @@ pub(crate) fn check_modules_recording_inner(
     )
 }
 
-fn publish_default<T>(
-    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let value = work(&request)?;
-    request.try_publish()?;
-    Ok(value)
-}
-
 fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
     match error.kind() {
         std::io::ErrorKind::NotFound => "not found",
@@ -358,6 +339,15 @@ fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
         std::io::ErrorKind::OutOfMemory => "out of memory",
         _ => "I/O error",
     }
+}
+
+fn publish_default<T>(
+    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let value = work(&request)?;
+    request.try_publish()?;
+    Ok(value)
 }
 
 fn stop_load_error(

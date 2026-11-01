@@ -54,20 +54,12 @@ impl ConfinedSourceRoot {
         self.relative(path).map(|_| ())
     }
 
-    /// Checks a path under this root as part of a compiler request.
     pub fn admit_with_request(
         &self,
         request: &CompilerRequest,
         path: &Path,
     ) -> Result<(), CompilerError> {
         self.relative_with_request(request, path).map(|_| ())
-    }
-
-    fn relative(&self, path: &Path) -> Result<PathBuf, LoadError> {
-        self.relative_path(path).map_err(|error| match error {
-            RelativeError::Unreadable(error) => LoadError::unreadable(path, error),
-            RelativeError::OutsideRoot => LoadError::outside_root(path, &self.named),
-        })
     }
 
     pub(super) fn relative_with_request(
@@ -87,17 +79,11 @@ impl ConfinedSourceRoot {
             })
     }
 
-    fn relative_path(&self, path: &Path) -> Result<PathBuf, RelativeError> {
-        if forbidden_windows_path(path) {
-            return Err(RelativeError::OutsideRoot);
-        }
-        let absolute = if path.is_absolute() {
-            std::path::absolute(path)
-        } else {
-            std::path::absolute(self.ambient_base.join(path))
-        }
-        .map_err(RelativeError::Unreadable)?;
-        confined_relative(&absolute, &self.named).map_err(|()| RelativeError::OutsideRoot)
+    fn relative(&self, path: &Path) -> Result<PathBuf, LoadError> {
+        self.relative_path(path).map_err(|error| match error {
+            RelativeError::Unreadable(error) => LoadError::unreadable(path, error),
+            RelativeError::OutsideRoot => LoadError::outside_root(path, &self.named),
+        })
     }
 
     fn relative_path_with_request(
@@ -117,6 +103,19 @@ impl ConfinedSourceRoot {
             charge_path_retirement_walk(request).map_err(RelativeWithRequestError::Compiler)?;
         }
         relative
+    }
+
+    fn relative_path(&self, path: &Path) -> Result<PathBuf, RelativeError> {
+        if forbidden_windows_path(path) {
+            return Err(RelativeError::OutsideRoot);
+        }
+        let absolute = if path.is_absolute() {
+            std::path::absolute(path)
+        } else {
+            std::path::absolute(self.ambient_base.join(path))
+        }
+        .map_err(RelativeError::Unreadable)?;
+        confined_relative(&absolute, &self.named).map_err(|()| RelativeError::OutsideRoot)
     }
 }
 

@@ -297,9 +297,9 @@ fn program_and_project_modules_precharge_partial_owner_retirement() {
 #[test]
 fn load_error_text_has_exact_limits_and_sticky_abnormal_exits() {
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = unreadable(&measured);
+    let baseline = unreadable(&measured);
     assert_eq!(
-        expected,
+        baseline,
         CompilerError::Load(LoadError {
             code: "cannot-read",
             path: "x".into(),
@@ -315,12 +315,12 @@ fn load_error_text_has_exact_limits_and_sticky_abnormal_exits() {
             ..CompilerUsage::default()
         }
     );
-    assert_eq!(unreadable(&measured), expected);
+    assert_eq!(unreadable(&measured), baseline);
     assert_eq!(measured.usage(), usage);
-    assert_eq!(measured.try_publish(), Err(expected.clone()));
+    assert_eq!(measured.try_publish(), Err(baseline.clone()));
 
     let exact = request(usage.work, usage.storage);
-    assert_eq!(unreadable(&exact), expected);
+    assert_eq!(unreadable(&exact), baseline);
     assert_eq!(exact.usage(), usage);
 
     for limited in [
@@ -345,8 +345,8 @@ fn joined_paths_refuse_before_allocating_a_result() {
     let base = Path::new("root");
     let child = Path::new("src");
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = join_path_with_request(&measured, base, child).unwrap();
-    assert_eq!(expected, base.join(child));
+    let baseline = join_path_with_request(&measured, base, child).unwrap();
+    assert_eq!(baseline, base.join(child));
     let usage = measured.usage();
     assert_eq!(
         usage,
@@ -358,7 +358,7 @@ fn joined_paths_refuse_before_allocating_a_result() {
     );
 
     let exact = request(usage.work, usage.storage);
-    assert_eq!(join_path_with_request(&exact, base, child), Ok(expected));
+    assert_eq!(join_path_with_request(&exact, base, child), Ok(baseline));
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
 
@@ -731,11 +731,21 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
 fn a_non_unicode_stem_is_an_invalid_module_path() {
     use std::os::unix::ffi::OsStrExt;
 
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"src/bad\xff.wzi"));
-    let error = super::module_name(path).expect_err("no module identity");
-    assert_eq!(error.code, "invalid-module-path");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"src/bad\xff.wzi"));
+    let error = module_name_with_request(&request, path, LoadFailureMode::Recover)
+        .expect_err("no module identity");
+    let CompilerError::Load(load) = error else {
+        panic!("a non-Unicode stem is a load error: {error:?}")
+    };
+    assert_eq!(load.code, "invalid-module-path");
     assert_eq!(
-        super::module_name(std::path::Path::new("src/good.wzi")).expect("a stem"),
+        module_name_with_request(
+            &request,
+            Path::new("src/good.wzi"),
+            LoadFailureMode::Recover
+        )
+        .expect("a stem"),
         "good"
     );
 }

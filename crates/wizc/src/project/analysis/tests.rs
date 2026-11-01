@@ -6,12 +6,12 @@ use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
 fn path_roles_have_exact_request_boundaries_and_sticky_refusal() {
     let path = Path::new("./Main.wzi");
     let baseline = CompilerRequest::new(CompilerProfile::default());
-    let expected = check_path_role_with_request(&baseline, path).unwrap();
+    let baseline_role = check_path_role_with_request(&baseline, path).unwrap();
     assert_eq!(
-        expected.root.as_ref(),
+        baseline_role.root.as_ref(),
         crate::project::file_key("./Main.wzi")
     );
-    assert_eq!(expected.purpose, AnalysisPurpose::Check);
+    assert_eq!(baseline_role.purpose, AnalysisPurpose::Check);
     let usage = baseline.usage();
     assert!(usage.work > 0);
     assert!(usage.storage > 0);
@@ -27,7 +27,7 @@ fn path_roles_have_exact_request_boundaries_and_sticky_refusal() {
     );
     assert_eq!(
         check_path_role_with_request(&exact, path).unwrap(),
-        expected
+        baseline_role
     );
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
@@ -55,10 +55,6 @@ fn path_roles_have_exact_request_boundaries_and_sticky_refusal() {
     }
 }
 
-/// Loading a program that imports a standard module analyzes its embedded
-/// source under the program's request: the exact budget reproduces the
-/// same bill, one unit less of work or storage refuses, and a cancelled
-/// request stops before charging anything.
 #[test]
 fn a_standard_import_loads_under_the_request_budget() {
     let load = |request: &CompilerRequest| {

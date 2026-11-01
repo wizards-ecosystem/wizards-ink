@@ -122,55 +122,8 @@ pub(crate) fn replace_file_name_with_request(
     })
 }
 
-fn path_part_is(
-    request: &CompilerRequest,
-    path: &Path,
-    part: fn(&Path) -> Option<&OsStr>,
-    expected: &str,
-) -> Result<bool, CompilerError> {
-    let budget = request.control();
-    scan_bytes(budget, path.as_os_str().len())?;
-    let Some(part) = part(path) else {
-        return Ok(false);
-    };
-    scan_pair(budget, part.len(), expected.len())?;
-    Ok(part == expected)
-}
-
-fn joined_bytes(
-    request: &CompilerRequest,
-    left: &OsStr,
-    right: &OsStr,
-) -> Result<usize, CompilerError> {
-    left.len()
-        .checked_add(right.len())
-        .and_then(|bytes| bytes.checked_add(1))
-        .ok_or_else(|| path_overflow(request))
-}
-
-fn new_path(
-    request: &CompilerRequest,
-    bytes: usize,
-    fill: impl FnOnce(&mut PathBuf),
-) -> Result<PathBuf, CompilerError> {
-    let capacity = charge_path_allocation(request, bytes)?;
-    let mut output = prepare_path(request, capacity)?;
-    fill(&mut output);
-    request.poll()?;
-    Ok(output)
-}
-
 pub(crate) fn charge_path_retirement_walk(request: &CompilerRequest) -> Result<(), CompilerError> {
     request.work(1)
-}
-
-pub(super) fn scan_bytes(budget: &dyn Budget, bytes: usize) -> Result<(), CompilerError> {
-    let bytes = u64::try_from(bytes).map_err(|_| budget.overflow_error())?;
-    budget.work(
-        bytes
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?,
-    )
 }
 
 pub(super) fn path_file_stem_with_budget<'path>(
@@ -200,6 +153,15 @@ pub(super) fn scan_pair(
     scan_bytes(budget, bytes)
 }
 
+pub(super) fn scan_bytes(budget: &dyn Budget, bytes: usize) -> Result<(), CompilerError> {
+    let bytes = u64::try_from(bytes).map_err(|_| budget.overflow_error())?;
+    budget.work(
+        bytes
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?,
+    )
+}
+
 pub(super) fn charge_path_allocation(
     request: &CompilerRequest,
     bytes: usize,
@@ -219,6 +181,48 @@ pub(super) fn charge_path_allocation(
     Ok(capacity)
 }
 
+pub(super) fn path_overflow(request: &CompilerRequest) -> CompilerError {
+    request.fail(request.control().budget_error())
+}
+
+fn path_part_is(
+    request: &CompilerRequest,
+    path: &Path,
+    part: fn(&Path) -> Option<&OsStr>,
+    expected: &str,
+) -> Result<bool, CompilerError> {
+    let budget = request.control();
+    scan_bytes(budget, path.as_os_str().len())?;
+    let Some(part) = part(path) else {
+        return Ok(false);
+    };
+    scan_pair(budget, part.len(), expected.len())?;
+    Ok(part == expected)
+}
+
+fn new_path(
+    request: &CompilerRequest,
+    bytes: usize,
+    fill: impl FnOnce(&mut PathBuf),
+) -> Result<PathBuf, CompilerError> {
+    let capacity = charge_path_allocation(request, bytes)?;
+    let mut output = prepare_path(request, capacity)?;
+    fill(&mut output);
+    request.poll()?;
+    Ok(output)
+}
+
+fn joined_bytes(
+    request: &CompilerRequest,
+    left: &OsStr,
+    right: &OsStr,
+) -> Result<usize, CompilerError> {
+    left.len()
+        .checked_add(right.len())
+        .and_then(|bytes| bytes.checked_add(1))
+        .ok_or_else(|| path_overflow(request))
+}
+
 fn prepare_path(request: &CompilerRequest, capacity: usize) -> Result<PathBuf, CompilerError> {
     request.poll()?;
     let mut output = PathBuf::new();
@@ -227,10 +231,6 @@ fn prepare_path(request: &CompilerRequest, capacity: usize) -> Result<PathBuf, C
         .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
     request.poll()?;
     Ok(output)
-}
-
-pub(super) fn path_overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
 }
 
 #[cfg(test)]

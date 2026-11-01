@@ -1,24 +1,18 @@
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 use std::ffi::OsStr;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::mem::offset_of;
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 use std::mem::size_of;
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 
 use cap_std::fs::Dir;
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-use crate::compiler_control::CompilerUsage;
-use crate::compiler_control::{CompilerError, CompilerRequest};
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
+use crate::project::loading::LoadFailureMode;
+use crate::project::loading::access::InvalidSource;
 use crate::project::{join_path_with_request, path_extension_is_with_request};
 
-use super::super::{InvalidSource, LoadFailureMode};
 use super::{DiscoveryEntry, EntryError, PathKind};
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -26,13 +20,11 @@ const LINUX_DIRENT_RECLEN_OFFSET: usize = offset_of!(libc::dirent64, d_reclen);
 #[cfg(any(target_os = "android", target_os = "linux"))]
 const LINUX_DIRENT_NAME_OFFSET: usize = offset_of!(libc::dirent64, d_name);
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 struct Scratch {
     words: Vec<u64>,
     admitted_native_bytes: usize,
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 impl Scratch {
     fn new() -> Self {
         Self {
@@ -106,13 +98,11 @@ impl Scratch {
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 struct ByteBuffer {
     bytes: Vec<u8>,
     admitted_native_bytes: usize,
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 impl ByteBuffer {
     fn new() -> Self {
         Self {
@@ -241,8 +231,7 @@ impl<'request> AppleRecords<'request> {
             .ok_or_else(invalid_directory_data)?;
         self.request
             .control()
-            .charge_work(u64::try_from(size_of::<T>()).map_err(|_| overflow(self.request))?)
-            .map_err(EntryError::Compiler)?;
+            .charge_work(u64::try_from(size_of::<T>()).map_err(|_| overflow(self.request))?)?;
         // SAFETY: `getattrlistbulk` initialized each field in every returned
         // record; the bounds check keeps this unaligned read in the allocation.
         Ok(unsafe {
@@ -258,96 +247,58 @@ impl<'request> AppleRecords<'request> {
         if offset >= self.scratch.byte_len() {
             return Err(invalid_directory_data());
         }
-        self.request
-            .control()
-            .charge_work(1)
-            .map_err(EntryError::Compiler)?;
+        self.request.control().charge_work(1)?;
         // SAFETY: the offset lies in the initialized returned record.
         Ok(unsafe { self.scratch.as_ptr().add(offset).read() })
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(in crate::project) fn inspect_path(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<PathKind, EntryError> {
     let path = nul_path(request, path)?;
-    let mut metadata = uninitialized_stat();
-    loop {
-        request.control().charge_work(1)?;
+    let metadata = retried_stat(request, |metadata| {
         // SAFETY: `path` is retained and NUL terminated; `metadata` is writable.
-        let result = unsafe { libc::lstat(path.as_ptr().cast(), &mut metadata) };
-        let error = (result < 0).then(std::io::Error::last_os_error);
-        request.poll()?;
-        if result == 0 {
-            return Ok(kind_from_mode(metadata.st_mode));
-        }
-        let error = error.expect("failed lstat has a captured OS error");
-        if error.raw_os_error() == Some(libc::EINTR) {
-            continue;
-        }
-        return Err(EntryError::Io(error));
-    }
+        unsafe { libc::lstat(path.as_ptr().cast(), metadata) }
+    })?;
+    Ok(kind_from_mode(metadata.st_mode))
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(in crate::project) fn inspect_path_follow(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<PathKind, EntryError> {
     let path = nul_path(request, path)?;
-    let mut metadata = uninitialized_stat();
-    loop {
-        request.control().charge_work(1)?;
+    let metadata = retried_stat(request, |metadata| {
         // SAFETY: `path` is retained and NUL terminated; `metadata` is writable.
-        let result = unsafe { libc::stat(path.as_ptr().cast(), &mut metadata) };
-        let error = (result < 0).then(std::io::Error::last_os_error);
-        request.poll()?;
-        if result == 0 {
-            return Ok(kind_from_mode(metadata.st_mode));
-        }
-        let error = error.expect("failed stat has a captured OS error");
-        if error.raw_os_error() == Some(libc::EINTR) {
-            continue;
-        }
-        return Err(EntryError::Io(error));
-    }
+        unsafe { libc::stat(path.as_ptr().cast(), metadata) }
+    })?;
+    Ok(kind_from_mode(metadata.st_mode))
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(in crate::project) fn open_directory_nofollow(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<cap_std::fs::Dir, EntryError> {
-    let file = open_path(
+    open_directory(
         request,
         path,
         libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-    )?;
-    if kind_from_mode(fstat(request, &file)?.st_mode) != PathKind::Directory {
-        return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
-    }
-    Ok(cap_std::fs::Dir::from_std_file(file))
+    )
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(in crate::project) fn open_directory_follow(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<cap_std::fs::Dir, EntryError> {
-    let file = open_path(
+    open_directory(
         request,
         path,
         libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY,
-    )?;
-    if kind_from_mode(fstat(request, &file)?.st_mode) != PathKind::Directory {
-        return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
-    }
-    Ok(cap_std::fs::Dir::from_std_file(file))
+    )
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(in crate::project) fn open_file_follow(
     request: &CompilerRequest,
     path: &Path,
@@ -355,7 +306,6 @@ pub(in crate::project) fn open_file_follow(
     open_path(request, path, libc::O_RDONLY | libc::O_CLOEXEC).map(cap_std::fs::File::from_std)
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(in crate::project) fn open_file_nofollow(
     request: &CompilerRequest,
     path: &Path,
@@ -368,7 +318,6 @@ pub(in crate::project) fn open_file_nofollow(
     .map(cap_std::fs::File::from_std)
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(in crate::project) fn file_is_regular(
     request: &CompilerRequest,
     file: &cap_std::fs::File,
@@ -444,92 +393,6 @@ pub(in crate::project) fn canonical_file_path(
     Ok(PathBuf::from(std::ffi::OsString::from_vec(buffer.bytes)))
 }
 
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn inspect_path(
-    request: &CompilerRequest,
-    _path: &Path,
-) -> Result<PathKind, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn inspect_path_follow(
-    request: &CompilerRequest,
-    _path: &Path,
-) -> Result<PathKind, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn open_directory_nofollow(
-    request: &CompilerRequest,
-    _path: &Path,
-) -> Result<cap_std::fs::Dir, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn open_directory_follow(
-    request: &CompilerRequest,
-    _path: &Path,
-) -> Result<cap_std::fs::Dir, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn open_file_follow(
-    request: &CompilerRequest,
-    _path: &Path,
-) -> Result<cap_std::fs::File, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn open_file_nofollow(
-    request: &CompilerRequest,
-    _path: &Path,
-) -> Result<cap_std::fs::File, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn file_is_regular(
-    request: &CompilerRequest,
-    _file: &cap_std::fs::File,
-) -> Result<bool, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn canonical_file_path(
-    request: &CompilerRequest,
-    _file: &cap_std::fs::File,
-) -> Result<PathBuf, EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project::loading::access) fn for_each_path(
-    request: &CompilerRequest,
-    _directory: &Dir,
-    _base: &Path,
-    _failure: LoadFailureMode,
-    _invalid_source: InvalidSource,
-    _visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
-) -> Result<(), EntryError> {
-    request.poll().map_err(EntryError::Compiler)?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(any(target_os = "android", target_os = "linux"))]
 pub(in crate::project::loading::access) fn for_each_path(
     request: &CompilerRequest,
     directory: &Dir,
@@ -538,57 +401,15 @@ pub(in crate::project::loading::access) fn for_each_path(
     _invalid_source: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
-    use std::os::fd::AsRawFd;
-
     let readable = readable_directory(request, directory)?;
-    let mut scratch = Scratch::new();
-    scratch.grow(request).map_err(EntryError::Compiler)?;
-
-    loop {
-        request.poll().map_err(EntryError::Compiler)?;
-        scratch
-            .admit_native_write(request)
-            .map_err(EntryError::Compiler)?;
-        // SAFETY: the directory fd stays borrowed and `scratch` exposes its
-        // initialized allocation and byte length for the kernel to overwrite.
-        let count = unsafe {
-            libc::syscall(
-                libc::SYS_getdents64,
-                readable.as_raw_fd(),
-                scratch.as_mut_ptr(),
-                scratch.byte_len(),
-            )
-        };
-        let error = (count < 0).then(std::io::Error::last_os_error);
-        request.poll().map_err(EntryError::Compiler)?;
-
-        if count == 0 {
-            return Ok(());
+    for_each_entry_name(request, &readable, &mut |name| {
+        if let Some(path) = selected_path(request, base, name)? {
+            visit(path)?;
         }
-        if count < 0 {
-            let error = error.expect("failed directory query has a captured OS error");
-            match error.raw_os_error() {
-                Some(libc::EINVAL) => {
-                    scratch.grow(request).map_err(EntryError::Compiler)?;
-                    continue;
-                }
-                Some(libc::EINTR) => {
-                    request
-                        .control()
-                        .charge_work(1)
-                        .map_err(EntryError::Compiler)?;
-                    continue;
-                }
-                _ => return Err(EntryError::Io(error)),
-            }
-        }
-
-        let initialized = usize::try_from(count).map_err(|_| invalid_directory_data())?;
-        parse_linux_batch(request, &scratch, initialized, base, visit)?;
-    }
+        Ok(())
+    })
 }
 
-#[cfg(any(target_os = "android", target_os = "linux"))]
 pub(in crate::project) fn for_each_discovery_entry(
     request: &CompilerRequest,
     directory: &Dir,
@@ -597,14 +418,208 @@ pub(in crate::project) fn for_each_discovery_entry(
     visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
     let readable = readable_directory(request, directory)?;
+    for_each_entry_name(request, &readable, &mut |name| {
+        match entry_kind_at(request, &readable, name)? {
+            PathKind::Directory => {
+                let path =
+                    join_path_with_request(request, base, Path::new(OsStr::from_bytes(name)))?;
+                visit(DiscoveryEntry::Directory(path))?;
+            }
+            PathKind::Regular => {
+                if let Some(path) = selected_path(request, base, name)? {
+                    visit(DiscoveryEntry::Source(path))?;
+                }
+            }
+            PathKind::Symlink | PathKind::Other => {}
+        }
+        Ok(())
+    })
+}
+
+fn overflow(request: &CompilerRequest) -> CompilerError {
+    request.fail(request.control().budget_error())
+}
+
+fn invalid_directory_data() -> EntryError {
+    EntryError::Io(std::io::ErrorKind::InvalidData.into())
+}
+
+fn nul_path(request: &CompilerRequest, path: &Path) -> Result<Vec<u8>, CompilerError> {
+    let bytes = path.as_os_str().as_bytes();
+    let required = bytes
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| overflow(request))?;
+    let capacity = required.max(4);
+    let work = u64::try_from(bytes.len())
+        .ok()
+        .and_then(|work| work.checked_mul(2))
+        .and_then(|work| work.checked_add(2))
+        .ok_or_else(|| overflow(request))?;
+    request.control().charge(CompilerUsage {
+        work,
+        storage: u64::try_from(capacity).map_err(|_| overflow(request))?,
+        ..CompilerUsage::default()
+    })?;
+    if bytes.contains(&0) {
+        return Err(request.fail(CompilerError::Invalidated));
+    }
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(capacity)
+        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    output.extend_from_slice(bytes);
+    output.push(0);
+    request.poll()?;
+    Ok(output)
+}
+
+fn retried_stat(
+    request: &CompilerRequest,
+    mut query: impl FnMut(&mut libc::stat) -> libc::c_int,
+) -> Result<libc::stat, EntryError> {
+    let mut metadata = uninitialized_stat();
+    loop {
+        request.control().charge_work(1)?;
+        let result = query(&mut metadata);
+        let error = (result < 0).then(std::io::Error::last_os_error);
+        request.poll()?;
+        if result == 0 {
+            return Ok(metadata);
+        }
+        let error = error.expect("failed stat query has a captured OS error");
+        if error.raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        return Err(EntryError::Io(error));
+    }
+}
+
+fn kind_from_mode(mode: libc::mode_t) -> PathKind {
+    match mode & libc::S_IFMT {
+        libc::S_IFDIR => PathKind::Directory,
+        libc::S_IFREG => PathKind::Regular,
+        libc::S_IFLNK => PathKind::Symlink,
+        _ => PathKind::Other,
+    }
+}
+
+fn open_directory(
+    request: &CompilerRequest,
+    path: &Path,
+    flags: libc::c_int,
+) -> Result<cap_std::fs::Dir, EntryError> {
+    let file = open_path(request, path, flags)?;
+    if kind_from_mode(fstat(request, &file)?.st_mode) != PathKind::Directory {
+        return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
+    }
+    Ok(cap_std::fs::Dir::from_std_file(file))
+}
+
+fn open_path(
+    request: &CompilerRequest,
+    path: &Path,
+    flags: libc::c_int,
+) -> Result<std::fs::File, EntryError> {
+    let path = nul_path(request, path)?;
+    request.control().charge_work(1)?;
+    loop {
+        request.control().charge_work(1)?;
+        // SAFETY: `path` is retained and NUL terminated. No creation flag is present.
+        let fd = unsafe { libc::open(path.as_ptr().cast(), flags) };
+        let error = (fd < 0).then(std::io::Error::last_os_error);
+        request.poll()?;
+        if fd >= 0 {
+            // SAFETY: `open` returned a fresh valid owned descriptor.
+            return Ok(unsafe { std::fs::File::from_raw_fd(fd) });
+        }
+        let error = error.expect("failed open has a captured OS error");
+        if error.raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        return Err(EntryError::Io(error));
+    }
+}
+
+fn fstat(
+    request: &CompilerRequest,
+    file: &(impl AsRawFd + ?Sized),
+) -> Result<libc::stat, EntryError> {
+    retried_stat(request, |metadata| {
+        // SAFETY: the descriptor remains borrowed and `metadata` is writable.
+        unsafe { libc::fstat(file.as_raw_fd(), metadata) }
+    })
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn proc_fd_path(
+    request: &CompilerRequest,
+    fd: std::os::fd::RawFd,
+) -> Result<[u8; 64], CompilerError> {
+    let mut output = [0; 64];
+    let prefix = b"/proc/self/fd/";
+    output[..prefix.len()].copy_from_slice(prefix);
+    let mut value = u32::try_from(fd).map_err(|_| request.fail(CompilerError::Invalidated))?;
+    let mut digits = [0; 10];
+    let mut count = 0usize;
+    loop {
+        digits[count] = b'0' + (value % 10) as u8;
+        count += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let length = prefix
+        .len()
+        .checked_add(count)
+        .ok_or_else(|| overflow(request))?;
+    for index in 0..count {
+        output[prefix.len() + index] = digits[count - index - 1];
+    }
+    request.work(u64::try_from(length).map_err(|_| overflow(request))?)?;
+    Ok(output)
+}
+
+fn readable_directory(
+    request: &CompilerRequest,
+    directory: &Dir,
+) -> Result<std::os::fd::OwnedFd, EntryError> {
+    use rustix::fs::{Mode, OFlags, openat};
+    use rustix::io::Errno;
+
+    request.control().charge_work(1)?;
+    loop {
+        request.poll()?;
+        request.control().charge_work(1)?;
+        match openat(
+            directory,
+            c".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(readable) => {
+                request.poll()?;
+                return Ok(readable);
+            }
+            Err(Errno::INTR) => continue,
+            Err(error) => return Err(EntryError::Io(std::io::Error::from(error))),
+        }
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn for_each_entry_name(
+    request: &CompilerRequest,
+    readable: &std::os::fd::OwnedFd,
+    visit: &mut dyn FnMut(&[u8]) -> Result<(), EntryError>,
+) -> Result<(), EntryError> {
     let mut scratch = Scratch::new();
-    scratch.grow(request).map_err(EntryError::Compiler)?;
+    scratch.grow(request)?;
 
     loop {
-        request.poll().map_err(EntryError::Compiler)?;
-        scratch
-            .admit_native_write(request)
-            .map_err(EntryError::Compiler)?;
+        request.poll()?;
+        scratch.admit_native_write(request)?;
         // SAFETY: the directory fd stays borrowed and `scratch` exposes its
         // initialized allocation and byte length for the kernel to overwrite.
         let count = unsafe {
@@ -616,7 +631,7 @@ pub(in crate::project) fn for_each_discovery_entry(
             )
         };
         let error = (count < 0).then(std::io::Error::last_os_error);
-        request.poll().map_err(EntryError::Compiler)?;
+        request.poll()?;
 
         if count == 0 {
             return Ok(());
@@ -625,7 +640,7 @@ pub(in crate::project) fn for_each_discovery_entry(
             let error = error.expect("failed directory query has a captured OS error");
             match error.raw_os_error() {
                 Some(libc::EINVAL) => {
-                    scratch.grow(request).map_err(EntryError::Compiler)?;
+                    scratch.grow(request)?;
                     continue;
                 }
                 Some(libc::EINTR) => {
@@ -637,104 +652,16 @@ pub(in crate::project) fn for_each_discovery_entry(
         }
 
         let initialized = usize::try_from(count).map_err(|_| invalid_directory_data())?;
-        parse_linux_discovery_batch(
-            request,
-            &scratch,
-            initialized,
-            readable.as_raw_fd(),
-            base,
-            visit,
-        )?;
+        parse_linux_batch(request, &scratch, initialized, visit)?;
     }
 }
 
 #[cfg(target_os = "macos")]
-pub(in crate::project::loading::access) fn for_each_path(
+fn for_each_entry_name(
     request: &CompilerRequest,
-    directory: &Dir,
-    base: &Path,
-    _failure: LoadFailureMode,
-    _invalid_source: InvalidSource,
-    visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
+    readable: &std::os::fd::OwnedFd,
+    visit: &mut dyn FnMut(&[u8]) -> Result<(), EntryError>,
 ) -> Result<(), EntryError> {
-    use std::os::fd::AsRawFd;
-
-    let readable = readable_directory(request, directory)?;
-    let mut attributes = libc::attrlist {
-        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
-        reserved: 0,
-        commonattr: libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_NAME,
-        volattr: 0,
-        dirattr: 0,
-        fileattr: 0,
-        forkattr: 0,
-    };
-    let mut scratch = Scratch::new();
-    scratch.grow(request).map_err(EntryError::Compiler)?;
-
-    loop {
-        request.poll().map_err(EntryError::Compiler)?;
-        scratch
-            .admit_native_write(request)
-            .map_err(EntryError::Compiler)?;
-        // SAFETY: the directory fd remains borrowed for the call, `attributes`
-        // is initialized, and `scratch` exposes its live allocation and size.
-        let count = unsafe {
-            libc::getattrlistbulk(
-                readable.as_raw_fd(),
-                (&mut attributes as *mut libc::attrlist).cast(),
-                scratch.as_mut_ptr(),
-                scratch.byte_len(),
-                0,
-            )
-        };
-        let error = (count < 0).then(std::io::Error::last_os_error);
-        request.poll().map_err(EntryError::Compiler)?;
-        if count == 0 {
-            return Ok(());
-        }
-        if count < 0 {
-            let error = error.expect("failed directory query has a captured OS error");
-            match error.raw_os_error() {
-                Some(libc::ERANGE) => {
-                    scratch.grow(request).map_err(EntryError::Compiler)?;
-                    continue;
-                }
-                Some(libc::EINTR) => {
-                    request
-                        .control()
-                        .charge_work(1)
-                        .map_err(EntryError::Compiler)?;
-                    continue;
-                }
-                _ => return Err(EntryError::Io(error)),
-            }
-        }
-
-        let count = usize::try_from(count).map_err(|_| invalid_directory_data())?;
-        let mut records = AppleRecords::new(request, &scratch, count);
-        while let Some(name) = records.next()? {
-            request
-                .control()
-                .charge_work(1)
-                .map_err(EntryError::Compiler)?;
-            let Some(path) = selected_path(request, base, name)? else {
-                continue;
-            };
-            visit(path).map_err(EntryError::Compiler)?;
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(in crate::project) fn for_each_discovery_entry(
-    request: &CompilerRequest,
-    directory: &Dir,
-    base: &Path,
-    _failure: LoadFailureMode,
-    visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
-) -> Result<(), EntryError> {
-    let readable = readable_directory(request, directory)?;
     let mut attributes = libc::attrlist {
         bitmapcount: libc::ATTR_BIT_MAP_COUNT,
         reserved: 0,
@@ -785,56 +712,39 @@ pub(in crate::project) fn for_each_discovery_entry(
         let mut records = AppleRecords::new(request, &scratch, count);
         while let Some(name) = records.next()? {
             request.control().charge_work(1)?;
-            match entry_kind_at(request, readable.as_raw_fd(), name)? {
-                PathKind::Directory => {
-                    let path =
-                        join_path_with_request(request, base, Path::new(OsStr::from_bytes(name)))?;
-                    visit(DiscoveryEntry::Directory(path))?;
-                }
-                PathKind::Regular => {
-                    if let Some(path) = selected_path(request, base, name)? {
-                        visit(DiscoveryEntry::Source(path))?;
-                    }
-                }
-                PathKind::Symlink | PathKind::Other => {}
-            }
+            visit(name)?;
         }
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-pub(in crate::project) fn for_each_discovery_entry(
+fn selected_path(
     request: &CompilerRequest,
-    _directory: &Dir,
-    _base: &Path,
-    _failure: LoadFailureMode,
-    _visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
-) -> Result<(), EntryError> {
-    request.poll()?;
-    Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
+    base: &Path,
+    name: &[u8],
+) -> Result<Option<PathBuf>, EntryError> {
+    let name = OsStr::from_bytes(name);
+    if !path_extension_is_with_request(request, Path::new(name), "wzi")? {
+        return Ok(None);
+    }
+    Ok(Some(join_path_with_request(
+        request,
+        base,
+        Path::new(name),
+    )?))
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
-}
-
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn invalid_directory_data() -> EntryError {
-    EntryError::Io(std::io::ErrorKind::InvalidData.into())
-}
-
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn nul_path(request: &CompilerRequest, path: &Path) -> Result<Vec<u8>, CompilerError> {
-    let bytes = path.as_os_str().as_bytes();
-    let required = bytes
+fn entry_kind_at(
+    request: &CompilerRequest,
+    directory: &std::os::fd::OwnedFd,
+    name: &[u8],
+) -> Result<PathKind, EntryError> {
+    let capacity = name
         .len()
         .checked_add(1)
-        .ok_or_else(|| overflow(request))?;
-    let capacity = required.max(4);
-    let work = u64::try_from(bytes.len())
+        .ok_or_else(|| overflow(request))?
+        .max(4);
+    let work = u64::try_from(name.len())
         .ok()
-        .and_then(|work| work.checked_mul(2))
         .and_then(|work| work.checked_add(2))
         .ok_or_else(|| overflow(request))?;
     request.control().charge(CompilerUsage {
@@ -842,146 +752,32 @@ fn nul_path(request: &CompilerRequest, path: &Path) -> Result<Vec<u8>, CompilerE
         storage: u64::try_from(capacity).map_err(|_| overflow(request))?,
         ..CompilerUsage::default()
     })?;
-    if bytes.contains(&0) {
-        return Err(request.fail(CompilerError::Invalidated));
-    }
-    let mut output = Vec::new();
-    output
+    let mut terminated = Vec::new();
+    terminated
         .try_reserve_exact(capacity)
         .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-    output.extend_from_slice(bytes);
-    output.push(0);
+    terminated.extend_from_slice(name);
+    terminated.push(0);
     request.poll()?;
-    Ok(output)
+
+    let metadata = retried_stat(request, |metadata| {
+        // SAFETY: the directory fd stays borrowed, `terminated` is retained and
+        // NUL terminated, and `metadata` is writable.
+        unsafe {
+            libc::fstatat(
+                directory.as_raw_fd(),
+                terminated.as_ptr().cast(),
+                metadata,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        }
+    })?;
+    Ok(kind_from_mode(metadata.st_mode))
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 fn uninitialized_stat() -> libc::stat {
     // SAFETY: all bytes are initialized before any field is read.
     unsafe { std::mem::zeroed() }
-}
-
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn kind_from_mode(mode: libc::mode_t) -> PathKind {
-    match mode & libc::S_IFMT {
-        libc::S_IFDIR => PathKind::Directory,
-        libc::S_IFREG => PathKind::Regular,
-        libc::S_IFLNK => PathKind::Symlink,
-        _ => PathKind::Other,
-    }
-}
-
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn open_path(
-    request: &CompilerRequest,
-    path: &Path,
-    flags: libc::c_int,
-) -> Result<std::fs::File, EntryError> {
-    let path = nul_path(request, path)?;
-    request.control().charge_work(1)?;
-    loop {
-        request.control().charge_work(1)?;
-        // SAFETY: `path` is retained and NUL terminated. No creation flag is present.
-        let fd = unsafe { libc::open(path.as_ptr().cast(), flags) };
-        let error = (fd < 0).then(std::io::Error::last_os_error);
-        request.poll()?;
-        if fd >= 0 {
-            // SAFETY: `open` returned a fresh valid owned descriptor.
-            return Ok(unsafe { std::fs::File::from_raw_fd(fd) });
-        }
-        let error = error.expect("failed open has a captured OS error");
-        if error.raw_os_error() == Some(libc::EINTR) {
-            continue;
-        }
-        return Err(EntryError::Io(error));
-    }
-}
-
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn fstat(
-    request: &CompilerRequest,
-    file: &(impl AsRawFd + ?Sized),
-) -> Result<libc::stat, EntryError> {
-    let mut metadata = uninitialized_stat();
-    loop {
-        request.control().charge_work(1)?;
-        // SAFETY: the descriptor remains borrowed and `metadata` is writable.
-        let result = unsafe { libc::fstat(file.as_raw_fd(), &mut metadata) };
-        let error = (result < 0).then(std::io::Error::last_os_error);
-        request.poll()?;
-        if result == 0 {
-            return Ok(metadata);
-        }
-        let error = error.expect("failed fstat has a captured OS error");
-        if error.raw_os_error() == Some(libc::EINTR) {
-            continue;
-        }
-        return Err(EntryError::Io(error));
-    }
-}
-
-#[cfg(any(target_os = "android", target_os = "linux"))]
-fn proc_fd_path(
-    request: &CompilerRequest,
-    fd: std::os::fd::RawFd,
-) -> Result<[u8; 64], CompilerError> {
-    let mut output = [0; 64];
-    let prefix = b"/proc/self/fd/";
-    output[..prefix.len()].copy_from_slice(prefix);
-    let mut value = u32::try_from(fd).map_err(|_| request.fail(CompilerError::Invalidated))?;
-    let mut digits = [0; 10];
-    let mut count = 0usize;
-    loop {
-        digits[count] = b'0' + (value % 10) as u8;
-        count += 1;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    let length = prefix
-        .len()
-        .checked_add(count)
-        .ok_or_else(|| overflow(request))?;
-    for index in 0..count {
-        output[prefix.len() + index] = digits[count - index - 1];
-    }
-    request.work(u64::try_from(length).map_err(|_| overflow(request))?)?;
-    Ok(output)
-}
-
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn readable_directory(
-    request: &CompilerRequest,
-    directory: &Dir,
-) -> Result<std::os::fd::OwnedFd, EntryError> {
-    use rustix::fs::{Mode, OFlags, openat};
-    use rustix::io::Errno;
-
-    request
-        .control()
-        .charge_work(1)
-        .map_err(EntryError::Compiler)?;
-    loop {
-        request.poll().map_err(EntryError::Compiler)?;
-        request
-            .control()
-            .charge_work(1)
-            .map_err(EntryError::Compiler)?;
-        match openat(
-            directory,
-            c".",
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        ) {
-            Ok(readable) => {
-                request.poll().map_err(EntryError::Compiler)?;
-                return Ok(readable);
-            }
-            Err(Errno::INTR) => continue,
-            Err(error) => return Err(EntryError::Io(std::io::Error::from(error))),
-        }
-    }
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -989,75 +785,7 @@ fn parse_linux_batch(
     request: &CompilerRequest,
     scratch: &Scratch,
     initialized: usize,
-    base: &Path,
-    visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
-) -> Result<(), EntryError> {
-    let bytes = scratch
-        .prefix(initialized)
-        .ok_or_else(invalid_directory_data)?;
-    let header_work = u64::try_from(LINUX_DIRENT_NAME_OFFSET).map_err(|_| overflow(request))?;
-    let mut offset = 0usize;
-
-    while offset < bytes.len() {
-        request
-            .control()
-            .charge_work(header_work)
-            .map_err(EntryError::Compiler)?;
-        let header_end = offset
-            .checked_add(LINUX_DIRENT_NAME_OFFSET)
-            .filter(|end| *end <= bytes.len())
-            .ok_or_else(invalid_directory_data)?;
-        let record_length_offset = offset
-            .checked_add(LINUX_DIRENT_RECLEN_OFFSET)
-            .ok_or_else(invalid_directory_data)?;
-        let record_length_end = record_length_offset
-            .checked_add(size_of::<u16>())
-            .filter(|end| *end <= header_end)
-            .ok_or_else(invalid_directory_data)?;
-        let record_length = usize::from(u16::from_ne_bytes(
-            bytes[record_length_offset..record_length_end]
-                .try_into()
-                .map_err(|_| invalid_directory_data())?,
-        ));
-        let name_bytes = record_length
-            .checked_sub(LINUX_DIRENT_NAME_OFFSET)
-            .filter(|bytes| *bytes > 0)
-            .ok_or_else(invalid_directory_data)?;
-        let record_end = offset
-            .checked_add(record_length)
-            .filter(|end| *end <= bytes.len())
-            .ok_or_else(invalid_directory_data)?;
-        request
-            .control()
-            .charge_work(u64::try_from(name_bytes).map_err(|_| overflow(request))?)
-            .map_err(EntryError::Compiler)?;
-
-        let record_name = &bytes[header_end..record_end];
-        let name_end = record_name
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or_else(invalid_directory_data)?;
-        let name = &record_name[..name_end];
-        if name != b"."
-            && name != b".."
-            && let Some(path) = selected_path(request, base, name)?
-        {
-            visit(path).map_err(EntryError::Compiler)?;
-        }
-        offset = record_end;
-    }
-
-    Ok(())
-}
-
-#[cfg(any(target_os = "android", target_os = "linux"))]
-fn parse_linux_discovery_batch(
-    request: &CompilerRequest,
-    scratch: &Scratch,
-    initialized: usize,
-    directory_fd: std::os::fd::RawFd,
-    base: &Path,
-    visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
+    visit: &mut dyn FnMut(&[u8]) -> Result<(), EntryError>,
 ) -> Result<(), EntryError> {
     let bytes = scratch
         .prefix(initialized)
@@ -1094,106 +822,23 @@ fn parse_linux_discovery_batch(
         request
             .control()
             .charge_work(u64::try_from(name_bytes).map_err(|_| overflow(request))?)?;
+
         let record_name = &bytes[header_end..record_end];
         let name_end = record_name
             .iter()
             .position(|byte| *byte == 0)
             .ok_or_else(invalid_directory_data)?;
         let name = &record_name[..name_end];
-
         if name != b"." && name != b".." {
-            match entry_kind_at(request, directory_fd, name)? {
-                PathKind::Directory => {
-                    let path =
-                        join_path_with_request(request, base, Path::new(OsStr::from_bytes(name)))?;
-                    visit(DiscoveryEntry::Directory(path))?;
-                }
-                PathKind::Regular => {
-                    if let Some(path) = selected_path(request, base, name)? {
-                        visit(DiscoveryEntry::Source(path))?;
-                    }
-                }
-                PathKind::Symlink | PathKind::Other => {}
-            }
+            visit(name)?;
         }
         offset = record_end;
     }
+
     Ok(())
 }
 
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn selected_path(
-    request: &CompilerRequest,
-    base: &Path,
-    name: &[u8],
-) -> Result<Option<PathBuf>, EntryError> {
-    let name = OsStr::from_bytes(name);
-    if !path_extension_is_with_request(request, Path::new(name), "wzi")
-        .map_err(EntryError::Compiler)?
-    {
-        return Ok(None);
-    }
-    join_path_with_request(request, base, Path::new(name))
-        .map(Some)
-        .map_err(EntryError::Compiler)
-}
-
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-fn entry_kind_at(
-    request: &CompilerRequest,
-    directory_fd: std::os::fd::RawFd,
-    name: &[u8],
-) -> Result<PathKind, EntryError> {
-    let capacity = name
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| overflow(request))?
-        .max(4);
-    let work = u64::try_from(name.len())
-        .ok()
-        .and_then(|work| work.checked_add(2))
-        .ok_or_else(|| overflow(request))?;
-    request.control().charge(CompilerUsage {
-        work,
-        storage: u64::try_from(capacity).map_err(|_| overflow(request))?,
-        ..CompilerUsage::default()
-    })?;
-    let mut terminated = Vec::new();
-    terminated
-        .try_reserve_exact(capacity)
-        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-    terminated.extend_from_slice(name);
-    terminated.push(0);
-    request.poll()?;
-
-    let mut metadata = uninitialized_stat();
-    loop {
-        request.control().charge_work(1)?;
-        // SAFETY: the directory fd stays borrowed, `terminated` is retained and
-        // NUL terminated, and `metadata` is writable.
-        let result = unsafe {
-            libc::fstatat(
-                directory_fd,
-                terminated.as_ptr().cast(),
-                &mut metadata,
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        };
-        let error = (result < 0).then(std::io::Error::last_os_error);
-        request.poll()?;
-        if result == 0 {
-            return Ok(kind_from_mode(metadata.st_mode));
-        }
-        let error = error.expect("failed fstatat has a captured OS error");
-        if error.raw_os_error() == Some(libc::EINTR) {
-            continue;
-        }
-        return Err(EntryError::Io(error));
-    }
-}
-
 #[cfg(test)]
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 mod scratch_tests;
 
 #[cfg(test)]

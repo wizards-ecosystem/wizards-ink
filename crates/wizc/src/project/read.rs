@@ -18,18 +18,12 @@ pub fn read_source_with_request(
     read_source(request, path, LoadFailureMode::Stop)
 }
 
-/// Reads one source in a batch while leaving ordinary load errors recoverable.
+/// One source in a batch, leaving ordinary load errors recoverable.
 pub fn read_source_in_batch_with_request(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<String, CompilerError> {
     read_source(request, path, LoadFailureMode::Recover)
-}
-
-pub(in crate::project) fn precharge_file_open_and_retirement(
-    request: &CompilerRequest,
-) -> Result<(), CompilerError> {
-    request.control().charge_work(2)
 }
 
 pub(super) fn read_source(
@@ -44,6 +38,12 @@ pub(super) fn read_source(
         std::fs::File::open(path).map_err(|error| unreadable(control, path, error, failure))?;
     control.poll()?;
     source(control, file, path, failure)
+}
+
+pub(in crate::project) fn precharge_file_open_and_retirement(
+    request: &CompilerRequest,
+) -> Result<(), CompilerError> {
+    request.control().charge_work(2)
 }
 
 pub(super) fn source(

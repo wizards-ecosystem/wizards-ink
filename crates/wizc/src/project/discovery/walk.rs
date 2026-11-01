@@ -313,6 +313,112 @@ pub(super) fn path_is_directory(
     }
 }
 
+fn overflow(request: &CompilerRequest) -> CompilerError {
+    request.fail(request.control().budget_error())
+}
+
+fn push_owned_value<T>(
+    request: &CompilerRequest,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    request.work(u64::from(*capacity == 0))?;
+    request.push_vec(values, capacity, value)
+}
+
+fn retire_text_owner(request: &CompilerRequest, text: String) -> Result<(), CompilerError> {
+    let retirement = retire_text(request.control(), &text);
+    drop(text);
+    retirement
+}
+
+fn recover_entry<T>(
+    request: &CompilerRequest,
+    path: &Path,
+    result: Result<T, access::EntryError>,
+) -> Result<Result<T, LoadError>, CompilerError> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(access::EntryError::Compiler(error)) => Err(error),
+        Err(access::EntryError::Io(error)) => Ok(Err(LoadError::unreadable_with_control(
+            request.control(),
+            path,
+            &error,
+        )?)),
+    }
+}
+
+fn not_regular(request: &CompilerRequest, path: &Path) -> CompilerError {
+    stop_load_error(request, not_regular_error(request, path))
+}
+
+#[cfg(windows)]
+fn target_key(request: &CompilerRequest, target: &Path) -> Result<TargetKey, CompilerError> {
+    let display = path_display_with_request(request, target)?;
+    let key = file_key_with_request(request, &display)?;
+    retire_text(request.control(), &display)?;
+    drop(display);
+    Ok(key)
+}
+
+#[cfg(unix)]
+fn target_key(request: &CompilerRequest, target: &Path) -> Result<TargetKey, CompilerError> {
+    copy_path_with_request(request, target)
+}
+
+fn retire_path_owner(request: &CompilerRequest, path: PathBuf) -> Result<(), CompilerError> {
+    let retirement = charge_path_retirement_walk(request);
+    drop(path);
+    retirement
+}
+
+fn loaded_source(
+    request: &CompilerRequest,
+    display: String,
+    target: PathBuf,
+    text: String,
+) -> Result<FormatSource, CompilerError> {
+    admit_aggregate_owner(request.control())?;
+    admit_aggregate_owner(request.control())?;
+    Ok(FormatSource {
+        display,
+        file: Ok(FormatSourceFile { target, text }),
+    })
+}
+
+fn failed_source(
+    request: &CompilerRequest,
+    display: String,
+    error: LoadError,
+) -> Result<FormatSource, CompilerError> {
+    admit_aggregate_owner(request.control())?;
+    Ok(FormatSource {
+        display,
+        file: Err(error),
+    })
+}
+
+#[cfg(windows)]
+fn target_key_bytes(request: &CompilerRequest, target: &TargetKey) -> Result<u64, CompilerError> {
+    u64::try_from(target.len()).map_err(|_| overflow(request))
+}
+
+#[cfg(unix)]
+fn target_key_bytes(request: &CompilerRequest, target: &TargetKey) -> Result<u64, CompilerError> {
+    u64::try_from(target.as_os_str().len()).map_err(|_| overflow(request))
+}
+
+#[cfg(windows)]
+fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
+    retire_text_owner(request, target)
+}
+
+#[cfg(unix)]
+fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
+    retire_path_owner(request, target)
+}
+
 fn seed_default_roots(
     request: &CompilerRequest,
     directories: &mut PendingDirectories,
@@ -353,22 +459,6 @@ fn seed_named_path(
     }
 }
 
-fn seed_linked_directory(
-    request: &CompilerRequest,
-    path: &Path,
-    directories: &mut PendingDirectories,
-) -> Result<(), CompilerError> {
-    match access::inspect_path_follow(request, path) {
-        Ok(access::PathKind::Directory) => {
-            directories.push(request, copy_path_with_request(request, path)?, true)
-        }
-        Ok(access::PathKind::Regular | access::PathKind::Symlink | access::PathKind::Other) => {
-            Ok(())
-        }
-        Err(error) => Err(operation_entry(request, path, error)),
-    }
-}
-
 fn scan_directory(
     request: &CompilerRequest,
     path: &Path,
@@ -397,6 +487,10 @@ fn scan_directory(
     Ok(())
 }
 
+fn no_sources(request: &CompilerRequest, path: &Path, defaults: bool) -> CompilerError {
+    stop_load_error(request, no_sources_error(request, path, defaults))
+}
+
 fn materialize_candidates(
     request: &CompilerRequest,
     candidates: Vec<Candidate>,
@@ -418,30 +512,12 @@ fn materialize_candidates(
     Ok(materialized.sources)
 }
 
-fn push_owned_value<T>(
-    request: &CompilerRequest,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    request.work(u64::from(*capacity == 0))?;
-    request.push_vec(values, capacity, value)
-}
-
-fn recover_entry<T>(
-    request: &CompilerRequest,
-    path: &Path,
-    result: Result<T, access::EntryError>,
-) -> Result<Result<T, LoadError>, CompilerError> {
-    match result {
-        Ok(value) => Ok(Ok(value)),
-        Err(access::EntryError::Compiler(error)) => Err(error),
-        Err(access::EntryError::Io(error)) => Ok(Err(LoadError::unreadable_with_control(
-            request.control(),
-            path,
-            &error,
-        )?)),
-    }
+fn not_regular_error(request: &CompilerRequest, path: &Path) -> Result<LoadError, CompilerError> {
+    let control = request.control();
+    LoadError::admit(control)?;
+    let path = path_display_with_request(request, path)?;
+    let message = format_owned_text(control, format_args!("{path} is not a regular source file"))?;
+    LoadError::finish(control, "not-regular-file", path, message)
 }
 
 fn operation_entry(
@@ -455,24 +531,20 @@ fn operation_entry(
     }
 }
 
-fn not_regular(request: &CompilerRequest, path: &Path) -> CompilerError {
-    stop_load_error(request, not_regular_error(request, path))
-}
-
-fn no_sources(request: &CompilerRequest, path: &Path, defaults: bool) -> CompilerError {
-    stop_load_error(request, no_sources_error(request, path, defaults))
-}
-
-fn overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
-}
-
-fn not_regular_error(request: &CompilerRequest, path: &Path) -> Result<LoadError, CompilerError> {
-    let control = request.control();
-    LoadError::admit(control)?;
-    let path = path_display_with_request(request, path)?;
-    let message = format_owned_text(control, format_args!("{path} is not a regular source file"))?;
-    LoadError::finish(control, "not-regular-file", path, message)
+fn seed_linked_directory(
+    request: &CompilerRequest,
+    path: &Path,
+    directories: &mut PendingDirectories,
+) -> Result<(), CompilerError> {
+    match access::inspect_path_follow(request, path) {
+        Ok(access::PathKind::Directory) => {
+            directories.push(request, copy_path_with_request(request, path)?, true)
+        }
+        Ok(access::PathKind::Regular | access::PathKind::Symlink | access::PathKind::Other) => {
+            Ok(())
+        }
+        Err(error) => Err(operation_entry(request, path, error)),
+    }
 }
 
 fn no_sources_error(
@@ -495,78 +567,6 @@ fn no_sources_error(
         )?
     };
     LoadError::finish(control, "no-sources", path, message)
-}
-
-fn failed_source(
-    request: &CompilerRequest,
-    display: String,
-    error: LoadError,
-) -> Result<FormatSource, CompilerError> {
-    admit_aggregate_owner(request.control())?;
-    Ok(FormatSource {
-        display,
-        file: Err(error),
-    })
-}
-
-#[cfg(windows)]
-fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
-    retire_text_owner(request, target)
-}
-
-#[cfg(unix)]
-fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
-    retire_path_owner(request, target)
-}
-
-#[cfg(windows)]
-fn target_key(request: &CompilerRequest, target: &Path) -> Result<TargetKey, CompilerError> {
-    let display = path_display_with_request(request, target)?;
-    let key = file_key_with_request(request, &display)?;
-    retire_text(request.control(), &display)?;
-    drop(display);
-    Ok(key)
-}
-
-#[cfg(unix)]
-fn target_key(request: &CompilerRequest, target: &Path) -> Result<TargetKey, CompilerError> {
-    copy_path_with_request(request, target)
-}
-
-#[cfg(windows)]
-fn target_key_bytes(request: &CompilerRequest, target: &TargetKey) -> Result<u64, CompilerError> {
-    u64::try_from(target.len()).map_err(|_| overflow(request))
-}
-
-#[cfg(unix)]
-fn target_key_bytes(request: &CompilerRequest, target: &TargetKey) -> Result<u64, CompilerError> {
-    u64::try_from(target.as_os_str().len()).map_err(|_| overflow(request))
-}
-
-fn retire_path_owner(request: &CompilerRequest, path: PathBuf) -> Result<(), CompilerError> {
-    let retirement = charge_path_retirement_walk(request);
-    drop(path);
-    retirement
-}
-
-fn retire_text_owner(request: &CompilerRequest, text: String) -> Result<(), CompilerError> {
-    let retirement = retire_text(request.control(), &text);
-    drop(text);
-    retirement
-}
-
-fn loaded_source(
-    request: &CompilerRequest,
-    display: String,
-    target: PathBuf,
-    text: String,
-) -> Result<FormatSource, CompilerError> {
-    admit_aggregate_owner(request.control())?;
-    admit_aggregate_owner(request.control())?;
-    Ok(FormatSource {
-        display,
-        file: Ok(FormatSourceFile { target, text }),
-    })
 }
 
 #[cfg(test)]

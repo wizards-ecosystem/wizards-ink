@@ -147,67 +147,6 @@ pub(crate) fn check_modules_in(
     db.with_database(|db| check_modules_in_database(request, db, role, modules, entry))
 }
 
-fn analyze_input(
-    request: &CompilerRequest,
-    db: &dyn Db,
-    role: &AnalysisRole,
-    input: ModuleFile,
-) -> Result<ModuleData, CompilerError> {
-    let value = request.analyze_in(db, input, role)?;
-    value.copy_with_meter(request.control())
-}
-
-fn check_modules_in_database(
-    request: &CompilerRequest,
-    db: &dyn Db,
-    role: &AnalysisRole,
-    modules: &[ModuleData],
-    entry: usize,
-) -> Result<crate::check::Checked, CompilerError> {
-    for module in modules {
-        module.validate_analysis(request.control())?;
-    }
-    for module in modules {
-        request.control().charge_work(1)?;
-        request.admit_source(&module.path, &module.source)?;
-        let input = input(
-            request,
-            db,
-            module.input_name(),
-            &module.path,
-            request.control().copy_text(&module.source)?,
-            module.is_standard(),
-        )?;
-        request.analyze_in(db, input, role)?;
-    }
-    let fallback = if has_prelude_with_request(request, modules)? {
-        None
-    } else {
-        Some(prelude(request, db, role)?)
-    };
-    request.admit_modules(modules, entry, fallback.as_ref())?;
-    request.control().poll()?;
-    let checked = check_modules_inner(request.control(), modules, entry, fallback.as_ref())
-        .map_err(|error| request.control().stop_error(error))?;
-    checked
-        .prepare_publish(request.control(), request.control().poll())
-        .map(|ready| ready.publish())
-}
-
-fn has_prelude_with_request(
-    request: &CompilerRequest,
-    modules: &[ModuleData],
-) -> Result<bool, CompilerError> {
-    for module in modules {
-        request.control().charge_work(1)?;
-        if module.is_prelude() {
-            return Ok(true);
-        }
-    }
-    request.poll()?;
-    Ok(false)
-}
-
 pub(super) fn check_modules_inner(
     budget: &dyn Budget,
     modules: &[ModuleData],
@@ -259,6 +198,53 @@ pub(crate) fn check_modules_recording_with_world_inner(
         *output = inference.output;
         result
     })
+}
+
+fn analyze_input(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    role: &AnalysisRole,
+    input: ModuleFile,
+) -> Result<ModuleData, CompilerError> {
+    let value = request.analyze_in(db, input, role)?;
+    value.copy_with_meter(request.control())
+}
+
+fn check_modules_in_database(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    role: &AnalysisRole,
+    modules: &[ModuleData],
+    entry: usize,
+) -> Result<crate::check::Checked, CompilerError> {
+    for module in modules {
+        module.validate_analysis(request.control())?;
+    }
+    for module in modules {
+        request.control().charge_work(1)?;
+        request.admit_source(&module.path, &module.source)?;
+        let input = input(
+            request,
+            db,
+            module.input_name(),
+            &module.path,
+            request.control().copy_text(&module.source)?,
+            module.is_standard(),
+        )?;
+        request.analyze_in(db, input, role)?;
+    }
+    let fallback = if has_prelude_with_request(request, modules)? {
+        None
+    } else {
+        Some(prelude(request, db, role)?)
+    };
+    request.admit_modules(modules, entry, fallback.as_ref())?;
+    request.control().poll()?;
+    let checked = check_modules_inner(request.control(), modules, entry, fallback.as_ref())
+        .map_err(|error| request.control().stop_error(error))?;
+    checked
+        .prepare_publish(request.control(), request.control().poll())
+        .map(|ready| ready.publish())
 }
 
 fn check_modules_inner_with_inference(
@@ -326,6 +312,20 @@ fn prelude_position(
         }
     }
     Ok(None)
+}
+
+fn has_prelude_with_request(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<bool, CompilerError> {
+    for module in modules {
+        request.control().charge_work(1)?;
+        if module.is_prelude() {
+            return Ok(true);
+        }
+    }
+    request.poll()?;
+    Ok(false)
 }
 
 fn standard_position(

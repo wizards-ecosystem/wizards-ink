@@ -119,7 +119,7 @@ fn truncated_native_record_is_precharged_and_rejected() {
     };
     let measured = CompilerRequest::new(CompilerProfile::default());
     let mut visited = false;
-    let error = parse_linux_batch(&measured, &scratch, 1, Path::new("."), &mut |_| {
+    let error = parse_linux_batch(&measured, &scratch, 1, &mut |_| {
         visited = true;
         Ok(())
     })
@@ -136,8 +136,7 @@ fn truncated_native_record_is_precharged_and_rejected() {
     measured.try_publish().unwrap();
 
     let limited = request(measured.usage().work - 1, CompilerLimits::V1.storage);
-    let error =
-        parse_linux_batch(&limited, &scratch, 1, Path::new("."), &mut |_| Ok(())).unwrap_err();
+    let error = parse_linux_batch(&limited, &scratch, 1, &mut |_| Ok(())).unwrap_err();
     let EntryError::Compiler(error) = error else {
         panic!("record precharge refusal became an I/O error")
     };

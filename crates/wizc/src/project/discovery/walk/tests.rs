@@ -78,8 +78,7 @@ fn recursive_sources_are_sorted_and_overlapping_roots_are_deduplicated() {
 
     let request = CompilerRequest::new(CompilerProfile::default());
     let sources =
-        discover_format_sources_with_request(&request, &[fixture.path.clone(), nested.clone()])
-            .unwrap();
+        discover_format_sources_with_request(&request, &[fixture.path.clone(), nested]).unwrap();
     assert_eq!(sources.len(), 2);
     assert!(sources[0].display.ends_with("a.wzi"));
     assert!(sources[1].display.ends_with("z.wzi"));

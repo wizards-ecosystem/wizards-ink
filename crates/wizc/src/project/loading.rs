@@ -68,9 +68,7 @@ impl LoadedModules<'_, '_> {
         push(request, self.modules, self.capacity, module)
     }
 
-    /// Appends the prelude, unless the program has it, and every standard module
-    /// a loaded module imports, each once: a standard module's own imports are
-    /// followed too.
+    /// The prelude, unless present, and every standard module any loaded module imports, each once.
     fn append_prelude(&mut self, request: &CompilerRequest) -> Result<(), CompilerError> {
         if !has_standard(request, self.modules, PRELUDE)? {
             self.append_standard(request, &crate::standard::PRELUDE_SOURCE)?;
@@ -147,6 +145,28 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         Ok(modules)
     }
 
+    fn read_source(&self, path: &Path) -> Result<String, CompilerError> {
+        let request = self.request;
+        request.control().poll()?;
+        let spelling = path_text_with_request(request, path)?;
+        let loaded = (|| {
+            for (file, source) in self.sources {
+                request.control().charge_work(1)?;
+                if same_file_with_request(request, file, &spelling)? {
+                    request.admit_source(&spelling, source)?;
+                    return copy_owned_text(request.control(), source);
+                }
+            }
+            let source = self.access.read_source(request, path, self.failure)?;
+            request.admit_source(&spelling, &source)?;
+            Ok(source)
+        })();
+        if request.poll().is_ok() {
+            retire_text(request.control(), &spelling)?;
+        }
+        loaded
+    }
+
     fn retire_entry_matches(
         &self,
         search_directories: &[PathBuf],
@@ -155,25 +175,6 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         let matches = self.find_modules(search_directories, name)?;
         self.refuse_duplicate_module(name, &matches)?;
         retire_paths(self.request, &matches)
-    }
-
-    fn refuse_duplicate_module(
-        &self,
-        name: &str,
-        matches: &[PathBuf],
-    ) -> Result<(), CompilerError> {
-        if matches.len() > 1 {
-            return Err(self.failure.resolve(
-                self.request,
-                LoadError::duplicate_module_with_control(
-                    self.request.control(),
-                    name,
-                    &matches[0],
-                    &matches[1],
-                ),
-            ));
-        }
-        Ok(())
     }
 
     fn load_imports(
@@ -198,6 +199,48 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
                     modules,
                 )
             })?;
+        }
+        Ok(())
+    }
+
+    fn find_modules(
+        &self,
+        search_directories: &[PathBuf],
+        name: &str,
+    ) -> Result<Vec<PathBuf>, CompilerError> {
+        let request = self.request;
+        admit_scalar_collection_owner(request)?;
+        let mut matches = Vec::new();
+        let mut capacity = 0;
+        for directory in search_directories {
+            request.control().charge_work(1)?;
+            let Some(path) = self.find_module(directory, name)? else {
+                continue;
+            };
+            if contains_path(request, &matches, &path)? {
+                charge_path_retirement_walk(request)?;
+            } else {
+                push(request, &mut matches, &mut capacity, path)?;
+            }
+        }
+        Ok(matches)
+    }
+
+    fn refuse_duplicate_module(
+        &self,
+        name: &str,
+        matches: &[PathBuf],
+    ) -> Result<(), CompilerError> {
+        if matches.len() > 1 {
+            return Err(self.failure.resolve(
+                self.request,
+                LoadError::duplicate_module_with_control(
+                    self.request.control(),
+                    name,
+                    &matches[0],
+                    &matches[1],
+                ),
+            ));
         }
         Ok(())
     }
@@ -235,6 +278,52 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         retire_text(meter, &path)?;
         charge_path_retirement_walk(request)?;
         retire_text(meter, import)
+    }
+
+    fn find_module(
+        &self,
+        directory: &Path,
+        import: &str,
+    ) -> Result<Option<PathBuf>, CompilerError> {
+        let request = self.request;
+        let mut found = None;
+        self.access.visit_source_paths(
+            request,
+            directory,
+            self.failure,
+            InvalidSource::Skip,
+            &mut |path| {
+                request.control().charge_work(1)?;
+                let matches = path_file_stem_is_with_request(request, &path, import)?;
+                if found.is_none() && matches {
+                    found = Some(path);
+                } else {
+                    charge_path_retirement_walk(request)?;
+                }
+                Ok(())
+            },
+        )?;
+        if found.is_some() {
+            return Ok(found);
+        }
+        for (file, _) in self.sources {
+            request.control().charge_work(1)?;
+            if is_virtual_uri_with_request(request, file)? {
+                continue;
+            }
+            let path = Path::new(file);
+            if !path_extension_is_with_request(request, path, "wzi")?
+                || !path_file_stem_is_with_request(request, path, import)?
+            {
+                continue;
+            }
+            if let Some(parent) = path.parent()
+                && same_file_path(request, parent, directory)?
+            {
+                return Ok(Some(copy_path_with_request(request, path)?));
+            }
+        }
+        Ok(None)
     }
 
     fn load_project(
@@ -423,97 +512,6 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         }
         loaded
     }
-
-    fn read_source(&self, path: &Path) -> Result<String, CompilerError> {
-        let request = self.request;
-        request.control().poll()?;
-        let spelling = path_text_with_request(request, path)?;
-        let loaded = (|| {
-            for (file, source) in self.sources {
-                request.control().charge_work(1)?;
-                if same_file_with_request(request, file, &spelling)? {
-                    request.admit_source(&spelling, source)?;
-                    return copy_owned_text(request.control(), source);
-                }
-            }
-            let source = self.access.read_source(request, path, self.failure)?;
-            request.admit_source(&spelling, &source)?;
-            Ok(source)
-        })();
-        if request.poll().is_ok() {
-            retire_text(request.control(), &spelling)?;
-        }
-        loaded
-    }
-
-    fn find_modules(
-        &self,
-        search_directories: &[PathBuf],
-        name: &str,
-    ) -> Result<Vec<PathBuf>, CompilerError> {
-        let request = self.request;
-        admit_scalar_collection_owner(request)?;
-        let mut matches = Vec::new();
-        let mut capacity = 0;
-        for directory in search_directories {
-            request.control().charge_work(1)?;
-            let Some(path) = self.find_module(directory, name)? else {
-                continue;
-            };
-            if contains_path(request, &matches, &path)? {
-                charge_path_retirement_walk(request)?;
-            } else {
-                push(request, &mut matches, &mut capacity, path)?;
-            }
-        }
-        Ok(matches)
-    }
-
-    fn find_module(
-        &self,
-        directory: &Path,
-        import: &str,
-    ) -> Result<Option<PathBuf>, CompilerError> {
-        let request = self.request;
-        let mut found = None;
-        self.access.visit_source_paths(
-            request,
-            directory,
-            self.failure,
-            InvalidSource::Skip,
-            &mut |path| {
-                request.control().charge_work(1)?;
-                let matches = path_file_stem_is_with_request(request, &path, import)?;
-                if found.is_none() && matches {
-                    found = Some(path);
-                } else {
-                    charge_path_retirement_walk(request)?;
-                }
-                Ok(())
-            },
-        )?;
-        if found.is_some() {
-            return Ok(found);
-        }
-        for (file, _) in self.sources {
-            request.control().charge_work(1)?;
-            if is_virtual_uri_with_request(request, file)? {
-                continue;
-            }
-            let path = Path::new(file);
-            if !path_extension_is_with_request(request, path, "wzi")?
-                || !path_file_stem_is_with_request(request, path, import)?
-            {
-                continue;
-            }
-            if let Some(parent) = path.parent()
-                && same_file_path(request, parent, directory)?
-            {
-                return Ok(Some(copy_path_with_request(request, path)?));
-            }
-        }
-        Ok(None)
-    }
 }
 
 pub fn admit_module_data_collection_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
@@ -522,37 +520,6 @@ pub fn admit_module_data_collection_owner(request: &CompilerRequest) -> Result<(
 
 pub fn admit_module_data_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
     request.work(MODULE_DATA_RETIREMENT_WORK)
-}
-
-/// Loads the entry first, followed by its discovered local imports and prelude.
-pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, CompilerError> {
-    load_program_with_sources(entry, &[])
-}
-
-pub fn load_program_with_sources(
-    entry: &Path,
-    sources: &[(String, String)],
-) -> Result<Vec<ModuleData>, CompilerError> {
-    publish_default(|request| load_program_with_request(request, entry, sources))
-}
-
-pub fn load_program_with_request(
-    request: &CompilerRequest,
-    entry: &Path,
-    sources: &[(String, String)],
-) -> Result<Vec<ModuleData>, CompilerError> {
-    with_fresh_analyzer(request, entry, |analyze| {
-        load_program_with_analyzer(request, entry, sources, analyze)
-    })
-}
-
-pub(crate) fn load_program_with_analyzer(
-    request: &CompilerRequest,
-    entry: &Path,
-    sources: &[(String, String)],
-    analyze: &mut ModuleAnalyzer<'_>,
-) -> Result<Vec<ModuleData>, CompilerError> {
-    ambient_lookup(request, sources, LoadFailureMode::Stop).load_program(entry, analyze)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -572,27 +539,6 @@ pub(crate) fn load_program_confined_with_analyzer(
     lookup.load_program(entry, analyze)
 }
 
-pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), CompilerError> {
-    load_project_with_sources(root, &[])
-}
-
-pub fn load_project_with_sources(
-    root: &Path,
-    sources: &[(String, String)],
-) -> Result<(Vec<ModuleData>, usize), CompilerError> {
-    publish_default(|request| load_project_with_request(request, root, sources))
-}
-
-pub fn load_project_with_request(
-    request: &CompilerRequest,
-    root: &Path,
-    sources: &[(String, String)],
-) -> Result<(Vec<ModuleData>, usize), CompilerError> {
-    with_fresh_analyzer(request, root, |analyze| {
-        load_project_with_analyzer(request, root, sources, analyze)
-    })
-}
-
 pub fn charge_module_data_retirement_walk(
     request: &CompilerRequest,
     _module: &ModuleData,
@@ -607,15 +553,6 @@ pub fn charge_module_data_collection_retirement_walk(
     modules: &[ModuleData],
 ) -> Result<(), CompilerError> {
     retire_module_data_collection(request.control(), modules)
-}
-
-pub(crate) fn load_project_with_analyzer(
-    request: &CompilerRequest,
-    root: &Path,
-    sources: &[(String, String)],
-    analyze: &mut ModuleAnalyzer<'_>,
-) -> Result<(Vec<ModuleData>, usize), CompilerError> {
-    ambient_lookup(request, sources, LoadFailureMode::Stop).load_project(root, analyze)
 }
 
 pub(crate) fn load_project_recoverable_with_analyzer(
@@ -666,237 +603,7 @@ pub(crate) fn append_prelude_with_analyzer_capacity(
     .append_prelude(request)
 }
 
-fn with_fresh_analyzer<T>(
-    request: &CompilerRequest,
-    path: &Path,
-    load: impl FnOnce(&mut ModuleAnalyzer<'_>) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    request.control().poll()?;
-    let db = RootDatabase::default();
-    let role = analysis::check_path_role_with_request(request, path)?;
-    load(&mut |name, path, source, prelude| {
-        db.with_database(|db| analysis::analyze(request, db, &role, name, path, source, prelude))
-    })
-}
-
-fn ambient_lookup<'load>(
-    request: &'load CompilerRequest,
-    sources: &'load [(String, String)],
-    failure: LoadFailureMode,
-) -> SourceLookup<'load, AmbientSourceAccess> {
-    SourceLookup {
-        request,
-        sources,
-        access: &AmbientSourceAccess,
-        failure,
-    }
-}
-
-fn retire_module_data_collection(
-    budget: &dyn Budget,
-    modules: &[ModuleData],
-) -> Result<(), CompilerError> {
-    retire_collection(budget, modules.iter(), true, |budget, _| {
-        budget.work(MODULE_DATA_RETIREMENT_WORK)
-    })
-}
-
-fn retire_paths(request: &CompilerRequest, paths: &[PathBuf]) -> Result<(), CompilerError> {
-    retire_collection(request.control(), paths.iter(), true, |_, _| {
-        charge_path_retirement_walk(request)
-    })
-}
-
-fn program_search_directories(
-    request: &CompilerRequest,
-    entry: &Path,
-) -> Result<Vec<PathBuf>, CompilerError> {
-    let directory = entry
-        .parent()
-        .filter(|directory| !directory.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    admit_scalar_collection_owner(request)?;
-    let mut directories = Vec::new();
-    let mut capacity = 0;
-    push(
-        request,
-        &mut directories,
-        &mut capacity,
-        copy_path_with_request(request, directory)?,
-    )?;
-    if path_file_name_is_with_request(request, directory, "tests")?
-        && let Some(root) = directory.parent()
-    {
-        push(
-            request,
-            &mut directories,
-            &mut capacity,
-            join_path_with_request(request, root, Path::new("src"))?,
-        )?;
-    }
-    Ok(directories)
-}
-
-fn new_module_collection(
-    request: &CompilerRequest,
-) -> Result<(Vec<ModuleData>, u64), CompilerError> {
-    admit_module_data_collection_owner(request)?;
-    Ok((Vec::new(), 0))
-}
-
-fn admit_scalar_collection_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
-    admit_collection_shell(request.control())
-}
-
-fn push<T>(
-    request: &CompilerRequest,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    request.control().charge_work(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| request.control().overflow_error())?;
-    request.control().reserve_vec(values, capacity, required)?;
-    values.push(value);
-    Ok(())
-}
-
-fn contains_path(
-    request: &CompilerRequest,
-    known: &[PathBuf],
-    path: &Path,
-) -> Result<bool, CompilerError> {
-    for candidate in known {
-        request.control().charge_work(1)?;
-        if same_file_path(request, candidate, path)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn insert_loaded(
-    request: &CompilerRequest,
-    loaded: &mut HashSet<String>,
-    capacity: &mut u64,
-    name: String,
-) -> Result<(), CompilerError> {
-    request.control().charge_work(1 + name.len() as u64)?;
-    request.control().charge_storage(LOGICAL_NODE_BYTES)?;
-    let required = loaded
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| request.control().overflow_error())?;
-    request.reserve_set(loaded, capacity, required)?;
-    loaded.insert(name);
-    request.control().poll()
-}
-
-fn has_standard(
-    request: &CompilerRequest,
-    modules: &[ModuleData],
-    name: &str,
-) -> Result<bool, CompilerError> {
-    for module in modules {
-        request.control().charge_work(1)?;
-        if module.is_standard() && text_eq(request.control(), &module.name, name)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// The standard modules written in Wizzy that `module` imports, by module
-/// or by a type inside one.
-fn standard_imports(
-    request: &CompilerRequest,
-    module: &ast::Module,
-) -> Result<Vec<&'static crate::standard::StandardSource>, CompilerError> {
-    let control = request.control();
-    let mut found = Vec::new();
-    let mut capacity = 0;
-    for item in &module.items {
-        control.charge_work(1)?;
-        let ast::Item::Import(import) = item else {
-            continue;
-        };
-        let [root, name, ..] = import.path.as_slice() else {
-            continue;
-        };
-        if !text_eq(control, &root.text, "std")? {
-            continue;
-        }
-        let Some(source) = crate::standard::imported(control, &name.text)? else {
-            continue;
-        };
-        let required = found
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| control.overflow_error())?;
-        control.reserve_vec(&mut found, &mut capacity, required)?;
-        found.push(source);
-    }
-    Ok(found)
-}
-
-fn same_file_path(
-    request: &CompilerRequest,
-    left: &Path,
-    right: &Path,
-) -> Result<bool, CompilerError> {
-    let left = path_text_with_request(request, left)?;
-    let right = path_text_with_request(request, right)?;
-    let same = same_file_with_request(request, &left, &right)?;
-    retire_text(request.control(), &left)?;
-    retire_text(request.control(), &right)?;
-    Ok(same)
-}
-
-fn sort_paths(request: &CompilerRequest, paths: &mut Vec<PathBuf>) -> Result<(), CompilerError> {
-    admit_scalar_collection_owner(request)?;
-    let mut keyed = Vec::new();
-    let mut capacity = 0;
-    let mut key_bytes = 0u64;
-    for (index, path) in paths.drain(..).enumerate() {
-        request.control().charge_work(1)?;
-        request.control().charge_storage(LOGICAL_NODE_BYTES)?;
-        let spelling = path_text_with_request(request, &path)?;
-        let key = file_key_with_request(request, &spelling)?;
-        retire_text(request.control(), &spelling)?;
-        let raw_bytes = u64::try_from(path.as_os_str().len())
-            .map_err(|_| request.control().overflow_error())?;
-        key_bytes = key_bytes
-            .checked_add(key.len() as u64)
-            .and_then(|bytes| bytes.checked_add(raw_bytes))
-            .and_then(|bytes| bytes.checked_add(8))
-            .ok_or_else(|| request.control().overflow_error())?;
-        push(request, &mut keyed, &mut capacity, (key, index, path))?;
-    }
-    let work = canonical_sort_work(keyed.len() as u64, key_bytes)
-        .ok_or_else(|| request.control().overflow_error())?;
-    request.control().charge_work(work)?;
-    keyed.sort_unstable_by(|left, right| {
-        left.0
-            .cmp(&right.0)
-            .then_with(|| left.2.as_os_str().cmp(right.2.as_os_str()))
-            .then(left.1.cmp(&right.1))
-    });
-    retire_collection(
-        request.control(),
-        keyed.into_iter(),
-        true,
-        |meter, (key, _, path)| {
-            paths.push(path);
-            retire_text(meter, &key)
-        },
-    )
-}
-
-/// A project-local module named by an import, whether the path names the
-/// module or a type inside it ([ADR-0093]).
+/// Project-local modules imports name, by the module or by a type inside it ([ADR-0093]).
 pub(crate) fn local_imports(
     request: &CompilerRequest,
     module: &ast::Module,
@@ -950,6 +657,295 @@ pub(super) fn module_name_with_request(
         ));
     };
     copy_owned_text(request.control(), stem)
+}
+
+/// The entry first, followed by its discovered local imports and prelude.
+pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, CompilerError> {
+    load_program_with_sources(entry, &[])
+}
+
+pub fn load_program_with_sources(
+    entry: &Path,
+    sources: &[(String, String)],
+) -> Result<Vec<ModuleData>, CompilerError> {
+    publish_default(|request| load_program_with_request(request, entry, sources))
+}
+
+pub fn load_program_with_request(
+    request: &CompilerRequest,
+    entry: &Path,
+    sources: &[(String, String)],
+) -> Result<Vec<ModuleData>, CompilerError> {
+    with_fresh_analyzer(request, entry, |analyze| {
+        load_program_with_analyzer(request, entry, sources, analyze)
+    })
+}
+
+pub(crate) fn load_program_with_analyzer(
+    request: &CompilerRequest,
+    entry: &Path,
+    sources: &[(String, String)],
+    analyze: &mut ModuleAnalyzer<'_>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    ambient_lookup(request, sources, LoadFailureMode::Stop).load_program(entry, analyze)
+}
+
+pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), CompilerError> {
+    load_project_with_sources(root, &[])
+}
+
+pub fn load_project_with_sources(
+    root: &Path,
+    sources: &[(String, String)],
+) -> Result<(Vec<ModuleData>, usize), CompilerError> {
+    publish_default(|request| load_project_with_request(request, root, sources))
+}
+
+pub fn load_project_with_request(
+    request: &CompilerRequest,
+    root: &Path,
+    sources: &[(String, String)],
+) -> Result<(Vec<ModuleData>, usize), CompilerError> {
+    with_fresh_analyzer(request, root, |analyze| {
+        load_project_with_analyzer(request, root, sources, analyze)
+    })
+}
+
+pub(crate) fn load_project_with_analyzer(
+    request: &CompilerRequest,
+    root: &Path,
+    sources: &[(String, String)],
+    analyze: &mut ModuleAnalyzer<'_>,
+) -> Result<(Vec<ModuleData>, usize), CompilerError> {
+    ambient_lookup(request, sources, LoadFailureMode::Stop).load_project(root, analyze)
+}
+
+fn push<T>(
+    request: &CompilerRequest,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    request.control().charge_work(1)?;
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| request.control().overflow_error())?;
+    request.control().reserve_vec(values, capacity, required)?;
+    values.push(value);
+    Ok(())
+}
+
+fn has_standard(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+    name: &str,
+) -> Result<bool, CompilerError> {
+    for module in modules {
+        request.control().charge_work(1)?;
+        if module.is_standard() && text_eq(request.control(), &module.name, name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The standard modules written in Wizzy that `module` imports, by module or by a type inside one.
+fn standard_imports(
+    request: &CompilerRequest,
+    module: &ast::Module,
+) -> Result<Vec<&'static crate::standard::StandardSource>, CompilerError> {
+    let control = request.control();
+    let mut found = Vec::new();
+    let mut capacity = 0;
+    for item in &module.items {
+        control.charge_work(1)?;
+        let ast::Item::Import(import) = item else {
+            continue;
+        };
+        let [root, name, ..] = import.path.as_slice() else {
+            continue;
+        };
+        if !text_eq(control, &root.text, "std")? {
+            continue;
+        }
+        let Some(source) = crate::standard::imported(control, &name.text)? else {
+            continue;
+        };
+        let required = found
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| control.overflow_error())?;
+        control.reserve_vec(&mut found, &mut capacity, required)?;
+        found.push(source);
+    }
+    Ok(found)
+}
+
+fn new_module_collection(
+    request: &CompilerRequest,
+) -> Result<(Vec<ModuleData>, u64), CompilerError> {
+    admit_module_data_collection_owner(request)?;
+    Ok((Vec::new(), 0))
+}
+
+fn program_search_directories(
+    request: &CompilerRequest,
+    entry: &Path,
+) -> Result<Vec<PathBuf>, CompilerError> {
+    let directory = entry
+        .parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    admit_scalar_collection_owner(request)?;
+    let mut directories = Vec::new();
+    let mut capacity = 0;
+    push(
+        request,
+        &mut directories,
+        &mut capacity,
+        copy_path_with_request(request, directory)?,
+    )?;
+    if path_file_name_is_with_request(request, directory, "tests")?
+        && let Some(root) = directory.parent()
+    {
+        push(
+            request,
+            &mut directories,
+            &mut capacity,
+            join_path_with_request(request, root, Path::new("src"))?,
+        )?;
+    }
+    Ok(directories)
+}
+
+fn admit_scalar_collection_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
+    admit_collection_shell(request.control())
+}
+
+fn insert_loaded(
+    request: &CompilerRequest,
+    loaded: &mut HashSet<String>,
+    capacity: &mut u64,
+    name: String,
+) -> Result<(), CompilerError> {
+    request.control().charge_work(1 + name.len() as u64)?;
+    request.control().charge_storage(LOGICAL_NODE_BYTES)?;
+    let required = loaded
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| request.control().overflow_error())?;
+    request.reserve_set(loaded, capacity, required)?;
+    loaded.insert(name);
+    request.control().poll()
+}
+
+fn retire_paths(request: &CompilerRequest, paths: &[PathBuf]) -> Result<(), CompilerError> {
+    retire_collection(request.control(), paths.iter(), true, |_, _| {
+        charge_path_retirement_walk(request)
+    })
+}
+
+fn sort_paths(request: &CompilerRequest, paths: &mut Vec<PathBuf>) -> Result<(), CompilerError> {
+    admit_scalar_collection_owner(request)?;
+    let mut keyed = Vec::new();
+    let mut capacity = 0;
+    let mut key_bytes = 0u64;
+    for (index, path) in paths.drain(..).enumerate() {
+        request.control().charge_work(1)?;
+        request.control().charge_storage(LOGICAL_NODE_BYTES)?;
+        let spelling = path_text_with_request(request, &path)?;
+        let key = file_key_with_request(request, &spelling)?;
+        retire_text(request.control(), &spelling)?;
+        let raw_bytes = u64::try_from(path.as_os_str().len())
+            .map_err(|_| request.control().overflow_error())?;
+        key_bytes = key_bytes
+            .checked_add(key.len() as u64)
+            .and_then(|bytes| bytes.checked_add(raw_bytes))
+            .and_then(|bytes| bytes.checked_add(8))
+            .ok_or_else(|| request.control().overflow_error())?;
+        push(request, &mut keyed, &mut capacity, (key, index, path))?;
+    }
+    let work = canonical_sort_work(keyed.len() as u64, key_bytes)
+        .ok_or_else(|| request.control().overflow_error())?;
+    request.control().charge_work(work)?;
+    keyed.sort_unstable_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| left.2.as_os_str().cmp(right.2.as_os_str()))
+            .then(left.1.cmp(&right.1))
+    });
+    retire_collection(
+        request.control(),
+        keyed.into_iter(),
+        true,
+        |meter, (key, _, path)| {
+            paths.push(path);
+            retire_text(meter, &key)
+        },
+    )
+}
+
+fn same_file_path(
+    request: &CompilerRequest,
+    left: &Path,
+    right: &Path,
+) -> Result<bool, CompilerError> {
+    let left = path_text_with_request(request, left)?;
+    let right = path_text_with_request(request, right)?;
+    let same = same_file_with_request(request, &left, &right)?;
+    retire_text(request.control(), &left)?;
+    retire_text(request.control(), &right)?;
+    Ok(same)
+}
+
+fn contains_path(
+    request: &CompilerRequest,
+    known: &[PathBuf],
+    path: &Path,
+) -> Result<bool, CompilerError> {
+    for candidate in known {
+        request.control().charge_work(1)?;
+        if same_file_path(request, candidate, path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn retire_module_data_collection(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+) -> Result<(), CompilerError> {
+    retire_collection(budget, modules.iter(), true, |budget, _| {
+        budget.work(MODULE_DATA_RETIREMENT_WORK)
+    })
+}
+
+fn ambient_lookup<'load>(
+    request: &'load CompilerRequest,
+    sources: &'load [(String, String)],
+    failure: LoadFailureMode,
+) -> SourceLookup<'load, AmbientSourceAccess> {
+    SourceLookup {
+        request,
+        sources,
+        access: &AmbientSourceAccess,
+        failure,
+    }
+}
+
+fn with_fresh_analyzer<T>(
+    request: &CompilerRequest,
+    path: &Path,
+    load: impl FnOnce(&mut ModuleAnalyzer<'_>) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    request.control().poll()?;
+    let db = RootDatabase::default();
+    let role = analysis::check_path_role_with_request(request, path)?;
+    load(&mut |name, path, source, prelude| {
+        db.with_database(|db| analysis::analyze(request, db, &role, name, path, source, prelude))
+    })
 }
 
 #[cfg(test)]

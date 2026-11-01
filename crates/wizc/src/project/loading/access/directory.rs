@@ -1,5 +1,10 @@
-#[cfg(unix)]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 mod unix;
+#[cfg(all(
+    unix,
+    not(any(target_os = "android", target_os = "linux", target_os = "macos"))
+))]
+mod unsupported;
 #[cfg(windows)]
 mod windows;
 
@@ -14,8 +19,13 @@ use std::path::PathBuf;
 
 use crate::compiler_control::CompilerError;
 
-#[cfg(unix)]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 use unix as platform;
+#[cfg(all(
+    unix,
+    not(any(target_os = "android", target_os = "linux", target_os = "macos"))
+))]
+use unsupported as platform;
 #[cfg(windows)]
 use windows as platform;
 

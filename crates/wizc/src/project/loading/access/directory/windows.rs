@@ -18,10 +18,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
+use crate::project::loading::LoadFailureMode;
+use crate::project::loading::access::InvalidSource;
 use crate::project::{LoadError, join_path_with_request};
 
-use super::super::super::LoadFailureMode;
-use super::super::InvalidSource;
 use super::{DiscoveryEntry, EntryError, PathKind};
 
 const WORD_BYTES: usize = size_of::<u64>();
@@ -277,34 +277,18 @@ pub(in crate::project) fn open_directory_nofollow(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<cap_std::fs::Dir, EntryError> {
-    let file = open_native(
+    open_directory(
         request,
         path,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-    )?;
-    let information = file_information(request, &file)?;
-    if kind_from_attributes(information.dwFileAttributes) != PathKind::Directory {
-        return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
-    }
-    Ok(cap_std::fs::Dir::from_std_file(file))
+    )
 }
 
 pub(in crate::project) fn open_directory_follow(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<cap_std::fs::Dir, EntryError> {
-    let file = open_native(
-        request,
-        path,
-        FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-    )?;
-    let information = file_information(request, &file)?;
-    if kind_from_attributes(information.dwFileAttributes) != PathKind::Directory {
-        return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
-    }
-    Ok(cap_std::fs::Dir::from_std_file(file))
+    open_directory(request, path, FILE_FLAG_BACKUP_SEMANTICS)
 }
 
 pub(in crate::project) fn open_file_follow(
@@ -386,51 +370,15 @@ pub(in crate::project::loading::access) fn for_each_path(
     invalid: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
-    request.poll()?;
-    let mut scratch = Scratch::new();
-    scratch.grow(request)?;
-    let mut information_class = FileIdBothDirectoryRestartInfo;
-    let mut invalid_candidates = InvalidCandidates::default();
-
-    loop {
-        request.poll()?;
-        let buffer_size = scratch.admit_native_write(request)?;
-        // SAFETY: The handle stays borrowed, and initialized u64 storage accepts any output bits.
-        let succeeded = unsafe {
-            GetFileInformationByHandleEx(
-                directory.as_raw_handle(),
-                information_class,
-                scratch.as_mut_ptr(),
-                buffer_size,
-            )
-        };
-        let error = (succeeded == 0).then(std::io::Error::last_os_error);
-        request.poll()?;
-
-        if succeeded != 0 {
-            information_class = FileIdBothDirectoryInfo;
-            parse_batch(
-                request,
-                scratch.bytes(),
-                base,
-                invalid,
-                &mut invalid_candidates,
-                visit,
-            )?;
-            continue;
-        }
-
-        let error = error.expect("failed directory query has a captured OS error");
-        match error.raw_os_error().map(|code| code as u32) {
-            Some(ERROR_NO_MORE_FILES) => {
-                return reject_invalid_candidates(request, base, failure, &invalid_candidates);
-            }
-            Some(ERROR_MORE_DATA | ERROR_INSUFFICIENT_BUFFER) => {
-                scratch.grow(request)?;
-            }
-            _ => return Err(EntryError::Io(error)),
-        }
-    }
+    for_each_batch(
+        request,
+        directory,
+        base,
+        failure,
+        |bytes, invalid_candidates| {
+            parse_batch(request, bytes, base, invalid, invalid_candidates, visit)
+        },
+    )
 }
 
 pub(in crate::project) fn for_each_discovery_entry(
@@ -440,48 +388,15 @@ pub(in crate::project) fn for_each_discovery_entry(
     failure: LoadFailureMode,
     visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
-    request.poll()?;
-    let mut scratch = Scratch::new();
-    scratch.grow(request)?;
-    let mut information_class = FileIdBothDirectoryRestartInfo;
-    let mut invalid_candidates = InvalidCandidates::default();
-
-    loop {
-        request.poll()?;
-        let buffer_size = scratch.admit_native_write(request)?;
-        // SAFETY: The handle stays borrowed, and initialized u64 storage accepts any output bits.
-        let succeeded = unsafe {
-            GetFileInformationByHandleEx(
-                directory.as_raw_handle(),
-                information_class,
-                scratch.as_mut_ptr(),
-                buffer_size,
-            )
-        };
-        let error = (succeeded == 0).then(std::io::Error::last_os_error);
-        request.poll()?;
-
-        if succeeded != 0 {
-            information_class = FileIdBothDirectoryInfo;
-            parse_discovery_batch(
-                request,
-                scratch.bytes(),
-                base,
-                &mut invalid_candidates,
-                visit,
-            )?;
-            continue;
-        }
-
-        let error = error.expect("failed directory query has a captured OS error");
-        match error.raw_os_error().map(|code| code as u32) {
-            Some(ERROR_NO_MORE_FILES) => {
-                return reject_invalid_candidates(request, base, failure, &invalid_candidates);
-            }
-            Some(ERROR_MORE_DATA | ERROR_INSUFFICIENT_BUFFER) => scratch.grow(request)?,
-            _ => return Err(EntryError::Io(error)),
-        }
-    }
+    for_each_batch(
+        request,
+        directory,
+        base,
+        failure,
+        |bytes, invalid_candidates| {
+            parse_discovery_batch(request, bytes, base, invalid_candidates, visit)
+        },
+    )
 }
 
 fn overflow(request: &CompilerRequest) -> CompilerError {
@@ -513,7 +428,6 @@ fn copy_invalid_candidate(
 }
 
 fn compare_invalid_names(left: &[u8], right: &[u8]) -> Ordering {
-    // The Windows file-key order is primary; raw UTF-16 breaks its ties.
     file_key_name(left)
         .cmp(file_key_name(right))
         .then_with(|| wide_units(left).cmp(wide_units(right)))
@@ -577,6 +491,19 @@ fn file_information(
     Ok(information)
 }
 
+fn open_directory(
+    request: &CompilerRequest,
+    path: &Path,
+    flags: u32,
+) -> Result<cap_std::fs::Dir, EntryError> {
+    let file = open_native(request, path, flags, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
+    let information = file_information(request, &file)?;
+    if kind_from_attributes(information.dwFileAttributes) != PathKind::Directory {
+        return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
+    }
+    Ok(cap_std::fs::Dir::from_std_file(file))
+}
+
 fn open_native(
     request: &CompilerRequest,
     path: &Path,
@@ -637,6 +564,51 @@ fn decoded_path(request: &CompilerRequest, units: &[u16]) -> Result<PathBuf, Ent
     crate::project::copy_path_with_request(request, Path::new(&text)).map_err(EntryError::Compiler)
 }
 
+fn for_each_batch(
+    request: &CompilerRequest,
+    directory: &cap_std::fs::Dir,
+    base: &Path,
+    failure: LoadFailureMode,
+    mut parse: impl FnMut(&[u8], &mut InvalidCandidates) -> Result<(), EntryError>,
+) -> Result<(), EntryError> {
+    request.poll()?;
+    let mut scratch = Scratch::new();
+    scratch.grow(request)?;
+    let mut information_class = FileIdBothDirectoryRestartInfo;
+    let mut invalid_candidates = InvalidCandidates::default();
+
+    loop {
+        request.poll()?;
+        let buffer_size = scratch.admit_native_write(request)?;
+        // SAFETY: The handle stays borrowed, and initialized u64 storage accepts any output bits.
+        let succeeded = unsafe {
+            GetFileInformationByHandleEx(
+                directory.as_raw_handle(),
+                information_class,
+                scratch.as_mut_ptr(),
+                buffer_size,
+            )
+        };
+        let error = (succeeded == 0).then(std::io::Error::last_os_error);
+        request.poll()?;
+
+        if succeeded != 0 {
+            information_class = FileIdBothDirectoryInfo;
+            parse(scratch.bytes(), &mut invalid_candidates)?;
+            continue;
+        }
+
+        let error = error.expect("failed directory query has a captured OS error");
+        match error.raw_os_error().map(|code| code as u32) {
+            Some(ERROR_NO_MORE_FILES) => {
+                return reject_invalid_candidates(request, base, failure, &invalid_candidates);
+            }
+            Some(ERROR_MORE_DATA | ERROR_INSUFFICIENT_BUFFER) => scratch.grow(request)?,
+            _ => return Err(EntryError::Io(error)),
+        }
+    }
+}
+
 fn parse_batch(
     request: &CompilerRequest,
     bytes: &[u8],
@@ -645,40 +617,7 @@ fn parse_batch(
     invalid_candidates: &mut InvalidCandidates,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
-    let mut offset = 0usize;
-    loop {
-        request.work(u64::try_from(NAME_OFFSET).map_err(|_| overflow(request))?)?;
-        let header_end = offset.checked_add(NAME_OFFSET).ok_or_else(invalid_data)?;
-        if header_end > bytes.len() {
-            return Err(invalid_data());
-        }
-        let next = read_u32(bytes, offset).ok_or_else(invalid_data)? as usize;
-        let name_bytes =
-            read_u32(bytes, offset + NAME_LENGTH_OFFSET).ok_or_else(invalid_data)? as usize;
-        if !name_bytes.is_multiple_of(size_of::<u16>()) {
-            return Err(invalid_data());
-        }
-        let record_end = header_end
-            .checked_add(name_bytes)
-            .ok_or_else(invalid_data)?;
-        if record_end > bytes.len() {
-            return Err(invalid_data());
-        }
-        let next_offset = if next == 0 {
-            None
-        } else {
-            if next < NAME_OFFSET + name_bytes {
-                return Err(invalid_data());
-            }
-            let next_offset = offset.checked_add(next).ok_or_else(invalid_data)?;
-            if next_offset > bytes.len() {
-                return Err(invalid_data());
-            }
-            Some(next_offset)
-        };
-        request.work(u64::try_from(name_bytes).map_err(|_| overflow(request))?)?;
-        let name = &bytes[header_end..record_end];
-
+    for_each_record(request, bytes, |name, _| {
         if is_source_name(name) {
             let decoded = decoded_name(request, name)?;
             if decoded.valid {
@@ -688,12 +627,55 @@ fn parse_batch(
                 invalid_candidates.push(request, name, decoded.utf8_bytes)?;
             }
         }
+        Ok(())
+    })
+}
 
-        let Some(next_offset) = next_offset else {
+fn parse_discovery_batch(
+    request: &CompilerRequest,
+    bytes: &[u8],
+    base: &Path,
+    invalid_candidates: &mut InvalidCandidates,
+    visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
+) -> Result<(), EntryError> {
+    for_each_record(request, bytes, |name, attributes| {
+        if is_dot_name(name) || attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Ok(());
-        };
-        offset = next_offset;
-    }
+        }
+        if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            let decoded = decoded_name(request, name)?;
+            if !decoded.valid {
+                return Err(invalid_data());
+            }
+            let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
+            visit(DiscoveryEntry::Directory(path))?;
+        } else if attributes & FILE_ATTRIBUTE_DEVICE == 0 && is_source_name(name) {
+            let decoded = decoded_name(request, name)?;
+            if decoded.valid {
+                let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
+                visit(DiscoveryEntry::Source(path))?;
+            } else {
+                invalid_candidates.push(request, name, decoded.utf8_bytes)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn file_key_name(bytes: &[u8]) -> impl Iterator<Item = char> + '_ {
+    char::decode_utf16(wide_units(bytes))
+        .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .map(|character| character.to_ascii_lowercase())
+}
+
+fn wide_units(bytes: &[u8]) -> impl Iterator<Item = u16> + Clone + '_ {
+    bytes
+        .chunks_exact(size_of::<u16>())
+        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+}
+
+fn invalid_data() -> EntryError {
+    EntryError::Io(std::io::Error::from_raw_os_error(ERROR_INVALID_DATA as i32))
 }
 
 fn reject_invalid_candidates(
@@ -713,12 +695,10 @@ fn reject_invalid_candidates(
     )))
 }
 
-fn parse_discovery_batch(
+fn for_each_record(
     request: &CompilerRequest,
     bytes: &[u8],
-    base: &Path,
-    invalid_candidates: &mut InvalidCandidates,
-    visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
+    mut visit: impl FnMut(&[u8], u32) -> Result<(), EntryError>,
 ) -> Result<(), EntryError> {
     let mut offset = 0usize;
     loop {
@@ -753,53 +733,13 @@ fn parse_discovery_batch(
             Some(next_offset)
         };
         request.work(u64::try_from(name_bytes).map_err(|_| overflow(request))?)?;
-        let name = &bytes[header_end..record_end];
-
-        if !is_dot_name(name) && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-            if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                let decoded = decoded_name(request, name)?;
-                if !decoded.valid {
-                    return Err(invalid_data());
-                }
-                let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
-                visit(DiscoveryEntry::Directory(path))?;
-            } else if attributes & FILE_ATTRIBUTE_DEVICE == 0 && is_source_name(name) {
-                let decoded = decoded_name(request, name)?;
-                if decoded.valid {
-                    let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
-                    visit(DiscoveryEntry::Source(path))?;
-                } else {
-                    invalid_candidates.push(request, name, decoded.utf8_bytes)?;
-                }
-            }
-        }
+        visit(&bytes[header_end..record_end], attributes)?;
 
         let Some(next_offset) = next_offset else {
             return Ok(());
         };
         offset = next_offset;
     }
-}
-
-fn file_key_name(bytes: &[u8]) -> impl Iterator<Item = char> + '_ {
-    char::decode_utf16(wide_units(bytes))
-        .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .map(|character| character.to_ascii_lowercase())
-}
-
-fn wide_units(bytes: &[u8]) -> impl Iterator<Item = u16> + Clone + '_ {
-    bytes
-        .chunks_exact(size_of::<u16>())
-        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-}
-
-fn invalid_data() -> EntryError {
-    EntryError::Io(std::io::Error::from_raw_os_error(ERROR_INVALID_DATA as i32))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let value = bytes.get(offset..offset + size_of::<u32>())?;
-    Some(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
 fn is_source_name(name: &[u8]) -> bool {
@@ -862,6 +802,11 @@ fn materialize_path(
 
 fn is_dot_name(name: &[u8]) -> bool {
     matches!(name, [b'.', 0] | [b'.', 0, b'.', 0])
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let value = bytes.get(offset..offset + size_of::<u32>())?;
+    Some(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
 fn read_u16(bytes: &[u8], index: usize) -> Option<u16> {
