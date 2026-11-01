@@ -42,12 +42,6 @@ impl Patterns<'_, '_> {
             self.refutable_binder(span)?;
             return Ok(());
         }
-        if matches!(self.mode, Mode::Binder { .. })
-            && (segments.len() != 1
-                || (args.is_some() && matches!(self.checker.shallow(expected)?, Ty::Enum(..))))
-        {
-            self.refutable_binder(span)?;
-        }
         let scrutinee = self.checker.shallow(expected)?;
 
         if segments.len() == 2 {
@@ -311,6 +305,7 @@ impl Patterns<'_, '_> {
         expected: &Ty,
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
+        self.refutable_binder(self.checker.ast.pat(pat).span)?;
         if self.checker.sealed_enum(enumeration, variant.span)? {
             self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             return Ok(());

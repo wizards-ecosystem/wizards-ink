@@ -1,0 +1,17 @@
+pub struct Point {
+    x: Int
+    y: Int
+}
+
+pub enum Shape {
+    Circle(Int)
+    Empty
+}
+
+pub fn point() -> Point {
+    Point(x: 1, y: 2)
+}
+
+pub fn shape() -> Shape {
+    Shape.Empty
+}

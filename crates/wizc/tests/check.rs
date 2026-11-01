@@ -1738,6 +1738,31 @@ fn a_module_overload_walks_its_first_argument_once() {
 }
 
 #[test]
+fn a_binder_is_refutable_only_where_it_selects_a_variant() {
+    let geometry = include_str!(
+        "fixtures/embedded/programs/check/a_binder_is_refutable_only_where_it_selects_a_variant-01.wzi"
+    );
+    let imported_struct = include_str!(
+        "fixtures/embedded/programs/check/a_binder_is_refutable_only_where_it_selects_a_variant-02.wzi"
+    );
+    assert_eq!(
+        imported_module_codes(("geometry", geometry), imported_struct),
+        Vec::<String>::new()
+    );
+    let imported_variant = include_str!(
+        "fixtures/embedded/programs/check/a_binder_is_refutable_only_where_it_selects_a_variant-03.wzi"
+    );
+    assert_eq!(
+        imported_module_codes(("geometry", geometry), imported_variant),
+        ["refutable-binder"]
+    );
+    let open_scrutinee = checked_codes(include_str!(
+        "fixtures/embedded/programs/check/a_binder_is_refutable_only_where_it_selects_a_variant-04.wzi"
+    ));
+    assert_eq!(code_count(&open_scrutinee, "refutable-binder"), 1);
+}
+
+#[test]
 fn opaque_copy_contract_is_checked_at_the_declaration() {
     let source = include_str!(
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"
