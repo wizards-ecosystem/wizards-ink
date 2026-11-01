@@ -4,8 +4,9 @@ mod phases;
 
 use super::*;
 
-use std::hash::BuildHasherDefault;
+use std::hash::{BuildHasher, BuildHasherDefault, RandomState};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
 
 use crate::ast::Module;
 use crate::compiler_control::{CompilerLimits, LOGICAL_SLOT_BYTES};
@@ -17,6 +18,8 @@ use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree};
+
+use super::plan::validate_node;
 
 pub(super) const SCHEDULES: [Schedule; 3] = [Schedule::Cold, Schedule::Warm, Schedule::Mixed];
 
@@ -97,7 +100,6 @@ impl Fixture {
             .publish(Arc::clone(node));
     }
 
-    /// A one-module program over `module`, owned by the fixture's root.
     fn program_of(&self, module: ModuleHandle) -> ProgramHandle {
         self.store
             .retain_program(&self.control, self.root.root(), &[module], 0, None)

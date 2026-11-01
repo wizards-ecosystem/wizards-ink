@@ -227,9 +227,7 @@ fn colliding_programs_share_a_bucket_and_resolve_by_their_module_handles() {
     let second = insert_program(&mut colliding, &budget, &[b]);
     assert_ne!(first, second);
     assert_eq!(colliding.buckets.len(), 1);
-    // The fingerprint and bucket lookup, the first program's visit, resolution
-    // and differing comparison, then the slot's retirement and the existing
-    // bucket's lookup; the slot and bucket already have room.
+    // Fingerprint and bucket lookup, the first program's visit and comparison, then the slot.
     assert_eq!(
         budget.usage(),
         usage(
@@ -345,7 +343,6 @@ fn a_check_cell_reads_for_one_unit_and_publishes_once_into_a_live_program() {
         Some(CompilerError::Invalidated)
     );
     assert_eq!(refused.poll(), Err(CompilerError::Invalidated));
-    // The test's and the cell's.
     assert_eq!(Arc::strong_count(&checked), 2);
     let Fixture {
         control: setup,
@@ -456,9 +453,6 @@ fn cancellation_or_a_panic_while_a_check_cell_is_leased_leaves_it_as_it_was() {
     }
 }
 
-/// A release frees one record per lease and drops what the record held only
-/// once that lease is back: every lease returns while the results of the
-/// record it freed are alive, and none is alive when the release is over.
 #[test]
 fn a_release_returns_the_lease_before_dropping_what_a_freed_record_held() {
     let fixture = Fixture::new();
