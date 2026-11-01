@@ -616,7 +616,8 @@ impl Vm<'_> {
             .ownership
             .retire(&mut self.task_mut(self.current).depth);
         if self.frames.len() > target_depth {
-            let cursor = self.unwind_cursor(frame.call_site);
+            let mut cursor = self.unwind_cursor(frame.call_site);
+            self.adopt_frame_cleanup(&mut cursor, target_depth);
             *self.active_cursor_mut() = cursor;
             return None;
         }
@@ -805,6 +806,37 @@ impl Vm<'_> {
         }
     }
 
+    /// Moves what the top frame's interrupted cleanup still owes onto the cursor unwinding it.
+    fn adopt_frame_cleanup(&mut self, cursor: &mut FrameUnwind, target_depth: usize) {
+        let frame = self.frames.last_mut().expect("frame being unwound");
+        let Some(cleanup) = frame.cleanup.take() else {
+            return;
+        };
+        if let Some(failure) = frame.deferred.take() {
+            self.suppress_above(*failure, target_depth);
+        }
+        if let (Some(collector), Some(anchor)) = (&mut self.coverage, cleanup.pending_call) {
+            let unwind = self.unwind.as_ref().expect("active unwind");
+            collector.observe_panic(anchor, "boundary", Some(&unwind.primary.cause));
+        }
+        cursor.leaves = cleanup.leaves;
+        cursor.observations = cleanup.observations;
+        cursor.arg = cleanup.arg;
+        if let CleanupAfter::Delivery {
+            value, ownership, ..
+        } = cleanup.after
+        {
+            ownership.retire(&mut self.task_mut(self.current).depth);
+            let undelivered = cleanup_values(value.into_iter().collect(), &self.checked.world);
+            cursor.observations.extend(self.cleanup_observations(
+                cursor.anchor,
+                crate::vm::coverage::CleanupMode::Delivery,
+                &undelivered,
+            ));
+            cursor.leaves.extend(undelivered);
+        }
+    }
+
     fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
         let frame = self.frames.last_mut().expect("an unstarted frame");
         let declared = &self.program.body(frame.body).captures;
@@ -826,9 +858,9 @@ impl Vm<'_> {
             .coverage
             .as_ref()
             .map(|_| ObservedFailure::of(&failure));
-        let unwind = self.unwind.as_mut().expect("active unwind");
-        attach_failure(&mut unwind.primary, failure);
-        let cursor = self.entry_unwind_cursor(site);
+        self.suppress_above(failure, target_depth);
+        let mut cursor = self.entry_unwind_cursor(site);
+        self.adopt_frame_cleanup(&mut cursor, target_depth);
         let unwind = self.unwind.as_mut().expect("active unwind");
         unwind.contexts.push(UnwindContext {
             observed_failure,
@@ -837,6 +869,18 @@ impl Vm<'_> {
             cursor,
         });
         unwind.waiting = None;
+    }
+
+    /// A frame still holding a failure above `target_depth` reports this one under it.
+    fn suppress_above(&mut self, failure: Panic, target_depth: usize) {
+        let holder = self.frames[target_depth..]
+            .iter_mut()
+            .rev()
+            .find_map(|frame| frame.deferred.as_deref_mut());
+        match holder {
+            Some(holder) => attach_failure(holder, failure),
+            None => self.suppress_on_primary(failure),
+        }
     }
 
     fn suppress_on_primary(&mut self, failure: Panic) {

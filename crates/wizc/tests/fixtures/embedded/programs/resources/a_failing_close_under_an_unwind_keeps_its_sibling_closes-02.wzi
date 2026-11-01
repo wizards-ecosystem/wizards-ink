@@ -1,0 +1,33 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            panic("close failed {name}")
+        }
+    }
+}
+
+resource Holder {
+    name: String
+}
+
+fn close(holder: Holder) uses io {
+    match holder {
+        Holder(name: name) => {
+            let failure: Result<Int, (Ledger, Fragile)> = Err(
+                (Ledger(name: "kept {name}"), Fragile(name: name)),
+            )
+            let _ = failure.unwrap()
+        }
+    }
+}
+
+fn main() uses io {
+    let guard = Ledger(name: "guard")
+    let holder = Holder(name: "held")
+    panic("primary")
+}

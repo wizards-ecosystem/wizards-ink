@@ -1,0 +1,34 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            panic("close failed {name}")
+        }
+    }
+}
+
+resource Pair {
+    first: Ledger
+    second: Fragile
+    third: Fragile
+}
+
+fn close(pair: Pair) uses io {
+    match pair {
+        Pair(first: first, second: second, third: third) => print("closing pair")
+    }
+}
+
+fn main() uses io {
+    let guard = Ledger(name: "guard")
+    let pair = Pair(
+        first: Ledger(name: "first"),
+        second: Fragile(name: "second"),
+        third: Fragile(name: "third"),
+    )
+    panic("primary")
+}

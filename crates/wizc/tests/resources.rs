@@ -2119,6 +2119,56 @@ fn a_failing_close_unwinds_its_own_locals_before_later_owners() {
 }
 
 #[test]
+fn a_failing_close_under_an_unwind_keeps_its_sibling_closes() {
+    let (out, panic) = both_outputs(include_str!(
+        "fixtures/embedded/programs/resources/a_failing_close_under_an_unwind_keeps_its_sibling_closes-01.wzi"
+    ));
+    assert_eq!(
+        out,
+        "closing pair
+closing third
+closing second
+closed first
+closed guard
+"
+    );
+    assert!(
+        panic.starts_with(
+            "panic: primary
+"
+        ),
+        "{panic}"
+    );
+    for name in ["third", "second"] {
+        assert!(
+            panic.contains(&format!("suppressed panic: close failed {name}")),
+            "{panic}"
+        );
+    }
+    let (out, panic) = both_outputs(include_str!(
+        "fixtures/embedded/programs/resources/a_failing_close_under_an_unwind_keeps_its_sibling_closes-02.wzi"
+    ));
+    assert_eq!(
+        out,
+        "closing held
+closed kept held
+closed guard
+"
+    );
+    assert!(
+        panic.starts_with(
+            "panic: primary
+"
+        ),
+        "{panic}"
+    );
+    assert!(
+        panic.contains("suppressed panic: close failed held"),
+        "{panic}"
+    );
+}
+
+#[test]
 fn arithmetic_statement_traps_close_live_resources() {
     for body in [
         include_str!(
