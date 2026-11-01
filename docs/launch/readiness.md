@@ -14,7 +14,7 @@ qualification; all three gates below remain unchanged.
 
 The first public launch follows Gate 2. Gate 2 follows Gate 1, the Foundation and
 Bootstrap Baseline, and the v0.4 self-hosting fixed point: the staged-stability decision
-D18 in the [godfile record](../research/archive/godfile-2026-09-03.md) and
+D18 in the [retired planning record](../research/archive/godfile-2026-09-03.md) and
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). The version label is
 secondary. Launch only when a person on a clean supported machine can:
 
@@ -28,13 +28,13 @@ secondary. Launch only when a person on a clean supported machine can:
 7. build the self-hosted compiler through A, B, and C from the release artifact and
    confirm that B and C match.
 
-This gate makes the most distinctive claim tangible and connects language semantics to
-the supply-chain problem. Launching earlier would expose substantial compiler work but
-leave the central story as a promise. The preview is one concentrated proof: installable
+At this gate a reader can run the whole authority path on a real package, from inferred
+effects through approval to a denied operation. Launching earlier would expose substantial
+compiler work but leave that path as a promise. The preview ships as one package: installable
 artifacts, the self-hosted compiler, the package and authority demonstration, a backend
 system, the algorithm corpus, and the governance surface arrive together, and repository
 visibility and the promoted preview release are one coordinated change, so there is no
-dead public repository phase (G-115 in the godfile record).
+dead public repository phase (G-115).
 
 [ROADMAP.md](../../ROADMAP.md#program-map) owns the milestone scope and may change
 through the ADR process. This document does not add an engineering requirement to that
@@ -50,10 +50,20 @@ one immutable commit. Nothing about Gate 1 is a public action.
 
 ### Law and surface
 
+D01 to D18 are the eighteen owner decisions of the retired planning record. M0 and M1 hold
+evidence these boxes read, and the boxes stay unticked until the owner reads it against
+them: the [reconciliation record](../research/godfile-reconciliation-2026-09-04.md) maps
+each decision to its current records, and the
+[M1 declaration](../research/milestone-declarations-2026-10-29.md) holds G-040 to G-045,
+the six forms, and G-046 to G-052, the interfaces, effect rows, numerics, `Bytes`, and
+`Transfer`.
+
 - [ ] Every decision D01 to D18 is represented by a current ADR or an explicit
   reaffirmation.
 - [ ] Spec, design documents, Core, examples, generated corpus, and formatter agree.
-- [ ] The six D17 changes are implemented and migration-tested.
+- [ ] The six changes of decision D17
+  ([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)) are
+  implemented and migration-tested.
 - [ ] Interfaces, effect rows, systems numerics, `Bytes`, and `Transfer` are usable in
   real programs.
 - [ ] No unresolved foundational question is hidden in a shipping feature.
@@ -68,7 +78,7 @@ one immutable commit. Nothing about Gate 1 is a public action.
   ([declaration](../research/milestone-declarations-2026-10-29.md)).
 - [ ] Compiler service scale meets the Tier B thresholds at 1M lines published in
   [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds); Tier A at
-  100K lines is G-028's own acceptance and opens the M1 surface batch.
+  100K lines was G-028's own acceptance and opened the M1 surface batch.
 - [x] Independent semantic-preservation checks cover every active lowering boundary
   under the pass contracts G-023 names: G-023 is held
   ([declaration](../research/milestone-declarations-2026-10-29.md)).
@@ -89,6 +99,9 @@ one immutable commit. Nothing about Gate 1 is a public action.
   authority diffs and addresses it through integrity and provenance policy.
 
 ### Crucibles
+
+A crucible is a demanding program the language must serve before the baseline; G-110 names
+the four permanent ones.
 
 - [ ] The algorithm corpus breadth and quality threshold holds, with a complete
   [WZAUDIT](../../evals/leetcode/README.md) catalog disposition, reviewed solutions,
@@ -268,7 +281,7 @@ moves alone. Flipping visibility is therefore one change, not a setting:
 
 ## Gate 3: 1.0 stability
 
-Gate 3 closes milestone M7. Wizzy 1.0 is not "the compiler compiled itself." It is the
+Gate 3 closes milestone M7. A self-hosted compiler does not establish it: Wizzy 1.0 is the
 point where the language has survived:
 
 - [ ] multiple substantial backend systems and long-running operations;
@@ -296,7 +309,8 @@ At 1.0:
 
 ## Strongly preferred before Beat 1
 
-These improve conversion and trust but may ship shortly after launch if the absence is
+Beat 1 is the first public announcement, made at Gate 2
+([news beats](news-beats.md#beat-1-public-introduction)). These items improve conversion and trust but may ship shortly after launch if the absence is
 prominent and the core path is still excellent:
 
 - [ ] Native artifacts are exercised on Linux, macOS, and Windows rather than merely
@@ -360,8 +374,8 @@ Create a retained launch record beside the release notes. It must contain:
 Stop rather than announce if any core demo requires local uncommitted changes, the
 published artifact differs from the tested artifact, authority can be bypassed in the
 documented path, a supported target fails installation, an important claim lacks a
-source, or the maintainer cannot personally staff community discussion. A date, embargo,
-or scheduled post never overrides a failed gate.
+source, or the maintainer cannot personally staff community discussion. A failed gate stops the
+announcement, and no date, embargo, or scheduled post overrides it.
 
 ## Synchronization
 

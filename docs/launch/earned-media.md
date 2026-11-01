@@ -1,6 +1,6 @@
 # Earned-media strategy
 
-The campaign is an evaluation sequence, not an announcement blast. Public proof comes
+The campaign is an evaluation sequence, not an announcement blast. Public evidence comes
 first; community discussion and editorial attention are consequences of a result that
 other people can test.
 
@@ -145,11 +145,13 @@ for missing prior art.
 
 **Are the benchmarks credible?**
 
-Lead with the limitations: seven purpose-built memory workloads, five samples, one
-Windows machine, paired Go programs, and a source-bound schema-3 record whose ratios are
-stated once in [RESULTS.md](../../benchmarks/memory/RESULTS.md) and quoted with their
-caveat in the [claims matrix](claims.md). Link raw JSON, both sources, runner, environment
-and every row. The record validates the project's gate, not general superiority.
+Lead with the limitations: seven purpose-built memory workloads, five samples per record,
+one machine per record, paired Go programs, and source-bound schema-3 records whose ratios
+are stated once in [RESULTS.md](../../benchmarks/memory/RESULTS.md) and quoted with their
+caveat in the [claims matrix](claims.md). At `80cf76c`, the latest retained revision, the
+project's gate is not held on the reference machine. Link raw JSON, both sources, runner,
+environment and every row. A record measures the project's gate on one machine, not general
+superiority.
 
 **Is the language sound or formally verified?**
 

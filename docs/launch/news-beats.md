@@ -36,7 +36,8 @@ matched Register or InfoQ tip is optional, not a launch dependency.
 - an attempted excess operation that is rejected safely;
 - authority model, escape boundaries, unknown/top behavior and known limitations;
 - current platform and backend matrix;
-- exact retained schema-3 benchmark record, presented as a scoped engineering gate;
+- exact retained schema-3 benchmark record, presented as a scoped engineering gate with
+  every row that misses it;
 - the bootstrap graph, the A, B, and C hashes, the stage-0 seed, and the clean-machine
   fixed-point transcript, with the Rust substrate that remains named
   ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md));
@@ -90,10 +91,10 @@ edit directly.
 **Do not announce yet:** long-term source compatibility, editions, ecosystem adoption, or
 1.0 unless separately true.
 
-## Beat 3: technical proof
+## Beat 3: a reproducible technical result
 
 **Roadmap trigger:** a retained result that answers one sharp question with a stable
-method. Candidate order is capability-security proof first, query/compiler architecture
+method. Candidate order is a capability-security result first, query/compiler architecture
 second, performance third. Choose one, not a mixed victory lap.
 
 **What must be true:** The question, threat or performance model, baseline, corpus,

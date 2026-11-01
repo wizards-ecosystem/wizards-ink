@@ -188,7 +188,7 @@ data starts from zero: research on low-resource languages finds models cannot wr
 them without either pre-training-scale investment or strong inference-time context
 ([no-resource languages study](https://arxiv.org/abs/2606.16827)). Wizzy cannot buy
 the former. It is unusually well equipped for the latter, because the compiler was
-built to answer questions: typed holes, `expected_type`, `allowed_effects`, `fits`,
+built to answer questions: typed holes, `expectedType`, `allowedEffects`, `fits`,
 `wzi explain`, and the MCP surface already exist at their tested scope.
 
 Two evidence-backed constraints frame everything below:

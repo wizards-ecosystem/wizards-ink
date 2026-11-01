@@ -6,8 +6,9 @@ authorize publishing the repository, contacting anyone, or claiming roadmap work
 complete.
 
 Status-sensitive statements here were checked against the private repository on
-2026-09-04. [ROADMAP.md](../../ROADMAP.md#program-map) remains the engineering source of
-truth. The public-documentation pass must refresh HEAD-sensitive facts before
+2026-11-01. [STATUS.md](../../STATUS.md) owns implementation state and
+[ROADMAP.md](../../ROADMAP.md#program-map) owns sequence and acceptance. The
+public-documentation pass must refresh HEAD-sensitive facts before
 publication, and the release owner must repeat the checks in
 [launch readiness](readiness.md) at the candidate release SHA.
 
@@ -20,7 +21,9 @@ to [vision.md](../vision.md); [positioning](positioning.md) owns public vocabula
 Prepare privately until [Gate 2](readiness.md#gate-2-public-preview), after the Foundation
 and Bootstrap Baseline and the self-hosting fixed point. At that gate, publish the
 repository, verified artifacts, documentation, and demonstration together. Version numbers
-alone do not establish readiness.
+alone do not establish readiness. Public attention then follows beats, each one an
+externally verifiable event; [news beats](news-beats.md) names five, starting with Beat 1
+at Gate 2.
 
 The [maintainer decisions](#maintainer-decisions) below record channel, timing, disclosure,
 and funding recommendations with their evidence. Between announcements, follow the
@@ -69,7 +72,7 @@ plans; they authorize no publication or outreach.
 acceptance. This directory owns launch eligibility, messaging constraints, and outreach
 evidence. When the roadmap marks
 Gate 1, the fixed point, Gate 2, a public language-level transition, a retained technical
-proof, or external adoption as held, the release owner updates the corresponding news
+result, or external adoption as held, the release owner updates the corresponding news
 beat and claims rows in the same change. Before any public action, that owner also
 re-verifies community rules and submission routes whose verification date is older than
 30 days.
@@ -93,7 +96,7 @@ the maintainer rather than hidden assumptions:
 | ATTN-10 | Is private external review required before Beat 1? | Gate 1 requires external private reviewers to complete install and use tasks without maintainer rescue. Repeating the authority demo with two consenting readers on the preview candidate is strongly preferred. | [Gate 1 crucibles](readiness.md#crucibles) and [preview rehearsal](readiness.md#strongly-preferred-before-beat-1) |
 | ATTN-11 | What authenticates Beat 1 artifacts? | Checksums plus the existing release attestation are acceptable if clean-machine verification passes. Add a separate signing identity only through an explicit release-policy decision; do not claim signatures that do not exist. | [Release gate](readiness.md#installation-releases-and-platforms) |
 | ATTN-12 | What community and governance surface launches? | Publish the real single-maintainer decision process, a private security-report route, issues, and at most one durable discussion venue. Do not open chat until named moderation capacity exists. | [Contributor readiness](readiness.md#contributor-and-community-readiness) |
-| ATTN-13 | Which result becomes Beat 3? | Prefer a capability-security result if its model and independent reproduction are ready; otherwise choose the query-compiler result. Never announce a mixed or incomplete proof package. | [Beat 3](news-beats.md#beat-3-technical-proof) |
+| ATTN-13 | Which result becomes Beat 3? | Prefer a capability-security result if its model and independent reproduction are ready; otherwise choose the query-compiler result. Never announce a mixed or incomplete result package. | [Beat 3](news-beats.md#beat-3-a-reproducible-technical-result) |
 | ATTN-14 | Does the press kit use personal attribution or a photo? | Use a factual maintainer biography. A photo is optional and included only with the maintainer's affirmative choice. | [Media assets](press-kit.md#media-assets) |
 | ATTN-15 | What runs between beats? | The adoption system: feature-led release posts on a steady cadence, an RSS devlog, one community venue, a maintained contributor ladder, and honest annual numbers. | [Adoption system](adoption.md) |
 | ATTN-16 | What is the zero-install first touch if the browser playground is not ready at Beat 1? | A tested broken-program exercise repository in the Ziglings style. The playground remains strongly preferred and must run the release it claims to demonstrate. | [Funnel](adoption.md#the-funnel) |

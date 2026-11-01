@@ -88,9 +88,11 @@ Publish:
 ### Performance record
 
 Link the retained [memory results](../../benchmarks/memory/RESULTS.md), raw schema-3
-JSON, full sources and runner. A release summary states that the current retained
-record is five samples on one Windows machine and lists all seven ratios, including
-results where Wizzy is slower than the paired Go workload. If additional platforms are measured, keep
+JSON, full sources and runner. A release summary names the record measured at the release
+SHA, its machine and its sample count, and lists all seven ratios, including rows that miss
+the 1.5x gate and results where Wizzy is slower than the paired Go workload. The latest
+retained records, at `80cf76c` on the laptop reference machine, do not hold that gate
+([claims matrix](claims.md)). If additional platforms are measured, keep
 separate raw records and never average unlike machines into a headline.
 
 ### Comparison guide
