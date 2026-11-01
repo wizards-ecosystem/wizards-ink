@@ -346,6 +346,37 @@ fn joins_retain_each_reaching_representation_and_dead_code_is_not_a_value_fact()
 }
 
 #[test]
+fn a_whole_local_write_ends_what_the_verifier_knew_of_the_local() {
+    let tuple_write = Op::TupleWrite(Root::Local(0), 0, 1, 1, OwnershipClass::None);
+    let path_write = Op::WritePath(
+        Place {
+            root: Root::Local(0),
+            path: 0,
+        },
+        Operand::local(1, Mode::Copy),
+    );
+    for write in [tuple_write, path_write] {
+        let mut case = program(
+            vec![
+                Op::Int(0, 1),
+                Op::Tuple(1, 2, 0),
+                write,
+                Op::AddFloat(2, 0, 0),
+                Op::Return(2),
+            ],
+            3,
+        );
+        case.paths.push(vec![Proj::Field(0)]);
+        case.bodies[0].result_ownership[1] = OwnershipClass::Counted;
+        assert_eq!(
+            super::verify(&case),
+            Ok(()),
+            "a stale Int fact refused a Float read"
+        );
+    }
+}
+
+#[test]
 fn opcode_result_lifetime_and_return_annotations_are_checked_independently() {
     for mutation in 0..4 {
         let mut valid = program(vec![Op::Int(0, 1), copy(1, 0), Op::Return(1)], 2);

@@ -270,7 +270,9 @@ fn transfer(program: &Program, body: &Body, watched: &BTreeSet<Reg>, state: &mut
         output = scalar(kind);
     }
     match op {
-        Op::Release(reg) => {
+        Op::Release(reg)
+        | Op::WritePath(local_place!(reg), _)
+        | Op::TupleWrite(Root::Local(reg), 0, ..) => {
             state.remove(&reg);
         }
         Op::Cleanup(_, plan) => {
