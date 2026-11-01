@@ -397,6 +397,21 @@ fn a_caret_is_as_wide_as_the_characters_it_covers() {
 }
 
 #[test]
+fn every_line_terminator_the_spec_names_ends_a_line() {
+    for source in ["first\nwrong", "first\r\nwrong", "first\rwrong"] {
+        let start = source.find("wrong").expect("in the source") as u32;
+        let rendered = render(
+            &Diagnostic::error("test", Span::new(start, start + 5), "here"),
+            "main.wzi",
+            source,
+        )
+        .unwrap();
+        assert!(rendered.contains("main.wzi:2:1"), "{source:?}: {rendered}");
+        assert!(rendered.contains("2 | wrong"), "{source:?}: {rendered}");
+    }
+}
+
+#[test]
 fn a_long_line_is_windowed_around_the_span() {
     let line = format!("let x = {}wrong", " ".repeat(4000));
     let start = line.find("wrong").expect("in the line") as u32;

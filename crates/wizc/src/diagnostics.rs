@@ -192,7 +192,9 @@ impl SourceIndex {
                 .checked_add(character.len_utf8())
                 .ok_or_else(|| budget.overflow_error())?;
             let end = u32::try_from(offset).map_err(|_| budget.overflow_error())?;
-            if character == '\n' {
+            if character == '\n'
+                || (character == '\r' && source.as_bytes().get(offset) != Some(&b'\n'))
+            {
                 push_admitting_shell(budget, &mut index.newlines, &mut newline_capacity, end)?;
             } else if !character.is_ascii() {
                 excess_utf16 = excess_utf16
