@@ -303,7 +303,12 @@ pub(in crate::project) fn open_file_follow(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<cap_std::fs::File, EntryError> {
-    open_path(request, path, libc::O_RDONLY | libc::O_CLOEXEC).map(cap_std::fs::File::from_std)
+    open_path(
+        request,
+        path,
+        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK,
+    )
+    .map(cap_std::fs::File::from_std)
 }
 
 pub(in crate::project) fn open_file_nofollow(
@@ -313,7 +318,7 @@ pub(in crate::project) fn open_file_nofollow(
     open_path(
         request,
         path,
-        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
     )
     .map(cap_std::fs::File::from_std)
 }

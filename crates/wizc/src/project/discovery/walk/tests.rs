@@ -303,3 +303,36 @@ fn recursive_directory_links_are_not_followed() {
     sources.retire_with_request(&request).unwrap();
     request.try_publish().unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_behind_a_source_name_is_refused_without_waiting_for_a_writer() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new("fifo");
+    let fifo = fixture.path.join("pipe");
+    let link = fixture.path.join("link.wzi");
+    let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is retained and NUL terminated for the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    symlink_file(&fifo, &link).unwrap();
+
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let named = CompilerRequest::new(CompilerProfile::default());
+        let error =
+            discover_format_sources_with_request(&named, std::slice::from_ref(&link)).unwrap_err();
+        let opened = CompilerRequest::new(CompilerProfile::default());
+        let file = access::open_file_nofollow(&opened, &fifo).unwrap();
+        let regular = access::file_is_regular(&opened, &file).unwrap();
+        done.send((error, regular)).unwrap();
+    });
+    let (error, regular) = finished
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("opening a FIFO waited for a writer");
+    let CompilerError::Load(load) = error else {
+        panic!("a named FIFO is a load error: {error:?}")
+    };
+    assert_eq!(load.code, "not-regular-file");
+    assert!(!regular);
+}
