@@ -633,7 +633,6 @@ pub(super) fn emit_cleanup(
     }
     let zero = builder.ins().iconst(types::I64, 0);
     store_reg(builder, regs, dst, zero, ScalarKind::Unit);
-    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
 }
 
 pub(super) fn emit_release_register(
