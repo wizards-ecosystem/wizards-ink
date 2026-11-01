@@ -1,4 +1,4 @@
-use crate::api::{CallableFacts, Hover, Location, module_id, narrower};
+use crate::api::{CallableFacts, Hover, Location, module_id};
 use crate::ast::ExprId;
 use crate::check::effects::EffectSet;
 use crate::check::types::{
@@ -11,6 +11,8 @@ use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, append_owned_text, copy_owned_text, format_owned_text, text_eq,
     u64_len,
 };
+
+use crate::span::Span;
 
 use super::texts::{append_temporary_text, dedup_sorted_texts};
 use super::{
@@ -733,4 +735,8 @@ impl Projection<'_, '_> {
             ),
         })
     }
+}
+
+fn narrower(left: Span, right: Span) -> bool {
+    left.end - left.start <= right.end - right.start
 }

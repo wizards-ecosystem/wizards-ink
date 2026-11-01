@@ -12,13 +12,11 @@ pub(super) use members::{finish_members, finish_qualifier_members, sort_member_n
 pub(super) use symbols::append_symbol;
 
 use crate::api::positions::Index;
-use crate::api::{
-    FnEffects, HoleAt, HoleContext, Hover, Location, ProgramView, Session, StructId, Symbol,
-};
+use crate::api::{FnEffects, HoleAt, HoleContext, Hover, Location, ProgramView, Session, Symbol};
 use crate::ast::{self, ExprId};
 use crate::check::CallTarget;
 use crate::check::types::Ty;
-use crate::check::types::{TypeNames, display_for_parent_in as materialize_display};
+use crate::check::types::{StructId, TypeNames, display_for_parent_in as materialize_display};
 use crate::check::world::ReceiverUse;
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,

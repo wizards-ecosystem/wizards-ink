@@ -43,7 +43,7 @@ use std::sync::Arc;
 use crate::RootDatabase;
 use crate::ast;
 use crate::check::Checked;
-use crate::check::types::{ModuleId, StructId};
+use crate::check::types::ModuleId;
 use crate::compiler_control::materialize::{
     Budget, OwnedText, RetirementPermit, format_owned_text, retire_owned_text, text_eq, u64_len,
 };
@@ -53,8 +53,6 @@ use crate::db::{ModuleFile, QueryCounts, Versions};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
-
-use member_access::{MapPlaceProjection, MemberQualifier};
 
 const HOLE: &str = "???";
 
@@ -1048,10 +1046,6 @@ fn copy_temporary_source_inputs(
 /// A source file's module id: the world numbers the std modules first.
 fn module_id(index: usize) -> ModuleId {
     ModuleId((index + crate::check::world::STD_MODULES) as u32)
-}
-
-fn narrower(a: Span, b: Span) -> bool {
-    a.end - a.start <= b.end - b.start
 }
 
 #[cfg(test)]

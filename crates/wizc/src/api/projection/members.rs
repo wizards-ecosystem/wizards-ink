@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
+use crate::api::member_access::{MapPlaceProjection, MemberQualifier};
 use crate::api::retirement::retire_symbol;
-use crate::api::{MapPlaceProjection, MemberQualifier, Symbol, SymbolKind, module_id};
+use crate::api::{Symbol, SymbolKind, module_id};
 use crate::ast::{self, ExprId};
 use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, ModuleId, Row, StructId, Ty};
