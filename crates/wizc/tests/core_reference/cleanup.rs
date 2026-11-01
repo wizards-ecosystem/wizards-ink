@@ -137,7 +137,7 @@ impl Machine {
                 *slot = Some(Failure {
                     primary: cause,
                     suppressed: Vec::new(),
-                })
+                });
             }
         }
     }

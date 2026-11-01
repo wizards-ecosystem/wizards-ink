@@ -232,13 +232,13 @@ fn every_hole_fit_shell_admission_preserves_abnormal_stops() {
             };
             match stop {
                 InjectedStop::Error => {
-                    assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                    assert!(matches!(run(), Err(CompilerError::Invalidated)));
                 }
                 InjectedStop::Cancel => {
-                    assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                    assert!(matches!(run(), Err(CompilerError::Cancelled)));
                 }
                 InjectedStop::Panic => {
-                    assert!(catch_unwind(AssertUnwindSafe(run)).is_err())
+                    assert!(catch_unwind(AssertUnwindSafe(run)).is_err());
                 }
             }
             assert_eq!(budget.admissions.get(), target);
@@ -261,10 +261,10 @@ fn every_hole_fit_shell_admission_preserves_abnormal_stops() {
                     assert_eq!(
                         budget.control.stop_reason(),
                         Some(CompilerError::Invalidated)
-                    )
+                    );
                 }
                 InjectedStop::Cancel => {
-                    assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled))
+                    assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
                 }
                 InjectedStop::Panic => assert_eq!(budget.control.stop_reason(), None),
             }
@@ -336,13 +336,13 @@ fn choice_owner_admissions_stop_before_choice_construction() {
         let run = || PrepaidChoice::exact(&Controlled(&budget), 7, "x");
         match stop {
             InjectedStop::Error => {
-                assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                assert!(matches!(run(), Err(CompilerError::Invalidated)));
             }
             InjectedStop::Cancel => {
-                assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                assert!(matches!(run(), Err(CompilerError::Cancelled)));
             }
             InjectedStop::Panic => {
-                assert!(catch_unwind(AssertUnwindSafe(run)).is_err())
+                assert!(catch_unwind(AssertUnwindSafe(run)).is_err());
             }
         }
         assert_eq!(budget.admissions.get(), 1);
@@ -487,10 +487,10 @@ fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
             let mut run = || frames.push(&meter, &candidate, &expected);
             match stop {
                 InjectedStop::Error => {
-                    assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                    assert!(matches!(run(), Err(CompilerError::Invalidated)));
                 }
                 InjectedStop::Cancel => {
-                    assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                    assert!(matches!(run(), Err(CompilerError::Cancelled)));
                 }
                 InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
             }

@@ -74,7 +74,7 @@ fn checked_messages(source: &str) -> Vec<String> {
         .collect()
 }
 
-/// Literal ranges are decided in lowering: the diagnostics [checked_codes] insists are absent.
+/// Literal ranges are decided in lowering: the diagnostics [`checked_codes`] insists are absent.
 fn literal_codes(source: &str) -> Vec<String> {
     let lexed = syntax::lex(source).unwrap();
     let parsed = syntax::parse(source).unwrap();

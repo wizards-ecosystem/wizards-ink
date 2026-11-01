@@ -1,3 +1,4 @@
+use wizc::execution::ExecutionProfile;
 use wizc::runtime::observations::{
     Backend, Category, Checkpoint, Collector, HostOperation, HostOutcome, Kind, Limits,
     Observation, ObservedDriver, Refusal, Timing, Wait,
@@ -76,13 +77,13 @@ impl RuntimeDriver for Witness {
         self.inner.now_ms()
     }
     fn sleep_ms(&mut self, v: u64) {
-        self.inner.sleep_ms(v)
+        self.inner.sleep_ms(v);
     }
     fn entropy(&mut self) -> u64 {
         self.inner.entropy()
     }
     fn request_exit(&mut self, v: u8) {
-        self.inner.request_exit(v)
+        self.inner.request_exit(v);
     }
     fn choose_task(&mut self, v: &[usize], n: u64) -> usize {
         self.inner.choose_task(v, n)
@@ -114,7 +115,7 @@ fn logical_collector(
         units,
         backend,
         47,
-        Default::default(),
+        ExecutionProfile::default(),
         Timing::Logical,
         limits,
     )
@@ -156,7 +157,7 @@ fn observed_run(
             &units,
             if tree { Backend::TreeWalk } else { Backend::Vm },
             47,
-            Default::default(),
+            ExecutionProfile::default(),
             timing,
             limits,
         ),
@@ -279,7 +280,7 @@ fn observed_natively(source: &str) -> Collector {
         &units,
         &wizc::authority::Launch::unflagged(&checked),
         &mut observed,
-        Default::default(),
+        ExecutionProfile::default(),
         Some(wizc::vm::NativeTier {
             program: &program,
             native: &native,
@@ -333,7 +334,7 @@ fn native_run(source: &str) -> (Collector, wizc::memory::RuntimeCounters) {
         &units,
         &launch,
         &mut observed,
-        Default::default(),
+        ExecutionProfile::default(),
         Some(wizc::vm::NativeTier {
             program: &program,
             native: &native,
@@ -662,7 +663,7 @@ fn native_continuations_report_actual_transitions_and_preserve_effects_and_costs
             &units,
             &launch,
             driver,
-            Default::default(),
+            ExecutionProfile::default(),
             Some(wizc::vm::NativeTier {
                 program: &program,
                 native: &native,
@@ -955,7 +956,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
             &[],
             Backend::Vm,
             47,
-            Default::default(),
+            ExecutionProfile::default(),
             Timing::Monotonic,
             Limits::default(),
         );

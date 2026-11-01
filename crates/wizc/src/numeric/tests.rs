@@ -253,7 +253,7 @@ fn floats_truncate_toward_zero_into_integers() {
     assert_eq!(FixedInt::from_float(IntKind::I8, -129.0), None);
     assert_eq!(FixedInt::from_float(IntKind::I64, 2f64.powi(63)), None);
     assert_eq!(
-        FixedInt::from_float(IntKind::U128, 3.402823669209385e38),
+        FixedInt::from_float(IntKind::U128, 3.402_823_669_209_385e38),
         None
     );
     assert_eq!(FixedInt::from_float(IntKind::U128, f64::NAN), None);
@@ -292,7 +292,7 @@ fn raw_float_transport_keeps_every_bit() {
     assert_eq!(RawFloat::from_f32(f32::NEG_INFINITY).to_string(), "-inf");
     assert_eq!(RawFloat::from_f32(0.1).to_string(), "0.1");
     assert_eq!(RawFloat::from_f64(0.1).to_string(), "0.1");
-    assert_eq!(RawFloat::from_f32(16777216.0).to_string(), "16777216.0");
+    assert_eq!(RawFloat::from_f32(16_777_216.0).to_string(), "16777216.0");
 }
 
 #[test]

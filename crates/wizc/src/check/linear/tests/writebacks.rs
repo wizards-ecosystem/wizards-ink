@@ -253,7 +253,7 @@ fn writeback_map_conflict_keeps_every_prepared_module_unpublished() {
 
 #[test]
 fn checked_writeback_facts_exclude_a_transferred_resource_temporary() {
-    let source = r#"
+    let source = r"
 resource Marker { value: Int }
 fn close(value: Marker) {
     match value { Marker(value: _) => {} }
@@ -265,7 +265,7 @@ fn main() {
     var count = 0
     transfer(Marker(value: 3), second: &second, count: &count, first: &first)
 }
-"#;
+";
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
     ])

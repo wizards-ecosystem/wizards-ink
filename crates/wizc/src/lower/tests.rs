@@ -1,6 +1,7 @@
 mod metering;
 
 use super::*;
+use crate::compiler_control::CompilerLimits;
 
 use std::collections::HashSet;
 
@@ -11,7 +12,7 @@ use crate::ast::{
 use crate::syntax::tree::{Child, Node};
 
 fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
-    crate::db::phase::with_test_meter(Default::default(), source, |meter, _| {
+    crate::db::phase::with_test_meter(CompilerLimits::default(), source, |meter, _| {
         lower_with_meter(source, lexed, tree, meter)
     })
     .0
@@ -24,7 +25,7 @@ fn with_lowerer<T>(
     tree: &SyntaxTree,
     work: impl FnOnce(&mut Lowerer<'_, '_, '_>) -> T,
 ) -> T {
-    crate::db::phase::with_test_meter(Default::default(), source, |meter, _| {
+    crate::db::phase::with_test_meter(CompilerLimits::default(), source, |meter, _| {
         let mut lowerer = Lowerer::new(source, lexed, tree, meter)?;
         lowerer.closure_owner = ItemId::Main;
         Ok(work(&mut lowerer))
@@ -34,7 +35,7 @@ fn with_lowerer<T>(
 }
 
 fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
-    crate::db::phase::with_test_meter(Default::default(), spec, |meter, _| {
+    crate::db::phase::with_test_meter(CompilerLimits::default(), spec, |meter, _| {
         text::parse_format_spec(meter, spec)
     })
     .0
@@ -42,7 +43,7 @@ fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
 }
 
 fn unescape(text: &str) -> String {
-    crate::db::phase::with_test_meter(Default::default(), text, |meter, _| {
+    crate::db::phase::with_test_meter(CompilerLimits::default(), text, |meter, _| {
         text::unescape(meter, text)
     })
     .0

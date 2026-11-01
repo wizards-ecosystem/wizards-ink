@@ -11,7 +11,7 @@ fn display_charges_text_growth_and_retains_unit_return_elision() {
                 Ok(())
             })
         },
-        |_| {},
+        |()| {},
     );
     let list = Ty::List(Box::new(Ty::Int));
     boundary(
@@ -23,7 +23,7 @@ fn display_charges_text_growth_and_retains_unit_return_elision() {
                 Ok(())
             })
         },
-        |_| {},
+        |()| {},
     );
     let function = Ty::Fn(
         Vec::new(),
@@ -39,7 +39,7 @@ fn display_charges_text_growth_and_retains_unit_return_elision() {
                 Ok(())
             })
         },
-        |_| {},
+        |()| {},
     );
     boundary(
         13,
@@ -50,7 +50,7 @@ fn display_charges_text_growth_and_retains_unit_return_elision() {
                 Ok(())
             })
         },
-        |_| {},
+        |()| {},
     );
 }
 
@@ -113,7 +113,7 @@ fn displayed_text_drops_under_its_permit_on_callback_error_cancellation_and_pani
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         budget.assert_unit_admissions(3);

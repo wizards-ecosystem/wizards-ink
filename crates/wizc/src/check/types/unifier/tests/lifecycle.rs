@@ -16,7 +16,7 @@ fn checkpoint_unifier() -> Unifier {
 #[test]
 fn controlled_constructor_admits_the_unifier_before_publication() {
     boundary(5, 64, Unifier::new_in, |unifier| {
-        assert_eq!(unifier, Unifier::default())
+        assert_eq!(unifier, Unifier::default());
     });
 
     let success = StopBudget::new(None);
@@ -325,7 +325,7 @@ fn fresh_many_admits_its_vec_shell_and_commits_the_whole_batch_once() {
                     (0..count)
                         .map(|index| Ty::Var(index as u32))
                         .collect::<Vec<_>>()
-                )
+                );
             },
         );
     }

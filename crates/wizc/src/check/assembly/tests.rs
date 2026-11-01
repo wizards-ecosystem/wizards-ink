@@ -236,7 +236,10 @@ fn conformance_body_edit_retains_fresh_coordinate_and_binding_identities() {
         .initial_catalog(&budget, fresh_world, fresh_initial_types)
         .unwrap()
         .unwrap();
-    assert!(std::ptr::eq(&previous_catalog.keys, &current_catalog.keys));
+    assert!(std::ptr::eq(
+        &raw const previous_catalog.keys,
+        &raw const current_catalog.keys
+    ));
     for keys in [
         &current_catalog.keys.functions,
         &current_catalog.keys.constants,

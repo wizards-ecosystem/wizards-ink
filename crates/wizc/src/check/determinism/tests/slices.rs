@@ -151,7 +151,7 @@ fn slice_place_updates_retain_channel_owners_at_the_same_collection_depth() {
         "for inout item in &channels[0..1] { item = replacement }",
     ] {
         let source = format!(
-            r#"
+            r"
 fn main() {{
     let original: Channel<Int> = channel(2)
     let replacement: Channel<Int> = channel(2)
@@ -164,7 +164,7 @@ fn main() {{
         second.join()
     }}
 }}
-"#
+"
         );
         let checked = slice_place_check(&source);
         let diagnostics = &checked.module_tables()[0].diagnostics;

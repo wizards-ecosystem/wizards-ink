@@ -102,10 +102,10 @@ fn a_flowing_body_check_stops_cleanly_at_every_admission_and_poll() {
             }));
             match (stop, result) {
                 (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Invalidated)
+                    assert_eq!(error, CompilerError::Invalidated);
                 }
                 (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
+                    assert_eq!(error, CompilerError::Cancelled);
                 }
                 (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),

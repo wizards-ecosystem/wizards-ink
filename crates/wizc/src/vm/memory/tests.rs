@@ -363,7 +363,7 @@ fn ownership_flow_joins_linear_classes_and_reaches_loop_fixed_point() {
     );
     let mut visited = Vec::new();
     flow.walk(&program, body, |pc, classes| {
-        visited.push((pc, classes.to_vec()))
+        visited.push((pc, classes.to_vec()));
     });
     assert_eq!(visited.len(), body.code.len());
     for (pc, classes) in visited {

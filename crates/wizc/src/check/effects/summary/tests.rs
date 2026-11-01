@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::fmt::Debug;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -140,7 +141,7 @@ fn effectful(budget: &dyn Budget, id: u32, param: u32) -> FnEffects {
 
 #[test]
 fn a_fresh_summary_is_empty_and_authority_free() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let fresh = FnEffects::new_in(&budget).unwrap();
     assert!(fresh.is_empty_in(&budget).unwrap());
     assert!(fresh.is_authority_free_in(&budget).unwrap());
@@ -150,7 +151,7 @@ fn a_fresh_summary_is_empty_and_authority_free() {
 
 #[test]
 fn absorbing_reports_growth_once_and_direct_absorption_skips_parameters() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let found = effectful(&budget, 3, 1);
     let mut summary = FnEffects::new_in(&budget).unwrap();
     assert!(summary.absorb_in(&budget, &found).unwrap());
@@ -172,7 +173,7 @@ fn absorbing_reports_growth_once_and_direct_absorption_skips_parameters() {
 
 #[test]
 fn a_captured_copy_keeps_effects_and_marks_every_origin_captured() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let found = effectful(&budget, 5, 2);
     let captured = found.captured_in(&budget).unwrap();
     assert_eq!(captured.ground, found.ground);
@@ -190,7 +191,7 @@ fn a_captured_copy_keeps_effects_and_marks_every_origin_captured() {
 
 #[test]
 fn authority_freedom_ignores_behavior_facets_and_unknown_bodies() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut summary = FnEffects::new_in(&budget).unwrap();
     summary
         .facets
@@ -381,7 +382,7 @@ fn every_function_summary_owner_is_admitted_before_aggregation() {
 
 #[test]
 fn every_operation_stops_at_the_work_limit_and_on_cancellation() {
-    let ordinary = CompilerControl::new(Default::default());
+    let ordinary = CompilerControl::new(CompilerProfile::default());
     let found = effectful(&ordinary, 1, 0);
     let budget = CompilerControl::new(
         CompilerLimits {
@@ -401,7 +402,7 @@ fn every_operation_stops_at_the_work_limit_and_on_cancellation() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
 
-    let cancelled = CompilerControl::new(Default::default());
+    let cancelled = CompilerControl::new(CompilerProfile::default());
     cancelled.cancel_handle().cancel();
     assert_eq!(
         FnEffects::new_in(&cancelled).err(),

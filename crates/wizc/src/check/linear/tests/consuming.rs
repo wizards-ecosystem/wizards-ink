@@ -232,14 +232,14 @@ fn consuming_cursor_cleanup_observes_every_stop() {
 
 #[test]
 fn consuming_list_slice_keeps_base_until_operation_and_disposes_residue() {
-    let source = r#"
+    let source = r"
 resource Token { n: Int }
 fn close(token: Token) { match token { Token(n: _) => {} } }
 fn main() {
     let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
     let selected = items[1..2]
 }
-"#;
+";
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
     ])

@@ -165,10 +165,8 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
         .map(|index| crate::vm::code::CaptureDecl {
             storage: match window.get(index) {
                 Some(
-                    CaptureSrc::Shared(Root::Local(_))
-                    | CaptureSrc::Boxed(Root::Local(_))
-                    | CaptureSrc::Shared(Root::Capture(_))
-                    | CaptureSrc::Boxed(Root::Capture(_)),
+                    CaptureSrc::Shared(Root::Local(_) | Root::Capture(_))
+                    | CaptureSrc::Boxed(Root::Local(_) | Root::Capture(_)),
                 ) => crate::vm::code::CaptureStorage::Cell,
                 _ => crate::vm::code::CaptureStorage::Snapshot,
             },

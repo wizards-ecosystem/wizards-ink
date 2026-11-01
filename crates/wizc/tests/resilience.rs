@@ -1,5 +1,6 @@
 //! A broken file is still a file the compiler has answers about ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
 
+use std::fmt::Write as _;
 use wizc::api::Session;
 use wizc::syntax;
 use wizc::{check, lower, project};
@@ -87,7 +88,7 @@ fn the_two_halves_arrive_in_source_order() {
         .map(|entry| entry.diagnostic.span.start)
         .collect();
     let mut sorted = spans.clone();
-    sorted.sort();
+    sorted.sort_unstable();
     assert_eq!(spans, sorted, "{found:?}");
 }
 
@@ -356,7 +357,7 @@ fn a_chain_is_nesting_too() {
         "fixtures/embedded/templates/resilience/a_chain_is_nesting_too-02.wzi"
     ));
     for index in 1..2_000 {
-        chain.push_str(&format!(" else if n == {index} {{ {index} }}"));
+        write!(chain, " else if n == {index} {{ {index} }}").unwrap();
     }
     chain.push_str(
         " else { 0 }

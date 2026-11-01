@@ -65,7 +65,7 @@ fn check(
         };
         match (expected, result) {
             (Some(expected), Err(ExecutionError::ResourceLimit(actual))) => {
-                assert_eq!(actual, expected)
+                assert_eq!(actual, expected);
             }
             (None, Ok(_)) => {}
             (_, actual) => panic!("unexpected maximum {maximum} outcome: {actual:?}"),

@@ -224,9 +224,10 @@ pub(super) fn io(occurrence: &HostOccurrence) -> Io {
 
 pub(super) fn observe(model: &mut Model, occurrence: &HostOccurrence) {
     match &occurrence.request {
-        HostRequest::ReadText { path } => model.read(path, io(occurrence)),
+        HostRequest::ReadText { path } | HostRequest::ReadBytes { path } => {
+            model.read(path, io(occurrence));
+        }
         HostRequest::WriteText { path, text } => model.write(path, text, io(occurrence)),
-        HostRequest::ReadBytes { path } => model.read(path, io(occurrence)),
         HostRequest::WriteBytes { path, bytes } => match std::str::from_utf8(bytes) {
             Ok(text) => model.write(path, text, io(occurrence)),
             Err(_) => model.violations.push(format!("non-utf8-artifact: {path}")),

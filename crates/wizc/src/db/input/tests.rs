@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use crate::project::PRELUDE;
 type Make = fn(&CompilerRequest, &Database) -> Result<(), CompilerError>;
 
 fn request() -> CompilerRequest {
-    CompilerRequest::new(Default::default())
+    CompilerRequest::new(CompilerProfile::default())
 }
 
 fn request_for(usage: CompilerUsage) -> CompilerRequest {
@@ -121,8 +122,8 @@ fn equal_inputs_are_one_record_owned_by_every_request_that_made_it() {
     let db = Database::default();
     let first = request();
     let second = request();
-    let source = SourceFile::new(&first, &db, "main.wzi".into(), "".into()).unwrap();
-    let alias = SourceFile::new(&second, &db, "./main.wzi".into(), "".into()).unwrap();
+    let source = SourceFile::new(&first, &db, "main.wzi".into(), String::new()).unwrap();
+    let alias = SourceFile::new(&second, &db, "./main.wzi".into(), String::new()).unwrap();
     assert_eq!(source, alias);
     let changed = SourceFile::new(&second, &db, "main.wzi".into(), "\n".into()).unwrap();
     assert_ne!(changed, source);

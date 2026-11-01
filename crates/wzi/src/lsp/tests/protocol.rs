@@ -148,7 +148,7 @@ fn initialize_projection_has_exact_request_boundaries() {
                 },
                 "completion": {
                     "completionItem": { "preselectSupport": true },
-                    "completionItemKind": { "valueSet": [1, 7, 21, 118115] },
+                    "completionItemKind": { "valueSet": [1, 7, 21, 118_115] },
                 },
             },
         },

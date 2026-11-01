@@ -1,6 +1,8 @@
+use wizc::execution::ExecutionProfile;
 use wizc::project;
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm::fault_matrix::MatrixOptions;
+use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::vm::{self, Vm};
 
 fn analyzed(source: &str) -> Vec<project::ModuleData> {
@@ -22,7 +24,7 @@ fn request(
     vm::fault_matrix::MatrixRequest {
         test,
         seed: 41,
-        profile: Default::default(),
+        profile: ExecutionProfile::default(),
         world,
         options,
         assess_publication: None,
@@ -350,7 +352,7 @@ fn cleanup_and_retries_have_a_finite_harness_bound() {
             &units,
             request(
                 test,
-                &Default::default(),
+                &SimulationWorld::default(),
                 MatrixOptions {
                     steps_per_phase: 200,
                     ..Default::default()
@@ -400,7 +402,7 @@ fn every_reachable_host_occurrence_gets_one_fresh_fault_and_independent_replay()
     let checked = project::check_modules(&modules, 0).unwrap();
     let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
-    let world = Default::default();
+    let world = SimulationWorld::default();
     let request = request(0, &world, MatrixOptions::default());
     let report = vm::fault_matrix::run(&program, &checked, &units, request)
         .unwrap()
@@ -476,7 +478,7 @@ fn supplied_publication_contract_checks_post_failure_writes_only() {
             vm::fault_matrix::MatrixRequest {
                 test,
                 seed: 41,
-                profile: Default::default(),
+                profile: ExecutionProfile::default(),
                 world: &world,
                 options: MatrixOptions::default(),
                 assess_publication: Some(assess),
@@ -549,7 +551,7 @@ fn publication_assertions_keep_guest_failure_separate_from_replay_completion() {
             vm::fault_matrix::MatrixRequest {
                 test,
                 seed: 47,
-                profile: Default::default(),
+                profile: ExecutionProfile::default(),
                 world: &world,
                 options: MatrixOptions::default(),
                 assess_publication: None,
@@ -669,9 +671,9 @@ fn all_six_host_errors_keep_driver_outcomes_distinct_from_guest_mapping() {
         vm::fault_matrix::MatrixRequest {
             test: 0,
             seed: 29,
-            profile: Default::default(),
+            profile: ExecutionProfile::default(),
             world: &world,
-            options: Default::default(),
+            options: MatrixOptions::default(),
             assess_publication: None,
         },
     )
@@ -734,7 +736,7 @@ fn cleanup_failures_and_case_limits_report_actual_lifecycle_and_quiescence() {
             &units,
             request(
                 test,
-                &Default::default(),
+                &SimulationWorld::default(),
                 MatrixOptions {
                     steps_per_phase: 200,
                     ..Default::default()
@@ -812,7 +814,7 @@ fn aggregate_case_admission_preserves_exact_targets_and_a_completed_prefix() {
     let (modules, checked) = aggregate_modules();
     let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
-    let world = Default::default();
+    let world = SimulationWorld::default();
     for cap in [0, 3, 4] {
         let outcome = vm::fault_matrix::run(
             &program,
@@ -893,9 +895,9 @@ fn selected_matrices_share_case_and_storage_owners_without_hiding_ordinary_resul
             &units,
             41,
             None,
-            Default::default(),
+            ExecutionProfile::default(),
             Some((
-                &Default::default(),
+                &SimulationWorld::default(),
                 MatrixOptions {
                     max_fault_cases: cap,
                     ..Default::default()
@@ -931,9 +933,9 @@ fn selected_matrices_share_case_and_storage_owners_without_hiding_ordinary_resul
         &units,
         41,
         None,
-        Default::default(),
+        ExecutionProfile::default(),
         Some((
-            &Default::default(),
+            &SimulationWorld::default(),
             MatrixOptions {
                 max_report_bytes: 1,
                 ..Default::default()
@@ -982,7 +984,6 @@ fn verifier_admitted_success_trace_has_exact_aggregate_work_and_refuses_one_unde
         trace.push(pc as u32);
         match body.code[pc] {
             Op::Bool(register, value) => booleans[register as usize] = Some(value),
-            Op::Unit(_) | Op::Release(_) | Op::Cleanup(_, _) => {}
             Op::Jump(next) => {
                 pc = next as usize;
                 continue;
@@ -995,7 +996,11 @@ fn verifier_admitted_success_trace_has_exact_aggregate_work_and_refuses_one_unde
                 pc = next as usize;
                 continue;
             }
-            Op::JumpIfTrue(_, _) | Op::JumpIfFalse(_, _) => {}
+            Op::Unit(_)
+            | Op::Release(_)
+            | Op::Cleanup(_, _)
+            | Op::JumpIfTrue(_, _)
+            | Op::JumpIfFalse(_, _) => {}
             Op::Return(_) => break,
             other => panic!("unexpected pure-success reference instruction: {other:?}"),
         }
@@ -1003,7 +1008,7 @@ fn verifier_admitted_success_trace_has_exact_aggregate_work_and_refuses_one_unde
         assert!(trace.len() <= body.code.len());
     }
     let expected = 2 * trace.len() as u64;
-    let world = Default::default();
+    let world = SimulationWorld::default();
     for (limit, complete) in [(expected, true), (expected - 1, false)] {
         let outcome = vm::fault_matrix::run(
             &program,
@@ -1095,8 +1100,8 @@ fn aggregate_cleanup_refusal_preserves_real_unfinished_owned_bodies() {
         MatrixRequest {
             test: 1,
             seed: 41,
-            profile: Default::default(),
-            world: &Default::default(),
+            profile: ExecutionProfile::default(),
+            world: &SimulationWorld::default(),
             options: MatrixOptions {
                 steps_per_phase: 200,
                 aggregate_steps_per_phase: 250,
@@ -1142,7 +1147,7 @@ fn aggregate_report_exact_and_one_under_use_the_complete_independent_owner_inven
     let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = SimulationWorld::from_json(r#"{"files":{"work/input":"data"},"directories":["empty"],"stdin":["line","remaining"],"env":{"MODE":"test"},"args":["argument"],"nowMs":17}"#).unwrap();
-    let request = request(2, &world, Default::default());
+    let request = request(2, &world, MatrixOptions::default());
     let generous = vm::fault_matrix::run(&program, &checked, &units, request).unwrap();
     let report = generous.report.as_ref().unwrap();
     assert!(report.complete && report.execution_replay_complete);
@@ -1238,8 +1243,8 @@ fn aggregate_case_and_replay_work_boundaries_follow_actual_admitted_instruction_
     let (modules, checked) = aggregate_modules();
     let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
-    let world = Default::default();
-    let request = request(0, &world, Default::default());
+    let world = SimulationWorld::default();
+    let request = request(0, &world, MatrixOptions::default());
     let original = vm::fault_matrix::run(&program, &checked, &units, request).unwrap();
     let report = original.report.unwrap();
     let instructions = |facts: &vm::fault_matrix::CaseFacts| {
@@ -1437,7 +1442,7 @@ fn aggregate_enabled_failures_keep_typed_outcomes_cleanup_and_publication_separa
                 seed: 41,
                 profile,
                 world: &SimulationWorld::default(),
-                options: Default::default(),
+                options: MatrixOptions::default(),
                 assess_publication: None,
             },
         )
@@ -1543,12 +1548,12 @@ fn aggregate_prefixes_never_certify_omitted_or_forbidden_publication() {
         for host in &facts.host_occurrences {
             match &host.request {
                 HostRequest::ReadText { path } if path == "/input" => {
-                    failed |= host.error.is_some()
+                    failed |= host.error.is_some();
                 }
                 HostRequest::WriteText { path, .. }
                     if path == "/published" && failed && host.error.is_none() =>
                 {
-                    violations.push("published after a failed prerequisite".to_string())
+                    violations.push("published after a failed prerequisite".to_string());
                 }
                 _ => {}
             }
@@ -1565,9 +1570,9 @@ fn aggregate_prefixes_never_certify_omitted_or_forbidden_publication() {
         let request = MatrixRequest {
             test,
             seed: 41,
-            profile: Default::default(),
+            profile: ExecutionProfile::default(),
             world: &world,
-            options: Default::default(),
+            options: MatrixOptions::default(),
             assess_publication: Some(assess),
         };
         ASSESSED.store(0, Ordering::Relaxed);
@@ -1668,8 +1673,8 @@ fn aggregate_storage_refusal_keeps_actual_cleanup_state_without_retaining_unpaid
         MatrixRequest {
             test: 1,
             seed: 41,
-            profile: Default::default(),
-            world: &Default::default(),
+            profile: ExecutionProfile::default(),
+            world: &SimulationWorld::default(),
             options: MatrixOptions {
                 steps_per_phase: 200,
                 aggregate_steps_per_phase: 250,
@@ -1730,7 +1735,7 @@ fn borrowed_world_validation_precedes_ordinary_publication_and_minimum_report_re
         &units,
         41,
         Some("a contract can reject publication after failure"),
-        Default::default(),
+        ExecutionProfile::default(),
         Some((&invalid, options)),
     )
     .err()
@@ -1751,7 +1756,7 @@ fn borrowed_world_validation_precedes_ordinary_publication_and_minimum_report_re
         &units,
         41,
         Some("a contract can reject publication after failure"),
-        Default::default(),
+        ExecutionProfile::default(),
         Some((&world, options)),
     )
     .unwrap();

@@ -296,10 +296,8 @@ fn restored_bindings_cover_every_owner_and_atomic_boundary() {
                 unifier.settlement_work_in(&checkpoint, true, &budget)
             });
             let admitted = match target {
-                StopAt::Admission(1) | StopAt::Poll(1) | StopAt::Poll(2) => &[1][..],
-                StopAt::Admission(2) | StopAt::Poll(3) | StopAt::Poll(4) | StopAt::Poll(5) => {
-                    &[1, 3][..]
-                }
+                StopAt::Admission(1) | StopAt::Poll(1 | 2) => &[1][..],
+                StopAt::Admission(2) | StopAt::Poll(3..=5) => &[1, 3][..],
                 _ => &[1, 3, 3][..],
             };
             assert_eq!(budget.admitted.borrow().as_slice(), admitted);

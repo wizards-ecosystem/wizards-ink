@@ -94,7 +94,7 @@ fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
     let found = session.diagnostics().unwrap();
-    assert!(found.is_empty(), "{:?}", found);
+    assert!(found.is_empty(), "{found:?}");
     session
 }
 

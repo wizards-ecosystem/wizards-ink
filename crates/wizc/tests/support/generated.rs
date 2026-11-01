@@ -1356,7 +1356,7 @@ pub(super) fn first_line(panic: &str) -> &str {
 pub(super) fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
     payload
         .downcast_ref::<&str>()
-        .map(|message| message.to_string())
+        .map(std::string::ToString::to_string)
         .or_else(|| payload.downcast_ref::<String>().cloned())
 }
 

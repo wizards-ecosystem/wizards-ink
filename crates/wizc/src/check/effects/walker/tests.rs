@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -59,7 +60,7 @@ struct AdmissionBudget {
 impl AdmissionBudget {
     fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target,
             admissions: Cell::new(0),
             admitted: RefCell::new(Vec::new()),
@@ -127,7 +128,7 @@ struct PollBudget {
 impl PollBudget {
     fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target,
             polls: Cell::new(0),
             usage_at_stop: Cell::new(None),
@@ -447,7 +448,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
         let budget = PollBudget::new(Some((constructor_poll, stop)));
         match stop {
             InjectedStop::Panic => {
-                assert!(catch_unwind(AssertUnwindSafe(|| fixture.walker(&budget))).is_err())
+                assert!(catch_unwind(AssertUnwindSafe(|| fixture.walker(&budget))).is_err());
             }
             _ => assert_error_or_cancel(fixture.walker(&budget), stop),
         }
@@ -469,7 +470,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
         let mut walker = fixture.walker(&budget).unwrap();
         match stop {
             InjectedStop::Panic => {
-                assert!(catch_unwind(AssertUnwindSafe(|| walker.enter_test())).is_err())
+                assert!(catch_unwind(AssertUnwindSafe(|| walker.enter_test())).is_err());
             }
             _ => assert_error_or_cancel(walker.enter_test(), stop),
         }
@@ -495,7 +496,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
         walker.enter_test().unwrap();
         match stop {
             InjectedStop::Panic => {
-                assert!(catch_unwind(AssertUnwindSafe(|| walker.pop_scope())).is_err())
+                assert!(catch_unwind(AssertUnwindSafe(|| walker.pop_scope())).is_err());
             }
             _ => assert_error_or_cancel(walker.pop_scope(), stop),
         }
@@ -515,17 +516,16 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
         InjectedStop::Panic,
     ] {
         let budget = PollBudget::new(Some((outcome_poll, stop)));
-        match stop {
-            InjectedStop::Panic => assert!(
+        if stop == InjectedStop::Panic {
+            assert!(
                 catch_unwind(AssertUnwindSafe(|| {
                     fixture.walker(&budget).unwrap().finish()
                 }))
                 .is_err()
-            ),
-            _ => {
-                let result = fixture.walker(&budget).and_then(Walker::finish);
-                assert_error_or_cancel(result, stop);
-            }
+            );
+        } else {
+            let result = fixture.walker(&budget).and_then(Walker::finish);
+            assert_error_or_cancel(result, stop);
         }
         budget.assert_stopped();
     }
@@ -601,7 +601,7 @@ fn silent_and_reporting_walks_preserve_erasure_and_unknown_semantics() {
 
 #[test]
 fn capture_chains_borrow_original_frames_and_stop_without_consuming_them() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
     let module = ast::Module::default();
     let tables = ModuleTables::default();

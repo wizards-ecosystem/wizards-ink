@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -21,7 +22,7 @@ struct AdmissionBudget {
 impl AdmissionBudget {
     fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target,
             seen: Cell::new(0),
             admitted: RefCell::new(Vec::new()),
@@ -287,7 +288,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
     let (mut controlled, main, users) = world();
     let (mut ordinary, ordinary_main, ordinary_users) = world();
     let ast = module([import(&["z"], Some("a"), 1), import(&["x"], Some("a"), 2)]);
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut diagnostics = Vec::new();
     controlled
         .resolve_imports_in(
@@ -330,7 +331,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
                 .insert("a".into(), ValueDef::Const(ConstId(0)));
         }
         let ast = module([import(&["z"], Some("a"), 1), import(&["x"], Some("a"), 2)]);
-        let budget = CompilerControl::new(Default::default());
+        let budget = CompilerControl::new(CompilerProfile::default());
         let mut diagnostics = Vec::new();
         world
             .resolve_imports_in(
@@ -360,7 +361,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
 fn an_implicit_binding_is_ordinary_and_only_a_failed_target_is_marked() {
     let (mut resolved, main, users) = world();
     let ast = module([import(&["x"], None, 1), import(&["x"], None, 2)]);
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut diagnostics = Vec::new();
     resolved
         .resolve_imports_in(
@@ -429,7 +430,7 @@ fn an_implicit_binding_is_ordinary_and_only_a_failed_target_is_marked() {
 #[test]
 fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
     let (mut world, main, mut users) = world();
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let bank = TableStorage::default();
     let mut diagnostics = Vec::new();
     let ast = module([import(&["std", "fs", "Error"], Some("E"), 0)]);

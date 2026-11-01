@@ -515,15 +515,15 @@ fn every_owner_is_admitted_before_failure_cancellation_or_panic() {
             let result = checked(&budget, &world, &module, &mut table);
             match stop {
                 InjectedStop::Error => {
-                    assert!(matches!(result, Err(CompilerError::Invalidated)))
+                    assert!(matches!(result, Err(CompilerError::Invalidated)));
                 }
                 InjectedStop::Cancel => {
-                    assert!(matches!(result, Err(CompilerError::Cancelled)))
+                    assert!(matches!(result, Err(CompilerError::Cancelled)));
                 }
                 InjectedStop::Panic => unreachable!(),
             }
             assert_eq!(budget.seen.get(), target);
-            assert_eq!(table.diagnostics.len(), if target == 12 { 1 } else { 0 });
+            assert_eq!(table.diagnostics.len(), usize::from(target == 12));
         }
 
         let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
@@ -533,7 +533,7 @@ fn every_owner_is_admitted_before_failure_cancellation_or_panic() {
         }));
         assert!(result.is_err());
         assert_eq!(budget.seen.get(), target);
-        assert_eq!(table.diagnostics.len(), if target == 12 { 1 } else { 0 });
+        assert_eq!(table.diagnostics.len(), usize::from(target == 12));
     }
 }
 

@@ -1,4 +1,6 @@
 use super::*;
+use crate::check::BodyInfo;
+use crate::compiler_control::CompilerProfile;
 
 use crate::compiler_control::{CompilerControl, CompilerLimits};
 
@@ -27,7 +29,7 @@ fn deep_scopes() -> (ast::Module, ModuleTables, ExprId) {
         );
     }
     let mut tables = ModuleTables::default();
-    tables.bodies.insert(body, Default::default());
+    tables.bodies.insert(body, BodyInfo::default());
     (module, tables, body)
 }
 
@@ -36,7 +38,7 @@ fn deep_scopes_fit_the_ordinary_thread_stack_and_stop_on_budget() {
     std::thread::spawn(|| {
         let (module, tables, body) = deep_scopes();
         let world = World::new();
-        let budget = CompilerControl::new(Default::default());
+        let budget = CompilerControl::new(CompilerProfile::default());
         let mut diagnostics = TransferredVec::new(&budget).unwrap();
         check_body(
             &budget,

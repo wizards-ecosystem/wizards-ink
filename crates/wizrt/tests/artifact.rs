@@ -284,7 +284,7 @@ fn random_instruction(state: &mut u32, registers: u32, length: usize) -> I {
         7 => I::Release {
             register: register(state),
         },
-        opcode @ 8..=12 => random_binary(state, registers, opcode),
+        opcode @ (8..=12 | 20..=25) => random_binary(state, registers, opcode),
         opcode @ 13..=17 => random_immediate(state, registers, opcode),
         18 => I::NegateInt {
             dst: register(state),
@@ -294,7 +294,6 @@ fn random_instruction(state: &mut u32, registers: u32, length: usize) -> I {
             dst: register(state),
             src: register(state),
         },
-        opcode @ 20..=25 => random_binary(state, registers, opcode),
         26 => I::Jump {
             target: target(state),
         },
@@ -641,11 +640,7 @@ fn arithmetic_faults_are_runtime_traps_in_every_build_mode() {
             Trap::DivisionByZero,
         ),
     ] {
-        let rhs = if expected == Trap::DivisionByZero {
-            0
-        } else {
-            1
-        };
+        let rhs = i64::from(expected != Trap::DivisionByZero);
         let image = Image::new(
             0,
             vec![],

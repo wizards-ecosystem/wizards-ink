@@ -164,7 +164,7 @@ impl Project {
         session
     }
 
-    fn file(&self, session: &Session, module: usize) -> String {
+    fn file(session: &Session, module: usize) -> String {
         let ending = format!("lib{module}.wzi");
         session
             .files()
@@ -750,7 +750,7 @@ fn measure(
 
 fn alternating_edits(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
-    let file = project.file(&session, 0);
+    let file = Project::file(&session, 0);
     measure(
         "alternating-edits",
         cycles,
@@ -766,7 +766,7 @@ fn alternating_edits(project: &Project, cycles: usize) -> Measurement {
 
 fn prepared_and_discarded(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
-    let file = project.file(&session, 0);
+    let file = Project::file(&session, 0);
     measure(
         "prepared-and-discarded",
         cycles,
@@ -824,7 +824,7 @@ fn refusal_work(project: &Project, session: &mut Session, file: &str) -> u64 {
 
 fn budget_failures(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
-    let file = project.file(&session, 0);
+    let file = Project::file(&session, 0);
     let profile = CompilerLimits {
         work: refusal_work(project, &mut session, &file),
         ..CompilerLimits::V1
@@ -864,7 +864,7 @@ fn edit_duration(project: &Project, session: &mut Session, file: &str) -> Durati
 /// The rendezvous starts the delay with the edit, and the loop awaits each report so a sample counts no backlog.
 fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
-    let file = project.file(&session, 0);
+    let file = Project::file(&session, 0);
     let edit = edit_duration(project, &mut session, &file);
     let (requests, incoming) = mpsc::sync_channel::<(CancellationHandle, Duration)>(0);
     let (report, reports) = mpsc::channel::<bool>();
@@ -907,7 +907,7 @@ fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
             match (checked, published, reached) {
                 (Ok(()), Some(Ok(())), false) => outcomes.completed += 1,
                 (Ok(()), Some(Err("compiler-cancelled")), true) => {
-                    outcomes.withdrawn_before_publication += 1
+                    outcomes.withdrawn_before_publication += 1;
                 }
                 (Err("compiler-cancelled"), None, true) => outcomes.withdrawn_during_check += 1,
                 other => panic!("cancelled-edits: an outcome outside the three classes: {other:?}"),
@@ -927,7 +927,7 @@ fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
 fn file_cycling(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
     let files: Vec<String> = (0..project.modules)
-        .map(|module| project.file(&session, module))
+        .map(|module| Project::file(&session, module))
         .collect();
     measure(
         "file-cycling",
@@ -949,7 +949,7 @@ fn file_cycling(project: &Project, cycles: usize) -> Measurement {
 /// A held file's buffer commits an edit and closing reloads from disk; an unheld file's gets its own session.
 fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
-    let file = project.file(&session, 0);
+    let file = Project::file(&session, 0);
     let outside = project.root.join("scratch.wzi");
     std::fs::write(&outside, OUTSIDE_FILE).expect("a file outside the project");
     let outside_key = outside.to_string_lossy().into_owned();
@@ -981,7 +981,7 @@ fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
 /// A whole session per cycle: opened, edited, dropped. Nothing may survive it.
 fn session_cycles(project: &Project, cycles: usize) -> Measurement {
     let mut held = project.session();
-    let file = project.file(&held, 0);
+    let file = Project::file(&held, 0);
     measure("session-cycles", cycles, 8, &mut held, |_, cycle| {
         let mut session = project.session();
         session
@@ -1064,7 +1064,7 @@ fn retained_editor_state_plateaus() {
 fn withdrawal_is_classified_by_the_phase_it_reaches() {
     let project = Project::write("phases", 2, 2);
     let mut session = project.session();
-    let file = project.file(&session, 0);
+    let file = Project::file(&session, 0);
     let before = session
         .revision(&file)
         .unwrap()
@@ -1172,69 +1172,69 @@ fn every_retained_owner_dimension_is_gated() {
     let grown: [(&str, Grow); 38] = [
         ("semantic archives", |counts| counts.semantic.archives += 1),
         ("inference bodies", |counts| {
-            counts.semantic.inference_bodies += 1
+            counts.semantic.inference_bodies += 1;
         }),
         ("inference retirement bills", |counts| {
-            counts.semantic.inference_retirement_bills += 1
+            counts.semantic.inference_retirement_bills += 1;
         }),
         ("frozen bodies", |counts| counts.semantic.frozen_bodies += 1),
         ("linearity results", |counts| {
-            counts.semantic.linearity_results += 1
+            counts.semantic.linearity_results += 1;
         }),
         ("effect results", |counts| {
-            counts.semantic.effect_results += 1
+            counts.semantic.effect_results += 1;
         }),
         ("reach results", |counts| counts.semantic.reach_results += 1),
         ("determinism results", |counts| {
-            counts.semantic.determinism_results += 1
+            counts.semantic.determinism_results += 1;
         }),
         ("linearity retirement bills", |counts| {
-            counts.semantic.linearity_retirement_bills += 1
+            counts.semantic.linearity_retirement_bills += 1;
         }),
         ("effect retirement bills", |counts| {
-            counts.semantic.effect_retirement_bills += 1
+            counts.semantic.effect_retirement_bills += 1;
         }),
         ("reach retirement bills", |counts| {
-            counts.semantic.reach_retirement_bills += 1
+            counts.semantic.reach_retirement_bills += 1;
         }),
         ("determinism retirement bills", |counts| {
-            counts.semantic.determinism_retirement_bills += 1
+            counts.semantic.determinism_retirement_bills += 1;
         }),
         ("shape results", |counts| counts.semantic.shape_results += 1),
         ("assembly inputs", |counts| {
-            counts.semantic.assembly_inputs += 1
+            counts.semantic.assembly_inputs += 1;
         }),
         ("coordinate data", |counts| {
-            counts.semantic.coordinate_data += 1
+            counts.semantic.coordinate_data += 1;
         }),
         ("identity bindings", |counts| {
-            counts.semantic.identity_bindings += 1
+            counts.semantic.identity_bindings += 1;
         }),
         ("projections", |counts| counts.semantic.projections += 1),
         ("assembly world anchors", |counts| {
-            counts.semantic.assembly_world_anchors += 1
+            counts.semantic.assembly_world_anchors += 1;
         }),
         ("namespace anchors", |counts| {
-            counts.semantic.namespace_anchors += 1
+            counts.semantic.namespace_anchors += 1;
         }),
         ("projection world anchors", |counts| {
-            counts.semantic.projection_world_anchors += 1
+            counts.semantic.projection_world_anchors += 1;
         }),
         ("projection coordinate anchors", |counts| {
-            counts.semantic.projection_coordinate_anchors += 1
+            counts.semantic.projection_coordinate_anchors += 1;
         }),
         ("initial catalogs", |counts| {
-            counts.semantic.initial_catalogs += 1
+            counts.semantic.initial_catalogs += 1;
         }),
         ("catalog facts", |counts| counts.semantic.catalog_facts += 1),
         ("initial catalog versions", |counts| {
-            counts.semantic.initial_catalog_versions += 1
+            counts.semantic.initial_catalog_versions += 1;
         }),
         ("catalog world anchors", |counts| {
-            counts.semantic.catalog_world_anchors += 1
+            counts.semantic.catalog_world_anchors += 1;
         }),
         ("catalog coordinate anchors", |counts| {
-            counts.semantic.catalog_coordinate_anchors += 1
+            counts.semantic.catalog_coordinate_anchors += 1;
         }),
         ("module inputs", |counts| counts.module_inputs += 1),
         ("trait tables", |counts| counts.trait_tables += 1),
@@ -1248,7 +1248,7 @@ fn every_retained_owner_dimension_is_gated() {
         ("arena buckets", |counts| counts.arenas.buckets += 1),
         ("arena free slots", |counts| counts.arenas.free_slots += 1),
         ("arena logical capacity", |counts| {
-            counts.arenas.logical_capacity += 1
+            counts.arenas.logical_capacity += 1;
         }),
     ];
     for (owner, grow) in grown {
@@ -1616,26 +1616,26 @@ fn retention_projects_exercise_stored_semantic_phase_owners() {
 fn phase_retirement_bill_bounds_reject_both_mismatch_directions() {
     let dimensions: [(&str, Grow); 8] = [
         ("linearity results", |counts| {
-            counts.semantic.linearity_results -= 1
+            counts.semantic.linearity_results -= 1;
         }),
         ("linearity retirement bills", |counts| {
-            counts.semantic.linearity_retirement_bills -= 1
+            counts.semantic.linearity_retirement_bills -= 1;
         }),
         ("effect results", |counts| {
-            counts.semantic.effect_results -= 1
+            counts.semantic.effect_results -= 1;
         }),
         ("effect retirement bills", |counts| {
-            counts.semantic.effect_retirement_bills -= 1
+            counts.semantic.effect_retirement_bills -= 1;
         }),
         ("reach results", |counts| counts.semantic.reach_results -= 1),
         ("reach retirement bills", |counts| {
-            counts.semantic.reach_retirement_bills -= 1
+            counts.semantic.reach_retirement_bills -= 1;
         }),
         ("determinism results", |counts| {
-            counts.semantic.determinism_results -= 1
+            counts.semantic.determinism_results -= 1;
         }),
         ("determinism retirement bills", |counts| {
-            counts.semantic.determinism_retirement_bills -= 1
+            counts.semantic.determinism_retirement_bills -= 1;
         }),
     ];
     for (owner, change) in dimensions {

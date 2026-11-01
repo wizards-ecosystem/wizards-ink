@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -66,7 +67,7 @@ struct FaultBudget {
 impl FaultBudget {
     fn new() -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             admission_target: Cell::new(None),
             poll_target: Cell::new(None),
             admissions: Cell::new(0),
@@ -502,7 +503,7 @@ fn deterministic_forbidden_names_publish_only_after_every_member_is_covered() {
 
 #[test]
 fn joined_names_use_the_separator_between_entries_only() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     for (names, separator, expected) in [
         (&[][..], ", ", ""),
         (&["io"][..], ", ", "io"),
@@ -520,7 +521,7 @@ fn joined_names_use_the_separator_between_entries_only() {
 
 #[test]
 fn a_silent_walk_emits_nothing_and_a_reporting_walk_emits_one_diagnostic() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut output = TransferredVec::new(&budget).unwrap();
     let span = Span::new(2, 5);
     emit_with(&budget, false, &mut output, "dead-effect", span, || {
@@ -568,13 +569,13 @@ fn the_diagnostic_limit_stops_a_reporting_walk_before_it_renders() {
 
 #[test]
 fn retiring_text_and_names_is_charged_and_stops_when_cancelled() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let before = budget.usage().work;
     retire_text(&budget, String::from("io")).unwrap();
     retire_names(&budget, vec!["io", "fs"]).unwrap();
     assert_eq!(budget.usage().work - before, 1 + 3);
 
-    let cancelled = CompilerControl::new(Default::default());
+    let cancelled = CompilerControl::new(CompilerProfile::default());
     cancelled.cancel_handle().cancel();
     assert_eq!(
         retire_names(&cancelled, vec!["io"]).err(),

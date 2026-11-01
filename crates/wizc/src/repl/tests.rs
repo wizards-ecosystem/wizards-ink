@@ -234,6 +234,12 @@ fn allowance_rejection_streams_one_bounded_answer() {
 
 #[test]
 fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
+    struct PanickingDisplay;
+    impl fmt::Display for PanickingDisplay {
+        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+            panic!("VM error display panicked")
+        }
+    }
     let measured = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
         prepare_vm_compile_rejection(&measured, &"invalid bytecode").unwrap(),
@@ -258,13 +264,6 @@ fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
     let error = prepare_vm_compile_rejection(&one_under, &"invalid bytecode").unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.try_publish(), Err(error));
-
-    struct PanickingDisplay;
-    impl fmt::Display for PanickingDisplay {
-        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
-            panic!("VM error display panicked")
-        }
-    }
 
     let panicked = CompilerRequest::new(CompilerProfile::default());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

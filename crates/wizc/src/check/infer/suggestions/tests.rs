@@ -199,7 +199,7 @@ fn candidate_terminal_rejects_error_cancellation_and_panic_before_use() {
         }));
         match (stop, result) {
             (InjectedStop::Error, Ok(result)) => {
-                assert_eq!(result, Err(CompilerError::Invalidated))
+                assert_eq!(result, Err(CompilerError::Invalidated));
             }
             (InjectedStop::Cancel, Ok(result)) => assert_eq!(result, Err(CompilerError::Cancelled)),
             (InjectedStop::Panic, Err(_)) => {}
@@ -263,7 +263,7 @@ fn edit_distance_terminal_rejects_error_cancellation_and_panic() {
         let result = catch_unwind(AssertUnwindSafe(|| edit_distance_in(&budget, "a", "b")));
         match (stop, result) {
             (InjectedStop::Error, Ok(result)) => {
-                assert_eq!(result, Err(CompilerError::Invalidated))
+                assert_eq!(result, Err(CompilerError::Invalidated));
             }
             (InjectedStop::Cancel, Ok(result)) => assert_eq!(result, Err(CompilerError::Cancelled)),
             (InjectedStop::Panic, Err(_)) => {}

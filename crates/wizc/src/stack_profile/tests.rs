@@ -5,9 +5,9 @@ use super::{ACTIVE, measure, sample};
 #[test]
 fn nested_measurements_and_unwind_restore_the_parent() {
     sample("outside");
-    let (_, outer) = measure("outer", || {
+    let ((), outer) = measure("outer", || {
         sample("outer.before");
-        let (_, inner) = measure("inner", || sample("inner"));
+        let ((), inner) = measure("inner", || sample("inner"));
         assert!(inner.sites.contains_key("inner"));
         assert!(!inner.sites.contains_key("outer.before"));
         assert!(

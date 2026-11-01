@@ -1,6 +1,7 @@
 #[path = "support/backends.rs"]
 mod backends;
 
+use std::fmt::Write as _;
 use wizc::interp;
 use wizc::project;
 use wizc::vm;
@@ -186,10 +187,10 @@ fn sqrt_of_a_negative_float_traps_on_both_backends() {
 fn raw_float_transport_keeps_every_bit_on_every_backend() {
     let source = include_str!("fixtures/embedded/templates/float/raw_transport-01.wzi")
         .replace("$PATTERNS", &singles_literal());
-    let expected: String = SINGLES
-        .iter()
-        .map(|bits| format!("{bits:x} {:x}\n", u64::from(*bits) << 32))
-        .collect();
+    let expected = SINGLES.iter().fold(String::new(), |mut expected, bits| {
+        writeln!(expected, "{bits:x} {:x}", u64::from(*bits) << 32).unwrap();
+        expected
+    });
     backends::assert_everywhere(&source, &expected, None);
 }
 
@@ -202,8 +203,9 @@ fn raw_float_arithmetic_canonicalizes_nan_on_every_backend() {
     for a in SINGLES {
         for b in SINGLES {
             let (x, y) = (f32::from_bits(a), f32::from_bits(b));
-            expected.push_str(&format!(
-                "{:x} {:x} {:x} {:x} {:x} {:x} {:x}\n",
+            writeln!(
+                expected,
+                "{:x} {:x} {:x} {:x} {:x} {:x} {:x}",
                 canonical32(x + y),
                 canonical32(x - y),
                 canonical32(x * y),
@@ -211,15 +213,17 @@ fn raw_float_arithmetic_canonicalizes_nan_on_every_backend() {
                 canonical32(x % y),
                 canonical32(-x),
                 canonical64(f64::from(x)),
-            ));
+            )
+            .unwrap();
             let (x, y) = (f64::from(x), f64::from_bits(u64::from(b) << 32));
             let x = if x.is_nan() {
                 f64::from_bits(0x7ff8_0000_0000_0000)
             } else {
                 x
             };
-            expected.push_str(&format!(
-                "{:x} {:x} {:x} {:x} {:x} {:x} {:x}\n",
+            writeln!(
+                expected,
+                "{:x} {:x} {:x} {:x} {:x} {:x} {:x}",
                 canonical64(x + y),
                 canonical64(x - y),
                 canonical64(x * y),
@@ -227,7 +231,8 @@ fn raw_float_arithmetic_canonicalizes_nan_on_every_backend() {
                 canonical64(x % y),
                 canonical64(-x),
                 canonical32(x as f32),
-            ));
+            )
+            .unwrap();
         }
     }
     backends::assert_everywhere(&source, &expected, None);
@@ -271,7 +276,7 @@ fn total_keys_sort_raw_floats_in_ieee_total_order() {
         } else {
             signed
         };
-        expected.push_str(&format!("{shown} {key}\n"));
+        writeln!(expected, "{shown} {key}").unwrap();
     }
     backends::assert_everywhere(
         include_str!("fixtures/float/raw_total_order.wzi"),

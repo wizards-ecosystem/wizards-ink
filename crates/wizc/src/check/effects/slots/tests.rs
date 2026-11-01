@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -23,7 +24,7 @@ struct PollStopBudget {
 impl PollStopBudget {
     fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target,
             polls: Cell::new(0),
         }
@@ -162,7 +163,7 @@ fn assert_new_entry_owner_boundaries(key: SlotKey, admissions: &[u64]) {
 
 #[test]
 fn slot_summaries_grow_once_per_key() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let found = full_summary();
     let mut slots = SlotEffects::new_in(&budget).unwrap();
 

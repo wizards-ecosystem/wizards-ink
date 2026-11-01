@@ -37,7 +37,7 @@ fn cleanup_transfer_boundary(abnormal: Option<bool>, cell_owner: bool) {
             let Value::Tuple(fields) = &value else {
                 unreachable!()
             };
-            let identity = &**fields as *const Vec<Value>;
+            let identity = &raw const **fields;
             let at = vm.regs.len();
             vm.regs.push(if cell {
                 Slot::Cell(Heap::new(RefCell::new(value)))
@@ -49,10 +49,10 @@ fn cleanup_transfer_boundary(abnormal: Option<bool>, cell_owner: bool) {
             assert_eq!(crate::memory::runtime_counters().retains - before, 1);
             match &vm.regs[at] {
                 Slot::Cell(cell) => assert!(
-                    matches!(&*cell.borrow(), Value::Tuple(fields) if std::ptr::eq(&**fields, identity))
+                    matches!(&*cell.borrow(), Value::Tuple(fields) if std::ptr::eq(&raw const **fields, identity))
                 ),
                 Slot::Direct(Value::Tuple(fields)) => {
-                    assert_eq!(&**fields as *const Vec<Value>, identity)
+                    assert_eq!(&raw const **fields, identity);
                 }
                 _ => panic!("read emptied its source"),
             }
@@ -63,7 +63,7 @@ fn cleanup_transfer_boundary(abnormal: Option<bool>, cell_owner: bool) {
             let Value::Tuple(fields) = taken else {
                 unreachable!()
             };
-            assert_eq!(&*fields as *const Vec<Value>, identity);
+            assert_eq!(&raw const *fields, identity);
             match &vm.regs[at] {
                 Slot::Cell(cell) => assert!(matches!(*cell.borrow(), Value::Unit)),
                 slot => assert!(matches!(slot, Slot::Uninit)),
@@ -113,7 +113,7 @@ fn cleanup_transfer_boundary(abnormal: Option<bool>, cell_owner: bool) {
     let Slot::Direct(Value::Struct { fields, .. }) = &vm.regs[at] else {
         unreachable!()
     };
-    let identity = &**fields as *const Vec<Value>;
+    let identity = &raw const **fields;
     if cell_owner {
         let Slot::Direct(value) = std::mem::replace(&mut vm.regs[at], Slot::Uninit) else {
             unreachable!()
@@ -145,7 +145,7 @@ fn cleanup_transfer_boundary(abnormal: Option<bool>, cell_owner: bool) {
     let Slot::Direct(Value::Struct { fields, .. }) = &vm.regs[close.base] else {
         unreachable!()
     };
-    assert_eq!(&**fields as *const Vec<Value>, identity);
+    assert_eq!(&raw const **fields, identity);
     let result = vm.run_scheduled(site);
     if abnormal {
         assert_eq!(result.unwrap_err().message, "cleanup boundary failure");

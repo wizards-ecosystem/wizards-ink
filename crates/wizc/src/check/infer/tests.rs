@@ -852,10 +852,10 @@ fn body_publication_is_atomic_at_every_admission_and_poll() {
             }));
             match (stop, result) {
                 (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Invalidated)
+                    assert_eq!(error, CompilerError::Invalidated);
                 }
                 (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
+                    assert_eq!(error, CompilerError::Cancelled);
                 }
                 (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected body publication outcome"),
@@ -936,7 +936,7 @@ fn member_fit_candidates_finish_match_and_mismatch_on_every_abnormal_exit() {
 
 #[test]
 fn inout_sources_finalize_actual_places_in_parameter_order_and_lexical_bounds() {
-    let source = r#"
+    let source = r"
 resource Token { value: Int }
 fn close(value: Token) { match value { Token(value: _) => {} } }
 resource Vault { xs: List<Int> }
@@ -979,7 +979,7 @@ fn main() {
     vault.xs.push(3)
     close(token)
 }
-"#;
+";
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
     ])

@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write as _;
 
 const VALUES: [i64; 7] = [i64::MIN, -1, 0, 1, 7, i64::MAX - 1, i64::MAX];
 
@@ -267,8 +268,10 @@ impl Checks<'_> {
             .code
             .iter()
             .enumerate()
-            .map(|(pc, op)| format!("{pc:3} {op:?}\n"))
-            .collect()
+            .fold(String::new(), |mut listing, (pc, op)| {
+                writeln!(listing, "{pc:3} {op:?}").unwrap();
+                listing
+            })
     }
 }
 

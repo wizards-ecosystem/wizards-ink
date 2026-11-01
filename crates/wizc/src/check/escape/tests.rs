@@ -1,6 +1,7 @@
 mod metering;
 
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use crate::compiler_control::CompilerControl;
 use crate::span::Span;
@@ -17,7 +18,7 @@ fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {
 #[test]
 fn deep_direct_calls_escape_only_across_a_closure_or_task_boundary() {
     std::thread::spawn(|| {
-        let budget = CompilerControl::new(Default::default());
+        let budget = CompilerControl::new(CompilerProfile::default());
         let mut module = ast::Module::default();
         let callee = append(&mut module, ExprKind::Name("callback".into()));
         let mut body = append(
@@ -64,7 +65,7 @@ fn deep_direct_calls_escape_only_across_a_closure_or_task_boundary() {
 #[test]
 fn deep_shadowing_patterns_still_make_a_parameter_escape() {
     std::thread::spawn(|| {
-        let budget = CompilerControl::new(Default::default());
+        let budget = CompilerControl::new(CompilerProfile::default());
         let mut module = ast::Module::default();
         module.pats.push(ast::Pat {
             kind: PatKind::Path {

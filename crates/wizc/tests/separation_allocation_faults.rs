@@ -3,6 +3,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use wizc::execution::ExecutionProfile;
 
 use wizc::interp::value::Value;
 use wizc::runtime::observations::{
@@ -82,7 +83,7 @@ impl RuntimeDriver for Arming {
                 slot.set(Plan {
                     armed: true,
                     ..Plan::default()
-                })
+                });
             });
         }
         result
@@ -121,13 +122,13 @@ impl RuntimeDriver for Arming {
         self.inner.now_ms()
     }
     fn sleep_ms(&mut self, ms: u64) {
-        self.inner.sleep_ms(ms)
+        self.inner.sleep_ms(ms);
     }
     fn entropy(&mut self) -> u64 {
         self.inner.entropy()
     }
     fn request_exit(&mut self, code: u8) {
-        self.inner.request_exit(code)
+        self.inner.request_exit(code);
     }
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
         self.inner.choose_task(runnable, event)
@@ -159,7 +160,7 @@ fn observe(arm: bool) -> (wizc::interp::RunOutcome, Collector, String, Plan) {
             &units,
             Backend::Vm,
             47,
-            Default::default(),
+            ExecutionProfile::default(),
             Timing::Logical,
             Limits::default(),
         ),

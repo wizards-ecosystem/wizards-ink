@@ -405,6 +405,7 @@ fn refuses_malformed_plan_tables_beside_valid_plans() {
 
 #[test]
 fn refuses_structural_cleanups_and_return_plans_that_are_not_scope_plans() {
+    type Change = fn(&mut Program);
     for (plan, invariant) in [
         (pending_plan(0), "a structural cleanup names a scope plan"),
         (scope_plan(1), "a plan slot lies within its frame"),
@@ -423,7 +424,6 @@ fn refuses_structural_cleanups_and_return_plans_that_are_not_scope_plans() {
         );
     }
 
-    type Change = fn(&mut Program);
     let cases: &[(Change, &str)] = &[
         (
             |program| program.writebacks[1][0].return_plan = 1,
@@ -458,6 +458,7 @@ fn refuses_structural_cleanups_and_return_plans_that_are_not_scope_plans() {
 
 #[test]
 fn refuses_a_scope_plan_at_a_call_with_writebacks_beside_one_without() {
+    type Change = fn(&mut Program);
     // The `Range` constructor's shape: no writebacks, so a scope plan is admitted.
     let constructor = program(vec![
         Op::Call(0, Callee::Struct(StructId(0)), 0, 0, 0),
@@ -465,7 +466,6 @@ fn refuses_a_scope_plan_at_a_call_with_writebacks_beside_one_without() {
     ]);
     assert_eq!(verify_program(&constructor), Ok(()));
 
-    type Change = fn(&mut Program);
     let cases: &[Change] = &[
         |program| program.bodies[0].unwind[0] = 0,
         |program| {
@@ -500,7 +500,7 @@ fn refuses_misaligned_body_metadata_without_execution() {
                         mode: crate::vm::code::ParamMode::ByValue,
                         ownership: crate::vm::code::OwnershipClass::Counted,
                     },
-                )
+                );
             },
             "parameters fit the register frame",
             None,
@@ -667,14 +667,7 @@ fn existing_checked_programs_preserve_structural_contracts() {
                             root: Root::Capture(_),
                             path: 0
                         },
-                        mode: Mode::Copy
-                    })
-                    | CaptureSrc::Snapshot(Operand {
-                        place: Place {
-                            root: Root::Capture(_),
-                            path: 0
-                        },
-                        mode: Mode::Move
+                        mode: Mode::Copy | Mode::Move
                     })
             )
         });

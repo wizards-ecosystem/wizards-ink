@@ -34,7 +34,7 @@ fn prelude_declarations_have_preoperation_cleanup_claims() {
 #[test]
 fn source_destructuring_move_cannot_be_weakened_to_copy() {
     let mut program = source_program(
-        r#"resource Token { n: Int }
+        r"resource Token { n: Int }
 struct Pair<A, B> {
     first: A
     second: B
@@ -50,7 +50,7 @@ fn main() {
     close(q.first)
     close(q.second)
 }
-"#,
+",
     );
     let body_index = program
         .bodies
@@ -133,7 +133,7 @@ fn source_combine_second_open_cannot_omit_its_live_resource() {
 #[test]
 fn source_resource_pattern_decomposition_cannot_be_weakened_to_copy() {
     let mut program = source_program(
-        r#"resource Token { n: Int }
+        r"resource Token { n: Int }
 resource Wrapper { held: Token }
 fn close(t: Token) {
     match t { Token(n: _) => {} }
@@ -144,7 +144,7 @@ fn close(w: Wrapper) {
 fn main() {
     close(Wrapper(held: Token(n: 1)))
 }
-"#,
+",
     );
     let (body_index, pc) = program
         .bodies

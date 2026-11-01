@@ -34,7 +34,7 @@ impl Drop for LeaseDropProbe {
             .lock()
             .unwrap()
             .as_ref()
-            .and_then(|state| state.upgrade());
+            .and_then(std::sync::Weak::upgrade);
         if let Some(state) = state {
             self.dropped_unlocked
                 .store(state.try_lock().is_ok(), Ordering::SeqCst);

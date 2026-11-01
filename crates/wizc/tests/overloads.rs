@@ -144,7 +144,7 @@ fn the_error_names_the_other_one_and_why() {
     );
     let label = found.labels.first().expect("a label at the other one");
     assert!(
-        label.message.contains("Int") && label.message.contains("T"),
+        label.message.contains("Int") && label.message.contains('T'),
         "{}",
         label.message
     );
@@ -937,6 +937,12 @@ fn shared_result_context_never_resolves_collisions_by_source_order() {
 
 #[test]
 fn parent_shape_and_finish_obligations_do_not_disambiguate_inputs() {
+    const BOUND: &str = include_str!(
+        "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-02.wzi"
+    );
+    const FORMAT: &str = include_str!(
+        "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-03.wzi"
+    );
     const NUMERIC: &str = include_str!(
         "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-01.wzi"
     );
@@ -960,9 +966,6 @@ fn parent_shape_and_finish_obligations_do_not_disambiguate_inputs() {
     assert_eq!(vm_output(&field), "-3\n");
     assert_eq!(codes(&function), vec!["numeric-op"]);
 
-    const BOUND: &str = include_str!(
-        "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-02.wzi"
-    );
     let bound = session(BOUND);
     let found = bound.diagnostics().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
@@ -977,9 +980,6 @@ fn parent_shape_and_finish_obligations_do_not_disambiguate_inputs() {
     assert!(session(&field).diagnostics().unwrap().is_empty(), "{field}");
     assert_eq!(codes(&function), vec!["missing-bound"]);
 
-    const FORMAT: &str = include_str!(
-        "fixtures/embedded/programs/overloads/parent_shape_and_finish_obligations_do_not_disambiguate_inputs-03.wzi"
-    );
     let formatted = session(FORMAT);
     let found = formatted.diagnostics().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
@@ -1221,6 +1221,9 @@ fn structural_resource_shapes_remain_overload_candidates() {
 
 #[test]
 fn a_nested_collision_stays_potential_through_a_numeric_parent() {
+    const GENERIC_SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_nested_collision_stays_potential_through_a_numeric_parent-02.wzi"
+    );
     const SOURCE: &str = include_str!(
         "fixtures/embedded/programs/overloads/a_nested_collision_stays_potential_through_a_numeric_parent-01.wzi"
     );
@@ -1256,9 +1259,6 @@ fn a_nested_collision_stays_potential_through_a_numeric_parent() {
     assert_eq!(vm_output(&function), "-20\n");
     assert_eq!(tree_output(&function), "-20\n");
 
-    const GENERIC_SOURCE: &str = include_str!(
-        "fixtures/embedded/programs/overloads/a_nested_collision_stays_potential_through_a_numeric_parent-02.wzi"
-    );
     let generic = session(GENERIC_SOURCE);
     let found = generic.diagnostics().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");

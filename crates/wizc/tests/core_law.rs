@@ -146,7 +146,11 @@ fn fixture_paths(index: &str) -> BTreeSet<&str> {
         .split('`')
         .enumerate()
         .filter_map(|(position, part)| {
-            (position % 2 == 1 && (part.ends_with(".rs") || part.ends_with(".wzi"))).then_some(part)
+            (position % 2 == 1
+                && std::path::Path::new(part)
+                    .extension()
+                    .is_some_and(|extension| extension == "rs" || extension == "wzi"))
+            .then_some(part)
         })
         .collect()
 }
@@ -233,12 +237,12 @@ fn every_lowered_surface_variant_is_indexed() {
         .collect();
     assert_eq!(indexed, expected, "lowered surface and Core index differ");
 
-    let _item_match: fn(&Item) -> &'static str = item_key;
-    let _expr_match: fn(&ExprKind) -> &'static str = expr_key;
-    let _stmt_match: fn(&StmtKind) -> &'static str = statement_key;
-    let _loop_match: fn(&LoopKind) -> &'static str = loop_key;
-    let _pattern_match: fn(&PatKind) -> &'static str = pattern_key;
-    let _type_match: fn(&TypeRefKind) -> &'static str = type_key;
+    let _: fn(&Item) -> &'static str = item_key;
+    let _: fn(&ExprKind) -> &'static str = expr_key;
+    let _: fn(&StmtKind) -> &'static str = statement_key;
+    let _: fn(&LoopKind) -> &'static str = loop_key;
+    let _: fn(&PatKind) -> &'static str = pattern_key;
+    let _: fn(&TypeRefKind) -> &'static str = type_key;
 }
 
 #[test]

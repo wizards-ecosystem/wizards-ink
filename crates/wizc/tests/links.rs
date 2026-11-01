@@ -80,7 +80,9 @@ fn the_decision_index_names_every_record() {
             let numbered = name.len() > 5
                 && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
                 && name.as_bytes()[4] == b'-'
-                && name.ends_with(".md");
+                && std::path::Path::new(&name)
+                    .extension()
+                    .is_some_and(|extension| extension == "md");
             numbered.then_some(name)
         })
         .collect();

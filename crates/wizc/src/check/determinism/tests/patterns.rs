@@ -1,10 +1,10 @@
 use super::*;
 
-const TUPLE_BINDING: &str = r#"
+const TUPLE_BINDING: &str = r"
 fn main() {
     let (a, b, c, d, e, f, g, h) = (1, 2, 3, 4, 5, 6, 7, 8)
 }
-"#;
+";
 
 #[derive(Clone, Copy)]
 struct PatternBindObservation {

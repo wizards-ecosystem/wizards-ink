@@ -605,13 +605,13 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
         .resolve_bindings(&budget, checked.world(), &catalog, &coordinates, &identity)
         .unwrap()
         .unwrap();
-    assert!(std::ptr::eq(&*borrowed, &identity));
+    assert!(std::ptr::eq(&raw const *borrowed, &raw const identity));
     assert_eq!(copy(&borrowed), checked.module_tables()[0]);
     let owned = projection
         .bindings(&budget, &catalog, &coordinates)
         .unwrap()
         .unwrap();
-    assert!(!std::ptr::eq(&owned, &identity));
+    assert!(!std::ptr::eq(&raw const owned, &raw const identity));
     assert_eq!(copy(&owned), copy(&borrowed));
     let new_coordinates =
         Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
@@ -627,7 +627,10 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
         )
         .unwrap()
         .unwrap();
-    assert!(!std::ptr::eq(&*different_coordinates, &new_identity));
+    assert!(!std::ptr::eq(
+        &raw const *different_coordinates,
+        &raw const new_identity
+    ));
     assert_eq!(copy(&different_coordinates), checked.module_tables()[0]);
     let unbound =
         outline::Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
@@ -635,7 +638,7 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
         .resolve_bindings(&budget, checked.world(), &unbound, &coordinates, &identity)
         .unwrap()
         .unwrap();
-    assert!(!std::ptr::eq(&*absent, &identity));
+    assert!(!std::ptr::eq(&raw const *absent, &raw const identity));
     assert_eq!(copy(&absent), checked.module_tables()[0]);
     let fresh = project::check_modules(&modules, 0).unwrap();
     let fresh_catalog =
@@ -654,7 +657,10 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
         )
         .unwrap()
         .unwrap();
-    assert!(!std::ptr::eq(&*different_world, &fresh_identity));
+    assert!(!std::ptr::eq(
+        &raw const *different_world,
+        &raw const fresh_identity
+    ));
     assert_eq!(copy(&different_world), fresh.module_tables()[0]);
     retire::finish(&budget, borrowed, Ok(())).unwrap();
     retire::finish(&budget, owned, Ok(())).unwrap();
@@ -672,7 +678,10 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
         )
         .unwrap()
         .unwrap();
-    assert!(!std::ptr::eq(&*expired_coordinates, &new_identity));
+    assert!(!std::ptr::eq(
+        &raw const *expired_coordinates,
+        &raw const new_identity
+    ));
     assert_eq!(copy(&expired_coordinates), checked.module_tables()[0]);
     retire::finish(&budget, expired_coordinates, Ok(())).unwrap();
     let weak = std::sync::Arc::downgrade(&checked.world);
@@ -688,7 +697,10 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
         )
         .unwrap()
         .unwrap();
-    assert!(!std::ptr::eq(&*expired, &fresh_identity));
+    assert!(!std::ptr::eq(
+        &raw const *expired,
+        &raw const fresh_identity
+    ));
     retire::finish(&budget, expired, Ok(())).unwrap();
     retire::finish(&budget, projection, Ok(())).unwrap();
     retire::finish(&budget, catalog, Ok(())).unwrap();
@@ -734,7 +746,7 @@ fn projection_weak_capture_and_borrowed_or_owned_carriers_have_exact_abnormal_bo
             let view = projection
                 .resolve_bindings(budget, checked.world(), catalog, &coordinates, &identity)?
                 .expect("empty projections always bind");
-            assert_eq!(std::ptr::eq(&*view, &identity), bound);
+            assert_eq!(std::ptr::eq(&raw const *view, &raw const identity), bound);
             retire::finish(budget, view, Ok(()))?;
             retire::finish(budget, projection, Ok(()))
         };

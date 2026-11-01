@@ -150,13 +150,13 @@ fn statements(rendered: &mut String, depth: usize, body: &[Stmt]) {
     for statement in body {
         match statement {
             Stmt::Let(name, value) => {
-                line(rendered, depth, &format!("let {name} = {}", expr(value)))
+                line(rendered, depth, &format!("let {name} = {}", expr(value)));
             }
             Stmt::Var(name, value) => {
-                line(rendered, depth, &format!("var {name} = {}", expr(value)))
+                line(rendered, depth, &format!("var {name} = {}", expr(value)));
             }
             Stmt::Assign(name, value) => {
-                line(rendered, depth, &format!("{name} = {}", expr(value)))
+                line(rendered, depth, &format!("{name} = {}", expr(value)));
             }
             Stmt::AddAssign(name, value) => {
                 line(rendered, depth, &format!("{name} += {}", expr(value)));

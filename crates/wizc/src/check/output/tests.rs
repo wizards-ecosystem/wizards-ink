@@ -584,6 +584,7 @@ fn checked_publication_rejects_unsettled_storage() {
 
 #[test]
 fn checked_publication_terminal_owns_error_cancel_and_panic() {
+    fn assert_send_sync<T: Send + Sync>(_: &T) {}
     for stop in [
         InjectedStop::Error,
         InjectedStop::Cancel,
@@ -605,7 +606,6 @@ fn checked_publication_terminal_owns_error_cancel_and_panic() {
         assert!(identity.upgrade().is_none());
     }
 
-    fn assert_send_sync<T: Send + Sync>(_: &T) {}
     let budget = CompilerControl::new(CompilerProfile::default());
     let ready = prepared_fixture(&budget, 1)
         .unwrap()

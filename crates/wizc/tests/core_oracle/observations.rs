@@ -149,13 +149,13 @@ impl RuntimeDriver for ObservedDriver<'_> {
         self.inner.now_ms()
     }
     fn sleep_ms(&mut self, ms: u64) {
-        self.inner.sleep_ms(ms)
+        self.inner.sleep_ms(ms);
     }
     fn entropy(&mut self) -> u64 {
         self.inner.entropy()
     }
     fn request_exit(&mut self, code: u8) {
-        self.inner.request_exit(code)
+        self.inner.request_exit(code);
     }
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
         let index = self.inner.choose_task(runnable, event);
@@ -178,7 +178,7 @@ impl RuntimeDriver for ObservedDriver<'_> {
         self.inner.requested_exits()
     }
     fn finish(&mut self) {
-        self.inner.finish()
+        self.inner.finish();
     }
 }
 
@@ -235,7 +235,7 @@ fn run(source: &str, maximum: u32, seed: u64, strategy: ScheduleStrategy, tree: 
         "{:?}",
         modules
             .iter()
-            .flat_map(|module| module.syntax_diagnostics())
+            .flat_map(wizc::project::ModuleData::syntax_diagnostics)
             .collect::<Vec<_>>()
     );
     let checked = project::check_modules(&modules, 0).unwrap();
@@ -299,14 +299,7 @@ fn run(source: &str, maximum: u32, seed: u64, strategy: ScheduleStrategy, tree: 
         let parking = observed.parking;
         assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
         assert!(driver.stderr.is_empty());
-        assert_eq!(
-            outcome.code,
-            if outcome.failure_detail.is_some() {
-                1
-            } else {
-                0
-            }
-        );
+        assert_eq!(outcome.code, u8::from(outcome.failure_detail.is_some()));
         assert_eq!(outcome.failure.is_some(), outcome.failure_detail.is_some());
         assert_eq!(driver.divergence(), None);
         runs.push(Run {

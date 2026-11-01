@@ -52,42 +52,34 @@ fn observed_at_depth(
                 &mut output,
                 &mut stderr,
             );
-            match backend {
-                Backend::Tree => {
-                    let outcome = interp::run_main_with_profile(
+            if let Backend::Tree = backend {
+                let outcome = interp::run_main_with_profile(
+                    &session.checked,
+                    &units,
+                    &wizc::authority::Launch::unflagged(&session.checked),
+                    &mut driver,
+                    profile,
+                );
+                assert!(outcome.entry_error.is_none(), "{outcome:?}");
+                assert!(outcome.configuration_error.is_none(), "{outcome:?}");
+                outcome.failure.map_or(Ok(()), Err)
+            } else {
+                let machine = match backend {
+                    #[cfg(not(target_family = "wasm"))]
+                    Backend::Native => vm::Vm::new_native_with_profile(
+                        &program,
                         &session.checked,
-                        &units,
-                        &wizc::authority::Launch::unflagged(&session.checked),
                         &mut driver,
+                        native.as_ref().unwrap(),
                         profile,
-                    );
-                    assert!(outcome.entry_error.is_none(), "{outcome:?}");
-                    assert!(outcome.configuration_error.is_none(), "{outcome:?}");
-                    outcome.failure.map_or(Ok(()), Err)
-                }
-                _ => {
-                    let machine = match backend {
-                        #[cfg(not(target_family = "wasm"))]
-                        Backend::Native => vm::Vm::new_native_with_profile(
-                            &program,
-                            &session.checked,
-                            &mut driver,
-                            native.as_ref().unwrap(),
-                            profile,
-                        ),
-                        _ => vm::Vm::new_with_profile(
-                            &program,
-                            &session.checked,
-                            &mut driver,
-                            profile,
-                        ),
-                    };
-                    machine
-                        .expect("program matches its check")
-                        .call_named_fn(session.checked.main_fn().expect("fixture main"))
-                        .map(|_| ())
-                        .map_err(|panic| interp::render_panic(&panic, &units))
-                }
+                    ),
+                    _ => vm::Vm::new_with_profile(&program, &session.checked, &mut driver, profile),
+                };
+                machine
+                    .expect("program matches its check")
+                    .call_named_fn(session.checked.main_fn().expect("fixture main"))
+                    .map(|_| ())
+                    .map_err(|panic| interp::render_panic(&panic, &units))
             }
         };
         let counters = wizc::memory::runtime_counters();

@@ -154,11 +154,11 @@ fn source_metadata_refuses_missing_alignment_indices_and_wrong_phases() {
             }
             2 => {
                 body.failure_metadata.as_mut().unwrap().instructions[0][0].site =
-                    FailureSiteId(u32::MAX)
+                    FailureSiteId(u32::MAX);
             }
             3 => {
                 body.failure_metadata.as_mut().unwrap().instructions[0][0].phase =
-                    FailureProbePhase::Signal
+                    FailureProbePhase::Signal;
             }
             4 => {
                 body.failure_metadata.as_mut().unwrap().entry_probes.clear();
@@ -259,7 +259,7 @@ fn owned_entry_cleanup_refuses_missing_duplicate_and_source_anchors() {
                     .iter_mut()
                     .find(|probe| **probe == cleanup)
                     .unwrap()
-                    .phase = FailureProbePhase::Signal
+                    .phase = FailureProbePhase::Signal;
             }
         }
         assert!(

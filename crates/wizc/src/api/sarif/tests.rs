@@ -438,9 +438,10 @@ fn panic_after_partial_preparation_unwinds_prepaid_owners() {
             &found,
             SarifSources::BorrowedPairs(&[("main.wzi", "x\n")]),
             &mut |event| {
-                if event == PreparationEvent::Result {
-                    panic!("prepared result callback panic");
-                }
+                assert!(
+                    event != PreparationEvent::Result,
+                    "prepared result callback panic"
+                );
                 Ok(())
             },
         );

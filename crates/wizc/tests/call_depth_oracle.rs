@@ -194,7 +194,7 @@ fn public_program(variant: &Variant, expected: &Observation) {
             result.as_ref().err().map(Box::as_ref),
         );
         let mut recorded = SimulationDriver::with_profile(41, requested);
-        recorded.args = args.clone();
+        recorded.args.clone_from(&args);
         let result = run(&mut recorded);
         compare(
             expected,
@@ -205,7 +205,7 @@ fn public_program(variant: &Variant, expected: &Observation) {
         assert!(recorded.stderr.is_empty());
         let recording = recorded.recording();
         let mut replay = SimulationDriver::replay(recording.clone());
-        replay.args = args.clone();
+        replay.args.clone_from(&args);
         let replayed = run(&mut replay);
         assert_eq!(replayed.as_ref().err(), result.as_ref().err());
         compare(
@@ -220,7 +220,7 @@ fn public_program(variant: &Variant, expected: &Observation) {
     }
     if variant.adapter != Adapter::Native {
         let mut recorded = SimulationDriver::with_profile(41, requested);
-        recorded.args = args.clone();
+        recorded.args.clone_from(&args);
         let outcome =
             wizc::vm::run_main_with_profile(&checked, &units, &launch, &mut recorded, requested);
         compare(
@@ -253,9 +253,8 @@ fn public_repl(variant: &Variant, expected: &[Observation]) {
     assert_eq!(entries.len(), expected.len());
     for (entry, expected) in entries.into_iter().zip(expected) {
         let text = match repl.feed(entry).unwrap() {
-            wizc::repl::Answer::Quiet => String::new(),
+            wizc::repl::Answer::Quiet | wizc::repl::Answer::Panicked(_) => String::new(),
             wizc::repl::Answer::Printed(text) => text,
-            wizc::repl::Answer::Panicked(_) => String::new(),
             wizc::repl::Answer::Rejected(error) => panic!("valid oracle REPL entry: {error}"),
         };
         compare(expected, &text, None, repl.last_failure());

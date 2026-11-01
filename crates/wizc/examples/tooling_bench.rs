@@ -28,12 +28,12 @@ fn main() {
 
     let checker_edited = insert_after_function_open(&checker_source, "pub fn check(");
     let before_function = session.query_counts();
-    let (_, function_edit_ns) = timed(|| {
+    let ((), function_edit_ns) = timed(|| {
         assert!(
             session
                 .edit(&checker, &checker_edited)
                 .expect("function edit compiles")
-        )
+        );
     });
     let after_function = session.query_counts();
 
@@ -49,12 +49,12 @@ fn main() {
     let diagnostics_source = published_source(&session, &diagnostics).to_string();
     let diagnostics_edited = insert_after_function_open(&diagnostics_source, "pub fn lex_error(");
     let before_imported = session.query_counts();
-    let (_, imported_edit_ns) = timed(|| {
+    let ((), imported_edit_ns) = timed(|| {
         assert!(
             session
                 .edit(&diagnostics, &diagnostics_edited)
                 .expect("imported edit compiles")
-        )
+        );
     });
     let after_imported = session.query_counts();
 

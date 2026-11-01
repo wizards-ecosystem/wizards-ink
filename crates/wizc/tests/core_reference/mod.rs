@@ -4,6 +4,8 @@ pub(super) mod cleanup;
 pub(super) mod loops;
 pub(super) mod suspension;
 
+use std::fmt::Write as _;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum ReturnKind {
     Tail,
@@ -45,19 +47,21 @@ impl Observation {
     pub(super) fn output(&self) -> String {
         let mut output = String::new();
         for event in &self.events {
-            output.push_str(&format!("e:{event}\n"));
+            writeln!(output, "e:{event}").unwrap();
         }
-        output.push_str(&format!("packed:{}\nguard:{}\n", self.packed, self.guard));
+        write!(output, "packed:{}\nguard:{}\n", self.packed, self.guard).unwrap();
         let (kind, value) = match self.returned {
             Ok(value) => ("ok", value),
             Err(value) => ("err", value),
         };
-        output.push_str(&format!("{kind}:{value}\n"));
+        writeln!(output, "{kind}:{value}").unwrap();
         for (name, values) in [("store", self.store), ("copy", self.copy)] {
-            output.push_str(&format!(
-                "{name}:{}:{}:{}:{}\n",
+            writeln!(
+                output,
+                "{name}:{}:{}:{}:{}",
                 values[0][0], values[0][1], values[1][0], values[1][1]
-            ));
+            )
+            .unwrap();
         }
         output
     }

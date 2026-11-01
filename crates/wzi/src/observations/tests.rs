@@ -1,6 +1,7 @@
 use super::*;
 
 use std::sync::atomic::{AtomicU32, Ordering};
+use wizc::execution::ExecutionProfile;
 
 use wizc::runtime::observations::{Backend, Limits, Timing};
 
@@ -30,7 +31,7 @@ fn collector(limits: Limits) -> Collector {
         &[],
         Backend::Vm,
         47,
-        Default::default(),
+        ExecutionProfile::default(),
         Timing::Logical,
         limits,
     )

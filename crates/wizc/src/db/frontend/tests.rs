@@ -1,6 +1,7 @@
 mod analyze;
 
 use super::*;
+use crate::db::ArenaCounts;
 
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest, CompilerUsage,
@@ -407,7 +408,7 @@ fn source_records_and_their_cells_go_with_the_last_request_that_owned_them() {
     );
     assert_eq!(lexed.tokens.len(), 1);
     let root = crate::RootDatabase::default();
-    assert_eq!(root.arena_counts(), Default::default());
+    assert_eq!(root.arena_counts(), ArenaCounts::default());
 }
 
 #[test]

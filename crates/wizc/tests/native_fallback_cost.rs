@@ -1,6 +1,8 @@
 #![cfg(not(target_family = "wasm"))]
 
+use wizc::execution::ExecutionProfile;
 use wizc::native::NativeProgram;
+use wizc::native::NativeTransitions;
 
 fn costs(source: &'static str, expected: u32) {
     let mut rows = Vec::new();
@@ -41,7 +43,7 @@ fn costs(source: &'static str, expected: u32) {
                         &units,
                         &launch,
                         &mut driver,
-                        Default::default(),
+                        ExecutionProfile::default(),
                         native_backend.then_some(wizc::vm::NativeTier {
                             program: &program,
                             native: &native,
@@ -65,7 +67,7 @@ fn costs(source: &'static str, expected: u32) {
                     assert!(transitions.region_starts > 0);
                     assert!(transitions.vm_fallbacks > 0);
                 } else {
-                    assert_eq!(transitions, Default::default());
+                    assert_eq!(transitions, NativeTransitions::default());
                 }
                 phases.push(serde_json::json!({
                     "backend": if native_backend { "native" } else { "vm" },

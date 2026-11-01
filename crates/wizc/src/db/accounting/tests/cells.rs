@@ -418,12 +418,11 @@ fn cancellation_or_a_panic_while_a_check_cell_is_leased_leaves_it_as_it_was() {
     for fault in faults {
         let fixture = Fixture::new();
         let program = fixture.program();
-        let result = catch_unwind(AssertUnwindSafe(|| match fault {
-            Some(fault) => {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if let Some(fault) = fault {
                 let probe = ProbeBudget::new(generous_control(), fault);
                 fixture.store.prepare_check(&probe, program).map(drop)
-            }
-            None => {
+            } else {
                 fixture
                     .store
                     .inside_next_lease(|| panic!("a panic inside the lease"));

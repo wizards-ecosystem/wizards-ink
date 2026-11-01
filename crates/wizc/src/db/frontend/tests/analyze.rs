@@ -1,3 +1,4 @@
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
 };
@@ -217,7 +218,7 @@ fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_val
     let owner = generous_request();
     let original = module(&owner, &db, "empty.wzi", "empty", "");
     let alias = module(&owner, &db, "./empty.wzi", "alias", "");
-    let request = CompilerRequest::new(Default::default());
+    let request = CompilerRequest::new(CompilerProfile::default());
     let role = role(AnalysisPurpose::Check);
     let first = request.analyze_in(&db, original, &role).unwrap();
     let first_usage = request.control().usage();
@@ -267,7 +268,7 @@ fn every_real_module_input_field_selects_its_own_analysis() {
         let first = module(&owner, &db, "empty.wzi", "empty", "");
         let spare = module(&owner, &db, "empty.wzi", "empty", "");
         assert_eq!(first, spare);
-        let request = CompilerRequest::new(Default::default());
+        let request = CompilerRequest::new(CompilerProfile::default());
         let role = role(AnalysisPurpose::Check);
         let original = request.analyze_in(&db, first, &role).unwrap();
         let retained = seeded_analysis(&db, &request, &role, spare).unwrap();
@@ -276,7 +277,7 @@ fn every_real_module_input_field_selects_its_own_analysis() {
         request.try_publish().unwrap();
         let changed = module(&owner, &db, path, name, text);
         assert_ne!(changed, first);
-        let fresh = CompilerRequest::new(Default::default());
+        let fresh = CompilerRequest::new(CompilerProfile::default());
         let actual = seeded_analysis(&db, &fresh, &role, changed).unwrap();
         assert_eq!(db.query_counts().analyze, 2);
         assert!(!Arc::ptr_eq(

@@ -214,14 +214,7 @@ pub(super) fn construct_project_struct(
 pub(super) fn select_and_release(state: &mut NativeState, dst: u32, src: u32, field: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
     let result = unsafe {
-        super::select_field_object(
-            std::ptr::from_mut(state),
-            dst,
-            src,
-            &field as *const u32,
-            1,
-            1,
-        )
+        super::select_field_object(std::ptr::from_mut(state), dst, src, &raw const field, 1, 1)
     };
     if result == HELPER_SUCCESS {
         state.clear_register(src);

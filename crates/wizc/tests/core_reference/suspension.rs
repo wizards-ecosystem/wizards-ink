@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
+use std::fmt::Write as _;
 
 use super::cleanup::{Cause, Failure, Observation};
 
@@ -173,7 +174,7 @@ impl Machine {
                 *slot = Some(Failure {
                     primary: cause,
                     suppressed: Vec::new(),
-                })
+                });
             }
         }
     }
@@ -263,9 +264,7 @@ impl Machine {
                     .owner
                     .take()
                     .expect("an exactly-once close");
-                self.observation
-                    .stdout
-                    .push_str(&format!("closed {name}\n"));
+                writeln!(self.observation.stdout, "closed {name}").unwrap();
                 match self.scenario {
                     Scenario::Depth { helper: true, .. } if name == "waiting" => {
                         if let Some(cause) = self.chain("helper", "cleanup_leaf") {

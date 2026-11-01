@@ -1,3 +1,4 @@
+use crate::compiler_control::CompilerProfile;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -89,7 +90,7 @@ struct PendingStopBudget {
 impl PendingStopBudget {
     fn success() -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target: None,
             stop: InjectedStop::Error,
             admissions: Cell::new(0),
@@ -448,7 +449,7 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
         InjectedStop::Panic,
     ] {
         let budget = StopAtElementAdmission {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             admissions: Cell::new(0),
             stop,
         };
@@ -537,7 +538,7 @@ fn pending_owns_every_post_creation_poll_stop() {
 
 #[test]
 fn wide_pending_escape_frames_remain_iterative() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut module = ast::Module::default();
     let child = expr(
         &mut module,

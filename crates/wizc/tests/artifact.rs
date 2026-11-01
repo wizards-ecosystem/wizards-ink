@@ -159,7 +159,7 @@ fn compiler_and_runtime_cover_every_portable_scalar_operation() {
     let bytes = artifact::build(&checked, &units).unwrap();
     let image = wizrt::decode(&bytes).unwrap();
     let mut found = BTreeSet::new();
-    for instruction in image.bodies().iter().flat_map(|body| body.code()) {
+    for instruction in image.bodies().iter().flat_map(wizrt::Body::code) {
         use wizrt::Instruction as I;
         found.insert(match instruction {
             I::Nop => "nop",

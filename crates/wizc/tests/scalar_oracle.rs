@@ -3,6 +3,7 @@ mod backends;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fmt::Write as _;
 
 use wizc::{interp, project, vm};
 
@@ -334,10 +335,7 @@ fn source(vectors: &Vectors) -> String {
             .map(i64::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        calls.push_str(&format!(
-            "    print(\"{{{}({arguments})}}\")\n",
-            case.operation
-        ));
+        writeln!(calls, "    print(\"{{{}({arguments})}}\")", case.operation).unwrap();
     }
     include_str!("fixtures/embedded/templates/scalar_oracle/program-01.wzi")
         .replace("$CALLS", calls.trim_end())
@@ -367,11 +365,13 @@ fn compare(vectors: &Vectors, output: &[u8], backend: &str) {
     for (case, line) in vectors.cases.iter().zip(lines) {
         assert_eq!(line, case.expected.to_string(), "{backend}: {case:?}");
     }
-    let expected: String = vectors
+    let expected = vectors
         .cases
         .iter()
-        .map(|case| format!("{}\n", case.expected))
-        .collect();
+        .fold(String::new(), |mut expected, case| {
+            writeln!(expected, "{}", case.expected).unwrap();
+            expected
+        });
     assert_eq!(output, expected, "{backend} exact output");
 }
 
@@ -399,29 +399,29 @@ fn domain_probe<T: Domain>() -> (String, String) {
     let mut expected = String::new();
     let samples = T::samples();
     for &a in &samples {
-        calls.push_str(&format!("    convert({a})\n"));
+        writeln!(calls, "    convert({a})").unwrap();
         expected.push_str(&a.conversions());
         expected.push('\n');
         if let Some(line) = a.signed() {
-            calls.push_str(&format!("    signed({a})\n"));
+            writeln!(calls, "    signed({a})").unwrap();
             expected.push_str(&line);
             expected.push('\n');
         }
         for count in [-1, 0, 1, i64::from(T::BITS) - 1, i64::from(T::BITS), 200] {
-            calls.push_str(&format!("    shift({a}, {count})\n"));
+            writeln!(calls, "    shift({a}, {count})").unwrap();
             let (left, right) = a.shifted(count);
-            expected.push_str(&format!("{} {}\n", shown(left), shown(right)));
+            writeln!(expected, "{} {}", shown(left), shown(right)).unwrap();
             if let (Some(left), Some(right)) = (left, right) {
-                calls.push_str(&format!("    shift_ops({a}, {count})\n"));
-                expected.push_str(&format!("{left} {right}\n"));
+                writeln!(calls, "    shift_ops({a}, {count})").unwrap();
+                writeln!(expected, "{left} {right}").unwrap();
             }
         }
         for &b in &samples {
-            calls.push_str(&format!("    arithmetic({a}, {b})\n"));
+            writeln!(calls, "    arithmetic({a}, {b})").unwrap();
             expected.push_str(&a.arithmetic(b));
             expected.push('\n');
             if let Some(line) = a.division(b) {
-                calls.push_str(&format!("    division({a}, {b})\n"));
+                writeln!(calls, "    division({a}, {b})").unwrap();
                 expected.push_str(&line);
                 expected.push('\n');
             }
@@ -431,8 +431,8 @@ fn domain_probe<T: Domain>() -> (String, String) {
                 .zip(["plus", "minus", "times", "over", "modulo"])
             {
                 if let Some(answer) = answer {
-                    calls.push_str(&format!("    {probe}({a}, {b})\n"));
-                    expected.push_str(&format!("{answer}\n"));
+                    writeln!(calls, "    {probe}({a}, {b})").unwrap();
+                    writeln!(expected, "{answer}").unwrap();
                 }
             }
         }

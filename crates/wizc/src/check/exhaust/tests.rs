@@ -375,9 +375,9 @@ fn every_owner_poll_handles_error_cancellation_and_panic_through_retirement() {
                 let budget = StopAtPoll::stopping(poll, stop);
                 let result = catch_unwind(AssertUnwindSafe(|| run(&budget)));
                 match (stop, result) {
-                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated))) => {}
-                    (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled))) => {}
-                    (InjectedStop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected {name} owner-boundary outcome at poll {poll}"),
                 }
             }

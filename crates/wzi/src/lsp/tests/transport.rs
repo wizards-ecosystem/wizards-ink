@@ -15,6 +15,13 @@ fn cancel_with(id: Value) -> Value {
 
 #[test]
 fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
+    struct Counted<'cell>(&'cell Cell<u32>);
+    impl serde::Serialize for Counted<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            self.0.set(self.0.get() + 1);
+            serializer.serialize_str("unadmitted")
+        }
+    }
     use wizc::compiler_control::{CompilerLimits, CompilerRequest};
 
     #[derive(serde::Serialize)]
@@ -42,15 +49,6 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
             };
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
             assert_eq!(request.try_publish(), Err(error));
-        }
-    }
-
-    struct Counted<'cell>(&'cell Cell<u32>);
-
-    impl serde::Serialize for Counted<'_> {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            self.0.set(self.0.get() + 1);
-            serializer.serialize_str("unadmitted")
         }
     }
 

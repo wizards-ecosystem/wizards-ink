@@ -163,7 +163,7 @@ fn source_trial_under(source: &str, event: Option<(Event, usize)>) -> Trial {
             freed: 0,
             injected: false,
             live: 0,
-        }))
+        }));
     });
     let (checked, poll, publish) = {
         let request = CompilerRequest::new(CompilerProfile::default());
@@ -233,7 +233,7 @@ fn prefix_under(
             freed: 0,
             injected: false,
             live: 0,
-        }))
+        }));
     });
     let answered = {
         let request = CompilerRequest::new(CompilerProfile::default());

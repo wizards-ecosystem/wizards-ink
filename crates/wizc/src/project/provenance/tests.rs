@@ -1,4 +1,6 @@
 use super::*;
+use crate::QueryCounts;
+use crate::compiler_control::CompilerProfile;
 
 use crate::RootDatabase;
 use crate::api::Session;
@@ -39,7 +41,7 @@ fn coherence_validation_has_an_exact_work_bill_and_no_storage_bill() {
             assert_eq!(meter.try_publish(), Err(error));
         }
     }
-    let meter = CompilerControl::new(Default::default());
+    let meter = CompilerControl::new(CompilerProfile::default());
     assert!(meter.cancel_handle().cancel());
     assert_eq!(
         module.validate_analysis(&meter),
@@ -61,7 +63,7 @@ fn altered_metadata_is_refused_before_any_supplied_module_is_admitted() {
             _ => unreachable!(),
         }
         let db = RootDatabase::default();
-        let request = CompilerRequest::new(Default::default());
+        let request = CompilerRequest::new(CompilerProfile::default());
         let before = db.query_counts();
         let modules = [first.clone(), changed];
         assert_eq!(
@@ -75,7 +77,7 @@ fn altered_metadata_is_refused_before_any_supplied_module_is_admitted() {
         assert_eq!(usage.modules, 0);
         assert_eq!(usage.program_targets, 0);
 
-        let fresh = CompilerRequest::new(Default::default());
+        let fresh = CompilerRequest::new(CompilerProfile::default());
         let checked =
             project::check_modules_with_request(&fresh, &db, &[first.clone(), original.clone()], 0)
                 .unwrap();
@@ -108,17 +110,17 @@ fn retained_frontend_roots_require_copy_on_write_and_refuse_replaced_analyses() 
             _ => unreachable!(),
         }
         let db = RootDatabase::default();
-        let request = CompilerRequest::new(Default::default());
+        let request = CompilerRequest::new(CompilerProfile::default());
         assert_eq!(
             project::check_modules_with_request(&request, &db, &[changed], 0).err(),
             Some(CompilerError::Invalidated)
         );
         assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
-        assert_eq!(db.query_counts(), Default::default());
+        assert_eq!(db.query_counts(), QueryCounts::default());
         assert_eq!(request.control().usage().operation_source_bytes, 0);
     }
     original
-        .validate_analysis(&CompilerControl::new(Default::default()))
+        .validate_analysis(&CompilerControl::new(CompilerProfile::default()))
         .unwrap();
 }
 
@@ -190,7 +192,7 @@ fn session_reconstruction_explicitly_reanalyzes_supplied_ordinary_metadata() {
         analyzed.execution_identity()
     ));
     analyzed
-        .validate_analysis(&CompilerControl::new(Default::default()))
+        .validate_analysis(&CompilerControl::new(CompilerProfile::default()))
         .unwrap();
     assert!(Arc::ptr_eq(
         &session.checked.execution_modules().unwrap()[0]

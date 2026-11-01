@@ -66,7 +66,7 @@ fn main() -> Result<(), String> {
             break output;
         }
     };
-    let elapsed_ns = started.elapsed().as_nanos() / iterations as u128;
+    let elapsed_ns = started.elapsed().as_nanos() / u128::from(iterations);
     wizc::memory::reset_runtime_counters();
     let evidence = run(&program, &native, &session, main)?;
     let counters = wizc::memory::runtime_counters();

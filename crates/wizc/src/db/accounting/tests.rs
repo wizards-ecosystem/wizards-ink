@@ -83,16 +83,6 @@ impl Fixture {
         self.role_named("main.wzi", purpose)
     }
 
-    fn phase(
-        &self,
-        key: PhaseKey,
-        value: PhaseValue,
-        exclusive: CompilerUsage,
-        dependencies: PhaseDependencies,
-    ) -> Arc<CompletedPhase> {
-        CompletedPhase::new(key, value, exclusive, dependencies)
-    }
-
     fn publish(&self, node: &Arc<CompletedPhase>) {
         self.store
             .prepare_cell(&self.control, node.key())
@@ -246,13 +236,13 @@ pub(super) fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Grap
     let lexed = lexed();
     let parsed = parsed();
     let lowered = lowered();
-    let lex = fixture.phase(
+    let lex = CompletedPhase::new(
         PhaseKey::Lex(source),
         PhaseValue::Lex(Arc::clone(&lexed)),
         usage(2, 16),
         PhaseDependencies::Lex,
     );
-    let parse = fixture.phase(
+    let parse = CompletedPhase::new(
         PhaseKey::Parse(source),
         PhaseValue::Parse(Arc::clone(&parsed)),
         usage(3, 24),
@@ -260,7 +250,7 @@ pub(super) fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Grap
             lex: Arc::clone(&lex),
         },
     );
-    let lower = fixture.phase(
+    let lower = CompletedPhase::new(
         PhaseKey::Lower(source),
         PhaseValue::Lower(Arc::clone(&lowered)),
         usage(5, 40),
@@ -284,7 +274,7 @@ pub(super) fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Grap
         ),
         None,
     );
-    let analyze = fixture.phase(
+    let analyze = CompletedPhase::new(
         PhaseKey::Analyze { module, source },
         PhaseValue::Analyze(Arc::new(analyzed)),
         usage(7, 56),
@@ -304,11 +294,7 @@ pub(super) fn graph(fixture: &Fixture) -> Graph {
     graph_of(fixture, "main.wzi", "")
 }
 
-pub(super) fn rekeyed(
-    fixture: &Fixture,
-    node: &CompletedPhase,
-    key: PhaseKey,
-) -> Arc<CompletedPhase> {
+pub(super) fn rekeyed(node: &CompletedPhase, key: PhaseKey) -> Arc<CompletedPhase> {
     let dependencies = match &node.dependencies {
         PhaseDependencies::Lex => PhaseDependencies::Lex,
         PhaseDependencies::Parse { lex } => PhaseDependencies::Parse {
@@ -322,15 +308,14 @@ pub(super) fn rekeyed(
             lower: Arc::clone(lower),
         },
     };
-    fixture.phase(key, node.value.clone(), node.exclusive, dependencies)
+    CompletedPhase::new(key, node.value.clone(), node.exclusive, dependencies)
 }
 
 pub(super) fn with_dependencies(
-    fixture: &Fixture,
     node: &CompletedPhase,
     dependencies: PhaseDependencies,
 ) -> Arc<CompletedPhase> {
-    fixture.phase(node.key(), node.value.clone(), node.exclusive, dependencies)
+    CompletedPhase::new(node.key(), node.value.clone(), node.exclusive, dependencies)
 }
 
 pub(super) fn snapshot(ledger: &Ledger) -> LedgerSnapshot {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -17,7 +18,7 @@ struct FinalPollBudget {
 impl FinalPollBudget {
     fn new(stop: InjectedStop) -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             stop,
         }
     }
@@ -58,7 +59,7 @@ struct StopAtPollBudget {
 impl StopAtPollBudget {
     fn new(stop_at: usize, stop: InjectedStop) -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             stop_at,
             stop,
             polls: Cell::new(0),

@@ -438,9 +438,7 @@ fn a_failed_or_panicking_miss_leaves_its_cell_empty_and_a_retry_publishes() {
         let ended = catch_unwind(AssertUnwindSafe(|| {
             operation::run(&db, &failing, &check(), || {
                 lower_with(&db, file, |_| {
-                    if panics {
-                        panic!("the lowering work panics");
-                    }
+                    assert!(!panics, "the lowering work panics");
                     Err(CompilerError::Invalidated)
                 })
                 .map(drop)

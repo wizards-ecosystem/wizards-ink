@@ -119,7 +119,7 @@ fn each_limit_accepts_zero_and_refuses_one_above_its_range() {
     type Set = fn(&mut CompilerLimits, u64);
     let fields: [(LimitField, u64, Set); 9] = [
         (LimitField::SourceBytes, 134_217_728, |limits, value| {
-            limits.source_bytes = value
+            limits.source_bytes = value;
         }),
         (
             LimitField::OperationSourceBytes,
@@ -127,25 +127,25 @@ fn each_limit_accepts_zero_and_refuses_one_above_its_range() {
             |limits, value| limits.operation_source_bytes = value,
         ),
         (LimitField::Modules, 4_096, |limits, value| {
-            limits.modules = value
+            limits.modules = value;
         }),
         (LimitField::ImportEdges, 65_536, |limits, value| {
-            limits.import_edges = value
+            limits.import_edges = value;
         }),
         (LimitField::ProgramTargets, 128, |limits, value| {
-            limits.program_targets = value
+            limits.program_targets = value;
         }),
         (LimitField::Work, 4_294_967_296, |limits, value| {
-            limits.work = value
+            limits.work = value;
         }),
         (LimitField::Storage, 34_359_738_368, |limits, value| {
-            limits.storage = value
+            limits.storage = value;
         }),
         (LimitField::Diagnostics, 1_024, |limits, value| {
-            limits.diagnostics = value
+            limits.diagnostics = value;
         }),
         (LimitField::AnswerBytes, 16_777_216, |limits, value| {
-            limits.answer_bytes = value
+            limits.answer_bytes = value;
         }),
     ];
     for (field, supported_max, set) in fields {
@@ -379,7 +379,7 @@ fn stop_and_publication_have_one_winner() {
     match (publisher.join().unwrap(), canceller.join().unwrap()) {
         (Ok(()), false) => assert_eq!(operation.poll(), Ok(())),
         (Err(CompilerError::Cancelled), true) => {
-            assert_eq!(operation.poll(), Err(CompilerError::Cancelled))
+            assert_eq!(operation.poll(), Err(CompilerError::Cancelled));
         }
         result => panic!("stop and publication must have exactly one winner: {result:?}"),
     }

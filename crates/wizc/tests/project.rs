@@ -38,7 +38,7 @@ fn a_scaffolded_project_checks_runs_and_tests() {
     let root = scaffold("project");
     let (modules, entry) = project::load_project(&root).expect("a project");
     assert!(
-        modules.iter().any(|module| module.is_prelude()),
+        modules.iter().any(wizc::project::ModuleData::is_prelude),
         "a program is assembled with the prelude"
     );
     let checked = project::check_modules(&modules, entry).unwrap();
@@ -73,7 +73,7 @@ fn a_scaffolded_project_checks_runs_and_tests() {
 fn a_single_file_program_is_assembled_the_same_way() {
     let root = scaffold("single");
     let modules = project::load_program(&root.join("src/main.wzi")).expect("a program");
-    assert!(modules.iter().any(|module| module.is_prelude()));
+    assert!(modules.iter().any(wizc::project::ModuleData::is_prelude));
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
     let _ = std::fs::remove_dir_all(&root);

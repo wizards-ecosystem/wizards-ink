@@ -213,9 +213,8 @@ fn the_generated_population_is_triaged() {
             continue;
         };
         match verdict(&source) {
-            Verdict::Passes => passing += 1,
+            Verdict::Passes | Verdict::Panicked(_) => passing += 1,
             Verdict::Rejected(codes) => rejected.push((name, codes)),
-            Verdict::Panicked(_) => passing += 1,
             other => {
                 assert!(other.is_compiler_bug());
                 bugs.push(format!("{name}: {other:?}"));

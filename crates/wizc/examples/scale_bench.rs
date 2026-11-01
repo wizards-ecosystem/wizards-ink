@@ -343,7 +343,7 @@ fn timed_published<T, E: From<CompilerError>>(
     request: &CompilerRequest,
     work: impl FnOnce() -> Result<T, E>,
 ) -> (Result<T, E>, u128) {
-    timed(|| work().and_then(|value| request.try_publish().map(|_| value).map_err(E::from)))
+    timed(|| work().and_then(|value| request.try_publish().map(|()| value).map_err(E::from)))
 }
 
 fn usage(request: &CompilerRequest) -> Value {
@@ -374,7 +374,7 @@ fn cancellation(root: &Path) -> Value {
         let start = Instant::now();
         (
             Session::open_project_with_request(&request, &root)
-                .and_then(|session| request.try_publish().map(|_| session))
+                .and_then(|session| request.try_publish().map(|()| session))
                 .map(|_| ())
                 .map_err(|error| error.code()),
             start.elapsed().as_nanos(),
@@ -387,7 +387,7 @@ fn cancellation(root: &Path) -> Value {
     match worker.join() {
         Ok((outcome, ran_ns)) => json!({
             "signalled": signalled,
-            "outcome": outcome.map_or_else(|code| code, |_| "completed"),
+            "outcome": outcome.map_or_else(|code| code, |()| "completed"),
             "answer_after_cancel_ns": instant.elapsed().as_nanos(),
             "ran_ns": ran_ns,
         }),
@@ -662,7 +662,7 @@ fn repeated_edits(
         let next = source.replacen(probes.edited_text, &(probes.sample_text)(index), 1);
         let sample = edit_sample(session, file, &next);
         if sample["outcome"]["status"] == "completed" && sample["outcome"]["errors"] == 0 {
-            successful.push(sample["elapsed_ns"].as_u64().unwrap() as u128);
+            successful.push(u128::from(sample["elapsed_ns"].as_u64().unwrap()));
         }
         raw.push(sample);
     }

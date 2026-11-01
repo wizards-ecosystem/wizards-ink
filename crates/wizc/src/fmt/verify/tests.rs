@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerUsage;
 
 use crate::api::RetireWithRequest;
 use crate::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
@@ -79,5 +80,5 @@ fn unstable_diagnostic_collection_has_exact_shell_slot_and_nested_retirement() {
         unstable(&cancelled),
         Err(FormatError::Compiler(CompilerError::Cancelled))
     );
-    assert_eq!(cancelled.usage(), Default::default());
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
 }

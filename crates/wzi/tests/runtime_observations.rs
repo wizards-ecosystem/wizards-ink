@@ -139,16 +139,16 @@ fn guest_panic_cancellation_and_resource_refusal_still_publish_typed_outcomes() 
         let output = f.run(&args);
         let report = f.report("report");
         assert_eq!(report["guest"]["code"], output.status.code().unwrap());
-        if kind != "cancellation" {
-            assert!(!output.status.success());
-            assert_eq!(report["guest"]["failureKind"], kind);
-        } else {
+        if kind == "cancellation" {
             assert!(
                 report["events"].as_array().unwrap().iter().any(
                     |event| event["observation"]["kind"]["kind"] == "cancellationCheckpoint"
                         && event["observation"]["kind"]["outcome"] == "delivered"
                 )
             );
+        } else {
+            assert!(!output.status.success());
+            assert_eq!(report["guest"]["failureKind"], kind);
         }
     }
 }

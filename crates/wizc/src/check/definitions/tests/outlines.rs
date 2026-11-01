@@ -66,6 +66,15 @@ fn resolved_outline_catalog_covers_existing_definition_kinds() {
 
 #[test]
 fn resolved_outlines_ignore_implementation_edits_and_follow_reordered_declarations() {
+    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
+        modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>()
+    }
     use identity::{DefinitionKeys, SourceModule};
     use outline::Outline;
     let build = |source: &str| {
@@ -89,15 +98,6 @@ fn resolved_outlines_ignore_implementation_edits_and_follow_reordered_declaratio
         "struct Item { n: Int }\nstruct Unused { n: Int }\nfn value(x: Item) -> Int { x.n + 1 }\nfn main() {}\n",
     );
     let budget = CompilerControl::new(CompilerProfile::default());
-    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
-        modules
-            .iter()
-            .map(|module| SourceModule {
-                ast: module.ast(),
-                text: &module.source,
-            })
-            .collect::<Vec<_>>()
-    }
     let left_sources = sources(&left_modules);
     let right_sources = sources(&right_modules);
     let left_keys = DefinitionKeys::create(&budget, left.world(), &left_sources).unwrap();

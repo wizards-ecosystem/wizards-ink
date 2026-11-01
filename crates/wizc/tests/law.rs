@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The sections CONTRIBUTING's template requires of every record from ADR-0125 on, in order; earlier records are exempt by that same rule.
@@ -85,7 +86,9 @@ fn decision_records<'names>(names: impl IntoIterator<Item = &'names str>) -> Vec
             name.len() > 5
                 && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
                 && name.as_bytes()[4] == b'-'
-                && name.ends_with(".md")
+                && std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|extension| extension == "md")
         })
         .map(|name| (name[..4].to_owned(), name.to_owned()))
         .collect();
@@ -198,7 +201,7 @@ fn missing_ledger_references(text: &str, rows: &BTreeSet<String>) -> Vec<String>
         let followed_by_word = text[start + 2 + digits.len()..]
             .chars()
             .next()
-            .is_some_and(|ch| ch.is_alphanumeric());
+            .is_some_and(char::is_alphanumeric);
         if digits.len() != 3 || preceded_by_word || followed_by_word {
             continue;
         }
@@ -219,7 +222,9 @@ fn dangling_index_targets(index: &str, dir: &Path) -> Vec<String> {
             break;
         };
         let target = rest[..end].split('#').next().unwrap_or_default();
-        if target.ends_with(".md")
+        if std::path::Path::new(target)
+            .extension()
+            .is_some_and(|extension| extension == "md")
             && !target.contains("://")
             && !target.starts_with("..")
             && !dir.join(target).is_file()
@@ -466,8 +471,10 @@ fn every_governed_record_has_the_template_shape_and_its_own_identity() {
 fn the_shape_scanner_names_what_a_record_lacks() {
     let complete = REQUIRED_SECTIONS
         .iter()
-        .map(|section| format!("## {section}\n"))
-        .collect::<String>();
+        .fold(String::new(), |mut complete, section| {
+            writeln!(complete, "## {section}").unwrap();
+            complete
+        });
     let none: Vec<&str> = Vec::new();
     assert_eq!(required_section_problems(&complete), (none.clone(), true));
     let with_extras = complete.replace("## Rejected\n", "## Owner decisions\n## Rejected\n");

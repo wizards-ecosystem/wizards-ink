@@ -228,16 +228,16 @@ impl Drop for WorkerDone<'_> {
 struct Gated {
     control: CompilerControl,
     gate: Gate,
-    gated: AtomicBool,
+    held: AtomicBool,
     fault: AtomicBool,
 }
 
 impl Gated {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             gate: Gate::new(),
-            gated: AtomicBool::new(false),
+            held: AtomicBool::new(false),
             fault: AtomicBool::new(false),
         })
     }
@@ -245,7 +245,7 @@ impl Gated {
 
 impl Budget for Gated {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        if usage.storage > 0 && !self.gated.swap(true, Ordering::SeqCst) {
+        if usage.storage > 0 && !self.held.swap(true, Ordering::SeqCst) {
             self.gate.arrive_and_hold();
             assert!(
                 !self.fault.load(Ordering::SeqCst),
@@ -364,7 +364,7 @@ fn published(cache: &TableCache, key: &(Trait, Option<ModuleId>)) -> Option<Arc<
 }
 
 fn solve(cache: &TableCache, world: &World, wanted: Trait) -> Arc<Table> {
-    let control = CompilerControl::new(Default::default());
+    let control = CompilerControl::new(CompilerProfile::default());
     match cache
         .solve(world, wanted, ModuleId(u32::MAX), &Controlled(&control))
         .expect("an unconstrained solve")
@@ -612,6 +612,7 @@ fn won_and_lost_publication_bill_the_typed_entry_reservation_exactly() {
 
 #[test]
 fn constructors_admit_every_root_before_it_exists() {
+    const CACHE: [u64; 3] = [2, 2, 2];
     let opaque = AdmissionBudget::new(None);
     OpaqueOwners::new(&Controlled(&opaque)).unwrap();
     assert_eq!(opaque.admitted.borrow().as_slice(), [2]);
@@ -620,7 +621,6 @@ fn constructors_admit_every_root_before_it_exists() {
     assert_eq!(memo.admitted.borrow().as_slice(), [2]);
     let cache = AdmissionBudget::new(None);
     TableCache::unsettled(&Controlled(&cache)).unwrap();
-    const CACHE: [u64; 3] = [2, 2, 2];
     assert_eq!(cache.admitted.borrow().as_slice(), CACHE);
     let cache = AdmissionBudget::new(None);
     let owners = OpaqueOwners::new(&Controlled(&cache)).unwrap();
@@ -1001,7 +1001,7 @@ fn a_worker_that_never_reaches_the_gate_is_reported_not_awaited() {
         let world = World::new();
         let cache = settled();
         let gate = Gated::new();
-        gate.gated.store(true, Ordering::SeqCst);
+        gate.held.store(true, Ordering::SeqCst);
         let _ = while_a_solve_is_held(&cache, &world, &gate, |_| {
             panic!("the controller must not get past the arrival wait")
         });
@@ -1068,7 +1068,7 @@ fn the_harness_finishes_when_nothing_fails() {
 fn cancelled_trait_solve_does_not_poison_the_cache() {
     let world = World::new();
     let cache = settled();
-    let control = CompilerControl::new(Default::default());
+    let control = CompilerControl::new(CompilerProfile::default());
     control.stop(CompilerError::Cancelled);
     let refused = cache
         .solve(

@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,7 +34,7 @@ pub(super) fn exercise() -> Vec<Report> {
     let mut reports = Vec::new();
     for (label, source) in inputs::cases() {
         for service in ["lsp", "mcp", "serve"] {
-            let (_, report) = measure(format!("{service}/{label}"), || match service {
+            let ((), report) = measure(format!("{service}/{label}"), || match service {
                 "lsp" => lsp(&source),
                 "mcp" => query_service(&source, true),
                 "serve" => query_service(&source, false),
@@ -180,10 +181,10 @@ fn query_service(source: &str, mcp: bool) {
             json!({ "id": id, "method": method, "params": params })
         });
     }
-    let input = requests
-        .iter()
-        .map(|request| format!("{request}\n"))
-        .collect::<String>();
+    let input = requests.iter().fold(String::new(), |mut input, request| {
+        writeln!(input, "{request}").unwrap();
+        input
+    });
     let mut output = Vec::new();
     if mcp {
         crate::mcp::run_with_profile(

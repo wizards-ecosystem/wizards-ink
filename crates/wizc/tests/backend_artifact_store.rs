@@ -90,7 +90,7 @@ fn matrix(
         MatrixRequest {
             test: test_index(checked, scenario),
             seed: SEED,
-            profile: Default::default(),
+            profile: ExecutionProfile::default(),
             world,
             options,
             assess_publication: Some(scenario.assess()),
@@ -351,7 +351,7 @@ fn finite_workloads_qualify_every_baseline_occurrence_and_fresh_persistence() {
                 units,
                 scenario,
                 &world,
-                Default::default(),
+                MatrixOptions::default(),
             );
             retain(scenario.name(), &outcome);
             assert!(outcome.refusal.is_none());
@@ -399,7 +399,7 @@ fn finite_workloads_qualify_every_baseline_occurrence_and_fresh_persistence() {
                     | HostRequest::WriteText { .. }
                     | HostRequest::ReadBytes { .. }
                     | HostRequest::WriteBytes { .. } => {
-                        assert!(case.facts.failure.is_none())
+                        assert!(case.facts.failure.is_none());
                     }
                     _ => panic!("unexpected application host boundary"),
                 }
@@ -435,7 +435,7 @@ fn real_wrong_program_is_assessed_even_when_publication_has_no_net_delta() {
             units,
             scenario,
             &world,
-            Default::default(),
+            MatrixOptions::default(),
         );
         retain("wrong-publication", &outcome);
         assert!(outcome.refusal.is_none());
@@ -470,7 +470,7 @@ fn panic_and_live_lease_cancellation_preserve_attempts_and_committed_release() {
                 checked,
                 units,
                 scenario,
-                Default::default(),
+                ExecutionProfile::default(),
                 None,
                 vec![],
             );
@@ -541,7 +541,7 @@ fn an_upload_moved_to_a_cancelled_writer_or_left_in_flight_closes_once() {
                 checked,
                 units,
                 scenario,
-                Default::default(),
+                ExecutionProfile::default(),
                 None,
                 vec![],
             );
@@ -667,7 +667,7 @@ fn bounded_reports_and_execution_never_certify_omitted_publication() {
                     MatrixRequest {
                         test: test_index(checked, Scenario::Cold),
                         seed: SEED,
-                        profile: Default::default(),
+                        profile: ExecutionProfile::default(),
                         world: &world,
                         options,
                         assess_publication: Some(reject_incomplete_assessment),
@@ -713,7 +713,7 @@ fn bounded_reports_and_execution_never_certify_omitted_publication() {
             checked,
             units,
             Scenario::BoundedDepth,
-            Default::default(),
+            ExecutionProfile::default(),
             Some(MatrixOptions {
                 steps_per_phase: 400,
                 ..Default::default()
@@ -735,7 +735,7 @@ fn bounded_reports_and_execution_never_certify_omitted_publication() {
             checked,
             units,
             Scenario::BoundedCleanup,
-            Default::default(),
+            ExecutionProfile::default(),
             Some(MatrixOptions {
                 steps_per_phase: 400,
                 ..Default::default()
@@ -770,7 +770,7 @@ fn typed_output_failure_gates_future_publication_and_preserves_prior_commit() {
             checked,
             units,
             Scenario::Warm,
-            Default::default(),
+            ExecutionProfile::default(),
             None,
             vec![],
         );
@@ -791,7 +791,7 @@ fn typed_output_failure_gates_future_publication_and_preserves_prior_commit() {
                 checked,
                 units,
                 Scenario::Warm,
-                Default::default(),
+                ExecutionProfile::default(),
                 None,
                 vec![exact_fault(target)],
             );
@@ -907,7 +907,7 @@ fn failed_dependency_plus_cleanup_or_rejection_output_is_a_named_two_fault_contr
             checked,
             units,
             Scenario::Cold,
-            Default::default(),
+            ExecutionProfile::default(),
             None,
             vec![],
         );
@@ -917,7 +917,7 @@ fn failed_dependency_plus_cleanup_or_rejection_output_is_a_named_two_fault_contr
             checked,
             units,
             Scenario::Cold,
-            Default::default(),
+            ExecutionProfile::default(),
             None,
             vec![exact_fault(target)],
         );
@@ -929,7 +929,7 @@ fn failed_dependency_plus_cleanup_or_rejection_output_is_a_named_two_fault_contr
                 checked,
                 units,
                 Scenario::Cold,
-                Default::default(),
+                ExecutionProfile::default(),
                 None,
                 vec![exact_fault(target), exact_fault(second)],
             );

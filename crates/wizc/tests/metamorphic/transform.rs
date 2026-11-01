@@ -558,23 +558,20 @@ mod tests {
                 let (a, b) = (&pieces[first], &pieces[second]);
                 let reads = !a.item && reads_any(b, &a.binds);
                 let effects = !a.item && effectful(a) && effectful(b);
-                match reorder(&pieces, first, second) {
-                    Some(after) => {
-                        assert!(!reads && !effects);
-                        assert_eq!(after[first].code, b.code);
-                        assert_eq!(after[second].code, a.code);
-                        for index in
-                            (0..pieces.len()).filter(|index| *index != first && *index != second)
-                        {
-                            assert_eq!(after[index].code, pieces[index].code);
-                        }
-                        traded += 1;
+                if let Some(after) = reorder(&pieces, first, second) {
+                    assert!(!reads && !effects);
+                    assert_eq!(after[first].code, b.code);
+                    assert_eq!(after[second].code, a.code);
+                    for index in
+                        (0..pieces.len()).filter(|index| *index != first && *index != second)
+                    {
+                        assert_eq!(after[index].code, pieces[index].code);
                     }
-                    None => {
-                        assert!(reads || effects);
-                        reading += usize::from(reads);
-                        both_effectful += usize::from(effects);
-                    }
+                    traded += 1;
+                } else {
+                    assert!(reads || effects);
+                    reading += usize::from(reads);
+                    both_effectful += usize::from(effects);
                 }
             }
             // Only the next piece of the same kind is a neighbour.
@@ -601,32 +598,27 @@ mod tests {
                     continue;
                 };
                 let count = reads(&pieces, name, index);
-                match inline(&pieces, name) {
-                    Some(after) => {
-                        assert!(!value.traps && count == 1);
-                        assert_eq!(after.len(), pieces.len() - 1);
-                        assert!(
-                            after
-                                .iter()
-                                .all(|piece| piece.code.names().all(|read| read != name))
-                        );
-                        let text = assemble(&after);
-                        let wrapped = format!("({})", value.render());
-                        assert!(text.contains(&wrapped), "{wrapped} missing");
-                        assert_eq!(
-                            text.len(),
-                            assemble(&pieces).len()
-                                - pieces[index].code.render().len()
-                                - name.len()
-                                + wrapped.len()
-                        );
-                        inlined += 1;
-                    }
-                    None => {
-                        assert!(value.traps || count != 1);
-                        trapping += usize::from(value.traps);
-                        not_once += usize::from(count != 1);
-                    }
+                if let Some(after) = inline(&pieces, name) {
+                    assert!(!value.traps && count == 1);
+                    assert_eq!(after.len(), pieces.len() - 1);
+                    assert!(
+                        after
+                            .iter()
+                            .all(|piece| piece.code.names().all(|read| read != name))
+                    );
+                    let text = assemble(&after);
+                    let wrapped = format!("({})", value.render());
+                    assert!(text.contains(&wrapped), "{wrapped} missing");
+                    assert_eq!(
+                        text.len(),
+                        assemble(&pieces).len() - pieces[index].code.render().len() - name.len()
+                            + wrapped.len()
+                    );
+                    inlined += 1;
+                } else {
+                    assert!(value.traps || count != 1);
+                    trapping += usize::from(value.traps);
+                    not_once += usize::from(count != 1);
                 }
             }
         }

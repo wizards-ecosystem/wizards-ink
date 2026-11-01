@@ -418,10 +418,7 @@ fn sorted_union_prepares_entry_growth_and_preserves_duplicates() {
         let mut left = Formula::param(2, &Controlled(&budget)).unwrap();
         let right = Formula::param(0, &Controlled(&budget)).unwrap();
         let result = left.union(right, &Controlled(&budget));
-        if !succeeds {
-            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-            assert_eq!(left.params, [2]);
-        } else {
+        if succeeds {
             result.unwrap();
             assert_eq!(left.params, [0, 2]);
             assert_eq!(
@@ -432,6 +429,9 @@ fn sorted_union_prepares_entry_growth_and_preserves_duplicates() {
                     ..CompilerUsage::default()
                 }
             );
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            assert_eq!(left.params, [2]);
         }
     }
     let budget = limited(25, 480);

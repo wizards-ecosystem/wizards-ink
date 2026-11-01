@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write as _;
 
 use std::collections::HashMap;
 
@@ -141,7 +142,7 @@ fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
     let file = "untitled:large-completion";
     let mut source = String::from("fn main() -> Int {\n");
     for index in 0..128 {
-        source.push_str(&format!("    let value{index} = {index}\n"));
+        writeln!(source, "    let value{index} = {index}").unwrap();
     }
     source.push_str("    value127\n}\n");
     let mut service = Service::new();
@@ -987,7 +988,7 @@ fn completion_fields_follow_the_clients_declared_capabilities() {
         "capabilities": {
             "textDocument": {
                 "completion": {
-                    "completionItemKind": { "valueSet": [0, 21, 118115] },
+                    "completionItemKind": { "valueSet": [0, 21, 118_115] },
                 },
             },
         },
@@ -1016,7 +1017,7 @@ fn completion_fields_follow_the_clients_declared_capabilities() {
             "capabilities": {
                 "textDocument": {
                     "completion": {
-                        "completionItemKind": { "valueSet": [2147483648_u64] },
+                        "completionItemKind": { "valueSet": [2_147_483_648_u64] },
                     },
                 },
             },
@@ -1242,7 +1243,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 .unwrap(),
                 Ok(None) => {
                     crate::lsp::transport::publish_reply(&mut output, request, Some(json!(7)), ())
-                        .unwrap()
+                        .unwrap();
                 }
                 Err(error) => crate::lsp::transport::publish_query_failed(
                     &mut output,
@@ -1285,7 +1286,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 .unwrap(),
                 Ok(None) => {
                     crate::lsp::transport::publish_reply(&mut output, request, Some(json!(7)), ())
-                        .unwrap()
+                        .unwrap();
                 }
                 Err(error) => crate::lsp::transport::publish_query_failed(
                     &mut output,
@@ -1422,8 +1423,13 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
         let mut output = Vec::new();
         match crate::lsp::features::code_actions(request, &service, &uris, params) {
             Ok(actions) => {
-                crate::lsp::transport::publish_reply(&mut output, request, Some(json!(2)), &actions)
-                    .unwrap()
+                crate::lsp::transport::publish_reply(
+                    &mut output,
+                    request,
+                    Some(json!(2)),
+                    &actions,
+                )
+                .unwrap();
             }
             Err(error) => crate::lsp::transport::publish_query_failed(
                 &mut output,
@@ -1667,7 +1673,7 @@ fn completion_puts_what_would_fit_first() {
             )
         })
         .collect();
-    ranked.sort();
+    ranked.sort_unstable();
     let best: Vec<&str> = ranked.iter().take(2).map(|(_, name)| *name).collect();
     assert!(best.contains(&"n"), "{ranked:?}");
     assert!(

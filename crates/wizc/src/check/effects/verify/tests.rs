@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,7 +25,7 @@ struct FaultBudget {
 impl FaultBudget {
     fn new() -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             admission_target: Cell::new(None),
             poll_target: Cell::new(None),
             admissions: Cell::new(0),
@@ -932,7 +933,7 @@ fn option_consumption_precedes_diagnostic_publication() {
 
 #[test]
 fn the_difference_names_effects_missing_from_the_right_side() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
     let io = world.effects.lookup("io").unwrap();
     let read = world.effects.lookup("fs.read").unwrap();
@@ -950,7 +951,7 @@ fn the_difference_names_effects_missing_from_the_right_side() {
 
 #[test]
 fn dead_effects_nothing_can_perform_are_unperformable() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     assert_eq!(
         dead_kind(&budget, &["fs.write"], &["fs.read"]).unwrap(),
         Mismatch::Unperformable
@@ -984,7 +985,7 @@ fn the_work_limit_stops_a_difference_and_cancellation_stops_a_dead_kind() {
         Some(CompilerError::BudgetExceeded { .. })
     ));
 
-    let cancelled = CompilerControl::new(Default::default());
+    let cancelled = CompilerControl::new(CompilerProfile::default());
     cancelled.cancel_handle().cancel();
     assert_eq!(
         dead_kind(&cancelled, &["io"], &[]).err(),

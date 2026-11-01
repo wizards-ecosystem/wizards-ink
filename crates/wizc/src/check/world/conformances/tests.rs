@@ -843,10 +843,10 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
             }));
             match (stop, result) {
                 (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Invalidated)
+                    assert_eq!(error, CompilerError::Invalidated);
                 }
                 (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
+                    assert_eq!(error, CompilerError::Cancelled);
                 }
                 (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at poll {stop_at}"),

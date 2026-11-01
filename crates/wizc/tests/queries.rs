@@ -1,6 +1,7 @@
 //! Questions an editor asks constantly, each pinned to the right answer.
 
 use wizc::api::Session;
+use wizc::compiler_control::CompilerProfile;
 use wizc::project;
 
 const PROGRAM: &str = include_str!("fixtures/embedded/programs/queries/nth-01.wzi");
@@ -259,13 +260,13 @@ fn bare_variants_are_symbols_with_value_and_constructor_types() {
         .iter()
         .find(|symbol| symbol.name == "Red")
         .expect("Red");
-    assert!(red.kind == wizc::api::SymbolKind::Variant);
+    assert_eq!(red.kind, wizc::api::SymbolKind::Variant);
     assert_eq!(red.ty.as_deref(), Some("Color"));
     let rgb = symbols
         .iter()
         .find(|symbol| symbol.name == "Rgb")
         .expect("Rgb");
-    assert!(rgb.kind == wizc::api::SymbolKind::Variant);
+    assert_eq!(rgb.kind, wizc::api::SymbolKind::Variant);
     assert_eq!(rgb.ty.as_deref(), Some("fn(Int) -> Color"));
 
     let red_value = nth(source, "Red", 1) + 1;
@@ -443,7 +444,7 @@ fn public_source_positions_have_an_exact_retirement_boundary() {
         "fixtures/embedded/programs/queries/public_source_positions_have_an_exact_retirement_boundary-01.wzi"
     );
     let session = session(SOURCE);
-    let measured = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let measured = wizc::compiler_control::CompilerRequest::new(CompilerProfile::default());
     let positions = session
         .view()
         .positions_with_request(&measured, "main.wzi")
@@ -509,7 +510,7 @@ fn public_source_positions_have_an_exact_retirement_boundary() {
     ));
     assert_eq!(one_under.try_publish(), Err(error));
 
-    let cancelled = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let cancelled = wizc::compiler_control::CompilerRequest::new(CompilerProfile::default());
     let positions = session
         .view()
         .positions_with_request(&cancelled, "main.wzi")
@@ -527,8 +528,8 @@ fn public_source_positions_have_an_exact_retirement_boundary() {
         Err(wizc::compiler_control::CompilerError::Cancelled)
     );
 
-    let original = wizc::compiler_control::CompilerRequest::new(Default::default());
-    let other = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let original = wizc::compiler_control::CompilerRequest::new(CompilerProfile::default());
+    let other = wizc::compiler_control::CompilerRequest::new(CompilerProfile::default());
     let positions = session
         .view()
         .positions_with_request(&original, "main.wzi")
@@ -558,7 +559,7 @@ fn sarif_carries_the_change_a_fix_would_make() {
         .collect();
     let report = wizc::api::sarif(&found, &sources).unwrap();
     let report: serde_json::Value = serde_json::from_str(&report).expect("valid SARIF JSON");
-    let request = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let request = wizc::compiler_control::CompilerRequest::new(CompilerProfile::default());
     let prepared =
         wizc::api::sarif_report_with_request(&request, &found, &session.modules).unwrap();
     assert_eq!(
@@ -614,7 +615,7 @@ fn sarif_preparation_has_an_exact_storage_boundary() {
         "fixtures/embedded/programs/queries/sarif_carries_the_change_a_fix_would_make-01.wzi"
     ));
     let found = session.diagnostics().unwrap();
-    let baseline = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let baseline = wizc::compiler_control::CompilerRequest::new(CompilerProfile::default());
     let report = wizc::api::sarif_report_with_request(&baseline, &found, &session.modules).unwrap();
     let required = baseline.usage().storage;
     assert!(required > 0);
@@ -664,7 +665,7 @@ fn sarif_fix_columns_count_unicode_scalars() {
             wizc::diagnostics::Applicability::MachineApplicable,
         ),
     }];
-    let request = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let request = wizc::compiler_control::CompilerRequest::new(CompilerProfile::default());
     let report = wizc::api::owned_sarif_report_with_request(
         &request,
         found.to_vec(),
@@ -1030,7 +1031,7 @@ fn members_follow_home_module_shadowing_and_prelude_precedence() {
     assert_eq!(named("describe").ty.as_deref(), Some("fn(Item) -> Bool"));
     assert_eq!(named("fallback").ty.as_deref(), Some("fn(Item) -> String"));
     assert_eq!(named("len").ty.as_deref(), Some("fn(Item) -> String"));
-    assert!(named("len").kind == wizc::api::SymbolKind::Function);
+    assert_eq!(named("len").kind, wizc::api::SymbolKind::Function);
     assert!(members.iter().all(|symbol| symbol.name != "hidden"));
 }
 

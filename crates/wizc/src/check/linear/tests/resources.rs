@@ -108,13 +108,13 @@ fn nominal_ancestor_projection_uses_substituted_generic_copy_bounds() {
         ),
     ] {
         let source = format!(
-            r#"
+            r"
 resource Container<T> {{ payload: T }}
 fn close<T>(value: Container<T>) {{ match value {{ Container(payload: _) => {{}} }} }}
 fn borrow<T>(value: inout T) {{}}
 {body}
 fn main() {{}}
-"#
+"
         );
         let modules = crate::project::with_prelude(vec![
             crate::project::analyze_source("main", "main.wzi", source).unwrap(),

@@ -112,9 +112,7 @@ impl Budget for StopAtAdmission {
         let admissions = self.admissions.get() + 1;
         self.admissions.set(admissions);
         if admissions == self.at {
-            if self.panic {
-                panic!("producer panic after retirement admission");
-            }
+            assert!(!self.panic, "producer panic after retirement admission");
             self.control.cancel_handle().cancel();
         }
         Ok(())

@@ -214,9 +214,7 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
                     for _ in 0..after {
                         assert!(owner.step().unwrap());
                     }
-                    if unwind {
-                        panic!("interrupted pattern operation");
-                    }
+                    assert!(!unwind, "interrupted pattern operation");
                 }));
                 assert_eq!(result.is_err(), unwind);
                 checker.assert_same(untouched);

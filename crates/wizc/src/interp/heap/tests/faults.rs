@@ -366,7 +366,7 @@ fn aborted(status: ExitStatus) -> bool {
     status.signal() == Some(libc::SIGABRT)
 }
 
-/// `std::process::abort` is `__fastfail`, which exits with STATUS_STACK_BUFFER_OVERRUN.
+/// `std::process::abort` is `__fastfail`, which exits with `STATUS_STACK_BUFFER_OVERRUN`.
 #[cfg(windows)]
 fn aborted(status: ExitStatus) -> bool {
     status.code() == Some(0xC000_0409_u32 as i32)

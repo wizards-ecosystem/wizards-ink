@@ -675,7 +675,7 @@ fn a_redundant_alias_has_one_exact_removal_and_a_rename_has_none() {
         ),
     ] {
         let lowered = crate::lower::lower(source).unwrap();
-        let budget = CompilerControl::new(Default::default());
+        let budget = CompilerControl::new(CompilerProfile::default());
         let (diagnostics, _) = finish_batch(check_module(&budget, &lowered.module).unwrap());
         let found = diagnostics.as_ref();
         assert_eq!(found.len(), 1, "{source:?}");
@@ -701,7 +701,7 @@ fn a_redundant_alias_has_one_exact_removal_and_a_rename_has_none() {
         "import std.fs\n",
     ] {
         let lowered = crate::lower::lower(source).unwrap();
-        let budget = CompilerControl::new(Default::default());
+        let budget = CompilerControl::new(CompilerProfile::default());
         let (diagnostics, _) = finish_batch(check_module(&budget, &lowered.module).unwrap());
         assert!(diagnostics.as_ref().is_empty(), "{source:?}");
         let _ = diagnostics.finish_in(&budget, Ok(()));

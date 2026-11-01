@@ -1356,7 +1356,7 @@ fn a_constant_callable_runs_in_cleanup_conversion_and_tasks() {
         .iter()
         .map(|(code, message)| (*code, message.split(' ').next().unwrap()))
         .collect();
-    codes.sort();
+    codes.sort_unstable();
     assert_eq!(
         codes,
         [

@@ -158,7 +158,7 @@ fn program(rng: &mut Rng) -> Vec<Piece> {
     for _ in 0..rng.below(3) {
         pieces.push(Piece::Item(item(rng)));
     }
-    for _ in 0..(1 + rng.below(5)) {
+    for _ in 0..=rng.below(5) {
         pieces.push(Piece::Stmt(statement(rng, 0)));
     }
     pieces
@@ -530,7 +530,7 @@ fn the_checker_survives_a_program_that_did_not_parse() {
 #[test]
 fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
     for &seed in SEEDS {
-        let mut rng = Rng(seed ^ 0xC0FFEE);
+        let mut rng = Rng(seed ^ 0x00C0_FFEE);
         for case in 0..40 {
             let pieces = program(&mut rng);
             let text = assembled(&pieces);

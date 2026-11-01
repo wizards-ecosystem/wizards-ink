@@ -72,7 +72,7 @@ fn main() {
     let mut natively = None;
     below(low + 192 * 1024, &mut || {
         wizc::native::reset_transitions();
-        natively = Some((run(Some(&native)), wizc::native::transitions()))
+        natively = Some((run(Some(&native)), wizc::native::transitions()));
     });
     let (natively, transitions) = natively.expect("the native run was made");
     if natively != vm || vm != ("90841751000\n".to_string(), None) {
@@ -111,7 +111,10 @@ fn main_stack_low() -> Option<usize> {
     // SAFETY: both pointers name live, writable locals, which the call fills
     // with the current thread's stack limits; it has no other effect.
     unsafe {
-        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut high);
+        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(
+            &raw mut low,
+            &raw mut high,
+        );
     }
     // Above the reservation's base lie the last page, the guard page and the stack guarantee Rust sets.
     (low != 0 && low < high).then_some(low + 32 * 1024)

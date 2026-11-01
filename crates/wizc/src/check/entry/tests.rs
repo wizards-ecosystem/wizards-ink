@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use crate::ast;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
@@ -136,7 +137,7 @@ fn caps_abi_uses_nominal_identity_and_by_value_admission() {
         world.fns[0].params[0].read = read;
         world.fns[0].params[0].default = default;
         world.fns[0].params[0].ty = ty;
-        let request = CompilerControl::new(Default::default());
+        let request = CompilerControl::new(CompilerProfile::default());
         let mut table = ModuleTables::default();
         assert!(
             validate(
@@ -173,7 +174,7 @@ fn diagnostic_refusal_and_cancellation_never_append_a_partial_entry_error() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(table.diagnostics.is_empty());
-    let fresh = CompilerControl::new(Default::default());
+    let fresh = CompilerControl::new(CompilerProfile::default());
     assert!(
         validate(&fresh, &world, entry, &mut table, &storage)
             .unwrap()
@@ -185,7 +186,7 @@ fn diagnostic_refusal_and_cancellation_never_append_a_partial_entry_error() {
         table.diagnostics[0].message,
         "`main` is the entry point, so a program has exactly one"
     );
-    let stopped = CompilerControl::new(Default::default());
+    let stopped = CompilerControl::new(CompilerProfile::default());
     assert!(stopped.cancel_handle().cancel());
     let mut clean = ModuleTables::default();
     assert_eq!(
@@ -193,7 +194,7 @@ fn diagnostic_refusal_and_cancellation_never_append_a_partial_entry_error() {
         Err(CompilerError::Cancelled)
     );
     assert!(clean.diagnostics.is_empty());
-    let fresh = CompilerControl::new(Default::default());
+    let fresh = CompilerControl::new(CompilerProfile::default());
     invalid(&fresh, 8, 1, &mut clean, &TableStorage::default()).unwrap();
     assert_eq!(
         clean.diagnostics[0].message,

@@ -1,6 +1,7 @@
 mod metering;
 
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 fn world() -> World {
     World::new()
@@ -11,12 +12,12 @@ fn holds(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
 }
 
 fn blame(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> Option<Ty> {
-    let budget = crate::compiler_control::CompilerControl::new(Default::default());
+    let budget = crate::compiler_control::CompilerControl::new(CompilerProfile::default());
     blame_from_in(&budget, world, ModuleId(u32::MAX), ty, wanted, bounds).unwrap()
 }
 
 fn holds_at(world: &World, from: ModuleId, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
-    let budget = crate::compiler_control::CompilerControl::new(Default::default());
+    let budget = crate::compiler_control::CompilerControl::new(CompilerProfile::default());
     holds_from_in(&budget, world, from, ty, wanted, bounds).unwrap()
 }
 
@@ -202,7 +203,7 @@ fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
     world.enums[desc.0 as usize].opaque = true;
     world
         .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
-            Default::default(),
+            CompilerProfile::default(),
         ))
         .unwrap();
     let ty = Ty::Enum(desc, vec![Ty::Int]);
@@ -223,7 +224,7 @@ fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
     world.structs[range.0 as usize].resource = true;
     world
         .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
-            Default::default(),
+            CompilerProfile::default(),
         ))
         .unwrap();
     let resource = Ty::Struct(range, Vec::new());

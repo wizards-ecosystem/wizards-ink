@@ -75,7 +75,7 @@ fn the_folding_transformation_runs_on_both_backends() {
 
 /// A nightly gate: two backends over a 2,000-line program.
 #[test]
-#[ignore]
+#[ignore = "a nightly gate"]
 fn the_rehearsal_passes_its_own_tests_on_both_backends() {
     let (modules, entry) = project::load_project(&root()).expect("the rehearsal loads");
     let checked = project::check_modules(&modules, entry).unwrap();

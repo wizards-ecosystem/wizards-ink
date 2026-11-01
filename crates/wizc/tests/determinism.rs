@@ -1,6 +1,7 @@
 //! The determinism rules as tests.
 //! [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md).
 
+use std::fmt::Write as _;
 use wizc::authority::Launch;
 use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile, FailureCause};
 use wizc::interp::{self, ModuleUnit};
@@ -831,18 +832,18 @@ fn predictability_keys_hold_on_every_backend() {
                     .unwrap()
                     .effects()
                     .unwrap();
-                let effects: String = rows
-                    .iter()
-                    .map(|row| {
-                        format!(
-                            "{}: uses [{}] behavior [{}] forwards [{}]\n",
-                            row.function,
-                            row.inferred.join(", "),
-                            row.behavior.join(", "),
-                            row.forwards.join(", "),
-                        )
-                    })
-                    .collect();
+                let effects = rows.iter().fold(String::new(), |mut effects, row| {
+                    writeln!(
+                        effects,
+                        "{}: uses [{}] behavior [{}] forwards [{}]",
+                        row.function,
+                        row.inferred.join(", "),
+                        row.behavior.join(", "),
+                        row.forwards.join(", "),
+                    )
+                    .unwrap();
+                    effects
+                });
                 assert_eq!(effects, key.effects, "{} effects", key.name);
                 let checked = project::check_modules(&modules, 0).unwrap();
                 assert!(!checked.has_errors(), "{}", key.name);

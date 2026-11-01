@@ -378,7 +378,7 @@ fn format_specs_shape_rendered_values() {
     );
     assert_eq!(
         f(
-            &Value::Int(1234567),
+            &Value::Int(1_234_567),
             FormatSpec {
                 comma: true,
                 ..spec()
@@ -659,7 +659,7 @@ fn list_windows_follow_the_vec_model_after_their_source_is_gone() {
                     model.swap(0, last);
                 }
                 actual.sort_by(|left, right| compare_values(desc, left, right));
-                model.sort();
+                model.sort_unstable();
                 assert_eq!(values(&actual), model);
 
                 if !model.is_empty() {

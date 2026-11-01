@@ -1015,7 +1015,7 @@ fn native_map_projection_preserves_real_aliases_and_failed_temporaries() {
         let mut map = WzMap::default();
         map.insert(MapKey::of(&Value::Int(7)).unwrap(), Value::Int(42));
         let map = Heap::new(map);
-        let identity = &*map as *const WzMap;
+        let identity = &raw const *map;
         let alias = shared.then(|| map.clone());
         vm.regs[0] = Slot::Native(crate::native::NativeObject::Guest(Value::Map(map)));
         crate::memory::reset_runtime_counters();
@@ -1033,7 +1033,7 @@ fn native_map_projection_preserves_real_aliases_and_failed_temporaries() {
         assert_eq!(counters.cow_clones, 0);
         assert_eq!(counters.allocations, counters.logical_frees);
         assert!(
-            matches!(&vm.regs[0], Slot::Direct(Value::Map(map)) if std::ptr::eq(&**map, identity))
+            matches!(&vm.regs[0], Slot::Direct(Value::Map(map)) if std::ptr::eq(&raw const **map, identity))
         );
         if let Some(alias) = alias {
             vm.regs[1] = Slot::Int(7);

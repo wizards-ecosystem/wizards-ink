@@ -200,14 +200,14 @@ fn nominal_ancestor_diagnostics_and_traversal_rollback_at_every_stop() {
         crate::project::analyze_source(
             "main",
             "main.wzi",
-            r#"
+            r"
 resource Marker { value: Int }
 resource Parent { child: Marker }
 struct Envelope<T> { payload: T }
 fn close(value: Marker) { match value { Marker(value: _) => {} } }
 fn close(value: Parent) { match value { Parent(child: child) => close(child) } }
 fn main() {}
-"#
+"
             .to_owned(),
         )
         .unwrap(),
@@ -281,7 +281,7 @@ fn main() {}
                 Err(CompilerError::BudgetExceeded { .. })
             )),
             Some((_, AncestorStop::Cancel)) => {
-                assert_eq!(result.unwrap(), Err(CompilerError::Cancelled))
+                assert_eq!(result.unwrap(), Err(CompilerError::Cancelled));
             }
             Some((_, AncestorStop::Panic)) => assert!(result.is_err()),
         }

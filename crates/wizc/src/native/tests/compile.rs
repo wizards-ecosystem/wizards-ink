@@ -1,5 +1,7 @@
 use super::*;
 
+use cranelift::codegen::control::ControlPlane;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shuffle {
     Absent,
@@ -139,7 +141,7 @@ fn the_native_target_verifies_what_it_compiles_and_refuses_malformed_code() {
     let compile = |value| {
         let mut context = cranelift::codegen::Context::for_function(returning(value, &*isa));
         context
-            .compile(&*isa, &mut Default::default())
+            .compile(&*isa, &mut ControlPlane::default())
             .map(|_| ())
             .map_err(|error| error.inner)
     };
@@ -858,7 +860,7 @@ fn rejects_an_invalid_resume_pc() {
     state.pc = 99;
     match native.run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1) {
         Err(error) => {
-            assert_eq!(error, "body 0 resumed at invalid native instruction 99")
+            assert_eq!(error, "body 0 resumed at invalid native instruction 99");
         }
         Ok(_) => panic!("an invalid native PC must not run"),
     }

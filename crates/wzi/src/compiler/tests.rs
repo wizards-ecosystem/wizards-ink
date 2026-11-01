@@ -1,5 +1,7 @@
 use super::*;
 
+use wizc::compiler_control::CompilerUsage;
+
 #[test]
 fn profiles_use_defaults_and_validate_each_limit() {
     assert_eq!(parse_profile("{}").unwrap(), CompilerProfile::default());
@@ -54,7 +56,7 @@ fn temporary_text_methods_preserve_empty_and_nonempty_owner_boundaries() {
     let empty = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(empty.copy_temporary_text("").unwrap(), "");
     assert_eq!(empty.format_temporary_text(format_args!("")).unwrap(), "");
-    assert_eq!(empty.usage(), Default::default());
+    assert_eq!(empty.usage(), CompilerUsage::default());
     empty.try_publish().unwrap();
 
     let measured = CompilerRequest::new(CompilerProfile::default());

@@ -60,7 +60,7 @@ fn focused_language_rules_survive_the_flat_resource_control_port() {
 
 #[test]
 fn nested_map_entries_do_not_join_outer_duplicate_key_cleanup() {
-    let source = r#"
+    let source = r"
 resource Marker {
     channel: Channel<Int>
 }
@@ -101,7 +101,7 @@ fn main() {
         retained_worker.join()
     }
 }
-"#;
+";
 
     let diagnostics = source_diagnostics(source);
     let conflicts: Vec<_> = diagnostics

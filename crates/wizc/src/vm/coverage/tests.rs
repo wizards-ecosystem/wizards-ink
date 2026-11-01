@@ -1,4 +1,5 @@
 use super::*;
+use crate::execution::ExecutionProfile;
 
 fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
     let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
@@ -198,12 +199,12 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
         .env
         .insert("MODE".to_string(), "value".to_string());
     let mut driver = Driver::new(&mut custom);
-    assert!(driver.begin_execution(Default::default()).is_err());
+    assert!(driver.begin_execution(ExecutionProfile::default()).is_err());
     assert!(driver.outcomes.is_empty());
     driver.observed(
         || panic!("flags-off request construction"),
         &Ok(()),
-        |_| panic!("flags-off result mapping"),
+        |()| panic!("flags-off result mapping"),
     );
     assert!(driver.outcomes.is_empty());
     driver.anchor = Some(CodeAnchor {

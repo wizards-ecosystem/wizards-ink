@@ -1,4 +1,5 @@
 use super::*;
+use crate::QueryCounts;
 
 use std::sync::Arc;
 
@@ -411,6 +412,6 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
         ));
         assert_eq!(targets.control.usage(), refused);
     }
-    assert_eq!(db.query_counts(), Default::default());
+    assert_eq!(db.query_counts(), QueryCounts::default());
     assert_eq!(db.arena_store().counts(), stored);
 }

@@ -305,10 +305,10 @@ fn transferred_list_batch_is_atomic_at_preparation_and_final_poll() {
             let result = catch_unwind(AssertUnwindSafe(|| merged.extend(&budget, values)));
             match (stop, result) {
                 (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::AllocationFailed)
+                    assert_eq!(error, CompilerError::AllocationFailed);
                 }
                 (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
+                    assert_eq!(error, CompilerError::Cancelled);
                 }
                 (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected transferred-list batch outcome"),
@@ -334,7 +334,7 @@ fn append_publication_has_exact_admission_and_one_under_refusals() {
         let mut capacity = 0;
         let result = values
             .prepare_push_in(&budget, &mut capacity)
-            .and_then(|prepared| prepared.producer())
+            .and_then(super::super::PreparedAppend::producer)
             .and_then(|producer| producer.publish(|| 7));
         if succeeds {
             assert_eq!(result, Ok(0));
@@ -375,7 +375,7 @@ fn journal_push_final_poll_retires_the_owner_without_mutation() {
         let result = catch_unwind(AssertUnwindSafe(|| prepared.publish_transferred(value)));
         match (stop, result) {
             (InjectedStop::Error, Ok(Err(error))) => {
-                assert_eq!(error, CompilerError::AllocationFailed)
+                assert_eq!(error, CompilerError::AllocationFailed);
             }
             (InjectedStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
             (InjectedStop::Panic, Err(_)) => {}
@@ -472,7 +472,7 @@ fn journal_transferred_builder_error_cancel_or_panic_is_atomic() {
         }));
         match (stop, result) {
             (InjectedStop::Error, Ok(Err(error))) => {
-                assert_eq!(error, CompilerError::AllocationFailed)
+                assert_eq!(error, CompilerError::AllocationFailed);
             }
             (InjectedStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
             (InjectedStop::Panic, Err(_)) => {}
@@ -652,7 +652,7 @@ fn journal_extend_source_retirement_is_atomic_on_error_cancellation_and_panic() 
         let result = catch_unwind(AssertUnwindSafe(|| prepared.publish_transferred(values)));
         match (stop, result) {
             (InjectedStop::Error, Ok(Err(error))) => {
-                assert_eq!(error, CompilerError::AllocationFailed)
+                assert_eq!(error, CompilerError::AllocationFailed);
             }
             (InjectedStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
             (InjectedStop::Panic, Err(_)) => {}

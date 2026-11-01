@@ -1,6 +1,7 @@
 //! A type that leads back to itself with no way out holds no values.
-//! A generic parameter can carry the recursion, so the answer is a function of the parameters ([wizc::check::inhabited]).
+//! A generic parameter can carry the recursion, so the answer is a function of the parameters ([`wizc::check::inhabited`]).
 
+use std::fmt::Write as _;
 use wizc::api::Session;
 use wizc::project;
 
@@ -207,11 +208,13 @@ fn independent_choices_do_not_multiply() {
     source.push_str(&params.join(", "));
     source.push_str("> {\n");
     for index in 0..40 {
-        source.push_str(&format!(
-            "    f{index}: Sel<T{}, T{}>\n",
+        writeln!(
+            source,
+            "    f{index}: Sel<T{}, T{}>",
             index * 2,
             index * 2 + 1
-        ));
+        )
+        .unwrap();
     }
     source.push('}');
     // Multiplied choices are 2^40 and never finish, so the bound is the property.

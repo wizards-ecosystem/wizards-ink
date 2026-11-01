@@ -241,7 +241,7 @@ fn formatting_does_not_change_what_a_program_does() {
         for case in 0..40 {
             let source = assemble(&program(&mut rng));
             let formatted = wizc::fmt::format(&source)
-                .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {:?}\n{source}", found));
+                .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {found:?}\n{source}"));
             let before = both(&source).0;
             let after = both(&formatted).0;
             assert_eq!(
@@ -283,7 +283,7 @@ fn a_long_soak_finds_nothing_either() {
                 report(&statements, seed, case, "panic")
             );
             let formatted = wizc::fmt::format(&source)
-                .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {:?}\n{source}", found));
+                .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {found:?}\n{source}"));
             let after = both(&formatted).0;
             assert_eq!(
                 walked.0, after.0,

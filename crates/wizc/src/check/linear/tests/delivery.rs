@@ -104,7 +104,7 @@ fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
 
 #[test]
 fn tuple_delivery_plans_follow_the_restored_prefix_and_rhs_holes() {
-    let source = r#"
+    let source = r"
 resource Marker { value: Int }
 fn close(value: Marker) { match value { Marker(value: _) => {} } }
 fn main() {
@@ -116,7 +116,7 @@ fn main() {
     (first, (values[4], second)) = (Marker(value: 3), (1, Marker(value: 4)))
 }
 
-"#;
+";
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
     ])
@@ -229,7 +229,7 @@ fn tuple_delivery_owners_stop_at_every_admission_and_poll() {
 fn copy_resource_fields_retain_complete_original_owners_at_failed_delivery() {
     for destination in ["holder.n", "bag.values[0].n"] {
         let source = format!(
-            r#"
+            r"
 resource Marker {{ value: Int }}
 resource Holder {{ n: Int, marker: Marker }}
 struct Bag {{ values: List<Holder>, keep: Marker }}
@@ -241,7 +241,7 @@ fn main() {{
     var bag = Bag(values: [Holder(n: 2, marker: Marker(value: 2))], keep: Marker(value: 3))
     update(&{destination})
 }}
-"#
+"
         );
         let modules = crate::project::with_prelude(vec![
             crate::project::analyze_source("main", "main.wzi", source).unwrap(),
@@ -302,7 +302,7 @@ fn forwarded_parameters_preserve_untouched_and_restored_frame_owners() {
             "Marker(value: 1)"
         };
         let source = format!(
-            r#"
+            r"
 resource Marker {{ value: Int }}
 struct Pair {{ first: Marker, second: Marker }}
 fn close(value: Marker) {{ match value {{ Marker(value: _) => {{}} }} }}
@@ -318,7 +318,7 @@ fn main() {{
     var y = Marker(value: 3)
     outer(&x, &y)
 }}
-"#
+"
         );
         let modules = crate::project::with_prelude(vec![
             crate::project::analyze_source("main", "main.wzi", source).unwrap(),

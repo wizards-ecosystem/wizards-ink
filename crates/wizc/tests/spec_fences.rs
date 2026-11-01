@@ -403,7 +403,7 @@ fn extracts_long_and_indented_fences_with_commonmark_closers() {
 
 #[test]
 fn wrong_markers_and_trailing_text_do_not_close_a_fence() {
-    let markdown = format!("~~~~wzi\n```\n~~~~ not a close\n{VALID_MODULE}~~~~\n",);
+    let markdown = format!("~~~~wzi\n```\n~~~~ not a close\n{VALID_MODULE}~~~~\n");
     assert_eq!(
         extract_wzi_fences(&markdown),
         Ok(vec![Fence {

@@ -5,15 +5,15 @@ use super::*;
 struct Names;
 
 impl TypeNames for Names {
-    fn struct_name(&self, _id: StructId) -> &str {
+    fn struct_name(&self, _id: StructId) -> &'static str {
         "Record"
     }
 
-    fn enum_name(&self, _id: EnumId) -> &str {
+    fn enum_name(&self, _id: EnumId) -> &'static str {
         "Choice"
     }
 
-    fn effect_path(&self, _id: crate::check::effects::EffectId) -> &str {
+    fn effect_path(&self, _id: crate::check::effects::EffectId) -> &'static str {
         "effect"
     }
 }
@@ -167,7 +167,7 @@ fn type_operations_fit_a_small_host_stack_without_recursive_temporaries() {
             let template = nested(Ty::Param(0), depth);
             let concrete = template.instantiate(&[Ty::Int]);
             let copied = concrete.clone();
-            assert!(concrete == copied);
+            assert_eq!(concrete, copied);
             assert_eq!(display(&concrete, &Names).len(), depth * 6 + 3);
 
             let mut u = Unifier::default();
@@ -177,11 +177,11 @@ fn type_operations_fit_a_small_host_stack_without_recursive_temporaries() {
             assert!(u.size_exceeds(&unknown, MAX_TYPE_NODES));
             let known = u.known(&unknown);
             let unresolved = u.resolve(&unknown);
-            assert!(known == unknown);
-            assert!(unresolved == nested(Ty::Error, depth));
+            assert_eq!(known, unknown);
+            assert_eq!(unresolved, nested(Ty::Error, depth));
             assert!(u.unify(&unknown, &concrete).is_ok());
             let resolved = u.resolve(&unknown);
-            assert!(resolved == concrete);
+            assert_eq!(resolved, concrete);
 
             let occurs_var = u.fresh();
             let occurs_ty = nested(occurs_var.clone(), depth);
@@ -195,7 +195,7 @@ fn type_operations_fit_a_small_host_stack_without_recursive_temporaries() {
             let held = u.fresh();
             assert!(u.unify(&held, &concrete).is_ok());
             let held_result = u.known(&held);
-            assert!(held_result == concrete);
+            assert_eq!(held_result, concrete);
         })
         .unwrap()
         .join()

@@ -210,7 +210,7 @@ fn initialize_accepts_vendor_completion_kinds() {
                 "capabilities": {
                     "textDocument": {
                         "completion": {
-                            "completionItemKind": { "valueSet": [0, 1, 22, 118115] },
+                            "completionItemKind": { "valueSet": [0, 1, 22, 118_115] },
                         },
                     },
                 },

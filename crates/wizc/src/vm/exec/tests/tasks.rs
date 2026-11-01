@@ -69,6 +69,7 @@ fn concurrent_threads_get_their_own_slots() {
 
 #[test]
 fn deep_task_trees_cancel_without_host_recursion() {
+    const DEPTH: usize = 20_000;
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", "fn main() {}".to_string()).unwrap(),
     ])
@@ -87,7 +88,6 @@ fn deep_task_trees_cancel_without_host_recursion() {
     );
     let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
 
-    const DEPTH: usize = 20_000;
     vm.task_mut(0).open.push(0);
     for owner in 0..DEPTH {
         let child = owner + 1;
@@ -202,7 +202,7 @@ fn main() {
         .module(checked.entry)
         .values
         .get("main")
-        .and_then(|def| def.sole_fn())
+        .and_then(crate::check::world::ValueDef::sole_fn)
         .expect("a main");
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();

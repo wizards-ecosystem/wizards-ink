@@ -657,9 +657,7 @@ fn isolated_candidate_answer_cancellation_and_panic_preserve_the_published_sessi
                     *candidate_identity.borrow_mut() =
                         Some(Arc::downgrade(view.modules[0].execution_identity()));
                     boundary.set(request.usage());
-                    if panic {
-                        panic!("candidate answer boundary");
-                    }
+                    assert!(!panic, "candidate answer boundary");
                     request.cancel_handle().cancel();
                     Ok(())
                 },
@@ -726,9 +724,7 @@ fn isolated_candidate_has_exact_cold_budgets_and_preparation_failure_boundaries(
                 session.entry,
                 |index, module| {
                     if index == 1 {
-                        if mode == 2 {
-                            panic!("candidate input boundary");
-                        }
+                        assert!(mode != 2, "candidate input boundary");
                         if mode == 1 {
                             request.cancel_handle().cancel();
                             request.poll()?;

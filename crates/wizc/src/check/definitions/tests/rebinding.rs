@@ -293,7 +293,7 @@ fn assemble_main(
     let id = checked.main_fn().unwrap();
     let mut target = ModuleTables::default();
     let target_storage = infer::TableStorage::default();
-    let (_, body) = BodyResult::check(budget, |tables, storage| {
+    let ((), body) = BodyResult::check(budget, |tables, storage| {
         infer::check_fn_body(
             infer::BodyInput {
                 budget,
@@ -980,6 +980,15 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
 
 #[test]
 fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
+    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
+        modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect()
+    }
     use crate::check::types::ModuleId;
     use body::StoredBody;
     use components::{Coordinates, Projection};
@@ -993,15 +1002,6 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
         let checked = project::check_modules(&modules, 0).unwrap();
         (modules, checked)
     };
-    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
-        modules
-            .iter()
-            .map(|module| SourceModule {
-                ast: module.ast(),
-                text: &module.source,
-            })
-            .collect()
-    }
     let (left_modules, left) = build(
         "struct Item { n: Int }\nfn helper(x: Int = 7) -> Int { x }\nfn keep(x: Item) -> Int { helper() + x.n }\nfn main() {}\n",
     );
@@ -1035,7 +1035,7 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
         .position(|info| info.name == "keep")
         .unwrap();
     let events = LookupRecorder::new(&budget).unwrap();
-    let (_, body) = BodyResult::check(&budget, |tables, storage| {
+    let ((), body) = BodyResult::check(&budget, |tables, storage| {
         infer::check_fn_body(
             infer::BodyInput {
                 budget: &budget,
@@ -1325,19 +1325,19 @@ fn complete_table_rebinding_preserves_batch_facts_at_identity() {
         );
         for bindings in [&bindings, &direct] {
             for (index, expected) in checked.module_tables().iter().enumerate() {
+                fn immutable_snapshot<T: Send + Sync>(_: &T) {}
                 let remap = rebind::Rebinding {
                     observer: None,
                     budget: &budget,
                     bindings,
                     module: STD_MODULES + index,
                 };
-                let (_, body) = BodyResult::check(&budget, |mut tables, storage| {
+                let ((), body) = BodyResult::check(&budget, |mut tables, storage| {
                     remap.tables(expected, &mut tables, storage)?;
                     Ok(((), tables))
                 })
                 .unwrap();
                 let frozen = body.freeze(&budget).unwrap();
-                fn immutable_snapshot<T: Send + Sync>(_: &T) {}
                 immutable_snapshot(&frozen);
                 let body = frozen.rebound(&remap).unwrap();
                 let mut actual = ModuleTables::default();
@@ -1426,7 +1426,7 @@ fn independent_inference_results_equal_cumulative_tables() {
                 id,
             )
             .unwrap();
-            let (_, body) = BodyResult::check(&budget, |tables, storage| {
+            let ((), body) = BodyResult::check(&budget, |tables, storage| {
                 infer::check_fn_body(
                     infer::BodyInput {
                         budget: &budget,
@@ -1464,7 +1464,7 @@ fn independent_inference_results_equal_cumulative_tables() {
                 index,
             )
             .unwrap();
-            let (_, body) = BodyResult::check(&budget, |tables, storage| {
+            let ((), body) = BodyResult::check(&budget, |tables, storage| {
                 infer::check_test_body(
                     infer::BodyInput {
                         budget: &budget,

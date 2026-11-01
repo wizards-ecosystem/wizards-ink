@@ -650,7 +650,7 @@ fn pattern_projections_of_scalar_payloads_record_their_scalar_results() {
 #[test]
 fn body_results_retain_declared_scalar_representations() {
     let program = compiled(
-        r#"
+        r"
 struct Parcel { value: Int }
 fn int_value() -> Int { 1 }
 fn float_value() -> Float { 1.0 }
@@ -658,7 +658,7 @@ fn bool_value() -> Bool { true }
 fn unit_value() {}
 fn parcel() -> Parcel { Parcel(value: 1) }
 fn main() {}
-"#,
+",
     );
     let result = |name: &str| {
         program
@@ -691,22 +691,22 @@ fn map_literals_plan_collision_cleanup_only_for_linear_values() {
     };
 
     assert!(!cleanup_flag(
-        r#"
+        r"
 fn main() {
     let values = [1: [1, 2], 1: [3, 4]]
     let _ = values
 }
-"#,
+",
     ));
     assert!(cleanup_flag(
-        r#"
+        r"
 resource Token { id: Int }
 fn close(Token(id: _): Token) {}
 fn main() {
     let values = [1: Token(id: 1), 1: Token(id: 2)]
     let _ = values
 }
-"#,
+",
     ));
 }
 

@@ -679,7 +679,7 @@ fn one_shot_users_release_their_scoped_roots_however_the_use_ends() {
         }),
         ("analysis", &|request: &CompilerRequest,
                        db: &RootDatabase| {
-            project::analyze_source_with_request(request, db, "main", "main.wzi", "".into())
+            project::analyze_source_with_request(request, db, "main", "main.wzi", String::new())
                 .map(drop)
         }),
         ("prelude", &|request: &CompilerRequest,
@@ -747,10 +747,8 @@ fn a_use_inside_another_joins_it_until_the_outer_use_ends() {
                 db.with_database(|inner| {
                     let path = format!("inner{}.wzi", u8::from(panics));
                     SourceFile::new(&request, inner, path, String::new()).unwrap();
-                    if panics {
-                        panic!("the inner use panics");
-                    }
-                })
+                    assert!(!panics, "the inner use panics");
+                });
             }));
             assert_eq!(inner.is_err(), panics);
         }

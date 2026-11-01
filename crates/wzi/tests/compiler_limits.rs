@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -53,8 +54,10 @@ fn text(output: &Output) -> String {
 fn lines(messages: &[Value]) -> Vec<u8> {
     messages
         .iter()
-        .map(|message| format!("{message}\n"))
-        .collect::<String>()
+        .fold(String::new(), |mut text, message| {
+            writeln!(text, "{message}").unwrap();
+            text
+        })
         .into_bytes()
 }
 

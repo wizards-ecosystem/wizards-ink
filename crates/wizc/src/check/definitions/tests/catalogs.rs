@@ -582,7 +582,10 @@ fn initial_catalogs_reuse_only_live_world_coordinates_and_complete_initial_types
         .reuse(&budget, checked.world(), &data, &checked.const_tys)
         .unwrap()
         .unwrap();
-    assert!(std::ptr::eq(&catalog.keys, &reused.keys));
+    assert!(std::ptr::eq(
+        &raw const catalog.keys,
+        &raw const reused.keys
+    ));
     assert!(Arc::ptr_eq(
         &original,
         reused.find_shared(&budget, &key).unwrap().unwrap()

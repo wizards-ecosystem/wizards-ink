@@ -1514,13 +1514,9 @@ mod handoff_model {
             assert!(self.admits(event), "{self:?} does not admit {event:?}");
             match (self.state, event) {
                 (State::SenderOwned, Event::Commit) => self.state = State::InFlight,
-                (State::SenderOwned, Event::Reject) => {
-                    self.sender_live = false;
-                    self.retire(Owner::Sender);
-                }
                 (
                     State::SenderOwned,
-                    Event::Cancel(Party::Sender) | Event::Panic(Party::Sender),
+                    Event::Reject | Event::Cancel(Party::Sender) | Event::Panic(Party::Sender),
                 ) => {
                     self.sender_live = false;
                     self.retire(Owner::Sender);
@@ -1559,15 +1555,12 @@ mod handoff_model {
 
         /// Exactly one owner until the value retires, and one discharge after.
         pub(super) fn check(&self) {
-            match self.state {
-                State::Retired => {
-                    assert_eq!(self.discharges, 1, "{self:?}");
-                    assert!(self.owner().is_none());
-                }
-                _ => {
-                    assert_eq!(self.discharges, 0, "{self:?}");
-                    assert!(self.owner().is_some());
-                }
+            if self.state == State::Retired {
+                assert_eq!(self.discharges, 1, "{self:?}");
+                assert!(self.owner().is_none());
+            } else {
+                assert_eq!(self.discharges, 0, "{self:?}");
+                assert!(self.owner().is_some());
             }
         }
 

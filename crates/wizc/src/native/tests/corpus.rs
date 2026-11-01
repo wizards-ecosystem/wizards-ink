@@ -87,7 +87,7 @@ fn assert_native_fixture(relative: &str, expected: &str) {
         .map_err(|panic| {
             panic
                 .downcast_ref::<&str>()
-                .map(|text| text.to_string())
+                .map(std::string::ToString::to_string)
                 .or_else(|| panic.downcast_ref::<String>().cloned())
                 .unwrap_or_default()
         });
@@ -396,22 +396,21 @@ fn inout_publication_separates_resumption_from_terminal_traps() {
             child.ownership.unwrap().retire(&mut depth);
             depth.retire(root);
             continue;
-        } else {
-            assert!(matches!(chunk, NativeChunk::Yielded));
-            assert_eq!(fuel, 0);
-            assert_eq!(depth.active(), 2);
-            let caller = &state.call_frames[0];
-            assert_eq!(&caller.registers[..2], &[9, SLOT_INT]);
-            assert_eq!(caller.registers[7], SLOT_UNINIT);
-            let (chunk, _) = native
-                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
-                .unwrap();
-            assert!(matches!(chunk, NativeChunk::VmFallback));
-            assert_eq!(state.current(), (BodyId(0), 3));
-            assert_eq!(state.read(2), Some(NativeValue::Int(17)));
-            assert_eq!(state.read(0), Some(NativeValue::Int(9)));
-            assert_eq!(depth.active(), 1);
         }
+        assert!(matches!(chunk, NativeChunk::Yielded));
+        assert_eq!(fuel, 0);
+        assert_eq!(depth.active(), 2);
+        let caller = &state.call_frames[0];
+        assert_eq!(&caller.registers[..2], &[9, SLOT_INT]);
+        assert_eq!(caller.registers[7], SLOT_UNINIT);
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(state.current(), (BodyId(0), 3));
+        assert_eq!(state.read(2), Some(NativeValue::Int(17)));
+        assert_eq!(state.read(0), Some(NativeValue::Int(9)));
+        assert_eq!(depth.active(), 1);
         let GuestValue::List(owner) = state.take_owned(1).unwrap() else {
             panic!("inout owner retained")
         };

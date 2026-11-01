@@ -689,10 +689,10 @@ fn sweep_stops<S>(
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut state, &budget)));
             match (stop, result) {
                 (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Invalidated)
+                    assert_eq!(error, CompilerError::Invalidated);
                 }
                 (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
+                    assert_eq!(error, CompilerError::Cancelled);
                 }
                 (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),
@@ -1277,7 +1277,7 @@ fn late_world_boundaries_publish_only_after_the_final_poll() {
                 InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
                 InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
                 InjectedStop::Panic => {
-                    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
                 }
             }
             fixture.assert_unchanged();

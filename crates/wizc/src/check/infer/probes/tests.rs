@@ -79,7 +79,7 @@ impl Fixture {
                 &mut self.obligation_capacity,
             ),
         };
-        result.unwrap()
+        result.unwrap();
     }
 
     fn inputs(&self) -> Inputs<'_> {
@@ -160,7 +160,7 @@ impl Harness {
         self.inner.enter_candidate(prepared)
     }
     fn missing(&mut self) {
-        self.inner.missing(&self.control).unwrap()
+        self.inner.missing(&self.control).unwrap();
     }
     fn potential(&mut self) -> bool {
         self.inner.potential(&self.control).unwrap()
@@ -168,17 +168,17 @@ impl Harness {
     fn record(&mut self, audit: usize, expr_ty: usize, previous: u32) {
         self.inner
             .record(audit, expr_ty, previous, &self.control, &mut self.storage)
-            .unwrap()
+            .unwrap();
     }
     fn observe_use(&mut self, body: usize, local: usize) {
         self.inner
             .observe_use(body, local, &self.control, &mut self.storage)
-            .unwrap()
+            .unwrap();
     }
     fn recover(&mut self, report: Recovered) {
         self.inner
             .recover(report, &self.control, &mut self.storage)
-            .unwrap()
+            .unwrap();
     }
     fn recovered_use(&self, span: Span) -> bool {
         self.inner.recovered_use(span, &self.control).unwrap()
@@ -317,7 +317,7 @@ fn potentiality_keeps_independent_failures_and_missing_input_precedence() {
             "diagnostic" => {
                 fixture
                     .diagnostics
-                    .push(Diagnostic::error("independent", span, "sibling error"))
+                    .push(Diagnostic::error("independent", span, "sibling error"));
             }
             "format" => fixture.obligation(
                 Ty::Fn(vec![], Box::new(Ty::Int), crate::check::types::Row::free()),

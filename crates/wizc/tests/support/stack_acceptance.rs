@@ -6,7 +6,7 @@ pub(super) fn exercise() -> Vec<Report> {
     inputs::cases()
         .into_iter()
         .map(|(label, source)| {
-            let (_, report) = measure(label, || exercise_case(label, source));
+            let ((), report) = measure(label, || exercise_case(label, source));
             for phase in [
                 "syntax.parse",
                 "lower.walk",

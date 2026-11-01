@@ -304,6 +304,12 @@ fn appending_formatted_text_keeps_one_capacity_owner_across_refusal() {
 
 #[test]
 fn formatted_append_preserves_partial_progress_and_first_error() {
+    struct MustNotRender;
+    impl fmt::Display for MustNotRender {
+        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+            panic!("a cancelled formatter must not start");
+        }
+    }
     struct Chunks;
     impl fmt::Display for Chunks {
         fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -329,12 +335,6 @@ fn formatted_append_preserves_partial_progress_and_first_error() {
     assert_eq!(meter.poll(), Err(error));
     assert_eq!((output.as_str(), capacity), ("ab", 4));
 
-    struct MustNotRender;
-    impl fmt::Display for MustNotRender {
-        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
-            panic!("a cancelled formatter must not start");
-        }
-    }
     let cancelled = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
@@ -609,11 +609,11 @@ fn formatter_panic_after_a_write_drops_an_admitted_owned_text() {
 #[test]
 fn collection_retirement_bills_only_owners_that_exist() {
     let absent = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    retire_collection(&absent, std::iter::empty::<()>(), false, |_, _| Ok(())).unwrap();
+    retire_collection(&absent, std::iter::empty::<()>(), false, |_, ()| Ok(())).unwrap();
     assert_eq!(absent.usage(), CompilerUsage::default());
 
     let empty = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    retire_collection(&empty, std::iter::empty::<()>(), true, |_, _| Ok(())).unwrap();
+    retire_collection(&empty, std::iter::empty::<()>(), true, |_, ()| Ok(())).unwrap();
     assert_eq!(
         empty.usage(),
         CompilerUsage {

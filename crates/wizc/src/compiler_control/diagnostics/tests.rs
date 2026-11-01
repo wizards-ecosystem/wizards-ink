@@ -255,9 +255,9 @@ fn numeric_builders_follow_admission_and_precharge_conversion_before_display() {
     ] {
         let meter = CompilerControl::new(
             CompilerLimits {
-                diagnostics,
                 work,
                 storage,
+                diagnostics,
                 ..CompilerLimits::V1
             }
             .validate()
@@ -584,10 +584,10 @@ fn nested_copy_admits_each_owner_before_every_abnormal_exit() {
             let result = copy(&budget, &original);
             match stop {
                 InjectedStop::Error => {
-                    assert!(matches!(result, Err(CompilerError::Invalidated)))
+                    assert!(matches!(result, Err(CompilerError::Invalidated)));
                 }
                 InjectedStop::Cancel => {
-                    assert!(matches!(result, Err(CompilerError::Cancelled)))
+                    assert!(matches!(result, Err(CompilerError::Cancelled)));
                 }
                 InjectedStop::Panic => unreachable!(),
             }
@@ -638,10 +638,10 @@ fn child_admission_stops_leave_existing_collections_unchanged() {
         match stop {
             InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
             InjectedStop::Error => {
-                assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                assert!(matches!(run(), Err(CompilerError::Invalidated)));
             }
             InjectedStop::Cancel => {
-                assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                assert!(matches!(run(), Err(CompilerError::Cancelled)));
             }
         }
         assert!(edits.as_mut().is_empty());
@@ -662,10 +662,10 @@ fn child_admission_stops_leave_existing_collections_unchanged() {
         match stop {
             InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
             InjectedStop::Error => {
-                assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                assert!(matches!(run(), Err(CompilerError::Invalidated)));
             }
             InjectedStop::Cancel => {
-                assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                assert!(matches!(run(), Err(CompilerError::Cancelled)));
             }
         }
         assert!(diagnostic.labels.is_empty());
@@ -688,10 +688,10 @@ fn child_admission_stops_leave_existing_collections_unchanged() {
         match stop {
             InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
             InjectedStop::Error => {
-                assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                assert!(matches!(run(), Err(CompilerError::Invalidated)));
             }
             InjectedStop::Cancel => {
-                assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                assert!(matches!(run(), Err(CompilerError::Cancelled)));
             }
         }
         assert!(diagnostic.fixits.is_empty());

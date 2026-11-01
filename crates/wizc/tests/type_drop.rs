@@ -157,7 +157,7 @@ fn nested() -> Ty {
 fn verify_drop(build: fn() -> Ty) {
     let (value, built) = measure(build);
     assert_eq!(built.reallocations, 0);
-    let (_, dropped) = measure(|| drop(std::hint::black_box(value)));
+    let ((), dropped) = measure(|| drop(std::hint::black_box(value)));
     assert_eq!(dropped.allocations, 0);
     assert_eq!(dropped.reallocations, 0);
     assert_eq!(
@@ -178,7 +178,7 @@ fn stopped_compiler_cleanup_needs_no_further_allocation() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let (value, built) = measure(nested);
     assert!(request.cancel_handle().cancel());
-    let (_, dropped) = measure(|| drop(std::hint::black_box(value)));
+    let ((), dropped) = measure(|| drop(std::hint::black_box(value)));
     assert_eq!(dropped.allocations, 0);
     assert_eq!(dropped.reallocations, 0);
     assert_eq!(

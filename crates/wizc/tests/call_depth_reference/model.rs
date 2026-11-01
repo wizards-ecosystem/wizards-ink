@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Role {
@@ -202,7 +203,7 @@ impl Model {
 
     fn close(&mut self, task: usize, resource: Resource) {
         self.enter(task, "close", Kind::Cleanup, &[]);
-        self.stdout.push_str(&format!("closed {}\n", resource.name));
+        writeln!(self.stdout, "closed {}", resource.name).unwrap();
         if resource.helper {
             self.enter(task, "helper", Kind::Guest, &[]);
             if self.body_enabled(task) {
@@ -323,7 +324,7 @@ impl Model {
                     .expect("cleanup owner");
                 let resource = frame.resources.remove(index);
                 self.enter(*task, "close", Kind::Cleanup, &[]);
-                self.stdout.push_str(&format!("closed {}\n", resource.name));
+                writeln!(self.stdout, "closed {}", resource.name).unwrap();
             }
             Event::Effect { task, text } if self.body_enabled(*task) => self.stdout.push_str(text),
             Event::Signal { task, cause } if self.body_enabled(*task) => {
@@ -375,7 +376,7 @@ impl Model {
                     .frames
                     .last_mut()
                     .unwrap()
-                    .phase = Phase::Delivery
+                    .phase = Phase::Delivery;
             }
             Event::FailedDelivery { task, retire_early } => {
                 let frame = self.tasks.get_mut(task).unwrap().frames.last_mut().unwrap();

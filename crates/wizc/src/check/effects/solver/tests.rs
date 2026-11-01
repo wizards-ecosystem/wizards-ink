@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,7 +25,7 @@ struct FaultBudget {
 impl FaultBudget {
     fn new() -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             admission_target: Cell::new(None),
             poll_target: Cell::new(None),
             admissions: Cell::new(0),
@@ -222,7 +223,7 @@ fn recursive_component_lifecycle(budget: &dyn Budget) -> Result<(), CompilerErro
 
 #[test]
 fn mismatched_module_tables_invalidate_the_check_before_any_walk() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
     let module = ast::Module::default();
     let modules = [(String::from("main"), &module)];
@@ -366,7 +367,7 @@ fn diagnostic_batch_builder_and_every_terminal_poll_are_atomic() {
 
 #[test]
 fn recursive_component_ownership_has_exact_and_every_abnormal_boundary() {
-    let measured = CompilerControl::new(Default::default());
+    let measured = CompilerControl::new(CompilerProfile::default());
     recursive_component_lifecycle(&measured).unwrap();
     let usage = measured.usage();
     exact_boundary(usage.work, usage.storage, recursive_component_lifecycle);
@@ -394,7 +395,7 @@ fn recursive_component_ownership_has_exact_and_every_abnormal_boundary() {
 
 #[test]
 fn component_discovery_handles_empty_and_deep_graphs_iteratively() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let empty = components::<FnId>(&budget, &[], |id| id.0 as usize).unwrap();
     assert!(empty.members.is_empty());
     retire::finish(&budget, empty, Ok(())).unwrap();

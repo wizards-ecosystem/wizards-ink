@@ -1,5 +1,6 @@
 //! The CLI, driven the way a person drives it.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -641,13 +642,15 @@ fn every_predictability_snippet_runs_as_its_answer_key_says() {
             words.join(", ")
         };
         for function in effects["effects"].as_array().expect("effects") {
-            observed.push_str(&format!(
-                "{}: uses [{}] behavior [{}] forwards [{}]\n",
+            writeln!(
+                observed,
+                "{}: uses [{}] behavior [{}] forwards [{}]",
                 function["function"].as_str().expect("name"),
                 words(&function["inferred"]),
                 words(&function["behavior"]),
                 words(&function["forwards"]),
-            ));
+            )
+            .unwrap();
         }
         let key = std::fs::read_to_string(study.join("expected").join(format!("{name}.txt")))
             .expect("answer key");
@@ -1284,7 +1287,7 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
         let mut args = vec!["run"];
         args.extend(deny.iter().copied());
         let output = wzi(&root, &args);
-        assert_eq!(output.status.code(), Some(1), "{:?} was allowed", args);
+        assert_eq!(output.status.code(), Some(1), "{args:?} was allowed");
         assert!(
             !combined_output(&output).contains("touched"),
             "{:?} ran the program anyway: {}",
@@ -1347,7 +1350,7 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
         let mut args = vec!["test"];
         args.extend(deny.iter().copied());
         let output = wzi(&root, &args);
-        assert_eq!(output.status.code(), Some(1), "{:?} was allowed", args);
+        assert_eq!(output.status.code(), Some(1), "{args:?} was allowed");
         assert!(
             !combined_output(&output).contains("touched"),
             "{}",

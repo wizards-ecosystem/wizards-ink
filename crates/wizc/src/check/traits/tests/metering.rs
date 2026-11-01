@@ -36,7 +36,7 @@ fn empty_world() -> World {
 fn settle(world: &mut World) {
     world
         .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
-            Default::default(),
+            CompilerProfile::default(),
         ))
         .unwrap();
 }
@@ -64,12 +64,12 @@ fn structure(generics: u32, fields: Vec<Ty>) -> StructInfo {
 }
 
 fn checked_holds(world: &World, from: ModuleId, ty: &Ty, wanted: Trait) -> bool {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     holds_from_in(&budget, world, from, ty, wanted, &[]).unwrap()
 }
 
 fn checked_blame(world: &World, from: ModuleId, ty: &Ty, wanted: Trait) -> Option<Ty> {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     blame_from_in(&budget, world, from, ty, wanted, &[]).unwrap()
 }
 
@@ -281,15 +281,15 @@ fn owned_blame_transfers_the_first_failing_child_and_preserves_opacity() {
 
 #[test]
 fn modules_owning_no_opaque_nominal_share_one_solved_table() {
-    let mut world = empty_world();
-    world.structs.push(structure(0, vec![Ty::Int]));
-    settle(&mut world);
-    let ty = Ty::Struct(StructId(0), Vec::new());
     fn bill(world: &World, from: ModuleId, ty: &Ty) -> CompilerUsage {
         let budget = CompilerControl::new(CompilerProfile::default());
         assert!(holds_from_in(&budget, world, from, ty, Trait::Copy, &[]).unwrap());
         budget.usage()
     }
+    let mut world = empty_world();
+    world.structs.push(structure(0, vec![Ty::Int]));
+    settle(&mut world);
+    let ty = Ty::Struct(StructId(0), Vec::new());
     let solved = bill(&world, ModuleId(0), &ty);
     let shared = bill(&world, ModuleId(1), &ty);
     let again = bill(&world, ModuleId(2), &ty);

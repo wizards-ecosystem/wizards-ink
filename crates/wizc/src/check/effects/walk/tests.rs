@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -23,7 +24,7 @@ struct AdmissionBudget {
 impl AdmissionBudget {
     fn new() -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target: Cell::new(None),
             admissions: Cell::new(0),
             admitted: RefCell::new(Vec::new()),
@@ -105,7 +106,7 @@ struct PollBudget {
 impl PollBudget {
     fn new() -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target: Cell::new(None),
             polls: Cell::new(0),
             usage_at_stop: Cell::new(None),
@@ -326,7 +327,7 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
             fns: Vec::new(),
             tests: Vec::new(),
         };
-        let budget = CompilerControl::new(Default::default());
+        let budget = CompilerControl::new(CompilerProfile::default());
         let mut walker = Walker::new(
             WalkInputs {
                 budget: &budget,
@@ -416,7 +417,7 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
         fns: Vec::new(),
         tests: Vec::new(),
     };
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut walker = Walker::new(
         WalkInputs {
             budget: &budget,
@@ -611,7 +612,7 @@ fn closure_and_deterministic_steps_transfer_existing_effect_owners() {
         let transferred = transferred.expect("an effect step");
         match transferred {
             Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                assert!(outer.unknown)
+                assert!(outer.unknown);
             }
             _ => panic!("an effect-owner step"),
         }
@@ -660,7 +661,7 @@ fn next_admits_one_output_wrapper_before_empty_and_populated_results() {
         budget.poll().unwrap();
         match output.expect("an owned effect step") {
             Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                assert!(outer.unknown)
+                assert!(outer.unknown);
             }
             _ => panic!("an effect-owner step"),
         }
@@ -715,7 +716,7 @@ fn next_output_admission_stops_without_popping_or_cleanup_work() {
             assert_eq!(pending.steps.len(), 1);
             match pending.steps.last().expect("the unpopped effect step") {
                 Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                    assert!(outer.unknown)
+                    assert!(outer.unknown);
                 }
                 _ => panic!("an effect-owner step"),
             }
@@ -781,7 +782,7 @@ fn next_output_consumption_stops_while_the_wrapper_is_intact() {
                 budget.poll()?;
                 match output.expect("an owned effect step") {
                     Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                        assert!(outer.unknown)
+                        assert!(outer.unknown);
                     }
                     _ => panic!("an effect-owner step"),
                 }
@@ -821,7 +822,7 @@ fn poly_argument_shell_and_members_have_distinct_admission_boundaries() {
 
 #[test]
 fn constructor_iterator_and_poly_scratch_panics_need_no_cleanup_charge() {
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut pending = Pending::new(&budget).unwrap();
     assert!(
         catch_unwind(AssertUnwindSafe(
@@ -835,7 +836,7 @@ fn constructor_iterator_and_poly_scratch_panics_need_no_cleanup_charge() {
     drop(pending);
     assert_eq!(budget.usage(), usage);
 
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let mut pending = Pending::new(&budget).unwrap();
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
@@ -1066,7 +1067,7 @@ fn poly_argument_final_polls_precede_each_return_push_and_disposal() {
 #[test]
 fn receiver_given_and_default_arguments_keep_original_execution_order() {
     use crate::check::types::FnId;
-    let budget = CompilerControl::new(Default::default());
+    let budget = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
     let module = ast::Module::default();
     let mut tables = ModuleTables::default();

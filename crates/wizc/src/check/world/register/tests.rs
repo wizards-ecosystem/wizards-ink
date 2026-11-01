@@ -56,9 +56,7 @@ impl Budget for AdmissionBoundary {
         let calls = self.calls.get() + 1;
         self.calls.set(calls);
         if calls == self.at {
-            if self.panic {
-                panic!("panic after the last retirement admission");
-            }
+            assert!(!self.panic, "panic after the last retirement admission");
             self.control.cancel_handle().cancel();
         }
         Ok(())

@@ -34,13 +34,13 @@ fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
         let mut run = || workspace.drain_from(&meter, 0).map(drop);
         match stop {
             InjectedStop::Error => {
-                assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                assert!(matches!(run(), Err(CompilerError::Invalidated)));
             }
             InjectedStop::Cancel => {
-                assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                assert!(matches!(run(), Err(CompilerError::Cancelled)));
             }
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         assert_eq!(workspace.len(), 1);
@@ -58,10 +58,10 @@ fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
                 assert_eq!(
                     budget.control.stop_reason(),
                     Some(CompilerError::Invalidated)
-                )
+                );
             }
             InjectedStop::Cancel => {
-                assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled))
+                assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
             }
             InjectedStop::Panic => assert_eq!(budget.control.stop_reason(), None),
         }
@@ -206,7 +206,7 @@ fn prepaid_type_box_transfer_preserves_post_allocation_stops() {
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         budget.assert_unit_admissions(2);
@@ -255,7 +255,7 @@ fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         assert!(completed.is_empty());
@@ -286,7 +286,7 @@ fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         budget.assert_unit_admissions(2);
@@ -316,7 +316,7 @@ fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         assert_eq!(budget.admissions.get(), 2);

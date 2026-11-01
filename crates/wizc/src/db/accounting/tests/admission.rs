@@ -51,27 +51,22 @@ fn fixed_phase_topologies_accept_only_their_named_children() {
         validate_node(&generous_control(), node).unwrap();
     }
 
-    let other_lex = fixture.phase(
+    let other_lex = CompletedPhase::new(
         PhaseKey::Lex(fixture.source("other.wzi", "")),
         graph.lex.value.clone(),
         graph.lex.exclusive,
         PhaseDependencies::Lex,
     );
     let invalid = [
-        with_dependencies(&fixture, &graph.parse, PhaseDependencies::Lex),
+        with_dependencies(&graph.parse, PhaseDependencies::Lex),
         with_dependencies(
-            &fixture,
             &graph.parse,
             PhaseDependencies::Parse {
                 lex: Arc::clone(&graph.parse),
             },
         ),
-        with_dependencies(
-            &fixture,
-            &graph.parse,
-            PhaseDependencies::Parse { lex: other_lex },
-        ),
-        fixture.phase(
+        with_dependencies(&graph.parse, PhaseDependencies::Parse { lex: other_lex }),
+        CompletedPhase::new(
             graph.lex.key(),
             graph.parse.value.clone(),
             graph.lex.exclusive,
@@ -233,12 +228,11 @@ fn invalid_topology_child_key_and_repeated_identity_leave_a_valid_prefix_whole()
         let before = snapshot(&ledger);
 
         let parse = match invalid {
-            0 => with_dependencies(&fixture, &graph.parse, PhaseDependencies::Lex),
+            0 => with_dependencies(&graph.parse, PhaseDependencies::Lex),
             1 => with_dependencies(
-                &fixture,
                 &graph.parse,
                 PhaseDependencies::Parse {
-                    lex: fixture.phase(
+                    lex: CompletedPhase::new(
                         graph.lex.key(),
                         graph.lex.value.clone(),
                         usage(3, 16),
@@ -247,27 +241,20 @@ fn invalid_topology_child_key_and_repeated_identity_leave_a_valid_prefix_whole()
                 },
             ),
             2 => with_dependencies(
-                &fixture,
                 &graph.parse,
                 PhaseDependencies::Parse {
                     lex: Arc::clone(&graph.parse),
                 },
             ),
             3 => with_dependencies(
-                &fixture,
                 &graph.parse,
                 PhaseDependencies::Parse {
-                    lex: rekeyed(
-                        &fixture,
-                        &graph.lex,
-                        PhaseKey::Lex(fixture.source("other.wzi", "")),
-                    ),
+                    lex: rekeyed(&graph.lex, PhaseKey::Lex(fixture.source("other.wzi", ""))),
                 },
             ),
             _ => unreachable!(),
         };
         let lower = with_dependencies(
-            &fixture,
             &graph.lower,
             PhaseDependencies::Lower {
                 lex: Arc::clone(&graph.lex),

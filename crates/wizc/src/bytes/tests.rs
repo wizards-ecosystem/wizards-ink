@@ -8,14 +8,12 @@ fn every_target_round_trips_in_both_orders_against_host_encodings() {
             let bytes = encode(target, endian, value);
             let host = match (target, endian) {
                 (Target::Int(IntKind::I8), _) => (value as i8).to_le_bytes().to_vec(),
-                (Target::Int(IntKind::I16), Endian::Little) => {
+                (Target::Int(IntKind::I16 | IntKind::U16), Endian::Little) => {
                     (value as u16).to_le_bytes().to_vec()
                 }
-                (Target::Int(IntKind::I16), Endian::Big) => (value as u16).to_be_bytes().to_vec(),
-                (Target::Int(IntKind::U16), Endian::Little) => {
-                    (value as u16).to_le_bytes().to_vec()
+                (Target::Int(IntKind::I16 | IntKind::U16), Endian::Big) => {
+                    (value as u16).to_be_bytes().to_vec()
                 }
-                (Target::Int(IntKind::U16), Endian::Big) => (value as u16).to_be_bytes().to_vec(),
                 (
                     Target::Int(IntKind::I32 | IntKind::U32) | Target::Raw(FloatKind::F32),
                     Endian::Little,

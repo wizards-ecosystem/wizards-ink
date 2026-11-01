@@ -224,7 +224,7 @@ fn retained_versions_and_files_grow_in_metered_steps_without_partial_membership(
     ));
     let state = stopped.source_registry().unwrap();
     assert_eq!(state.version_capacity(0), 8);
-    assert!(state.admitted_versions(0) == 4);
+    assert_eq!(state.admitted_versions(0), 4);
     assert_eq!(stopped.control.usage().storage, expected.storage);
     drop(state);
 

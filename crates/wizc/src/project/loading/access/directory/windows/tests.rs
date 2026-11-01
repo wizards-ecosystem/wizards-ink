@@ -266,8 +266,13 @@ fn native_enumeration_grows_and_preserves_unicode_names() {
 #[test]
 fn native_ill_formed_source_names_do_not_alias_lossy_unicode() {
     let fixture = Fixture::single();
-    let invalid_name =
-        OsString::from_wide(&[0xd800, b'.' as u16, b'w' as u16, b'z' as u16, b'i' as u16]);
+    let invalid_name = OsString::from_wide(&[
+        0xd800,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
+    ]);
     fs::write(fixture.path.join(invalid_name), "").unwrap();
     fs::write(fixture.path.join("�.wzi"), "").unwrap();
 
@@ -448,7 +453,13 @@ fn parser_filters_exact_extensions_and_handles_astral_utf16() {
 
 #[test]
 fn invalid_utf16_keeps_skip_and_reject_semantics_distinct() {
-    let name = [0xd800, b'.' as u16, b'w' as u16, b'z' as u16, b'i' as u16];
+    let name = [
+        0xd800,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
+    ];
     let batch = batch(&[&name]);
     let skipped = CompilerRequest::new(CompilerProfile::default());
     let mut visits = 0;
@@ -505,28 +516,28 @@ fn invalid_utf16_keeps_skip_and_reject_semantics_distinct() {
 #[test]
 fn invalid_utf16_selection_is_stable_across_enumeration_order() {
     let upper = [
-        b'A' as u16,
+        u16::from(b'A'),
         0xd800,
-        b'.' as u16,
-        b'w' as u16,
-        b'z' as u16,
-        b'i' as u16,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
     ];
     let lower = [
-        b'a' as u16,
+        u16::from(b'a'),
         0xd801,
-        b'.' as u16,
-        b'w' as u16,
-        b'z' as u16,
-        b'i' as u16,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
     ];
     let later = [
-        b'b' as u16,
+        u16::from(b'b'),
         0xd800,
-        b'.' as u16,
-        b'w' as u16,
-        b'z' as u16,
-        b'i' as u16,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
     ];
     let mut outcomes = Vec::new();
     for names in [
@@ -569,18 +580,18 @@ fn invalid_utf16_selection_is_stable_across_enumeration_order() {
     let dotted_i = wide_bytes(&[
         '\u{130}' as u16,
         0xd800,
-        b'.' as u16,
-        b'w' as u16,
-        b'z' as u16,
-        b'i' as u16,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
     ]);
     let zed = wide_bytes(&[
-        b'z' as u16,
+        u16::from(b'z'),
         0xd800,
-        b'.' as u16,
-        b'w' as u16,
-        b'z' as u16,
-        b'i' as u16,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
     ]);
     assert_eq!(compare_invalid_names(&dotted_i, &zed), Ordering::Greater);
 }
@@ -588,20 +599,20 @@ fn invalid_utf16_selection_is_stable_across_enumeration_order() {
 #[test]
 fn invalid_candidate_collection_has_exact_abnormal_boundaries() {
     let later = wide_bytes(&[
-        b'b' as u16,
+        u16::from(b'b'),
         0xd800,
-        b'.' as u16,
-        b'w' as u16,
-        b'z' as u16,
-        b'i' as u16,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
     ]);
     let earlier = wide_bytes(&[
-        b'a' as u16,
+        u16::from(b'a'),
         0xd800,
-        b'.' as u16,
-        b'w' as u16,
-        b'z' as u16,
-        b'i' as u16,
+        u16::from(b'.'),
+        u16::from(b'w'),
+        u16::from(b'z'),
+        u16::from(b'i'),
     ]);
 
     let measured = CompilerRequest::new(CompilerProfile::default());

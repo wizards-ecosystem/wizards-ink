@@ -31,8 +31,8 @@ fn copy_admits_the_exact_owned_type_formula() {
 
 #[test]
 fn every_owned_type_admission_is_safe_on_failure_cancellation_and_panic() {
-    let ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int));
     const OWNERS: usize = 10;
+    let ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int));
     for target in 1..=OWNERS {
         for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));

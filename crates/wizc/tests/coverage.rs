@@ -1,6 +1,9 @@
 use wizc::execution::ExecutionProfile;
 use wizc::project;
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
+use wizc::vm::coverage::SemanticCounts;
+use wizc::vm::fault_matrix::MatrixOptions;
+use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::vm::{self, Vm};
 
 /// Every body but a generic function's Copy body, whose executions count for its general body.
@@ -307,9 +310,9 @@ fn coverage_refuses_foreign_stale_and_reordered_units_without_losing_counts() {
             vm::fault_matrix::MatrixRequest {
                 test: 0,
                 seed: 47,
-                profile: Default::default(),
-                world: &Default::default(),
-                options: Default::default(),
+                profile: ExecutionProfile::default(),
+                world: &SimulationWorld::default(),
+                options: MatrixOptions::default(),
                 assess_publication: None,
             }
         )
@@ -322,7 +325,7 @@ fn compiler_try_and_assertion_origins_distinguish_attempts_from_signals() {
     let (_, report, _) = observed_fixture(
         include_str!("fixtures/embedded/programs/coverage/try_paths.wzi"),
         0,
-        Default::default(),
+        ExecutionProfile::default(),
     );
     let observed: Vec<_> = report
         .failures
@@ -337,7 +340,7 @@ fn compiler_try_and_assertion_origins_distinguish_attempts_from_signals() {
     assert!(observed[0].bindings.len() >= 2);
     let source = include_str!("fixtures/embedded/programs/coverage/panic_and_assertion.wzi");
     for test in 0..4 {
-        let (failed, report, _) = observed_fixture(source, test, Default::default());
+        let (failed, report, _) = observed_fixture(source, test, ExecutionProfile::default());
         assert_eq!(failed, test != 0);
         let category = if test < 2 { "assertion" } else { "panic" };
         assert!(report.failures.iter().any(|site| site.kind == category
@@ -351,7 +354,7 @@ fn compiler_try_and_assertion_origins_distinguish_attempts_from_signals() {
             report
                 .failures
                 .iter()
-                .any(|site| site.counts == Default::default())
+                .any(|site| site.counts == SemanticCounts::default())
         );
     }
 }
@@ -364,7 +367,7 @@ fn cleanup_reports_actual_normal_unwind_and_delivery_lifecycle() {
         (1, vm::coverage::CleanupMode::Unwind),
         (2, vm::coverage::CleanupMode::Delivery),
     ] {
-        let (failed, report, output) = observed_fixture(source, test, Default::default());
+        let (failed, report, output) = observed_fixture(source, test, ExecutionProfile::default());
         assert_eq!(failed, test != 0);
         assert_eq!(report.cleanups.len(), 1, "{:?}", report.cleanups);
         let cleanup = &report.cleanups[0];
@@ -487,7 +490,7 @@ fn scheduler_child_cancellation_and_depth_checkpoints_keep_actual_origins() {
         include_str!("fixtures/embedded/programs/coverage/child_failure.wzi"),
         include_str!("fixtures/embedded/programs/coverage/cancellation.wzi"),
     ] {
-        let (failed, report, output) = observed_fixture(source, 0, Default::default());
+        let (failed, report, output) = observed_fixture(source, 0, ExecutionProfile::default());
         assert!(failed);
         for category in ["childTaskFailure", "cancellation"] {
             assert!(
@@ -566,9 +569,9 @@ fn short_circuit_and_seeded_scheduling_preserve_flags_off_behavior() {
         include_str!("fixtures/embedded/programs/coverage/short_circuit.wzi"),
         include_str!("fixtures/embedded/programs/coverage/seeded_schedule.wzi"),
     ] {
-        let (failed, first, output) = observed_fixture(source, 0, Default::default());
+        let (failed, first, output) = observed_fixture(source, 0, ExecutionProfile::default());
         let (repeated_failed, repeated, repeated_output) =
-            observed_fixture(source, 0, Default::default());
+            observed_fixture(source, 0, ExecutionProfile::default());
         assert!(!failed && !repeated_failed);
         assert_eq!(first, repeated);
         assert_eq!(output, repeated_output);
@@ -579,7 +582,7 @@ fn short_circuit_and_seeded_scheduling_preserve_flags_off_behavior() {
 fn recursive_delivery_with_repeated_source_anchors_preserves_each_cleanup_activation() {
     let source = include_str!("fixtures/embedded/programs/coverage/cleanup_paths.wzi");
     for test in [3, 4] {
-        let (failed, report, output) = observed_fixture(source, test, Default::default());
+        let (failed, report, output) = observed_fixture(source, test, ExecutionProfile::default());
         assert!(failed);
         assert_eq!(output, "entered 3\nentered 2\nentered 1\nentered 0\n");
         assert_eq!(report.cleanups.len(), 4);
@@ -612,7 +615,7 @@ fn recursive_delivery_with_repeated_source_anchors_preserves_each_cleanup_activa
 #[test]
 fn termination_is_an_aborted_panic_consultation_and_real_panics_still_count() {
     let source = include_str!("fixtures/embedded/programs/coverage/panic_and_assertion.wzi");
-    let (failed, report, _) = observed_fixture(source, 4, Default::default());
+    let (failed, report, _) = observed_fixture(source, 4, ExecutionProfile::default());
     assert!(failed);
     assert!(
         report
@@ -628,7 +631,7 @@ fn termination_is_an_aborted_panic_consultation_and_real_panics_still_count() {
             .any(|event| event.outcome == "aborted" && event.failure_kind == Some("termination"))
     );
     for test in [2, 3] {
-        let (failed, report, _) = observed_fixture(source, test, Default::default());
+        let (failed, report, _) = observed_fixture(source, test, ExecutionProfile::default());
         assert!(failed);
         assert!(
             report

@@ -14,11 +14,11 @@ use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, 
 pub(super) struct Names;
 
 impl TypeNames for Names {
-    fn struct_name(&self, _: StructId) -> &str {
+    fn struct_name(&self, _: StructId) -> &'static str {
         "Record"
     }
 
-    fn enum_name(&self, _: EnumId) -> &str {
+    fn enum_name(&self, _: EnumId) -> &'static str {
         "Choice"
     }
 
@@ -26,7 +26,7 @@ impl TypeNames for Names {
         (index == 2).then_some("Elem")
     }
 
-    fn effect_path(&self, _id: crate::check::effects::EffectId) -> &str {
+    fn effect_path(&self, _id: crate::check::effects::EffectId) -> &'static str {
         "effect"
     }
 }

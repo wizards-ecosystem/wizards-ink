@@ -2,6 +2,7 @@
 //! The machine holds plain integers and names and shares nothing with the compiler.
 
 use super::loops::{self, Begin, Loop, Pass};
+use std::fmt::Write as _;
 
 pub(crate) const PROGRAMS: u64 = 96;
 
@@ -251,7 +252,7 @@ impl Machine<'_> {
             }
             Work::Print(label) => {
                 let value = self.pop().int();
-                self.output.push_str(&format!("{label}:{value}\n"));
+                writeln!(self.output, "{label}:{value}").unwrap();
             }
             Work::Branch(yes, no) => {
                 let taken = if self.pop().bool() { yes } else { no };

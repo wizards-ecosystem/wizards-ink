@@ -23,7 +23,7 @@ fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         assert_eq!(budget.admissions.get(), 0);
@@ -51,7 +51,7 @@ fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         budget.assert_unit_admissions(1);
@@ -180,7 +180,7 @@ fn workspace_push_with_keeps_error_cancellation_and_panic_before_the_producer() 
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         assert!(!made.get());
@@ -267,7 +267,7 @@ fn workspace_pop_leaves_its_entry_on_work_refusal_and_abnormal_poll() {
             InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
             InjectedStop::Panic => {
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
         assert_eq!(workspace.len(), 1);

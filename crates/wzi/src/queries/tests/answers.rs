@@ -2,6 +2,8 @@ use super::*;
 
 use std::fmt;
 
+use wizc::compiler_control::CompilerUsage;
+
 fn one_code_answer(
     request: &CompilerRequest,
     prepare: impl FnOnce(&QueryAnswer<'_>) -> Result<(), QueryError>,
@@ -32,6 +34,14 @@ fn one_explain_answer(
 
 #[test]
 fn query_owned_text_has_exact_and_partial_cancellation_boundaries() {
+    struct CancelAfterText<'request>(&'request CompilerRequest);
+    impl fmt::Display for CancelAfterText<'_> {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("partial")?;
+            assert!(self.0.cancel_handle().cancel());
+            Ok(())
+        }
+    }
     let measured = CompilerRequest::new(CompilerProfile::default());
     let error = request_error(&measured, format_args!("unknown request"));
     assert_eq!(error, QueryError::Request("unknown request".to_string()));
@@ -93,16 +103,6 @@ fn query_owned_text_has_exact_and_partial_cancellation_boundaries() {
         wizc::compiler_control::CompilerUsage::default()
     );
     assert_eq!(no_owner.try_publish(), Err(error));
-
-    struct CancelAfterText<'request>(&'request CompilerRequest);
-
-    impl fmt::Display for CancelAfterText<'_> {
-        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("partial")?;
-            assert!(self.0.cancel_handle().cancel());
-            Ok(())
-        }
-    }
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
@@ -401,7 +401,7 @@ fn explain_answer_carrier_has_exact_and_abnormal_retirement_boundaries() {
 fn query_answer_cleanup_has_exact_empty_error_and_one_under_boundaries() {
     let empty = CompilerRequest::new(CompilerProfile::default());
     prepare_query_answer(&empty, QueryAnswer::Explained(Vec::new()), |_| Ok(())).unwrap();
-    assert_eq!(empty.usage(), Default::default());
+    assert_eq!(empty.usage(), CompilerUsage::default());
     empty.try_publish().unwrap();
 
     let measured = CompilerRequest::new(CompilerProfile::default());
