@@ -35,7 +35,6 @@ impl Patterns<'_, '_> {
         span: Span,
     ) -> CheckResult<()> {
         self.checker.budget.work(1)?;
-        let PatternInput { pat, shared } = input;
         if matches!(self.mode, Mode::Binder { .. })
             && segments.len() == 1
             && args.is_none()
@@ -48,22 +47,11 @@ impl Patterns<'_, '_> {
         let scrutinee = self.checker.shallow(expected)?;
 
         if segments.len() == 2 {
-            return self.bind_qualified_pattern(
-                PatternInput { pat, shared },
-                segments,
-                args,
-                expected,
-                span,
-            );
+            return self.bind_qualified_pattern(input, segments, args, expected, span);
         }
 
         if segments.len() == 3 {
-            return self.bind_imported_variant_pattern(
-                PatternInput { pat, shared },
-                segments,
-                args,
-                expected,
-            );
+            return self.bind_imported_variant_pattern(input, segments, args, expected);
         }
         if segments.len() > 3 {
             self.checker.error(
@@ -71,18 +59,11 @@ impl Patterns<'_, '_> {
                 span,
                 "variant patterns are `Name`, `Enum.Variant`, or `binding.Enum.Variant`",
             )?;
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            self.mark_input(&input)?;
             return Ok(());
         }
 
-        self.bind_name_path(
-            PatternInput { pat, shared },
-            &segments[0],
-            args,
-            expected,
-            span,
-            scrutinee,
-        )?;
+        self.bind_name_path(input, &segments[0], args, expected, span, scrutinee)?;
         Ok(())
     }
 
@@ -94,7 +75,6 @@ impl Patterns<'_, '_> {
         expected: &Ty,
         span: Span,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         if let Some(lookups) = self.checker.lookup_dependencies {
             lookups.qualifier(
                 self.checker.budget,
@@ -108,13 +88,7 @@ impl Patterns<'_, '_> {
             .world
             .field_type_qualifier(self.checker.module_id, &segments[0].text);
         if let Some(TypeDef::Enum(enumeration)) = candidate {
-            self.bind_selected_variant_pattern(
-                PatternInput { pat, shared },
-                enumeration,
-                &segments[1],
-                args,
-                expected,
-            )?;
+            self.bind_selected_variant_pattern(input, enumeration, &segments[1], args, expected)?;
             return Ok(());
         }
         self.checker.budget.lookup(segments[0].text.len() as u64)?;
@@ -140,15 +114,9 @@ impl Patterns<'_, '_> {
                 segments[1].span,
             )?;
             if self.checker.sealed_struct(structure, span)? {
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+                self.mark_input(&input)?;
             } else if let Some(args) = args {
-                self.bind_selected_struct_pattern(
-                    PatternInput { pat, shared },
-                    structure,
-                    args,
-                    expected,
-                    span,
-                )?;
+                self.bind_selected_struct_pattern(input, structure, args, expected, span)?;
             } else {
                 self.pattern_type_error(
                     span,
@@ -167,7 +135,7 @@ impl Patterns<'_, '_> {
                 segments[0].text, segments[1].text
             ),
         )?;
-        self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+        self.mark_input(&input)?;
         Ok(())
     }
 
@@ -178,7 +146,6 @@ impl Patterns<'_, '_> {
         args: Option<&ast::PatArgs>,
         expected: &Ty,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         let binding = &segments[0];
         let enum_name = &segments[1];
         let variant = &segments[2];
@@ -215,7 +182,7 @@ impl Patterns<'_, '_> {
                     binding.text, enum_name.text
                 ),
             )?;
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            self.mark_input(&input)?;
             return Ok(());
         };
         self.checker.check_type_visibility(
@@ -223,13 +190,7 @@ impl Patterns<'_, '_> {
             &binding.text,
             enum_name.span,
         )?;
-        self.bind_selected_variant_pattern(
-            PatternInput { pat, shared },
-            enumeration,
-            variant,
-            args,
-            expected,
-        )?;
+        self.bind_selected_variant_pattern(input, enumeration, variant, args, expected)?;
         Ok(())
     }
 
@@ -242,8 +203,6 @@ impl Patterns<'_, '_> {
         span: Span,
         scrutinee: Ty,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
-
         let uppercase = character(self.checker.budget, &name.text, 0)?
             .is_some_and(|first| first.is_ascii_uppercase());
         if (uppercase || args.is_some())
@@ -266,7 +225,7 @@ impl Patterns<'_, '_> {
         if variants.len() > 1 {
             self.checker
                 .ambiguous_variant(&name.text, &variants, name.span)?;
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            self.mark_input(&input)?;
             return Ok(());
         }
         if uppercase {
@@ -274,23 +233,11 @@ impl Patterns<'_, '_> {
                 && let Some(structure) = structure
                 && (variants.is_empty() || self.struct_pattern_shape(structure, pat_args)?)
             {
-                self.bind_selected_struct_pattern(
-                    PatternInput { pat, shared },
-                    structure,
-                    pat_args,
-                    expected,
-                    span,
-                )?;
+                self.bind_selected_struct_pattern(input, structure, pat_args, expected, span)?;
                 return Ok(());
             }
             if let [variant] = variants.as_slice() {
-                self.bind_selected_variant_pattern(
-                    PatternInput { pat, shared },
-                    variant.0,
-                    name,
-                    args,
-                    expected,
-                )?;
+                self.bind_selected_variant_pattern(input, variant.0, name, args, expected)?;
                 return Ok(());
             }
         }
@@ -307,7 +254,7 @@ impl Patterns<'_, '_> {
             && !names_scrutinee
             && (uppercase || args.is_some());
         self.bind_unselected_name(
-            PatternInput { pat, shared },
+            input,
             NamedPattern {
                 name,
                 args,
@@ -329,21 +276,14 @@ impl Patterns<'_, '_> {
         args: Option<&ast::PatArgs>,
         expected: &Ty,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
-        self.refutable_binder(self.checker.ast.pat(pat).span)?;
+        self.refutable_binder(self.checker.ast.pat(input.pat).span)?;
         if self.checker.sealed_enum(enumeration, variant.span)? {
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            self.mark_input(&input)?;
             return Ok(());
         }
         match self.checker.shallow(expected)? {
             Ty::Enum(found, ref type_args) if found == enumeration => {
-                self.bind_variant_pattern(
-                    PatternInput { pat, shared },
-                    enumeration,
-                    type_args,
-                    variant,
-                    args,
-                )?;
+                self.bind_variant_pattern(input, enumeration, type_args, variant, args)?;
             }
             Ty::Var(_) if self.checker.hole_open(expected)? => {
                 let budget = self.checker.budget;
@@ -363,13 +303,7 @@ impl Patterns<'_, '_> {
                         "this variant pattern",
                     );
                     retire::finish(budget, found, result)?;
-                    self.bind_variant_pattern(
-                        PatternInput { pat, shared },
-                        enumeration,
-                        &type_args,
-                        variant,
-                        args,
-                    )
+                    self.bind_variant_pattern(input, enumeration, &type_args, variant, args)
                 })();
                 retire::finish(budget, type_args, result)?;
             }
@@ -382,17 +316,12 @@ impl Patterns<'_, '_> {
                     enumeration,
                     materialize::copy_tys(budget, &type_args)?,
                 )?;
-                self.checker.push_pat_ty(pat, shape)?;
-                let result = self.bind_variant_pattern(
-                    PatternInput { pat, shared },
-                    enumeration,
-                    &type_args,
-                    variant,
-                    args,
-                );
+                self.checker.push_pat_ty(input.pat, shape)?;
+                let result =
+                    self.bind_variant_pattern(input, enumeration, &type_args, variant, args);
                 retire::finish(budget, type_args, result)?;
             }
-            Ty::Error => self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?,
+            Ty::Error => self.mark_input(&input)?,
             other => {
                 let wanted = copy_text(
                     self.checker.budget,
@@ -408,7 +337,7 @@ impl Patterns<'_, '_> {
                         ),
                     )
                 })?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+                self.mark_input(&input)?;
             }
         }
         Ok(())
@@ -422,20 +351,13 @@ impl Patterns<'_, '_> {
         expected: &Ty,
         span: Span,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         if self.checker.sealed_struct(structure, span)? {
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            self.mark_input(&input)?;
             return Ok(());
         }
         match self.checker.shallow(expected)? {
             Ty::Struct(found, ref type_args) if found == structure => {
-                self.bind_struct_pattern(
-                    PatternInput { pat, shared },
-                    structure,
-                    type_args,
-                    args,
-                    span,
-                )?;
+                self.bind_struct_pattern(input, structure, type_args, args, span)?;
             }
             Ty::Var(_) if self.checker.hole_open(expected)? => {
                 let budget = self.checker.budget;
@@ -452,13 +374,7 @@ impl Patterns<'_, '_> {
                         self.checker
                             .unify_at(&found, expected, span, "this struct pattern");
                     retire::finish(budget, found, result)?;
-                    self.bind_struct_pattern(
-                        PatternInput { pat, shared },
-                        structure,
-                        &type_args,
-                        args,
-                        span,
-                    )
+                    self.bind_struct_pattern(input, structure, &type_args, args, span)
                 })();
                 retire::finish(budget, type_args, result)?;
             }
@@ -471,17 +387,11 @@ impl Patterns<'_, '_> {
                     structure,
                     materialize::copy_tys(budget, &type_args)?,
                 )?;
-                self.checker.push_pat_ty(pat, shape)?;
-                let result = self.bind_struct_pattern(
-                    PatternInput { pat, shared },
-                    structure,
-                    &type_args,
-                    args,
-                    span,
-                );
+                self.checker.push_pat_ty(input.pat, shape)?;
+                let result = self.bind_struct_pattern(input, structure, &type_args, args, span);
                 retire::finish(budget, type_args, result)?;
             }
-            Ty::Error => self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?,
+            Ty::Error => self.mark_input(&input)?,
             other => {
                 let wanted = copy_text(
                     self.checker.budget,
@@ -496,7 +406,7 @@ impl Patterns<'_, '_> {
                         ),
                     )
                 })?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+                self.mark_input(&input)?;
             }
         }
         Ok(())
@@ -571,7 +481,6 @@ impl Patterns<'_, '_> {
         input: PatternInput,
         named_pattern: NamedPattern<'_>,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         let NamedPattern {
             name,
             args,
@@ -582,20 +491,20 @@ impl Patterns<'_, '_> {
             named,
             unknown,
         } = named_pattern;
-        let bindings = shared.as_deref().map(Vec::as_slice);
+        let bindings = input.shared.as_deref().map(Vec::as_slice);
         match (&scrutinee, args, uppercase) {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
             (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
                 self.reject_lowercase_variant(*id, name)?;
-                self.bind_name(pat, &name.text, expected, bindings, span)?;
+                self.bind_name(input.pat, &name.text, expected, bindings, span)?;
             }
-            (Ty::Error, _, _) => self.mark_pattern(pat, bindings)?,
+            (Ty::Error, _, _) => self.mark_pattern(input.pat, bindings)?,
             _ if uppercase && let Some(TypeDef::Enum(enumeration)) = named => {
                 if !self.checker.sealed_enum(enumeration, name.span)? {
                     let message = self.type_name_pattern(enumeration, &name.text)?;
                     self.checker.error("pattern-type", name.span, message)?;
                 }
-                self.mark_pattern(pat, bindings)?;
+                self.mark_pattern(input.pat, bindings)?;
             }
             _ if unknown => {
                 self.pattern_type_error(
@@ -605,16 +514,16 @@ impl Patterns<'_, '_> {
                         name.text
                     ),
                 )?;
-                self.mark_pattern(pat, bindings)?;
+                self.mark_pattern(input.pat, bindings)?;
             }
             (Ty::Never | Ty::Var(_), None, true) => {
                 self.pattern_type_error(
                     name.span,
                     format_args!("`{}` is a struct pattern and needs `(...)`", name.text),
                 )?;
-                self.mark_pattern(pat, bindings)?;
+                self.mark_pattern(input.pat, bindings)?;
             }
-            (_, None, false) => self.bind_name(pat, &name.text, expected, bindings, span)?,
+            (_, None, false) => self.bind_name(input.pat, &name.text, expected, bindings, span)?,
             (_, None, true) => {
                 let shown = self.checker.show(&scrutinee)?;
                 shown.retire_in(self.checker.budget, |shown| {
@@ -635,16 +544,10 @@ impl Patterns<'_, '_> {
                         name.span,
                         format_args!("the value here is `{}`, not `{}`", info.name, name.text),
                     )?;
-                    self.mark_pattern(pat, bindings)?;
+                    self.mark_pattern(input.pat, bindings)?;
                     return Ok(());
                 }
-                self.bind_struct_pattern(
-                    PatternInput { pat, shared },
-                    id,
-                    type_args,
-                    pat_args,
-                    span,
-                )?;
+                self.bind_struct_pattern(input, id, type_args, pat_args, span)?;
             }
             // The pattern still binds its names so the arm's body is checked ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
             (other, Some(_), _) => {
@@ -655,7 +558,7 @@ impl Patterns<'_, '_> {
                         format_args!("this pattern destructures, but the value is {shown}"),
                     )
                 })?;
-                self.mark_pattern(pat, bindings)?;
+                self.mark_pattern(input.pat, bindings)?;
             }
         }
 
@@ -670,7 +573,6 @@ impl Patterns<'_, '_> {
         variant_name: &ast::Name,
         args: Option<&ast::PatArgs>,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         let info = self.checker.world.enum_info(enumeration);
         let Some(index) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
             let enum_name = copy_text(self.checker.budget, &info.name)?;
@@ -682,7 +584,7 @@ impl Patterns<'_, '_> {
                     format_args!("`{enum_name}` has no variant `{}`", variant_name.text),
                 )?,
             )?;
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            self.mark_input(&input)?;
             return Ok(());
         };
         let payload =
@@ -693,7 +595,7 @@ impl Patterns<'_, '_> {
             && !labels.is_empty()
         {
             return self.bind_labeled_variant_pattern(
-                PatternInput { pat, shared },
+                input,
                 enumeration,
                 index,
                 variant_name,
@@ -716,7 +618,7 @@ impl Patterns<'_, '_> {
             }
         }
         self.checker.insert_pattern_resolution(
-            pat,
+            input.pat,
             PatRes::Variant {
                 enumeration,
                 variant: index,
@@ -724,7 +626,7 @@ impl Patterns<'_, '_> {
             },
         )?;
 
-        self.bind_positional_payload(args, &payload, variant_name, &shared)?;
+        self.bind_positional_payload(args, &payload, variant_name, &input.shared)?;
         Ok(())
     }
 
@@ -743,9 +645,8 @@ impl Patterns<'_, '_> {
         pat_args: &ast::PatArgs,
         span: Span,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         if self.checker.sealed_struct(id, span)? {
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            self.mark_input(&input)?;
             return Ok(());
         }
         let info = self.checker.world.struct_info(id);
@@ -760,12 +661,12 @@ impl Patterns<'_, '_> {
 
         self.checker.budget.nodes(1)?;
         self.struct_pattern(StructPattern {
-            pat,
+            pat: input.pat,
             owner: FieldOwner::Struct(id),
             name: struct_name,
             fields,
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
-            shared,
+            shared: input.shared,
             span,
         })?;
         Ok(())
@@ -854,7 +755,6 @@ impl Patterns<'_, '_> {
         pat_args: &ast::PatArgs,
         payload: Vec<Ty>,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         let span = variant_name.span;
         let labels = self
             .checker
@@ -870,12 +770,12 @@ impl Patterns<'_, '_> {
         }
         self.checker.budget.nodes(1)?;
         self.struct_pattern(StructPattern {
-            pat,
+            pat: input.pat,
             owner: FieldOwner::Variant(enumeration, index),
             name,
             fields,
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
-            shared,
+            shared: input.shared,
             span,
         })?;
         Ok(())

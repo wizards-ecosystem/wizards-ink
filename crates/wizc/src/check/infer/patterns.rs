@@ -197,6 +197,10 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         Ok(())
     }
 
+    fn mark_input(&mut self, input: &PatternInput) -> CheckResult<()> {
+        self.mark_pattern(input.pat, input.shared.as_deref().map(Vec::as_slice))
+    }
+
     /// Every name a pattern introduces, bound with nothing known about it, for a value whose type is already marked.
     fn mark_pattern(&mut self, pat: PatId, shared: Option<&[(String, u32)]>) -> CheckResult<()> {
         let mut pending = Vec::new();
