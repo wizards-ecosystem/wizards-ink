@@ -19,7 +19,7 @@ enum Node {
     Line,
     /// Nothing when flat, a newline when broken.
     SoftLine,
-    /// Ends the line in either mode, unless already ended: [Node::Blank] asks for an empty one.
+    /// Ends the line in either mode, unless already ended: [`Node::Blank`] asks for an empty one.
     HardLine,
     /// An always-empty line, then a newline.
     Blank,
@@ -169,19 +169,7 @@ impl<'meter> Arena<'meter> {
                     output.append(text)?;
                     output.column += width_of(self.meter, text)?;
                 }
-                Node::Concat(parts) => {
-                    for part in parts.iter().rev() {
-                        self.meter.work(1)?;
-                        stack.push_record(
-                            self.meter,
-                            Frame {
-                                indent,
-                                mode,
-                                doc: *part,
-                            },
-                        )?;
-                    }
-                }
+                Node::Concat(parts) => self.push_parts(&mut stack, parts, indent, mode)?,
                 Node::Indent(inner) => stack.push_record(
                     self.meter,
                     Frame {
@@ -225,6 +213,27 @@ impl<'meter> Arena<'meter> {
         Ok(DocId(index))
     }
 
+    fn push_parts(
+        &self,
+        frames: &mut Buffer<Frame>,
+        parts: &[DocId],
+        indent: usize,
+        mode: Mode,
+    ) -> FResult<()> {
+        for part in parts.iter().rev() {
+            self.meter.work(1)?;
+            frames.push_record(
+                self.meter,
+                Frame {
+                    indent,
+                    mode,
+                    doc: *part,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     /// Whether `start`, and everything up to the next real break, fits in `remaining` columns.
     fn fits(&self, mut remaining: i64, start: Frame, rest: &[Frame]) -> FResult<bool> {
         self.meter.nodes(1)?;
@@ -235,42 +244,26 @@ impl<'meter> Arena<'meter> {
             if remaining < 0 {
                 return Ok(false);
             }
-            let Frame { indent, mode, doc } = match work.pop() {
-                Some(frame) => frame,
-                None => {
-                    if rest_left == 0 {
-                        return Ok(true);
-                    }
-                    rest_left -= 1;
-                    rest[rest_left]
+            let Frame { indent, mode, doc } = if let Some(frame) = work.pop() {
+                frame
+            } else {
+                if rest_left == 0 {
+                    return Ok(true);
                 }
+                rest_left -= 1;
+                rest[rest_left]
             };
             match &self.nodes[doc.0 as usize] {
                 Node::Text(text) => remaining -= width_of(self.meter, text)? as i64,
-                Node::VerbatimBlock(_) => return Ok(true),
+                Node::VerbatimBlock(_) | Node::HardLine | Node::Blank => return Ok(true),
                 Node::Line | Node::SoftLine if mode == Mode::Break => return Ok(true),
-                Node::Line => remaining -= 1,
-                Node::SoftLine => {}
-                Node::HardLine | Node::Blank => return Ok(true),
-                Node::BreakParent => {}
-                Node::SoftSpace => remaining -= 1,
+                Node::Line | Node::SoftSpace => remaining -= 1,
+                Node::SoftLine | Node::BreakParent => {}
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
                     remaining -= width_of(self.meter, text)? as i64;
                 }
-                Node::Concat(parts) => {
-                    for part in parts.iter().rev() {
-                        self.meter.work(1)?;
-                        work.push_record(
-                            self.meter,
-                            Frame {
-                                indent,
-                                mode,
-                                doc: *part,
-                            },
-                        )?;
-                    }
-                }
+                Node::Concat(parts) => self.push_parts(&mut work, parts, indent, mode)?,
                 Node::Indent(inner) => work.push_record(
                     self.meter,
                     Frame {

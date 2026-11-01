@@ -181,7 +181,7 @@ impl Lowerer<'_, '_, '_> {
                 Field { name, ty, external },
             )?;
         }
-        self.check_external_names(fields.iter().map(|field| (&field.name, &field.external)))?;
+        self.check_external_names(&fields.iter().map(|field| (&field.name, &field.external)))?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         let resource = self
@@ -289,7 +289,7 @@ impl Lowerer<'_, '_, '_> {
                 self.meter.work(1)?;
                 match part {
                     StrPart::Text(text) => {
-                        self.meter.append_text(&mut name, &mut capacity, &text)?
+                        self.meter.append_text(&mut name, &mut capacity, &text)?;
                     }
                     StrPart::Hole { .. } => self.error(
                         "test-name-hole",
@@ -435,7 +435,7 @@ impl Lowerer<'_, '_, '_> {
     /// Two fields a format would write under one name.
     fn check_external_names<'fields>(
         &mut self,
-        fields: impl Iterator<Item = (&'fields Name, &'fields Option<Name>)> + Clone,
+        fields: &(impl Iterator<Item = (&'fields Name, &'fields Option<Name>)> + Clone),
     ) -> Result<(), CompilerError> {
         for (index, (name, external)) in fields.clone().enumerate() {
             let written = external.as_ref().unwrap_or(name);
@@ -508,7 +508,7 @@ impl Lowerer<'_, '_, '_> {
             labels.clear();
             externals.clear();
         }
-        self.check_external_names(labels.iter().zip(&externals))?;
+        self.check_external_names(&labels.iter().zip(&externals))?;
         self.meter.nodes(1)?;
         Ok(Variant {
             name,

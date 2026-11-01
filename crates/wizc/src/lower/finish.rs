@@ -166,7 +166,7 @@ impl Lowerer<'_, '_, '_> {
                 body: children.next().expect("a scope body").expr(),
                 deterministic: self.scope_is_deterministic(node)?,
             },
-            N::ClosureExpr => self.closure_kind(children),
+            N::ClosureExpr => Self::closure_kind(children),
             N::TryExpr => ExprKind::Try(children.next().expect("a try operand").expr()),
             N::BreakStmt => ExprKind::Break,
             N::ContinueStmt => ExprKind::Continue,
@@ -623,7 +623,7 @@ impl Lowerer<'_, '_, '_> {
         Ok(false)
     }
 
-    fn closure_kind(&self, mut children: std::vec::Drain<'_, Built>) -> ExprKind {
+    fn closure_kind(mut children: std::vec::Drain<'_, Built>) -> ExprKind {
         let params = children
             .next()
             .expect("closure parameters")

@@ -1,6 +1,8 @@
 //! `wzi doc`: the documentation a program already carries ([docs/design/tooling.md]).
 //! Types and effects come from the checker, so a page cannot disagree with the compiler.
 
+use std::fmt::Write;
+
 use crate::api::Session;
 use crate::check::effects::{EffectSet, FnEffects};
 use crate::check::types::{FnId, ModuleId, Row, Ty, TypeNames, WithParams, display};
@@ -93,10 +95,11 @@ pub fn render(session: &Session, visibility: Visibility) -> String {
 
     page.push_str("<nav><h1>Wizzy</h1><ul>");
     for module in &modules {
-        page.push_str(&format!(
+        let _ = write!(
+            page,
             "<li><a href=\"#{0}\">{0}</a></li>",
             escape(&module.name)
-        ));
+        );
     }
     page.push_str("</ul></nav><main>");
 
@@ -107,10 +110,11 @@ pub fn render(session: &Session, visibility: Visibility) -> String {
         );
     }
     for module in &modules {
-        page.push_str(&format!(
+        let _ = write!(
+            page,
             "<section id=\"{0}\"><h2>{0}</h2>",
             escape(&module.name)
-        ));
+        );
         for entry in &module.items {
             push_article(&mut page, entry);
         }
@@ -164,17 +168,17 @@ fn push_article(page: &mut String, entry: &Entry) {
     page.push_str(&escape(&entry.name));
     page.push_str("</h3>");
     if !entry.signature.is_empty() {
-        page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
+        let _ = write!(page, "<pre>{}</pre>", escape(&entry.signature));
     }
     push_authority(page, entry);
     for note in &entry.function_types {
-        page.push_str(&format!("<p class=\"contract\">{}</p>", escape(note)));
+        let _ = write!(page, "<p class=\"contract\">{}</p>", escape(note));
     }
     if entry.docs.is_empty() {
         page.push_str("<p class=\"undocumented\">undocumented</p>");
     } else {
         for paragraph in entry.docs.split("\n\n") {
-            page.push_str(&format!("<p>{}</p>", escape(paragraph)));
+            let _ = write!(page, "<p>{}</p>", escape(paragraph));
         }
     }
     page.push_str("</article>");
@@ -243,18 +247,20 @@ fn push_authority(page: &mut String, entry: &Entry) {
         } else {
             format!("uses {}", escape(&entry.inferred.join(", ")))
         };
-        page.push_str(&format!(
+        let _ = write!(
+            page,
             "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>"
-        ));
+        );
     } else if entry.inferred.is_empty() && entry.kind == "fn" {
         page.push_str(
             "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
         );
     } else if !entry.inferred.is_empty() {
-        page.push_str(&format!(
+        let _ = write!(
+            page,
             "<p class=\"uses\">inferred: uses {}</p>",
             escape(&entry.inferred.join(", "))
-        ));
+        );
     }
     if let Some(declared) = &entry.declared {
         let declared = if declared.is_empty() {
@@ -262,15 +268,17 @@ fn push_authority(page: &mut String, entry: &Entry) {
         } else {
             format!("uses {}", escape(&declared.join(", ")))
         };
-        page.push_str(&format!(
+        let _ = write!(
+            page,
             "<p class=\"contract\">declared ceiling: {declared}</p>"
-        ));
+        );
     }
     if !entry.reserved.is_empty() {
-        page.push_str(&format!(
+        let _ = write!(
+            page,
             "<p class=\"contract\">reserved headroom: {}</p>",
             escape(&entry.reserved.join(", "))
-        ));
+        );
     }
 }
 

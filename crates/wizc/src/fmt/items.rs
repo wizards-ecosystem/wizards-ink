@@ -130,7 +130,7 @@ impl Builder<'_> {
             self.meter.work(1)?;
             match kid {
                 Kid::Token(index) if self.kind(index) == T::Uses => {
-                    self.uses_keyword(index, &mut parts)?
+                    self.uses_keyword(index, &mut parts)?;
                 }
                 Kid::Token(index) => self.consume_quietly(index, &mut stray)?,
                 Kid::Node(path) => {
@@ -200,7 +200,7 @@ impl Builder<'_> {
                     previous = Some(kind);
                 }
                 Kid::Node(inner) => {
-                    pending.extend_records(self.meter, self.kids(inner)?.into_iter().rev())?
+                    pending.extend_records(self.meter, self.kids(inner)?.into_iter().rev())?;
                 }
             }
         }
@@ -221,12 +221,12 @@ impl Builder<'_> {
                     // Separator commas belong to the members; the cursor only moves forward.
                     T::Comma => {}
                     T::Pub | T::Opaque | T::Struct | T::Enum | T::Resource | T::Interface => {
-                        self.push_token_space(&mut head, index)?
+                        self.push_token_space(&mut head, index)?;
                     }
                     _ => self.push_token(&mut head, index)?,
                 },
                 Kid::Node(inner) if self.tree.kind(inner) == member => {
-                    members.push(self.meter, inner)?
+                    members.push(self.meter, inner)?;
                 }
                 Kid::Node(inner) => {
                     let doc = self.generic_params(inner)?;

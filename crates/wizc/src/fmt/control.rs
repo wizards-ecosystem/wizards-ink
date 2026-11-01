@@ -93,7 +93,7 @@ impl Builder<'_> {
                     _ => self.push_token(&mut head, index)?,
                 },
                 Kid::Node(node) if self.tree.kind(node) == K::MatchArm => {
-                    arms.push(self.meter, node)?
+                    arms.push(self.meter, node)?;
                 }
                 Kid::Node(child) => {
                     self.push_space(&mut head)?;

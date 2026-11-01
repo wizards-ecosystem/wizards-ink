@@ -210,7 +210,7 @@ impl Lowerer<'_, '_, '_> {
                     match self.exact_int(token)? {
                         Some(value) => {
                             let value = if negative { value.negated() } else { value };
-                            push(self.meter, &mut output, &mut capacity, value)?
+                            push(self.meter, &mut output, &mut capacity, value)?;
                         }
                         None => whole = false,
                     }

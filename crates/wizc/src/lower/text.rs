@@ -122,41 +122,7 @@ pub(super) fn unescape(meter: &PhaseMeter<'_>, text: &str) -> Result<String, Com
     };
     while let Some(c) = chars.next()? {
         let value = match c {
-            '\\' => match chars.next()? {
-                Some('n') => Some('\n'),
-                Some('t') => Some('\t'),
-                Some('r') => Some('\r'),
-                Some('0') => Some('\0'),
-                Some('\\') => Some('\\'),
-                Some('"') => Some('"'),
-                Some('u') => {
-                    if chars.peek()? == Some('{') {
-                        chars.next()?;
-                        let mut hex = String::new();
-                        let mut hex_capacity = 0;
-                        while let Some(d) = chars.peek()? {
-                            if d == '}' {
-                                chars.next()?;
-                                break;
-                            }
-                            append_char(meter, &mut hex, &mut hex_capacity, d)?;
-                            chars.next()?;
-                        }
-                        meter.work(hex.len() as u64)?;
-                        meter.work(1)?;
-                        Some(
-                            u32::from_str_radix(&hex, 16)
-                                .ok()
-                                .and_then(char::from_u32)
-                                .unwrap_or(char::REPLACEMENT_CHARACTER),
-                        )
-                    } else {
-                        None
-                    }
-                }
-                Some(other) => Some(other),
-                None => None,
-            },
+            '\\' => escaped_char(meter, &mut chars)?,
             '{' if chars.peek()? == Some('{') => {
                 chars.next()?;
                 Some('{')
@@ -281,6 +247,20 @@ fn append_char(
     meter.append_text(output, capacity, c.encode_utf8(&mut [0; 4]))
 }
 
+fn escaped_char(
+    meter: &PhaseMeter<'_>,
+    chars: &mut Cursor<'_, '_, '_>,
+) -> Result<Option<char>, CompilerError> {
+    Ok(match chars.next()? {
+        Some('n') => Some('\n'),
+        Some('t') => Some('\t'),
+        Some('r') => Some('\r'),
+        Some('0') => Some('\0'),
+        Some('u') => return unicode_escape(meter, chars),
+        other => other,
+    })
+}
+
 fn count(chars: &mut Cursor<'_, '_, '_>) -> Result<String, CompilerError> {
     let mut output = String::new();
     let mut capacity = 0;
@@ -314,4 +294,32 @@ fn bad_format<T>(
     message: std::fmt::Arguments<'_>,
 ) -> Result<Result<T, String>, CompilerError> {
     Ok(Err(meter.format_text(message)?))
+}
+
+fn unicode_escape(
+    meter: &PhaseMeter<'_>,
+    chars: &mut Cursor<'_, '_, '_>,
+) -> Result<Option<char>, CompilerError> {
+    if chars.peek()? != Some('{') {
+        return Ok(None);
+    }
+    chars.next()?;
+    let mut hex = String::new();
+    let mut hex_capacity = 0;
+    while let Some(d) = chars.peek()? {
+        if d == '}' {
+            chars.next()?;
+            break;
+        }
+        append_char(meter, &mut hex, &mut hex_capacity, d)?;
+        chars.next()?;
+    }
+    meter.work(hex.len() as u64)?;
+    meter.work(1)?;
+    Ok(Some(
+        u32::from_str_radix(&hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .unwrap_or(char::REPLACEMENT_CHARACTER),
+    ))
 }

@@ -164,7 +164,8 @@ impl Module {
             | ExprKind::Closure { body: base, .. }
             | ExprKind::Scope { body: base, .. }
             | ExprKind::Try(base)
-            | ExprKind::Spawn(base) => sink.push(*base)?,
+            | ExprKind::Spawn(base)
+            | ExprKind::Return(Some(base)) => sink.push(*base)?,
             ExprKind::MethodCall { base, args, .. }
             | ExprKind::Call {
                 callee: base, args, ..
@@ -242,12 +243,8 @@ impl Module {
                     sink.push(*value)?;
                 }
             }
-            ExprKind::Return(value) => {
-                if let Some(value) = value {
-                    sink.push(*value)?;
-                }
-            }
-            ExprKind::Hole
+            ExprKind::Return(None)
+            | ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Int(_)

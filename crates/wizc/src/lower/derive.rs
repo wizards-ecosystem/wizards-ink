@@ -369,14 +369,14 @@ fn codec_source(meter: &PhaseMeter<'_>, module: &Module) -> Result<String, Compi
                 if !def.resource
                     && !def.opaque
                     && declared_plainly(meter, &def.name, &def.generics)?
-                    && distinct(meter, def.fields.iter().map(|field| &field.name))? =>
+                    && distinct(meter, &def.fields.iter().map(|field| &field.name))? =>
             {
                 writer.struct_codec(def)?;
             }
             Item::Enum(def)
                 if !def.opaque
                     && declared_plainly(meter, &def.name, &def.generics)?
-                    && distinct(meter, def.variants.iter().map(|variant| &variant.name))?
+                    && distinct(meter, &def.variants.iter().map(|variant| &variant.name))?
                     && every_variant_plain(meter, &def.variants)? =>
             {
                 writer.enum_codec(def)?;
@@ -409,13 +409,13 @@ fn declared_plainly(
             return Ok(false);
         }
     }
-    distinct(meter, generics.iter().map(|generic| &generic.name))
+    distinct(meter, &generics.iter().map(|generic| &generic.name))
 }
 
 /// Whether every name is plain and none repeats another.
 fn distinct<'names>(
     meter: &PhaseMeter<'_>,
-    names: impl Iterator<Item = &'names Name> + Clone,
+    names: &(impl Iterator<Item = &'names Name> + Clone),
 ) -> Result<bool, CompilerError> {
     for (index, name) in names.clone().enumerate() {
         if !plain(meter, name)? {
@@ -436,7 +436,7 @@ fn every_variant_plain(
     variants: &[Variant],
 ) -> Result<bool, CompilerError> {
     for variant in variants {
-        if !distinct(meter, variant.labels.iter())? {
+        if !distinct(meter, &variant.labels.iter())? {
             return Ok(false);
         }
     }

@@ -490,16 +490,13 @@ impl Lowerer<'_, '_, '_> {
             }
             N::IfExpr => {
                 let expressions = self.expr_children(node)?;
-                let branches = match self.node_of(node, N::LetCondition)? {
-                    Some(condition) => {
-                        inputs.add(Role::Pat, self.pat_child(condition)?)?;
-                        inputs.add(Role::Expr, self.expr_children(condition)?.first().copied())?;
-                        &expressions[..]
-                    }
-                    None => {
-                        inputs.add(Role::Expr, expressions.first().copied())?;
-                        expressions.get(1..).unwrap_or_default()
-                    }
+                let branches = if let Some(condition) = self.node_of(node, N::LetCondition)? {
+                    inputs.add(Role::Pat, self.pat_child(condition)?)?;
+                    inputs.add(Role::Expr, self.expr_children(condition)?.first().copied())?;
+                    &expressions[..]
+                } else {
+                    inputs.add(Role::Expr, expressions.first().copied())?;
+                    expressions.get(1..).unwrap_or_default()
                 };
                 inputs.add(Role::Expr, branches.first().copied())?;
                 inputs.add_present(Role::Expr, branches.get(1).copied())?;

@@ -31,12 +31,12 @@ pub(super) struct Capacities {
 pub(super) struct Children<'lexed, 'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
     lexed: &'lexed Lexed,
-    children: std::slice::Iter<'lexed, Child>,
+    remaining: std::slice::Iter<'lexed, Child>,
 }
 
 impl Children<'_, '_, '_> {
     pub(super) fn next_node(&mut self) -> Result<Option<NodeId>, CompilerError> {
-        for child in self.children.by_ref() {
+        for child in self.remaining.by_ref() {
             self.meter.work(1)?;
             if let Child::Node(node) = child {
                 return Ok(Some(*node));
@@ -47,7 +47,7 @@ impl Children<'_, '_, '_> {
     }
 
     pub(super) fn next_token(&mut self) -> Result<Option<Token>, CompilerError> {
-        for child in self.children.by_ref() {
+        for child in self.remaining.by_ref() {
             self.meter.work(1)?;
             if let Child::Token(index) = child {
                 self.meter.work(1)?;
@@ -71,7 +71,7 @@ impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
         Ok(Children {
             meter: self.meter,
             lexed: self.lexed,
-            children: self.tree.node(node).children.iter(),
+            remaining: self.tree.node(node).children.iter(),
         })
     }
 

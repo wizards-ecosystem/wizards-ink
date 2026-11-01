@@ -311,10 +311,9 @@ impl<'meter> Builder<'meter> {
                 self.push_space(&mut parts)?;
                 (Emit::Expr, ChildFinish::Plain)
             }
-            Flat::Let(true) => (Emit::Expr, ChildFinish::Assigned),
+            Flat::Let(true) | Flat::Assign(true) => (Emit::Expr, ChildFinish::Assigned),
             Flat::Let(false) if is_type(kind) => (Emit::Type, ChildFinish::Plain),
             Flat::Let(false) => (Emit::Pattern, ChildFinish::Plain),
-            Flat::Assign(true) => (Emit::Expr, ChildFinish::Assigned),
             Flat::Assign(false) => (Emit::Expr, ChildFinish::Plain),
             Flat::Param { equal: true, .. } => (Emit::Expr, ChildFinish::Plain),
             Flat::Param { colon: true, .. } => (Emit::Type, ChildFinish::Plain),
