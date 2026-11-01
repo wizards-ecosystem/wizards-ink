@@ -823,6 +823,26 @@ fn a_spawn_under_a_recursive_call_is_one_task_per_call() {
 }
 
 #[test]
+fn a_loop_spawn_is_fresh_only_for_what_each_turn_allocates() {
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_spawn_is_fresh_only_for_what_each_turn_allocates-01.wzi"
+    );
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_spawn_is_fresh_only_for_what_each_turn_allocates-02.wzi"
+    );
+    assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_spawn_is_fresh_only_for_what_each_turn_allocates-03.wzi"
+    );
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let accepted_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_spawn_is_fresh_only_for_what_each_turn_allocates-04.wzi"
+    );
+    assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

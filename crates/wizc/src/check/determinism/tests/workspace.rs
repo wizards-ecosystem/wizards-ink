@@ -106,7 +106,11 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
             &mut facts,
             TaskOwner::SpawnMany {
                 site: second_site,
-                of: scope,
+                of: Some(LoopAt {
+                    body: scope,
+                    context: None,
+                }),
+                activation: None,
                 context: None,
             },
             second_site,

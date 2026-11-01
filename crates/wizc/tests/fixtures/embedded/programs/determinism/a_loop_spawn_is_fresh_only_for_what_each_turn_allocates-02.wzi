@@ -1,0 +1,15 @@
+fn mk() -> List<Channel<Int>> {
+    let d: Channel<Int> = channel(2)
+    [d, d]
+}
+
+fn main() {
+    scope deterministic {
+        var i = 0
+        for c in mk() {
+            i += 1
+            let v = i
+            let _ = spawn c.send(v)
+        }
+    }
+}

@@ -199,7 +199,6 @@ struct ContextNode {
     parent: ContextId,
     site: Site,
     len: usize,
-    anchor: Site,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -366,6 +365,7 @@ struct CaptureWrite {
 #[derive(Clone, Copy)]
 struct SiteStackNode {
     site: Site,
+    context: ContextId,
     in_header: bool,
     broke: bool,
     breaks: EnvId,

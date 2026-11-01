@@ -13,25 +13,15 @@ impl Workspace<'_> {
         parent: ContextId,
         site: Site,
     ) -> Result<ContextId, CompilerError> {
-        let (len, anchor) = match parent {
-            Some(parent) => {
-                let node = self.contexts.values[parent];
-                (
-                    node.len
-                        .checked_add(1)
-                        .ok_or_else(|| budget.overflow_error())?,
-                    node.anchor,
-                )
-            }
-            None => (1, site),
+        let len = match parent {
+            Some(parent) => self.contexts.values[parent]
+                .len
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?,
+            None => 1,
         };
         self.contexts
-            .push_shallow(budget, || ContextNode {
-                parent,
-                site,
-                len,
-                anchor,
-            })
+            .push_shallow(budget, || ContextNode { parent, site, len })
             .map(Some)
     }
 
@@ -39,8 +29,30 @@ impl Workspace<'_> {
         context.and_then(|id| self.contexts.values[id].parent)
     }
 
-    pub(super) fn context_anchor(&self, context: ContextId) -> Option<Site> {
-        context.map(|id| self.contexts.values[id].anchor)
+    /// What `site` in `context` looks like from the frame `outer`: the site itself, or the call
+    /// that frame made towards it. None when `context` is not under `outer`.
+    pub(super) fn site_within(
+        &self,
+        budget: &dyn Budget,
+        site: Site,
+        mut context: ContextId,
+        outer: ContextId,
+    ) -> Result<Option<Site>, CompilerError> {
+        if !self.context_extends(budget, context, outer)? {
+            return Ok(None);
+        }
+        let depth = outer.map_or(0, |id| self.contexts.values[id].len);
+        let mut inner = site;
+        while let Some(id) = context {
+            let node = self.contexts.values[id];
+            if node.len <= depth {
+                break;
+            }
+            budget.work(1)?;
+            inner = node.site;
+            context = node.parent;
+        }
+        Ok(Some(inner))
     }
 
     pub(super) fn context_extends(

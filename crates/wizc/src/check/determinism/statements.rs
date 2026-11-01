@@ -254,7 +254,8 @@ impl<'budget> Checker<'budget, '_> {
                 work.defer(
                     self.budget,
                     Frame::IterValueDone(IterLoop {
-                        site,
+                        // The iterable runs once, so only the body repeats.
+                        site: Site::new(work.module, self.ast(work.module).expr(*body).span),
                         pat: *pat,
                         iterable: *iterable,
                         body: *body,
@@ -283,9 +284,12 @@ impl<'budget> Checker<'budget, '_> {
         site: Site,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        work.state.loops = self
-            .workspace
-            .site_stack_push(self.budget, work.state.loops, site)?;
+        work.state.loops = self.workspace.site_stack_push(
+            self.budget,
+            work.state.loops,
+            site,
+            work.state.call_context,
+        )?;
         work.defer(self.budget, Frame::LoopPop)
     }
 

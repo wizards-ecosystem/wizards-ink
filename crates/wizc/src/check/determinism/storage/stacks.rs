@@ -1,13 +1,13 @@
 use crate::check::determinism::structure::ty_equal;
-use crate::check::determinism::{RECURSIVE_WALKS, Site};
+use crate::check::determinism::{LoopAt, RECURSIVE_WALKS, Site};
 use crate::check::types::FnId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    Activation, CallSummary, CleanupNominal, EnvId, FnStackId, FnStackNode, NominalStackId,
-    NominalStackNode, Recursion, ReturnFrame, ReturnStackId, Segment, SiteStackId, SiteStackNode,
-    TrieRoot, TypeStackId, TypeStackNode, ValueId, ValueListId, Workspace,
+    Activation, CallSummary, CleanupNominal, ContextId, EnvId, FnStackId, FnStackNode,
+    NominalStackId, NominalStackNode, Recursion, ReturnFrame, ReturnStackId, Segment, SiteStackId,
+    SiteStackNode, TrieRoot, TypeStackId, TypeStackNode, ValueId, ValueListId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -91,10 +91,12 @@ impl Workspace<'_> {
         budget: &dyn Budget,
         parent: SiteStackId,
         site: Site,
+        context: ContextId,
     ) -> Result<SiteStackId, CompilerError> {
         self.site_stacks
             .push_shallow(budget, || SiteStackNode {
                 site,
+                context,
                 in_header: false,
                 broke: false,
                 breaks: None,
@@ -106,6 +108,16 @@ impl Workspace<'_> {
 
     pub(in crate::check::determinism) fn site_stack_top(&self, stack: SiteStackId) -> Option<Site> {
         stack.map(|id| self.site_stacks.values[id].site)
+    }
+
+    pub(in crate::check::determinism) fn loop_at(&self, stack: SiteStackId) -> Option<LoopAt> {
+        stack.map(|id| {
+            let node = self.site_stacks.values[id];
+            LoopAt {
+                body: node.site,
+                context: node.context,
+            }
+        })
     }
 
     pub(in crate::check::determinism) fn site_stack_pop(&self, stack: SiteStackId) -> SiteStackId {

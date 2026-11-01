@@ -624,21 +624,18 @@ impl<'budget> Checker<'budget, '_> {
         };
         let body = *body;
         let site = Site::new(module, self.ast(module).expr(expr).span);
-        let owner = match self.workspace.site_stack_top(work.state.loops) {
-            Some(of) => TaskOwner::SpawnMany {
+        let context = work.state.call_context;
+        let of = self.workspace.loop_at(work.state.loops);
+        let activation = work.state.recursive;
+        let owner = if of.is_some() || activation.is_some() {
+            TaskOwner::SpawnMany {
                 site,
                 of,
-                context: work.state.call_context,
-            },
-            None if work.state.recursive.is_some() => TaskOwner::SpawnRecursive {
-                site,
-                activation: work.state.recursive,
-                context: work.state.call_context,
-            },
-            None => TaskOwner::Spawn {
-                site,
-                context: work.state.call_context,
-            },
+                activation,
+                context,
+            }
+        } else {
+            TaskOwner::Spawn { site, context }
         };
         work.state.spawns = work
             .state

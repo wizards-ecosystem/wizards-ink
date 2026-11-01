@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::ast::ExprId;
-use crate::check::determinism::{ScopeFacts, Site, TaskOwner};
+use crate::check::determinism::{LoopAt, ScopeFacts, Site, TaskOwner};
 use crate::check::types::ModuleId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -84,18 +84,22 @@ impl Workspace<'_> {
         self.diagnostic_log.pop_shallow(budget)
     }
 
-    pub(in crate::check::determinism) fn loop_fresh(
+    /// Whether a channel is allocated inside the loop: directly, or by a call the loop makes.
+    fn loop_fresh(
         &self,
         budget: &dyn Budget,
         channel: ChannelId,
-        of: Site,
+        of: LoopAt,
     ) -> Result<bool, CompilerError> {
         budget.work(1)?;
         let ChannelId::Created { site, context } = channel else {
             return Ok(false);
         };
-        let anchor = self.context_anchor(context).unwrap_or(site);
-        Ok(anchor.module == of.module && of.start <= anchor.start && anchor.end <= of.end)
+        let Some(anchor) = self.site_within(budget, site, context, of.context)? else {
+            return Ok(false);
+        };
+        let body = of.body;
+        Ok(anchor.module == body.module && body.start <= anchor.start && anchor.end <= body.end)
     }
 
     /// Whether each repeat of the plural `owner` gets its own `channel`.
@@ -105,14 +109,21 @@ impl Workspace<'_> {
         channel: ChannelId,
         owner: TaskOwner,
     ) -> Result<bool, CompilerError> {
-        match (owner, channel) {
-            (TaskOwner::SpawnMany { of, .. }, _) => self.loop_fresh(budget, channel, of),
-            (TaskOwner::SpawnRecursive { activation, .. }, ChannelId::Created { context, .. }) => {
-                self.context_extends(budget, context, activation)
-            }
-            (TaskOwner::SpawnRecursive { .. }, _) => Ok(false),
-            (TaskOwner::Scope(_) | TaskOwner::Spawn { .. }, _) => Ok(true),
+        let TaskOwner::SpawnMany { of, activation, .. } = owner else {
+            return Ok(true);
+        };
+        if let Some(of) = of
+            && !self.loop_fresh(budget, channel, of)?
+        {
+            return Ok(false);
         }
+        if activation.is_none() {
+            return Ok(true);
+        }
+        let ChannelId::Created { context, .. } = channel else {
+            return Ok(false);
+        };
+        self.context_extends(budget, context, activation)
     }
 
     pub(in crate::check::determinism) fn facts_start(
@@ -430,7 +441,8 @@ fn owner_key(owner: TaskOwner) -> (u8, Site, Option<Site>, ContextId) {
     match owner {
         TaskOwner::Scope(site) => (0, site, None, None),
         TaskOwner::Spawn { site, context } => (1, site, None, context),
-        TaskOwner::SpawnMany { site, of, context } => (2, site, Some(of), context),
-        TaskOwner::SpawnRecursive { site, context, .. } => (3, site, None, context),
+        TaskOwner::SpawnMany {
+            site, of, context, ..
+        } => (2, site, of.map(|of| of.body), context),
     }
 }

@@ -76,16 +76,20 @@ enum TaskOwner {
         site: Site,
         context: ContextId,
     },
+    /// One task per turn of `of`, per call of `activation`, or both.
     SpawnMany {
         site: Site,
-        of: Site,
-        context: ContextId,
-    },
-    SpawnRecursive {
-        site: Site,
+        of: Option<LoopAt>,
         activation: ContextId,
         context: ContextId,
     },
+}
+
+/// The part of a loop that repeats, and the call it runs in.
+#[derive(Clone, Copy, Debug)]
+struct LoopAt {
+    body: Site,
+    context: ContextId,
 }
 
 impl TaskOwner {
@@ -104,10 +108,7 @@ impl TaskOwner {
                     of: right_of,
                     ..
                 },
-            ) => left == right && left_of == right_of,
-            (Self::SpawnRecursive { site: left, .. }, Self::SpawnRecursive { site: right, .. }) => {
-                left == right
-            }
+            ) => left == right && left_of.map(|of| of.body) == right_of.map(|of| of.body),
             _ => false,
         }
     }

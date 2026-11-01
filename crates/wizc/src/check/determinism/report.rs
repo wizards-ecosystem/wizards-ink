@@ -31,7 +31,7 @@ impl fmt::Display for SiteName<'_> {
 
 fn repeat_name(owner: TaskOwner) -> &'static str {
     match owner {
-        TaskOwner::SpawnRecursive { .. } => "call",
+        TaskOwner::SpawnMany { of: None, .. } => "call",
         _ => "turn",
     }
 }
@@ -53,7 +53,9 @@ impl fmt::Display for TaskOwnerName<'_> {
                     site,
                 },
             ),
-            TaskOwner::SpawnMany { site, .. } => write!(
+            TaskOwner::SpawnMany {
+                site, of: Some(_), ..
+            } => write!(
                 formatter,
                 "every loop turn's spawn `{}`",
                 SiteName {
@@ -61,7 +63,7 @@ impl fmt::Display for TaskOwnerName<'_> {
                     site,
                 },
             ),
-            TaskOwner::SpawnRecursive { site, .. } => write!(
+            TaskOwner::SpawnMany { site, .. } => write!(
                 formatter,
                 "every recursive call's spawn `{}`",
                 SiteName {
@@ -185,10 +187,7 @@ impl<'budget> Checker<'budget, '_> {
         for index in 0..facts.drivers.len {
             self.budget.work(1)?;
             let fact = self.workspace.driver_fact(facts, index);
-            if matches!(
-                fact.owner,
-                TaskOwner::SpawnMany { .. } | TaskOwner::SpawnRecursive { .. }
-            ) {
+            if matches!(fact.owner, TaskOwner::SpawnMany { .. }) {
                 plural = Some(fact);
                 break;
             }
