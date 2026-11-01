@@ -267,6 +267,27 @@ fn all_cumulative_dimensions_admit_the_exact_limit_only() {
     }
 }
 
+fn reserve_nodes(operation: &CompilerControl, count: u64) -> Result<(), CompilerError> {
+    operation.charge(CompilerUsage {
+        storage: count * LOGICAL_NODE_BYTES,
+        ..CompilerUsage::default()
+    })
+}
+
+fn reserve_slots(
+    operation: &CompilerControl,
+    logical_capacity: &mut u64,
+    required: u64,
+) -> Result<(), CompilerError> {
+    let next = logical_capacity_growth(*logical_capacity, required).unwrap();
+    operation.charge(CompilerUsage {
+        storage: (next - *logical_capacity) * LOGICAL_SLOT_BYTES,
+        ..CompilerUsage::default()
+    })?;
+    *logical_capacity = next;
+    Ok(())
+}
+
 #[test]
 fn sort_and_capacity_costs_follow_the_portable_policy() {
     assert_eq!(canonical_sort_work(0, u64::MAX), Some(0));
@@ -281,12 +302,12 @@ fn sort_and_capacity_costs_follow_the_portable_policy() {
     operation.charge_sort(4, 10).unwrap();
     let mut capacity = 0;
     for (required, expected) in [(1, 4), (4, 4), (5, 8), (25, 25)] {
-        operation.reserve_slots(&mut capacity, required).unwrap();
+        reserve_slots(&operation, &mut capacity, required).unwrap();
         assert_eq!(capacity, expected);
     }
     assert_eq!(operation.usage().storage, 200);
     for _ in 0..2 {
-        operation.reserve_nodes(1).unwrap();
+        reserve_nodes(&operation, 1).unwrap();
         operation.charge_storage(5).unwrap();
     }
     assert_eq!(operation.usage().storage, 338);
@@ -297,7 +318,7 @@ fn sort_and_capacity_costs_follow_the_portable_policy() {
     });
     let mut untouched = 0;
     assert_eq!(
-        refused.reserve_slots(&mut untouched, 1),
+        reserve_slots(&refused, &mut untouched, 1),
         Err(budget(refused.limits()))
     );
     assert_eq!(untouched, 0);

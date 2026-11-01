@@ -144,37 +144,6 @@ impl CompilerControl {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn reserve_nodes(&self, count: u64) -> Result<(), CompilerError> {
-        self.precharge(|current| {
-            current.checked_add(CompilerUsage {
-                storage: count.checked_mul(super::LOGICAL_NODE_BYTES)?,
-                ..CompilerUsage::default()
-            })
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn reserve_slots(
-        &self,
-        logical_capacity: &mut u64,
-        required: u64,
-    ) -> Result<(), CompilerError> {
-        let mut admitted = *logical_capacity;
-        self.precharge(|current| {
-            let next = super::logical_capacity_growth(*logical_capacity, required)?;
-            let storage = (next - *logical_capacity).checked_mul(super::LOGICAL_SLOT_BYTES)?;
-            let usage = current.checked_add(CompilerUsage {
-                storage,
-                ..CompilerUsage::default()
-            })?;
-            admitted = next;
-            Some(usage)
-        })?;
-        *logical_capacity = admitted;
-        Ok(())
-    }
-
     fn precharge(
         &self,
         update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
