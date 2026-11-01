@@ -237,6 +237,7 @@ impl<'budget> Checker<'budget, '_> {
             innermost_loop: self.workspace.site_stack_top(work.state.loops),
             actuals,
             callables: callable_actuals,
+            type_args,
         };
         if self
             .workspace

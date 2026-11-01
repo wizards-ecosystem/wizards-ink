@@ -387,6 +387,7 @@ pub(super) struct Activation {
     pub(super) innermost_loop: Option<Site>,
     pub(super) actuals: ValueListId,
     pub(super) callables: CallableListId,
+    pub(super) type_args: Segment,
 }
 
 #[derive(Clone, Copy)]

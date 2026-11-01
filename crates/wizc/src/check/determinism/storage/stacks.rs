@@ -1,3 +1,4 @@
+use crate::check::determinism::structure::ty_equal;
 use crate::check::determinism::{RECURSIVE_WALKS, Site};
 use crate::check::types::FnId;
 use crate::compiler_control::CompilerError;
@@ -226,6 +227,18 @@ impl Workspace<'_> {
     ) -> Result<bool, CompilerError> {
         if wide.owner != narrow.owner || wide.innermost_loop != narrow.innermost_loop {
             return Ok(false);
+        }
+        if wide.type_args.len != narrow.type_args.len {
+            return Ok(false);
+        }
+        for (held, given) in self
+            .type_slice(wide.type_args)
+            .iter()
+            .zip(self.type_slice(narrow.type_args))
+        {
+            if !ty_equal(budget, held, given)? {
+                return Ok(false);
+            }
         }
         for index in 0..narrow.actuals.len() {
             budget.work(1)?;

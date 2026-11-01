@@ -1435,6 +1435,50 @@ fn main() {
 }
 
 #[test]
+fn recursion_coverage_compares_type_arguments() {
+    let rejected = r#"
+resource Loud {
+    name: String
+}
+
+fn close(loud: Loud) uses io {
+    match loud {
+        Loud(name: name) => print("{name}")
+    }
+}
+
+fn walk<T>(x: T, n: Int) uses io {
+    if n > 0 {
+        walk(Loud(name: "x"), n - 1)
+    }
+}
+
+fn main() uses io {
+    scope deterministic {
+        let t = spawn print("driver")
+        walk(1, 1)
+        t.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-driver"]);
+    let accepted = r#"
+fn walk<T>(x: T, n: Int) {
+    if n > 0 {
+        walk(1, n - 1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        walk(1, 1)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

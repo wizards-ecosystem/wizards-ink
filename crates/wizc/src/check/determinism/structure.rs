@@ -372,7 +372,7 @@ fn push_types_reversed<'ty>(
     Ok(())
 }
 
-fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, CompilerError> {
+pub(super) fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, CompilerError> {
     let mut pending = Stack::new(budget)?;
     if let Err(error) = pending.push(budget, (left, right)) {
         return pending.finish(budget, Err(error));
