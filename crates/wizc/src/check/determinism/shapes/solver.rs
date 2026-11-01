@@ -32,25 +32,11 @@ impl Retirement for Edge {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Range {
-    start: usize,
-    len: usize,
-}
-
-impl Range {
-    fn end(self, budget: &dyn Budget) -> Result<usize, CompilerError> {
-        self.start
-            .checked_add(self.len)
-            .ok_or_else(|| budget.overflow_error())
-    }
-}
-
-impl FixedRetirement for Range {
+impl FixedRetirement for Segment {
     const RETIREMENT_WORK: u64 = 1;
 }
 
-impl Retirement for Range {
+impl Retirement for Segment {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(budget, [])
     }
@@ -59,7 +45,7 @@ impl Retirement for Range {
 struct Solver<'world> {
     edges: Vec<Edge>,
     edge_capacity: u64,
-    dependent_ranges: Vec<Range>,
+    dependent_ranges: Vec<Segment>,
     dependent_range_capacity: u64,
     queue: Vec<usize>,
     queue_capacity: u64,
@@ -67,7 +53,7 @@ struct Solver<'world> {
     queued_capacity: u64,
     always: Vec<bool>,
     always_capacity: u64,
-    word_ranges: Vec<Range>,
+    word_ranges: Vec<Segment>,
     word_range_capacity: u64,
     words: Vec<usize>,
     word_capacity: u64,
@@ -262,7 +248,7 @@ impl<'world> Solver<'world> {
                 budget,
                 &mut self.dependent_ranges,
                 &mut self.dependent_range_capacity,
-                || Range { start, len },
+                || Segment { start, len },
             )?;
         }
         budget.work(1)?;
@@ -294,7 +280,7 @@ impl<'world> Solver<'world> {
                 budget,
                 &mut self.word_ranges,
                 &mut self.word_range_capacity,
-                || Range { start, len: words },
+                || Segment { start, len: words },
             )?;
             push_fixed(budget, &mut self.always, &mut self.always_capacity, || {
                 false
@@ -620,7 +606,7 @@ impl<'world> Solver<'world> {
         &mut self,
         budget: &dyn Budget,
         shape: usize,
-        range: Range,
+        range: Segment,
         candidate_always: bool,
     ) -> Result<bool, CompilerError> {
         let old_always = *self
@@ -773,7 +759,7 @@ impl<'world> Solver<'world> {
         push_fixed(budget, &mut self.edges, &mut self.edge_capacity, || edge)
     }
 
-    fn word_range(&self, budget: &dyn Budget, shape: usize) -> Result<Range, CompilerError> {
+    fn word_range(&self, budget: &dyn Budget, shape: usize) -> Result<Segment, CompilerError> {
         budget.work(1)?;
         self.word_ranges
             .get(shape)
@@ -1011,7 +997,7 @@ fn shape_generics(
 fn state_param(
     budget: &dyn Budget,
     words: &[usize],
-    range: Range,
+    range: Segment,
     index: usize,
 ) -> Result<bool, CompilerError> {
     budget.work(1)?;
