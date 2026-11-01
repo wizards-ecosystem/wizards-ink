@@ -14,10 +14,10 @@ const READ_PATTERN: &str =
 const INOUT_PATTERN: &str =
     "an `inout` parameter must be one plain name so its value has one place to write back to";
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn block(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         block: ast::Block,
         expected: Option<Ty>,
         over: Span,
@@ -680,7 +680,7 @@ fn check_compound_target(checker: &mut Checker<'_>, target_ty: &Ty, span: Span) 
             let shown = checker.show(&other)?;
             shown.retire_in(checker.budget, |shown| {
                 let (code, message) =
-                    Operator::CompoundAssign.refusal(checker.budget, &other, shown)?;
+                    Operator::CompoundAssign.rejection(checker.budget, &other, shown)?;
                 checker.error(code, span, message)
             })
         }

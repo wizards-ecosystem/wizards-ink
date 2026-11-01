@@ -15,12 +15,12 @@ type ContextDone<'checker> = Box<
         + 'checker,
 >;
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn map_place_receiver(
         &mut self,
         expr: ExprId,
-        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<(Ty, bool)>) -> CheckResult<()>
-        + 'budget,
+        finish: impl FnOnce(&mut Checker<'input>, &mut Self, Option<(Ty, bool)>) -> CheckResult<()>
+        + 'input,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if !map_place_shape(checker.budget, checker.ast, expr)? {
@@ -75,8 +75,8 @@ impl<'budget> Walk<'budget> {
     pub(super) fn contextual_method(
         &mut self,
         input: MethodInput,
-        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<CallTarget>) -> CheckResult<()>
-        + 'budget,
+        finish: impl FnOnce(&mut Checker<'input>, &mut Self, Option<CallTarget>) -> CheckResult<()>
+        + 'input,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let pool = checker.world.ufcs_candidate_pool_in(
@@ -90,7 +90,7 @@ impl<'budget> Walk<'budget> {
             checker
                 .budget
                 .storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-            let finish: ContextDone<'budget> =
+            let finish: ContextDone<'input> =
                 crate::compiler_control::allocation::prepare_box(checker.budget)?.write(finish);
             walk.contextual_next(input, targets.into_iter(), Vec::new(), 0, finish)?;
 
@@ -104,13 +104,13 @@ impl<'budget> Walk<'budget> {
         &mut self,
         input: CandidateInput,
         name: String,
-        recv_ty: Ty,
+        receiver_ty: Ty,
         candidates: Vec<CallTarget>,
-        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<CallTarget>) -> CheckResult<()>
-        + 'budget,
+        finish: impl FnOnce(&mut Checker<'input>, &mut Self, Option<CallTarget>) -> CheckResult<()>
+        + 'input,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if candidates.is_empty() || !checker.is_resolved(&recv_ty)? {
+            if candidates.is_empty() || !checker.is_resolved(&receiver_ty)? {
                 finish(checker, walk, None)?;
                 return Ok(());
             }
@@ -119,7 +119,7 @@ impl<'budget> Walk<'budget> {
                 .shadowed_dot_candidates_in(
                     checker.module_id,
                     &name,
-                    &checker.known(&recv_ty)?,
+                    &checker.known(&receiver_ty)?,
                     ReceiverUse::Any,
                     &checker.param_bounds,
                     checker.budget,
@@ -167,7 +167,7 @@ impl<'budget> Walk<'budget> {
         mut targets: std::vec::IntoIter<CallTarget>,
         mut selected: Vec<CallTarget>,
         mut selected_capacity: u64,
-        finish: ContextDone<'budget>,
+        finish: ContextDone<'input>,
     ) -> CheckResult<()> {
         let Some(target) = targets.next() else {
             let result = match selected.as_slice() {
@@ -212,7 +212,7 @@ impl<'budget> Walk<'budget> {
                 return Ok(());
             };
             walk.next(move |checker, walk| {
-                refuse_receiver_mismatch(checker, walk, target, base, &name)
+                reject_receiver_mismatch(checker, walk, target, base, &name)
             })?;
             if inout {
                 walk.inout_receiver(base, expected)?;
@@ -245,7 +245,7 @@ fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> 
     }
 }
 
-fn refuse_receiver_mismatch(
+fn reject_receiver_mismatch(
     checker: &mut Checker<'_>,
     walk: &mut Walk<'_>,
     target: CallTarget,

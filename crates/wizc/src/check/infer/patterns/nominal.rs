@@ -10,7 +10,9 @@ use crate::compiler_control::materialize::{
 use crate::db::phase::scan::character;
 use crate::span::Span;
 
-use super::{FieldOwner, Mode, PatternInput, Patterns, Shared, StructPattern, named, push_node};
+use super::{
+    FieldOwner, Mode, PatternInput, Patterns, SharedBindings, StructPattern, named, push_node,
+};
 
 struct NamedPattern<'pattern> {
     name: &'pattern ast::Name,
@@ -583,7 +585,7 @@ impl Patterns<'_, '_> {
         match (&scrutinee, args, uppercase) {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
             (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
-                self.refuse_lowercase_variant(*id, name)?;
+                self.reject_lowercase_variant(*id, name)?;
                 self.bind_name(pat, &name.text, expected, bindings, span)?;
             }
             (Ty::Error, _, _) => self.mark_pattern(pat, bindings)?,
@@ -768,7 +770,7 @@ impl Patterns<'_, '_> {
         Ok(())
     }
 
-    fn refuse_lowercase_variant(&mut self, id: EnumId, name: &ast::Name) -> CheckResult<()> {
+    fn reject_lowercase_variant(&mut self, id: EnumId, name: &ast::Name) -> CheckResult<()> {
         let info = self.checker.world.enum_info(id);
         let mut selected = None;
         for (variant, _) in &info.variants {
@@ -883,7 +885,7 @@ impl Patterns<'_, '_> {
         args: Option<&ast::PatArgs>,
         payload: &[Ty],
         variant_name: &ast::Name,
-        shared: &Shared,
+        shared: &SharedBindings,
     ) -> CheckResult<()> {
         let span = variant_name.span;
         let Some(pat_args) = args else {

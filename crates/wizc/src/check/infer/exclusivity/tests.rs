@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::tests::append_expr;
-use crate::check::infer::transactions::InferenceTxn;
+use crate::check::infer::transactions::InferenceTransaction;
 use crate::check::infer::{Checker, CheckerInput, TableStorage};
 use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
@@ -260,7 +260,7 @@ fn main() {}
         let mut checker = make(&budget as &dyn Budget, &storage);
         let fresh = make(&fresh_budget as &dyn Budget, &fresh_storage);
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let mut transaction = InferenceTxn::new(&mut checker, true).unwrap();
+            let mut transaction = InferenceTransaction::new(&mut checker, true).unwrap();
             budget.events.set(0);
             budget.target.set(target);
             transaction.check_exclusivity(&[arg(child, true)], None, Span::new(50, 70))?;
@@ -356,7 +356,7 @@ fn paths_resolve_storage_at_the_base_name_and_keep_projection_order() {
     assert_eq!(path.storage, fixture.tables.storage_roots[&root]);
     assert_eq!(path.name, "record");
     assert_eq!(
-        path.segs,
+        path.segments,
         [
             Seg::Field("rows".to_owned()),
             Seg::Index,
@@ -379,8 +379,8 @@ fn access_order_is_maximal_path_then_indices_from_the_base_outward() {
     let mut accesses = Vec::new();
     fixture
         .owner()
-        .accesses(indexed, &mut |root, name, segs| {
-            accesses.push((root.slot, name.to_owned(), segs.to_vec()));
+        .accesses(indexed, &mut |root, name, segments| {
+            accesses.push((root.slot, name.to_owned(), segments.to_vec()));
             Ok(())
         })
         .unwrap();
@@ -542,7 +542,7 @@ fn deep_access_and_projection_paths_use_an_ordinary_thread() {
         }
         let owner = fixture.owner();
         let held = owner.path(projection).unwrap().unwrap();
-        assert_eq!(held.segs.len(), 20_000);
+        assert_eq!(held.segments.len(), 20_000);
         assert_eq!(owner.iteration(body, &held).unwrap().as_ref().len(), 1);
         assert_eq!(
             owner.iteration(projection, &held).unwrap().as_ref().len(),
@@ -608,9 +608,9 @@ fn exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions() {
     assert!(matches!(outcome.viability, ProbeViability::Invalid));
     checker.assert_same(&fresh);
     {
-        let mut outer = InferenceTxn::new(&mut checker, true).unwrap();
+        let mut outer = InferenceTransaction::new(&mut checker, true).unwrap();
         check(&mut outer).unwrap();
-        let mut inner = InferenceTxn::new(&mut outer, true).unwrap();
+        let mut inner = InferenceTransaction::new(&mut outer, true).unwrap();
         check(&mut inner).unwrap();
         inner.commit().unwrap();
     }
@@ -645,7 +645,7 @@ fn controlled_paths_prepare_complete_records_at_exact_boundaries() {
                 let path = result.unwrap().unwrap();
                 assert_eq!(path.storage, fixture.tables.storage_roots[&root]);
                 assert_eq!(path.name, "x");
-                assert_eq!(path.segs.len(), usize::from(expr == projected));
+                assert_eq!(path.segments.len(), usize::from(expr == projected));
                 assert_eq!(
                     budget.usage(),
                     CompilerUsage {

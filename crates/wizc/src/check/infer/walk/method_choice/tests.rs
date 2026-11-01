@@ -232,7 +232,7 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                         map_place: None,
                         scope,
                         base_diagnostics: 0,
-                        recv_ty: Ty::Struct(holder, vec![]),
+                        receiver_ty: Ty::Struct(holder, vec![]),
                         field_allowed: true,
                         candidates: vec![CallTarget::Fn(target)],
                     };

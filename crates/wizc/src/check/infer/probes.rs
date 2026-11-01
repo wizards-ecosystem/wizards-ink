@@ -704,25 +704,25 @@ pub(super) struct SuspendedCandidate(Option<CandidateProbe>);
 pub(super) struct PreparedCandidate(CandidateProbe);
 
 #[derive(Clone, Copy)]
-pub(super) struct Inputs<'diagnostics> {
-    pub(super) diagnostics: &'diagnostics [Diagnostic],
-    pub(super) audit: &'diagnostics [(Span, Ty)],
-    pub(super) holes_found: &'diagnostics [(ExprId, Ty)],
-    pub(super) hole_roots: &'diagnostics [Ty],
-    pub(super) obligations: &'diagnostics Obligations,
-    pub(super) expr_tys: &'diagnostics [(ExprId, Ty)],
+pub(super) struct Inputs<'input> {
+    pub(super) diagnostics: &'input [Diagnostic],
+    pub(super) audit: &'input [(Span, Ty)],
+    pub(super) holes_found: &'input [(ExprId, Ty)],
+    pub(super) hole_roots: &'input [Ty],
+    pub(super) obligations: &'input Obligations,
+    pub(super) expr_tys: &'input [(ExprId, Ty)],
 }
 
-pub(super) struct Context<'lookups> {
-    pub(super) lookups: Option<&'lookups crate::check::definitions::LookupRecorder>,
-    pub(super) budget: &'lookups dyn Budget,
-    pub(super) unifier_storage: &'lookups UnifierStorage,
-    pub(super) world: &'lookups World,
+pub(super) struct Context<'input> {
+    pub(super) lookups: Option<&'input crate::check::definitions::LookupRecorder>,
+    pub(super) budget: &'input dyn Budget,
+    pub(super) unifier_storage: &'input UnifierStorage,
+    pub(super) world: &'input World,
     pub(super) module: ModuleId,
-    pub(super) unifier: &'lookups mut Unifier,
-    pub(super) bounds: &'lookups [TraitSet],
-    pub(super) witnesses: &'lookups [BoundWitness],
-    pub(super) names: &'lookups [String],
+    pub(super) unifier: &'input mut Unifier,
+    pub(super) bounds: &'input [TraitSet],
+    pub(super) witnesses: &'input [BoundWitness],
+    pub(super) names: &'input [String],
 }
 
 impl Context<'_> {

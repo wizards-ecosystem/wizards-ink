@@ -12,63 +12,65 @@ use super::{CheckResult, Checker, PendingInout, materialize, obligations, resour
 
 impl Checker<'_> {
     pub(super) fn fresh(&mut self) -> CheckResult<Ty> {
-        self.u.fresh_in(self.budget, &self.resources.unifier)
+        self.unifier.fresh_in(self.budget, &self.resources.unifier)
     }
 
     pub(super) fn fresh_row(&mut self) -> CheckResult<Row> {
-        self.u.fresh_row_in(self.budget, &self.resources.unifier)
+        self.unifier
+            .fresh_row_in(self.budget, &self.resources.unifier)
     }
 
     pub(super) fn fresh_many(&mut self, count: usize) -> CheckResult<Vec<Ty>> {
-        self.u
+        self.unifier
             .fresh_many_in(count, self.budget, &self.resources.unifier)
     }
 
     pub(super) fn mark(&mut self, ty: &Ty) -> CheckResult<()> {
-        self.u.mark_in(ty, self.budget, &self.resources.unifier)
+        self.unifier
+            .mark_in(ty, self.budget, &self.resources.unifier)
     }
 
     pub(super) fn settle_uninhabited(&mut self, ty: &Ty) -> CheckResult<()> {
-        self.u
+        self.unifier
             .settle_uninhabited_in(ty, self.budget, &self.resources.unifier)
     }
 
     pub(super) fn unify(&mut self, left: &Ty, right: &Ty) -> CheckResult<Result<(), (Ty, Ty)>> {
-        self.u
+        self.unifier
             .unify_in(left, right, self.budget, &self.resources.unifier)
     }
 
     pub(super) fn unify_compatible(&mut self, left: &Ty, right: &Ty) -> CheckResult<bool> {
-        self.u
+        self.unifier
             .is_compatible_in(left, right, self.budget, &self.resources.unifier)
     }
 
     pub(super) fn shallow(&self, ty: &Ty) -> CheckResult<Ty> {
-        self.u.shallow_in(ty, self.budget)
+        self.unifier.shallow_in(ty, self.budget)
     }
 
     pub(super) fn resolve(&self, ty: &Ty) -> CheckResult<Ty> {
-        self.u.resolve_in(ty, self.budget)
+        self.unifier.resolve_in(ty, self.budget)
     }
 
     pub(super) fn resolve_settled_prepaid(&self, ty: &Ty) -> CheckResult<PrepaidTy> {
-        self.u.resolve_settled_prepaid_in(ty, self.budget)
+        self.unifier.resolve_settled_prepaid_in(ty, self.budget)
     }
 
     pub(super) fn known(&self, ty: &Ty) -> CheckResult<Ty> {
-        self.u.known_in(ty, self.budget)
+        self.unifier.known_in(ty, self.budget)
     }
 
     pub(super) fn is_resolved(&self, ty: &Ty) -> CheckResult<bool> {
-        self.u.is_resolved_in(ty, self.budget)
+        self.unifier.is_resolved_in(ty, self.budget)
     }
 
     pub(super) fn size_exceeds(&self, ty: &Ty, limit: usize) -> CheckResult<bool> {
-        self.u.size_exceeds_in(ty, limit, self.budget)
+        self.unifier.size_exceeds_in(ty, limit, self.budget)
     }
 
     pub(super) fn join(&self, left: &Ty, right: &Ty) -> CheckResult<Ty> {
-        self.u.join_in(left, right, self.budget)
+        self.unifier.join_in(left, right, self.budget)
     }
 
     pub(super) fn copy_ty(&self, ty: &Ty) -> CheckResult<Ty> {
@@ -93,7 +95,7 @@ impl Checker<'_> {
             return Ok(ty);
         }
         let result = self
-            .u
+            .unifier
             .intern_in(&ty, self.budget, &self.resources.unifier)?;
         let retirement = ty
             .retirement_work_in(self.budget)

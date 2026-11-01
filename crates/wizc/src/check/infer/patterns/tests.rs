@@ -2,7 +2,7 @@ use super::*;
 
 use crate::ast::{ExprId, ExprKind};
 use crate::check::ModuleTables;
-use crate::check::infer::transactions::InferenceTxn;
+use crate::check::infer::transactions::InferenceTransaction;
 use crate::check::infer::{CheckerInput, resources};
 use crate::check::world::World;
 
@@ -196,7 +196,7 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
         for unwind in [false, true] {
             for after in 1..=5 {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut transaction = InferenceTxn::new(checker, true).unwrap();
+                    let mut transaction = InferenceTransaction::new(checker, true).unwrap();
                     let mut owner = Patterns::new(
                         &mut transaction,
                         Mode::Binder {
@@ -221,9 +221,9 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
             }
         }
         {
-            let mut outer = InferenceTxn::new(checker, true).unwrap();
+            let mut outer = InferenceTransaction::new(checker, true).unwrap();
             {
-                let mut inner = InferenceTxn::new(&mut outer, true).unwrap();
+                let mut inner = InferenceTransaction::new(&mut outer, true).unwrap();
                 Patterns::new(&mut inner, Mode::Match)
                     .bind(
                         tuple,
@@ -391,7 +391,7 @@ fn nested_alternative_progress_stays_inside_the_enclosing_transaction() {
     with_pair(&ast, |checker, untouched| {
         for after in 1..=9 {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut transaction = InferenceTxn::new(checker, true).unwrap();
+                let mut transaction = InferenceTransaction::new(checker, true).unwrap();
                 let mut owner = Patterns::new(&mut transaction, Mode::Match);
                 owner.pattern(outer, Ty::Int, None).unwrap();
                 for _ in 0..after {

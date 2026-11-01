@@ -115,8 +115,8 @@ impl Checker<'_> {
     }
 
     pub(super) fn settle_row_check(&mut self, check: &PendingRowCheck) -> CheckResult<()> {
-        let own = self.u.row_in(&check.own, self.budget)?;
-        let copied = self.u.row_in(&check.copied, self.budget)?;
+        let own = self.unifier.row_in(&check.own, self.budget)?;
+        let copied = self.unifier.row_in(&check.copied, self.budget)?;
         let (smaller, larger) = if check.widens {
             (own, copied)
         } else {
@@ -125,8 +125,12 @@ impl Checker<'_> {
         match (&smaller, &larger) {
             (Row::Forwarded, _) | (_, Row::Forwarded) => Ok(()),
             (Row::Var(_), _) | (_, Row::Var(_)) => {
-                self.u
-                    .unify_rows_in(&smaller, &larger, self.budget, &self.resources.unifier)?;
+                self.unifier.unify_rows_in(
+                    &smaller,
+                    &larger,
+                    self.budget,
+                    &self.resources.unifier,
+                )?;
                 Ok(())
             }
             (Row::Uses(smaller), Row::Uses(larger)) => {
@@ -175,10 +179,10 @@ impl Checker<'_> {
         }
         for index in 0..self.flows.len() {
             self.budget.work(1)?;
-            let own = self.u.row_in(&self.flows[index].own, self.budget)?;
+            let own = self.unifier.row_in(&self.flows[index].own, self.budget)?;
             if matches!(own, Row::Var(_)) {
-                let row = self.u.row_in(&self.flows[index].row, self.budget)?;
-                self.u
+                let row = self.unifier.row_in(&self.flows[index].row, self.budget)?;
+                self.unifier
                     .unify_rows_in(&own, &row, self.budget, &self.resources.unifier)?;
             }
         }
@@ -186,37 +190,42 @@ impl Checker<'_> {
         let mut capacity = 0;
         for index in 0..self.flows.len() {
             self.budget.work(1)?;
-            let Row::Var(var) = self.u.row_in(&self.flows[index].row, self.budget)? else {
+            let Row::Var(var) = self.unifier.row_in(&self.flows[index].row, self.budget)? else {
                 continue;
             };
             self.budget.work(reached.len() as u64)?;
-            let at = if let Some(at) = reached.iter().position(|(known, _)| *known == var) {
-                at
-            } else {
-                let required = reached.len() + 1;
-                reserve_vec(self.budget, &mut reached, &mut capacity, required)?;
-                let effects = crate::check::effects::EffectSet::new_in(self.budget)?;
-                reached.push((var, effects));
-                reached.len() - 1
-            };
-            if let Row::Uses(own) = self.u.row_in(&self.flows[index].own, self.budget)? {
+            let position =
+                if let Some(position) = reached.iter().position(|(known, _)| *known == var) {
+                    position
+                } else {
+                    let required = reached.len() + 1;
+                    reserve_vec(self.budget, &mut reached, &mut capacity, required)?;
+                    let effects = crate::check::effects::EffectSet::new_in(self.budget)?;
+                    reached.push((var, effects));
+                    reached.len() - 1
+                };
+            if let Row::Uses(own) = self.unifier.row_in(&self.flows[index].own, self.budget)? {
                 for &effect in own.effects() {
                     self.budget.work(1)?;
-                    reached[at].1.insert_in(self.budget, effect)?;
+                    reached[position].1.insert_in(self.budget, effect)?;
                 }
             }
         }
         for (var, effects) in reached {
             let row = Row::Uses(self.world.declared_row_in(self.budget, &effects)?);
             effects.retire_in(self.budget)?;
-            self.u
-                .unify_rows_in(&Row::Var(var), &row, self.budget, &self.resources.unifier)?;
+            self.unifier.unify_rows_in(
+                &Row::Var(var),
+                &row,
+                self.budget,
+                &self.resources.unifier,
+            )?;
         }
         Ok(())
     }
 
     pub(super) fn publish_flow(&mut self, flow: PendingFlow) -> CheckResult<()> {
-        let row = self.u.row_in(&flow.row, self.budget)?;
+        let row = self.unifier.row_in(&flow.row, self.budget)?;
         let result = finalize::insert_flow(self, flow.expr, row);
         retire::finish(self.budget, flow, result)
     }
@@ -297,8 +306,8 @@ impl Checker<'_> {
         let joined = self.shallow(joined)?;
         let rows = match (&arm, &joined) {
             (Ty::Fn(_, _, left), Ty::Fn(_, _, right)) => Some((
-                self.u.row_in(left, self.budget)?,
-                self.u.row_in(right, self.budget)?,
+                self.unifier.row_in(left, self.budget)?,
+                self.unifier.row_in(right, self.budget)?,
             )),
             _ => None,
         };

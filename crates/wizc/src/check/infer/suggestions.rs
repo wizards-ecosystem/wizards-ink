@@ -7,8 +7,7 @@ use crate::db::phase::scan::character;
 
 use super::CheckResult;
 
-pub(super) type BorrowedCandidates<'borrowed_candidate, T> =
-    Scratch<BorrowedCandidate<'borrowed_candidate, T>>;
+pub(super) type BorrowedCandidates<'name, T> = Scratch<BorrowedCandidate<'name, T>>;
 
 #[must_use = "finish the admitted scratch collection"]
 pub(super) struct Scratch<T> {
@@ -147,21 +146,17 @@ pub(super) fn near_in(
     Ok((distance <= 4).then_some(distance))
 }
 
-pub(super) fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
-    exact_edit_distance(budget, left, right)
-}
-
 fn lowercase_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
     let left = lowercase_text(budget, left)?;
     left.with(budget, |left| {
         let right = lowercase_text(budget, right)?;
         right.with(budget, |right| {
-            exact_edit_distance(budget, &left[0], &right[0])
+            edit_distance_in(budget, &left[0], &right[0])
         })
     })
 }
 
-fn exact_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
+pub(super) fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
     let left = codepoints(budget, left)?;
     left.with(budget, |left| {
         let right = codepoints(budget, right)?;

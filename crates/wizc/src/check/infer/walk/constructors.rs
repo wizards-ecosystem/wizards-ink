@@ -28,11 +28,11 @@ struct StructCall {
     next: usize,
 }
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     /// A `..base` argument where no struct is constructed.
-    pub(super) fn refuse_update(
+    pub(super) fn reject_update(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         args: Vec<ast::Arg>,
         span: Span,
     ) -> CheckResult<()> {
@@ -56,7 +56,7 @@ impl<'budget> Walk<'budget> {
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if args.first().is_some_and(|arg| arg.base) {
-                return walk.refuse_update(checker, args, span);
+                return walk.reject_update(checker, args, span);
             }
             if checker.sealed_enum(enumeration, span)? {
                 walk.abandon_call(args)?;
@@ -71,7 +71,7 @@ impl<'budget> Walk<'budget> {
                 &generic_args,
             )?;
             if payload.is_empty() {
-                refuse_value_variant_arguments(checker, &name, span)?;
+                reject_value_variant_arguments(checker, &name, span)?;
                 walk.result(materialize::enum_type(
                     checker.budget,
                     enumeration,
@@ -109,7 +109,7 @@ impl<'budget> Walk<'budget> {
                 return Ok(());
             }
             if args.len() != payload.len() {
-                refuse_variant_arity(checker, &name, payload.len(), args.len(), span)?;
+                reject_variant_arity(checker, &name, payload.len(), args.len(), span)?;
             }
             let count = args.len();
             walk.next(move |checker, walk| {
@@ -129,7 +129,7 @@ impl<'budget> Walk<'budget> {
 
                 Ok(())
             })?;
-            let hints = std::rc::Rc::new(hints);
+            let hints = Rc::new(hints);
             for (index, arg) in args.into_iter().enumerate().rev() {
                 let expected = checker.copy_optional_ty(payload.get(index))?;
                 let hints = Rc::clone(&hints);
@@ -243,7 +243,7 @@ impl<'budget> Walk<'budget> {
             state.next += 1;
             let value = arg.value;
             if arg.by_ref {
-                refuse_constructor_ref(checker, value)?;
+                reject_constructor_ref(checker, value)?;
             }
             if let (0, CallTarget::StructUpdate(id)) = (index, state.target) {
                 let generic_args =
@@ -359,7 +359,7 @@ impl<'budget> Walk<'budget> {
     }
 }
 
-fn refuse_value_variant_arguments(
+fn reject_value_variant_arguments(
     checker: &mut Checker<'_>,
     name: &str,
     span: Span,
@@ -389,7 +389,7 @@ fn labeled_variant_fields(
     Ok(fields)
 }
 
-fn refuse_variant_arity(
+fn reject_variant_arity(
     checker: &mut Checker<'_>,
     name: &str,
     wanted: usize,
@@ -408,7 +408,7 @@ fn refuse_variant_arity(
     })
 }
 
-fn refuse_constructor_ref(checker: &mut Checker<'_>, value: ExprId) -> CheckResult<()> {
+fn reject_constructor_ref(checker: &mut Checker<'_>, value: ExprId) -> CheckResult<()> {
     checker.error(
         "ref-not-inout",
         checker.ast.expr(value).span,
@@ -431,7 +431,7 @@ fn positional_variant_argument(
         )?;
     }
     if arg.by_ref {
-        refuse_constructor_ref(checker, arg.value)?;
+        reject_constructor_ref(checker, arg.value)?;
     }
     if let Some(open) = &expected {
         checker.literal_from_hints(hints, open, arg.value)?;

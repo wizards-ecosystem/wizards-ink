@@ -439,12 +439,12 @@ impl Checker<'_> {
             }
             _ => {}
         }
-        let mut built = Vec::new();
-        reserve_vec(self.budget, &mut built, &mut 0, signature.params.len())?;
+        let mut params = Vec::new();
+        reserve_vec(self.budget, &mut params, &mut 0, signature.params.len())?;
         for (index, ty) in signature.params.iter().enumerate() {
             self.budget.work(1)?;
             self.budget.nodes(1)?;
-            built.push(ParamView {
+            params.push(ParamView {
                 name: None,
                 inout: index == 0 && signature.first_inout,
                 ty: self.instantiate_ty(ty, &generic_args)?,
@@ -453,7 +453,6 @@ impl Checker<'_> {
                 nonescaping: false,
             });
         }
-        let params = built;
         let return_type = self.instantiate_ty(&signature.return_type, &generic_args)?;
 
         Ok(CallSignature {
@@ -492,7 +491,7 @@ impl Checker<'_> {
             let return_type = self.instantiate_ty(&info.return_type, &substitution)?;
             Ok((views, return_type))
         })();
-        let (views, result) = match built {
+        let (params, return_type) = match built {
             Ok(built) => built,
             Err(error) => {
                 return Err(crate::check::transaction::retire::reject_owner(
@@ -503,8 +502,6 @@ impl Checker<'_> {
             }
         };
         crate::check::transaction::retire::finish(self.budget, substitution, Ok(()))?;
-        let params = views;
-        let return_type = result;
 
         Ok(CallSignature {
             params,

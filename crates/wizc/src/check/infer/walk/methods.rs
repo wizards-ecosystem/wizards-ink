@@ -41,7 +41,7 @@ pub(super) struct Method {
     pub(super) map_place: Option<(Ty, bool)>,
     pub(super) scope: Scope,
     pub(super) base_diagnostics: usize,
-    pub(super) recv_ty: Ty,
+    pub(super) receiver_ty: Ty,
     pub(super) field_allowed: bool,
     pub(super) candidates: Vec<CallTarget>,
 }
@@ -61,7 +61,7 @@ impl Method {
     }
 }
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn method(&mut self, input: MethodInput) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let base = input.base;
@@ -89,7 +89,7 @@ impl<'budget> Walk<'budget> {
             }
             if update {
                 let args = materialize::copy_args(checker.budget, args)?;
-                return walk.refuse_update(checker, args, span);
+                return walk.reject_update(checker, args, span);
             }
             if checker.const_mode {
                 walk.result(checker.const_call_error(span)?)?;
@@ -146,7 +146,7 @@ impl<'budget> Walk<'budget> {
 
     fn module_call(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         input: &MethodInput,
         module: ModuleId,
     ) -> CheckResult<()> {
@@ -184,7 +184,7 @@ impl<'budget> Walk<'budget> {
         }
         if update {
             let args = materialize::copy_args(checker.budget, args)?;
-            return self.refuse_update(checker, args, span);
+            return self.reject_update(checker, args, span);
         }
         if checker.const_mode {
             return self.result(checker.const_call_error(span)?);
@@ -235,7 +235,7 @@ impl<'budget> Walk<'budget> {
 
     fn enum_call(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         input: &MethodInput,
         id: EnumId,
     ) -> CheckResult<()> {
@@ -268,7 +268,7 @@ impl<'budget> Walk<'budget> {
 
     fn method_base(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         input: MethodInput,
         map_place: Option<(Ty, bool)>,
     ) -> CheckResult<()> {
@@ -289,7 +289,7 @@ impl<'budget> Walk<'budget> {
             map_place,
             scope,
             base_diagnostics,
-            recv_ty: materialize::error_type(checker.budget)?,
+            receiver_ty: materialize::error_type(checker.budget)?,
             field_allowed: true,
             candidates: Vec::new(),
         };
@@ -309,7 +309,7 @@ impl<'budget> Walk<'budget> {
             if matches!(checker.shallow(&base_ty)?, Ty::Error) {
                 return walk.method_on_error_receiver(checker, state);
             }
-            state.recv_ty = if state.input.syntax.optional {
+            state.receiver_ty = if state.input.syntax.optional {
                 let element = checker.fresh()?;
                 let option = checker.option_of(checker.copy_ty(&element)?)?;
                 checker.unify_at(
@@ -322,10 +322,10 @@ impl<'budget> Walk<'budget> {
             } else {
                 base_ty
             };
-            let recv = checker.shallow(&state.recv_ty)?;
-            if matches!(recv, Ty::Error | Ty::Never) {
+            let receiver = checker.shallow(&state.receiver_ty)?;
+            if matches!(receiver, Ty::Error | Ty::Never) {
                 walk.commit(checker, state.scope)?;
-                walk.result(if matches!(recv, Ty::Never) {
+                walk.result(if matches!(receiver, Ty::Never) {
                     materialize::never_type(walk.budget)?
                 } else {
                     materialize::error_type(walk.budget)?
@@ -346,7 +346,7 @@ impl<'budget> Walk<'budget> {
 
     fn method_on_error_receiver(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: Method,
     ) -> CheckResult<()> {
         if !self.transaction_open(state.scope) {
@@ -387,7 +387,7 @@ impl<'budget> Walk<'budget> {
 
     fn method_candidates(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         mut state: Method,
     ) -> CheckResult<()> {
         if let Some((place_ty, direct)) = state
@@ -399,7 +399,7 @@ impl<'budget> Walk<'budget> {
             if direct {
                 let read = checker.dot_candidates_for_use(
                     &state.input.name.text,
-                    &state.recv_ty,
+                    &state.receiver_ty,
                     ReceiverUse::Read,
                 )?;
                 let place = checker.dot_candidates_for_use(
@@ -421,21 +421,22 @@ impl<'budget> Walk<'budget> {
                 } else if !read.is_empty() {
                     state.candidates = read;
                 } else if !place.is_empty() {
-                    state.recv_ty = place_ty;
+                    state.receiver_ty = place_ty;
                     state.field_allowed = false;
                     state.candidates = place;
                 }
             } else {
-                state.recv_ty = place_ty;
+                state.receiver_ty = place_ty;
                 state.field_allowed = false;
                 state.candidates = checker.dot_candidates_for_use(
                     &state.input.name.text,
-                    &state.recv_ty,
+                    &state.receiver_ty,
                     ReceiverUse::Inout,
                 )?;
             }
         } else {
-            state.candidates = checker.dot_candidates(&state.input.name.text, &state.recv_ty)?;
+            state.candidates =
+                checker.dot_candidates(&state.input.name.text, &state.receiver_ty)?;
         }
         self.method_context(checker, state)?;
 
@@ -449,7 +450,7 @@ impl<'budget> Walk<'budget> {
         read: Vec<CallTarget>,
         place: Vec<CallTarget>,
     ) -> CheckResult<()> {
-        let read_input = state.probe(self.budget, state.recv_ty.copy_in(self.budget)?)?;
+        let read_input = state.probe(self.budget, state.receiver_ty.copy_in(self.budget)?)?;
         let place_input = state.probe(self.budget, place_ty.copy_in(self.budget)?)?;
         self.candidates(
             read_input,
@@ -474,7 +475,7 @@ impl<'budget> Walk<'budget> {
                         if read_probes.iter().any(possible) || !place_probes.iter().any(possible) {
                             state.candidates = read;
                         } else {
-                            state.recv_ty = place_ty;
+                            state.receiver_ty = place_ty;
                             state.field_allowed = false;
                             state.candidates = place;
                         }
@@ -491,8 +492,8 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn method_context(&mut self, checker: &mut Checker<'budget>, state: Method) -> CheckResult<()> {
-        let needs_context = !checker.is_resolved(&state.recv_ty)?
+    fn method_context(&mut self, checker: &mut Checker<'input>, state: Method) -> CheckResult<()> {
+        let needs_context = !checker.is_resolved(&state.receiver_ty)?
             || checker.tables.diagnostics.len() > state.base_diagnostics;
         let target = match state.candidates.as_slice() {
             [target] if needs_context => Some(*target),
@@ -506,9 +507,9 @@ impl<'budget> Walk<'budget> {
             let base = state.input.base;
             self.next(move |checker, walk| {
                 let mut state = state;
-                state.recv_ty = walk.take()?;
+                state.receiver_ty = walk.take()?;
                 state.candidates =
-                    checker.dot_candidates(&state.input.name.text, &state.recv_ty)?;
+                    checker.dot_candidates(&state.input.name.text, &state.receiver_ty)?;
                 walk.method_commit(checker, state)?;
 
                 Ok(())
@@ -530,7 +531,7 @@ impl<'budget> Walk<'budget> {
     /// The one callee a literal receiver could reach: `[0x89].to_bytes()` reaches `List<Byte>`.
     fn literal_receiver_target(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: &Method,
     ) -> CheckResult<Option<CallTarget>> {
         if !self.transaction_open(state.scope) {
@@ -549,12 +550,12 @@ impl<'budget> Walk<'budget> {
         Ok(checker.names_numeric_domain(&expected)?.then_some(target))
     }
 
-    fn method_commit(&mut self, checker: &mut Checker<'budget>, state: Method) -> CheckResult<()> {
+    fn method_commit(&mut self, checker: &mut Checker<'input>, state: Method) -> CheckResult<()> {
         self.commit(checker, state.scope)?;
         if state.candidates.len() > 1
             && let Some(never) = checker.unreached_call(
                 state.input.base,
-                &state.recv_ty,
+                &state.receiver_ty,
                 UnresolvedCall::Method(&state.input.name.text),
                 state.input.call.span,
             )?
@@ -566,7 +567,7 @@ impl<'budget> Walk<'budget> {
             )?)?;
             return Ok(());
         }
-        if state.candidates.len() > 1 && !checker.is_resolved(&state.recv_ty)? {
+        if state.candidates.len() > 1 && !checker.is_resolved(&state.receiver_ty)? {
             let message =
                 checker.unresolved_call(UnresolvedCall::Method(&state.input.name.text))?;
             checker.error("cannot-infer", state.input.call.span, message)?;
@@ -578,7 +579,7 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         let field = if state.field_allowed {
-            checker.fn_field(&state.recv_ty, &state.input.name.text)?
+            checker.fn_field(&state.receiver_ty, &state.input.name.text)?
         } else {
             None
         };
@@ -620,13 +621,13 @@ impl<'budget> Walk<'budget> {
 
     fn method_field_candidates(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: Method,
         field: Option<(u32, Ty)>,
         field_probe: Option<ProbeOutcome>,
     ) -> CheckResult<()> {
         if field.is_some() {
-            let input = state.probe(checker.budget, checker.copy_ty(&state.recv_ty)?)?;
+            let input = state.probe(checker.budget, checker.copy_ty(&state.receiver_ty)?)?;
             let targets =
                 materialize::sequence(checker.budget, &state.candidates, |target| Ok(*target))?;
             self.candidates(input, targets, false, move |checker, walk, probes| {

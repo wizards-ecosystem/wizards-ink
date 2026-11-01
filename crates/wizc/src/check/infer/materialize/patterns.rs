@@ -11,7 +11,7 @@ pub(in crate::check::infer) fn copy_pat_kind(
     record(budget)?;
     Ok(match value {
         ast::PatKind::Missing(children) => {
-            ast::PatKind::Missing(super::sequence(budget, children, |child| Ok(*child))?)
+            ast::PatKind::Missing(sequence(budget, children, |child| Ok(*child))?)
         }
         ast::PatKind::Wildcard(parts) => {
             ast::PatKind::Wildcard(sequence(budget, parts, |id| Ok(*id))?)

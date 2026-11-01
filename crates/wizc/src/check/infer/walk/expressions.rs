@@ -10,10 +10,10 @@ use crate::span::Span;
 
 use super::Walk;
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn expression(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
@@ -99,19 +99,15 @@ impl<'budget> Walk<'budget> {
                 self.next(move |checker, walk| walk.try_result(checker, expr, operand, span))?;
                 self.infer(operand, None)?;
             }
-            ExprKind::List(elems) => self.list(checker, elems, expected)?,
+            ExprKind::List(items) => self.list(checker, items, expected)?,
             ExprKind::MapLit(entries) => self.map_literal(checker, entries, span, expected)?,
-            ExprKind::Tuple(elems) => self.tuple(checker, elems, expected)?,
+            ExprKind::Tuple(items) => self.tuple(checker, items, expected)?,
         }
 
         Ok(())
     }
 
-    fn missing(
-        &mut self,
-        checker: &mut Checker<'budget>,
-        children: Vec<ExprId>,
-    ) -> CheckResult<()> {
+    fn missing(&mut self, checker: &mut Checker<'input>, children: Vec<ExprId>) -> CheckResult<()> {
         checker.probes.missing(checker.budget)?;
         self.result(materialize::error_type(self.budget)?)?;
         for child in children.into_iter().rev() {
@@ -125,7 +121,7 @@ impl<'budget> Walk<'budget> {
 
     fn loop_exit(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         what: &str,
         span: Span,
     ) -> CheckResult<()> {
@@ -141,7 +137,7 @@ impl<'budget> Walk<'budget> {
 
     fn return_expr(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         value: Option<ExprId>,
         span: Span,
     ) -> CheckResult<()> {
@@ -170,7 +166,7 @@ impl<'budget> Walk<'budget> {
 
     fn hole_expression(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
@@ -184,7 +180,7 @@ impl<'budget> Walk<'budget> {
 
     fn field(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         base: ExprId,
         name: ast::Name,
@@ -274,7 +270,7 @@ impl<'budget> Walk<'budget> {
 
     fn unary(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         op: UnOp,
         operand: ExprId,
         span: Span,
@@ -317,7 +313,7 @@ impl<'budget> Walk<'budget> {
                     Ty::Var(_) if refused.is_none() => {
                         checker.open_operand(&ty, span, Operator::Negate)?
                     }
-                    other => checker.refuse_unary(
+                    other => checker.reject_unary(
                         Operator::Negate,
                         refused.as_ref().unwrap_or(&other),
                         span,
@@ -331,7 +327,7 @@ impl<'budget> Walk<'budget> {
                     Ty::Var(_) if refused.is_none() => {
                         checker.open_operand(&ty, span, Operator::Flip)?
                     }
-                    other => checker.refuse_unary(
+                    other => checker.reject_unary(
                         Operator::Flip,
                         refused.as_ref().unwrap_or(&other),
                         span,
@@ -349,7 +345,7 @@ impl<'budget> Walk<'budget> {
 
     fn binary(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         op: BinOp,
         (lhs, rhs): (ExprId, ExprId),
         span: Span,
@@ -439,7 +435,7 @@ impl<'budget> Walk<'budget> {
     /// Every operand is expected to have the first one's type; a literal first operand takes the second's.
     fn chain(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         operands: Vec<ExprId>,
         ops: Vec<BinOp>,
         span: Span,
@@ -529,7 +525,7 @@ impl<'budget> Walk<'budget> {
 
     fn spawn(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         thunk: ExprId,
         span: Span,
     ) -> CheckResult<()> {
@@ -565,7 +561,7 @@ impl<'budget> Walk<'budget> {
 
     fn scope(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         body: ExprId,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
@@ -579,7 +575,7 @@ impl<'budget> Walk<'budget> {
 
     fn try_result(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         operand: ExprId,
         span: Span,
@@ -620,8 +616,8 @@ impl<'budget> Walk<'budget> {
 
     fn list(
         &mut self,
-        checker: &mut Checker<'budget>,
-        elems: Vec<ExprId>,
+        checker: &mut Checker<'input>,
+        items: Vec<ExprId>,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         let element = checker.fresh()?;
@@ -633,7 +629,7 @@ impl<'budget> Walk<'budget> {
             walk.result(ty)?;
             Ok(())
         })?;
-        for expr in elems.into_iter().rev() {
+        for expr in items.into_iter().rev() {
             self.discard()?;
             self.infer(expr, Some(checker.copy_ty(&element)?))?;
         }
@@ -643,7 +639,7 @@ impl<'budget> Walk<'budget> {
 
     fn map_literal(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         entries: Vec<(ExprId, ExprId)>,
         span: Span,
         expected: Option<Ty>,
@@ -676,12 +672,12 @@ impl<'budget> Walk<'budget> {
 
     fn tuple(
         &mut self,
-        checker: &mut Checker<'budget>,
-        elems: Vec<ExprId>,
+        checker: &mut Checker<'input>,
+        items: Vec<ExprId>,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         let expects = match &mut expected.map(|ty| checker.shallow(&ty)).transpose()? {
-            Some(Ty::Tuple(parts)) if parts.len() == elems.len() => {
+            Some(Ty::Tuple(parts)) if parts.len() == items.len() => {
                 let mut output = Vec::new();
                 reserve_vec(checker.budget, &mut output, &mut 0, parts.len())?;
                 for value in std::mem::take(parts) {
@@ -690,16 +686,16 @@ impl<'budget> Walk<'budget> {
                 }
                 output
             }
-            _ => materialize::sequence(checker.budget, &elems, |_| Ok(None))?,
+            _ => materialize::sequence(checker.budget, &items, |_| Ok(None))?,
         };
         let start = self.values.len();
         self.next(move |checker, walk| {
-            let elems = walk.take_many(start)?;
-            walk.result(checker.tuple_type(elems)?)?;
+            let items = walk.take_many(start)?;
+            walk.result(checker.tuple_type(items)?)?;
 
             Ok(())
         })?;
-        for (expr, expected) in elems.into_iter().zip(expects).rev() {
+        for (expr, expected) in items.into_iter().zip(expects).rev() {
             self.infer(expr, expected)?;
         }
 
@@ -733,7 +729,7 @@ impl<'budget> Walk<'budget> {
 
     fn chain_operand(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         operands: Vec<ExprId>,
         op: BinOp,
         index: usize,

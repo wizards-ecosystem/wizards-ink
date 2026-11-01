@@ -23,19 +23,19 @@ use super::{CheckResult, Checker};
 type Action<'checker> =
     Box<dyn FnOnce(&mut Checker<'checker>, &mut Walk<'checker>) -> CheckResult<()> + 'checker>;
 
-pub(super) struct Walk<'budget> {
-    budget: &'budget dyn Budget,
-    pending: Vec<Action<'budget>>,
+pub(super) struct Walk<'input> {
+    budget: &'input dyn Budget,
+    pending: Vec<Action<'input>>,
     pending_capacity: u64,
     values: Vec<Ty>,
     values_capacity: u64,
-    transactions: Vec<Transaction<'budget>>,
+    transactions: Vec<Transaction<'input>>,
     transactions_capacity: u64,
 }
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn run(
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         enter: impl FnOnce(&mut Self) -> CheckResult<()>,
     ) -> CheckResult<Ty> {
         Self::run_with(checker, enter, |walk| {
@@ -46,7 +46,7 @@ impl<'budget> Walk<'budget> {
 
     #[cfg(test)]
     pub(super) fn run_empty(
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         enter: impl FnOnce(&mut Self) -> CheckResult<()>,
     ) -> CheckResult<()> {
         Self::run_with(checker, enter, |walk| {
@@ -103,7 +103,7 @@ impl<'budget> Walk<'budget> {
     }
 
     fn run_with<T>(
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         enter: impl FnOnce(&mut Self) -> CheckResult<()>,
         finish: impl FnOnce(&mut Self) -> CheckResult<T>,
     ) -> CheckResult<T> {
@@ -145,7 +145,7 @@ impl<'budget> Walk<'budget> {
 
     fn next(
         &mut self,
-        action: impl FnOnce(&mut Checker<'budget>, &mut Self) -> CheckResult<()> + 'budget,
+        action: impl FnOnce(&mut Checker<'input>, &mut Self) -> CheckResult<()> + 'input,
     ) -> CheckResult<()> {
         let prepared = self.prepare_next(action)?;
         self.publish_next(prepared);
@@ -154,8 +154,8 @@ impl<'budget> Walk<'budget> {
 
     fn prepare_next(
         &mut self,
-        action: impl FnOnce(&mut Checker<'budget>, &mut Self) -> CheckResult<()> + 'budget,
-    ) -> CheckResult<Action<'budget>> {
+        action: impl FnOnce(&mut Checker<'input>, &mut Self) -> CheckResult<()> + 'input,
+    ) -> CheckResult<Action<'input>> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
         self.budget
@@ -176,7 +176,7 @@ impl<'budget> Walk<'budget> {
     }
 
     fn record(
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         span: Span,
         ty: &Ty,
@@ -210,7 +210,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn publish_next(&mut self, action: Action<'budget>) {
+    fn publish_next(&mut self, action: Action<'input>) {
         assert!(
             self.pending.capacity() > self.pending.len(),
             "prepared inference action slot"
@@ -252,7 +252,7 @@ struct Running<'checker, 'input> {
 impl Drop for Running<'_, '_> {
     fn drop(&mut self) {
         while let Some(mut transaction) = self.walk.transactions.pop() {
-            transaction.restore_after_stop(self.checker);
+            transaction.restore(self.checker);
         }
     }
 }

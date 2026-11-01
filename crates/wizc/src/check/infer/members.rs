@@ -51,7 +51,7 @@ impl Checker<'_> {
             }
             Resolved::Value(resolution, ty) => {
                 if let NameRes::Fn(id) = resolution {
-                    self.refuse_fn_value(id, None, name, span)?;
+                    self.reject_fn_value(id, None, name, span)?;
                 }
                 self.insert_name_resolution(expr, resolution)?;
                 ty
@@ -91,7 +91,7 @@ impl Checker<'_> {
                 materialize::error_type(self.budget)?
             }
             Resolved::MarkedImport => materialize::error_type(self.budget)?,
-            Resolved::AmbiguousBuiltin => {
+            Resolved::Ambiguous => {
                 self.error(
                     "ambiguous-name",
                     span,
@@ -193,7 +193,7 @@ impl Checker<'_> {
                 materialize::error_type(self.budget)?
             }
             other => {
-                self.refuse_resolved("unknown-field", name.span, &other, |budget, shown| {
+                self.reject_resolved("unknown-field", name.span, &other, |budget, shown| {
                     format_text(
                         budget,
                         format_args!("{shown} has no fields: functions are called with `()`"),
@@ -476,12 +476,12 @@ impl Checker<'_> {
         match self.value_def_to_resolved(def)? {
             Resolved::Value(resolution, ty) => {
                 if let NameRes::Fn(id) = resolution {
-                    self.refuse_fn_value(id, Some(module_name), &name.text, span)?;
+                    self.reject_fn_value(id, Some(module_name), &name.text, span)?;
                 }
                 self.insert_name_resolution(expr, resolution)?;
                 Ok(ty)
             }
-            Resolved::AmbiguousBuiltin => {
+            Resolved::Ambiguous => {
                 self.error(
                     "ambiguous-name",
                     span,
@@ -645,7 +645,7 @@ impl Checker<'_> {
             let result = materialize::struct_type(self.budget, id, args)?;
             let row = probe.fresh_row_in(self.budget, storage)?;
             let candidate = materialize::function_type(self.budget, fields, result, row)?;
-            let expected = self.u.resolve_detached_in(expected, self.budget)?;
+            let expected = self.unifier.resolve_detached_in(expected, self.budget)?;
             let result = probe.is_compatible_in(&candidate, &expected, self.budget, storage);
             let result = retire::finish(self.budget, expected, result);
             retire::finish(self.budget, candidate, result)
@@ -672,7 +672,7 @@ impl Checker<'_> {
             if let Ty::Fn(_, _, row) = &mut candidate {
                 *row = probe.fresh_row_in(self.budget, storage)?;
             }
-            let expected = self.u.resolve_detached_in(expected, self.budget)?;
+            let expected = self.unifier.resolve_detached_in(expected, self.budget)?;
             let result = probe.is_compatible_in(&candidate, &expected, self.budget, storage);
             let result = retire::finish(self.budget, expected, result);
             let result = retire::finish(self.budget, candidate, result);
@@ -746,7 +746,7 @@ impl Checker<'_> {
     }
 
     /// A function type has no place for an `inout` write-back, a `read` parameter's ownership or a bound's conformances.
-    fn refuse_fn_value(
+    fn reject_fn_value(
         &mut self,
         id: FnId,
         module: Option<&str>,
@@ -816,7 +816,7 @@ impl Checker<'_> {
         append_text(self.budget, &mut message, &mut capacity, "`")?;
         if let Some(help) = absent_value_in(self.budget, name)? {
             append_text(self.budget, &mut message, &mut capacity, help)?;
-        } else if let Some(enumeration) = self.variant_named(name)? {
+        } else if let Some(enumeration) = self.enum_with_variant(name)? {
             append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
             append_text(self.budget, &mut message, &mut capacity, enumeration)?;
             append_text(self.budget, &mut message, &mut capacity, ".")?;

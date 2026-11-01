@@ -2,14 +2,14 @@ use crate::compiler_control::materialize::Budget;
 
 use super::{CheckResult, Checker, Checkpoint, PreparedCheckpoint, probes};
 
-pub(super) struct PreparedTransaction<'checkpoint> {
-    checkpoint: Option<PreparedCheckpoint<'checkpoint>>,
+pub(super) struct PreparedTransaction<'input> {
+    checkpoint: Option<PreparedCheckpoint<'input>>,
     candidate: Option<probes::PreparedCandidate>,
 }
 
-impl<'checkpoint> PreparedTransaction<'checkpoint> {
+impl<'input> PreparedTransaction<'input> {
     pub(super) fn prepare_in(
-        checker: &Checker<'checkpoint>,
+        checker: &Checker<'input>,
         budget: &dyn Budget,
         enabled: bool,
     ) -> CheckResult<Self> {
@@ -24,7 +24,7 @@ impl<'checkpoint> PreparedTransaction<'checkpoint> {
     }
 
     pub(super) fn candidate_in(
-        checker: &mut Checker<'checkpoint>,
+        checker: &mut Checker<'input>,
         budget: &dyn Budget,
     ) -> CheckResult<Self> {
         let mut prepared = Self::prepare_in(checker, budget, true)?;
@@ -35,7 +35,7 @@ impl<'checkpoint> PreparedTransaction<'checkpoint> {
         Ok(prepared)
     }
 
-    pub(super) fn open(self, checker: &mut Checker<'checkpoint>) -> Transaction<'checkpoint> {
+    pub(super) fn open(self, checker: &mut Checker<'input>) -> Transaction<'input> {
         let checkpoint = self
             .checkpoint
             .map(|prepared| checker.open_checkpoint(prepared));
@@ -49,20 +49,20 @@ impl<'checkpoint> PreparedTransaction<'checkpoint> {
     }
 }
 
-pub(super) struct Transaction<'checkpoint> {
-    checkpoint: Option<Checkpoint<'checkpoint>>,
+pub(super) struct Transaction<'input> {
+    checkpoint: Option<Checkpoint<'input>>,
     enclosing_candidate: Option<probes::SuspendedCandidate>,
 }
 
-impl<'checkpoint> Transaction<'checkpoint> {
+impl<'input> Transaction<'input> {
     #[cfg(test)]
-    pub(super) fn new(checker: &mut Checker<'checkpoint>, enabled: bool) -> CheckResult<Self> {
+    pub(super) fn new(checker: &mut Checker<'input>, enabled: bool) -> CheckResult<Self> {
         let prepared = PreparedTransaction::prepare_in(checker, checker.budget, enabled)?;
         Ok(prepared.open(checker))
     }
 
     #[cfg(test)]
-    pub(super) fn candidate(checker: &mut Checker<'checkpoint>) -> CheckResult<Self> {
+    pub(super) fn candidate(checker: &mut Checker<'input>) -> CheckResult<Self> {
         let prepared = PreparedTransaction::candidate_in(checker, checker.budget)?;
         Ok(prepared.open(checker))
     }
@@ -71,7 +71,7 @@ impl<'checkpoint> Transaction<'checkpoint> {
         self.checkpoint.is_some()
     }
 
-    pub(super) fn restore_after_stop(&mut self, checker: &mut Checker<'checkpoint>) {
+    pub(super) fn restore(&mut self, checker: &mut Checker<'input>) {
         if let Some(checkpoint) = self.checkpoint.take() {
             if let Some(candidate) = self.enclosing_candidate.take() {
                 checker.probes.restore_candidate(candidate);
@@ -80,13 +80,13 @@ impl<'checkpoint> Transaction<'checkpoint> {
         }
     }
 
-    pub(super) fn rollback(&mut self, checker: &mut Checker<'checkpoint>) -> CheckResult<()> {
+    pub(super) fn rollback(&mut self, checker: &mut Checker<'input>) -> CheckResult<()> {
         self.prepare_settlement(checker, true)?;
-        self.restore_after_stop(checker);
+        self.restore(checker);
         Ok(())
     }
 
-    pub(super) fn commit(&mut self, checker: &mut Checker<'checkpoint>) -> CheckResult<()> {
+    pub(super) fn commit(&mut self, checker: &mut Checker<'input>) -> CheckResult<()> {
         self.prepare_settlement(checker, false)?;
         if let Some(checkpoint) = self.checkpoint.take() {
             if let Some(candidate) = self.enclosing_candidate.take() {
@@ -98,11 +98,7 @@ impl<'checkpoint> Transaction<'checkpoint> {
         Ok(())
     }
 
-    fn prepare_settlement(
-        &self,
-        checker: &Checker<'checkpoint>,
-        rollback: bool,
-    ) -> CheckResult<()> {
+    fn prepare_settlement(&self, checker: &Checker<'input>, rollback: bool) -> CheckResult<()> {
         if let Some(checkpoint) = &self.checkpoint {
             let work =
                 checker.settlement_work(checkpoint, rollback, self.enclosing_candidate.as_ref())?;
@@ -113,13 +109,13 @@ impl<'checkpoint> Transaction<'checkpoint> {
 }
 
 #[cfg(test)]
-pub(super) struct InferenceTxn<'checker, 'input> {
+pub(super) struct InferenceTransaction<'checker, 'input> {
     checker: &'checker mut Checker<'input>,
     transaction: Transaction<'input>,
 }
 
 #[cfg(test)]
-impl<'checker, 'input> InferenceTxn<'checker, 'input> {
+impl<'checker, 'input> InferenceTransaction<'checker, 'input> {
     pub(super) fn new(checker: &'checker mut Checker<'input>, enabled: bool) -> CheckResult<Self> {
         let transaction = Transaction::new(checker, enabled)?;
         Ok(Self {
@@ -143,7 +139,7 @@ impl<'checker, 'input> InferenceTxn<'checker, 'input> {
 }
 
 #[cfg(test)]
-impl<'input> std::ops::Deref for InferenceTxn<'_, 'input> {
+impl<'input> std::ops::Deref for InferenceTransaction<'_, 'input> {
     type Target = Checker<'input>;
     fn deref(&self) -> &Self::Target {
         self.checker
@@ -151,16 +147,16 @@ impl<'input> std::ops::Deref for InferenceTxn<'_, 'input> {
 }
 
 #[cfg(test)]
-impl std::ops::DerefMut for InferenceTxn<'_, '_> {
+impl std::ops::DerefMut for InferenceTransaction<'_, '_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.checker
     }
 }
 
 #[cfg(test)]
-impl Drop for InferenceTxn<'_, '_> {
+impl Drop for InferenceTransaction<'_, '_> {
     fn drop(&mut self) {
-        self.transaction.restore_after_stop(self.checker);
+        self.transaction.restore(self.checker);
     }
 }
 

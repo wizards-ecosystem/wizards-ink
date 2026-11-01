@@ -9,7 +9,7 @@ use crate::span::Span;
 use super::CheckResult;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Seg {
+pub(super) enum Seg {
     Field(String),
     Index,
 }
@@ -18,7 +18,7 @@ pub enum Seg {
 pub(super) struct AccessPath {
     storage: StorageRoot,
     name: String,
-    segs: Vec<Seg>,
+    segments: Vec<Seg>,
 }
 
 #[derive(Clone, Copy)]
@@ -52,16 +52,16 @@ impl<'budget> Exclusivity<'budget> {
     }
 
     pub(super) fn path(&self, mut expr: ExprId) -> CheckResult<Option<AccessPath>> {
-        let mut segs = Vec::new();
+        let mut segments = Vec::new();
         let mut capacity = 0;
         loop {
             self.budget.work(1)?;
             match &self.ast.expr(expr).kind {
                 ExprKind::Name(name) => {
                     self.budget.work(
-                        u64::try_from(segs.len()).map_err(|_| self.budget.overflow_error())?,
+                        u64::try_from(segments.len()).map_err(|_| self.budget.overflow_error())?,
                     )?;
-                    segs.reverse();
+                    segments.reverse();
                     self.budget.lookup(4)?;
                     let Some(storage) = self.tables.storage_roots.get(&expr).copied() else {
                         return Ok(None);
@@ -70,7 +70,7 @@ impl<'budget> Exclusivity<'budget> {
                     let path = AccessPath {
                         storage,
                         name: copy_text(self.budget, name)?,
-                        segs,
+                        segments,
                     };
                     self.budget.poll()?;
                     return Ok(Some(path));
@@ -78,12 +78,12 @@ impl<'budget> Exclusivity<'budget> {
                 ExprKind::Field { base, name, .. } => {
                     self.budget.nodes(1)?;
                     let segment = Seg::Field(copy_text(self.budget, &name.text)?);
-                    self.push(&mut segs, &mut capacity, segment)?;
+                    self.push(&mut segments, &mut capacity, segment)?;
                     expr = *base;
                 }
                 ExprKind::Index { base, .. } => {
                     self.budget.nodes(1)?;
-                    self.push(&mut segs, &mut capacity, Seg::Index)?;
+                    self.push(&mut segments, &mut capacity, Seg::Index)?;
                     expr = *base;
                 }
                 _ => return Ok(None),
@@ -119,7 +119,8 @@ impl<'budget> Exclusivity<'budget> {
             self.budget.work(1)?;
             for right in &held[index + 1..] {
                 self.budget.work(1)?;
-                if left.storage == right.storage && !disjoint(self.budget, &left.segs, &right.segs)?
+                if left.storage == right.storage
+                    && !disjoint(self.budget, &left.segments, &right.segments)?
                 {
                     let diagnostic = retire::diagnostic(
                         self.budget,
@@ -218,11 +219,11 @@ impl<'budget> Exclusivity<'budget> {
     ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
         let mut hits: Vec<(StorageRoot, String)> = Vec::new();
         let mut capacity = 0;
-        self.accesses(expr, &mut |root, _name, segs| {
+        self.accesses(expr, &mut |root, _name, segments| {
             let mut matching = None;
             for taken in held {
                 self.budget.work(1)?;
-                if taken.storage == root && !disjoint(self.budget, &taken.segs, segs)? {
+                if taken.storage == root && !disjoint(self.budget, &taken.segments, segments)? {
                     matching = Some(taken);
                     break;
                 }
@@ -305,7 +306,7 @@ impl<'budget> Exclusivity<'budget> {
                 }
                 ExprKind::Field { .. } | ExprKind::Index { .. } => {
                     if let Some(path) = self.path(expr)? {
-                        f(path.storage, &path.name, &path.segs)?;
+                        f(path.storage, &path.name, &path.segments)?;
                         self.step(&mut pending, &mut capacity, Access::Path(expr))?;
                     } else {
                         self.children(expr, &mut pending, &mut capacity)?;
@@ -340,11 +341,11 @@ impl<'budget> Exclusivity<'budget> {
     }
 }
 
-fn disjoint(budget: &dyn Budget, a: &[Seg], b: &[Seg]) -> CheckResult<bool> {
-    for (a, b) in a.iter().zip(b) {
+fn disjoint(budget: &dyn Budget, left: &[Seg], right: &[Seg]) -> CheckResult<bool> {
+    for (left, right) in left.iter().zip(right) {
         budget.work(1)?;
-        if let (Seg::Field(a), Seg::Field(b)) = (a, b)
-            && !text_eq(budget, a, b)?
+        if let (Seg::Field(left), Seg::Field(right)) = (left, right)
+            && !text_eq(budget, left, right)?
         {
             return Ok(true);
         }

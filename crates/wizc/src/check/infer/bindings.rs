@@ -139,8 +139,8 @@ impl Checker<'_> {
         )
     }
 
-    pub(super) fn fn_field(&mut self, recv: &Ty, name: &str) -> CheckResult<Option<(u32, Ty)>> {
-        let Ty::Struct(id, ref args) = self.shallow(recv)? else {
+    pub(super) fn fn_field(&mut self, receiver: &Ty, name: &str) -> CheckResult<Option<(u32, Ty)>> {
+        let Ty::Struct(id, ref args) = self.shallow(receiver)? else {
             return Ok(None);
         };
         for (index, (field_name, field)) in self.world.struct_info(id).fields.iter().enumerate() {
@@ -181,7 +181,7 @@ impl Checker<'_> {
         })
     }
 
-    pub(super) fn refuse_resolved(
+    pub(super) fn reject_resolved(
         &mut self,
         code: &'static str,
         span: Span,
@@ -759,7 +759,7 @@ impl Checker<'_> {
                 }
                 self.budget.nodes(1)?;
                 let storage = self.bodies[body].storage;
-                let at = u32::try_from(self.bodies[body].captures.len())
+                let position = u32::try_from(self.bodies[body].captures.len())
                     .map_err(|_| self.budget.overflow_error())?;
                 let budget = self.budget;
                 let prepared = self.bodies.prepare_push_in(
@@ -776,7 +776,7 @@ impl Checker<'_> {
                         mutability,
                     })
                 })?;
-                at
+                position
             };
             source = CaptureSource::Capture(index);
         }

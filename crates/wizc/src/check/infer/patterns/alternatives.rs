@@ -1,10 +1,12 @@
+use std::rc::Rc;
+
 use crate::ast::PatId;
 use crate::check::infer::CheckResult;
 use crate::check::types::Ty;
 use crate::compiler_control::materialize::{Budget, copy_text, format_text, text_eq};
 use crate::span::Span;
 
-use super::{Patterns, Shared, Step, push_node};
+use super::{Patterns, SharedBindings, Step, push_node};
 
 struct NamedBinding {
     name: String,
@@ -19,7 +21,7 @@ pub(super) struct Frame {
     current: Vec<NamedBinding>,
     current_capacity: u64,
     first: Option<Vec<NamedBinding>>,
-    shared: Shared,
+    shared: SharedBindings,
 }
 
 impl Patterns<'_, '_> {
@@ -27,7 +29,7 @@ impl Patterns<'_, '_> {
         &mut self,
         alts: Vec<PatId>,
         expected: Ty,
-        shared: Shared,
+        shared: SharedBindings,
     ) -> CheckResult<()> {
         self.checker.budget.work(1)?;
         let mut remaining = alts.into_iter();
@@ -90,7 +92,7 @@ impl Patterns<'_, '_> {
                 }
             }
             self.checker.budget.nodes(1)?;
-            frame.shared = Some(std::rc::Rc::new(bindings));
+            frame.shared = Some(Rc::new(bindings));
             frame.first = Some(std::mem::take(&mut frame.current));
             frame.current_capacity = 0;
         }

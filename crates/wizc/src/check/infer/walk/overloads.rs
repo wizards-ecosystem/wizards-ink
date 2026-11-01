@@ -31,7 +31,7 @@ struct Overload {
     expected: Option<Ty>,
 }
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn overload(
         &mut self,
         expr: ExprId,
@@ -45,14 +45,14 @@ impl<'budget> Walk<'budget> {
             let first = match args.first() {
                 Some(arg) if arg.label.is_none() => Some(0),
                 _ => {
-                    if let Ok(found) = checker.labelled_first(&name, &args)? {
+                    if let Ok(found) = checker.labeled_first(&name, &args)? {
                         found.map(|found| {
                             args.iter()
                                 .position(|arg| std::ptr::eq(arg, found))
                                 .expect("the selected argument")
                         })
                     } else {
-                        refuse_overload_labels(checker, &name, span)?;
+                        reject_overload_labels(checker, &name, span)?;
                         walk.abandon_call(args)?;
                         return Ok(());
                     }
@@ -85,7 +85,7 @@ impl<'budget> Walk<'budget> {
                     walk.argument(expr, None, false)?;
                 }
             } else {
-                refuse_overload_without_first(checker, &state.name, span)?;
+                reject_overload_without_first(checker, &state.name, span)?;
                 walk.commit(checker, scope)?;
                 walk.abandon_call(materialize::copy_args(checker.budget, &state.call.args)?)?;
             }
@@ -139,7 +139,7 @@ impl<'budget> Walk<'budget> {
                 first
             };
             let Some(first) = first else {
-                refuse_named_overload_without_first(checker, &name, span)?;
+                reject_named_overload_without_first(checker, &name, span)?;
                 walk.abandon_call(args)?;
                 return Ok(());
             };
@@ -321,7 +321,7 @@ impl<'budget> Walk<'budget> {
                     }
                     [] => {
                         walk.commit(checker, scope)?;
-                        refuse_named_overload(checker, &first_ty, &name, span)?;
+                        reject_named_overload(checker, &first_ty, &name, span)?;
                         walk.result(materialize::error_type(walk.budget)?)?;
                         walk.ignored_arguments(materialize::without_arg(
                             checker.budget,
@@ -393,7 +393,7 @@ impl<'budget> Walk<'budget> {
 
     fn overload_selected(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: Overload,
         first_ty: &Ty,
         unresolved: bool,
@@ -477,7 +477,7 @@ impl<'budget> Walk<'budget> {
 
     fn ambiguous_functions(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: &Overload,
         first_ty: &Ty,
         unresolved: bool,
@@ -506,7 +506,7 @@ impl<'budget> Walk<'budget> {
 
     fn overload_builtin(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: Overload,
         id: BuiltinId,
         first_ty: &Ty,
@@ -542,7 +542,7 @@ impl<'budget> Walk<'budget> {
 
     fn builtin_after_first(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         call: CallInput,
         name: &str,
         id: BuiltinId,
@@ -675,7 +675,7 @@ impl Checker<'_> {
     }
 }
 
-fn refuse_overload_labels(checker: &mut Checker<'_>, name: &str, span: Span) -> CheckResult<()> {
+fn reject_overload_labels(checker: &mut Checker<'_>, name: &str, span: Span) -> CheckResult<()> {
     checker.error(
         "ambiguous-call",
         span,
@@ -685,7 +685,7 @@ fn refuse_overload_labels(checker: &mut Checker<'_>, name: &str, span: Span) -> 
     )
 }
 
-fn refuse_overload_without_first(
+fn reject_overload_without_first(
     checker: &mut Checker<'_>,
     name: &str,
     span: Span,
@@ -699,7 +699,7 @@ fn refuse_overload_without_first(
     )
 }
 
-fn refuse_named_overload_without_first(
+fn reject_named_overload_without_first(
     checker: &mut Checker<'_>,
     name: &str,
     span: Span,
@@ -713,7 +713,7 @@ fn refuse_named_overload_without_first(
     )
 }
 
-fn refuse_named_overload(
+fn reject_named_overload(
     checker: &mut Checker<'_>,
     first_ty: &Ty,
     name: &str,

@@ -51,7 +51,7 @@ impl Checker<'_> {
         self.budget.work(1)?;
         let world = self.world;
         Ok(match def {
-            ValueDef::Fns(set) if set.len() != 1 => Resolved::AmbiguousBuiltin,
+            ValueDef::Fns(set) if set.len() != 1 => Resolved::Ambiguous,
             ValueDef::Fns(set) => {
                 let id = set[0];
                 let info = world.fn_info(id);
@@ -88,7 +88,7 @@ impl Checker<'_> {
                         self.function_type(params, return_type, row)?,
                     )
                 } else {
-                    Resolved::AmbiguousBuiltin
+                    Resolved::Ambiguous
                 }
             }
             ValueDef::Variant(enumeration, index) => {
@@ -115,7 +115,7 @@ impl Checker<'_> {
         )
     }
 
-    pub(super) fn labelled_first<'args>(
+    pub(super) fn labeled_first<'args>(
         &self,
         name: &str,
         args: &'args [ast::Arg],
@@ -237,7 +237,7 @@ impl Checker<'_> {
             if world.prelude_fns.contains_key(name)
                 && !matches!(def, ValueDef::Builtins(set) if set.is_empty())
             {
-                return Ok(Resolved::AmbiguousBuiltin);
+                return Ok(Resolved::Ambiguous);
             }
             return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
         }

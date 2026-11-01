@@ -11,10 +11,10 @@ use crate::span::Span;
 use super::Walk;
 use super::methods::{Method, MethodInput};
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn method_choice(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         mut state: Method,
         field: Option<(u32, Ty)>,
         field_probe: Option<&ProbeOutcome>,
@@ -50,9 +50,9 @@ impl<'budget> Walk<'budget> {
 
         state.candidates = candidates;
         self.method_fallback(
-            state.probe(checker.budget, checker.copy_ty(&state.recv_ty)?)?,
+            state.probe(checker.budget, checker.copy_ty(&state.receiver_ty)?)?,
             copy_text(checker.budget, &state.input.name.text)?,
-            checker.copy_ty(&state.recv_ty)?,
+            checker.copy_ty(&state.receiver_ty)?,
             materialize::sequence(checker.budget, &state.candidates, |target| Ok(*target))?,
             move |checker, walk, shadowed| {
                 if let Some(target) = shadowed {
@@ -69,7 +69,7 @@ impl<'budget> Walk<'budget> {
     }
 
     fn ambiguous_field_call(
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: &Method,
         field_ty: &Ty,
         viable_candidates: &[CallTarget],
@@ -77,8 +77,8 @@ impl<'budget> Walk<'budget> {
         let name = &state.input.name;
         let args = state.input.call.args.as_ref();
         let optional = state.input.syntax.optional;
-        let recv_ty = &state.recv_ty;
-        let shown = checker.show(recv_ty)?;
+        let receiver_ty = &state.receiver_ty;
+        let shown = checker.show(receiver_ty)?;
         let shown_field = checker.show(field_ty)?;
 
         let diagnostic = shown.retire_in(checker.budget, |shown| {
@@ -116,7 +116,7 @@ impl<'budget> Walk<'budget> {
 
     fn method_selected(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         state: Method,
         field: Option<(u32, Ty)>,
     ) -> CheckResult<()> {
@@ -129,7 +129,12 @@ impl<'budget> Walk<'budget> {
                     self.finish_method_call(expr, optional)?;
                     self.method_field(input.call, index, ty)?;
                 } else {
-                    self.unknown_method(checker, &input, &state.recv_ty, state.map_place.as_ref())?;
+                    self.unknown_method(
+                        checker,
+                        &input,
+                        &state.receiver_ty,
+                        state.map_place.as_ref(),
+                    )?;
                 }
             }
             [target] => {
@@ -140,7 +145,7 @@ impl<'budget> Walk<'budget> {
                     materialize::copy_args(checker.budget, &input.call.args)?,
                     MethodReceiver {
                         expr: input.base,
-                        ty: state.recv_ty,
+                        ty: state.receiver_ty,
                         optional,
                     },
                     input.call.span,
@@ -185,12 +190,12 @@ impl<'budget> Walk<'budget> {
 
     fn unknown_method(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         input: &MethodInput,
-        recv_ty: &Ty,
+        receiver_ty: &Ty,
         map_place: Option<&(Ty, bool)>,
     ) -> CheckResult<()> {
-        let shown = checker.show(recv_ty)?;
+        let shown = checker.show(receiver_ty)?;
         shown.retire_in(checker.budget, |shown| {
             let mut message = String::new();
             let mut capacity = 0;
@@ -226,7 +231,7 @@ impl<'budget> Walk<'budget> {
                     )?;
                 }
                 None => {
-                    if let Some(suggestion) = checker.suggest_for(&input.name.text, recv_ty)? {
+                    if let Some(suggestion) = checker.suggest_for(&input.name.text, receiver_ty)? {
                         append_format(
                             checker.budget,
                             &mut message,

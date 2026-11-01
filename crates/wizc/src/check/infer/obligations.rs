@@ -85,7 +85,7 @@ impl Operator {
     }
 
     /// The diagnostic code and message for an operand type the operator does not take.
-    pub(super) fn refusal(
+    pub(super) fn rejection(
         self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -383,15 +383,15 @@ impl Obligations {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Context<'lookups> {
-    pub(super) lookups: Option<&'lookups crate::check::definitions::LookupRecorder>,
-    pub(super) budget: &'lookups dyn Budget,
-    pub(super) world: &'lookups World,
+pub(super) struct Context<'input> {
+    pub(super) lookups: Option<&'input crate::check::definitions::LookupRecorder>,
+    pub(super) budget: &'input dyn Budget,
+    pub(super) world: &'input World,
     pub(super) module: ModuleId,
-    pub(super) unifier: &'lookups Unifier,
-    pub(super) bounds: &'lookups [TraitSet],
-    pub(super) witnesses: &'lookups [BoundWitness],
-    pub(super) names: &'lookups [String],
+    pub(super) unifier: &'input Unifier,
+    pub(super) bounds: &'input [TraitSet],
+    pub(super) witnesses: &'input [BoundWitness],
+    pub(super) names: &'input [String],
 }
 
 impl Context<'_> {
@@ -441,7 +441,7 @@ impl Context<'_> {
                     };
                     let shown = display_prepaid_in(&ty, &named, self.budget)?;
                     let diagnostic = shown.retire_in(self.budget, |shown| {
-                        let (code, message) = operator.refusal(self.budget, &ty, shown)?;
+                        let (code, message) = operator.rejection(self.budget, &ty, shown)?;
                         self.error(code, span, &message)
                     })?;
                     self.append(&mut diagnostics, diagnostic)?;
@@ -755,17 +755,17 @@ impl Context<'_> {
         if !args.is_empty() {
             append_text(self.budget, &mut wanted, &mut capacity, ">")?;
         }
-        let refusal = match self.world.json_interface() {
+        let rejection = match self.world.json_interface() {
             Some(json) if json == interface && !matches!(subject, Ty::Param(_)) => {
                 let mut seen = Vec::new();
-                Some(self.json_refusal(subject, None, &mut seen)?)
+                Some(self.json_rejection(subject, None, &mut seen)?)
             }
             _ => None,
         };
         let shown = display_prepaid_in(subject, &named, self.budget)?;
         let diagnostic = shown.retire_in(self.budget, |shown| {
-            let detail = if let Some(refusal) = refusal {
-                refusal
+            let detail = if let Some(rejection) = rejection {
+                rejection
             } else if matches!(subject, Ty::Param(_)) {
                 format_text(
                     self.budget,
@@ -792,7 +792,7 @@ impl Context<'_> {
     }
 
     /// What keeps `ty` from having a JSON encoding; `at` says how the part was reached, as `App.run`.
-    fn json_refusal(
+    fn json_rejection(
         &self,
         ty: &Ty,
         at: Option<String>,
@@ -847,7 +847,7 @@ impl Context<'_> {
                     );
                 }
                 if !self.has_json_codec(value)? {
-                    return self.json_refusal(value, None, seen);
+                    return self.json_rejection(value, None, seen);
                 }
                 return format_text(
                     self.budget,
@@ -858,19 +858,19 @@ impl Context<'_> {
             }
             Ty::List(element) => {
                 if !self.has_json_codec(element)? {
-                    return self.json_refusal(element, None, seen);
+                    return self.json_rejection(element, None, seen);
                 }
                 "a list"
             }
             Ty::Struct(id, args) => {
-                if let Some(refusal) = self.json_struct_refusal(&part, *id, args, seen)? {
-                    return Ok(refusal);
+                if let Some(rejection) = self.json_struct_rejection(&part, *id, args, seen)? {
+                    return Ok(rejection);
                 }
                 "a struct"
             }
             Ty::Enum(id, args) => {
-                if let Some(refusal) = self.json_enum_refusal(&part, *id, args, seen)? {
-                    return Ok(refusal);
+                if let Some(rejection) = self.json_enum_rejection(&part, *id, args, seen)? {
+                    return Ok(rejection);
                 }
                 "an enum"
             }
@@ -884,7 +884,7 @@ impl Context<'_> {
         )
     }
 
-    fn json_struct_refusal(
+    fn json_struct_rejection(
         &self,
         part: &str,
         id: StructId,
@@ -914,14 +914,14 @@ impl Context<'_> {
             seen.push(head);
             for arg in args {
                 if !self.has_json_codec(arg)? {
-                    return self.json_refusal(arg, None, seen).map(Some);
+                    return self.json_rejection(arg, None, seen).map(Some);
                 }
             }
             for (field, field_ty) in &info.fields {
                 let actual = field_ty.instantiate_for(&Controlled(self.budget), args)?;
                 if !self.has_json_codec(&actual)? {
                     let at = format_text(self.budget, format_args!("`{}.{field}`", info.name))?;
-                    return self.json_refusal(&actual, Some(at), seen).map(Some);
+                    return self.json_rejection(&actual, Some(at), seen).map(Some);
                 }
             }
         }
@@ -929,7 +929,7 @@ impl Context<'_> {
         Ok(None)
     }
 
-    fn json_enum_refusal(
+    fn json_enum_rejection(
         &self,
         part: &str,
         id: EnumId,
@@ -952,7 +952,7 @@ impl Context<'_> {
             seen.push(head);
             for arg in args {
                 if !self.has_json_codec(arg)? {
-                    return self.json_refusal(arg, None, seen).map(Some);
+                    return self.json_rejection(arg, None, seen).map(Some);
                 }
             }
             for (variant, payload) in &info.variants {
@@ -963,7 +963,7 @@ impl Context<'_> {
                             self.budget,
                             format_args!("the payload of `{}.{variant}`", info.name),
                         )?;
-                        return self.json_refusal(&actual, Some(at), seen).map(Some);
+                        return self.json_rejection(&actual, Some(at), seen).map(Some);
                     }
                 }
             }

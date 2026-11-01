@@ -20,7 +20,6 @@ mod suggestions;
 mod transactions;
 mod walk;
 
-pub use exclusivity::Seg;
 pub(super) use resources::{PreparedDiagnosticCapacity, TableStorage};
 
 use std::collections::{HashMap, HashSet};
@@ -221,7 +220,7 @@ enum Resolved {
     Module(ModuleId),
     /// A name an import whose path did not resolve would have bound ([ADR-0119]).
     MarkedImport,
-    AmbiguousBuiltin,
+    Ambiguous,
     Unknown,
 }
 
@@ -360,9 +359,9 @@ impl<'input> Checker<'input> {
         let bindings_start = tables.bindings.len();
         let tables = Journal::new(tables);
         let bodies = Journal::default();
-        let u = Unifier::new_in(budget)?;
+        let unifier = Unifier::new_in(budget)?;
         let probes = Probes::default();
-        let resources = InferenceResources::new(&u, &tables, &bodies, &probes);
+        let resources = InferenceResources::new(&unifier, &tables, &bodies, &probes);
         Ok(Self {
             lookup_dependencies: None,
             derived_body: false,
@@ -376,7 +375,7 @@ impl<'input> Checker<'input> {
             table_storage,
             resources,
             tables,
-            u,
+            unifier,
             bodies,
             generic_names,
             param_bounds,
@@ -468,7 +467,7 @@ impl<'input> Checker<'input> {
                 unifier_storage: &self.resources.unifier,
                 world: self.world,
                 module: self.module_id,
-                unifier: &mut self.u,
+                unifier: &mut self.unifier,
                 bounds: &self.param_bounds,
                 witnesses: self.recovery_witnesses.as_deref().unwrap_or(self.witnesses),
                 names: &self.generic_names,
@@ -482,7 +481,7 @@ impl<'input> Checker<'input> {
         check: impl FnOnce(&mut Self) -> CheckResult<()>,
     ) -> CheckResult<ProbeOutcome> {
         let context = self.begin_probe()?;
-        let mut transaction = transactions::InferenceTxn::candidate(self)?;
+        let mut transaction = transactions::InferenceTransaction::candidate(self)?;
         check(&mut transaction)?;
         let result = transaction.finish_probe(context)?;
         transaction.rollback()?;
@@ -578,7 +577,7 @@ impl<'input> Checker<'input> {
             budget: self.budget,
             world: self.world,
             module: self.module_id,
-            unifier: &self.u,
+            unifier: &self.unifier,
             bounds: &self.param_bounds,
             witnesses: self.active_witnesses(),
             names: &self.generic_names,
@@ -615,17 +614,17 @@ impl<'input> Checker<'input> {
         Ok(())
     }
 
-    fn dot_candidates(&self, name: &str, recv_ty: &Ty) -> CheckResult<Vec<CallTarget>> {
-        self.dot_candidates_for_use(name, recv_ty, ReceiverUse::Any)
+    fn dot_candidates(&self, name: &str, receiver_ty: &Ty) -> CheckResult<Vec<CallTarget>> {
+        self.dot_candidates_for_use(name, receiver_ty, ReceiverUse::Any)
     }
 
     fn dot_candidates_for_use(
         &self,
         name: &str,
-        recv_ty: &Ty,
+        receiver_ty: &Ty,
         receiver_use: ReceiverUse,
     ) -> CheckResult<Vec<CallTarget>> {
-        let receiver = self.known(recv_ty)?;
+        let receiver = self.known(receiver_ty)?;
         if let Ty::Param(param) = receiver {
             let found = self.requirement_candidates(name, param, receiver_use)?;
             if !found.is_empty() {
@@ -885,7 +884,7 @@ inference_checker! {
     state {
         module_id: ModuleId => Cloned,
         tables: Journal<ModuleTables> => Journaled,
-        u: Unifier => Unified,
+        unifier: Unifier => Unified,
         bodies: Journal<Vec<BodyContext>> => Journaled,
         generic_names: Vec<String> => Cloned,
         param_bounds: Vec<TraitSet> => Cloned,

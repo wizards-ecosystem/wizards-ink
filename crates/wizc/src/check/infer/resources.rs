@@ -199,13 +199,13 @@ pub(super) struct InferenceResources {
 
 impl InferenceResources {
     pub(super) fn new(
-        u: &Unifier,
+        unifier: &Unifier,
         tables: &Journal<ModuleTables>,
         bodies: &Journal<Vec<BodyContext>>,
         probes: &Probes,
     ) -> Self {
         Self {
-            unifier: UnifierStorage::new(u),
+            unifier: UnifierStorage::new(unifier),
             tables: JournalStorage::new(tables),
             bodies: JournalStorage::new(bodies),
             probes: super::probes::ProbeStorage::new(probes),

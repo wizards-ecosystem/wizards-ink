@@ -13,7 +13,7 @@ use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, 
 
 use super::obligations::Requirement;
 use super::resources::TableStorage;
-use super::transactions::InferenceTxn;
+use super::transactions::InferenceTransaction;
 
 #[derive(Clone, Copy)]
 enum MemberFit {
@@ -317,7 +317,7 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
 }
 
 fn leave_early(checker: &mut Checker<'_>, after: usize) -> Result<(), ()> {
-    let mut transaction = InferenceTxn::new(checker, true).unwrap();
+    let mut transaction = InferenceTransaction::new(checker, true).unwrap();
     for step in 0..6 {
         mutate(&mut transaction, step);
         if step == after {
@@ -458,7 +458,7 @@ fn source_fact_transaction(
             },
         )
         .unwrap();
-    let mut transaction = InferenceTxn::new(&mut checker, true).unwrap();
+    let mut transaction = InferenceTransaction::new(&mut checker, true).unwrap();
     budget.arm(target);
     let result = catch_unwind(AssertUnwindSafe(|| -> CheckResult<()> {
         transaction.push_inout_type(ExprId(0), 0, source_ty.copy_in(budget)?)?;
@@ -638,7 +638,7 @@ fn unwinding_a_transaction_restores_open_bodies_and_scopes() {
     with_pair(|checker, untouched| {
         for after in 0..6 {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut transaction = InferenceTxn::new(checker, true).unwrap();
+                let mut transaction = InferenceTransaction::new(checker, true).unwrap();
                 for step in 0..=after {
                     mutate(&mut transaction, step);
                 }
@@ -654,10 +654,10 @@ fn unwinding_a_transaction_restores_open_bodies_and_scopes() {
 fn nested_commits_remain_owned_by_the_outer_transaction() {
     with_pair(|checker, untouched| {
         {
-            let mut outer = InferenceTxn::new(checker, true).unwrap();
+            let mut outer = InferenceTransaction::new(checker, true).unwrap();
             mutate(&mut outer, 0);
             for step in 1..6 {
-                let mut inner = InferenceTxn::new(&mut outer, true).unwrap();
+                let mut inner = InferenceTransaction::new(&mut outer, true).unwrap();
                 mutate(&mut inner, step);
                 inner.commit().unwrap();
             }
@@ -670,10 +670,10 @@ fn nested_commits_remain_owned_by_the_outer_transaction() {
 fn an_inner_rollback_preserves_the_committed_parent() {
     with_pair(|checker, expected| {
         {
-            let mut outer = InferenceTxn::new(checker, true).unwrap();
+            let mut outer = InferenceTransaction::new(checker, true).unwrap();
             mutate(&mut outer, 0);
             {
-                let mut inner = InferenceTxn::new(&mut outer, true).unwrap();
+                let mut inner = InferenceTransaction::new(&mut outer, true).unwrap();
                 for step in 1..6 {
                     mutate(&mut inner, step);
                 }
@@ -749,7 +749,7 @@ fn nested_transactions_retain_the_enclosing_candidate_history_without_copying() 
                 let types = probe.tainted_expr_tys.as_ptr();
                 for _ in 0..64 {
                     {
-                        let mut inner = InferenceTxn::new(outer, true).unwrap();
+                        let mut inner = InferenceTransaction::new(outer, true).unwrap();
                         let budget = inner.budget;
                         inner.probes.potential(budget)?;
                     }
@@ -1251,7 +1251,7 @@ fn ordinary_failure_after_inout_fact_publication_restores_the_original_call() {
         )
         .unwrap();
     let result = (|| -> CheckResult<()> {
-        let mut transaction = InferenceTxn::new(&mut checker, true)?;
+        let mut transaction = InferenceTransaction::new(&mut checker, true)?;
         transaction.push_inout_type(ExprId(0), 0, materialize::int_type(&budget)?)?;
         let pending = transaction.inout_types[0].copy_in(&budget)?;
         transaction.publish_inout_source(pending)?;

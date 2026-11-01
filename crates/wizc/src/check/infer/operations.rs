@@ -196,7 +196,7 @@ impl Checker<'_> {
                     other => {
                         let shown = self.show_resolved(&other)?;
                         shown.retire_in(self.budget, |shown| {
-                            self.refuse_operator(operator, &other, shown, span)
+                            self.reject_operator(operator, &other, shown, span)
                         })?;
                         materialize::error_type
                     }
@@ -213,7 +213,7 @@ impl Checker<'_> {
                 other => {
                     let shown = self.show_resolved(&other)?;
                     shown.retire_in(self.budget, |shown| {
-                        self.refuse_operator(Operator::Bitwise(op.spelling()), &other, shown, span)
+                        self.reject_operator(Operator::Bitwise(op.spelling()), &other, shown, span)
                     })?;
                     materialize::error_type
                 }
@@ -267,7 +267,7 @@ impl Checker<'_> {
         self.hole_root()
     }
 
-    pub(super) fn refuse_unary(
+    pub(super) fn reject_unary(
         &mut self,
         operator: Operator,
         ty: &Ty,
@@ -275,19 +275,19 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         let shown = self.show(ty)?;
         shown.retire_in(self.budget, |shown| {
-            self.refuse_operator(operator, ty, shown, span)
+            self.reject_operator(operator, ty, shown, span)
         })?;
         materialize::error_type(self.budget)
     }
 
-    pub(super) fn refuse_operator(
+    pub(super) fn reject_operator(
         &mut self,
         operator: Operator,
         ty: &Ty,
         shown: &str,
         span: Span,
     ) -> CheckResult<()> {
-        let (code, message) = operator.refusal(self.budget, ty, shown)?;
+        let (code, message) = operator.rejection(self.budget, ty, shown)?;
         self.error(code, span, message)
     }
 
@@ -424,7 +424,7 @@ impl Checker<'_> {
             Ty::Never => materialize::never_type(self.budget)?,
             Ty::Error => materialize::error_type(self.budget)?,
             other => {
-                self.refuse_resolved("unknown-field", name.span, &other, |budget, shown| {
+                self.reject_resolved("unknown-field", name.span, &other, |budget, shown| {
                     format_text(budget, format_args!("{shown} has no fields"))
                 })?
             }
@@ -497,7 +497,7 @@ impl Checker<'_> {
             (_, Ty::Never) => materialize::never_type(self.budget)?,
             (_, Ty::Error) => materialize::error_type(self.budget)?,
             (true, other) => {
-                self.refuse_resolved("inout-for-list", span, other, |budget, shown| {
+                self.reject_resolved("inout-for-list", span, other, |budget, shown| {
                     format_text(
                         budget,
                         format_args!("mutating iteration needs a mutable List place, not {shown}"),
@@ -519,7 +519,7 @@ impl Checker<'_> {
                 materialize::int_type(self.budget)?
             }
             (false, other) => {
-                self.refuse_resolved("not-iterable", span, other, |budget, shown| {
+                self.reject_resolved("not-iterable", span, other, |budget, shown| {
                     format_text(
                         budget,
                         format_args!(

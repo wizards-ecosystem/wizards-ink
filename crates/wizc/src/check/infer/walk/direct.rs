@@ -15,7 +15,7 @@ pub(super) struct DirectCall {
     pub(super) expected: Option<Ty>,
 }
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn ignored_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
         for arg in args.into_iter().rev() {
             self.discard()?;
@@ -74,7 +74,7 @@ impl<'budget> Walk<'budget> {
                         Resolved::StructVariants(structure, _) => {
                             walk.struct_call(expr, structure, args, span, expected)?;
                         }
-                        _ => walk.refuse_update(checker, args, span)?,
+                        _ => walk.reject_update(checker, args, span)?,
                     }
                     return Ok(());
                 }
@@ -92,7 +92,7 @@ impl<'budget> Walk<'budget> {
                 args
             };
             if update {
-                return walk.refuse_update(checker, args, span);
+                return walk.reject_update(checker, args, span);
             }
             if checker.const_mode
                 && (!matches!(
@@ -172,7 +172,7 @@ impl<'budget> Walk<'budget> {
 
     fn named_call(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         name: String,
         call: DirectCall,
     ) -> CheckResult<Option<DirectCall>> {
@@ -235,7 +235,7 @@ impl<'budget> Walk<'budget> {
                     self.function_call(expr, CallTarget::Builtin(id), args, None, span, expected)?;
                 }
             }
-            Resolved::AmbiguousBuiltin => {
+            Resolved::Ambiguous => {
                 if checker.const_mode {
                     self.result(checker.const_call_error(span)?)?;
                 } else {
@@ -270,7 +270,7 @@ impl<'budget> Walk<'budget> {
 
     fn function_value_call(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         params: &[Ty],
         return_type: Ty,
@@ -337,7 +337,7 @@ impl<'budget> Walk<'budget> {
 
     fn receiverless_requirement_call(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         name: &str,
         call: DirectCall,
     ) -> CheckResult<Option<DirectCall>> {

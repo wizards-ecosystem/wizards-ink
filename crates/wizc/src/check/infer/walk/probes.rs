@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::ast::{self, ExprId};
 use crate::check::CallTarget;
 use crate::check::infer::probes::ProbeOutcome;
@@ -28,7 +30,7 @@ pub(super) struct Scope(usize);
 #[derive(Clone)]
 pub(super) struct CallInput {
     pub(super) expr: ExprId,
-    pub(super) args: std::rc::Rc<[ast::Arg]>,
+    pub(super) args: Rc<[ast::Arg]>,
     pub(super) span: Span,
 }
 
@@ -44,7 +46,7 @@ impl CallInput {
         budget.storage(LOGICAL_SLOT_BYTES)?;
         budget.work(args.len() as u64)?;
         budget.poll()?;
-        let args = std::rc::Rc::from(args);
+        let args = Rc::from(args);
         budget.poll()?;
         Ok(Self { expr, args, span })
     }
@@ -54,7 +56,7 @@ impl CallInput {
         budget.storage(LOGICAL_SLOT_BYTES)?;
         Ok(Self {
             expr: self.expr,
-            args: std::rc::Rc::clone(&self.args),
+            args: Rc::clone(&self.args),
             span: self.span,
         })
     }
@@ -107,18 +109,18 @@ impl CandidateInput {
     }
 }
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn candidates(
         &mut self,
         input: CandidateInput,
         targets: Vec<CallTarget>,
         stop_on_possible: bool,
         finish: impl FnOnce(
-            &mut Checker<'budget>,
+            &mut Checker<'input>,
             &mut Self,
             Vec<(CallTarget, ProbeOutcome)>,
         ) -> CheckResult<()>
-        + 'budget,
+        + 'input,
     ) -> CheckResult<()> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
@@ -136,13 +138,12 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn direct_fallback(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         input: CandidateInput,
         name: &str,
         known_first: &Ty,
         found: &UfcsCandidates,
-        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, UfcsSelection) -> CheckResult<()>
-        + 'budget,
+        finish: impl FnOnce(&mut Checker<'input>, &mut Self, UfcsSelection) -> CheckResult<()> + 'input,
     ) -> CheckResult<()> {
         let selected = found.selection();
         if found.is_empty() || !checker.is_resolved(known_first)? {
@@ -221,7 +222,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn transaction(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         enabled: bool,
     ) -> CheckResult<Scope> {
         let scope = self.reserve_transaction()?;
@@ -235,7 +236,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn start_transaction(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         enabled: bool,
     ) -> CheckResult<Scope> {
         let scope = self.reserve_transaction()?;
@@ -250,7 +251,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn rollback(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         scope: Scope,
     ) -> CheckResult<()> {
         self.current_transaction(scope).rollback(checker)
@@ -258,7 +259,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn commit(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         scope: Scope,
     ) -> CheckResult<()> {
         self.current_transaction(scope).commit(checker)
@@ -266,7 +267,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn end_transaction(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         scope: Scope,
     ) -> CheckResult<()> {
         self.rollback(checker, scope)?;
@@ -277,8 +278,8 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn probe(
         &mut self,
-        check: impl FnOnce(&mut Self) -> CheckResult<()> + 'budget,
-        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, ProbeOutcome) -> CheckResult<()> + 'budget,
+        check: impl FnOnce(&mut Self) -> CheckResult<()> + 'input,
+        finish: impl FnOnce(&mut Checker<'input>, &mut Self, ProbeOutcome) -> CheckResult<()> + 'input,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let scope = walk.reserve_transaction()?;
@@ -302,7 +303,7 @@ impl<'budget> Walk<'budget> {
         stop_on_possible: bool,
         mut results: Vec<(CallTarget, ProbeOutcome)>,
         mut capacity: u64,
-        finish: CandidatesDone<'budget>,
+        finish: CandidatesDone<'input>,
     ) -> CheckResult<()> {
         self.budget.work(1)?;
         let Some(target) = targets.next() else {
@@ -363,7 +364,7 @@ impl<'budget> Walk<'budget> {
         Ok(scope)
     }
 
-    fn current_transaction(&mut self, scope: Scope) -> &mut Transaction<'budget> {
+    fn current_transaction(&mut self, scope: Scope) -> &mut Transaction<'input> {
         assert_eq!(
             self.transactions.len(),
             scope.0 + 1,

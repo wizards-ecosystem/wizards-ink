@@ -132,7 +132,7 @@ impl Checker<'_> {
         retire::finish(self.budget, known, result)
     }
 
-    pub(super) fn variant_named<'checker>(
+    pub(super) fn enum_with_variant<'checker>(
         &'checker self,
         name: &str,
     ) -> CheckResult<Option<&'checker str>> {
@@ -332,7 +332,7 @@ impl Checker<'_> {
             .chain(self.hole_roots.iter())
         {
             self.budget.work(1)?;
-            if self.u.occurs_in(var, root, self.budget)? {
+            if self.unifier.occurs_in(var, root, self.budget)? {
                 return Ok(true);
             }
         }
@@ -435,27 +435,27 @@ impl Checker<'_> {
         self.publish_expr_types()?;
         self.publish_binding_types()?;
         self.publish_pat_types()?;
-        let retirement = self.u.retirement_work_in(self.budget)?;
+        let retirement = self.unifier.retirement_work_in(self.budget)?;
         self.budget.work(retirement)?;
         self.budget.poll()?;
         Ok(self.tables.into_inner())
     }
 
     fn nameable(&self) -> CheckResult<BorrowedCandidates<'_, bool>> {
-        BorrowedCandidates::collect(self.budget, |out| {
+        BorrowedCandidates::collect(self.budget, |candidates| {
             for body in self.bodies.iter() {
                 self.budget.work(1)?;
                 for scope in &body.scopes {
                     self.budget.work(1)?;
                     for (name, _) in scope {
                         self.budget.work(1)?;
-                        out.push_candidate(self.budget, name, 0, true)?;
+                        candidates.push_candidate(self.budget, name, 0, true)?;
                     }
                 }
             }
             for name in self.world.module(self.module_id).values.keys() {
                 self.budget.work(1)?;
-                out.push_candidate(
+                candidates.push_candidate(
                     self.budget,
                     name,
                     1,
@@ -464,15 +464,15 @@ impl Checker<'_> {
             }
             for name in self.world.module(self.module_id).variants.keys() {
                 self.budget.work(1)?;
-                out.push_candidate(self.budget, name, 2, true)?;
+                candidates.push_candidate(self.budget, name, 2, true)?;
             }
             for name in self.world.prelude_values.keys() {
                 self.budget.work(1)?;
-                out.push_candidate(self.budget, name, 3, true)?;
+                candidates.push_candidate(self.budget, name, 3, true)?;
             }
             for name in self.world.prelude_fns.keys() {
                 self.budget.work(1)?;
-                out.push_candidate(self.budget, name, 4, true)?;
+                candidates.push_candidate(self.budget, name, 4, true)?;
             }
             Ok(())
         })
@@ -1029,10 +1029,11 @@ pub(super) fn contains_nominal_in(
         budget.work(1)?;
         let ty = pending.pop().expect("a pending type");
         match ty {
-            Ty::Struct(id, _) if matches!(wanted, OpaqueNominal::Struct(want) if *id == want) => {
+            Ty::Struct(id, _) if matches!(wanted, OpaqueNominal::Struct(wanted) if *id == wanted) =>
+            {
                 return Ok(true);
             }
-            Ty::Enum(id, _) if matches!(wanted, OpaqueNominal::Enum(want) if *id == want) => {
+            Ty::Enum(id, _) if matches!(wanted, OpaqueNominal::Enum(wanted) if *id == wanted) => {
                 return Ok(true);
             }
             _ => {

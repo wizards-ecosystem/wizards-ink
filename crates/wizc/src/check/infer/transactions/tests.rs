@@ -68,12 +68,12 @@ fn prepared_candidate_opens_all_owners_only_after_preparation_succeeds() {
     assert!(transaction.is_open());
     assert!(checker.tables.active());
     assert!(checker.bodies.active());
-    assert!(checker.u.has_open_transaction());
+    assert!(checker.unifier.has_open_transaction());
     assert!(checker.probes.test_candidate().is_some());
     checker.generic_names.push("discarded".to_owned());
     let usage = budget.usage();
     assert!(budget.cancel_handle().cancel());
-    transaction.restore_after_stop(&mut checker);
+    transaction.restore(&mut checker);
     checker.assert_settled();
     assert!(checker.generic_names.is_empty());
     assert!(checker.probes.test_candidate().is_none());

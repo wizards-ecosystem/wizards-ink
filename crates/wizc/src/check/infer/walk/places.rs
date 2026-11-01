@@ -13,7 +13,7 @@ const MAP_COMPOUND: &str =
 const INVALID_ASSIGN_TARGET: &str =
     "only a variable, a field path, an index, or a tuple of those can be assigned";
 
-impl<'budget> Walk<'budget> {
+impl<'input> Walk<'input> {
     pub(super) fn place(&mut self, expr: ExprId, need_mut: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let span = checker.ast.expr(expr).span;
@@ -96,7 +96,7 @@ impl<'budget> Walk<'budget> {
                     })?;
                     walk.place(target, true)?;
                 }
-                ExprKind::Tuple(elems) => {
+                ExprKind::Tuple(items) => {
                     if compound {
                         checker.error(
                             "tuple-compound",
@@ -106,11 +106,11 @@ impl<'budget> Walk<'budget> {
                     }
                     let start = walk.values.len();
                     walk.next(move |checker, walk| {
-                        let elems = walk.take_many(start)?;
-                        walk.result(checker.tuple_type(elems)?)?;
+                        let items = walk.take_many(start)?;
+                        walk.result(checker.tuple_type(items)?)?;
                         Ok(())
                     })?;
-                    for element in elems.into_iter().rev() {
+                    for element in items.into_iter().rev() {
                         walk.assignment_target(element, false)?;
                     }
                 }
@@ -129,7 +129,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn index(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         base_ty: &Ty,
         index: ExprId,
@@ -188,7 +188,7 @@ impl<'budget> Walk<'budget> {
 
     fn sequence_index(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         expr: ExprId,
         mut container: Ty,
         index: ExprId,
@@ -229,7 +229,7 @@ impl<'budget> Walk<'budget> {
 
     fn string_index(
         &mut self,
-        checker: &mut Checker<'budget>,
+        checker: &mut Checker<'input>,
         write: bool,
         span: Span,
     ) -> CheckResult<()> {

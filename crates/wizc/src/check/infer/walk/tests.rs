@@ -190,7 +190,7 @@ fn body_inference_retains_shared_terms_until_final_tables() {
     .unwrap();
     checker.push_body(root, Ty::unit(), false).unwrap();
     checker.infer_expr(root, None).unwrap();
-    assert_eq!(checker.u.shared_term_count(), 4);
+    assert_eq!(checker.unifier.shared_term_count(), 4);
     assert!(
         checker
             .expr_tys
