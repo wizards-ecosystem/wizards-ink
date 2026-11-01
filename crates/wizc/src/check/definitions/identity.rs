@@ -1,6 +1,7 @@
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
+use crate::ast::{Item, ItemId};
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, copy_text, hash_text, reserve_vec, text_eq,
@@ -30,7 +31,7 @@ pub(in crate::check) struct Identity {
 }
 
 impl Identity {
-    pub(super) fn create(
+    pub(super) fn new_in(
         budget: &dyn Budget,
         kind: Kind,
         module: &str,
@@ -181,7 +182,7 @@ impl<'names> KeyNames<'names> {
         module: crate::check::types::ModuleId,
         name: &str,
     ) -> Result<Arc<Identity>, CompilerError> {
-        Identity::create(self.budget, kind, self.module_name(module)?, name, "", "")
+        Identity::new_in(self.budget, kind, self.module_name(module)?, name, "", "")
     }
 
     fn effect(&self, index: usize) -> Result<Arc<Identity>, CompilerError> {
@@ -195,11 +196,10 @@ impl<'names> KeyNames<'names> {
             Some((module, _)) => self.module_name(module)?,
             None => "",
         };
-        Identity::create(budget, Kind::Effect, module, effects.path(id), "", "")
+        Identity::new_in(budget, Kind::Effect, module, effects.path(id), "", "")
     }
 
     fn function(&self, index: usize) -> Result<Arc<Identity>, CompilerError> {
-        use crate::ast::{Item, ItemId};
         let budget = self.budget;
         let world = self.world;
         let info = &world.fns[index];
@@ -227,7 +227,7 @@ impl<'names> KeyNames<'names> {
             }
             None => "",
         };
-        Identity::create(
+        Identity::new_in(
             budget,
             Kind::Function,
             self.module_name(info.module)?,
@@ -251,7 +251,7 @@ pub(in crate::check) struct DefinitionKeys {
 }
 
 impl DefinitionKeys {
-    pub(super) fn create(
+    pub(super) fn new_in(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],
@@ -264,7 +264,7 @@ impl DefinitionKeys {
         budget.nodes(1)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let modules = names.keys(world.modules.len(), |index| {
-            Identity::create(budget, Kind::Module, &world.modules[index].name, "", "", "")
+            Identity::new_in(budget, Kind::Module, &world.modules[index].name, "", "", "")
         })?;
         let effects = names.keys(world.effects.len(), |index| names.effect(index))?;
         let structs = names.keys(world.structs.len(), |index| {
@@ -282,7 +282,7 @@ impl DefinitionKeys {
         let conformances = names.keys(world.conformances.len(), |index| {
             let info = &world.conformances[index];
             let owner = source_slice(budget, names.source(info.module)?.text, info.span)?;
-            Identity::create(
+            Identity::new_in(
                 budget,
                 Kind::Conformance,
                 names.module_name(info.module)?,

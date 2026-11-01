@@ -12,18 +12,18 @@ pub(super) use identity::SourceModule;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::ast::Item;
 use crate::check::transaction::retire::{self, Retirement};
-use crate::compiler_control::{
-    CompilerError,
-    materialize::{Budget, RetirementPermit, reserve_map, reserve_next, reserve_vec},
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, reserve_map, reserve_next, reserve_vec, text_eq,
 };
 
 use components::{BindingContext, BodySite};
+use outline::Outline;
 
 macro_rules! result_identities {
     ($($name:ident($stored:ty)),* $(,)?) => {$(
@@ -75,7 +75,6 @@ impl AuthorityHeaders {
         budget: &dyn Budget,
         other: &Self,
     ) -> Result<Option<&'static str>, CompilerError> {
-        use crate::compiler_control::materialize::text_eq;
         budget.work(1)?;
         if self.imports.len() != other.imports.len() {
             return Ok(Some("changed import bindings or graph"));
@@ -166,13 +165,12 @@ pub(crate) struct WorldReuse<'checked> {
 }
 
 impl WorldReuse<'_> {
-    pub(super) fn prepare(
+    pub(super) fn reusable_world(
         &self,
         budget: &dyn Budget,
         entry: usize,
         standard: super::StandardModules,
     ) -> Result<Option<Arc<super::world::World>>, CompilerError> {
-        use crate::compiler_control::materialize::text_eq;
         let prelude = standard.prelude;
         budget.work(1)?;
         let Some(bound) = self.checked.execution_modules() else {
@@ -220,7 +218,7 @@ impl WorldReuse<'_> {
                 return Ok(None);
             };
             if original.assembly.as_ptr() != Arc::as_ptr(previous.execution_identity())
-                || !self.module_body_only(budget, index, previous, module)?
+                || !self.is_body_only_edit(budget, index, previous, module)?
             {
                 return Ok(None);
             }
@@ -233,42 +231,42 @@ impl WorldReuse<'_> {
         Ok(Some(world))
     }
 
-    fn module_body_only(
+    fn is_body_only_edit(
         &self,
         budget: &dyn Budget,
         index: usize,
         previous: &crate::project::ModuleData,
         current: &crate::project::ModuleData,
     ) -> Result<bool, CompilerError> {
-        use crate::ast::Item;
-        use crate::compiler_control::materialize::text_eq;
-        let old = previous.ast();
-        let new = current.ast();
+        let previous_ast = previous.ast();
+        let current_ast = current.ast();
         budget.work(1)?;
         if previous.source.len() != current.source.len()
-            || old.items.len() != new.items.len()
-            || old.exprs.len() != new.exprs.len()
-            || old.pats.len() != new.pats.len()
-            || old.types.len() != new.types.len()
+            || previous_ast.items.len() != current_ast.items.len()
+            || previous_ast.exprs.len() != current_ast.exprs.len()
+            || previous_ast.pats.len() != current_ast.pats.len()
+            || previous_ast.types.len() != current_ast.types.len()
         {
             return Ok(false);
         }
-        for (before, after) in old
+        for (before, after) in previous_ast
             .exprs
             .iter()
             .map(|node| node.span)
-            .zip(new.exprs.iter().map(|node| node.span))
+            .zip(current_ast.exprs.iter().map(|node| node.span))
             .chain(
-                old.pats
+                previous_ast
+                    .pats
                     .iter()
                     .map(|node| node.span)
-                    .zip(new.pats.iter().map(|node| node.span)),
+                    .zip(current_ast.pats.iter().map(|node| node.span)),
             )
             .chain(
-                old.types
+                previous_ast
+                    .types
                     .iter()
                     .map(|node| node.span)
-                    .zip(new.types.iter().map(|node| node.span)),
+                    .zip(current_ast.types.iter().map(|node| node.span)),
             )
         {
             budget.work(1)?;
@@ -277,7 +275,11 @@ impl WorldReuse<'_> {
             }
         }
         let mut cursor = 0;
-        for (before, after) in old.written_items().iter().zip(new.written_items()) {
+        for (before, after) in previous_ast
+            .written_items()
+            .iter()
+            .zip(current_ast.written_items())
+        {
             budget.work(1)?;
             let (Item::Fn(before_fn), Item::Fn(after_fn)) = (before, after) else {
                 continue;
@@ -288,7 +290,7 @@ impl WorldReuse<'_> {
             {
                 return Ok(false);
             }
-            let body = old.expr(before_fn.body).span;
+            let body = previous_ast.expr(before_fn.body).span;
             let start = body.start as usize;
             let end = body.end as usize;
             let (Some(before), Some(after)) = (
@@ -306,7 +308,7 @@ impl WorldReuse<'_> {
                 .checked
                 .world
                 .fn_info(self.checked.world.fn_id(module, before_fn.site));
-            let nonescaping = super::escape::nonescaping_params_in(budget, new, after_fn)?;
+            let nonescaping = super::escape::nonescaping_params_in(budget, current_ast, after_fn)?;
             let agrees = nonescaping_agrees(budget, nonescaping.as_ref(), info);
             if !retire::finish(budget, nonescaping.into_inner(), agrees)? {
                 return Ok(false);
@@ -318,7 +320,7 @@ impl WorldReuse<'_> {
             &previous.source[cursor..],
             &current.source[cursor..],
         )?;
-        let naming = super::naming::check_module(budget, new)?.finish();
+        let naming = super::naming::check_module(budget, current_ast)?.finish();
         let clean = naming.as_ref().is_empty();
         naming.retire_in(budget)?;
         budget.poll()?;
@@ -402,9 +404,7 @@ impl InferenceArchive {
         }
         Ok(())
     }
-}
 
-impl InferenceArchive {
     pub(crate) fn shape_results(
         &self,
         budget: &dyn Budget,
@@ -534,7 +534,7 @@ impl InferenceArchive {
         budget: &dyn Budget,
         body: Arc<body::StoredBody>,
         span: crate::span::Span,
-        capacities: &mut [u64; 2],
+        capacities: &mut ArchiveCapacities,
     ) -> Result<(), CompilerError> {
         let fingerprint = body.key().fingerprint;
         let needed = self
@@ -542,7 +542,7 @@ impl InferenceArchive {
             .len()
             .checked_add(1)
             .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut self.bodies, &mut capacities[0], needed)?;
+        reserve_vec(budget, &mut self.bodies, &mut capacities.bodies, needed)?;
         let slot = self.bodies.len();
         budget.nodes(1)?;
         let record = RetirementPermit::new(budget, 6)?;
@@ -565,7 +565,7 @@ impl InferenceArchive {
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
-            reserve_map(budget, &mut self.buckets, &mut capacities[1], needed)?;
+            reserve_map(budget, &mut self.buckets, &mut capacities.buckets, needed)?;
             budget.nodes(3)?;
             let pair = RetirementPermit::new(budget, 2)?;
             let bucket = RetirementPermit::new(budget, 2)?;
@@ -777,13 +777,19 @@ impl Retirement for InferenceResult {
     }
 }
 
+#[derive(Default)]
+struct ArchiveCapacities {
+    bodies: u64,
+    buckets: u64,
+}
+
 pub(super) struct InferencePass<'world> {
     pub(super) world: &'world crate::check::world::World,
     pub(super) coordinates: &'world components::Coordinates,
-    pub(super) identity: &'world rebind::Bindings,
+    pub(super) bindings: &'world rebind::Bindings,
     pub(super) request: &'world InferenceRequest<'world>,
     archive: InferenceArchive,
-    capacities: [u64; 2],
+    capacities: ArchiveCapacities,
 }
 
 impl<'world> InferencePass<'world> {
@@ -791,16 +797,16 @@ impl<'world> InferencePass<'world> {
         budget: &dyn Budget,
         world: &'world crate::check::world::World,
         coordinates: &'world components::Coordinates,
-        identity: &'world rebind::Bindings,
+        bindings: &'world rebind::Bindings,
         request: &'world InferenceRequest<'world>,
     ) -> Result<Self, CompilerError> {
         Ok(Self {
             world,
             coordinates,
-            identity,
+            bindings,
             request,
             archive: InferenceArchive::new(budget)?,
-            capacities: [0; 2],
+            capacities: ArchiveCapacities::default(),
         })
     }
 
@@ -815,7 +821,7 @@ impl<'world> InferencePass<'world> {
             world: self.world,
             catalog,
             coordinates: self.coordinates,
-            bindings: self.identity,
+            bindings: self.bindings,
         }
     }
 
@@ -893,10 +899,8 @@ impl super::Checked {
         budget: &dyn Budget,
         modules: &[crate::project::ModuleData],
     ) -> Result<AuthorityHeaders, CompilerError> {
-        use crate::ast::Item;
-        use outline::Outline;
         with_inference_sources(budget, modules, None, |sources| {
-            let keys = identity::DefinitionKeys::create(budget, &self.world, sources)?;
+            let keys = identity::DefinitionKeys::new_in(budget, &self.world, sources)?;
             let mut records = retire::admit(budget, 1, Vec::new)?;
             let mut capacity = 0;
             let mut append = |key: &Arc<identity::Identity>, outline| {
@@ -991,7 +995,7 @@ pub(crate) fn with_inference_sources<R>(
     budget: &dyn Budget,
     modules: &[crate::project::ModuleData],
     fallback: Option<&crate::project::ModuleData>,
-    work: impl FnOnce(&[SourceModule<'_>]) -> Result<R, CompilerError>,
+    visit: impl FnOnce(&[SourceModule<'_>]) -> Result<R, CompilerError>,
 ) -> Result<R, CompilerError> {
     let mut sources = retire::admit(budget, 1, Vec::new)?;
     let mut capacity = 0;
@@ -1008,7 +1012,7 @@ pub(crate) fn with_inference_sources<R>(
                 .into_inner(),
         );
     }
-    match work(&sources) {
+    match visit(&sources) {
         Ok(value) => {
             retire::finish(budget, sources, Ok(()))?;
             Ok(value)

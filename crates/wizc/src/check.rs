@@ -513,7 +513,7 @@ impl<'request> Recording<'request> {
         let (coordinates, bindings) = if let Some(reused) = reused_coordinates {
             reused
         } else {
-            let coordinates = Coordinates::create(budget, world, &catalog.keys, request.sources)?;
+            let coordinates = Coordinates::new_in(budget, world, &catalog.keys, request.sources)?;
             let bindings = definitions::components::Projection::identity_bindings(
                 budget,
                 world,
@@ -1026,7 +1026,7 @@ fn check_all(
         .as_ref()
         .and_then(|request| request.previous_world.as_ref())
     {
-        Some(previous) => previous.prepare(budget, entry, standard)?,
+        Some(previous) => previous.reusable_world(budget, entry, standard)?,
         None => None,
     };
     let reuses_declarations = reused.is_some();

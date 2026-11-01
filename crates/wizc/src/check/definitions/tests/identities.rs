@@ -15,14 +15,14 @@ fn stable_definition_identity_checks_bucket_collisions_and_owner_disambiguation(
         Kind::Interface,
         Kind::Conformance,
     ] {
-        let original = Identity::create(&budget, kind, "module", "name", "owner", "Int").unwrap();
-        let same = Identity::create(&budget, kind, "module", "name", "owner", "Int").unwrap();
+        let original = Identity::new_in(&budget, kind, "module", "name", "owner", "Int").unwrap();
+        let same = Identity::new_in(&budget, kind, "module", "name", "owner", "Int").unwrap();
         assert!(original.same(&budget, &same).unwrap());
         let shared = Identity::share(&budget, &original).unwrap();
         assert!(std::sync::Arc::ptr_eq(&original, &shared));
         for (owner, dispatch) in [("other", "Int"), ("owner", "Str")] {
             let mut other =
-                Identity::create(&budget, kind, "module", "name", owner, dispatch).unwrap();
+                Identity::new_in(&budget, kind, "module", "name", owner, dispatch).unwrap();
             std::sync::Arc::get_mut(&mut other).unwrap().fingerprint = original.fingerprint;
             assert!(!original.same(&budget, &other).unwrap());
         }
@@ -33,7 +33,7 @@ fn stable_definition_identity_checks_bucket_collisions_and_owner_disambiguation(
 fn stable_identity_admits_each_owner_before_every_abnormal_exit() {
     use identity::{Identity, Kind};
     let trace = Stops::new(None);
-    let original = Identity::create(&trace, Kind::Function, "main", "f", "", "Int").unwrap();
+    let original = Identity::new_in(&trace, Kind::Function, "main", "f", "", "Int").unwrap();
     assert!(original.same(&trace, &original).unwrap());
     let boundaries = (1..=trace.admissions.get())
         .map(|index| (true, index))
@@ -46,7 +46,7 @@ fn stable_identity_admits_each_owner_before_every_abnormal_exit() {
         ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let candidate = Identity::create(&budget, Kind::Function, "main", "f", "", "Int")?;
+                let candidate = Identity::new_in(&budget, Kind::Function, "main", "f", "", "Int")?;
                 candidate.same(&budget, &candidate)
             }));
             match (kind, result) {
@@ -77,9 +77,9 @@ fn identity_coordinates_have_exact_and_abnormal_boundaries() {
         })
         .collect::<Vec<_>>();
     let catalog =
-        outline::Catalog::create(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
+        outline::Catalog::new_in(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
     let coordinates =
-        components::Coordinates::create(&initial, checked.world(), &catalog.keys, &sources)
+        components::Coordinates::new_in(&initial, checked.world(), &catalog.keys, &sources)
             .unwrap();
     let exercise = |budget: &dyn Budget| {
         let bindings =
@@ -154,7 +154,7 @@ fn stable_identity_same_owner_preserves_exact_and_distinct_owner_bills() {
     let create = CompilerControl::new(CompilerProfile::default());
     let fields = ["m\u{f3}dulo", "name", "owner", "Int"];
     assert!(fields[0].len() > fields[0].chars().count());
-    let left = Identity::create(
+    let left = Identity::new_in(
         &create,
         Kind::Function,
         fields[0],
@@ -163,7 +163,7 @@ fn stable_identity_same_owner_preserves_exact_and_distinct_owner_bills() {
         fields[3],
     )
     .unwrap();
-    let right = Identity::create(
+    let right = Identity::new_in(
         &create,
         Kind::Function,
         fields[0],
@@ -245,7 +245,7 @@ fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
         }
     }
     let create = CompilerControl::new(CompilerProfile::default());
-    let left = Identity::create(
+    let left = Identity::new_in(
         &create,
         Kind::Function,
         "m\u{f3}dulo",
@@ -254,7 +254,7 @@ fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
         "Int",
     )
     .unwrap();
-    let right = Identity::create(
+    let right = Identity::new_in(
         &create,
         Kind::Function,
         "m\u{f3}dulo",

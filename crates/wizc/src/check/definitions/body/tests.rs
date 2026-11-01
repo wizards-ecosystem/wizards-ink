@@ -213,7 +213,7 @@ fn frozen_body_bill_capture_has_exact_limits_and_all_abnormal_boundaries() {
         .result;
     let measured = CompilerControl::new(CompilerProfile::default());
     assert_eq!(
-        prepare_retirement_work(&measured, fields(body)).unwrap(),
+        prepare_frozen_work(&measured, fields(body)).unwrap(),
         body.retirement_work
     );
     let usage = measured.usage();
@@ -227,7 +227,7 @@ fn frozen_body_bill_capture_has_exact_limits_and_all_abnormal_boundaries() {
         (usage.work, usage.storage - 1, false),
     ] {
         let budget = limits(work, storage);
-        let result = prepare_retirement_work(&budget, fields(body));
+        let result = prepare_frozen_work(&budget, fields(body));
         if success {
             assert_eq!(result, Ok(body.retirement_work));
             assert_eq!(budget.usage(), usage);
@@ -235,9 +235,9 @@ fn frozen_body_bill_capture_has_exact_limits_and_all_abnormal_boundaries() {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }
     }
-    abnormal(|budget| prepare_retirement_work(budget, fields(body)).map(|_| ()));
+    abnormal(|budget| prepare_frozen_work(budget, fields(body)).map(|_| ()));
     assert_eq!(
-        prepare_retirement_work(&measured, fields(body)).unwrap(),
+        prepare_frozen_work(&measured, fields(body)).unwrap(),
         body.retirement_work
     );
 }
@@ -424,7 +424,7 @@ fn frozen_body_bill_capture_rejects_record_and_metadata_overflow() {
         let zero = Weight(0);
         let budget = CompilerControl::new(CompilerProfile::default());
         assert!(matches!(
-            prepare_retirement_work(&budget, [&value, &zero, &zero, &zero, &zero, &zero]),
+            prepare_frozen_work(&budget, [&value, &zero, &zero, &zero, &zero, &zero]),
             Err(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(value.0, weight);

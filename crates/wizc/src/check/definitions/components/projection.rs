@@ -1,21 +1,19 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
+use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
 use crate::ast::{ExprId, PatId};
 use crate::check::definitions::identity::{DefinitionKeys, Identity, Kind};
 use crate::check::definitions::outline::Catalog;
 use crate::check::definitions::rebind::{
-    BindingUse, Bindings, FunctionBinding, ModuleBinding, Rebinding, SpanBinding,
+    BindingCapacities, BindingUse, Bindings, FunctionBinding, ModuleBinding, Rebinding,
+    SpanBinding, insert_binding,
 };
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, StructId};
 use crate::check::world::{STD_MODULES, World};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, reserve_map, reserve_set, reserve_vec,
-};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set, reserve_vec};
 use crate::span::Span;
 
 use super::{CoordinateData, Coordinates, Node};
@@ -86,7 +84,7 @@ impl Projection {
         coordinates: &Coordinates,
     ) -> Result<Bindings, CompilerError> {
         let mut bindings = Bindings::new(budget)?;
-        let mut capacity = [0_u64; 8];
+        let mut capacity = BindingCapacities::default();
         for (index, info) in world.fns.iter().enumerate() {
             let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
             let value = Self::scalar(
@@ -96,72 +94,77 @@ impl Projection {
                     source_module: info.module.0 as usize,
                 },
             )?;
-            Self::insert(budget, &mut bindings.functions, &mut capacity[1], id, value)?;
+            insert_binding(
+                budget,
+                &mut bindings.functions,
+                &mut capacity.functions,
+                id,
+                value,
+            )?;
         }
         for index in 0..world.consts.len() {
             let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-            Self::insert(
+            insert_binding(
                 budget,
                 &mut bindings.constants,
-                &mut capacity[2],
+                &mut capacity.constants,
                 id,
                 Self::scalar(budget, ConstId(id))?,
             )?;
         }
         for index in 0..world.structs.len() {
             let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-            Self::insert(
+            insert_binding(
                 budget,
                 &mut bindings.structs,
-                &mut capacity[3],
+                &mut capacity.structs,
                 id,
                 Self::scalar(budget, StructId(id))?,
             )?;
         }
         for index in 0..world.enums.len() {
             let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-            Self::insert(
+            insert_binding(
                 budget,
                 &mut bindings.enums,
-                &mut capacity[4],
+                &mut capacity.enums,
                 id,
                 Self::scalar(budget, EnumId(id))?,
             )?;
         }
         for index in 0..world.interfaces.len() {
             let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-            Self::insert(
+            insert_binding(
                 budget,
                 &mut bindings.interfaces,
-                &mut capacity[5],
+                &mut capacity.interfaces,
                 id,
                 Self::scalar(budget, InterfaceId(id))?,
             )?;
         }
         for index in 0..world.conformances.len() {
             let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-            Self::insert(
+            insert_binding(
                 budget,
                 &mut bindings.conformances,
-                &mut capacity[6],
+                &mut capacity.conformances,
                 id,
                 Self::scalar(budget, ConformanceId(id))?,
             )?;
         }
         for id in world.effects.all() {
-            Self::insert(
+            insert_binding(
                 budget,
                 &mut bindings.effects,
-                &mut capacity[7],
+                &mut capacity.effects,
                 id.0,
                 Self::scalar(budget, id)?,
             )?;
         }
         for (index, module_coordinates) in coordinates.modules.iter().enumerate() {
-            let module = Self::module(
+            let module = bindings.module_binding(
                 budget,
-                &mut bindings,
-                &mut capacity[0],
+                &mut capacity.modules,
                 STD_MODULES + index,
                 STD_MODULES + index,
             )?;
@@ -224,7 +227,7 @@ impl Projection {
             catalog,
             coordinates,
             bindings: &mut bindings,
-            capacity: [0_u64; 8],
+            capacity: BindingCapacities::default(),
         };
         let outcome = (|| {
             for value in &self.uses {
@@ -279,53 +282,6 @@ impl Projection {
     fn scalar<T>(budget: &dyn Budget, value: T) -> Result<T, CompilerError> {
         budget.nodes(1)?;
         retire::admit(budget, 1, || value)
-    }
-
-    fn module<'bindings>(
-        budget: &dyn Budget,
-        bindings: &'bindings mut Bindings,
-        capacity: &mut u64,
-        module: usize,
-        target: usize,
-    ) -> Result<&'bindings mut ModuleBinding, CompilerError> {
-        budget.lookup(8)?;
-        if !bindings.modules.contains_key(&module) {
-            let value = ModuleBinding::new(budget, target)?;
-            Self::insert(budget, &mut bindings.modules, capacity, module, value)?;
-        }
-        budget.lookup(8)?;
-        if bindings.modules[&module].target != target {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        Ok(bindings
-            .modules
-            .get_mut(&module)
-            .expect("admitted result module binding"))
-    }
-
-    fn insert<K: Copy + Eq + Hash + Retirement, V>(
-        budget: &dyn Budget,
-        map: &mut HashMap<K, V>,
-        capacity: &mut u64,
-        key: K,
-        value: V,
-    ) -> Result<(), CompilerError> {
-        budget.lookup(std::mem::size_of::<K>() as u64)?;
-        if map.contains_key(&key) {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        let needed = map
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_map(budget, map, capacity, needed)?;
-        let key_work = key.retirement_work_in(budget)?;
-        budget.nodes(1)?;
-        let (key, value) = RetirementPermit::new(budget, 1 + key_work)?
-            .create(|| (key, value))
-            .into_inner();
-        map.insert(key, value);
-        Ok(())
     }
 }
 
@@ -573,7 +529,7 @@ struct Binder<'binder> {
     catalog: &'binder Catalog,
     coordinates: &'binder Coordinates,
     bindings: &'binder mut Bindings,
-    capacity: [u64; 8],
+    capacity: BindingCapacities,
 }
 
 impl Binder<'_> {
@@ -629,53 +585,53 @@ impl Binder<'_> {
                         source_module,
                     },
                 )?;
-                Projection::insert(
+                insert_binding(
                     budget,
                     &mut bindings.functions,
-                    &mut capacity[1],
+                    &mut capacity.functions,
                     old,
                     value,
                 )?;
             }
-            Kind::Constant => Projection::insert(
+            Kind::Constant => insert_binding(
                 budget,
                 &mut bindings.constants,
-                &mut capacity[2],
+                &mut capacity.constants,
                 old,
                 Projection::scalar(budget, ConstId(version.index))?,
             )?,
-            Kind::Struct => Projection::insert(
+            Kind::Struct => insert_binding(
                 budget,
                 &mut bindings.structs,
-                &mut capacity[3],
+                &mut capacity.structs,
                 old,
                 Projection::scalar(budget, StructId(version.index))?,
             )?,
-            Kind::Enum => Projection::insert(
+            Kind::Enum => insert_binding(
                 budget,
                 &mut bindings.enums,
-                &mut capacity[4],
+                &mut capacity.enums,
                 old,
                 Projection::scalar(budget, EnumId(version.index))?,
             )?,
-            Kind::Interface => Projection::insert(
+            Kind::Interface => insert_binding(
                 budget,
                 &mut bindings.interfaces,
-                &mut capacity[5],
+                &mut capacity.interfaces,
                 old,
                 Projection::scalar(budget, InterfaceId(version.index))?,
             )?,
-            Kind::Conformance => Projection::insert(
+            Kind::Conformance => insert_binding(
                 budget,
                 &mut bindings.conformances,
-                &mut capacity[6],
+                &mut capacity.conformances,
                 old,
                 Projection::scalar(budget, ConformanceId(version.index))?,
             )?,
-            Kind::Effect => Projection::insert(
+            Kind::Effect => insert_binding(
                 budget,
                 &mut bindings.effects,
-                &mut capacity[7],
+                &mut capacity.effects,
                 old,
                 Projection::scalar(budget, crate::check::effects::EffectId(version.index))?,
             )?,
@@ -699,10 +655,9 @@ impl Binder<'_> {
             return Ok(false);
         };
         let target = self.coordinates.modules[target_module].owners[target_owner].span;
-        let module = Projection::module(
+        let module = self.bindings.module_binding(
             budget,
-            self.bindings,
-            &mut self.capacity[0],
+            &mut self.capacity.modules,
             module,
             STD_MODULES + target_module,
         )?;
@@ -744,7 +699,7 @@ impl Binder<'_> {
             return Ok(false);
         };
         let (value, module) = self.scalar_in_module(module, source, id)?;
-        Projection::insert(
+        insert_binding(
             budget,
             &mut module.exprs,
             &mut module.expr_capacity,
@@ -771,7 +726,7 @@ impl Binder<'_> {
             return Ok(false);
         };
         let (value, module) = self.scalar_in_module(module, source, id)?;
-        Projection::insert(
+        insert_binding(
             budget,
             &mut module.pats,
             &mut module.pat_capacity,
@@ -789,10 +744,9 @@ impl Binder<'_> {
     ) -> Result<(T, &mut ModuleBinding), CompilerError> {
         let budget = self.budget;
         let value = Projection::scalar(budget, value)?;
-        let module = Projection::module(
+        let module = self.bindings.module_binding(
             budget,
-            self.bindings,
-            &mut self.capacity[0],
+            &mut self.capacity.modules,
             module,
             STD_MODULES + source,
         )?;

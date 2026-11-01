@@ -5,15 +5,14 @@ use std::sync::Arc;
 
 use crate::check::infer::TableStorage;
 use crate::check::transaction::MapStorage;
-use crate::check::transaction::retire::{
-    self, Transferred, prepare_frozen_work as prepare_retirement_work,
-};
+use crate::check::transaction::retire::{self, Transferred, prepare_frozen_work};
 use crate::check::{ModuleTables, output};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set, reserve_vec};
 
 use super::components::{BindingContext, BodySite};
+use super::identity::{Identity, owned_text, source_slice};
 
 pub(super) struct FrozenBodyResult {
     tables: ModuleTables,
@@ -148,7 +147,6 @@ impl StoredBody {
         target: &mut ModuleTables,
         storage: &TableStorage,
     ) -> Result<Arc<Self>, CompilerError> {
-        use super::identity::{Identity, owned_text, source_slice};
         let CheckedBody {
             body,
             events,
@@ -199,7 +197,7 @@ impl StoredBody {
         let handle = RetirementPermit::new(budget, 2)?;
         let key = Identity::share(budget, key)?;
         let source = owned_text(budget, source_slice(budget, source, span)?)?;
-        let retirement_work = prepare_retirement_work(
+        let retirement_work = prepare_frozen_work(
             budget,
             [
                 &key,
@@ -235,7 +233,6 @@ impl StoredBody {
         target: &mut ModuleTables,
         storage: &TableStorage,
     ) -> Result<Option<Option<crate::check::types::PrepaidTy>>, CompilerError> {
-        use super::identity::source_slice;
         let Some(dependencies) = &self.dependencies else {
             return Ok(None);
         };

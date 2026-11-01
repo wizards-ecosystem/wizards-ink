@@ -67,7 +67,7 @@ fn capture_evaluation_transaction(
         .collect::<Vec<_>>();
     let setup = CompilerControl::new(CompilerProfile::default());
     let mut catalog =
-        outline::Catalog::create(&setup, checked.world(), &sources, &checked.const_tys)?;
+        outline::Catalog::new_in(&setup, checked.world(), &sources, &checked.const_tys)?;
     let capture = || {
         let recorder = LookupRecorder::new(budget)?;
         recorder.value(
@@ -320,8 +320,8 @@ fn shared_capture_and_constant_epoch_replacement_stop_before_every_unowned_fact(
 fn request_mapping_reuses_only_the_same_retained_identity() {
     use identity::{Identity, Kind, Mappings};
     let budget = CompilerControl::new(CompilerProfile::default());
-    let original = Identity::create(&budget, Kind::Function, "main", "f", "", "Int").unwrap();
-    let equal = Identity::create(&budget, Kind::Function, "main", "f", "", "Int").unwrap();
+    let original = Identity::new_in(&budget, Kind::Function, "main", "f", "", "Int").unwrap();
+    let equal = Identity::new_in(&budget, Kind::Function, "main", "f", "", "Int").unwrap();
     let mappings = Mappings::<usize>::new(&budget).unwrap();
     let calls = std::cell::Cell::new(0);
     for key in [&original, &original, &equal, &equal] {
@@ -336,7 +336,7 @@ fn request_mapping_reuses_only_the_same_retained_identity() {
         );
     }
     assert_eq!(calls.get(), 2);
-    let missing = Identity::create(&budget, Kind::Function, "main", "missing", "", "").unwrap();
+    let missing = Identity::new_in(&budget, Kind::Function, "main", "missing", "", "").unwrap();
     for _ in 0..2 {
         assert_eq!(
             mappings
@@ -356,7 +356,7 @@ fn request_mapping_reuses_only_the_same_retained_identity() {
 fn request_mapping_restores_detached_storage_at_every_abnormal_boundary() {
     use identity::{Identity, Kind, Mappings};
     let setup = CompilerControl::new(CompilerProfile::default());
-    let key = Identity::create(&setup, Kind::Function, "main", "f", "", "Int").unwrap();
+    let key = Identity::new_in(&setup, Kind::Function, "main", "f", "", "Int").unwrap();
     let trace = Stops::new(None);
     let mappings = Mappings::<usize>::new(&trace).unwrap();
     assert_eq!(
@@ -411,7 +411,7 @@ fn request_mapping_restores_detached_storage_at_every_abnormal_boundary() {
 fn request_mapping_reentry_refuses_without_borrowing_across_work() {
     use identity::{Identity, Kind, Mappings};
     let budget = CompilerControl::new(CompilerProfile::default());
-    let key = Identity::create(&budget, Kind::Function, "main", "f", "", "").unwrap();
+    let key = Identity::new_in(&budget, Kind::Function, "main", "f", "", "").unwrap();
     let mappings = Mappings::<usize>::new(&budget).unwrap();
     assert_eq!(
         mappings
@@ -459,7 +459,7 @@ fn request_catalog_mapping_follows_constant_replacement_and_collision_checks() {
         catalog.find(&budget, &key).unwrap().unwrap()
     ));
     let mut collision =
-        identity::Identity::create(&budget, key.kind, &key.module, "absent", "", "").unwrap();
+        identity::Identity::new_in(&budget, key.kind, &key.module, "absent", "", "").unwrap();
     Arc::get_mut(&mut collision).unwrap().fingerprint = key.fingerprint;
     for _ in 0..2 {
         assert!(catalog.find_shared(&budget, &collision).unwrap().is_none());
@@ -473,7 +473,7 @@ fn request_mapping_cold_warm_and_growth_have_exact_limits() {
     let setup = CompilerControl::new(CompilerProfile::default());
     let keys = (0..12)
         .map(|index| {
-            identity::Identity::create(
+            identity::Identity::new_in(
                 &setup,
                 identity::Kind::Function,
                 "main",
@@ -548,7 +548,7 @@ fn initial_catalogs_reuse_only_live_world_coordinates_and_complete_initial_types
     let mut catalog =
         outline::Catalog::new_bound(&budget, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
-        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&budget, checked.world(), &catalog.keys, &sources).unwrap();
     let data = coordinates.share_data(&budget).unwrap();
     let captured = catalog
         .capture_initial(&budget, checked.world(), &coordinates)
@@ -643,7 +643,7 @@ fn initial_catalogs_reuse_only_live_world_coordinates_and_complete_initial_types
             .is_none()
     );
     let fresh_coordinates =
-        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&budget, checked.world(), &catalog.keys, &sources).unwrap();
     let fresh_data = fresh_coordinates.share_data(&budget).unwrap();
     assert!(
         captured
@@ -706,14 +706,14 @@ fn initial_catalog_construction_capture_and_reuse_have_exact_abnormal_boundaries
     let setup = CompilerControl::new(CompilerProfile::default());
     let types = vec![Ty::Bool, Ty::List(Box::new(Ty::Int))];
     let original = outline::Catalog::new_bound(&setup, &world, &[], &types).unwrap();
-    let coordinates = Coordinates::create(&setup, &world, &original.keys, &[]).unwrap();
+    let coordinates = Coordinates::new_in(&setup, &world, &original.keys, &[]).unwrap();
     let data = coordinates.share_data(&setup).unwrap();
     for bound in [true, false] {
         let exercise = |budget: &dyn Budget| {
             let catalog = if bound {
                 outline::Catalog::new_bound(budget, &world, &[], &types)?
             } else {
-                outline::Catalog::create(budget, &world, &[], &types)?
+                outline::Catalog::new_in(budget, &world, &[], &types)?
             };
             let captured = catalog.capture_initial(budget, &world, &coordinates)?;
             assert_eq!(captured.is_some(), bound);
@@ -769,7 +769,7 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
     let catalog =
         outline::Catalog::new_bound(&setup, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
-        Coordinates::create(&setup, checked.world(), &catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&setup, checked.world(), &catalog.keys, &sources).unwrap();
     let data = coordinates.share_data(&setup).unwrap();
     let captured = catalog
         .capture_initial(&setup, checked.world(), &coordinates)

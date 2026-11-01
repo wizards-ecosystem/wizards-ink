@@ -512,7 +512,7 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
     let catalog =
         outline::Catalog::new_bound(&budget, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
-        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&budget, checked.world(), &catalog.keys, &sources).unwrap();
     let identity = Projection::identity_bindings(&budget, checked.world(), &coordinates).unwrap();
     let collector = BindingCollector::new(&budget).unwrap();
     let observer = |value| collector.observe(&budget, value);
@@ -571,7 +571,7 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
     assert!(!std::ptr::eq(&raw const owned, &raw const identity));
     assert_eq!(copy(&owned), copy(&borrowed));
     let new_coordinates =
-        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&budget, checked.world(), &catalog.keys, &sources).unwrap();
     let new_identity =
         Projection::identity_bindings(&budget, checked.world(), &new_coordinates).unwrap();
     let different_coordinates = projection
@@ -590,7 +590,7 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
     ));
     assert_eq!(copy(&different_coordinates), checked.module_tables()[0]);
     let unbound =
-        outline::Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
+        outline::Catalog::new_in(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
     let absent = projection
         .resolve_bindings(&budget, checked.world(), &unbound, &coordinates, &identity)
         .unwrap()
@@ -601,7 +601,7 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
     let fresh_catalog =
         outline::Catalog::new_bound(&budget, &fresh.world, &sources, &fresh.const_tys).unwrap();
     let fresh_coordinates =
-        Coordinates::create(&budget, fresh.world(), &fresh_catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&budget, fresh.world(), &fresh_catalog.keys, &sources).unwrap();
     let fresh_identity =
         Projection::identity_bindings(&budget, fresh.world(), &fresh_coordinates).unwrap();
     let different_world = projection
@@ -686,7 +686,7 @@ fn projection_weak_capture_and_borrowed_or_owned_carriers_have_exact_abnormal_bo
     let catalog =
         outline::Catalog::new_bound(&setup, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
-        Coordinates::create(&setup, checked.world(), &catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&setup, checked.world(), &catalog.keys, &sources).unwrap();
     let identity = Projection::identity_bindings(&setup, checked.world(), &coordinates).unwrap();
     for bound in [true, false] {
         let catalog = if bound { &catalog } else { &unbound };

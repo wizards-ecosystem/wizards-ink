@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{ConstId, InterfaceId, ModuleId};
-use crate::check::world::ReceiverUse;
+use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, hash_text, reserve_map, reserve_next, reserve_vec, text_eq,
+    Budget, RetirementPermit, append_text, hash_text, reserve_map, reserve_next, reserve_vec,
+    text_eq,
 };
 
 use super::identity::{DefinitionKeys, Identity, owned_text};
+use super::outline::Outline;
 
 pub(in crate::check) enum Lookup {
     Value {
@@ -458,8 +460,7 @@ impl StableLookup {
         budget: &dyn Budget,
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
-    ) -> Result<super::outline::Outline, CompilerError> {
-        use super::outline::Outline;
+    ) -> Result<Outline, CompilerError> {
         let keys = &catalog.keys;
         let mut output = Outline::new(budget)?;
         let module_name = match self {
@@ -579,7 +580,7 @@ impl StableLookup {
 
     fn value_namespace(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -641,7 +642,7 @@ impl StableLookup {
         let outcome = (|| {
             for (_, definition) in &types {
                 budget.work(1)?;
-                if let crate::check::world::TypeDef::Enum(id) = definition {
+                if let TypeDef::Enum(id) = definition {
                     let enumeration = world.enum_info(*id);
                     if enumeration.module != module && !enumeration.opaque {
                         output.definition(budget, &keys.enums[id.0 as usize])?;
@@ -666,7 +667,7 @@ impl StableLookup {
 
     fn pattern_name(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -687,11 +688,10 @@ impl StableLookup {
 
     fn type_fact(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         keys: &DefinitionKeys,
-        definition: Option<&crate::check::world::TypeDef>,
+        definition: Option<&TypeDef>,
     ) -> Result<(), CompilerError> {
-        use crate::check::world::TypeDef;
         match definition {
             Some(TypeDef::Struct(id)) => {
                 output.scalar(budget, 1)?;
@@ -707,7 +707,7 @@ impl StableLookup {
 
     fn receiver_candidates(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -745,7 +745,7 @@ impl StableLookup {
 
     fn interface_conformances(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
         key: &Arc<Identity>,
@@ -769,7 +769,7 @@ impl StableLookup {
 
     fn type_path(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -804,12 +804,11 @@ impl StableLookup {
 
     fn effect_path(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         world: &crate::check::world::World,
         module: Option<ModuleId>,
         path: &[String],
     ) -> Result<(), CompilerError> {
-        use crate::compiler_control::materialize::append_text;
         budget.nodes(1)?;
         let mut text = retire::admit(budget, 1, String::new)?;
         let mut capacity = 0;
@@ -838,7 +837,7 @@ impl StableLookup {
 
     fn suggestions(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -891,11 +890,10 @@ impl StableLookup {
 
     fn value_fact(
         budget: &dyn Budget,
-        output: &mut super::outline::Outline,
+        output: &mut Outline,
         keys: &DefinitionKeys,
-        definition: Option<&crate::check::world::ValueDef>,
+        definition: Option<&ValueDef>,
     ) -> Result<(), CompilerError> {
-        use crate::check::world::ValueDef;
         match definition {
             None => output.scalar(budget, 0),
             Some(ValueDef::Fns(functions)) => {
@@ -1135,7 +1133,7 @@ impl Retirement for StableLookup {
 
 struct LookupEvaluation {
     key: StableLookup,
-    outline: Arc<super::outline::Outline>,
+    outline: Arc<Outline>,
 }
 
 impl Retirement for LookupEvaluation {
@@ -1148,7 +1146,9 @@ pub(super) struct Evaluations {
     lookups: Vec<LookupEvaluation>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
     versions: HashMap<usize, (Arc<super::outline::Version>, bool)>,
-    capacities: [u64; 3],
+    lookup_capacity: u64,
+    bucket_capacity: u64,
+    version_capacity: u64,
 }
 
 impl Evaluations {
@@ -1168,7 +1168,9 @@ impl Evaluations {
                 lookups,
                 buckets,
                 versions,
-                capacities: [0; 3],
+                lookup_capacity: 0,
+                bucket_capacity: 0,
+                version_capacity: 0,
             })
             .into_inner())
     }
@@ -1180,7 +1182,7 @@ impl Evaluations {
         catalog: &super::outline::Catalog,
         key: &StableLookup,
         hash: u64,
-    ) -> Result<&'evaluations Arc<super::outline::Outline>, CompilerError> {
+    ) -> Result<&'evaluations Arc<Outline>, CompilerError> {
         budget.lookup(8)?;
         if let Some((bucket, _)) = self.buckets.get(&hash) {
             for &index in bucket {
@@ -1205,7 +1207,7 @@ impl Evaluations {
             .len()
             .checked_add(1)
             .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut self.lookups, &mut self.capacities[0], needed)?;
+        reserve_vec(budget, &mut self.lookups, &mut self.lookup_capacity, needed)?;
         let index = self.lookups.len();
         budget.lookup(8)?;
         if !self.buckets.contains_key(&hash) {
@@ -1214,7 +1216,7 @@ impl Evaluations {
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
-            reserve_map(budget, &mut self.buckets, &mut self.capacities[1], needed)?;
+            reserve_map(budget, &mut self.buckets, &mut self.bucket_capacity, needed)?;
             budget.nodes(3)?;
             let pair = RetirementPermit::new(budget, 2)?;
             let bucket = RetirementPermit::new(budget, 2)?;
@@ -1255,7 +1257,12 @@ impl Evaluations {
             .len()
             .checked_add(1)
             .ok_or_else(|| budget.overflow_error())?;
-        reserve_map(budget, &mut self.versions, &mut self.capacities[2], needed)?;
+        reserve_map(
+            budget,
+            &mut self.versions,
+            &mut self.version_capacity,
+            needed,
+        )?;
         budget.nodes(3)?;
         let pair = RetirementPermit::new(budget, 2)?;
         let value = RetirementPermit::new(budget, 2)?;
@@ -1273,7 +1280,7 @@ impl Evaluations {
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
         key: &StableLookup,
-    ) -> Result<&'evaluations Arc<super::outline::Outline>, CompilerError> {
+    ) -> Result<&'evaluations Arc<Outline>, CompilerError> {
         let hash = key.fingerprint(budget)?;
         self.snapshot_hashed(budget, world, catalog, key, hash)
     }
@@ -1293,7 +1300,7 @@ impl Retirement for Evaluations {
 }
 
 pub(super) struct Dependencies {
-    lookups: Vec<(StableLookup, Arc<super::outline::Outline>)>,
+    lookups: Vec<(StableLookup, Arc<Outline>)>,
     versions: Vec<Arc<super::outline::Version>>,
     namespace: Option<std::sync::Weak<crate::check::world::World>>,
 }
@@ -1313,7 +1320,7 @@ impl Dependencies {
     }
 
     #[cfg(test)]
-    pub(super) fn lookup_owner(&self, index: usize) -> &Arc<super::outline::Outline> {
+    pub(super) fn lookup_owner(&self, index: usize) -> &Arc<Outline> {
         &self.lookups[index].1
     }
 
@@ -1340,7 +1347,7 @@ impl Dependencies {
                 let lookup = event.stabilize(budget, world, &catalog.keys)?;
                 let snapshot = catalog.with_evaluations(budget, |evaluations| {
                     let snapshot = evaluations.snapshot(budget, world, catalog, &lookup)?;
-                    super::outline::Outline::share(budget, snapshot)
+                    Outline::share(budget, snapshot)
                 })?;
                 budget.nodes(1)?;
                 lookups.push(retire::admit(budget, 1, || (lookup, snapshot))?);

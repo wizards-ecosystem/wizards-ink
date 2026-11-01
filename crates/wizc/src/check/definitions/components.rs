@@ -356,7 +356,7 @@ impl Coordinates {
         Ok(owner.create(|| Arc::downgrade(&self.data)).into_inner())
     }
 
-    pub(in crate::check) fn create(
+    pub(in crate::check) fn new_in(
         budget: &dyn Budget,
         world: &World,
         keys: &DefinitionKeys,

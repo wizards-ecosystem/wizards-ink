@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
+use crate::check::world::Head;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, reserve_map, reserve_next, reserve_set, reserve_vec, text_eq,
@@ -99,8 +100,7 @@ impl Outline {
         budget: &dyn Budget,
         world: &crate::check::world::World,
         ty: &Ty,
-        structs: &[Arc<Identity>],
-        enums: &[Arc<Identity>],
+        keys: &DefinitionKeys,
     ) -> Result<(), CompilerError> {
         let mut pending = retire::admit(budget, 1, Vec::new)?;
         let mut capacity = 0;
@@ -120,8 +120,8 @@ impl Outline {
                 cursor += 1;
                 self.scalar(budget, ty_tag(ty))?;
                 match ty {
-                    Ty::Struct(id, _) => self.definition_at(budget, structs, id.0)?,
-                    Ty::Enum(id, _) => self.definition_at(budget, enums, id.0)?,
+                    Ty::Struct(id, _) => self.definition_at(budget, &keys.structs, id.0)?,
+                    Ty::Enum(id, _) => self.definition_at(budget, &keys.enums, id.0)?,
                     Ty::Param(index) | Ty::Var(index) => self.scalar(budget, u64::from(*index))?,
                     Ty::Fixed(kind) => self.scalar(budget, *kind as u64)?,
                     Ty::Raw(kind) => self.scalar(budget, *kind as u64)?,
@@ -182,18 +182,12 @@ impl Outline {
     ) -> Result<Self, CompilerError> {
         let info = &world.fns[index];
         let mut output = Self::new(budget)?;
-        let source_index = (info.module.0 as usize)
-            .checked_sub(crate::check::world::STD_MODULES)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        budget.lookup(1)?;
-        let source = sources
-            .get(source_index)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let source = source_of(budget, sources, info.module)?;
         output.scalar(budget, u64::from(info.public))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
         output.witnesses(budget, world, keys, &info.witnesses)?;
         output.parameters(budget, world, keys, &info.params, Some(source))?;
-        output.ty(budget, world, &info.return_type, &keys.structs, &keys.enums)?;
+        output.ty(budget, world, &info.return_type, keys)?;
         output.effects(budget, world, &info.declared_effects)?;
         output.count(budget, info.effect_params.len())?;
         for param in &info.effect_params {
@@ -217,13 +211,7 @@ impl Outline {
         index: usize,
     ) -> Result<Self, CompilerError> {
         let info = &world.fns[index];
-        let source_index = (info.module.0 as usize)
-            .checked_sub(crate::check::world::STD_MODULES)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        budget.lookup(1)?;
-        let source = sources
-            .get(source_index)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let source = source_of(budget, sources, info.module)?;
         let mut output = Self::new(budget)?;
         output.scalar(budget, u64::from(info.public))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
@@ -231,26 +219,9 @@ impl Outline {
         output.count(budget, info.params.len())?;
         for param in &info.params {
             output.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
-            match &param.label {
-                Some(label) => {
-                    output.scalar(budget, 1)?;
-                    output.text(budget, label)?;
-                }
-                None => output.scalar(budget, 0)?,
-            }
-            output.ty(budget, world, &param.ty, &keys.structs, &keys.enums)?;
-            match param.default {
-                Some(default) => {
-                    output.scalar(budget, 1)?;
-                    output.text(
-                        budget,
-                        source_slice(budget, source.text, source.ast.expr(default).span)?,
-                    )?;
-                }
-                None => output.scalar(budget, 0)?,
-            }
+            output.parameter_shape(budget, world, keys, param, Some(source))?;
         }
-        output.ty(budget, world, &info.return_type, &keys.structs, &keys.enums)?;
+        output.ty(budget, world, &info.return_type, keys)?;
         match info.conformance {
             Some(id) => {
                 output.scalar(budget, 1)?;
@@ -276,7 +247,7 @@ impl Outline {
         output.count(budget, info.fields.len())?;
         for (name, ty) in &info.fields {
             output.text(budget, name)?;
-            output.ty(budget, world, ty, &keys.structs, &keys.enums)?;
+            output.ty(budget, world, ty, keys)?;
         }
         match info.close {
             Some(id) => {
@@ -304,7 +275,7 @@ impl Outline {
             output.text(budget, name)?;
             output.count(budget, payload.len())?;
             for ty in payload {
-                output.ty(budget, world, ty, &keys.structs, &keys.enums)?;
+                output.ty(budget, world, ty, keys)?;
             }
         }
         for labels in &info.labels {
@@ -330,13 +301,7 @@ impl Outline {
         for requirement in &info.requirements {
             output.text(budget, &requirement.name)?;
             output.parameters(budget, world, keys, &requirement.params, None)?;
-            output.ty(
-                budget,
-                world,
-                &requirement.return_type,
-                &keys.structs,
-                &keys.enums,
-            )?;
+            output.ty(budget, world, &requirement.return_type, keys)?;
             output.effects(budget, world, &requirement.declared_effects)?;
             output.count(budget, requirement.effect_params.len())?;
             for param in &requirement.effect_params {
@@ -352,7 +317,6 @@ impl Outline {
         keys: &DefinitionKeys,
         index: usize,
     ) -> Result<Self, CompilerError> {
-        use crate::check::world::Head;
         let info = &world.conformances[index];
         let mut output = Self::new(budget)?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
@@ -391,7 +355,7 @@ impl Outline {
         }
         output.count(budget, info.args.len())?;
         for arg in &info.args {
-            output.ty(budget, world, arg, &keys.structs, &keys.enums)?;
+            output.ty(budget, world, arg, keys)?;
         }
         output.count(budget, info.implementations.len())?;
         for implementation in &info.implementations {
@@ -414,7 +378,7 @@ impl Outline {
         inferred: &Ty,
     ) -> Result<Self, CompilerError> {
         let mut output = Self::constant_signature(budget, world, keys, index)?;
-        output.ty(budget, world, inferred, &keys.structs, &keys.enums)?;
+        output.ty(budget, world, inferred, keys)?;
         Ok(output)
     }
 
@@ -430,7 +394,7 @@ impl Outline {
         match &info.annotation {
             Some(annotation) => {
                 output.scalar(budget, 1)?;
-                output.ty(budget, world, annotation, &keys.structs, &keys.enums)?;
+                output.ty(budget, world, annotation, keys)?;
             }
             None => output.scalar(budget, 0)?,
         }
@@ -555,7 +519,7 @@ impl Outline {
             self.definition(budget, &keys.interfaces[witness.interface.0 as usize])?;
             self.count(budget, witness.args.len())?;
             for arg in &witness.args {
-                self.ty(budget, world, arg, &keys.structs, &keys.enums)?;
+                self.ty(budget, world, arg, keys)?;
             }
         }
         Ok(())
@@ -573,28 +537,38 @@ impl Outline {
         for param in params {
             self.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
             self.scalar(budget, u64::from(param.nonescaping))?;
-            match &param.label {
-                Some(label) => {
-                    self.scalar(budget, 1)?;
-                    self.text(budget, label)?;
-                }
-                None => self.scalar(budget, 0)?,
-            }
-            self.ty(budget, world, &param.ty, &keys.structs, &keys.enums)?;
-            match param.default {
-                Some(default) => {
-                    self.scalar(budget, 1)?;
-                    let source =
-                        source.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                    self.text(
-                        budget,
-                        source_slice(budget, source.text, source.ast.expr(default).span)?,
-                    )?;
-                }
-                None => self.scalar(budget, 0)?,
-            }
+            self.parameter_shape(budget, world, keys, param, source)?;
         }
         Ok(())
+    }
+
+    fn parameter_shape(
+        &mut self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        param: &crate::check::world::ParamSig,
+        source: Option<&SourceModule<'_>>,
+    ) -> Result<(), CompilerError> {
+        match &param.label {
+            Some(label) => {
+                self.scalar(budget, 1)?;
+                self.text(budget, label)?;
+            }
+            None => self.scalar(budget, 0)?,
+        }
+        self.ty(budget, world, &param.ty, keys)?;
+        match param.default {
+            Some(default) => {
+                self.scalar(budget, 1)?;
+                let source = source.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                self.text(
+                    budget,
+                    source_slice(budget, source.text, source.ast.expr(default).span)?,
+                )
+            }
+            None => self.scalar(budget, 0),
+        }
     }
 
     fn definitions(&self) -> impl Iterator<Item = &Arc<Identity>> {
@@ -890,13 +864,13 @@ impl Catalog {
     }
 
     #[cfg(test)]
-    pub(in crate::check) fn create(
+    pub(in crate::check) fn new_in(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],
         const_tys: &[Ty],
     ) -> Result<Self, CompilerError> {
-        Self::new_in(budget, world, sources, const_tys, None)
+        Self::new_with(budget, world, sources, const_tys, None)
     }
 
     pub(in crate::check) fn new_bound(
@@ -905,7 +879,7 @@ impl Catalog {
         sources: &[SourceModule<'_>],
         const_tys: &[Ty],
     ) -> Result<Self, CompilerError> {
-        Self::new_in(budget, world, sources, const_tys, Some(world))
+        Self::new_with(budget, world, sources, const_tys, Some(world))
     }
 
     pub(in crate::check) fn capture_initial(
@@ -1079,7 +1053,7 @@ impl Catalog {
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
-    fn new_in(
+    fn new_with(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],
@@ -1089,7 +1063,7 @@ impl Catalog {
         budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let namespace = bind_namespace(budget, namespace)?;
-        let keys = DefinitionKeys::create(budget, world, sources)?;
+        let keys = DefinitionKeys::new_in(budget, world, sources)?;
         let mut rows = VersionRows {
             versions: retire::admit(budget, 1, Vec::new)?,
             buckets: retire::admit(budget, 1, HashMap::new)?,
@@ -1311,6 +1285,20 @@ pub(super) fn bind_namespace(
     };
     budget.poll()?;
     Ok(owner.create(|| namespace).into_inner())
+}
+
+fn source_of<'sources, 'text>(
+    budget: &dyn Budget,
+    sources: &'sources [SourceModule<'text>],
+    module: crate::check::types::ModuleId,
+) -> Result<&'sources SourceModule<'text>, CompilerError> {
+    let index = (module.0 as usize)
+        .checked_sub(crate::check::world::STD_MODULES)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    budget.lookup(1)?;
+    sources
+        .get(index)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
 }
 
 fn ty_tag(ty: &Ty) -> u64 {

@@ -170,7 +170,7 @@ pub(super) fn evaluation_fixture() -> (
         .collect::<Vec<_>>();
     let budget = CompilerControl::new(CompilerProfile::default());
     let catalog =
-        outline::Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
+        outline::Catalog::new_in(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
     (modules, checked, catalog)
 }
 

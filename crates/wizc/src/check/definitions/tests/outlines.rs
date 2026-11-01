@@ -2,6 +2,20 @@ use super::*;
 
 use crate::check::definitions::components;
 
+fn keys_with_structs(structs: Vec<std::sync::Arc<identity::Identity>>) -> identity::DefinitionKeys {
+    identity::DefinitionKeys {
+        modules: Vec::new(),
+        functions: Vec::new(),
+        constants: Vec::new(),
+        tests: Vec::new(),
+        structs,
+        enums: Vec::new(),
+        interfaces: Vec::new(),
+        conformances: Vec::new(),
+        effects: Vec::new(),
+    }
+}
+
 #[test]
 fn resolved_outline_catalog_covers_existing_definition_kinds() {
     use identity::SourceModule;
@@ -21,9 +35,9 @@ fn resolved_outline_catalog_covers_existing_definition_kinds() {
             })
             .collect::<Vec<_>>();
         let catalog =
-            Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
+            Catalog::new_in(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
         let coordinates =
-            components::Coordinates::create(&budget, checked.world(), &catalog.keys, &sources)
+            components::Coordinates::new_in(&budget, checked.world(), &catalog.keys, &sources)
                 .unwrap();
         for module in &coordinates.modules {
             for (index, node) in module.expressions.iter().enumerate() {
@@ -100,8 +114,8 @@ fn resolved_outlines_ignore_implementation_edits_and_follow_reordered_declaratio
     let budget = CompilerControl::new(CompilerProfile::default());
     let left_sources = sources(&left_modules);
     let right_sources = sources(&right_modules);
-    let left_keys = DefinitionKeys::create(&budget, left.world(), &left_sources).unwrap();
-    let right_keys = DefinitionKeys::create(&budget, right.world(), &right_sources).unwrap();
+    let left_keys = DefinitionKeys::new_in(&budget, left.world(), &left_sources).unwrap();
+    let right_keys = DefinitionKeys::new_in(&budget, right.world(), &right_sources).unwrap();
     let left_fn = left
         .world()
         .fns
@@ -159,16 +173,15 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     use identity::{Identity, Kind};
     use outline::Outline;
     let budget = CompilerControl::new(CompilerProfile::default());
-    let left_key = Identity::create(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
-    let other_key = Identity::create(&budget, Kind::Struct, "model", "Other", "", "").unwrap();
-    let right_key = Identity::create(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
+    let left_key = Identity::new_in(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
+    let other_key = Identity::new_in(&budget, Kind::Struct, "model", "Other", "", "").unwrap();
+    let right_key = Identity::new_in(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
     let mut left = Outline::new(&budget).unwrap();
     left.ty(
         &budget,
         &crate::check::world::World::new(),
         &Ty::List(Box::new(Ty::Struct(StructId(0), vec![Ty::Int]))),
-        &[left_key],
-        &[],
+        &keys_with_structs(vec![left_key]),
     )
     .unwrap();
     let mut right = Outline::new(&budget).unwrap();
@@ -177,8 +190,7 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
             &budget,
             &crate::check::world::World::new(),
             &Ty::List(Box::new(Ty::Struct(StructId(1), vec![Ty::Int]))),
-            &[other_key, right_key],
-            &[],
+            &keys_with_structs(vec![other_key, right_key]),
         )
         .unwrap();
     assert!(left.same(&budget, &right).unwrap());
@@ -200,8 +212,7 @@ fn a_function_types_row_is_part_of_its_outline() {
                 &budget,
                 &world,
                 &Ty::Fn(Vec::new(), Box::new(Ty::unit()), row),
-                &[],
-                &[],
+                &keys_with_structs(Vec::new()),
             )
             .unwrap();
         outline
@@ -220,7 +231,9 @@ fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
     use identity::{Identity, Kind};
     use outline::Outline;
     let control = CompilerControl::new(CompilerProfile::default());
-    let keys = [Identity::create(&control, Kind::Struct, "model", "Record", "", "").unwrap()];
+    let keys = keys_with_structs(vec![
+        Identity::new_in(&control, Kind::Struct, "model", "Record", "", "").unwrap(),
+    ]);
     let ty = Ty::Tuple(vec![
         Ty::Struct(StructId(0), vec![Ty::Int]),
         Ty::List(Box::new(Ty::Str)),
@@ -228,7 +241,7 @@ fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
     let exercise = |budget: &dyn Budget| {
         let mut outline = Outline::new(budget)?;
         let outcome = (|| {
-            outline.ty(budget, &crate::check::world::World::new(), &ty, &keys, &[])?;
+            outline.ty(budget, &crate::check::world::World::new(), &ty, &keys)?;
             outline.text(budget, "parameter default")?;
             outline.scalar(budget, 3)?;
             Ok(())

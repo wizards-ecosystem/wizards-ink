@@ -13,7 +13,7 @@ use crate::check::{
     Binding, BodyInfo, CallRes, ClosureInfo, Hole, ModuleTables, StorageRoot, linear,
 };
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map, reserve_vec};
 use crate::compiler_control::materialize::{copy_text, reserve_set};
 use crate::diagnostics::{Diagnostic, FixIt, Label, TextEdit};
 use crate::span::Span;
@@ -97,6 +97,18 @@ impl Retirement for ModuleBinding {
     }
 }
 
+#[derive(Default)]
+pub(in crate::check::definitions) struct BindingCapacities {
+    pub(super) modules: u64,
+    pub(super) functions: u64,
+    pub(super) constants: u64,
+    pub(super) structs: u64,
+    pub(super) enums: u64,
+    pub(super) interfaces: u64,
+    pub(super) conformances: u64,
+    pub(super) effects: u64,
+}
+
 pub(in crate::check) struct Bindings {
     pub(in crate::check) modules: HashMap<usize, ModuleBinding>,
     pub(in crate::check) functions: HashMap<u32, FunctionBinding>,
@@ -132,6 +144,30 @@ impl Bindings {
                 effects,
             })
             .into_inner())
+    }
+}
+
+impl Bindings {
+    pub(super) fn module_binding(
+        &mut self,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+        module: usize,
+        target: usize,
+    ) -> Result<&mut ModuleBinding, CompilerError> {
+        budget.lookup(8)?;
+        if !self.modules.contains_key(&module) {
+            let value = ModuleBinding::new(budget, target)?;
+            insert_binding(budget, &mut self.modules, capacity, module, value)?;
+        }
+        budget.lookup(8)?;
+        if self.modules[&module].target != target {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        Ok(self
+            .modules
+            .get_mut(&module)
+            .expect("admitted result module binding"))
     }
 }
 
@@ -828,6 +864,31 @@ impl Retirement for std::sync::Arc<Bindings> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
     }
+}
+
+pub(super) fn insert_binding<K: Copy + Eq + Hash + Retirement, V>(
+    budget: &dyn Budget,
+    map: &mut HashMap<K, V>,
+    capacity: &mut u64,
+    key: K,
+    value: V,
+) -> Result<(), CompilerError> {
+    budget.lookup(std::mem::size_of::<K>() as u64)?;
+    if map.contains_key(&key) {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    let needed = map
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_map(budget, map, capacity, needed)?;
+    let key_work = key.retirement_work_in(budget)?;
+    budget.nodes(1)?;
+    let (key, value) = RetirementPermit::new(budget, 1 + key_work)?
+        .create(|| (key, value))
+        .into_inner();
+    map.insert(key, value);
+    Ok(())
 }
 
 #[cfg(test)]

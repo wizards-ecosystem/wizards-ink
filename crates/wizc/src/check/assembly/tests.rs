@@ -88,9 +88,9 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
             text: &module.source,
         })
         .collect::<Vec<_>>();
-    let catalog = Catalog::create(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
+    let catalog = Catalog::new_in(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
     let coordinates =
-        Coordinates::create(&initial, checked.world(), &catalog.keys, &sources).unwrap();
+        Coordinates::new_in(&initial, checked.world(), &catalog.keys, &sources).unwrap();
     let bindings = Projection::identity_bindings(&initial, checked.world(), &coordinates).unwrap();
     let bindings = AssemblyInputs::freeze_bindings(&initial, bindings).unwrap();
     let exercise = |budget: &dyn Budget| {

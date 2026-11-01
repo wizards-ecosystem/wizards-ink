@@ -804,7 +804,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
         let mut current = InferenceArchive::new(budget)?;
-        let mut capacities = [0, 0];
+        let mut capacities = ArchiveCapacities::default();
         current.push(
             budget,
             body::StoredBody::share(budget, &entry.result)?,
@@ -896,8 +896,8 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
     };
     let run = |budget: &dyn Budget, warm: bool| {
         let setup = CompilerControl::new(CompilerProfile::default());
-        let catalog = Catalog::create(&setup, checked.world(), &sources, &checked.const_tys)?;
-        let coordinates = Coordinates::create(&setup, checked.world(), &catalog.keys, &sources)?;
+        let catalog = Catalog::new_in(&setup, checked.world(), &sources, &checked.const_tys)?;
+        let coordinates = Coordinates::new_in(&setup, checked.world(), &catalog.keys, &sources)?;
         let bindings = Projection::identity_bindings(&setup, checked.world(), &coordinates)?;
         if warm {
             exercise(&setup, &catalog, &coordinates, &bindings)?;
@@ -1012,13 +1012,13 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     let left_sources = sources(&left_modules);
     let right_sources = sources(&right_modules);
     let left_catalog =
-        Catalog::create(&budget, left.world(), &left_sources, &left.const_tys).unwrap();
+        Catalog::new_in(&budget, left.world(), &left_sources, &left.const_tys).unwrap();
     let right_catalog =
-        Catalog::create(&budget, right.world(), &right_sources, &right.const_tys).unwrap();
+        Catalog::new_in(&budget, right.world(), &right_sources, &right.const_tys).unwrap();
     let left_coordinates =
-        Coordinates::create(&budget, left.world(), &left_catalog.keys, &left_sources).unwrap();
+        Coordinates::new_in(&budget, left.world(), &left_catalog.keys, &left_sources).unwrap();
     let right_coordinates =
-        Coordinates::create(&budget, right.world(), &right_catalog.keys, &right_sources).unwrap();
+        Coordinates::new_in(&budget, right.world(), &right_catalog.keys, &right_sources).unwrap();
     let identity = Projection::identity_bindings(&budget, left.world(), &left_coordinates).unwrap();
     let right_identity =
         Projection::identity_bindings(&budget, right.world(), &right_coordinates).unwrap();
@@ -1309,9 +1309,9 @@ fn complete_table_rebinding_preserves_batch_facts_at_identity() {
             })
             .collect::<Vec<_>>();
         let catalog =
-            outline::Catalog::create(&budget, world, &sources, &checked.const_tys).unwrap();
+            outline::Catalog::new_in(&budget, world, &sources, &checked.const_tys).unwrap();
         let coordinates =
-            components::Coordinates::create(&budget, world, &catalog.keys, &sources).unwrap();
+            components::Coordinates::new_in(&budget, world, &catalog.keys, &sources).unwrap();
         let direct =
             components::Projection::identity_bindings(&budget, world, &coordinates).unwrap();
         assert!(
@@ -1770,7 +1770,7 @@ fn world_reuse_proof_has_exact_and_abnormal_boundaries() {
     };
     let run = |budget: &dyn Budget| {
         let world = previous
-            .prepare(budget, 0, prelude_only(modules.len() - 1))?
+            .reusable_world(budget, 0, prelude_only(modules.len() - 1))?
             .unwrap();
         assert!(Arc::ptr_eq(&world, &checked.world));
         world.prepare_drop(&crate::check::types::materialize::Controlled(budget))?;
@@ -1863,7 +1863,7 @@ fn changed_parameter_escape_property_refuses_world_reuse_at_identical_coordinate
     };
     assert!(
         previous
-            .prepare(&budget, 0, prelude_only(modules.len() - 1))
+            .reusable_world(&budget, 0, prelude_only(modules.len() - 1))
             .unwrap()
             .is_none()
     );
