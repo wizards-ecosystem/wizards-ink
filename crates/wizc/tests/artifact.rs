@@ -278,6 +278,23 @@ fn bytes_are_refused_by_name_in_version_one() {
     );
 }
 
+#[test]
+fn a_refused_domain_is_the_same_on_every_build() {
+    for _ in 0..32 {
+        assert_eq!(
+            build(
+                "fn first(value: Uint8) uses io {\n    let wide = value.widen()\n    print(\"{Int(wide)}\")\n}\n\n\
+                 fn widen(value: Uint8) -> Int16 {\n    Int16(1)\n}\n\n\
+                 fn main() uses io {\n    first(1)\n}\n"
+            ),
+            Err(BuildError::UnsupportedDomain {
+                body: "first".to_string(),
+                domain: "Uint8",
+            })
+        );
+    }
+}
+
 /// Portable v1's scalar contract is closed: a domain it does not carry is
 /// refused by name, and a bit operator on `Int` by its instruction.
 #[test]

@@ -206,8 +206,11 @@ fn refuse_domains(
             .expr_tys
             .iter()
             .filter(|(expr, _)| inside(unit.ast.expr(**expr).span))
-            .filter_map(|(expr, ty)| Some((unit.ast.expr(*expr).span.start, uncarried_domain(ty)?)))
-            .min_by_key(|(start, _)| *start);
+            .filter_map(|(expr, ty)| {
+                let span = unit.ast.expr(*expr).span;
+                Some(((span.start, span.end, expr.0), uncarried_domain(ty)?))
+            })
+            .min_by_key(|(position, _)| *position);
         if let Some((_, domain)) = found {
             let name = &program.bodies[body.0 as usize].name;
             return Err(BuildError::UnsupportedDomain {

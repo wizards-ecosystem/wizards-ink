@@ -252,6 +252,8 @@ impl Projection<'_, '_> {
                 found = Some(*candidate);
             }
         }
+        // The walk finishes before answering: stopping early would tie the bill to hash order.
+        let mut many = false;
         for definition in info.types.values() {
             meter.work(1)?;
             let TypeDef::Enum(id) = definition else {
@@ -268,12 +270,13 @@ impl Projection<'_, '_> {
                 }
                 let variant = u32::try_from(variant).map_err(|_| meter.overflow_error())?;
                 let candidate = (*id, variant);
-                if found.is_some_and(|current| current != candidate) {
-                    return Ok(VariantMatch::Many);
-                }
+                many |= found.is_some_and(|current| current != candidate);
                 found = Some(candidate);
                 break;
             }
+        }
+        if many {
+            return Ok(VariantMatch::Many);
         }
         meter.lookup(u64_len(meter, name.len())?)?;
         if let Some(ValueDef::Variant(id, variant)) = world.prelude_values.get(name) {

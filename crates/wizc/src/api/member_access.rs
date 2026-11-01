@@ -755,14 +755,14 @@ fn enclosed_by_closure(
     tables: &crate::check::ModuleTables,
     at: u32,
 ) -> Result<bool, CompilerError> {
+    // Every key is charged: stopping early would tie the bill to hash order.
+    let mut enclosed = false;
     for closure in tables.closures.keys() {
         meter.work(1)?;
         let span = module.expr(*closure).span;
-        if span.start <= at && at <= span.end {
-            return Ok(true);
-        }
+        enclosed |= span.start <= at && at <= span.end;
     }
-    Ok(false)
+    Ok(enclosed)
 }
 
 fn charge_name_lookup(meter: &CompilerControl, name: &str) -> Result<(), CompilerError> {

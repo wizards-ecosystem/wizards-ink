@@ -510,13 +510,13 @@ fn is_linear(
     tables: &crate::check::ModuleTables,
     declaration: Span,
 ) -> Result<bool, CompilerError> {
+    // Every key is charged: stopping early would tie the bill to hash order.
+    let mut linear = false;
     for pattern in tables.linear_pats.keys() {
         budget.work(1)?;
-        if ast.pat(*pattern).span == declaration {
-            return Ok(true);
-        }
+        linear |= ast.pat(*pattern).span == declaration;
     }
-    Ok(false)
+    Ok(linear)
 }
 
 /// Places each binding the completion must use: `let _ = name` at the innermost block tail where
