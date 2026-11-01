@@ -3,7 +3,7 @@
 
 use crate::api::Session;
 use crate::check::effects::{EffectSet, FnEffects};
-use crate::check::types::{ModuleId, Row, Ty, TypeNames, WithParams, display};
+use crate::check::types::{FnId, ModuleId, Row, Ty, TypeNames, WithParams, display};
 use crate::check::world::{
     EnumInfo, FnInfo, InterfaceInfo, ParamSig, RequirementInfo, RequirementNames, STD_MODULES,
     StructInfo, World,
@@ -203,7 +203,11 @@ fn module_entries(
             .fns
             .iter()
             .enumerate()
-            .filter(|(_, info)| info.module == id && documented(&info.name, info.public))
+            .filter(|(position, info)| {
+                info.module == id
+                    && documented(&info.name, info.public)
+                    && !world.is_derived(FnId(*position as u32))
+            })
             .map(|(position, info)| {
                 fn_entry(world, module, info, &session.checked.effects.fns[position])
             }),

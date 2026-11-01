@@ -57,6 +57,10 @@ fn compiler_sources() -> Vec<String> {
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).expect("readable directory") {
             let path = entry.expect("entry").path();
+            let name = path.file_stem().expect("named entry");
+            if name == "explain" || name == "tests" {
+                continue;
+            }
             if path.is_dir() {
                 stack.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") {

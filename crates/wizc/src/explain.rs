@@ -2300,16 +2300,6 @@ The name is part of the declaration, so it cannot interpolate a value.
 See docs/spec/03-types.md.",
     ),
     (
-        "duplicate-param",
-        "\
-A function declares one parameter name twice.
-
-The body could not say which it meant, and a labelled argument at the call
-could not either.
-
-See docs/spec/05-functions.md.",
-    ),
-    (
         "mixed-payload-labels",
         "\
 A variant labels some of its payload values and not others.
