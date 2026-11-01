@@ -69,7 +69,7 @@ impl Target {
 fn fresh(pieces: &[Piece], stem: &str, taken: &[String]) -> String {
     let program = assemble(pieces);
     (0..)
-        .map(|n| format!("{stem}{n}"))
+        .map(|number| format!("{stem}{number}"))
         .find(|name| !program.contains(name.as_str()) && !taken.contains(name))
         .expect("a name the program does not contain")
 }
@@ -186,9 +186,9 @@ pub(crate) fn reorder(pieces: &[Piece], first: usize, second: usize) -> Option<V
     {
         return None;
     }
-    let mut out = pieces.to_vec();
-    out.swap(first, second);
-    Some(out)
+    let mut rewritten = pieces.to_vec();
+    rewritten.swap(first, second);
+    Some(rewritten)
 }
 
 fn reads(pieces: &[Piece], name: &str, at: usize) -> usize {
@@ -225,37 +225,37 @@ pub(crate) fn choose_inline(pieces: &[Piece], rng: &mut impl Choices) -> Option<
 pub(crate) fn inline(pieces: &[Piece], name: &str) -> Option<Vec<Piece>> {
     let at = (0..pieces.len()).find(|&at| inlinable(pieces, at) == Some(name))?;
     let value = pieces[at].value.clone()?;
-    let mut out = pieces.to_vec();
-    out.remove(at);
-    for piece in &mut out {
+    let mut rewritten = pieces.to_vec();
+    rewritten.remove(at);
+    for piece in &mut rewritten {
         piece.code = substitute(&piece.code, name, &value);
         if let Some(own) = &piece.value {
             piece.value = Some(substitute(own, name, &value));
         }
     }
-    Some(out)
+    Some(rewritten)
 }
 
 /// In parentheses, which is an expression wherever a name is one.
 fn substitute(code: &Code, name: &str, value: &Code) -> Code {
-    let mut out = Code {
+    let mut substituted = Code {
         parts: Vec::new(),
         traps: code.traps,
     };
     for part in &code.parts {
         match part {
             Part::Local(read, _) if read == name => {
-                out.push(Code::text("("));
-                out.push(value.clone());
-                out.push(Code::text(")"));
+                substituted.push(Code::text("("));
+                substituted.push(value.clone());
+                substituted.push(Code::text(")"));
             }
-            part => out.push(Code {
+            part => substituted.push(Code {
                 parts: vec![part.clone()],
                 traps: false,
             }),
         }
     }
-    out
+    substituted
 }
 
 pub(crate) fn choose_extract(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
@@ -271,14 +271,14 @@ pub(crate) fn choose_extract(pieces: &[Piece], rng: &mut impl Choices) -> Option
 }
 
 fn list(codes: Vec<Code>) -> Code {
-    let mut out = Code::default();
-    for (at, code) in codes.into_iter().enumerate() {
-        if at > 0 {
-            out.push(Code::text(", "));
+    let mut joined = Code::default();
+    for (index, code) in codes.into_iter().enumerate() {
+        if index > 0 {
+            joined.push(Code::text(", "));
         }
-        out.push(code);
+        joined.push(code);
     }
-    out
+    joined
 }
 
 /// Read bindings become by-value parameters; a declared binding a later statement reads writes back through `inout` into a `var` the caller declares first; `uses io` exactly when the run prints.
@@ -364,22 +364,22 @@ pub(crate) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
     ));
     call.traps |= body.traps;
 
-    let mut out: Vec<Piece> = pieces[..first].to_vec();
-    out.push(Piece {
+    let mut rewritten: Vec<Piece> = pieces[..first].to_vec();
+    rewritten.push(Piece {
         item: true,
         code: body,
         binds: Vec::new(),
         prints,
         value: None,
     });
-    out.push(Piece {
+    rewritten.push(Piece {
         item: false,
         code: call,
         binds: returned,
         prints,
         value: None,
     });
-    out.extend(
+    rewritten.extend(
         pieces
             .iter()
             .enumerate()
@@ -387,7 +387,7 @@ pub(crate) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
             .filter(|(at, _)| !run.contains(at))
             .map(|(_, piece)| piece.clone()),
     );
-    Some(out)
+    Some(rewritten)
 }
 
 pub(crate) fn choose_dead_branch(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
@@ -426,8 +426,8 @@ pub(crate) fn dead_branch(
     let mut code = Code::text("    if false {\n    ");
     code.push(body.clone());
     code.push(Code::text("    }\n"));
-    let mut out = pieces.to_vec();
-    out.insert(
+    let mut rewritten = pieces.to_vec();
+    rewritten.insert(
         at,
         Piece {
             item: false,
@@ -437,7 +437,7 @@ pub(crate) fn dead_branch(
             value: None,
         },
     );
-    Some(out)
+    Some(rewritten)
 }
 
 #[cfg(test)]
@@ -446,14 +446,14 @@ mod tests {
     use crate::generated::{ANY, Rng, SEEDS, program};
 
     fn corpus() -> Vec<Vec<Piece>> {
-        let mut out = Vec::new();
+        let mut programs = Vec::new();
         for &seed in SEEDS {
             let mut rng = Rng(seed);
             for _ in 0..60 {
-                out.push(program(&mut rng));
+                programs.push(program(&mut rng));
             }
         }
-        out
+        programs
     }
 
     fn texts(code: &Code) -> impl Iterator<Item = &str> {
@@ -467,11 +467,11 @@ mod tests {
     fn a_name_the_generator_binds_is_written_only_where_it_is_recorded() {
         for pieces in corpus() {
             let mut declared = Vec::new();
-            for (at, piece) in pieces.iter().enumerate() {
+            for (index, piece) in pieces.iter().enumerate() {
                 for (name, _) in &piece.binds {
                     assert!(!declared.contains(name), "{name} declared twice");
                     assert!(
-                        pieces[..at]
+                        pieces[..index]
                             .iter()
                             .all(|earlier| earlier.code.names().all(|read| read != name)),
                         "{name} written before its declaration"
@@ -563,8 +563,10 @@ mod tests {
                         assert!(!reads && !effects);
                         assert_eq!(after[first].code, b.code);
                         assert_eq!(after[second].code, a.code);
-                        for at in (0..pieces.len()).filter(|at| *at != first && *at != second) {
-                            assert_eq!(after[at].code, pieces[at].code);
+                        for index in
+                            (0..pieces.len()).filter(|index| *index != first && *index != second)
+                        {
+                            assert_eq!(after[index].code, pieces[index].code);
                         }
                         traded += 1;
                     }
@@ -592,12 +594,13 @@ mod tests {
     fn inlining_takes_only_a_let_whose_value_is_pure_and_read_once() {
         let (mut inlined, mut trapping, mut not_once) = (0, 0, 0);
         for pieces in corpus() {
-            for at in 0..pieces.len() {
-                let (Some(value), [(name, _)]) = (&pieces[at].value, pieces[at].binds.as_slice())
+            for index in 0..pieces.len() {
+                let (Some(value), [(name, _)]) =
+                    (&pieces[index].value, pieces[index].binds.as_slice())
                 else {
                     continue;
                 };
-                let count = reads(&pieces, name, at);
+                let count = reads(&pieces, name, index);
                 match inline(&pieces, name) {
                     Some(after) => {
                         assert!(!value.traps && count == 1);
@@ -612,7 +615,9 @@ mod tests {
                         assert!(text.contains(&wrapped), "{wrapped} missing");
                         assert_eq!(
                             text.len(),
-                            assemble(&pieces).len() - pieces[at].code.render().len() - name.len()
+                            assemble(&pieces).len()
+                                - pieces[index].code.render().len()
+                                - name.len()
                                 + wrapped.len()
                         );
                         inlined += 1;
@@ -716,8 +721,8 @@ mod tests {
     fn extracting_refuses_a_run_that_starts_at_a_function() {
         let mut functions = 0;
         for pieces in corpus() {
-            for at in (0..pieces.len()).filter(|&at| pieces[at].item) {
-                assert!(extract(&pieces, &[at]).is_none());
+            for index in (0..pieces.len()).filter(|&index| pieces[index].item) {
+                assert!(extract(&pieces, &[index]).is_none());
                 functions += 1;
             }
         }

@@ -53,26 +53,30 @@ fn sha256(bytes: &[u8]) -> String {
     message.extend_from_slice(&((bytes.len() as u64) * 8).to_be_bytes());
     for block in message.chunks(64) {
         let mut w = [0u32; 64];
-        for (i, word) in block.chunks(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (index, word) in block.chunks(4).enumerate() {
+            w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
         }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
+        for index in 16..64 {
+            let s0 = w[index - 15].rotate_right(7)
+                ^ w[index - 15].rotate_right(18)
+                ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17)
+                ^ w[index - 2].rotate_right(19)
+                ^ (w[index - 2] >> 10);
+            w[index] = w[index - 16]
                 .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
+                .wrapping_add(w[index - 7])
                 .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for i in 0..64 {
+        for index in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let choice = (e & f) ^ (!e & g);
             let t1 = h
                 .wrapping_add(s1)
                 .wrapping_add(choice)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
+                .wrapping_add(K[index])
+                .wrapping_add(w[index]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let majority = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(majority);
@@ -97,14 +101,16 @@ fn region(source: &str, kind: &str, name: &str) -> String {
             .and_then(|rest| rest.chars().next())
             .is_some_and(|next| matches!(next, '(' | '<' | ' ' | '{'))
     };
-    let starts: Vec<usize> = (0..lines.len()).filter(|&i| names(lines[i])).collect();
+    let starts: Vec<usize> = (0..lines.len())
+        .filter(|&index| names(lines[index]))
+        .collect();
     assert_eq!(
         starts.len(),
         1,
         "`{kind} {name}` must be declared exactly once"
     );
     let end = (starts[0]..lines.len())
-        .find(|&i| lines[i].starts_with('}'))
+        .find(|&index| lines[index].starts_with('}'))
         .unwrap_or_else(|| panic!("`{kind} {name}` has no closing brace"));
     lines[starts[0]..=end].concat()
 }

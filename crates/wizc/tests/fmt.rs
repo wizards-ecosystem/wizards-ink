@@ -14,7 +14,7 @@ fn corpus(dir: &str) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("corpus directory exists")
         .map(|entry| entry.expect("readable entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     paths.sort();
     paths
@@ -24,9 +24,9 @@ fn corpus(dir: &str) -> Vec<PathBuf> {
 fn shape(source: &str) -> Vec<String> {
     let lexed = syntax::lex(source).unwrap();
     let parsed = syntax::parse(source).unwrap();
-    let mut out = Vec::new();
-    walk(&parsed.tree, &lexed, source, parsed.tree.root, &mut out);
-    out
+    let mut shape = Vec::new();
+    walk(&parsed.tree, &lexed, source, parsed.tree.root, &mut shape);
+    shape
 }
 
 fn walk(
@@ -34,15 +34,15 @@ fn walk(
     lexed: &lexer::Lexed,
     source: &str,
     node: NodeId,
-    out: &mut Vec<String>,
+    shape: &mut Vec<String>,
 ) {
     if let Some(inner) = semantic_optional_inner(tree, lexed, source, node) {
-        out.push("OptionalType".to_string());
-        walk(tree, lexed, source, inner, out);
-        out.push("/OptionalType".to_string());
+        shape.push("OptionalType".to_string());
+        walk(tree, lexed, source, inner, shape);
+        shape.push("/OptionalType".to_string());
         return;
     }
-    out.push(format!("{:?}", tree.kind(node)));
+    shape.push(format!("{:?}", tree.kind(node)));
     if tree.kind(node) == wizc::syntax::kind::NodeKind::UsesClause {
         // An effect row is a set; the formatter sorts and de-duplicates it.
         let mut paths: Vec<String> = tree
@@ -64,7 +64,7 @@ fn walk(
             .collect();
         paths.sort();
         paths.dedup();
-        out.extend(paths);
+        shape.extend(paths);
         return;
     }
     for child in &tree.node(node).children {
@@ -89,12 +89,12 @@ fn walk(
                 } else {
                     text.to_string()
                 };
-                out.push(format!("{:?}:{text}", token.kind));
+                shape.push(format!("{:?}:{text}", token.kind));
             }
-            Child::Node(inner) => walk(tree, lexed, source, *inner, out),
+            Child::Node(inner) => walk(tree, lexed, source, *inner, shape),
         }
     }
-    out.push(format!("/{:?}", tree.kind(node)));
+    shape.push(format!("/{:?}", tree.kind(node)));
 }
 
 fn semantic_optional_inner(
@@ -155,21 +155,22 @@ fn comments(source: &str) -> Vec<String> {
     lexed
         .tokens
         .iter()
-        .filter(|t| {
+        .filter(|token| {
             matches!(
-                t.kind,
+                token.kind,
                 wizc::syntax::token::TokenKind::Comment
                     | wizc::syntax::token::TokenKind::DocComment
             )
         })
-        .map(|t| t.span.text(source).trim_end().to_string())
+        .map(|token| token.span.text(source).trim_end().to_string())
         .collect()
 }
 
 fn assert_safe(label: &str, source: &str) -> String {
-    let once = fmt::format(source).unwrap_or_else(|d| panic!("{label} does not format: {d:?}"));
-    let twice =
-        fmt::format(&once).unwrap_or_else(|d| panic!("{label} refuses its own output: {d:?}"));
+    let once =
+        fmt::format(source).unwrap_or_else(|error| panic!("{label} does not format: {error:?}"));
+    let twice = fmt::format(&once)
+        .unwrap_or_else(|error| panic!("{label} refuses its own output: {error:?}"));
     assert_eq!(once, twice, "{label}: formatting is not idempotent");
     assert_eq!(
         shape(&once),
@@ -544,7 +545,10 @@ fn deep_expressions_do_not_overflow() {
     else {
         panic!("expected semantic diagnostics");
     };
-    let codes: Vec<&str> = diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
     assert!(codes.contains(&"nesting-limit"), "{codes:?}");
 
     let ordinary = std::iter::repeat_n("1", 200)

@@ -30,7 +30,7 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
             checked
                 .module_tables()
                 .iter()
-                .flat_map(|t| t.diagnostics.iter().cloned()),
+                .flat_map(|table| table.diagnostics.iter().cloned()),
         )
         .collect()
 }
@@ -38,9 +38,9 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
 fn certain_edits(source: &str) -> Vec<TextEdit> {
     diagnostics(source)
         .iter()
-        .flat_map(|d| &d.fixits)
-        .filter(|f| f.applicability == Applicability::MachineApplicable)
-        .flat_map(|f| f.edits.iter().cloned())
+        .flat_map(|diagnostic| &diagnostic.fixits)
+        .filter(|fixit| fixit.applicability == Applicability::MachineApplicable)
+        .flat_map(|fixit| fixit.edits.iter().cloned())
         .collect()
 }
 

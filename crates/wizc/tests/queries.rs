@@ -33,7 +33,7 @@ fn members_after(
         .unwrap()
 }
 
-fn run_both(session: &Session) -> String {
+fn output_on_both(session: &Session) -> String {
     let units: Vec<wizc::interp::ModuleUnit<'_>> =
         session.modules.iter().map(|module| module.unit()).collect();
     let mut compiled = Vec::new();
@@ -69,6 +69,37 @@ fn reported(session: &Session) -> Vec<(&'static str, String)> {
                 diagnostic.diagnostic.message.clone(),
             )
         })
+        .collect()
+}
+
+fn codes(session: &Session) -> Vec<&'static str> {
+    session
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.diagnostic.code)
+        .collect()
+}
+
+fn member_names(
+    session: &Session,
+    file: &str,
+    source: &str,
+    needle: &str,
+    occurrence: usize,
+) -> Vec<String> {
+    members_after(session, file, source, needle, occurrence)
+        .into_iter()
+        .map(|symbol| symbol.name)
+        .collect()
+}
+
+fn member_names_at(session: &Session, at: u32) -> Vec<String> {
+    session
+        .members("main.wzi", at)
+        .unwrap()
+        .into_iter()
+        .map(|symbol| symbol.name)
         .collect()
 }
 
@@ -145,8 +176,8 @@ fn a_tuple_binding_has_a_type_and_not_a_variable() {
         .symbols("main.wzi", nth(PROGRAM, "let n = shade", 0))
         .unwrap()
         .into_iter()
-        .filter(|s| s.name == "low" || s.name == "high")
-        .map(|s| (s.name, s.ty.expect("every binding has a type")))
+        .filter(|symbol| symbol.name == "low" || symbol.name == "high")
+        .map(|symbol| (symbol.name, symbol.ty.expect("every binding has a type")))
         .collect();
     assert_eq!(
         names,
@@ -165,7 +196,7 @@ fn a_shadow_wins_where_it_shadows() {
         .symbols("main.wzi", inside)
         .unwrap()
         .into_iter()
-        .find(|s| s.name == "x")
+        .find(|symbol| symbol.name == "x")
         .expect("x");
     assert_eq!(shadow.ty.as_deref(), Some("String"));
     let after = nth(PROGRAM, "let (low, high)", 0);
@@ -173,7 +204,7 @@ fn a_shadow_wins_where_it_shadows() {
         .symbols("main.wzi", after)
         .unwrap()
         .into_iter()
-        .find(|s| s.name == "x")
+        .find(|symbol| symbol.name == "x")
         .expect("x");
     assert_eq!(outer.ty.as_deref(), Some("Int"));
 }
@@ -190,7 +221,7 @@ fn a_binding_is_not_in_scope_inside_its_own_initializer() {
             .symbols("main.wzi", at)
             .unwrap()
             .iter()
-            .any(|s| s.name == "y"),
+            .any(|symbol| symbol.name == "y"),
         "the checker calls this an unknown name, and so must the query"
     );
 }
@@ -204,7 +235,7 @@ fn a_type_is_nameable_too() {
     assert!(
         symbols
             .iter()
-            .any(|s| s.name == "User" && s.kind == wizc::api::SymbolKind::Struct),
+            .any(|symbol| symbol.name == "User" && symbol.kind == wizc::api::SymbolKind::Struct),
         "completion has to be able to offer a constructor"
     );
 }
@@ -522,7 +553,7 @@ fn sarif_carries_the_change_a_fix_would_make() {
     let sources: Vec<(String, String)> = session
         .modules
         .iter()
-        .map(|m| (m.path.clone(), m.source.clone()))
+        .map(|module| (module.path.clone(), module.source.clone()))
         .collect();
     let report = wizc::api::sarif(&found, &sources).unwrap();
     let report: serde_json::Value = serde_json::from_str(&report).expect("valid SARIF JSON");
@@ -662,7 +693,7 @@ fn sarif_turns_a_path_into_a_uri() {
     let sources: Vec<(String, String)> = session
         .modules
         .iter()
-        .map(|m| (m.path.clone(), m.source.clone()))
+        .map(|module| (module.path.clone(), module.source.clone()))
         .collect();
     let report = wizc::api::sarif(&session.diagnostics().unwrap(), &sources).unwrap();
     let report: serde_json::Value = serde_json::from_str(&report).expect("valid SARIF JSON");
@@ -703,12 +734,7 @@ fn a_dot_offers_what_can_follow_it() {
 
     // There are no methods, so a struct offers its fields then every function whose first parameter it fits.
     let after = nth(source, "{p.shift", 0) + 3;
-    let names: Vec<String> = session
-        .members("main.wzi", after)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.name)
-        .collect();
+    let names = member_names_at(&session, after);
     assert!(names.contains(&"x".to_string()), "{names:?}");
     assert!(names.contains(&"y".to_string()), "{names:?}");
     assert!(names.contains(&"shift".to_string()), "{names:?}");
@@ -718,12 +744,7 @@ fn a_dot_offers_what_can_follow_it() {
     );
 
     let after = nth(source, "{xs.len", 0) + 4;
-    let names: Vec<String> = session
-        .members("main.wzi", after)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.name)
-        .collect();
+    let names = member_names_at(&session, after);
     assert!(names.contains(&"len".to_string()), "{names:?}");
     assert!(
         !names.contains(&"push".to_string()),
@@ -759,8 +780,8 @@ fn a_dot_offers_the_overload_that_takes_this_receiver() {
             .members("main.wzi", nth(SHAPES, needle, 0) + needle.len() as u32)
             .unwrap()
             .into_iter()
-            .filter(|s| s.name == "describe")
-            .map(|s| (s.name, s.ty))
+            .filter(|symbol| symbol.name == "describe")
+            .map(|symbol| (symbol.name, symbol.ty))
             .collect()
     };
     assert_eq!(
@@ -786,12 +807,7 @@ fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
         "fixtures/embedded/programs/queries/a_dot_offers_nothing_when_no_overload_takes_the_receiver-01.wzi"
     );
     let session = session(source);
-    let names: Vec<String> = session
-        .members("main.wzi", nth(source, "{n}", 0) + 2)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.name)
-        .collect();
+    let names = member_names_at(&session, nth(source, "{n}", 0) + 2);
     assert!(!names.contains(&"describe".to_string()), "{names:?}");
 }
 
@@ -839,12 +855,7 @@ fn a_dot_does_not_offer_another_modules_function() {
     let session = Session::from_modules(vec![main, other], 0).unwrap();
     let source = &session.modules[0].source.clone();
     let at = source.find("{t.n}").expect("the interpolation") as u32 + 3;
-    let names: Vec<String> = session
-        .members("main.wzi", at)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.name)
-        .collect();
+    let names = member_names_at(&session, at);
     assert_eq!(names, vec!["n".to_string()], "only the field is in scope");
 }
 
@@ -858,10 +869,7 @@ fn a_map_entry_is_both_a_lookup_and_a_place() {
     let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
 
-    let names: Vec<String> = members_after(&session, "main.wzi", source, "m[\"k\"].", 0)
-        .into_iter()
-        .map(|symbol| symbol.name)
-        .collect();
+    let names = member_names(&session, "main.wzi", source, "m[\"k\"].", 0);
     assert!(names.contains(&"is_some".to_string()), "{names:?}");
     assert!(names.contains(&"unwrap_or".to_string()), "{names:?}");
     assert!(names.contains(&"push".to_string()), "{names:?}");
@@ -882,7 +890,7 @@ fn map_entry_method_identities_use_full_call_viability() {
         "{:?}",
         checked.diagnostics().unwrap()
     );
-    assert_eq!(run_both(&checked), "10 1 2 [7, 8] [1, 4] [5, 6]\n");
+    assert_eq!(output_on_both(&checked), "10 1 2 [7, 8] [1, 4] [5, 6]\n");
 
     let entry = members_after(&checked, "main.wzi", source, "groups[\"k\"].", 0);
     let touches: Vec<_> = entry
@@ -1041,12 +1049,7 @@ fn receiver_home_functions_stay_out_of_bare_prelude_overloads() {
         0,
     )
     .unwrap();
-    let codes: Vec<_> = session
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|diagnostic| diagnostic.diagnostic.code)
-        .collect();
+    let codes = codes(&session);
     assert_eq!(codes, vec!["no-overload", "unknown-method"]);
     assert!(
         session
@@ -1095,7 +1098,7 @@ fn struct_constructor_values_support_ufcs() {
         session.diagnostics().unwrap()
     );
     assert_eq!(
-        run_both(&session),
+        output_on_both(&session),
         "local local remote remote remote remote\ngeneric generic generic generic\n"
     );
     for (needle, expected) in [
@@ -1211,12 +1214,7 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
     let source =
         include_str!("fixtures/embedded/programs/queries/receiver_bounds_filter_members-01.wzi");
     let session = session(source);
-    let codes: Vec<_> = session
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|diagnostic| diagnostic.diagnostic.code)
-        .collect();
+    let codes = codes(&session);
     assert!(codes.contains(&"missing-bound"), "{codes:?}");
     assert!(!codes.contains(&"unknown-method"), "{codes:?}");
 
@@ -1230,37 +1228,34 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
         "sorted",
     ];
     let names = |needle: &str, occurrence: usize| -> Vec<String> {
-        members_after(&session, "main.wzi", source, needle, occurrence)
-            .into_iter()
-            .map(|symbol| symbol.name)
-            .collect()
+        member_names(&session, "main.wzi", source, needle, occurrence)
     };
     let funcs = names("funcs.", 0);
     assert!(
         bound_names
             .iter()
-            .all(|name| !funcs.iter().any(|got| got == name)),
+            .all(|name| !funcs.iter().any(|found| found == name)),
         "{funcs:?}"
     );
     let ints = names("ints.", 0);
     assert!(
         bound_names
             .iter()
-            .all(|name| ints.iter().any(|got| got == name)),
+            .all(|name| ints.iter().any(|found| found == name)),
         "{ints:?}"
     );
     let unbounded = names("values.", 0);
     assert!(
         bound_names
             .iter()
-            .all(|name| !unbounded.iter().any(|got| got == name)),
+            .all(|name| !unbounded.iter().any(|found| found == name)),
         "{unbounded:?}"
     );
     let bounded = names("values.", 1);
     assert!(
         bound_names
             .iter()
-            .all(|name| bounded.iter().any(|got| got == name)),
+            .all(|name| bounded.iter().any(|found| found == name)),
         "{bounded:?}"
     );
     assert_eq!(
@@ -1283,10 +1278,7 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
         .map(|diagnostic| diagnostic.diagnostic.code)
         .collect();
     assert_eq!(shadow_codes, vec!["missing-bound", "missing-bound"]);
-    let shadowed: Vec<_> = members_after(&shadow_session, "main.wzi", shadow_source, "floats.", 0)
-        .into_iter()
-        .map(|symbol| symbol.name)
-        .collect();
+    let shadowed = member_names(&shadow_session, "main.wzi", shadow_source, "floats.", 0);
     assert!(!shadowed.contains(&"contains".to_string()), "{shadowed:?}");
 }
 
@@ -1302,7 +1294,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
         checked.diagnostics().unwrap()
     );
     assert_eq!(
-        run_both(&checked),
+        output_on_both(&checked),
         "1 1 99 99 2 2 3 3\nbox box wrap wrap\n6 7\nstruct struct variant variant\n"
     );
 
@@ -1323,10 +1315,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
         );
     }
 
-    let collision: Vec<_> = members_after(&checked, "main.wzi", source, "Maker.", 0)
-        .into_iter()
-        .map(|symbol| symbol.name)
-        .collect();
+    let collision = member_names(&checked, "main.wzi", source, "Maker.", 0);
     assert!(
         collision.contains(&"struct_kind".to_string()),
         "{collision:?}"
@@ -1336,20 +1325,13 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
         "{collision:?}"
     );
     for occurrence in 0..3 {
-        let constructor: Vec<_> = members_after(&checked, "main.wzi", source, "Box.", occurrence)
-            .into_iter()
-            .map(|symbol| symbol.name)
-            .collect();
+        let constructor = member_names(&checked, "main.wzi", source, "Box.", occurrence);
         assert!(
             constructor.contains(&"ordered".to_string()),
             "{constructor:?}"
         );
     }
-    let structurally_bounded: Vec<_> =
-        members_after(&checked, "main.wzi", source, "CallbackBox.", 0)
-            .into_iter()
-            .map(|symbol| symbol.name)
-            .collect();
+    let structurally_bounded = member_names(&checked, "main.wzi", source, "CallbackBox.", 0);
     assert!(
         structurally_bounded.contains(&"callback_kind".to_string()),
         "{structurally_bounded:?}"
@@ -1373,12 +1355,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
         "fixtures/embedded/programs/queries/unresolved_receiver_overloads_stay_first_input_local-01.wzi"
     );
     let overloads = session(overload_source);
-    let codes: Vec<_> = overloads
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|entry| entry.diagnostic.code)
-        .collect();
+    let codes = codes(&overloads);
     assert_eq!(codes, vec!["cannot-infer", "cannot-infer"]);
 
     let ambiguous_source = include_str!(
@@ -1409,7 +1386,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
         "{:?}",
         shadow.diagnostics().unwrap()
     );
-    assert_eq!(run_both(&shadow), "ok ok\n");
+    assert_eq!(output_on_both(&shadow), "ok ok\n");
     let shadow_members: Vec<_> = members_after(&shadow, "main.wzi", shadow_source, "Type.", 0)
         .into_iter()
         .map(|member| member.name)
@@ -1538,10 +1515,7 @@ fn ordinary_members_follow_place_and_capture_mutability() {
             .any(|diagnostic| diagnostic.diagnostic.code == "escaping-capture")
     );
     let names = |needle: &str, occurrence: usize| -> Vec<String> {
-        members_after(&session, "main.wzi", source, needle, occurrence)
-            .into_iter()
-            .map(|symbol| symbol.name)
-            .collect()
+        member_names(&session, "main.wzi", source, needle, occurrence)
     };
     for members in [names("fixed.", 0), names("[1].", 0), names("mutable.", 2)] {
         assert!(members.contains(&"len".to_string()), "{members:?}");
@@ -1571,11 +1545,8 @@ fn enum_qualifiers_offer_their_variants() {
         session.diagnostics().unwrap()
     );
 
-    let names = |needle: &str, n: usize| -> Vec<String> {
-        members_after(&session, "main.wzi", main_source, needle, n)
-            .into_iter()
-            .map(|symbol| symbol.name)
-            .collect()
+    let names = |needle: &str, index: usize| -> Vec<String> {
+        member_names(&session, "main.wzi", main_source, needle, index)
     };
     assert_eq!(names("LocalKind.", 0), vec!["Failed", "Ready"]);
     assert_eq!(names(" = Kind.", 0), vec!["End", "Word"]);
@@ -1616,10 +1587,7 @@ fn service_members_preserve_lsp_receiver_contexts() {
     let types = project::analyze_source("types", "types.wzi", types_source.to_string()).unwrap();
     let session = Session::from_modules(vec![main, types], 0).unwrap();
 
-    let marker: Vec<_> = members_after(&session, "main.wzi", source, "= Marker.", 0)
-        .into_iter()
-        .map(|symbol| symbol.name)
-        .collect();
+    let marker = member_names(&session, "main.wzi", source, "= Marker.", 0);
     assert!(marker.contains(&"Marker".to_string()), "{marker:?}");
     assert!(marker.contains(&"Other".to_string()), "{marker:?}");
     assert!(marker.contains(&"label".to_string()), "{marker:?}");
@@ -1631,10 +1599,7 @@ fn service_members_preserve_lsp_receiver_contexts() {
         .collect();
     assert_eq!(touch.len(), 2, "{touch:?}");
 
-    let nested: Vec<_> = members_after(&session, "main.wzi", source, "outer[\"a\"][\"b\"].", 0)
-        .into_iter()
-        .map(|symbol| symbol.name)
-        .collect();
+    let nested = member_names(&session, "main.wzi", source, "outer[\"a\"][\"b\"].", 0);
     assert!(nested.contains(&"push".to_string()), "{nested:?}");
     assert!(!nested.contains(&"len".to_string()), "{nested:?}");
 
@@ -1656,10 +1621,7 @@ fn service_members_preserve_lsp_receiver_contexts() {
         Some(members) if members.is_empty()
     ));
 
-    let type_exports: Vec<_> = members_after(&session, "main.wzi", source, "types.", 1)
-        .into_iter()
-        .map(|symbol| symbol.name)
-        .collect();
+    let type_exports = member_names(&session, "main.wzi", source, "types.", 1);
     assert!(
         type_exports.contains(&"RemoteKind".to_string()),
         "{type_exports:?}"
@@ -1677,10 +1639,7 @@ fn service_members_preserve_lsp_receiver_contexts() {
         "{type_exports:?}"
     );
 
-    let value_exports: Vec<_> = members_after(&session, "main.wzi", source, "types.", 3)
-        .into_iter()
-        .map(|symbol| symbol.name)
-        .collect();
+    let value_exports = member_names(&session, "main.wzi", source, "types.", 3);
     for visible in [
         "RemoteKind",
         "RemoteUser",
@@ -2106,7 +2065,7 @@ fn a_two_phase_call_answers_queries_at_the_argument_that_reads_the_place() {
         .unwrap()
         .expect("a hover");
     assert_eq!(hover.ty.as_deref(), Some("List<Int>"));
-    assert_eq!(run_both(&checked), "[3, 2, 3, 1] [0, 1, 2]\n");
+    assert_eq!(output_on_both(&checked), "[3, 2, 3, 1] [0, 1, 2]\n");
 
     let overlapping = session(include_str!(
         "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-11.wzi"

@@ -139,7 +139,7 @@ enum Piece {
     Stmt(String),
 }
 
-fn format_source(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnostic>> {
+fn format_outcome(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnostic>> {
     match fmt::format(source) {
         Ok(formatted) => Ok(formatted),
         Err(fmt::FormatError::Diagnostics(diagnostics)) => Err(diagnostics),
@@ -148,39 +148,39 @@ fn format_source(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnost
 }
 
 /// Soup in the pieces it was made of, so a failure can be narrowed to the few that cause it.
-fn source(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
+fn soup(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
     (0..pieces).map(|_| rng.pick(PIECES)).collect()
 }
 
 /// Names are not resolved and types are not checked, so this need only be grammar.
 fn program(rng: &mut Rng) -> Vec<Piece> {
-    let mut out = Vec::new();
+    let mut pieces = Vec::new();
     for _ in 0..rng.below(3) {
-        out.push(Piece::Item(item(rng)));
+        pieces.push(Piece::Item(item(rng)));
     }
     for _ in 0..(1 + rng.below(5)) {
-        out.push(Piece::Stmt(stmt(rng, 0)));
+        pieces.push(Piece::Stmt(statement(rng, 0)));
     }
-    out
+    pieces
 }
 
-fn assemble(pieces: &[Piece]) -> String {
-    let mut out = String::new();
+fn assembled(pieces: &[Piece]) -> String {
+    let mut assembled = String::new();
     for piece in pieces {
         if let Piece::Item(text) = piece {
-            out.push_str(text);
+            assembled.push_str(text);
         }
     }
-    out.push_str(include_str!(
+    assembled.push_str(include_str!(
         "fixtures/embedded/templates/properties/assemble-01.wzi"
     ));
     for piece in pieces {
         if let Piece::Stmt(text) = piece {
-            out.push_str(text);
+            assembled.push_str(text);
         }
     }
-    out.push_str("}\n");
-    out
+    assembled.push_str("}\n");
+    assembled
 }
 
 fn item(rng: &mut Rng) -> String {
@@ -199,7 +199,7 @@ fn item(rng: &mut Rng) -> String {
             format!(
                 include_str!("fixtures/embedded/templates/properties/item-03.wzi"),
                 rng.pick(&["helper", "run", "step"]),
-                stmt(rng, 1),
+                statement(rng, 1),
                 clause = clause
             )
         }
@@ -215,7 +215,7 @@ fn trailing(rng: &mut Rng) -> &'static str {
     }
 }
 
-fn stmt(rng: &mut Rng, depth: usize) -> String {
+fn statement(rng: &mut Rng, depth: usize) -> String {
     let pad = "    ".repeat(depth + 1);
     match rng.below(if depth > 2 { 4 } else { 8 }) {
         0 => format!("{pad}let x = {}{}\n", expr(rng, depth), trailing(rng)),
@@ -230,25 +230,25 @@ fn stmt(rng: &mut Rng, depth: usize) -> String {
             "{pad}if {} {{{}\n{}{pad}}} else {{{}\n{}{pad}}}{}\n",
             expr(rng, depth),
             trailing(rng),
-            stmt(rng, depth + 1),
+            statement(rng, depth + 1),
             trailing(rng),
-            stmt(rng, depth + 1),
+            statement(rng, depth + 1),
             trailing(rng)
         ),
         5 => format!(
             "{pad}for i in 0..{} {{{}\n{}{pad}}}{}\n",
             rng.below(9),
             trailing(rng),
-            stmt(rng, depth + 1),
+            statement(rng, depth + 1),
             trailing(rng)
         ),
         6 => format!(
             "{pad}match {} {{{}\n{pad}    0 => {{\n{}{pad}    }}{}\n{pad}    _ => {{\n{}{pad}    }}\n{pad}}}\n",
             expr(rng, depth),
             trailing(rng),
-            stmt(rng, depth + 1),
+            statement(rng, depth + 1),
             trailing(rng),
-            stmt(rng, depth + 1)
+            statement(rng, depth + 1)
         ),
         _ => format!(
             "{pad}// {}\n",
@@ -278,13 +278,13 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
 }
 
 /// Returns the reconstruction so the caller can check it.
-fn front_end(text: &str) -> String {
-    let text = text.to_string();
+fn front_end(source: &str) -> String {
+    let source = source.to_string();
     std::thread::spawn(move || {
-        let lexed = syntax::lex(&text).unwrap();
-        let parsed = syntax::parse(&text).unwrap();
-        let rebuilt = parsed.tree.reconstruct(&lexed, &text);
-        let lowered = lower::lower(&text).unwrap();
+        let lexed = syntax::lex(&source).unwrap();
+        let parsed = syntax::parse(&source).unwrap();
+        let rebuilt = parsed.tree.reconstruct(&lexed, &source);
+        let lowered = lower::lower(&source).unwrap();
         let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         rebuilt
     })
@@ -293,21 +293,21 @@ fn front_end(text: &str) -> String {
 }
 
 /// Text the formatter refuses answers `true`: there is nothing here for the shrinker to keep.
-fn formats_the_same_way_twice(text: &str) -> bool {
-    let Ok(once) = format_source(text) else {
+fn formats_the_same_way_twice(source: &str) -> bool {
+    let Ok(once) = format_outcome(source) else {
         return true;
     };
-    format_source(&once).is_ok_and(|twice| twice == once)
+    format_outcome(&once).is_ok_and(|twice| twice == once)
 }
 
 /// A panic counts as failing because it is the failure worth narrowing to the few bytes that cause it.
-fn survives_intact(text: &str) -> bool {
-    std::panic::catch_unwind(|| front_end(text) == text).unwrap_or(false)
+fn survives_intact(source: &str) -> bool {
+    std::panic::catch_unwind(|| front_end(source) == source).unwrap_or(false)
 }
 
 /// A `//` comment runs to the end of its line, so anything emitted after one on the same line is inside it.
-fn comments_end_their_lines(text: &str) -> bool {
-    let lexed = syntax::lex(text).unwrap();
+fn comments_end_their_lines(source: &str) -> bool {
+    let lexed = syntax::lex(source).unwrap();
     let mut after_comment = false;
     for token in &lexed.tokens {
         use wizc::syntax::token::TokenKind as T;
@@ -324,17 +324,17 @@ fn comments_end_their_lines(text: &str) -> bool {
 
 /// Which line a comment sits on is what it appears to document.
 fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
-    fn own_line(text: &str) -> Vec<String> {
-        let lexed = syntax::lex(text).unwrap();
-        let mut out = Vec::new();
+    fn own_line(source: &str) -> Vec<String> {
+        let lexed = syntax::lex(source).unwrap();
+        let mut lines = Vec::new();
         let mut fresh = true;
         for token in &lexed.tokens {
             use wizc::syntax::token::TokenKind as T;
             match token.kind {
                 T::Comment | T::DocComment => {
                     if fresh {
-                        out.push(
-                            text[token.span.start as usize..token.span.end as usize].to_string(),
+                        lines.push(
+                            source[token.span.start as usize..token.span.end as usize].to_string(),
                         );
                     }
                     fresh = false;
@@ -344,7 +344,7 @@ fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
                 _ => fresh = false,
             }
         }
-        out
+        lines
     }
     let was = own_line(before);
     let is = own_line(after);
@@ -357,7 +357,7 @@ fn the_front_end_survives_anything_and_loses_nothing() {
         let mut rng = Rng(seed);
         for case in 0..40 {
             let count = 1 + rng.below(120);
-            let pieces = source(&mut rng, count);
+            let pieces = soup(&mut rng, count);
             if survives_intact(&pieces.concat()) {
                 continue;
             }
@@ -377,23 +377,26 @@ fn formatting_twice_is_formatting_once() {
         let mut rng = Rng(seed ^ 0xF0F0);
         for case in 0..40 {
             let pieces = program(&mut rng);
-            let text = assemble(&pieces);
+            let text = assembled(&pieces);
             // Most generated text does not parse, and refusing it is correct; the property is about the text it accepts.
-            let Ok(once) = format_source(&text) else {
+            let Ok(once) = format_outcome(&text) else {
                 continue;
             };
             checked += 1;
-            match format_source(&once) {
+            match format_outcome(&once) {
                 Ok(twice) if twice == once => {}
                 outcome => {
-                    let smallest = assemble(&shrink::smallest(&pieces, |kept| {
-                        !formats_the_same_way_twice(&assemble(kept))
+                    let smallest = assembled(&shrink::smallest(&pieces, |kept| {
+                        !formats_the_same_way_twice(&assembled(kept))
                     }));
                     let what = match outcome {
                         Ok(_) => "formatting is not idempotent".to_string(),
                         Err(found) => format!(
                             "output the formatter accepted is not formattable: {:?}",
-                            found.iter().map(|d| d.code).collect::<Vec<_>>()
+                            found
+                                .iter()
+                                .map(|diagnostic| diagnostic.code)
+                                .collect::<Vec<_>>()
                         ),
                     };
                     panic!("seed {seed}, case {case}: {what}\n{smallest}");
@@ -423,7 +426,7 @@ fn every_corpus_program_holds_the_same_invariants() {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_none_or(|e| e != "wzi") {
+            if path.extension().is_none_or(|extension| extension != "wzi") {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("readable example");
@@ -434,8 +437,8 @@ fn every_corpus_program_holds_the_same_invariants() {
                 "{}: the tree lost or moved bytes",
                 path.display()
             );
-            if let Ok(once) = format_source(&text) {
-                let twice = format_source(&once).expect("formatted output formats");
+            if let Ok(once) = format_outcome(&text) {
+                let twice = format_outcome(&once).expect("formatted output formats");
                 assert_eq!(
                     twice,
                     once,
@@ -485,9 +488,9 @@ fn an_empty_and_a_whitespace_only_file_are_programs() {
         "\r",
     ] {
         assert_eq!(front_end(text), text, "{text:?} lost bytes");
-        if let Ok(once) = format_source(text) {
+        if let Ok(once) = format_outcome(text) {
             assert_eq!(
-                format_source(&once).expect("formats"),
+                format_outcome(&once).expect("formats"),
                 once,
                 "{text:?} is not idempotent"
             );
@@ -530,8 +533,8 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
         let mut rng = Rng(seed ^ 0xC0FFEE);
         for case in 0..40 {
             let pieces = program(&mut rng);
-            let text = assemble(&pieces);
-            let Ok(formatted) = format_source(&text) else {
+            let text = assembled(&pieces);
+            let Ok(formatted) = format_outcome(&text) else {
                 continue;
             };
             if comments_end_their_lines(&formatted)
@@ -539,19 +542,19 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
             {
                 continue;
             }
-            let smallest = assemble(&shrink::smallest(&pieces, |kept| {
-                let source = assemble(kept);
-                match format_source(&source) {
-                    Ok(out) => {
-                        !comments_end_their_lines(&out)
-                            || !own_line_comments_stay_on_their_own_line(&source, &out)
+            let smallest = assembled(&shrink::smallest(&pieces, |kept| {
+                let source = assembled(kept);
+                match format_outcome(&source) {
+                    Ok(laid_out) => {
+                        !comments_end_their_lines(&laid_out)
+                            || !own_line_comments_stay_on_their_own_line(&source, &laid_out)
                     }
                     Err(_) => false,
                 }
             }));
-            let out = format_source(&smallest).expect("still formats");
+            let laid_out = format_outcome(&smallest).expect("still formats");
             panic!(
-                "seed {seed}, case {case}: a comment was written into or moved\n--- in\n{smallest}--- out\n{out}"
+                "seed {seed}, case {case}: a comment was written into or moved\n--- in\n{smallest}--- out\n{laid_out}"
             );
         }
     }
@@ -568,11 +571,11 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
             "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-03.wzi"
         ),
     ] {
-        let out = format_source(source).expect("formats");
-        assert!(comments_end_their_lines(&out), "{out}");
+        let laid_out = format_outcome(source).expect("formats");
+        assert!(comments_end_their_lines(&laid_out), "{laid_out}");
         assert!(
-            own_line_comments_stay_on_their_own_line(source, &out),
-            "{out}"
+            own_line_comments_stay_on_their_own_line(source, &laid_out),
+            "{laid_out}"
         );
     }
 }

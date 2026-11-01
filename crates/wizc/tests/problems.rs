@@ -216,7 +216,7 @@ fn entries() -> Vec<Entry> {
         .collect()
 }
 
-fn present(label: &str, value: &str, path: &Path) {
+fn assert_present(label: &str, value: &str, path: &Path) {
     assert!(
         !value.trim().is_empty() && !value.contains(['\r', '\n']),
         "{}: {label} must be one non-empty line",
@@ -224,8 +224,8 @@ fn present(label: &str, value: &str, path: &Path) {
     );
 }
 
-fn complexity(label: &str, value: &str, path: &Path) {
-    present(label, value, path);
+fn assert_complexity(label: &str, value: &str, path: &Path) {
+    assert_present(label, value, path);
     assert!(
         value.starts_with("O(") && value.ends_with(')'),
         "{}: {label} must use O(...) notation",
@@ -264,7 +264,7 @@ fn rejected_codes(source: &str) -> BTreeSet<String> {
     codes
 }
 
-fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
+fn assert_valid(entry: &Entry, inventory: &[InventoryEntry]) {
     let record = &entry.record;
     let path = &entry.record_path;
     assert_eq!(record.schema, 2, "{}: unsupported schema", path.display());
@@ -284,8 +284,8 @@ fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
         "{}: id and solution stem must agree",
         path.display()
     );
-    present("problem", &record.problem, path);
-    present("source", &record.source, path);
+    assert_present("problem", &record.problem, path);
+    assert_present("source", &record.source, path);
     assert!(
         (1..=2).contains(&record.categories.len()),
         "{}: a record must cover one or two categories",
@@ -305,21 +305,21 @@ fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
             path.display(),
             category.name
         );
-        present("category justification", &category.justification, path);
+        assert_present("category justification", &category.justification, path);
     }
-    present("reference approach", &record.reference.approach, path);
-    present("achieved approach", &record.achieved.approach, path);
-    complexity("reference time", &record.reference.time, path);
-    complexity("reference space", &record.reference.space, path);
-    complexity("achieved time", &record.achieved.time, path);
-    complexity("achieved space", &record.achieved.space, path);
+    assert_present("reference approach", &record.reference.approach, path);
+    assert_present("achieved approach", &record.achieved.approach, path);
+    assert_complexity("reference time", &record.reference.time, path);
+    assert_complexity("reference space", &record.reference.space, path);
+    assert_complexity("achieved time", &record.achieved.time, path);
+    assert_complexity("achieved space", &record.achieved.space, path);
     assert!(
         !record.achieved.machinery.is_empty(),
         "{}: achieved machinery is empty",
         path.display()
     );
     for item in &record.achieved.machinery {
-        present("machinery item", item, path);
+        assert_present("machinery item", item, path);
     }
     if record.bound == BoundGrade::Meets {
         assert_eq!(
@@ -348,8 +348,8 @@ fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
             path.display()
         );
     }
-    present("Python reading note", &record.reading.python.note, path);
-    present("Rust reading note", &record.reading.rust.note, path);
+    assert_present("Python reading note", &record.reading.python.note, path);
+    assert_present("Rust reading note", &record.reading.rust.note, path);
     let bound_miss = record.bound == BoundGrade::Misses;
     let needs_finding = bound_miss
         || record.reading.python.grade == ReadingGrade::Worse
@@ -370,18 +370,18 @@ fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
         path.display()
     );
     for finding in &record.bucket_three {
-        present("finding summary", &finding.summary, path);
-        present("finding evidence", &finding.evidence, path);
+        assert_present("finding summary", &finding.summary, path);
+        assert_present("finding evidence", &finding.evidence, path);
         assert!(
             !finding.checks.absent.is_empty() || !finding.checks.rejects.is_empty(),
             "{}: every finding needs a falsifiable check",
             path.display()
         );
         for absent in &finding.checks.absent {
-            present("absent scope", &absent.scope, path);
-            present("absent name", &absent.name, path);
+            assert_present("absent scope", &absent.scope, path);
+            assert_present("absent name", &absent.name, path);
             if let Some(signature) = &absent.signature {
-                present("absent signature", signature, path);
+                assert_present("absent signature", signature, path);
             }
             let found = inventory.iter().find(|entry| {
                 entry.scope == absent.scope
@@ -437,7 +437,7 @@ fn catalogue_records_are_complete() {
         .map(|category| (category, 0))
         .collect();
     for entry in &entries {
-        validate(entry, &inventory);
+        assert_valid(entry, &inventory);
         assert!(
             ids.insert(entry.record.id.as_str()),
             "duplicate catalogue id {}",

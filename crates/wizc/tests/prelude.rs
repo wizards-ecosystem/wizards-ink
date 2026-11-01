@@ -33,6 +33,15 @@ fn program(sources: &[(&str, &str)]) -> Session {
     Session::from_modules(modules, 0).unwrap()
 }
 
+fn codes(session: &Session) -> Vec<&'static str> {
+    session
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.diagnostic.code)
+        .collect()
+}
+
 fn identifier_words(name: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -95,7 +104,7 @@ fn a_module_named_prelude_is_an_ordinary_module() {
             .files()
             .unwrap()
             .iter()
-            .any(|f| f.ends_with("prelude.wzi")),
+            .any(|file| file.ends_with("prelude.wzi")),
         "{:?}",
         session.files().unwrap()
     );
@@ -125,12 +134,7 @@ fn nothing_a_module_named_prelude_defines_is_published() {
             ),
         ),
     ]);
-    let codes: Vec<&str> = session
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|entry| entry.diagnostic.code)
-        .collect();
+    let codes = codes(&session);
     assert_eq!(codes, vec!["unknown-name"], "{codes:?}");
 }
 
@@ -147,7 +151,7 @@ fn the_compilers_prelude_is_not_a_file_anyone_can_ask_about() {
             .files()
             .unwrap()
             .iter()
-            .any(|f| f.contains("prelude"))
+            .any(|file| file.contains("prelude"))
     );
     assert!(session.format("<prelude>").unwrap().is_none());
     assert!(session.expected_type("<prelude>", 0).unwrap().is_none());
@@ -166,7 +170,11 @@ fn a_definition_in_the_prelude_is_not_a_place_to_jump_to() {
     assert!(session.definition("main.wzi", at).unwrap().is_none());
     let hover = session.hover("main.wzi", at).unwrap().expect("a hover");
     assert_eq!(hover.what, "fn map");
-    assert!(hover.span.is_none(), "{:?}", hover.span.map(|s| s.file));
+    assert!(
+        hover.span.is_none(),
+        "{:?}",
+        hover.span.map(|span| span.file)
+    );
 }
 
 #[test]
@@ -178,12 +186,7 @@ fn a_first_argument_that_fits_nothing_says_so() {
             "fixtures/embedded/programs/prelude/a_first_argument_that_fits_nothing_says_so-01.wzi"
         ),
     )]);
-    let codes: Vec<&str> = session
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|entry| entry.diagnostic.code)
-        .collect();
+    let codes = codes(&session);
     assert_eq!(codes, vec!["no-overload"], "{codes:?}");
     assert!(
         !session.diagnostics().unwrap()[0]
@@ -204,12 +207,7 @@ fn a_name_with_no_builtins_left_is_not_an_overload_set() {
             "fixtures/embedded/programs/prelude/a_name_with_no_builtins_left_is_not_an_overload_set-01.wzi"
         ),
     )]);
-    let codes: Vec<&str> = session
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|entry| entry.diagnostic.code)
-        .collect();
+    let codes = codes(&session);
     assert!(
         !codes.contains(&"ambiguous-builtin"),
         "there is exactly one `filter`: {codes:?}"

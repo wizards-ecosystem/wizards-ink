@@ -17,7 +17,7 @@ struct Domain {
 
 impl Domain {
     fn new() -> Self {
-        let program = compile(include_str!("fixtures/g023/native-translation.wzi"));
+        let program = vm_program(include_str!("fixtures/g023/native-translation.wzi"));
         let native = NativeProgram::compile(&program).unwrap();
         Self {
             program,
@@ -61,7 +61,7 @@ impl Domain {
     }
 }
 
-fn compile(source: &str) -> Program {
+fn vm_program(source: &str) -> Program {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "native_translation.wzi", source.into()).unwrap(),
     ])
@@ -347,9 +347,9 @@ fn complete_native_control_immediates_calls_and_short_circuit_failures_match_the
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_validation_refuses_an_incomplete_body_instead_of_claiming_vm_fallback() {
-    let program = compile(include_str!("fixtures/g023/mutating-depth.wzi"));
+    let program = vm_program(include_str!("fixtures/g023/mutating-depth.wzi"));
     let native = NativeProgram::compile(&program).unwrap();
-    let scalar = compile(include_str!("fixtures/g023/native-translation.wzi"));
+    let scalar = vm_program(include_str!("fixtures/g023/native-translation.wzi"));
     let scalar_native = NativeProgram::compile(&scalar).unwrap();
     let remainder = body(&scalar, "float_rem");
     assert!(!scalar_native.supports(remainder));

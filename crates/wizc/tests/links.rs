@@ -2,16 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+fn sources(dir: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            sources(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
+            sources(&path, files);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
         }
     }
 }
@@ -19,7 +19,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 /// The needle is built rather than written, so that this scanner does not find itself.
 fn links(text: &str) -> Vec<(usize, String)> {
     let needle = format!("{}{}", ']', '(');
-    let mut out = Vec::new();
+    let mut targets = Vec::new();
     for (number, line) in text.lines().enumerate() {
         let mut rest = line;
         while let Some(at) = rest.find(&needle) {
@@ -29,12 +29,12 @@ fn links(text: &str) -> Vec<(usize, String)> {
             };
             let target = rest[..end].split('#').next().unwrap_or_default();
             if target.starts_with("..") {
-                out.push((number + 1, target.to_string()));
+                targets.push((number + 1, target.to_string()));
             }
             rest = &rest[end..];
         }
     }
-    out
+    targets
 }
 
 #[test]

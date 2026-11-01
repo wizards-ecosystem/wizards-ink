@@ -48,21 +48,21 @@ fn matrix_rows(prefix: &str) -> Vec<Vec<String>> {
 
 /// A heading's anchor the way GitHub and the site derive it.
 fn slug(heading: &str) -> String {
-    let mut out = String::new();
+    let mut slug = String::new();
     for ch in heading.trim().chars() {
         if ch == ' ' {
-            out.push('-');
+            slug.push('-');
         } else if ch.is_alphanumeric() || ch == '-' || ch == '_' {
-            out.extend(ch.to_lowercase());
+            slug.extend(ch.to_lowercase());
         }
     }
-    out
+    slug
 }
 
 /// The top-level pages and every document one level under `docs/`, so retained artifacts keep their historical anchors.
 fn linking_pages() -> Vec<PathBuf> {
     let root = root();
-    let mut out: Vec<PathBuf> = [
+    let mut pages: Vec<PathBuf> = [
         "README.md",
         "STATUS.md",
         "ROADMAP.md",
@@ -86,12 +86,12 @@ fn linking_pages() -> Vec<PathBuf> {
         for entry in std::fs::read_dir(&dir).expect("docs directory") {
             let path = entry.expect("docs entry").path();
             if path.extension().is_some_and(|extension| extension == "md") {
-                out.push(path);
+                pages.push(path);
             }
         }
     }
-    out.sort();
-    out
+    pages.sort();
+    pages
 }
 
 fn stages(text: &str) -> Vec<Stage> {
@@ -159,13 +159,13 @@ fn milestone_order_defect(text: &str) -> Option<String> {
     later.extend(
         graph
             .iter()
-            .filter(|s| s.id.starts_with("M2-"))
-            .map(|s| s.id.clone()),
+            .filter(|stage| stage.id.starts_with("M2-"))
+            .map(|stage| stage.id.clone()),
     );
     if let Some(defect) = stage_order_defect(&graph, &BTreeSet::new()) {
         return Some(defect);
     }
-    for stage in graph.iter().filter(|s| s.id.starts_with("M1-")) {
+    for stage in graph.iter().filter(|stage| stage.id.starts_with("M1-")) {
         for target in &later {
             if stage_reaches(&graph, &stage.id, target, &mut BTreeSet::new()) {
                 return Some(format!("{} requires later delivery {target}", stage.id));

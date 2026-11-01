@@ -40,7 +40,7 @@ fn delta(after: QueryCounts, before: QueryCounts) -> QueryCounts {
     }
 }
 
-fn open(source: &str) -> Session {
+fn fresh_session(source: &str) -> Session {
     Session::from_modules(
         vec![analyze_source("main", "main.wzi", source.to_string()).unwrap()],
         0,
@@ -48,13 +48,27 @@ fn open(source: &str) -> Session {
     .unwrap()
 }
 
-fn results(session: &Session) -> Vec<InferenceResult> {
+fn published_results(session: &Session) -> Vec<InferenceResult> {
     let request = CompilerRequest::new(CompilerProfile::default());
-    let mut results = session.inference_results_with_request(&request).unwrap();
+    let results = session.inference_results_with_request(&request).unwrap();
     request.try_publish().unwrap();
+    results
+}
+
+fn results(session: &Session) -> Vec<InferenceResult> {
+    let mut results = published_results(session);
     results.retain(|result| result.module == "main");
     results.sort_by_key(|result| result.declaration.start);
     results
+}
+
+fn prior_of<'old>(
+    old: &'old [InferenceResult],
+    current: &InferenceResult,
+) -> &'old InferenceResult {
+    old.iter()
+        .find(|prior| prior.module == current.module && prior.name == current.name)
+        .unwrap()
 }
 
 fn labels(results: &[InferenceResult]) -> Vec<String> {
@@ -163,13 +177,13 @@ fn error_free(session: &Session) -> bool {
         .all(|diagnostic| diagnostic.diagnostic.severity != Severity::Error)
 }
 
-fn edit_and_compare(session: &mut Session, source: &str) -> EditEvidence {
+fn edit_evidence(session: &mut Session, source: &str) -> EditEvidence {
     let old = results(session);
     let old_clean = error_free(session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", source.to_owned()).unwrap();
     let after = session.semantic_query_counts();
-    let fresh = open(source);
+    let fresh = fresh_session(source);
     assert_eq!(
         session.checked.module_tables(),
         fresh.checked.module_tables()
@@ -212,7 +226,6 @@ fn frontend_snapshot(session: &Session) -> (String, String, String, String) {
 
 #[test]
 fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = include_str!(
         "fixtures/embedded/layout-inputs/incremental/reused_consuming_cursor_rebinds_exhaustion_cleanup-01.wzi"
     );
@@ -223,14 +236,12 @@ fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
         ),
         body = body
     );
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert!(!session.checked.has_errors());
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert!(!fresh.checked.has_errors());
     assert_eq!(
         session.checked.module_tables(),
@@ -241,9 +252,7 @@ fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
     let after = session.semantic_query_counts();
     assert_eq!(after.inference_executions - before.inference_executions, 1);
     assert_eq!(after.linearity_executions - before.linearity_executions, 1);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let current = published_results(&session);
     let previous = old
         .iter()
         .find(|result| result.module == "main" && result.name == "main")
@@ -279,7 +288,6 @@ fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
 
 #[test]
 fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = include_str!(
         "fixtures/embedded/layout-inputs/incremental/reused_consuming_slice_rebinds_complete_base_and_residue_cleanup-01.wzi"
     );
@@ -290,18 +298,16 @@ fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
         ),
         body = body
     );
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert!(
         !session.checked.has_errors(),
         "{:?}",
         session.diagnostics().unwrap()
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert!(
         !fresh.checked.has_errors(),
         "{:?}",
@@ -316,9 +322,7 @@ fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
     let after = session.semantic_query_counts();
     assert_eq!(after.inference_executions - before.inference_executions, 1);
     assert_eq!(after.linearity_executions - before.linearity_executions, 1);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let current = published_results(&session);
     for result in current.iter().filter(|result| result.module == "main") {
         let previous = old
             .iter()
@@ -359,7 +363,6 @@ fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
 
 #[test]
 fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = include_str!(
         "fixtures/embedded/layout-inputs/incremental/reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole-01.wzi"
     );
@@ -370,14 +373,12 @@ fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
         ),
         body = body
     );
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert!(session.diagnostics().unwrap().is_empty());
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
         fresh.checked.module_tables()
@@ -387,9 +388,7 @@ fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
     let after = session.semantic_query_counts();
     assert_eq!(after.inference_executions - before.inference_executions, 1);
     assert_eq!(after.linearity_executions - before.linearity_executions, 1);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let current = published_results(&session);
     for result in current.iter().filter(|result| result.module == "main") {
         let previous = old
             .iter()
@@ -422,7 +421,6 @@ fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
 
 #[test]
 fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/comparison_loan_diagnostics_rebind_and_match_fresh_checking-01.wzi"
     );
@@ -430,12 +428,10 @@ fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
         "fn unrelated() -> Int { 1 }",
         include_str!("fixtures/embedded/templates/incremental/comparison_loan_diagnostics_rebind_and_match_fresh_checking-02.wzi"),
     );
-    let mut session = open(first);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let mut session = fresh_session(first);
+    let old = published_results(&session);
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
         fresh.checked.module_tables()
@@ -448,9 +444,7 @@ fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
             .iter()
             .any(|diagnostic| diagnostic.diagnostic.code == "resource-borrow-conflict")
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let new = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let new = published_results(&session);
     let old = old
         .iter()
         .find(|result| result.module == "main" && result.name == "same")
@@ -481,33 +475,26 @@ fn a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids() {
             .map(|tables| tables.hole_owed.len())
             .sum::<usize>()
     };
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     assert_eq!(owed(&session), 1);
-    let evidence = edit_and_compare(&mut session, second);
+    let evidence = edit_evidence(&mut session, second);
     assert_eq!(owed(&session), 1);
     assert_evidence(evidence, [1; 5], [&["first"]; 5]);
 }
 
 #[test]
 fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    fn results(session: &Session) -> Vec<wizc::check::InferenceResult> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let results = session.inference_results_with_request(&request).unwrap();
-        request.try_publish().unwrap();
-        results
-    }
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/implementation_edit_reuses_real_inference_results_and_matches_fresh_batch-01.wzi"
     );
     let second = include_str!(
         "fixtures/embedded/layout-inputs/incremental/implementation_edit_reuses_real_inference_results_and_matches_fresh_batch-02.wzi"
     );
-    let mut session = open(first);
-    let old = results(&session);
+    let mut session = fresh_session(first);
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
-    let fresh = open(second);
+    let fresh = fresh_session(second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -553,7 +540,7 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
         after.inference_reuses - before.inference_reuses,
         old.len() as u64 - 1
     );
-    for current in results(&session) {
+    for current in published_results(&session) {
         if current.module != "main" || current.name != "change" {
             let previous = old
                 .iter()
@@ -597,22 +584,15 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
 
 #[test]
 fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    fn results(session: &Session) -> Vec<wizc::check::InferenceResult> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let results = session.inference_results_with_request(&request).unwrap();
-        request.try_publish().unwrap();
-        results
-    }
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/recursive_effect_components_shrink_and_stop_at_unchanged_summaries-01.wzi"
     );
     let second = first.replace("print(\"called\")\n ", "");
-    let mut session = open(first);
-    let old = results(&session);
+    let mut session = fresh_session(first);
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -620,7 +600,7 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
     );
     assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
     let after = session.semantic_query_counts();
-    let current = results(&session);
+    let current = published_results(&session);
     assert_eq!(
         after.inference_executions - before.inference_executions,
         1,
@@ -636,14 +616,11 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
         after.effect_component_solves - before.effect_component_solves,
         2
     );
-    for current in results(&session)
+    for current in published_results(&session)
         .iter()
         .filter(|result| result.module == "main")
     {
-        let prior = old
-            .iter()
-            .find(|prior| prior.module == current.module && prior.name == current.name)
-            .unwrap();
+        let prior = prior_of(&old, current);
         assert_eq!(
             prior.effect_identity == current.effect_identity,
             !["a", "b", "caller"].contains(&current.name.as_str())
@@ -659,11 +636,11 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
             assert!(session.checked.effects().fns[index].ground.is_empty());
         }
     }
-    let old = results(&session);
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     let third = second.replace("a(n - 1)", "()");
     session.edit("main.wzi", third.clone()).unwrap();
-    let fresh = open(&third);
+    let fresh = fresh_session(&third);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -676,14 +653,11 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
         after.effect_component_solves - before.effect_component_solves,
         1
     );
-    for current in results(&session)
+    for current in published_results(&session)
         .iter()
         .filter(|result| result.module == "main")
     {
-        let prior = old
-            .iter()
-            .find(|prior| prior.module == current.module && prior.name == current.name)
-            .unwrap();
+        let prior = prior_of(&old, current);
         assert_eq!(
             prior.effect_identity == current.effect_identity,
             current.name != "b"
@@ -693,19 +667,16 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
 
 #[test]
 fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/effect_dependencies_compare_facets_and_stop_when_full_summaries_match-01.wzi"
     );
     let second = first.replacen("let _ = io.read_line()", "print(\"leaf\")", 1);
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     let previous = std::sync::Arc::clone(&session.checked);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -736,14 +707,9 @@ fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
         after.effect_component_solves - before.effect_component_solves,
         3
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let current = published_results(&session);
     for current in current.iter().filter(|result| result.module == "main") {
-        let prior = old
-            .iter()
-            .find(|prior| prior.module == current.module && prior.name == current.name)
-            .unwrap();
+        let prior = prior_of(&old, current);
         assert_eq!(
             prior.effect_identity == current.effect_identity,
             !["leaf", "caller", "barrier"].contains(&current.name.as_str())
@@ -757,11 +723,11 @@ fn shrinking_polymorphic_defaults_remove_obsolete_recursive_edges() {
         "fixtures/embedded/layout-inputs/incremental/shrinking_polymorphic_defaults_remove_obsolete_recursive_edges-01.wzi"
     );
     let second = first.replace("fn leaf(f: fn()) { f() }", "fn leaf(f: fn()) {}");
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     assert!(session.diagnostics().unwrap().is_empty());
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -779,18 +745,15 @@ fn shrinking_polymorphic_defaults_remove_obsolete_recursive_edges() {
 
 #[test]
 fn nominal_resource_property_invalidates_real_linearity_results() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/nominal_resource_property_invalidates_real_linearity_results-01.wzi"
     );
     let second = first.replacen("struct Marker", "resource Marker", 1);
-    let mut session = open(first);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let mut session = fresh_session(first);
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -808,9 +771,7 @@ fn nominal_resource_property_invalidates_real_linearity_results() {
         session.semantic_query_counts().linearity_executions - before.linearity_executions,
         2
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let current = published_results(&session);
     for result in current.iter().filter(|result| result.module == "main") {
         let prior = old
             .iter()
@@ -827,7 +788,6 @@ fn nominal_resource_property_invalidates_real_linearity_results() {
 fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
     use wizc::check::types::{StructId, Ty};
     use wizc::check::{InoutMode, InoutSource};
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = include_str!(
         "fixtures/embedded/layout-inputs/incremental/reused_inout_calls_rebind_source_modes_and_failed_writeback_facts-01.wzi"
     );
@@ -838,14 +798,12 @@ fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
         ),
         body = body
     );
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert!(session.diagnostics().unwrap().is_empty());
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert!(fresh.diagnostics().unwrap().is_empty());
     assert_eq!(
@@ -873,7 +831,7 @@ fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
             .unwrap() as u32,
     );
     let prior_marker = StructId(
-        open(&first)
+        fresh_session(&first)
             .checked
             .world()
             .structs
@@ -900,9 +858,7 @@ fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
     for ordinal in [0, 1] {
         assert!(tables.writeback_drops.contains_key(&(*call, ordinal)));
     }
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let current = published_results(&session);
     for result in current.iter().filter(|result| result.module == "main") {
         let previous = old
             .iter()
@@ -929,7 +885,7 @@ fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
     let second = include_str!(
         "fixtures/embedded/layout-inputs/incremental/nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch-02.wzi"
     );
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     assert!(
         session
             .checked
@@ -946,9 +902,7 @@ fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
         "{:?}",
         session.diagnostics().unwrap()
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     let published = Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -962,7 +916,7 @@ fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
     assert!(Arc::ptr_eq(&published, &session.checked));
     assert_eq!(session.modules[0].source, first);
     session.edit("main.wzi", second.to_owned()).unwrap();
-    let fresh = open(second);
+    let fresh = fresh_session(second);
     assert_summaries_match_fresh(&session, &fresh);
     assert!(
         !fresh
@@ -985,9 +939,7 @@ fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
         session.semantic_query_counts().inference_executions - before.inference_executions,
         2
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let current = published_results(&session);
     for result in current.iter().filter(|result| result.module == "main") {
         let prior = old
             .iter()
@@ -1011,7 +963,7 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
     let third = include_str!(
         "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-03.wzi"
     );
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
@@ -1020,7 +972,7 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
         session.semantic_query_counts().inference_executions - before.inference_executions,
         1
     );
-    let fresh = open(second);
+    let fresh = fresh_session(second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -1035,7 +987,7 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
         session.semantic_query_counts().inference_executions - before.inference_executions,
         3
     );
-    let fresh = open(third);
+    let fresh = fresh_session(third);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
@@ -1064,10 +1016,10 @@ fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
             ),
         ),
     ] {
-        let mut session = open(first);
+        let mut session = fresh_session(first);
         let before = session.semantic_query_counts();
         session.edit("main.wzi", second.to_owned()).unwrap();
-        let fresh = open(second);
+        let fresh = fresh_session(second);
         assert_summaries_match_fresh(&session, &fresh);
         assert_eq!(
             session.checked.module_tables(),
@@ -1096,7 +1048,7 @@ fn refused_inference_candidates_preserve_published_results() {
             include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-02.wzi"),
         ),
     ] {
-        let mut measured = open(first);
+        let mut measured = fresh_session(first);
         let request = CompilerRequest::new(CompilerProfile::default());
         let prepared = measured
             .prepare_edit_with_request(&request, "main.wzi", second)
@@ -1110,7 +1062,7 @@ fn refused_inference_candidates_preserve_published_results() {
             (usage.work - 1, usage.storage, false),
             (usage.work, usage.storage - 1, false),
         ] {
-            let mut session = open(first);
+            let mut session = fresh_session(first);
             let published = Arc::clone(&session.checked);
             let identities = results(&session);
             let request = CompilerRequest::new(
@@ -1212,13 +1164,13 @@ fn changed_signature_revalidation_has_a_reproducible_exact_budget() {
 
 #[test]
 fn a_broken_edit_and_revert_match_fresh_compilation() {
-    let mut session = open(VALID_MODULE);
+    let mut session = fresh_session(VALID_MODULE);
     let original = frontend_snapshot(&session);
-    assert_eq!(original, frontend_snapshot(&open(VALID_MODULE)));
+    assert_eq!(original, frontend_snapshot(&fresh_session(VALID_MODULE)));
 
     assert!(session.edit("main.wzi", BROKEN_MODULE.to_string()).unwrap());
     let broken = frontend_snapshot(&session);
-    assert_eq!(broken, frontend_snapshot(&open(BROKEN_MODULE)));
+    assert_eq!(broken, frontend_snapshot(&fresh_session(BROKEN_MODULE)));
     assert_ne!(broken, original);
 
     assert!(session.edit("main.wzi", VALID_MODULE.to_string()).unwrap());
@@ -1356,30 +1308,27 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
     });
 
     // A query that waits on the live clone never answers, so the bound is the property.
-    let (imports, expected, fits, unchanged) = receive
+    let (imports, expected_type, fits, unchanged) = receive
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("speculative queries must not wait on a live database clone");
     assert_eq!(imports, Some(Vec::new()));
-    assert_eq!(expected.as_deref(), Some("Int"));
+    assert_eq!(expected_type.as_deref(), Some("Int"));
     assert_eq!(fits.as_deref(), Some("Int"));
     assert!(unchanged, "speculation changed live query counters");
 }
 
 #[test]
 fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/deterministic_scope_reach_shrinks_with_real_body_result_reuse-01.wzi"
     );
     let second = first.replace("scope deterministic {}", "scope {}");
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     assert!(session.diagnostics().unwrap().is_empty());
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
         fresh.checked.module_tables()
@@ -1388,9 +1337,7 @@ fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
     assert_summaries_match_fresh(&session, &fresh);
     let after = session.semantic_query_counts();
     assert_eq!(after.reach_executions - before.reach_executions, 1);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let new = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let new = published_results(&session);
     for name in ["a", "unrelated", "main"] {
         let previous = old
             .iter()
@@ -1407,13 +1354,12 @@ fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
 
 #[test]
 fn contextual_channel_results_invalidate_actual_determinism_consumers() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let helper = include_str!("fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").split("fn main()").next().unwrap();
     let first = format!(
         "{helper}\nfn select(a: Channel<Int>, b: Channel<Int>) -> (Channel<Int>, Channel<Int>) {{ (a, b) }}\nfn main() {{\nlet c: Channel<Int> = channel(2)\nlet d: Channel<Int> = channel(2)\nlet (selected, _) = select(c, d)\nhelper(selected, c)\n}}\n"
     );
     let second = first.replace("{ (a, b) }", "{ (b, a) }");
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert!(
         session
             .diagnostics()
@@ -1421,11 +1367,9 @@ fn contextual_channel_results_invalidate_actual_determinism_consumers() {
             .iter()
             .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&session);
     session.edit("main.wzi", second.clone()).unwrap();
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
         fresh.checked.module_tables()
@@ -1438,9 +1382,7 @@ fn contextual_channel_results_invalidate_actual_determinism_consumers() {
             .iter()
             .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let new = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let new = published_results(&session);
     let before = old
         .iter()
         .find(|result| result.module == "main" && result.name == "main")
@@ -1455,7 +1397,6 @@ fn contextual_channel_results_invalidate_actual_determinism_consumers() {
 
 #[test]
 fn determinism_diagnostics_rebind_without_executing_unchanged_bodies() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let first = include_str!(
         "fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
     );
@@ -1465,25 +1406,21 @@ fn determinism_diagnostics_rebind_without_executing_unchanged_bodies() {
         ),
         first = first
     );
-    let mut session = open(first);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let mut session = fresh_session(first);
+    let old = published_results(&session);
     let counts = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
     assert_eq!(
         session.semantic_query_counts().determinism_executions - counts.determinism_executions,
         1
     );
-    let fresh = open(&second);
+    let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
         fresh.checked.module_tables()
     );
     assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let new = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let new = published_results(&session);
     for name in ["helper", "main"] {
         let before = old
             .iter()
@@ -1499,7 +1436,6 @@ fn determinism_diagnostics_rebind_without_executing_unchanged_bodies() {
 
 #[test]
 fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     fn session(main: &str, helpers: &str) -> Session {
         Session::from_modules(
             vec![
@@ -1521,9 +1457,7 @@ fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
         first = first
     );
     let mut reused = session(main, &first);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = reused.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = published_results(&reused);
     reused.edit("helpers.wzi", second.clone()).unwrap();
     let fresh = session(main, &second);
     assert_eq!(
@@ -1538,9 +1472,7 @@ fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
             .iter()
             .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let new = reused.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let new = published_results(&reused);
     let old = old
         .iter()
         .find(|result| result.module == "helpers" && result.name == "probe")
@@ -1554,7 +1486,6 @@ fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
 
 #[test]
 fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     fn session(shapes: &str) -> Session {
         Session::from_modules(
             vec![
@@ -1593,9 +1524,7 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
         let second = first.replace("payload: Int", "payload: Channel<Int>");
         let mut reused = session(&first);
         assert!(reused.diagnostics().unwrap().is_empty());
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let old = reused.inference_results_with_request(&request).unwrap();
-        request.try_publish().unwrap();
+        let old = published_results(&reused);
         reused.edit("shapes.wzi", second.clone()).unwrap();
         let fresh = session(&second);
         assert!(fresh.diagnostics().unwrap().is_empty());
@@ -1605,9 +1534,7 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
         );
         assert_eq!(reused.diagnostics().unwrap(), fresh.diagnostics().unwrap());
         assert_summaries_match_fresh(&reused, &fresh);
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let new = reused.inference_results_with_request(&request).unwrap();
-        request.try_publish().unwrap();
+        let new = published_results(&reused);
         let before = old
             .iter()
             .find(|result| result.module == "main" && result.name == "probe")
@@ -1630,7 +1557,7 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     let second =
         include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-02.wzi");
     assert_eq!(first.len(), second.len());
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     let metadata = session.retained().semantic;
     assert!(metadata.linearity_retirement_bills > 0);
     assert_eq!(
@@ -1681,7 +1608,7 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
         metadata.inference_bodies
     );
     assert_eq!(metadata.inference_retirement_bills, metadata.frozen_bodies);
-    let fresh = open(second);
+    let fresh = fresh_session(second);
     assert!(
         !fresh.checked.has_errors(),
         "{:?}",
@@ -1719,10 +1646,10 @@ fn a_changed_function_signature_rechecks_only_its_callers() {
         "answer() -> Int {\n    41",
         "answer() -> String {\n    \"x\"",
     );
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     assert!(session.diagnostics().unwrap().is_empty());
     assert_evidence(
-        edit_and_compare(&mut session, &second),
+        edit_evidence(&mut session, &second),
         [2; 5],
         [&["answer", "caller"]; 5],
     );
@@ -1749,11 +1676,11 @@ fn a_changed_cleanup_summary_reruns_the_effect_results_of_its_callers() {
             .cleanup_params
             .is_empty()
     };
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     assert!(session.diagnostics().unwrap().is_empty());
     assert!(!forwards_cleanup(&session, "pass"));
     assert!(!forwards_cleanup(&session, "forward"));
-    let evidence = edit_and_compare(&mut session, &second);
+    let evidence = edit_evidence(&mut session, &second);
     assert!(forwards_cleanup(&session, "pass"));
     assert!(forwards_cleanup(&session, "forward"));
     assert_evidence(
@@ -1789,10 +1716,10 @@ fn conformance_edits_invalidate_their_dependents_and_match_fresh_batch() {
         );
     assert_ne!(first, removed);
     assert_ne!(first, retyped);
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert!(session.diagnostics().unwrap().is_empty());
     assert_evidence(
-        edit_and_compare(&mut session, &removed),
+        edit_evidence(&mut session, &removed),
         [1, 0, 20, 0, 0],
         [
             &["main"],
@@ -1805,9 +1732,9 @@ fn conformance_edits_invalidate_their_dependents_and_match_fresh_batch() {
     for (label, present) in presence(&results(&session)) {
         assert_eq!(present, [true, false, false, false, false], "{label}");
     }
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert_evidence(
-        edit_and_compare(&mut session, &retyped),
+        edit_evidence(&mut session, &retyped),
         [2; 5],
         [&["measure", "main"]; 5],
     );
@@ -1831,16 +1758,16 @@ fn a_conformance_body_edit_within_the_requirement_ceiling_stops_at_the_bounded_c
             "to: String, body: String) -> Bool uses io {\n        print(\"recorded\")\n        mailer.sent",
         )
         .replace("RecordingMailer) -> Bool {\n    mailer.send", "RecordingMailer) -> Bool uses io {\n    mailer.send");
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert!(session.diagnostics().unwrap().is_empty());
     assert_evidence(
-        edit_and_compare(&mut session, &neutral),
+        edit_evidence(&mut session, &neutral),
         [1; 5],
         [&["send#2"]; 5],
     );
-    let mut session = open(&first);
+    let mut session = fresh_session(&first);
     assert_evidence(
-        edit_and_compare(&mut session, &loud),
+        edit_evidence(&mut session, &loud),
         [4, 4, 4, 3, 4],
         [
             &["send#2", "main", "welcome mails every user", "direct"],
@@ -1859,7 +1786,7 @@ fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
     );
     let second = first.replace("        print(\"touched\")\n", "");
     assert_ne!(first, second);
-    let mut session = open(first);
+    let mut session = fresh_session(first);
     assert!(session.diagnostics().unwrap().is_empty());
     let ground_is_empty = |session: &Session, name: &str| {
         let index = session
@@ -1874,7 +1801,7 @@ fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
     for name in ["touch", "ping", "caller"] {
         assert!(!ground_is_empty(&session, name));
     }
-    let evidence = edit_and_compare(&mut session, &second);
+    let evidence = edit_evidence(&mut session, &second);
     for name in ["touch", "ping", "caller"] {
         assert!(ground_is_empty(&session, name));
     }

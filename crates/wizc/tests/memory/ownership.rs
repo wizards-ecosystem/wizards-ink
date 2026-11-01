@@ -123,7 +123,7 @@ fn counted(source: String, tree: bool) -> (String, RuntimeCounters) {
     (output, counters)
 }
 
-fn linear_traffic(template: &str, expected: impl Fn(u64) -> String) {
+fn assert_linear_traffic(template: &str, expected: impl Fn(u64) -> String) {
     for tree in [true, false] {
         let counters: Vec<_> = [64, 128, 256]
             .into_iter()
@@ -150,7 +150,7 @@ fn linear_traffic(template: &str, expected: impl Fn(u64) -> String) {
 
 #[test]
 fn unique_stack_operations_keep_linear_heap_traffic() {
-    linear_traffic(
+    assert_linear_traffic(
         include_str!("../fixtures/embedded/templates/memory/copy_stack-01.wzi"),
         |count| format!("{count} {} 0\n", count * (count + 1) / 2),
     );
@@ -158,7 +158,7 @@ fn unique_stack_operations_keep_linear_heap_traffic() {
 
 #[test]
 fn closures_inherit_copy_and_data_bounds_for_ownership_classes() {
-    linear_traffic(
+    assert_linear_traffic(
         include_str!("../fixtures/embedded/templates/memory/copy_closures-01.wzi"),
         |count| format!("{}\n", 2 * count * (count - 1)),
     );

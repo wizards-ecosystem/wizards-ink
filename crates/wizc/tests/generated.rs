@@ -41,8 +41,8 @@ fn population() -> Vec<PathBuf> {
     };
     let mut out: Vec<PathBuf> = entries
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     out.sort();
     out
@@ -52,7 +52,11 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<String>()
         .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_string())
+        })
         .unwrap_or_else(|| "a panic with no message".to_string())
 }
 
@@ -64,10 +68,10 @@ fn modules(source: &str) -> Vec<ModuleData> {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
-fn judge(source: &str) -> Verdict {
+fn verdict(source: &str) -> Verdict {
     // The formatter first: its failure is always the toolchain's, because it is the compiler reading what the compiler wrote.
     match fmt::format(source) {
         Ok(once) => match fmt::format(&once) {
@@ -77,7 +81,10 @@ fn judge(source: &str) -> Verdict {
             Err(fmt::FormatError::Diagnostics(found)) => {
                 return Verdict::FormatterBug(format!(
                     "the formatter's own output does not format: {:?}",
-                    found.iter().map(|d| d.code).collect::<Vec<_>>()
+                    found
+                        .iter()
+                        .map(|diagnostic| diagnostic.code)
+                        .collect::<Vec<_>>()
                 ));
             }
             Err(fmt::FormatError::Compiler(error)) => panic!("compiler control failure: {error}"),
@@ -85,7 +92,10 @@ fn judge(source: &str) -> Verdict {
         },
         Err(fmt::FormatError::Diagnostics(found)) => {
             // A file that does not parse is rejected, not a formatter bug.
-            if found.iter().any(|d| d.code == "fmt-unstable") {
+            if found
+                .iter()
+                .any(|diagnostic| diagnostic.code == "fmt-unstable")
+            {
                 return Verdict::FormatterBug("`wzi fmt` refused this file".to_string());
             }
         }
@@ -101,12 +111,17 @@ fn judge(source: &str) -> Verdict {
                 module
                     .syntax_diagnostics()
                     .iter()
-                    .map(|d| d.code.to_string()),
+                    .map(|diagnostic| diagnostic.code.to_string()),
             );
         }
         let checked = project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
-            codes.extend(tables.diagnostics.iter().map(|d| d.code.to_string()));
+            codes.extend(
+                tables
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.code.to_string()),
+            );
         }
         if !codes.is_empty() {
             codes.sort();
@@ -161,15 +176,17 @@ fn judge(source: &str) -> Verdict {
         };
     }
     match (vm_result, tw_result) {
-        (Err(a), Err(b)) if a != b => Verdict::BackendsDisagree {
-            vm: a,
-            tree_walk: b,
-        },
-        (Err(a), Ok(())) | (Ok(()), Err(a)) => Verdict::BackendsDisagree {
-            vm: a,
+        (Err(vm_failure), Err(tree_failure)) if vm_failure != tree_failure => {
+            Verdict::BackendsDisagree {
+                vm: vm_failure,
+                tree_walk: tree_failure,
+            }
+        }
+        (Err(failure), Ok(())) | (Ok(()), Err(failure)) => Verdict::BackendsDisagree {
+            vm: failure,
             tree_walk: "no panic".to_string(),
         },
-        (Err(a), Err(_)) => Verdict::Panicked(a),
+        (Err(failure), Err(_)) => Verdict::Panicked(failure),
         (Ok(()), Ok(())) => Verdict::Passes,
     }
 }
@@ -195,7 +212,7 @@ fn the_generated_population_is_triaged() {
         let Ok(source) = std::fs::read_to_string(path) else {
             continue;
         };
-        match judge(&source) {
+        match verdict(&source) {
             Verdict::Passes => passing += 1,
             Verdict::Rejected(codes) => rejected.push((name, codes)),
             Verdict::Panicked(_) => passing += 1,
@@ -230,14 +247,14 @@ fn the_generated_population_is_triaged() {
 #[test]
 fn the_harness_sorts_what_it_is_given() {
     assert_eq!(
-        judge(include_str!(
+        verdict(include_str!(
             "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-01.wzi"
         )),
         Verdict::Passes
     );
 
     assert_eq!(
-        judge(include_str!(
+        verdict(include_str!(
             "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-02.wzi"
         )),
         Verdict::Rejected(vec!["type-mismatch".to_string()])
@@ -245,14 +262,14 @@ fn the_harness_sorts_what_it_is_given() {
 
     // A program that runs and panics is the program's business, not the toolchain's.
     assert!(matches!(
-        judge(include_str!(
+        verdict(include_str!(
             "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-03.wzi"
         )),
         Verdict::Passes | Verdict::Panicked(_)
     ));
 
     assert!(matches!(
-        judge(include_str!(
+        verdict(include_str!(
             "fixtures/embedded/syntax-errors/generated/the_harness_sorts_what_it_is_given-04.wzi"
         )),
         Verdict::Rejected(_)

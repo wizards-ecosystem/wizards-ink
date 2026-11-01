@@ -15,35 +15,35 @@ fn session(source: &str) -> Session {
 }
 
 fn units(session: &Session) -> Vec<wizc::interp::ModuleUnit<'_>> {
-    session.modules.iter().map(|m| m.unit()).collect()
+    session.modules.iter().map(|module| module.unit()).collect()
 }
 
 fn tree_walk(session: &Session) -> String {
     let units = units(session);
-    let mut out = Vec::new();
+    let mut printed = Vec::new();
     wizc::interp::run_main(
         &session.checked,
         &units,
         vec!["main".to_string()],
         wizc::interp::eval::TEST_SEED,
-        &mut out,
+        &mut printed,
     )
     .expect("no panic");
-    String::from_utf8(out).expect("utf-8")
+    String::from_utf8(printed).expect("utf-8")
 }
 
 fn vm(session: &Session) -> String {
     let units = units(session);
-    let mut out = Vec::new();
+    let mut printed = Vec::new();
     wizc::vm::run_main(
         &session.checked,
         &units,
         vec!["main".to_string()],
         wizc::interp::eval::TEST_SEED,
-        &mut out,
+        &mut printed,
     )
     .expect("no panic");
-    String::from_utf8(out).expect("utf-8")
+    String::from_utf8(printed).expect("utf-8")
 }
 
 fn both(source: &str) -> (String, Duration, Duration) {
@@ -79,36 +79,36 @@ fn codes(source: &str) -> Vec<&'static str> {
 
 #[test]
 fn pushing_to_a_local_list_is_linear() {
-    stays_linear(|n| {
+    stays_linear(|count| {
         format!(
             include_str!(
                 "fixtures/embedded/templates/in_place/pushing_to_a_local_list_is_linear-01.wzi"
             ),
-            n = n
+            n = count
         )
     });
 }
 
 #[test]
 fn pushing_through_a_field_is_linear() {
-    stays_linear(|n| {
+    stays_linear(|count| {
         format!(
             include_str!(
                 "fixtures/embedded/templates/in_place/pushing_through_a_field_is_linear-01.wzi"
             ),
-            n = n
+            n = count
         )
     });
 }
 
 #[test]
 fn pushing_through_a_user_function_is_linear() {
-    stays_linear(|n| {
+    stays_linear(|count| {
         format!(
             include_str!(
                 "fixtures/embedded/templates/in_place/pushing_through_a_user_function_is_linear-01.wzi"
             ),
-            n = n
+            n = count
         )
     });
 }
@@ -116,42 +116,42 @@ fn pushing_through_a_user_function_is_linear() {
 /// The argument releases its read before the push takes the list, so the push still mutates in place.
 #[test]
 fn an_argument_that_reads_the_place_stays_linear() {
-    stays_linear(|n| {
+    stays_linear(|count| {
         format!(
             include_str!(
                 "fixtures/embedded/templates/in_place/an_argument_that_reads_the_place_stays_linear-01.wzi"
             ),
-            n = n
+            n = count
         )
     });
-    let (out, _, _) = both(&format!(
+    let (printed, _, _) = both(&format!(
         include_str!(
             "fixtures/embedded/templates/in_place/an_argument_that_reads_the_place_stays_linear-01.wzi"
         ),
         n = 4
     ));
-    assert_eq!(out, "4 3\n");
+    assert_eq!(printed, "4 3\n");
 }
 
 /// The update leaves no second owner behind for the next write to copy around.
 #[test]
 fn an_update_of_a_unique_base_stays_linear() {
-    stays_linear(|n| {
+    stays_linear(|count| {
         format!(
             include_str!(
                 "fixtures/embedded/templates/in_place/an_update_of_a_unique_base_stays_linear-01.wzi"
             ),
-            n = n
+            n = count
         )
     });
 }
 
 #[test]
 fn writing_a_map_key_is_linear() {
-    stays_linear(|n| {
+    stays_linear(|count| {
         format!(
             include_str!("fixtures/embedded/templates/in_place/writing_a_map_key_is_linear-01.wzi"),
-            n = n
+            n = count
         )
     });
 }
@@ -159,27 +159,27 @@ fn writing_a_map_key_is_linear() {
 #[test]
 fn a_value_the_program_still_shares_is_still_copied() {
     // The speed comes from uniqueness, not from mutating through a shared reference: `copy` has to keep what it was given.
-    let (out, _, _) = both(include_str!(
+    let (printed, _, _) = both(include_str!(
         "fixtures/embedded/programs/in_place/a_value_the_program_still_shares_is_still_copied-01.wzi"
     ));
-    assert_eq!(out, "[1, 2, 3, 4] [1, 2, 3]\n");
+    assert_eq!(printed, "[1, 2, 3, 4] [1, 2, 3]\n");
 }
 
 #[test]
 fn a_map_entry_keeps_its_position_when_written_through() {
     // Insertion order is guaranteed on every backend, so taking an entry out and putting it back must not move it to the end.
-    let (out, _, _) = both(include_str!(
+    let (printed, _, _) = both(include_str!(
         "fixtures/embedded/programs/in_place/a_map_entry_keeps_its_position_when_written_through-01.wzi"
     ));
-    assert_eq!(out, "[\"a\", \"b\"]\n");
+    assert_eq!(printed, "[\"a\", \"b\"]\n");
 }
 
 #[test]
 fn two_disjoint_paths_of_one_value_are_both_written_back() {
-    let (out, _, _) = both(include_str!(
+    let (printed, _, _) = both(include_str!(
         "fixtures/embedded/programs/in_place/two_disjoint_paths_of_one_value_are_both_written_back-01.wzi"
     ));
-    assert_eq!(out, "[0, 1] [9, 2]\n");
+    assert_eq!(printed, "[0, 1] [9, 2]\n");
 }
 
 /// The value is gone from its slot between the take and the writeback, so a closure passed alongside must not read it; a plain argument runs before the take.
@@ -234,11 +234,11 @@ fn nothing_else_in_the_call_may_read_the_place() {
 /// All three place navigators carry a branch for this shape, which only `xs[a..b][0]` reaches.
 #[test]
 fn a_slice_with_a_path_after_it_reaches_the_original() {
-    let (out, _, _) = both(include_str!(
+    let (printed, _, _) = both(include_str!(
         "fixtures/embedded/programs/in_place/a_slice_with_a_path_after_it_reaches_the_original-01.wzi"
     ));
     assert_eq!(
-        out,
+        printed,
         "[[1, 2, 0], [9, 9], [5, 6]] [1, 99, 3, 4, 5]
 "
     );

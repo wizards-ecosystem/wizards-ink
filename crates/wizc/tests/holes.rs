@@ -25,7 +25,7 @@ fn reported(source: &str) -> Vec<(&'static str, String)> {
         .diagnostics()
         .unwrap()
         .into_iter()
-        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .map(|entry| (entry.diagnostic.code, entry.diagnostic.message))
         .collect()
 }
 
@@ -45,7 +45,7 @@ fn reported_beside(name: &str, module: &str, main: &str) -> Vec<(&'static str, S
         .diagnostics()
         .unwrap()
         .into_iter()
-        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .map(|entry| (entry.diagnostic.code, entry.diagnostic.message))
         .collect()
 }
 
@@ -91,6 +91,13 @@ fn prefix(
 
 fn end_of(source: &str, needle: &str) -> usize {
     source.find(needle).expect("needle") + needle.len()
+}
+
+fn context_at(session: &Session, at: u32) -> wizc::api::HoleContext {
+    session
+        .context_for("main.wzi", at)
+        .unwrap()
+        .expect("a context")
 }
 
 fn observable(session: &Session) -> serde_json::Value {
@@ -142,7 +149,11 @@ fn a_hole_knows_what_a_function_here_may_do() {
 #[test]
 fn a_hole_knows_what_is_in_scope() {
     let holes = session(PROGRAM).holes().unwrap();
-    let names: Vec<&str> = holes[0].in_scope.iter().map(|s| s.name.as_str()).collect();
+    let names: Vec<&str> = holes[0]
+        .in_scope
+        .iter()
+        .map(|binding| binding.name.as_str())
+        .collect();
     assert!(names.contains(&"id"), "{names:?}");
     assert!(names.contains(&"fallback"), "{names:?}");
     assert!(names.contains(&"quiet"), "{names:?}");
@@ -156,7 +167,7 @@ fn what_already_has_the_type_is_offered_first() {
     assert_eq!(fits[0].kind, "exact");
     assert!(
         fits.iter()
-            .any(|f| f.text == "quiet(_)" && f.kind == "refine")
+            .any(|fit| fit.text == "quiet(_)" && fit.kind == "refine")
     );
 }
 
@@ -243,16 +254,17 @@ fn written_and_cursor_holes_share_the_complete_refinement_policy() {
 #[test]
 fn a_fit_the_clause_does_not_allow_is_not_a_fit() {
     let holes = session(PROGRAM).holes().unwrap();
-    let pure: Vec<&str> = holes[0].fits.iter().map(|f| f.text.as_str()).collect();
+    let pure: Vec<&str> = holes[0].fits.iter().map(|fit| fit.text.as_str()).collect();
     assert!(
         !pure.contains(&"ask(_)"),
         "`ask` uses io, and this function may not: {pure:?}"
     );
-    let loud: Vec<&str> = holes[1].fits.iter().map(|f| f.text.as_str()).collect();
+    let loud: Vec<&str> = holes[1].fits.iter().map(|fit| fit.text.as_str()).collect();
     assert!(loud.contains(&"ask(_)"), "{loud:?}");
     // Quiet before loud: the smallest and quietest thing that would work.
     assert!(
-        loud.iter().position(|t| *t == "quiet(_)") < loud.iter().position(|t| *t == "ask(_)"),
+        loud.iter().position(|text| *text == "quiet(_)")
+            < loud.iter().position(|text| *text == "ask(_)"),
         "{loud:?}"
     );
 }
@@ -264,17 +276,25 @@ fn a_hole_never_suggests_the_function_it_is_in() {
         !holes[0]
             .fits
             .iter()
-            .any(|f| f.text.starts_with("pure_lookup")),
+            .any(|fit| fit.text.starts_with("pure_lookup")),
         "{:?}",
-        holes[0].fits.iter().map(|f| &f.text).collect::<Vec<_>>()
+        holes[0]
+            .fits
+            .iter()
+            .map(|fit| &fit.text)
+            .collect::<Vec<_>>()
     );
     assert!(
         !holes[1]
             .fits
             .iter()
-            .any(|f| f.text.starts_with("loud_lookup")),
+            .any(|fit| fit.text.starts_with("loud_lookup")),
         "{:?}",
-        holes[1].fits.iter().map(|f| &f.text).collect::<Vec<_>>()
+        holes[1]
+            .fits
+            .iter()
+            .map(|fit| &fit.text)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -311,7 +331,7 @@ fn a_hole_never_cascades() {
     let session = session(source);
     let found = session.diagnostics().unwrap();
     assert!(
-        found.iter().all(|e| e.diagnostic.code == "hole"),
+        found.iter().all(|entry| entry.diagnostic.code == "hole"),
         "{found:?}"
     );
     assert_eq!(found.len(), 3, "{found:?}");
@@ -845,7 +865,11 @@ fn the_cursor_is_a_hole_even_where_none_is_written() {
         .expect("a hole");
     assert_eq!(hole.expected, "User");
     assert!(hole.allowed_effects.contains(&"io".to_string()));
-    let names: Vec<&str> = hole.in_scope.iter().map(|s| s.name.as_str()).collect();
+    let names: Vec<&str> = hole
+        .in_scope
+        .iter()
+        .map(|binding| binding.name.as_str())
+        .collect();
     assert!(names.contains(&"n"), "{names:?}");
 }
 
@@ -872,24 +896,25 @@ fn context_for_a_hole_is_assembled_by_the_compiler() {
     // What fills a gap is the declaration of the type that belongs there, not whatever is written nearby: a compiler query.
     let session = session(DOCUMENTED);
     let at = DOCUMENTED.find("???").expect("a hole") as u32;
-    let context = session
-        .context_for("main.wzi", at)
-        .unwrap()
-        .expect("a context");
+    let context = context_at(&session, at);
 
     assert_eq!(context.hole.expected, "User");
     let enclosing = context.enclosing.expect("the function it is inside");
     assert_eq!(enclosing.what, "fn lookup");
     assert_eq!(enclosing.signature, "fn(Int) -> User");
 
-    let related: Vec<&str> = context.related.iter().map(|d| d.what.as_str()).collect();
+    let related: Vec<&str> = context
+        .related
+        .iter()
+        .map(|related| related.what.as_str())
+        .collect();
     assert!(related.contains(&"struct User"), "{related:?}");
     assert!(related.contains(&"fn anonymous"), "{related:?}");
 
     let user = context
         .related
         .iter()
-        .find(|d| d.what == "struct User")
+        .find(|related| related.what == "struct User")
         .expect("User");
     assert_eq!(user.docs, "A person the system knows about.");
     assert!(user.signature.contains("id: Int"), "{}", user.signature);
@@ -903,11 +928,12 @@ fn context_reaches_the_types_a_type_is_built_from() {
     );
     let session = session(source);
     let at = source.find("???").expect("a hole") as u32;
-    let context = session
-        .context_for("main.wzi", at)
-        .unwrap()
-        .expect("a context");
-    let related: Vec<&str> = context.related.iter().map(|d| d.what.as_str()).collect();
+    let context = context_at(&session, at);
+    let related: Vec<&str> = context
+        .related
+        .iter()
+        .map(|related| related.what.as_str())
+        .collect();
     assert!(related.contains(&"struct Line"), "{related:?}");
     assert!(
         related.contains(&"struct Point"),
@@ -923,15 +949,19 @@ fn context_answers_where_no_hole_is_written() {
     );
     let session = session(source);
     let at = source.find("-> User {\n    ").expect("a body") as u32 + 15;
-    let context = session
-        .context_for("main.wzi", at)
-        .unwrap()
-        .expect("a context");
+    let context = context_at(&session, at);
     assert_eq!(context.hole.expected, "User");
     assert!(
-        context.related.iter().any(|d| d.what == "struct User"),
+        context
+            .related
+            .iter()
+            .any(|related| related.what == "struct User"),
         "{:?}",
-        context.related.iter().map(|d| &d.what).collect::<Vec<_>>()
+        context
+            .related
+            .iter()
+            .map(|related| &related.what)
+            .collect::<Vec<_>>()
     );
     assert!(
         session.context_for("main.wzi", 0).unwrap().is_none(),
@@ -947,7 +977,10 @@ fn an_unpinned_hole_is_the_only_thing_reported() {
     .diagnostics()
     .unwrap();
     assert_eq!(
-        found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
+        found
+            .iter()
+            .map(|entry| entry.diagnostic.code)
+            .collect::<Vec<_>>(),
         vec!["hole"]
     );
 }
@@ -961,7 +994,10 @@ fn a_partly_known_hole_still_shows_what_is_known() {
     .diagnostics()
     .unwrap();
     assert_eq!(
-        found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
+        found
+            .iter()
+            .map(|entry| entry.diagnostic.code)
+            .collect::<Vec<_>>(),
         vec!["hole"]
     );
     assert_eq!(found[0].diagnostic.message, "`???` here is fn(Int) -> Int");

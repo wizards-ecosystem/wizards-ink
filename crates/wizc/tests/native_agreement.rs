@@ -98,7 +98,7 @@ impl Parts {
                     .iter()
                     .map(|(name, source)| (name.as_str(), source.as_str()))
                     .collect();
-                compile_group(main, &modules)
+                compiled_group(main, &modules)
             }
             Self::Project(root) => {
                 let (modules, entry) = project::load_project(root).map_err(|_| Skip::Check)?;
@@ -136,7 +136,7 @@ fn compile(modules: Vec<ModuleData>, entry: usize) -> Result<Compiled, Skip> {
     })
 }
 
-fn compile_group(main: &str, modules: &[(&str, &str)]) -> Result<Compiled, Skip> {
+fn compiled_group(main: &str, modules: &[(&str, &str)]) -> Result<Compiled, Skip> {
     let mut analyzed = vec![
         project::analyze_source("main", "main.wzi", main.to_string()).map_err(|_| Skip::Syntax)?,
     ];
@@ -160,7 +160,7 @@ fn agree_group(
     native_body: &'static str,
     expected: &str,
 ) -> NativeTransitions {
-    let (vm, transitions) = observe_both(main, modules, native_body);
+    let (vm, transitions) = both_observations(main, modules, native_body);
     let outcome = vm.outcome.expect("the VM does not panic the host");
     assert_eq!((outcome.code, outcome.failure), (0, None));
     assert_eq!(vm.stdout, expected);
@@ -174,7 +174,7 @@ fn agree_failing(
     expected: &str,
     failure: &str,
 ) -> NativeTransitions {
-    let (vm, transitions) = observe_both(source, &[], native_body);
+    let (vm, transitions) = both_observations(source, &[], native_body);
     let outcome = vm.outcome.expect("the VM does not panic the host");
     let message = outcome.failure.expect("the run fails");
     assert!(message.starts_with(failure), "{message}");
@@ -183,13 +183,13 @@ fn agree_failing(
 }
 
 /// The VM's observation, once the native run has observed the same, and the native run's transitions.
-fn observe_both(
+fn both_observations(
     main: &'static str,
     modules: &'static [(&'static str, &'static str)],
     native_body: &'static str,
 ) -> (Observed, NativeTransitions) {
     let (vm, native, transitions) = std::thread::spawn(move || {
-        let compiled = compile_group(main, modules).expect("the fixture is a program");
+        let compiled = compiled_group(main, modules).expect("the fixture is a program");
         let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
         let body = compiled
             .program
@@ -219,7 +219,7 @@ fn corpus() -> &'static Corpus {
 }
 
 fn identifiers(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+    text.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
         .filter(|word| !word.is_empty())
 }
 
@@ -239,7 +239,9 @@ fn imported_modules(source: &str) -> Vec<(&str, Vec<&str>)> {
             let mut members = Vec::new();
             for (at, _) in source.match_indices(&format!("{module}.")) {
                 let before = source[..at].chars().next_back();
-                if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+                if before.is_some_and(|character| {
+                    character.is_ascii_alphanumeric() || character == '_' || character == '.'
+                }) {
                     continue;
                 }
                 if let Some(member) = identifiers(&source[at + module.len() + 1..]).next() {
@@ -315,7 +317,9 @@ fn load_corpus() -> Corpus {
             .to_string_lossy()
             .to_string();
         let group = match stem.rsplit_once('-') {
-            Some((group, number)) if number.chars().all(|c| c.is_ascii_digit()) => group,
+            Some((group, number)) if number.chars().all(|character| character.is_ascii_digit()) => {
+                group
+            }
             _ => &stem,
         };
         (
@@ -357,7 +361,7 @@ fn load_corpus() -> Corpus {
     for (index, (label, group, text)) in sources.iter().enumerate() {
         let imports = imported_modules(text);
         let selected = if imports.is_empty() {
-            compile_group(text, &[]).map(|_| {
+            compiled_group(text, &[]).map(|_| {
                 (
                     label.clone(),
                     Parts::Modules {
@@ -393,7 +397,7 @@ fn load_corpus() -> Corpus {
                         .zip(&choice)
                         .map(|((name, _), other)| (*name, sources[*other].2.as_str()))
                         .collect();
-                    compile_group(text, &modules).ok()?;
+                    compiled_group(text, &modules).ok()?;
                     let named = imports
                         .iter()
                         .zip(&choice)
@@ -695,7 +699,7 @@ fn read_default_ownership_survives_native_calls_and_abnormal_exits() {
             "{}{source}",
             include_str!("fixtures/embedded/programs/resources/module-01.wzi")
         );
-        let compiled = compile_group(&source, &[]).expect("the fixture is a program");
+        let compiled = compiled_group(&source, &[]).expect("the fixture is a program");
         let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
         let vm = compiled.run(None);
         wizc::native::reset_transitions();
@@ -719,7 +723,7 @@ fn read_default_ownership_survives_native_calls_and_abnormal_exits() {
             "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-05.wzi"
         ),
     );
-    let compiled = compile_group(&source, &[]).expect("the fixture is a program");
+    let compiled = compiled_group(&source, &[]).expect("the fixture is a program");
     let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
     let down = compiled
         .program
@@ -1052,8 +1056,8 @@ fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
         let source = include_str!(
             "fixtures/embedded/programs/native_agreement/a_match_on_a_projected_field_takes_the_vm_arm-01.wzi"
         );
-        let first = compile_group(source, &[]).expect("the fixture is a program");
-        let second = compile_group(source, &[]).expect("the fixture is a program");
+        let first = compiled_group(source, &[]).expect("the fixture is a program");
+        let second = compiled_group(source, &[]).expect("the fixture is a program");
         let native = NativeProgram::compile(&second.program).expect("the fixture lowers");
         let launch = |compiled: &Compiled, driver: &mut SimulationDriver, tier| {
             let units = compiled.units();
@@ -1199,7 +1203,7 @@ fn copy_calls_agree_with_the_native_tier() {
             Some("too many"),
         ),
     ] {
-        let compiled = compile_group(&source, &[]).expect("the fixture is a program");
+        let compiled = compiled_group(&source, &[]).expect("the fixture is a program");
         assert!(
             compiled
                 .program

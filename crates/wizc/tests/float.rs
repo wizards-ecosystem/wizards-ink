@@ -294,7 +294,7 @@ fn raw_float_arithmetic_is_native_with_the_hosts_bits() {
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let program = vm::compile(&checked, &units).expect("executable raw float functions");
         let native = NativeProgram::compile(&program).expect("native raw float functions");
-        let run = |probe: &str, a: u32, b: u32| {
+        let run = |probe: &str, left: u32, right: u32| {
             let index = program
                 .bodies()
                 .iter()
@@ -306,7 +306,10 @@ fn raw_float_arithmetic_is_native_with_the_hosts_bits() {
                 FloatKind::F32 => RawFloat::from_bits(kind, u64::from(bits)),
                 FloatKind::F64 => RawFloat::from_bits(kind, u64::from(bits) << 32),
             };
-            match native.run_scalar(body, &[NativeValue::Raw(raw(a)), NativeValue::Raw(raw(b))]) {
+            match native.run_scalar(
+                body,
+                &[NativeValue::Raw(raw(left)), NativeValue::Raw(raw(right))],
+            ) {
                 Ok(NativeOutcome::Returned(NativeValue::Raw(value))) => value.bits(),
                 other => panic!("{probe}: {other:?}"),
             }
@@ -316,7 +319,7 @@ fn raw_float_arithmetic_is_native_with_the_hosts_bits() {
                 let expected: [u64; 5] = match kind {
                     FloatKind::F32 => {
                         let (x, y) = (f32::from_bits(a), f32::from_bits(b));
-                        [x + y, x - y, x * y, x / y, -x].map(|v| u64::from(canonical32(v)))
+                        [x + y, x - y, x * y, x / y, -x].map(|value| u64::from(canonical32(value)))
                     }
                     FloatKind::F64 => {
                         let x = f64::from_bits(u64::from(a) << 32);

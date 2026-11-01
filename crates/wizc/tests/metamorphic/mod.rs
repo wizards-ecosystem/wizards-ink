@@ -91,7 +91,7 @@ fn native_agrees(before: &NativeRan, after: &NativeRan) -> bool {
     same(&before.0, &after.0) && same(&before.1, &after.1)
 }
 
-fn observe(source: &str) -> Result<Observed, String> {
+fn observation(source: &str) -> Result<Observed, String> {
     #[cfg(not(target_family = "wasm"))]
     {
         let (ran, native, admission) = every_outcome(source)?;
@@ -158,10 +158,10 @@ fn sources(seed: u64, case: usize, pieces: &[Piece], target: &Target) -> (String
 pub(crate) fn holds(relation: Relation) {
     let observed = over_corpus(relation, |seed, case, pieces, target| {
         let (original, changed) = sources(seed, case, pieces, target);
-        let before = observe(&original).unwrap_or_else(|why| {
+        let before = observation(&original).unwrap_or_else(|why| {
             panic!("seed {seed}, case {case}: the generator wrote a program that {why}")
         });
-        match observe(&changed) {
+        match observation(&changed) {
             Ok(after) if same(&before, &after) => [before, after],
             _ => panic!(
                 "{}",
@@ -172,7 +172,7 @@ pub(crate) fn holds(relation: Relation) {
                     pieces,
                     target,
                     rewrite(),
-                    observe,
+                    observation,
                     same
                 )
             ),

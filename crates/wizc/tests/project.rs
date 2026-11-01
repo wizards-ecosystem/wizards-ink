@@ -6,9 +6,14 @@ use wizc::compiler_control::CompilerError;
 use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 
-fn scaffold(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("wizzy-{}-{name}", std::process::id()));
+fn fresh_root(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("wizzy-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
+fn scaffold(name: &str) -> PathBuf {
+    let root = fresh_root(name);
     std::fs::create_dir_all(root.join("src")).expect("src");
     std::fs::create_dir_all(root.join("tests")).expect("tests");
     std::fs::write(
@@ -25,7 +30,7 @@ fn scaffold(name: &str) -> PathBuf {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
 #[test]
@@ -33,27 +38,31 @@ fn a_scaffolded_project_checks_runs_and_tests() {
     let root = scaffold("project");
     let (modules, entry) = project::load_project(&root).expect("a project");
     assert!(
-        modules.iter().any(|m| m.is_prelude()),
+        modules.iter().any(|module| module.is_prelude()),
         "a program is assembled with the prelude"
     );
     let checked = project::check_modules(&modules, entry).unwrap();
     assert!(!checked.has_errors());
 
     let units = units(&modules);
-    let mut out = Vec::new();
+    let mut printed = Vec::new();
     wizc::vm::run_main(
         &checked,
         &units,
         vec![".".to_string()],
         wizc::interp::eval::TEST_SEED,
-        &mut out,
+        &mut printed,
     )
     .expect("no panic");
-    assert_eq!(String::from_utf8(out).expect("utf-8"), "[2, 4, 6]\n");
+    assert_eq!(String::from_utf8(printed).expect("utf-8"), "[2, 4, 6]\n");
 
     let outcome = wizc::vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
         .expect("program is executable");
-    let names: Vec<&str> = outcome.tests.iter().map(|t| t.name.as_str()).collect();
+    let names: Vec<&str> = outcome
+        .tests
+        .iter()
+        .map(|test| test.name.as_str())
+        .collect();
     assert_eq!(names, vec!["it works"]);
     assert_eq!(outcome.failed(), 0, "{:?}", outcome.tests);
 
@@ -64,7 +73,7 @@ fn a_scaffolded_project_checks_runs_and_tests() {
 fn a_single_file_program_is_assembled_the_same_way() {
     let root = scaffold("single");
     let modules = project::load_program(&root.join("src/main.wzi")).expect("a program");
-    assert!(modules.iter().any(|m| m.is_prelude()));
+    assert!(modules.iter().any(|module| module.is_prelude()));
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
     let _ = std::fs::remove_dir_all(&root);
@@ -73,8 +82,7 @@ fn a_single_file_program_is_assembled_the_same_way() {
 /// A module is named by what the file is called, not by what the filesystem will answer to.
 #[test]
 fn an_import_matches_the_file_name_exactly() {
-    let root = std::env::temp_dir().join(format!("wizzy-project-case-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fresh_root("project-case");
     std::fs::create_dir_all(root.join("src")).expect("temp");
     std::fs::write(
         root.join("src/main.wzi"),
@@ -94,11 +102,11 @@ fn an_import_matches_the_file_name_exactly() {
     // Neither way finds it, which is the point: they agree.
     let program = project::load_program(&root.join("src/main.wzi")).expect("loads");
     assert!(
-        !program.iter().any(|m| m.name == "A"),
+        !program.iter().any(|module| module.name == "A"),
         "a case-insensitive filesystem answered for `A`"
     );
     let (project, entry) = project::load_project(&root).expect("loads");
-    assert!(!project.iter().any(|m| m.name == "A"));
+    assert!(!project.iter().any(|module| module.name == "A"));
     let _ = entry;
 
     // Spelled the way the file is, both find it.
@@ -111,7 +119,7 @@ fn an_import_matches_the_file_name_exactly() {
     .expect("write");
     let program = project::load_program(&root.join("src/main.wzi")).expect("loads");
     assert!(
-        program.iter().any(|m| m.name == "a"),
+        program.iter().any(|module| module.name == "a"),
         "exact name not found"
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -120,8 +128,7 @@ fn an_import_matches_the_file_name_exactly() {
 /// Two files of the same name are one module name, and an `import` of it can only mean one of them.
 #[test]
 fn two_files_cannot_be_the_same_module() {
-    let root = std::env::temp_dir().join(format!("wizzy-project-dup-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fresh_root("project-dup");
     std::fs::create_dir_all(root.join("src")).expect("temp");
     std::fs::create_dir_all(root.join("tests")).expect("temp");
     for dir in ["src", "tests"] {
@@ -146,9 +153,7 @@ fn two_files_cannot_be_the_same_module() {
 
 #[test]
 fn loading_one_test_file_cannot_hide_a_duplicate_project_module() {
-    let root =
-        std::env::temp_dir().join(format!("wizzy-project-single-dup-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fresh_root("project-single-dup");
     std::fs::create_dir_all(root.join("src")).expect("src");
     std::fs::create_dir_all(root.join("tests")).expect("tests");
     std::fs::write(
@@ -179,8 +184,7 @@ fn loading_one_test_file_cannot_hide_a_duplicate_project_module() {
 
 #[test]
 fn loading_the_duplicate_test_module_itself_is_still_ambiguous() {
-    let root = std::env::temp_dir().join(format!("wizzy-project-entry-dup-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fresh_root("project-entry-dup");
     std::fs::create_dir_all(root.join("src")).expect("src");
     std::fs::create_dir_all(root.join("tests")).expect("tests");
     std::fs::write(
@@ -226,9 +230,7 @@ fn a_project_source_path_that_is_not_a_directory_is_a_load_error() {
 fn a_non_unicode_module_filename_is_a_load_error() {
     use std::os::unix::ffi::OsStringExt;
 
-    let root =
-        std::env::temp_dir().join(format!("wizzy-project-non-unicode-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fresh_root("project-non-unicode");
     std::fs::create_dir_all(root.join("src")).expect("src");
     let filename = std::ffi::OsString::from_vec(b"bad\xff.wzi".to_vec());
     std::fs::write(

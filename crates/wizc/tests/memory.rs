@@ -98,7 +98,7 @@ fn session(source: &str) -> Session {
     session
 }
 
-fn execute_vm(source: &str) -> (Result<(), String>, wizc::memory::RuntimeCounters) {
+fn vm_outcome(source: &str) -> (Result<(), String>, wizc::memory::RuntimeCounters) {
     let session = session(source);
     let units = session
         .modules
@@ -117,8 +117,8 @@ fn execute_vm(source: &str) -> (Result<(), String>, wizc::memory::RuntimeCounter
     (result, wizc::memory::runtime_counters())
 }
 
-fn run_vm(source: &str) -> wizc::memory::RuntimeCounters {
-    let (result, counters) = execute_vm(source);
+fn vm_counters(source: &str) -> wizc::memory::RuntimeCounters {
+    let (result, counters) = vm_outcome(source);
     result.expect("memory probe runs");
     counters
 }
@@ -134,7 +134,7 @@ fn assert_teardown_was_bounded(counters: &wizc::memory::RuntimeCounters) {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn observe(
+fn observation(
     session: &Session,
     program: &wizc::vm::Program,
     native: Option<&wizc::native::NativeProgram>,
@@ -186,10 +186,10 @@ fn compiled(source: &str) -> (Session, wizc::vm::Program, wizc::native::NativePr
 #[cfg(not(target_family = "wasm"))]
 fn agreed(source: &str, label: &str) -> Observed {
     let (session, program, native) = compiled(source);
-    let vm = observe(&session, &program, None);
-    let arena = observe(&session, &program, Some(&native));
+    let vm = observation(&session, &program, None);
+    let arena = observation(&session, &program, Some(&native));
     wizc::memory::reset_runtime_counters();
-    let counted = observe(&session, &program, Some(&native));
+    let counted = observation(&session, &program, Some(&native));
     wizc::memory::stop_runtime_counters();
     assert_eq!(arena, vm, "{label}");
     assert_eq!(counted, vm, "{label}");
@@ -213,13 +213,13 @@ fn transitions_and_counters_of(
     wizc::memory::RuntimeCounters,
 ) {
     let (session, program, native) = compiled(source);
-    let vm = observe(&session, &program, None);
+    let vm = observation(&session, &program, None);
     wizc::native::reset_transitions();
-    let observed = observe(&session, &program, Some(&native));
+    let observed = observation(&session, &program, Some(&native));
     let transitions = wizc::native::transitions();
     assert_eq!(observed, vm, "{label}");
     wizc::memory::reset_runtime_counters();
-    let counted = observe(&session, &program, Some(&native));
+    let counted = observation(&session, &program, Some(&native));
     let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
     assert_eq!(counted, vm, "{label}");
@@ -234,7 +234,7 @@ fn torn_down_while_resident(
     exports_after_stop: u64,
 ) -> wizc::memory::RuntimeCounters {
     let (session, program, native) = compiled(source);
-    let vm = observe(&session, &program, None);
+    let vm = observation(&session, &program, None);
     let (observed, _) = transitions_of(source, "a resident task that finishes");
     assert_eq!(observed, vm);
     if !expected.is_empty() {
@@ -243,7 +243,7 @@ fn torn_down_while_resident(
     // Counters turn the tree arena tier off, so the stopped run is compared with a finished run on the same tier.
     wizc::memory::reset_runtime_counters();
     wizc::native::reset_transitions();
-    assert_eq!(observe(&session, &program, Some(&native)), vm);
+    assert_eq!(observation(&session, &program, Some(&native)), vm);
     let finished = wizc::native::transitions();
     wizc::memory::stop_runtime_counters();
 
@@ -291,13 +291,13 @@ fn torn_down_while_resident(
     assert!(counters.max_deferred_batch <= 256, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
 
-    assert_eq!(observe(&session, &program, Some(&native)), vm);
+    assert_eq!(observation(&session, &program, Some(&native)), vm);
     counters
 }
 
 #[test]
 fn vm_frames_bound_reuse_and_release_every_heap_cell() {
-    let counters = run_vm(include_str!(
+    let counters = vm_counters(include_str!(
         "fixtures/embedded/programs/memory/vm_frames_bound_reuse_and_release_every_heap_cell-01.wzi"
     ));
     assert!(counters.reuses > 0, "{counters:?}");
@@ -314,7 +314,7 @@ fn vm_frames_bound_reuse_and_release_every_heap_cell() {
 
 #[test]
 fn deep_drops_are_deferred_and_fully_reclaimed() {
-    let counters = run_vm(include_str!(
+    let counters = vm_counters(include_str!(
         "fixtures/embedded/programs/memory/deep_drops_are_deferred_and_fully_reclaimed-01.wzi"
     ));
     assert!(counters.deferred_enqueued > 0, "{counters:?}");
@@ -333,7 +333,7 @@ fn deep_drops_are_deferred_and_fully_reclaimed() {
 
 #[test]
 fn cancelled_tasks_reclaim_deferred_drops() {
-    let (result, counters) = execute_vm(include_str!(
+    let (result, counters) = vm_outcome(include_str!(
         "fixtures/embedded/programs/memory/cancelled_tasks_reclaim_deferred_drops-01.wzi"
     ));
     assert!(result.is_err(), "the sibling failure must escape");
@@ -357,8 +357,13 @@ fn every_inout_argument_is_threaded_rather_than_copied() {
     let threaded: Vec<(&str, &str)> = main
         .decisions
         .iter()
-        .filter(|d| d.kind == "threaded")
-        .map(|d| (d.place.as_str(), d.callee.as_deref().unwrap_or("")))
+        .filter(|decision| decision.kind == "threaded")
+        .map(|decision| {
+            (
+                decision.place.as_str(),
+                decision.callee.as_deref().unwrap_or(""),
+            )
+        })
         .collect();
     assert_eq!(
         threaded,
@@ -369,18 +374,24 @@ fn every_inout_argument_is_threaded_rather_than_copied() {
 #[test]
 fn a_path_reports_the_hops_it_uniquifies() {
     let report = wizc::memory::explain(&session(PROGRAM)).expect("program is executable");
-    let main = report.iter().find(|e| e.function == "main").expect("main");
+    let main = report
+        .iter()
+        .find(|entry| entry.function == "main")
+        .expect("main");
     let hops: Vec<(&str, usize)> = main
         .decisions
         .iter()
-        .map(|d| (d.place.as_str(), d.hops))
+        .map(|decision| (decision.place.as_str(), decision.hops))
         .collect();
     assert_eq!(
         hops,
         vec![("xs", 0), ("rows[0]", 1), ("c", 0), ("m[\"a\"] = 1", 1)]
     );
     // A write through a path is a decision too, not just a `&` argument.
-    let bump = report.iter().find(|e| e.function == "bump").expect("bump");
+    let bump = report
+        .iter()
+        .find(|entry| entry.function == "bump")
+        .expect("bump");
     assert_eq!(bump.decisions.len(), 1);
     assert_eq!(bump.decisions[0].kind, "written");
     assert_eq!(bump.decisions[0].hops, 1);
@@ -392,11 +403,14 @@ fn an_update_writes_into_its_base() {
         "fixtures/embedded/programs/memory/an_update_writes_into_its_base-01.wzi"
     )))
     .expect("program is executable");
-    let main = report.iter().find(|e| e.function == "main").expect("main");
+    let main = report
+        .iter()
+        .find(|entry| entry.function == "main")
+        .expect("main");
     let written: Vec<(&str, &str, usize)> = main
         .decisions
         .iter()
-        .map(|d| (d.kind, d.place.as_str(), d.hops))
+        .map(|decision| (decision.kind, decision.place.as_str(), decision.hops))
         .collect();
     assert_eq!(written, vec![("written", "x: 10", 1), ("written", "y", 1)]);
 }
@@ -412,7 +426,10 @@ fn the_prelude_is_not_a_decision_anyone_asked_about() {
             .iter()
             .all(|entry| !entry.at.file.contains("prelude")),
         "{:?}",
-        report.iter().map(|e| &e.at.file).collect::<Vec<_>>()
+        report
+            .iter()
+            .map(|entry| &entry.at.file)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -455,13 +472,13 @@ fn calls_that_run_the_general_plan_say_why() {
             entry
                 .decisions
                 .iter()
-                .filter(|d| d.kind == "general")
-                .map(|d| {
+                .filter(|decision| decision.kind == "general")
+                .map(|decision| {
                     (
                         entry.function.as_str(),
-                        d.place.as_str(),
-                        d.callee.as_deref(),
-                        d.reason,
+                        decision.place.as_str(),
+                        decision.callee.as_deref(),
+                        decision.reason,
                     )
                 })
         })
@@ -502,7 +519,7 @@ fn calls_that_run_the_general_plan_say_why() {
 
 #[test]
 fn an_abandoned_owner_moves_into_its_cleanup() {
-    let counters = run_vm(include_str!(
+    let counters = vm_counters(include_str!(
         "fixtures/embedded/programs/memory/an_abandoned_owner_moves_into_its_cleanup-01.wzi"
     ));
     assert_eq!(
@@ -518,7 +535,7 @@ fn an_abandoned_owner_moves_into_its_cleanup() {
 /// The one shape the benchmark gate does not exercise.
 #[test]
 fn a_retiring_task_hands_its_drops_to_the_scheduler() {
-    let counters = run_vm(include_str!(
+    let counters = vm_counters(include_str!(
         "fixtures/embedded/programs/memory/a_retiring_task_hands_its_drops_to_the_scheduler-01.wzi"
     ));
     assert!(counters.deferred_enqueued > 0, "{counters:?}");
@@ -534,7 +551,7 @@ fn a_retiring_task_hands_its_drops_to_the_scheduler() {
 /// Teardown has no scheduler turn to charge, so it takes synthetic ones under the same bound ([ADR-0140]).
 #[test]
 fn teardown_retires_wide_and_deep_structures_through_bounded_turns() {
-    let counters = run_vm(include_str!(
+    let counters = vm_counters(include_str!(
         "fixtures/embedded/programs/memory/teardown_retires_wide_and_deep_structures_through_bounded_turns-01.wzi"
     ));
     assert!(counters.deferred_enqueued > 0, "{counters:?}");
@@ -554,7 +571,7 @@ fn teardown_retires_wide_and_deep_structures_through_bounded_turns() {
 /// A value the machine holds drops after the scheduler is gone, so it must not take the one drain no turn budgets ([ADR-0140]).
 #[test]
 fn teardown_retires_the_machines_own_values_through_bounded_turns() {
-    let counters = run_vm(include_str!(
+    let counters = vm_counters(include_str!(
         "fixtures/embedded/programs/memory/teardown_retires_the_machines_own_values_through_bounded_turns-01.wzi"
     ));
     assert_teardown_was_bounded(&counters);
@@ -563,7 +580,7 @@ fn teardown_retires_the_machines_own_values_through_bounded_turns() {
 /// The abnormal exit of the same path.
 #[test]
 fn a_panicking_program_retires_its_survivors_through_bounded_turns() {
-    let (result, counters) = execute_vm(include_str!(
+    let (result, counters) = vm_outcome(include_str!(
         "fixtures/embedded/programs/memory/a_panicking_program_retires_its_survivors_through_bounded_turns-01.wzi"
     ));
     assert!(result.is_err(), "the panic must escape");

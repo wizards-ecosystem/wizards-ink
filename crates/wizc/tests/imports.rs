@@ -216,16 +216,16 @@ fn a_standard_import_loads_the_compiler_source_once() {
     assert_eq!(loaded.len(), 4);
     let checked = project::check_modules(&loaded, 0).unwrap();
     let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
-    let mut out = Vec::new();
+    let mut printed = Vec::new();
     wizc::vm::run_main(
         &checked,
         &units,
         vec!["main".into()],
         wizc::interp::eval::TEST_SEED,
-        &mut out,
+        &mut printed,
     )
     .expect("the program runs");
-    assert_eq!(String::from_utf8(out).unwrap(), "{\"x\":1,\"y\":0}\n");
+    assert_eq!(String::from_utf8(printed).unwrap(), "{\"x\":1,\"y\":0}\n");
 }
 
 /// A repeating `as` draws a warning whose fix removes it; an unresolved target binds a mark, so uses report nothing more ([ADR-0119]).
