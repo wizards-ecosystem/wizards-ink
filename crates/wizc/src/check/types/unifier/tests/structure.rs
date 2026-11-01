@@ -25,7 +25,7 @@ fn nested_bound_mismatch_unifier() -> Unifier {
     Unifier {
         bindings: vec![Some(Ty::Int)]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
         row_trail: Vec::new(),
@@ -38,7 +38,7 @@ fn occurs_mismatch_unifier() -> Unifier {
     Unifier {
         bindings: vec![None]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
         row_trail: Vec::new(),

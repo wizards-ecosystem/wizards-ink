@@ -4,7 +4,7 @@ fn free_probe_unifier() -> Unifier {
     Unifier {
         bindings: vec![None]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
         row_trail: Vec::new(),
@@ -50,14 +50,14 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
     boundary(
         23,
         192,
-        |b| Unifier::default().probe_with(&Ty::Int, &Ty::Int, &Controlled(b)),
-        |v| assert!(v),
+        |budget| Unifier::default().probe_with(&Ty::Int, &Ty::Int, &Controlled(budget)),
+        |value| assert!(value),
     );
     boundary(
         42,
         544,
-        |b| Unifier::default().probe_with(&Ty::Int, &Ty::Bool, &Controlled(b)),
-        |v| assert!(!v),
+        |budget| Unifier::default().probe_with(&Ty::Int, &Ty::Bool, &Controlled(budget)),
+        |value| assert!(!value),
     );
 
     let success = StopBudget::new(None);

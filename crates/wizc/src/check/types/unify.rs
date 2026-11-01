@@ -162,8 +162,7 @@ impl Unifier {
         let right = self.shallow_with(right, meter)?;
         meter.work(2)?;
 
-        // A variable meeting an error type settles to it: the error was reported
-        // where it arose, and nothing the variable feeds reports it again.
+        // The error was reported where it arose, so nothing the variable feeds reports it again.
         if let (Ty::Var(var), Ty::Error) | (Ty::Error, Ty::Var(var)) = (&left, &right) {
             let var = *var;
             retire_shells(meter, 1)?;
@@ -235,6 +234,19 @@ impl Unifier {
             }
         }
         Ok(true)
+    }
+
+    fn shallow_owned_with<M: Producer>(&self, ty: Ty, meter: &M) -> Result<Ty, M::Error> {
+        if !matches!(ty, Ty::Var(_)) {
+            return Ok(ty);
+        }
+        let shallow = self.shallow_ref_with(&ty, meter)?;
+        if ptr::eq(shallow, &ty) {
+            return Ok(ty);
+        }
+        let shallow = walk::copy(shallow, meter)?;
+        retire_owner(meter, ty)?;
+        Ok(shallow)
     }
 
     fn unify_step<M: Producer>(
@@ -325,19 +337,6 @@ impl Unifier {
         }
         Ok(true)
     }
-
-    fn shallow_owned_with<M: Producer>(&self, ty: Ty, meter: &M) -> Result<Ty, M::Error> {
-        if !matches!(ty, Ty::Var(_)) {
-            return Ok(ty);
-        }
-        let shallow = self.shallow_ref_with(&ty, meter)?;
-        if ptr::eq(shallow, &ty) {
-            return Ok(ty);
-        }
-        let shallow = walk::copy(shallow, meter)?;
-        retire_owner(meter, ty)?;
-        Ok(shallow)
-    }
 }
 
 fn retire_shells<M: Materializer>(meter: &M, work: usize) -> Result<(), M::Error> {
@@ -369,13 +368,6 @@ fn retire_whole_pair<M: Producer>(meter: &M, left: Ty, right: Ty) -> Result<(), 
     }
 }
 
-fn retire_owner<M: Materializer>(meter: &M, owner: Ty) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.poll()?;
-    drop(owner);
-    Ok(())
-}
-
 fn same_leaf(left: &Ty, right: &Ty) -> bool {
     match (left, right) {
         (Ty::Fixed(left), Ty::Fixed(right)) => left == right,
@@ -396,6 +388,23 @@ fn retire_leaf_pair<M: Materializer>(meter: &M, left: Ty, right: Ty) -> Result<(
     retire_shells(meter, 2)?;
     drop(left);
     drop(right);
+    Ok(())
+}
+
+fn retire_owner<M: Materializer>(meter: &M, owner: Ty) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.poll()?;
+    drop(owner);
+    Ok(())
+}
+
+fn drain_pending<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<OwnedPair>,
+) -> Result<(), M::Error> {
+    while let Some(OwnedPair { left, right }) = pending.pop(meter)? {
+        retire_whole_pair(meter, left, right)?;
+    }
     Ok(())
 }
 
@@ -472,16 +481,6 @@ fn schedule_pairs<M: Producer>(
         meter.work(2)?;
         let right = right.pop().expect("a pending right type");
         pending.frame(meter, || OwnedPair { left, right })?;
-    }
-    Ok(())
-}
-
-fn drain_pending<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidWorkspace<OwnedPair>,
-) -> Result<(), M::Error> {
-    while let Some(OwnedPair { left, right }) = pending.pop(meter)? {
-        retire_whole_pair(meter, left, right)?;
     }
     Ok(())
 }

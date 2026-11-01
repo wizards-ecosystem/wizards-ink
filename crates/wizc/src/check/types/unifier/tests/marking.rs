@@ -4,7 +4,7 @@ fn free_mark_unifier(transactional: bool) -> Unifier {
     Unifier {
         bindings: vec![None]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
         row_trail: Vec::new(),
@@ -18,7 +18,7 @@ fn duplicate_mark_unifier() -> (Unifier, Ty) {
         Unifier {
             bindings: vec![None, None]
                 .into_iter()
-                .map(super::super::Slot::Variable)
+                .map(crate::check::types::unifier::Slot::Variable)
                 .collect(),
             trail: Vec::new(),
             row_trail: Vec::new(),
@@ -77,7 +77,7 @@ fn marking_has_exact_resolved_free_and_duplicate_bills() {
         |unifier| {
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Error)].map(super::super::Slot::Variable)
+                [Some(Ty::Error)].map(crate::check::types::unifier::Slot::Variable)
             );
             assert!(unifier.trail.is_empty());
         },
@@ -93,7 +93,7 @@ fn marking_has_exact_resolved_free_and_duplicate_bills() {
         |unifier| {
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Error)].map(super::super::Slot::Variable)
+                [Some(Ty::Error)].map(crate::check::types::unifier::Slot::Variable)
             );
             assert_eq!(unifier.trail, [(0, None)]);
         },
@@ -109,7 +109,8 @@ fn marking_has_exact_resolved_free_and_duplicate_bills() {
         |unifier| {
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Error), Some(Ty::Error)].map(super::super::Slot::Variable)
+                [Some(Ty::Error), Some(Ty::Error)]
+                    .map(crate::check::types::unifier::Slot::Variable)
             );
             assert_eq!(unifier.trail, [(1, None), (0, None)]);
         },
@@ -136,7 +137,7 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
     );
     assert_eq!(
         unifier.bindings,
-        [Some(Ty::Error), Some(Ty::Error)].map(super::super::Slot::Variable)
+        [Some(Ty::Error), Some(Ty::Error)].map(crate::check::types::unifier::Slot::Variable)
     );
     assert_eq!(unifier.trail, [(1, None), (0, None)]);
 

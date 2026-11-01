@@ -1,5 +1,8 @@
+use crate::ast::{self, ExprId, ExprKind, StmtKind};
+
 use super::driver::{Frame, Use, Work};
-use super::*;
+use super::storage::{Path, Result};
+use super::{PlaceRoot, Walk};
 
 impl<'budget> Walk<'budget> {
     pub(super) fn start_statement(

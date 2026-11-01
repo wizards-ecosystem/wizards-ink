@@ -1,8 +1,13 @@
+use crate::ast::{self, ExprId};
 use crate::check::transaction::retire::{self, Retirement, add, admit};
-use crate::compiler_control::materialize::reserve_vec;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::span::Span;
 
 use super::driver::{Frame, Use, Work};
-use super::*;
+use super::moves::merge;
+use super::storage::{MovedPaths, Ownership, Result, State};
+use super::{Flow, Walk, budgeted_truncate, owned_vec, push_scalar};
 
 pub(super) struct StateList<'states> {
     states: Vec<State<'states>>,
@@ -304,6 +309,24 @@ impl<'budget> Walk<'budget> {
         Ok(if exits { Flow::Normal } else { Flow::Diverged })
     }
 
+    fn push_loop_exits(&mut self, group: LoopExits<'budget>) -> Result<()> {
+        self.budget.work(1)?;
+        let required = self
+            .loop_exits
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(
+            self.budget,
+            &mut self.loop_exits,
+            &mut self.loop_exit_capacity,
+            required,
+        )?;
+        self.budget.poll()?;
+        self.loop_exits.push(group);
+        Ok(())
+    }
+
     fn check_loop_slots(
         &mut self,
         before: &State<'budget>,
@@ -403,24 +426,6 @@ impl<'budget> Walk<'budget> {
                             "give the value back after the loop, or move it out again before the turn ends",
                         )?;
         }
-        Ok(())
-    }
-
-    fn push_loop_exits(&mut self, group: LoopExits<'budget>) -> Result<()> {
-        self.budget.work(1)?;
-        let required = self
-            .loop_exits
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(
-            self.budget,
-            &mut self.loop_exits,
-            &mut self.loop_exit_capacity,
-            required,
-        )?;
-        self.budget.poll()?;
-        self.loop_exits.push(group);
         Ok(())
     }
 

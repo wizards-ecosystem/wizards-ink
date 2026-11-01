@@ -1,8 +1,13 @@
+use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::check::ModuleTables;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit};
-use crate::compiler_control::materialize::reserve_vec;
+use crate::check::types::ModuleId;
+use crate::check::world::World;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
 
+use super::published_closure_body;
 use super::storage::{ModuleOutput, Result};
-use super::*;
 
 struct Pending<T> {
     values: Vec<T>,
@@ -200,8 +205,7 @@ fn allocate_body_temps(
     expressions.finish(budget)
 }
 
-/// Gives each linear capture of a spawned closure a slot of its body, so the
-/// task owns what moved into it from its first instruction.
+/// Gives each linear capture of a spawned closure a slot of its body.
 fn allocate_entry_captures(
     budget: &dyn Budget,
     context: &mut BodyContext<'_, '_>,

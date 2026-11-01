@@ -4,7 +4,7 @@ fn open_transaction_probe_unifier() -> Unifier {
     Unifier {
         bindings: vec![Some(Ty::List(Box::new(Ty::Int))), None]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, None)],
         row_trail: Vec::new(),

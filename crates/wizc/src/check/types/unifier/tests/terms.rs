@@ -14,7 +14,7 @@ fn inferred_terms_share_actual_owners_and_preserve_expanded_size() {
     let Ty::Var(root) = first else {
         panic!("a shared term reference")
     };
-    let super::super::Slot::Term {
+    let crate::check::types::unifier::Slot::Term {
         ty: Ty::Tuple(children),
         ..
     } = &unifier.bindings[root as usize]

@@ -1,0 +1,427 @@
+use crate::ast;
+use crate::ast::ExprId;
+use crate::check::PatRes;
+use crate::check::transaction::retire::{self, admit};
+use crate::check::types::{FnId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::span::Span;
+
+use super::driver::ClosureState;
+use super::storage::{
+    Ownership, Path, Result, State, Status, empty_drop_list, empty_path_list, push_drop, reverse,
+};
+use super::{Drop, Flow, Walk, budgeted_truncate, collect, owned_vec, push_scalar, storage};
+
+impl<'budget> Walk<'budget> {
+    pub(super) fn admit_drop(&self, slot: u32, status: &Status<'budget>) -> Result<Drop> {
+        let moved = match &status.ownership {
+            Ownership::Live { moved } => moved.copied_paths(self.budget)?,
+            Ownership::Borrowed => empty_path_list(self.budget)?,
+            _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
+        };
+        let ty = status.ty.copy_in(self.budget)?;
+        admit(self.budget, 1, || Drop { slot, moved, ty })
+    }
+
+    pub(super) fn open_block(&mut self) -> Result<()> {
+        let start = self.block_slots.len();
+        push_scalar(
+            self.budget,
+            &mut self.block_starts,
+            &mut self.block_start_capacity,
+            || start,
+        )
+    }
+
+    pub(super) fn declare(&mut self, slot: u32, name: Span, ty: &'budget Ty) -> Result<()> {
+        if self.state.contains(self.budget, slot)? {
+            return Ok(());
+        }
+        let status = Status::new(self.budget, name, ty, Ownership::live(self.budget)?)?;
+        self.state.insert(self.budget, slot, status)?;
+        push_scalar(
+            self.budget,
+            &mut self.block_slots,
+            &mut self.block_slot_capacity,
+            || slot,
+        )
+    }
+
+    pub(super) fn enter_fn(&mut self, id: FnId) -> Result<()> {
+        self.open_block()?;
+        self.budget.work(1)?;
+        let info = self.world.fn_info(id);
+        if self.world.is_own_close(id) {
+            self.closing = self.world.resource_of(&info.params[0].ty);
+        }
+        for (slot, param) in info.params.iter().enumerate() {
+            self.budget.work(1)?;
+            if (param.inout || param.read)
+                && self.world.is_linear_in(
+                    self.budget,
+                    info.module,
+                    &param.ty,
+                    self.assumed.unwrap_or(&info.bounds),
+                )?
+            {
+                let slot = u32::try_from(slot).map_err(|_| self.budget.overflow_error())?;
+                let ownership = if param.read {
+                    Ownership::read(self.budget)?
+                } else {
+                    Ownership::borrowed(self.budget)?
+                };
+                let status = Status::new(self.budget, param.span, &param.ty, ownership)?;
+                self.state.insert(self.budget, slot, status)?;
+                push_scalar(
+                    self.budget,
+                    &mut self.block_slots,
+                    &mut self.block_slot_capacity,
+                    || slot,
+                )?;
+            } else if slot == 0
+                && self.closing.is_some()
+                && matches!(self.ast.pat(param.pattern).kind, ast::PatKind::Wildcard(_))
+            {
+                self.report_fixit(
+                    "resource-close-escape",
+                    self.ast.pat(param.pattern).span,
+                    "a resource's own `close` cannot ignore its argument: `_` would hand it straight back to this `close`",
+                    "name the argument and take it apart with the resource's own constructor pattern",
+                )?;
+            } else {
+                self.bind_pattern(param.pattern)?;
+                self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_state(&mut self, state: State<'budget>) -> Result<()> {
+        let old = std::mem::replace(&mut self.state, state);
+        old.finish(self.budget)
+    }
+
+    pub(super) fn restore_outer(&mut self, outer: ClosureState<'budget>) -> Result<()> {
+        let mut outer = outer;
+        std::mem::swap(&mut self.comparison_loans, &mut outer.comparison_loans);
+        retire::finish(self.budget, outer.comparison_loans, Ok(()))?;
+        self.comparison_loan_capacity = outer.comparison_loan_capacity;
+        std::mem::swap(&mut self.read_loans, &mut outer.read_loans);
+        retire::finish(self.budget, outer.read_loans, Ok(()))?;
+        self.read_loan_capacity = outer.read_loan_capacity;
+        std::mem::swap(&mut self.state, &mut outer.state);
+        std::mem::swap(&mut self.block_starts, &mut outer.block_starts);
+        std::mem::swap(&mut self.block_slots, &mut outer.block_slots);
+        std::mem::swap(&mut self.loop_floors, &mut outer.loop_floors);
+        std::mem::swap(&mut self.loop_exits, &mut outer.loop_exits);
+        std::mem::swap(&mut self.restores, &mut outer.restores);
+        outer.state.finish(self.budget)?;
+        retire::finish(self.budget, outer.block_starts, Ok(()))?;
+        retire::finish(self.budget, outer.block_slots, Ok(()))?;
+        retire::finish(self.budget, outer.loop_floors, Ok(()))?;
+        retire::finish(self.budget, outer.loop_exits, Ok(()))?;
+        retire::finish(self.budget, outer.restores, Ok(()))?;
+        self.block_start_capacity = outer.block_start_capacity;
+        self.block_slot_capacity = outer.block_slot_capacity;
+        self.loop_floor_capacity = outer.loop_floor_capacity;
+        self.loop_exit_capacity = outer.loop_exit_capacity;
+        self.open_loops = outer.open_loops;
+        self.restore_capacity = outer.restore_capacity;
+        self.closing = outer.closing;
+        self.spawned = outer.spawned;
+        self.body = outer.body;
+        Ok(())
+    }
+
+    pub(super) fn own_result(&mut self, expr: ExprId, flow: Flow) -> Result<()> {
+        if flow.diverges() {
+            return Ok(());
+        }
+        let Some(slot) = self.linear_temp(expr)? else {
+            return Ok(());
+        };
+        let ty = self
+            .linear_ty(expr)?
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        self.declare(slot, self.expr_span(expr)?, ty)
+    }
+
+    pub(super) fn consume_result(&mut self, expr: ExprId) -> Result<()> {
+        let Some(slot) = self.linear_temp(expr)? else {
+            return Ok(());
+        };
+        if matches!(
+            self.state
+                .get(self.budget, slot)?
+                .map(|status| &status.ownership),
+            Some(Ownership::Live { .. })
+        ) {
+            self.take_path(
+                slot,
+                Path::new(self.budget)?,
+                self.expr_span(expr)?,
+                false,
+                false,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn discard_result(&mut self, expr: ExprId, at: Span) -> Result<()> {
+        let Some(slot) = self.linear_temp(expr)? else {
+            return Ok(());
+        };
+        self.discard_slots(&[slot], at)
+    }
+
+    pub(super) fn discard_pattern(&mut self, pat: ast::PatId, at: Span) -> Result<()> {
+        let slots = self.pattern_wildcards(pat)?;
+        let result = self.discard_slots(&slots, at);
+        retire::finish(self.budget, slots, result)
+    }
+
+    pub(super) fn record_drops(&mut self, at: Span, floor: usize) -> Result<()> {
+        let covered = self.record_drops_except(at, floor, &[])?;
+        retire::finish(self.budget, covered, Ok(()))
+    }
+
+    pub(super) fn live_drops(&self, excluded: &[u32]) -> Result<storage::DropList> {
+        let mut live = empty_drop_list(self.budget)?;
+        for slot in &self.block_slots {
+            self.budget.work(1)?;
+            if excluded.binary_search(slot).is_ok() {
+                continue;
+            }
+            let Some(status) = self.state.get(self.budget, *slot)? else {
+                continue;
+            };
+            if matches!(
+                status.ownership,
+                Ownership::Live { .. } | Ownership::Borrowed
+            ) {
+                push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
+            }
+        }
+        reverse(self.budget, &mut live)?;
+        Ok(live)
+    }
+
+    pub(super) fn record_unwind(&mut self, at: Span) -> Result<()> {
+        self.record_unwind_except(at, &[])
+    }
+
+    pub(super) fn leave_block(
+        &mut self,
+        flow: Flow,
+        at: Span,
+        outgoing: Option<ExprId>,
+    ) -> Result<()> {
+        self.observe_within(at)?;
+        if flow == Flow::Normal {
+            let mut excluded = owned_vec(self.budget)?;
+            let mut capacity = 0;
+            if let Some(slot) = outgoing
+                .map(|expr| self.linear_temp(expr))
+                .transpose()?
+                .flatten()
+            {
+                push_scalar(self.budget, &mut excluded, &mut capacity, || slot)?;
+            }
+            let mut covered = self.record_drops_except(
+                at,
+                self.block_starts
+                    .len()
+                    .checked_sub(1)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?,
+                &excluded,
+            )?;
+            let mut covered_capacity = crate::compiler_control::logical_capacity_growth(
+                0,
+                u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,
+            )
+            .ok_or_else(|| self.budget.overflow_error())?;
+            for slot in &excluded {
+                push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
+            }
+            self.budget.sort(
+                u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,
+                4,
+            )?;
+            self.budget.poll()?;
+            covered.sort_unstable();
+            self.record_unwind_except(at, &covered)?;
+            retire::finish(self.budget, excluded, Ok(()))?;
+            retire::finish(self.budget, covered, Ok(()))?;
+        }
+        let start = self
+            .block_starts
+            .last()
+            .copied()
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        for index in start..self.block_slots.len() {
+            self.budget.work(1)?;
+            self.state.remove(self.budget, self.block_slots[index])?;
+        }
+        let count = self.block_slots.len() - start;
+        budgeted_truncate(
+            self.budget,
+            &mut self.block_slots,
+            start,
+            u64::try_from(count).map_err(|_| self.budget.overflow_error())?,
+        )?;
+        let last = self.block_starts.len() - 1;
+        budgeted_truncate(self.budget, &mut self.block_starts, last, 1)
+    }
+
+    fn discard_slots(&mut self, slots: &[u32], at: Span) -> Result<()> {
+        let mut drops = empty_drop_list(self.budget)?;
+        for slot in slots {
+            self.budget.work(1)?;
+            let Some(status) = self.state.get(self.budget, *slot)? else {
+                continue;
+            };
+            if !matches!(status.ownership, Ownership::Live { .. }) {
+                continue;
+            }
+            push_drop(self.budget, &mut drops, self.admit_drop(*slot, status)?)?;
+        }
+        reverse(self.budget, &mut drops)?;
+        if !drops.is_empty() {
+            self.drops.append(self.budget, at, drops)?;
+        } else {
+            retire::finish(self.budget, drops, Ok(()))?;
+        }
+        for slot in slots {
+            self.budget.work(1)?;
+            let live = matches!(
+                self.state
+                    .get(self.budget, *slot)?
+                    .map(|status| &status.ownership),
+                Some(Ownership::Live { .. })
+            );
+            if live {
+                let next = Ownership::moved(self.budget, at)?;
+                self.state
+                    .get_mut(self.budget, *slot)?
+                    .expect("known linear slot")
+                    .replace_ownership(self.budget, next)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pattern_wildcards(&self, pat: ast::PatId) -> Result<Vec<u32>> {
+        let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
+        let mut slots = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        for pat in &nodes {
+            self.budget.work(1)?;
+            self.budget.lookup(4)?;
+            self.budget.lookup(4)?;
+            if matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
+                && self.linear_pat(*pat)?.is_some()
+                && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+            {
+                push_scalar(self.budget, &mut slots, &mut capacity, || *slot)?;
+            }
+        }
+        retire::finish(self.budget, nodes, Ok(()))?;
+        Ok(slots)
+    }
+
+    fn record_drops_except(
+        &mut self,
+        at: Span,
+        floor: usize,
+        excluded: &[u32],
+    ) -> Result<Vec<u32>> {
+        self.budget.work(1)?;
+        let start = *self
+            .block_starts
+            .get(floor)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        let slots = &self.block_slots[start..];
+        let mut live = empty_drop_list(self.budget)?;
+        let mut covered = owned_vec(self.budget)?;
+        let mut covered_capacity = 0;
+        let mut own_argument = false;
+        for slot in slots {
+            self.budget.work(1)?;
+            if excluded.binary_search(slot).is_ok() {
+                continue;
+            }
+            match self
+                .state
+                .get(self.budget, *slot)?
+                .map(|status| &status.ownership)
+            {
+                Some(Ownership::Live { .. }) => {
+                    own_argument |= *slot == 0 && self.closing.is_some();
+                    let status = self
+                        .state
+                        .get(self.budget, *slot)?
+                        .expect("known live slot");
+                    push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
+                    push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
+                }
+                Some(Ownership::Maybe { at }) => {
+                    let at = *at;
+                    retire::finish(self.budget, live, Ok(()))?;
+                    retire::finish(self.budget, covered, Ok(()))?;
+                    if *slot == 0 && self.closing.is_some() {
+                        self.report_fixit(
+                            "resource-close-escape",
+                            at,
+                            "a resource's own `close` takes its argument apart on some paths only; \
+                             on the others cleanup would hand it back to this `close`",
+                            "take it apart with the resource's own constructor pattern on every path",
+                        )?;
+                        return owned_vec(self.budget);
+                    }
+                    self.report_fixit(
+                        "resource-not-consumed",
+                        at,
+                        "a linear value is moved on some paths and not others",
+                        "move it on every path, or move the consuming operation outside the branch",
+                    )?;
+                    return owned_vec(self.budget);
+                }
+                _ => {}
+            }
+        }
+        if own_argument {
+            retire::finish(self.budget, live, Ok(()))?;
+            retire::finish(self.budget, covered, Ok(()))?;
+            self.report_fixit(
+                "resource-close-escape",
+                at,
+                "a resource's own `close` leaves its argument live here, and cleanup would hand it back to this `close`",
+                "take it apart with the resource's own constructor pattern on every path",
+            )?;
+            return owned_vec(self.budget);
+        }
+        reverse(self.budget, &mut live)?;
+        if !live.is_empty() {
+            self.drops.append(self.budget, at, live)?;
+        } else {
+            retire::finish(self.budget, live, Ok(()))?;
+        }
+        self.budget.sort(
+            u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,
+            4,
+        )?;
+        self.budget.poll()?;
+        covered.sort_unstable();
+        Ok(covered)
+    }
+
+    fn record_unwind_except(&mut self, at: Span, excluded: &[u32]) -> Result<()> {
+        let live = self.live_drops(excluded)?;
+        if live.is_empty() {
+            retire::finish(self.budget, live, Ok(()))?;
+            self.unwind_drops.remove(self.budget, at)
+        } else {
+            self.unwind_drops.set(self.budget, at, live)
+        }
+    }
+}

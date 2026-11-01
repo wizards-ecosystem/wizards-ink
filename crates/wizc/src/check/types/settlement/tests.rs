@@ -202,7 +202,7 @@ fn scratch_only() -> (Unifier, UnifierCheckpoint) {
         Unifier {
             bindings: vec![None, None]
                 .into_iter()
-                .map(super::super::unifier::Slot::Variable)
+                .map(crate::check::types::unifier::Slot::Variable)
                 .collect(),
             trail: vec![(0, None), (0, None), (1, None)],
             row_trail: Vec::new(),
@@ -324,7 +324,7 @@ fn malformed_trail_retires_populated_scratch_without_changing_the_unifier() {
     let unifier = Unifier {
         bindings: vec![None]
             .into_iter()
-            .map(super::super::unifier::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: vec![(99, None), (0, None)],
         row_trail: Vec::new(),
@@ -370,8 +370,7 @@ fn reverse_overwrites_count_current_and_intermediate_values_once() {
     let commit = unifier
         .settlement_work_in(&checkpoint, false, &budget)
         .unwrap();
-    // Rollback: dispatch/checkpoint 2, three trail/assignment/Option triples,
-    // discarded types 7+4+5, and one truncated empty binding.
+    // Rollback: dispatch 2, three trail triples, discarded types 7+4+5, one empty binding.
     assert_eq!(rollback, 28);
     // Commit: dispatch/checkpoint 2, three trail tuples, and old types 3+4.
     assert_eq!(commit, 18);
@@ -382,7 +381,7 @@ fn reverse_overwrites_count_current_and_intermediate_values_once() {
     unifier.rollback(checkpoint);
     assert_eq!(
         unifier.bindings,
-        [Some(Ty::List(Box::new(Ty::Int)))].map(super::super::unifier::Slot::Variable)
+        [Some(Ty::List(Box::new(Ty::Int)))].map(crate::check::types::unifier::Slot::Variable)
     );
     assert!(unifier.trail.is_empty());
     assert_eq!(unifier.transactions, 0);
@@ -439,7 +438,7 @@ fn nested_commit_retains_trail_until_the_selected_parent_settlement() {
             assert_eq!(
                 unifier.bindings,
                 [Some(Ty::Tuple(vec![Ty::Bool, Ty::Str]))]
-                    .map(super::super::unifier::Slot::Variable)
+                    .map(crate::check::types::unifier::Slot::Variable)
             );
         } else {
             budget.work(2).unwrap();
@@ -454,7 +453,8 @@ fn nested_commit_retains_trail_until_the_selected_parent_settlement() {
             unifier.rollback(outer);
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::List(Box::new(Ty::Int)))].map(super::super::unifier::Slot::Variable)
+                [Some(Ty::List(Box::new(Ty::Int)))]
+                    .map(crate::check::types::unifier::Slot::Variable)
             );
         }
         assert!(unifier.trail.is_empty());
@@ -491,7 +491,7 @@ fn refusal_and_cancellation_leave_the_checkpoint_and_unifier_untouched() {
     unifier.rollback(checkpoint);
     assert_eq!(
         unifier.bindings,
-        [Some(Ty::List(Box::new(Ty::Int)))].map(super::super::unifier::Slot::Variable)
+        [Some(Ty::List(Box::new(Ty::Int)))].map(crate::check::types::unifier::Slot::Variable)
     );
 }
 
@@ -520,7 +520,7 @@ fn future_disposal_is_refused_only_when_the_caller_charges_its_selected_branch()
     unifier.rollback(checkpoint);
     assert_eq!(
         unifier.bindings,
-        [Some(Ty::List(Box::new(Ty::Int)))].map(super::super::unifier::Slot::Variable)
+        [Some(Ty::List(Box::new(Ty::Int)))].map(crate::check::types::unifier::Slot::Variable)
     );
 }
 

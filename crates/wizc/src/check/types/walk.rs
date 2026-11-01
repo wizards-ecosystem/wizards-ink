@@ -78,7 +78,7 @@ impl Ty {
             | Self::Task(inner)
             | Self::Chan(inner) => (&[], Some(inner), None),
             Self::Map(key, value) => (&[], Some(key), Some(value)),
-            Self::Fn(params, ret, _) => (params, Some(ret), None),
+            Self::Fn(params, result, _) => (params, Some(result), None),
             Self::Int
             | Self::Float
             | Self::Fixed(_)
@@ -300,8 +300,7 @@ pub(super) fn equal<M: Producer>(left: &Ty, right: &Ty, meter: &M) -> Result<boo
     compare(left, right, meter, false)
 }
 
-/// Equality where an error type matches anything, so a type that already
-/// failed draws no second diagnostic.
+/// Equality where an error type matches anything.
 pub(super) fn agree<M: Producer>(left: &Ty, right: &Ty, meter: &M) -> Result<bool, M::Error> {
     compare(left, right, meter, true)
 }
@@ -311,15 +310,15 @@ pub(super) fn write<M: Producer>(
     names: &dyn TypeNames,
     meter: &M,
 ) -> Result<PrepaidText, M::Error> {
-    let out = PrepaidText::empty(meter)?;
-    write_to(ty, names, meter, out)
+    let printed = PrepaidText::empty(meter)?;
+    write_to(ty, names, meter, printed)
 }
 
 pub(super) fn write_to<M: Producer>(
     ty: &Ty,
     names: &dyn TypeNames,
     meter: &M,
-    mut out: PrepaidText,
+    mut printed: PrepaidText,
 ) -> Result<PrepaidText, M::Error> {
     let mut text_capacity = 0;
     let mut pending = PrepaidWorkspace::new_for(meter)?;
@@ -329,11 +328,11 @@ pub(super) fn write_to<M: Producer>(
             let step = pending.pop(meter)?.expect("a pending display step");
             let ty = match step {
                 Print::Text(text) => {
-                    meter.append(out.as_mut(), &mut text_capacity, text)?;
+                    meter.append(printed.as_mut(), &mut text_capacity, text)?;
                     continue;
                 }
                 Print::Row(text) => {
-                    meter.append(out.as_mut(), &mut text_capacity, &text)?;
+                    meter.append(printed.as_mut(), &mut text_capacity, &text)?;
                     meter.work(1)?;
                     continue;
                 }
@@ -341,21 +340,23 @@ pub(super) fn write_to<M: Producer>(
             };
             meter.work(1)?;
             match ty {
-                Ty::Int => meter.append(out.as_mut(), &mut text_capacity, "Int")?,
-                Ty::Float => meter.append(out.as_mut(), &mut text_capacity, "Float")?,
-                Ty::Fixed(kind) => meter.append(out.as_mut(), &mut text_capacity, kind.name())?,
-                Ty::Raw(kind) => meter.append(out.as_mut(), &mut text_capacity, kind.name())?,
-                Ty::Bool => meter.append(out.as_mut(), &mut text_capacity, "Bool")?,
-                Ty::Str => meter.append(out.as_mut(), &mut text_capacity, "String")?,
-                Ty::Bytes => meter.append(out.as_mut(), &mut text_capacity, "Bytes")?,
-                Ty::Never => meter.append(out.as_mut(), &mut text_capacity, "Never")?,
-                Ty::Error => meter.append(out.as_mut(), &mut text_capacity, "{error}")?,
-                Ty::Var(_) => meter.append(out.as_mut(), &mut text_capacity, "_")?,
+                Ty::Int => meter.append(printed.as_mut(), &mut text_capacity, "Int")?,
+                Ty::Float => meter.append(printed.as_mut(), &mut text_capacity, "Float")?,
+                Ty::Fixed(kind) => {
+                    meter.append(printed.as_mut(), &mut text_capacity, kind.name())?
+                }
+                Ty::Raw(kind) => meter.append(printed.as_mut(), &mut text_capacity, kind.name())?,
+                Ty::Bool => meter.append(printed.as_mut(), &mut text_capacity, "Bool")?,
+                Ty::Str => meter.append(printed.as_mut(), &mut text_capacity, "String")?,
+                Ty::Bytes => meter.append(printed.as_mut(), &mut text_capacity, "Bytes")?,
+                Ty::Never => meter.append(printed.as_mut(), &mut text_capacity, "Never")?,
+                Ty::Error => meter.append(printed.as_mut(), &mut text_capacity, "{error}")?,
+                Ty::Var(_) => meter.append(printed.as_mut(), &mut text_capacity, "_")?,
                 Ty::Param(index) => {
-                    print_param(*index, names, meter, &mut out, &mut text_capacity)?
+                    print_param(*index, names, meter, &mut printed, &mut text_capacity)?
                 }
                 Ty::Tuple(items) => {
-                    meter.append(out.as_mut(), &mut text_capacity, "(")?;
+                    meter.append(printed.as_mut(), &mut text_capacity, "(")?;
                     pending.frame(meter, || Print::Text(")"))?;
                     separated(meter, &mut pending, items)?;
                 }
@@ -365,19 +366,19 @@ pub(super) fn write_to<M: Producer>(
                 | Ty::Heap(inner)
                 | Ty::Task(inner)
                 | Ty::Chan(inner) => {
-                    meter.append(out.as_mut(), &mut text_capacity, unary_opening(ty))?;
+                    meter.append(printed.as_mut(), &mut text_capacity, unary_opening(ty))?;
                     pending.frame(meter, || Print::Text(">"))?;
                     pending.frame(meter, || Print::Type(inner))?;
                 }
                 Ty::Map(key, value) => {
-                    meter.append(out.as_mut(), &mut text_capacity, "Map<")?;
+                    meter.append(printed.as_mut(), &mut text_capacity, "Map<")?;
                     pending.frame(meter, || Print::Text(">"))?;
                     pending.frame(meter, || Print::Type(value))?;
                     pending.frame(meter, || Print::Text(", "))?;
                     pending.frame(meter, || Print::Type(key))?;
                 }
-                Ty::Fn(params, ret, row) => {
-                    meter.append(out.as_mut(), &mut text_capacity, "fn(")?;
+                Ty::Fn(params, result, row) => {
+                    meter.append(printed.as_mut(), &mut text_capacity, "fn(")?;
                     meter.work(1)?;
                     if let Row::Uses(row) = row
                         && !row.is_free()
@@ -385,8 +386,8 @@ pub(super) fn write_to<M: Producer>(
                         let text = row_text(names, row, meter)?;
                         pending.frame(meter, || Print::Row(text))?;
                     }
-                    if !ret.is_unit() {
-                        pending.frame(meter, || Print::Type(ret))?;
+                    if !result.is_unit() {
+                        pending.frame(meter, || Print::Type(result))?;
                         pending.frame(meter, || Print::Text(" -> "))?;
                     }
                     pending.frame(meter, || Print::Text(")"))?;
@@ -396,7 +397,7 @@ pub(super) fn write_to<M: Producer>(
                     names.struct_name(*id),
                     args,
                     meter,
-                    &mut out,
+                    &mut printed,
                     &mut text_capacity,
                     &mut pending,
                 )?,
@@ -404,14 +405,14 @@ pub(super) fn write_to<M: Producer>(
                     names.enum_name(*id),
                     args,
                     meter,
-                    &mut out,
+                    &mut printed,
                     &mut text_capacity,
                     &mut pending,
                 )?,
             }
         }
         meter.poll()?;
-        Ok(out)
+        Ok(printed)
     })();
     pending.finish_prepaid_text(meter, result)
 }
@@ -544,6 +545,23 @@ fn split_completed<M: Producer>(
     Ok(output)
 }
 
+fn boxed_completed<M: Producer>(
+    meter: &M,
+    completed: &mut PrepaidWorkspace<PrepaidTy>,
+    what: &'static str,
+) -> Result<Box<Ty>, M::Error> {
+    meter.box_prepaid_ty(completed.pop(meter)?.expect(what))
+}
+
+fn charge_row<M: Producer>(row: &Row, meter: &M) -> Result<(), M::Error> {
+    meter.work(row.work())?;
+    if row.retirement_work() != 0 {
+        meter.nodes(1)?;
+        meter.prepay_retirement(row.retirement_work())?;
+    }
+    Ok(())
+}
+
 fn compare<M: Producer>(left: &Ty, right: &Ty, meter: &M, lenient: bool) -> Result<bool, M::Error> {
     let mut pending = PrepaidWorkspace::new_for(meter)?;
     let result = (|| {
@@ -608,20 +626,23 @@ fn compare<M: Producer>(left: &Ty, right: &Ty, meter: &M, lenient: bool) -> Resu
     pending.finish(meter, result)
 }
 
-fn anonymous_param<M: Producer>(index: u32, meter: &M) -> Result<PrepaidText, M::Error> {
-    const LETTERS: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
+fn print_param<M: Producer>(
+    index: u32,
+    names: &dyn TypeNames,
+    meter: &M,
+    printed: &mut PrepaidText,
+    text_capacity: &mut u64,
+) -> Result<(), M::Error> {
     meter.work(1)?;
-    match LETTERS.get(index as usize) {
-        Some(letter) => {
-            let mut output = PrepaidText::empty(meter)?;
-            meter.append(output.as_mut(), &mut 0, letter)?;
-            Ok(output)
-        }
+    match names.param_name(index) {
+        Some(name) => meter.append(printed.as_mut(), text_capacity, name)?,
         None => {
-            meter.work(1)?;
-            PrepaidText::formatted(meter, format_args!("T{index}"))
+            let name = anonymous_param(index, meter)?;
+            let appended = meter.append(printed.as_mut(), text_capacity, name.as_str());
+            name.finish(meter, appended)?;
         }
     }
+    Ok(())
 }
 
 fn separated<'pending, M: Producer>(
@@ -639,23 +660,6 @@ fn separated<'pending, M: Producer>(
     Ok(())
 }
 
-fn charge_row<M: Producer>(row: &Row, meter: &M) -> Result<(), M::Error> {
-    meter.work(row.work())?;
-    if row.retirement_work() != 0 {
-        meter.nodes(1)?;
-        meter.prepay_retirement(row.retirement_work())?;
-    }
-    Ok(())
-}
-
-fn boxed_completed<M: Producer>(
-    meter: &M,
-    completed: &mut PrepaidWorkspace<PrepaidTy>,
-    what: &'static str,
-) -> Result<Box<Ty>, M::Error> {
-    meter.box_prepaid_ty(completed.pop(meter)?.expect(what))
-}
-
 fn unary_opening(ty: &Ty) -> &'static str {
     match ty {
         Ty::List(_) => "List<",
@@ -668,45 +672,7 @@ fn unary_opening(ty: &Ty) -> &'static str {
     }
 }
 
-fn print_param<M: Producer>(
-    index: u32,
-    names: &dyn TypeNames,
-    meter: &M,
-    out: &mut PrepaidText,
-    text_capacity: &mut u64,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    match names.param_name(index) {
-        Some(name) => meter.append(out.as_mut(), text_capacity, name)?,
-        None => {
-            let name = anonymous_param(index, meter)?;
-            let appended = meter.append(out.as_mut(), text_capacity, name.as_str());
-            name.finish(meter, appended)?;
-        }
-    }
-    Ok(())
-}
-
-fn print_nominal<'ty, M: Producer>(
-    name: &str,
-    args: &'ty [Ty],
-    meter: &M,
-    out: &mut PrepaidText,
-    text_capacity: &mut u64,
-    pending: &mut PrepaidWorkspace<Print<'ty>>,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.append(out.as_mut(), text_capacity, name)?;
-    if !args.is_empty() {
-        meter.append(out.as_mut(), text_capacity, "<")?;
-        pending.frame(meter, || Print::Text(">"))?;
-        separated(meter, pending, args)?;
-    }
-    Ok(())
-}
-
-/// ` uses io`, or ` uses (fs, io)` for more than one: the row's canonical
-/// members sorted by path.
+/// ` uses io`, or ` uses (fs, io)` for more than one, sorted by path.
 fn row_text<M: Producer>(
     names: &dyn TypeNames,
     row: &EffectRow,
@@ -745,6 +711,24 @@ fn row_text<M: Producer>(
     Ok(text)
 }
 
+fn print_nominal<'ty, M: Producer>(
+    name: &str,
+    args: &'ty [Ty],
+    meter: &M,
+    printed: &mut PrepaidText,
+    text_capacity: &mut u64,
+    pending: &mut PrepaidWorkspace<Print<'ty>>,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.append(printed.as_mut(), text_capacity, name)?;
+    if !args.is_empty() {
+        meter.append(printed.as_mut(), text_capacity, "<")?;
+        pending.frame(meter, || Print::Text(">"))?;
+        separated(meter, pending, args)?;
+    }
+    Ok(())
+}
+
 fn schedule_pairs<'pending, M: Producer>(
     meter: &M,
     pending: &mut PrepaidWorkspace<(&'pending Ty, &'pending Ty)>,
@@ -756,4 +740,20 @@ fn schedule_pairs<'pending, M: Producer>(
         pending.frame(meter, || pair)?;
     }
     Ok(())
+}
+
+fn anonymous_param<M: Producer>(index: u32, meter: &M) -> Result<PrepaidText, M::Error> {
+    const LETTERS: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
+    meter.work(1)?;
+    match LETTERS.get(index as usize) {
+        Some(letter) => {
+            let mut output = PrepaidText::empty(meter)?;
+            meter.append(output.as_mut(), &mut 0, letter)?;
+            Ok(output)
+        }
+        None => {
+            meter.work(1)?;
+            PrepaidText::formatted(meter, format_args!("T{index}"))
+        }
+    }
 }

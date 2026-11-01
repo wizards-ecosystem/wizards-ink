@@ -6,50 +6,50 @@ fn read_primitives_have_finite_leaf_and_binding_hop_bills() {
     boundary(
         3,
         64,
-        |b| unifier.shallow_in(&Ty::Int, b),
-        |t| assert_eq!(t, Ty::Int),
+        |budget| unifier.shallow_in(&Ty::Int, budget),
+        |ty| assert_eq!(ty, Ty::Int),
     );
     boundary(
         3,
         64,
-        |b| unifier.resolve_in(&Ty::Int, b),
-        |t| assert_eq!(t, Ty::Int),
+        |budget| unifier.resolve_in(&Ty::Int, budget),
+        |ty| assert_eq!(ty, Ty::Int),
     );
     boundary(
         3,
         64,
-        |b| unifier.known_in(&Ty::Int, b),
-        |t| assert_eq!(t, Ty::Int),
+        |budget| unifier.known_in(&Ty::Int, budget),
+        |ty| assert_eq!(ty, Ty::Int),
     );
     boundary(
         3,
         64,
-        |b| unifier.join_in(&Ty::Never, &Ty::Bool, b),
-        |t| assert_eq!(t, Ty::Bool),
+        |budget| unifier.join_in(&Ty::Never, &Ty::Bool, budget),
+        |ty| assert_eq!(ty, Ty::Bool),
     );
     boundary(
         6,
         160,
-        |b| unifier.size_exceeds_in(&Ty::Int, 1, b),
-        |v| assert!(!v),
+        |budget| unifier.size_exceeds_in(&Ty::Int, 1, budget),
+        |value| assert!(!value),
     );
     boundary(
         5,
         160,
-        |b| unifier.size_exceeds_in(&Ty::Int, 0, b),
-        |v| assert!(v),
+        |budget| unifier.size_exceeds_in(&Ty::Int, 0, budget),
+        |value| assert!(value),
     );
     boundary(
         6,
         160,
-        |b| unifier.is_resolved_in(&Ty::Int, b),
-        |v| assert!(v),
+        |budget| unifier.is_resolved_in(&Ty::Int, budget),
+        |value| assert!(value),
     );
     boundary(
         6,
         160,
-        |b| unifier.occurs_with(0, &Ty::Int, &Controlled(b)),
-        |v| assert!(!v),
+        |budget| unifier.occurs_with(0, &Ty::Int, &Controlled(budget)),
+        |value| assert!(!value),
     );
 
     let mut bound = Unifier::default();
@@ -58,8 +58,8 @@ fn read_primitives_have_finite_leaf_and_binding_hop_bills() {
     boundary(
         4,
         64,
-        |b| bound.shallow_in(&variable, b),
-        |t| assert_eq!(t, Ty::Int),
+        |budget| bound.shallow_in(&variable, budget),
+        |ty| assert_eq!(ty, Ty::Int),
     );
 
     let mut unresolved = Unifier::default();
@@ -77,7 +77,7 @@ fn early_read_answer_retires_the_shell_and_live_sibling() {
     let unifier = Unifier {
         bindings: vec![None]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
         row_trail: Vec::new(),
@@ -87,7 +87,7 @@ fn early_read_answer_retires_the_shell_and_live_sibling() {
     let snapshot = Unifier {
         bindings: vec![None]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
         row_trail: Vec::new(),

@@ -18,8 +18,7 @@ use crate::numeric::{FloatKind, IntKind};
 
 use materialize::{Controlled, Ordinary, Producer, ordinary};
 
-/// How many nodes an inferred type may have ([ADR-0121]): far above anything a
-/// program writes, well below what makes the checker crawl.
+/// How many nodes an inferred type may have ([ADR-0121]).
 pub const MAX_TYPE_NODES: usize = 512;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -50,8 +49,7 @@ pub enum Ty {
     /// `Int`, which is also `Int64`.
     Int,
     Float,
-    /// Every other fixed-width integer domain; never `IntKind::I64`, so
-    /// `Int64` keeps one representation ([ADR-0134]).
+    /// Every other fixed-width integer domain; never `IntKind::I64` ([ADR-0134]).
     Fixed(IntKind),
     /// `Float32` or `Float64`: raw IEEE 754 values beside finite `Float`.
     Raw(FloatKind),
@@ -83,7 +81,6 @@ pub enum Ty {
 }
 
 impl Ty {
-    /// The type of an integer domain.
     pub fn integer(kind: IntKind) -> Self {
         match kind {
             IntKind::I64 => Self::Int,
@@ -91,7 +88,6 @@ impl Ty {
         }
     }
 
-    /// The integer domain this type is, if it is one.
     pub fn int_kind(&self) -> Option<IntKind> {
         match self {
             Self::Int => Some(IntKind::I64),
@@ -191,8 +187,7 @@ impl Ty {
         walk::instantiate(self, args, &Controlled(budget))
     }
 
-    /// Rewrites each type variable, for a type moving to another unifier,
-    /// where its row variables mean nothing: they meet any row there.
+    /// Rewrites each type variable for another unifier, where row variables meet any row.
     pub(in crate::check) fn rewrite_vars_in(
         &self,
         budget: &dyn Budget,
@@ -231,18 +226,14 @@ impl Ty {
     }
 }
 
-/// What a call of a function type may exercise
-/// ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) section 4): a row of
-/// nominal effects. Rows are ordered by inclusion, and that is the only
-/// subtyping; two types equal only when their rows are equal.
+/// What a call of a function type may exercise ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) section 4).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Row {
     /// Bare at the top of a declared parameter's type: whatever the argument does.
     Forwarded,
     /// At most these effects. Bare anywhere else is the empty row.
     Uses(EffectRow),
-    /// Not yet known: unified like a type variable, and solved from the
-    /// function values that reach it.
+    /// Not yet known: unified like a type variable, solved from the function values that reach it.
     Var(u32),
 }
 
@@ -296,13 +287,7 @@ impl EffectRow {
     }
 }
 
-/// Unification over inference variables. `Never` and `Error` unify with anything
-/// without binding: divergence and prior errors never cascade.
-///
-/// Neither pins a variable, and an error must not: pinning one to `Error` makes
-/// every later use of it unify silently, so a second, unrelated mistake about
-/// the same variable goes unreported. What a mistake owes the reader is one
-/// diagnostic, not fewer.
+/// Unification over inference variables. `Never` and `Error` unify with anything, and only `Error` binds a variable.
 #[derive(PartialEq, Default, Debug)]
 pub struct Unifier {
     bindings: Vec<unifier::Slot>,
@@ -486,8 +471,7 @@ impl Unifier {
         self.fresh_row_with(&Controlled(budget), storage)
     }
 
-    /// Fully resolves for use in another unifier: unresolved type variables
-    /// become `Error`, and unresolved rows meet any row, as `Forwarded` does.
+    /// Fully resolves for another unifier: free type variables become `Error`, free rows meet any row.
     pub(crate) fn resolve_detached_in(
         &self,
         ty: &Ty,
@@ -506,8 +490,7 @@ impl Unifier {
         self.unify_rows_with(left, right, &Controlled(budget), storage)
     }
 
-    /// The row a row variable is bound to, followed to its end; an unbound
-    /// variable answers for itself.
+    /// The row a row variable is bound to, followed to its end; an unbound variable answers for itself.
     pub(crate) fn row_in(&self, row: &Row, budget: &dyn Budget) -> Result<Row, CompilerError> {
         self.row_with(row, &Controlled(budget))
     }
@@ -555,8 +538,7 @@ impl Unifier {
         self.resolve_with(ty, &Controlled(budget))
     }
 
-    /// Fully resolves a type whose rows are settled: unresolved type variables
-    /// become `Error`, and a row nothing reached is authority-free.
+    /// Fully resolves a type with settled rows: free variables become `Error`, an unreached row is authority-free.
     pub(in crate::check) fn resolve_settled_prepaid_in(
         &self,
         ty: &Ty,
@@ -565,12 +547,7 @@ impl Unifier {
         self.resolve_settled_prepaid_with(ty, &Controlled(budget))
     }
 
-    /// Binds every variable still free in a type to `Error`.
-    ///
-    /// A unification that failed has already been reported; leaving its
-    /// variables free means the next reader asks about a type nobody could
-    /// have written, and complains again. Errors are marks, not walls
-    /// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
+    /// Binds every variable still free in a type to `Error` ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     pub fn mark(&mut self, ty: &Ty) {
         ordinary(self.mark_with(ty, &Ordinary, &UnifierStorage::empty(), || Ty::Error));
     }
@@ -584,8 +561,7 @@ impl Unifier {
         self.mark_with(ty, &Controlled(budget), storage, || Ty::Error)
     }
 
-    /// Binds every variable still free in a type to `Never`: what only a hole
-    /// could produce is never produced.
+    /// Binds every variable still free in a type to `Never`, which only a hole could produce.
     pub(crate) fn settle_uninhabited_in(
         &mut self,
         ty: &Ty,
@@ -605,9 +581,6 @@ impl Unifier {
     }
 
     /// Fully resolves, leaving what is still unknown as a variable.
-    ///
-    /// `resolve` answers "what is this type" and has to give an answer;
-    /// this answers "what is known about this type", which a hole asks.
     pub fn known(&self, ty: &Ty) -> Ty {
         ordinary(self.known_with(ty, &Ordinary))
     }
@@ -616,8 +589,7 @@ impl Unifier {
         self.known_with(ty, &Controlled(budget))
     }
 
-    /// Whether the type has more than `limit` nodes, counted through bindings and
-    /// stopped as soon as the answer is known.
+    /// Whether the type has more than `limit` nodes, counted through bindings.
     pub fn size_exceeds(&self, ty: &Ty, limit: usize) -> bool {
         ordinary(self.size_exceeds_with(ty, limit, &Ordinary))
     }
@@ -705,10 +677,6 @@ pub trait TypeNames {
     fn struct_name(&self, id: StructId) -> &str;
     fn enum_name(&self, id: EnumId) -> &str;
     /// What the author called this type parameter, where that is known.
-    ///
-    /// A type parameter is an index in the IR and a *name* in the source, and
-    /// a tool that says `T0` where the author wrote `Elem` is reading
-    /// something the IR lost ([docs/design/tooling.md] rule 3).
     fn param_name(&self, _index: u32) -> Option<&str> {
         None
     }

@@ -351,8 +351,7 @@ impl Unifier {
         }
     }
 
-    /// Unifies two rows: a forwarded row meets anything, a variable takes
-    /// the other row, and two known rows must be equal.
+    /// Unifies two rows: a forwarded row meets anything, a variable takes the other, known rows must be equal.
     pub(super) fn unify_rows_with<M: Producer>(
         &mut self,
         left: &Row,
@@ -388,9 +387,9 @@ impl Unifier {
         if count > 0 {
             meter.index(end.checked_sub(1).expect("a nonempty type variable range"))?;
         }
-        let mut result = Vec::new();
-        let mut result_capacity = 0;
-        meter.grow(&mut result, &mut result_capacity, count)?;
+        let mut variables = Vec::new();
+        let mut variables_capacity = 0;
+        meter.grow(&mut variables, &mut variables_capacity, count)?;
         UnifierStorage::grow(meter, &mut self.bindings, &storage.bindings, count)?;
         for _ in 0..count {
             meter.work(2)?;
@@ -400,12 +399,12 @@ impl Unifier {
         }
         meter.poll()?;
         for index in start..end {
-            result.push(Ty::Var(
+            variables.push(Ty::Var(
                 u32::try_from(index).expect("a validated type variable index"),
             ));
         }
         self.bindings.resize_with(end, || Slot::Variable(None));
-        Ok(result)
+        Ok(variables)
     }
 
     pub(super) fn shallow_ref_with<'unifier, M: Materializer>(

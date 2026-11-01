@@ -8,7 +8,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
             Unifier {
                 bindings: vec![None]
                     .into_iter()
-                    .map(super::super::Slot::Variable)
+                    .map(crate::check::types::unifier::Slot::Variable)
                     .collect(),
                 trail: Vec::new(),
                 row_trail: Vec::new(),
@@ -21,7 +21,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
             Unifier {
                 bindings: vec![Some(Ty::Int)]
                     .into_iter()
-                    .map(super::super::Slot::Variable)
+                    .map(crate::check::types::unifier::Slot::Variable)
                     .collect(),
                 trail: Vec::new(),
                 row_trail: Vec::new(),
@@ -34,7 +34,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
             Unifier {
                 bindings: vec![Some(Ty::List(Box::new(Ty::Int)))]
                     .into_iter()
-                    .map(super::super::Slot::Variable)
+                    .map(crate::check::types::unifier::Slot::Variable)
                     .collect(),
                 trail: vec![(0, None)],
                 row_trail: Vec::new(),
@@ -50,7 +50,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
     let populated = || Unifier {
         bindings: vec![Some(Ty::Bool)]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, Some(Ty::Int))],
         row_trail: Vec::new(),
@@ -97,7 +97,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
             assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Bool)].map(super::super::Slot::Variable)
+                [Some(Ty::Bool)].map(crate::check::types::unifier::Slot::Variable)
             );
             assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
         }
@@ -109,7 +109,7 @@ fn unifier_composite_retirement_has_exact_workspace_boundaries() {
     let populated = || Unifier {
         bindings: vec![Some(Ty::Tuple(Vec::new()))]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, Some(Ty::Tuple(Vec::new())))],
         row_trail: Vec::new(),
@@ -135,7 +135,7 @@ fn unifier_composite_retirement_has_exact_workspace_boundaries() {
             assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Tuple(Vec::new()))].map(super::super::Slot::Variable)
+                [Some(Ty::Tuple(Vec::new()))].map(crate::check::types::unifier::Slot::Variable)
             );
             assert_eq!(unifier.trail, [(0, Some(Ty::Tuple(Vec::new())))]);
         }
@@ -147,7 +147,7 @@ fn unifier_composite_retirement_has_exact_workspace_boundaries() {
         assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
         assert_eq!(
             unifier.bindings,
-            [Some(Ty::Tuple(Vec::new()))].map(super::super::Slot::Variable)
+            [Some(Ty::Tuple(Vec::new()))].map(crate::check::types::unifier::Slot::Variable)
         );
         assert_eq!(unifier.trail, [(0, Some(Ty::Tuple(Vec::new())))]);
     }
@@ -175,7 +175,7 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
             );
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Bool)].map(super::super::Slot::Variable)
+                [Some(Ty::Bool)].map(crate::check::types::unifier::Slot::Variable)
             );
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
@@ -185,7 +185,7 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
             ));
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Int)].map(super::super::Slot::Variable)
+                [Some(Ty::Int)].map(crate::check::types::unifier::Slot::Variable)
             );
         }
         assert!(unifier.trail.is_empty());
@@ -216,7 +216,7 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
             });
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Int)].map(super::super::Slot::Variable)
+                [Some(Ty::Int)].map(crate::check::types::unifier::Slot::Variable)
             );
             assert!(unifier.trail.is_empty());
         }
@@ -237,7 +237,7 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
     assert!(unifier.trail.is_empty());
     assert_eq!(
         unifier.bindings,
-        [Some(Ty::Int)].map(super::super::Slot::Variable)
+        [Some(Ty::Int)].map(crate::check::types::unifier::Slot::Variable)
     );
 }
 
@@ -255,7 +255,7 @@ fn nontransactional_composite_set_preserves_actual_workspace_before_mutation() {
         |unifier| {
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Bool)].map(super::super::Slot::Variable)
+                [Some(Ty::Bool)].map(crate::check::types::unifier::Slot::Variable)
             );
             assert!(unifier.trail.is_empty());
         },
@@ -289,7 +289,7 @@ fn nontransactional_composite_set_preserves_actual_workspace_before_mutation() {
             });
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Tuple(Vec::new()))].map(super::super::Slot::Variable)
+                [Some(Ty::Tuple(Vec::new()))].map(crate::check::types::unifier::Slot::Variable)
             );
             assert!(unifier.trail.is_empty());
         }
@@ -309,7 +309,7 @@ fn nontransactional_composite_set_preserves_actual_workspace_before_mutation() {
             });
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Tuple(Vec::new()))].map(super::super::Slot::Variable)
+                [Some(Ty::Tuple(Vec::new()))].map(crate::check::types::unifier::Slot::Variable)
             );
             assert!(unifier.trail.is_empty());
         }
@@ -331,7 +331,7 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
         |unifier| {
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Bool)].map(super::super::Slot::Variable)
+                [Some(Ty::Bool)].map(crate::check::types::unifier::Slot::Variable)
             );
             assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
         },
@@ -357,7 +357,7 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
         });
         assert_eq!(
             unifier.bindings,
-            [Some(Ty::Int)].map(super::super::Slot::Variable)
+            [Some(Ty::Int)].map(crate::check::types::unifier::Slot::Variable)
         );
         assert!(unifier.trail.is_empty());
         assert_eq!(storage.trail.get(), 4);
@@ -371,7 +371,7 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
         });
         assert_eq!(
             unifier.bindings,
-            [Some(Ty::Int)].map(super::super::Slot::Variable)
+            [Some(Ty::Int)].map(crate::check::types::unifier::Slot::Variable)
         );
         assert!(unifier.trail.is_empty());
         assert_eq!(storage.trail.get(), 4);
@@ -380,7 +380,7 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
     let mut unifier = Unifier {
         bindings: vec![None]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
         row_trail: Vec::new(),
@@ -393,7 +393,7 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
         .unwrap();
     assert_eq!(
         unifier.bindings,
-        [Some(Ty::Bool)].map(super::super::Slot::Variable)
+        [Some(Ty::Bool)].map(crate::check::types::unifier::Slot::Variable)
     );
     assert_eq!(unifier.trail, [(0, None)]);
 }

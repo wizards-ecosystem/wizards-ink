@@ -7,9 +7,8 @@ mod workspaces;
 use std::cell::{Cell, RefCell};
 
 use crate::check::types::materialize::{Controlled, PrepaidWorkspace, Producer};
+use crate::check::types::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-use super::super::*;
 
 pub(super) struct Names;
 

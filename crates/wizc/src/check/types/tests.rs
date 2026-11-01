@@ -237,10 +237,10 @@ fn unify_basics() {
 #[test]
 fn unify_generic_containers() {
     let mut u = Unifier::default();
-    let elem = u.fresh();
-    let list = Ty::List(Box::new(elem.clone()));
+    let element = u.fresh();
+    let list = Ty::List(Box::new(element.clone()));
     assert!(u.unify(&list, &Ty::List(Box::new(Ty::Str))).is_ok());
-    assert_eq!(u.resolve(&elem), Ty::Str);
+    assert_eq!(u.resolve(&element), Ty::Str);
 }
 
 #[test]

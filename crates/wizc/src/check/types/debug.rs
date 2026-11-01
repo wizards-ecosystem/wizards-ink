@@ -57,6 +57,37 @@ impl fmt::Debug for Ty {
     }
 }
 
+fn fields<'pending>(
+    formatter: &mut fmt::Formatter<'_>,
+    pending: &mut Vec<Step<'pending>>,
+    depth: usize,
+    delimiters: (&'static str, &'static str),
+    values: impl DoubleEndedIterator<Item = Value<'pending>> + ExactSizeIterator,
+) -> fmt::Result {
+    formatter.write_str(delimiters.0)?;
+    if values.len() == 0 {
+        return formatter.write_str(delimiters.1);
+    }
+    pending.push(Step::Text(delimiters.1));
+    if formatter.alternate() {
+        formatter.write_str("\n")?;
+        pending.push(Step::Indent(depth));
+        for value in values.rev() {
+            pending.push(Step::Text(",\n"));
+            pending.push(Step::Value(value, depth + 1));
+            pending.push(Step::Indent(depth + 1));
+        }
+    } else {
+        for (index, value) in values.enumerate().rev() {
+            pending.push(Step::Value(value, depth));
+            if index > 0 {
+                pending.push(Step::Text(", "));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn write_ty<'ty>(
     formatter: &mut fmt::Formatter<'_>,
     pending: &mut Vec<Step<'ty>>,
@@ -153,37 +184,6 @@ fn write_ty<'ty>(
             )
         }
     }
-}
-
-fn fields<'pending>(
-    formatter: &mut fmt::Formatter<'_>,
-    pending: &mut Vec<Step<'pending>>,
-    depth: usize,
-    delimiters: (&'static str, &'static str),
-    values: impl DoubleEndedIterator<Item = Value<'pending>> + ExactSizeIterator,
-) -> fmt::Result {
-    formatter.write_str(delimiters.0)?;
-    if values.len() == 0 {
-        return formatter.write_str(delimiters.1);
-    }
-    pending.push(Step::Text(delimiters.1));
-    if formatter.alternate() {
-        formatter.write_str("\n")?;
-        pending.push(Step::Indent(depth));
-        for value in values.rev() {
-            pending.push(Step::Text(",\n"));
-            pending.push(Step::Value(value, depth + 1));
-            pending.push(Step::Indent(depth + 1));
-        }
-    } else {
-        for (index, value) in values.enumerate().rev() {
-            pending.push(Step::Value(value, depth));
-            if index > 0 {
-                pending.push(Step::Text(", "));
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

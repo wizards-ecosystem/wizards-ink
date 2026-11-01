@@ -4,7 +4,7 @@ fn checkpoint_unifier() -> Unifier {
     Unifier {
         bindings: vec![Some(Ty::Int)]
             .into_iter()
-            .map(super::super::Slot::Variable)
+            .map(crate::check::types::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, None)],
         row_trail: Vec::new(),
@@ -232,7 +232,7 @@ fn checkpoint_depth_overflow_is_rejected_before_charging() {
     assert_eq!(unifier.transactions, u32::MAX);
     assert_eq!(
         unifier.bindings,
-        [Some(Ty::Int)].map(super::super::Slot::Variable)
+        [Some(Ty::Int)].map(crate::check::types::unifier::Slot::Variable)
     );
     assert_eq!(unifier.trail, [(0, None)]);
 }

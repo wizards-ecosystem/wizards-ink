@@ -1,15 +1,19 @@
+use crate::ast::{self, ExprId, ExprKind};
 use crate::check::transaction::retire::admit;
-use crate::compiler_control::materialize::reserve_vec;
+use crate::check::types::StructId;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::span::Span;
 
-use super::storage::{Result, State};
-use super::*;
+use super::moves::merge;
+use super::storage::{Path, Result, State};
+use super::{Flow, Walk, loops, pop_scalar, push_scalar};
 
 #[derive(Clone, Copy)]
 pub(super) enum Use {
     Value,
     Borrow,
-    /// An `inout` place: its storage is checked when exclusive access begins,
-    /// after every argument, so evaluation only walks its operands.
+    /// An `inout` place: its storage is checked when exclusive access begins, so evaluation only walks its operands.
     Place,
     Walk,
     /// A `close`'s argument that its own constructor pattern takes apart.
@@ -339,6 +343,28 @@ impl<'budget> Walk<'budget> {
         Ok(flow)
     }
 
+    fn finish_expr(&mut self, expr: ExprId, own: bool, work: &mut Work<'budget>) -> Result<()> {
+        let span = self.expr_span(expr)?;
+        self.record_unwind(span)?;
+        if let ExprKind::Index { base, .. } = self.expr_kind(expr)? {
+            let base = *base;
+            self.budget.lookup(4)?;
+            if self.linear_ty(expr)?.is_some()
+                && self.tables.index_kind.get(&expr) == Some(&crate::check::IndexKind::ListSlice)
+            {
+                self.discard_result(base, span)?;
+            }
+        }
+        if own {
+            self.own_result(expr, work.flow)?;
+        }
+        self.budget.lookup(4)?;
+        if !work.flow.diverges() && self.exits(expr)? {
+            work.flow = Flow::Diverged;
+        }
+        Ok(())
+    }
+
     fn open_comparison_loan(&mut self, expr: ExprId) -> Result<()> {
         push_scalar(
             self.budget,
@@ -366,28 +392,6 @@ impl<'budget> Walk<'budget> {
     fn end_read_loan(&mut self) -> Result<()> {
         pop_scalar(self.budget, &mut self.read_loans)?
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-        Ok(())
-    }
-
-    fn finish_expr(&mut self, expr: ExprId, own: bool, work: &mut Work<'budget>) -> Result<()> {
-        let span = self.expr_span(expr)?;
-        self.record_unwind(span)?;
-        if let ExprKind::Index { base, .. } = self.expr_kind(expr)? {
-            let base = *base;
-            self.budget.lookup(4)?;
-            if self.linear_ty(expr)?.is_some()
-                && self.tables.index_kind.get(&expr) == Some(&crate::check::IndexKind::ListSlice)
-            {
-                self.discard_result(base, span)?;
-            }
-        }
-        if own {
-            self.own_result(expr, work.flow)?;
-        }
-        self.budget.lookup(4)?;
-        if !work.flow.diverges() && self.exits(expr)? {
-            work.flow = Flow::Diverged;
-        }
         Ok(())
     }
 
@@ -547,24 +551,6 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn finish_match(
-        &mut self,
-        mut state: MatchState<'budget>,
-        work: &mut Work<'budget>,
-    ) -> Result<()> {
-        let chosen = match state.merged.take() {
-            Some(merged) => {
-                state.entry.finish(self.budget)?;
-                merged
-            }
-            None => state.entry,
-        };
-        self.set_state(chosen)?;
-        self.consume_result(state.scrutinee)?;
-        work.flow = state.flow;
-        Ok(())
-    }
-
     fn after_arm(
         &mut self,
         mut state: MatchState<'budget>,
@@ -621,6 +607,24 @@ impl<'budget> Walk<'budget> {
             self.record_unwind(span)?;
             self.record_assign_unwinds(target)?;
         }
+        Ok(())
+    }
+
+    fn finish_match(
+        &mut self,
+        mut state: MatchState<'budget>,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        let chosen = match state.merged.take() {
+            Some(merged) => {
+                state.entry.finish(self.budget)?;
+                merged
+            }
+            None => state.entry,
+        };
+        self.set_state(chosen)?;
+        self.consume_result(state.scrutinee)?;
+        work.flow = state.flow;
         Ok(())
     }
 }

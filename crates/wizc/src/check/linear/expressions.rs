@@ -1,6 +1,10 @@
+use crate::ast::{self, ExprId, ExprKind};
+use crate::compiler_control::CompilerError;
+use crate::span::Span;
+
 use super::driver::{BlockState, ClosureState, Frame, Use, Work};
-use super::storage::{Result, State};
-use super::*;
+use super::storage::{Path, Result, State};
+use super::{Flow, PlaceRoot, Walk, owned_vec, published_closure_body};
 
 impl<'budget> Walk<'budget> {
     pub(super) fn start_expr(
@@ -107,52 +111,6 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn start_string(&mut self, parts: &[ast::StrPart], work: &mut Work<'budget>) -> Result<()> {
-        for part in parts.iter().rev() {
-            self.budget.work(1)?;
-            if let ast::StrPart::Hole { expr, .. } = part {
-                work.consumed(*expr)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn start_block(
-        &mut self,
-        block: &'budget ast::Block,
-        span: Span,
-        work: &mut Work<'budget>,
-    ) -> Result<()> {
-        self.open_block()?;
-        work.push(|| {
-            Frame::BlockNext(BlockState {
-                span,
-                statements: &block.stmts,
-                next: 0,
-                tail: block.tail,
-            })
-        })?;
-        Ok(())
-    }
-
-    fn start_map_literal(
-        &mut self,
-        pairs: &[(ExprId, ExprId)],
-        work: &mut Work<'budget>,
-    ) -> Result<()> {
-        for (key, value) in pairs.iter().rev() {
-            self.budget.work(1)?;
-            work.push(|| Frame::Consume(*value))?;
-            work.push(|| Frame::Consume(*key))?;
-        }
-        for (key, value) in pairs.iter().rev() {
-            self.budget.work(1)?;
-            work.push(|| Frame::Expr(*value, Use::Value))?;
-            work.push(|| Frame::Expr(*key, Use::Value))?;
-        }
-        Ok(())
-    }
-
     fn take_or_read_place(
         &mut self,
         expr: ExprId,
@@ -179,6 +137,16 @@ impl<'budget> Walk<'budget> {
         self.record_unwind(span)?;
         if matches!(usage, Use::Value | Use::Retire) {
             self.own_result(expr, Flow::Normal)?;
+        }
+        Ok(())
+    }
+
+    fn start_string(&mut self, parts: &[ast::StrPart], work: &mut Work<'budget>) -> Result<()> {
+        for part in parts.iter().rev() {
+            self.budget.work(1)?;
+            if let ast::StrPart::Hole { expr, .. } = part {
+                work.consumed(*expr)?;
+            }
         }
         Ok(())
     }
@@ -313,6 +281,24 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    fn start_block(
+        &mut self,
+        block: &'budget ast::Block,
+        span: Span,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        self.open_block()?;
+        work.push(|| {
+            Frame::BlockNext(BlockState {
+                span,
+                statements: &block.stmts,
+                next: 0,
+                tail: block.tail,
+            })
+        })?;
+        Ok(())
+    }
+
     fn start_closure(
         &mut self,
         expr: ExprId,
@@ -358,6 +344,46 @@ impl<'budget> Walk<'budget> {
             flow,
         })?;
         work.push(|| Frame::Expr(body, Use::Value))?;
+        Ok(())
+    }
+
+    fn start_loop_exit(
+        &mut self,
+        breaks: bool,
+        span: Span,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
+        self.record_drops(span, if breaks { floors.0 } else { floors.1 })?;
+        if !self.loop_exits.is_empty() {
+            let state = self.state.copy_in(self.budget)?;
+            let exits = self.loop_exits.last_mut().expect("an enclosing loop");
+            let states = if breaks {
+                &mut exits.breaks
+            } else {
+                &mut exits.continues
+            };
+            states.push(self.budget, state)?;
+        }
+        work.flow = Flow::Diverged;
+        Ok(())
+    }
+
+    fn start_map_literal(
+        &mut self,
+        pairs: &[(ExprId, ExprId)],
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        for (key, value) in pairs.iter().rev() {
+            self.budget.work(1)?;
+            work.push(|| Frame::Consume(*value))?;
+            work.push(|| Frame::Consume(*key))?;
+        }
+        for (key, value) in pairs.iter().rev() {
+            self.budget.work(1)?;
+            work.push(|| Frame::Expr(*value, Use::Value))?;
+            work.push(|| Frame::Expr(*key, Use::Value))?;
+        }
         Ok(())
     }
 
@@ -448,28 +474,6 @@ impl<'budget> Walk<'budget> {
             spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
             body: std::mem::replace(&mut self.body, self.ast.expr(body).span),
         })
-    }
-
-    fn start_loop_exit(
-        &mut self,
-        breaks: bool,
-        span: Span,
-        work: &mut Work<'budget>,
-    ) -> Result<()> {
-        let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
-        self.record_drops(span, if breaks { floors.0 } else { floors.1 })?;
-        if !self.loop_exits.is_empty() {
-            let state = self.state.copy_in(self.budget)?;
-            let exits = self.loop_exits.last_mut().expect("an enclosing loop");
-            let states = if breaks {
-                &mut exits.breaks
-            } else {
-                &mut exits.continues
-            };
-            states.push(self.budget, state)?;
-        }
-        work.flow = Flow::Diverged;
-        Ok(())
     }
 }
 

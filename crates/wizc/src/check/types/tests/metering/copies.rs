@@ -334,7 +334,6 @@ fn copy_charges_nodes_frames_vector_slots_and_box_ownership() {
         |ty| assert_eq!(ty, Ty::Int),
     );
     let list = Ty::List(Box::new(Ty::Int));
-    // Construction and every temporary owner fit this exact combined bill.
     boundary(
         17,
         456,

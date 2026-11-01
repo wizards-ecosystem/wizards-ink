@@ -3,10 +3,17 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
-use crate::check::transaction::retire::{self, FixedRetirement, Retirement, add, admit};
-use crate::compiler_control::materialize::{reserve_map, reserve_vec};
+use crate::ast::ExprId;
+use crate::check::transaction::retire::{
+    self, FixedRetirement, Retirement, TransferredVec, add, admit,
+};
+use crate::check::types::Ty;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map, reserve_vec};
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
 
-use super::*;
+use super::Drop;
 
 pub(super) type Result<T> = std::result::Result<T, CompilerError>;
 
@@ -250,8 +257,7 @@ impl MovedPaths {
         Ok(false)
     }
 
-    /// Forgets every moved part at or below `path`, which a whole replacement
-    /// restores.
+    /// Forgets every moved part at or below `path`, which a whole replacement restores.
     pub(super) fn remove_below(&mut self, budget: &dyn Budget, path: &[u32]) -> Result<()> {
         let mut index = 0;
         while index < self.entries.len() {
@@ -360,8 +366,7 @@ pub(super) enum Ownership {
         at: Span,
     },
     Borrowed,
-    /// A `read` parameter: the caller owns it, so this frame never moves or
-    /// cleans it.
+    /// A `read` parameter: the caller owns it, so this frame never moves or cleans it.
     Read,
 }
 

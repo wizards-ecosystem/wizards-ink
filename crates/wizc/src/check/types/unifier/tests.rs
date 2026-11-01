@@ -12,12 +12,11 @@ use std::fmt::Debug;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::materialize::Controlled;
+use crate::check::types::*;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,
 };
-
-use super::super::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Stop {

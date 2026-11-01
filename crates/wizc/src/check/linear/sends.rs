@@ -1,12 +1,14 @@
-//! The `large-send` lint ([ADR-0132]): a channel send of a bound value whose
-//! type has no size bound may copy it, because the sender can keep using it.
+//! The `large-send` lint ([ADR-0132]) on channel sends that may copy an unbounded value.
 
-use crate::check::ArgSource;
-use crate::check::types::with_display_in;
+use crate::ast::{ExprId, ExprKind};
+use crate::check::transaction::retire;
+use crate::check::types::{Ty, with_display_in};
 use crate::check::world::Builtin;
+use crate::check::{ArgSource, CallTarget};
+use crate::diagnostics::Severity;
 
 use super::storage::Result;
-use super::*;
+use super::{Walk, owned_vec, pop_scalar, push_scalar};
 
 impl<'budget> Walk<'budget> {
     pub(super) fn lint_send(&mut self, call: ExprId) -> Result<()> {
@@ -59,8 +61,7 @@ impl<'budget> Walk<'budget> {
         self.diagnostics.push(self.budget, diagnostic)
     }
 
-    /// Whether the sender may still read what it sends: the send repeats in a
-    /// loop, sends a path, or the name is written again later in the body.
+    /// Whether the sender may still read what it sends: a loop, a path, or a later write of the name.
     fn used_again(&self, payload: ExprId, call: ExprId) -> Result<bool> {
         if !self.loop_floors.is_empty() {
             return Ok(true);
@@ -81,8 +82,7 @@ impl<'budget> Walk<'budget> {
         Ok(false)
     }
 
-    /// Whether a value of `ty` can hold any number of values: a collection,
-    /// `Bytes`, or a nominal type that contains one or contains itself.
+    /// Whether a value of `ty` can hold any number of values: a collection, `Bytes`, or a nominal type with one.
     fn unbounded(&self, ty: &'budget Ty) -> Result<bool> {
         let mut frames: Vec<(&'budget [Ty], usize)> = owned_vec(self.budget)?;
         let mut frame_capacity = 0;
