@@ -31,6 +31,8 @@ enum Step {
     Field(u32),
     /// An element named by an index register unchanged since, or by no known register.
     Element(Option<Reg>),
+    /// A slice window named by a range register unchanged since.
+    Window(Reg),
 }
 
 /// Elements a consuming iteration may already have taken.
@@ -490,11 +492,14 @@ impl Places {
 
     fn index_changed(&mut self, reg: Reg, cursor: fn(Cursor, Reg) -> Cursor) {
         for holes in self.owners.values_mut() {
-            let element = Step::Element(Some(reg));
-            if holes.paths.iter().any(|path| path.contains(&element)) {
+            if holes
+                .paths
+                .iter()
+                .any(|path| path.iter().any(|step| names(*step, reg)))
+            {
                 holes.paths = std::mem::take(&mut holes.paths)
                     .into_iter()
-                    .map(|path| forget_element(path, element))
+                    .map(|path| forget_element(path, reg))
                     .collect();
             }
             if let Some(current) = holes.cursor {
@@ -649,7 +654,7 @@ fn steps(path: &[Proj]) -> Vec<Step> {
         .map(|proj| match *proj {
             Proj::Field(field) => Step::Field(field),
             Proj::Index(reg) | Proj::Key(reg) => Step::Element(Some(reg)),
-            Proj::Slice(_) => Step::Element(None),
+            Proj::Slice(reg) => Step::Window(reg),
         })
         .collect()
 }
@@ -663,6 +668,7 @@ fn relation(access: &[Step], hole: &[Step]) -> Relation {
             }
             (Step::Field(_), Step::Field(_)) => {}
             (Step::Element(Some(access)), Step::Element(Some(hole))) if access == hole => {}
+            (Step::Window(access), Step::Window(hole)) if access == hole => {}
             _ => exact = false,
         }
     }
@@ -691,9 +697,13 @@ fn project_paths(
     Ok(())
 }
 
-fn forget_element(mut path: Vec<Step>, element: Step) -> Vec<Step> {
+fn names(step: Step, reg: Reg) -> bool {
+    matches!(step, Step::Element(Some(named)) | Step::Window(named) if named == reg)
+}
+
+fn forget_element(mut path: Vec<Step>, reg: Reg) -> Vec<Step> {
     for step in &mut path {
-        if *step == element {
+        if names(*step, reg) {
             *step = Step::Element(None);
         }
     }

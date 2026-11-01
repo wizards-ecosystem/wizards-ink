@@ -421,6 +421,53 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
 }
 
 #[test]
+fn a_slice_window_refills_only_through_the_same_unchanged_register() {
+    let valid = || {
+        program(
+            6,
+            4,
+            vec![
+                Op::Load(4, Operand::at(Root::Local(0), 1, Mode::Move)),
+                Op::WritePath(
+                    Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    Operand::local(4, Mode::Copy),
+                ),
+                Op::ReadPath(5, Operand::at(Root::Local(0), 0, Mode::Copy)),
+                Op::Return(5),
+            ],
+            vec![
+                vec![Proj::Slice(1), Proj::Index(2)],
+                vec![Proj::Slice(3), Proj::Index(2)],
+            ],
+        )
+    };
+    assert_eq!(check(&valid()), Ok(()));
+
+    let mut other_window = valid();
+    other_window.bodies[0].code[1] = Op::WritePath(
+        Place {
+            root: Root::Local(0),
+            path: 2,
+        },
+        Operand::local(4, Mode::Copy),
+    );
+    refuses(&other_window, 0, 2, HOLE);
+
+    let mut changed_range = valid();
+    changed_range.bodies[0].code.insert(1, Op::Unit(1));
+    changed_range.bodies[0] = body(6, 4, changed_range.bodies[0].code.clone());
+    refuses(&changed_range, 0, 3, HOLE);
+
+    let mut possibly_same_window = valid();
+    possibly_same_window.bodies[0].code[1] =
+        Op::ReadPath(5, Operand::at(Root::Local(0), 2, Mode::Copy));
+    refuses(&possibly_same_window, 0, 1, HOLE);
+}
+
+#[test]
 fn consuming_iteration_takes_only_elements_past_its_cursor() {
     assert_eq!(check(&consuming_loop(Op::Release(0))), Ok(()));
 

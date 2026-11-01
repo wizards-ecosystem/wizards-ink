@@ -1236,6 +1236,24 @@ fn mutating_iteration_unwinds_a_taken_resource_without_writeback() {
 }
 
 #[test]
+fn mutating_iteration_commits_through_a_slice_window() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/mutating_iteration_commits_through_a_slice_window-01.wzi"
+        ),
+        "[1, 0, 0, 4]\n[9, 2, 3, 4]\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/mutating_iteration_commits_through_a_slice_window-02.wzi"
+        ),
+        "renamed\nclosed renamed\nclosed renamed\nclosed a\n",
+        Some("panic: stop"),
+    );
+}
+
+#[test]
 fn mutating_iteration_writes_resource_elements_back_on_function_exits() {
     assert_eq!(
         output(include_str!(
