@@ -5,18 +5,16 @@ use crate::execution::{FailureCause, FailureSite};
 use crate::interp::heap::{TaskActivation, TaskContext};
 use crate::interp::value::{Capture, Value};
 use crate::interp::{StackEntry, heap};
+use crate::native::{NativeChunk, NativeSlot, NativeValue};
 use crate::runtime::RuntimeDriver;
-use crate::runtime::observations::CrossingSite;
+use crate::runtime::observations::{CrossingSite, NativeTransition};
 use crate::vm::code::{BodyId, Callee, Op, Reg, resume_plan};
 
 use super::tasks::{PendingNativeTask, PreparedTask, SchedulerTaskHandle, TaskState};
 use super::{FUEL, Ret, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn step_native(&mut self, index: usize) -> Trap<Option<Value>> {
-        use crate::native::NativeChunk;
-
         let mut state = self.frames[index]
             .native
             .take()
@@ -64,7 +62,7 @@ impl Vm<'_> {
                 Ok(None)
             }
             NativeChunk::Returned(value) => {
-                let value = native_value(value);
+                let value = value.into_guest();
                 let writebacks = self.frames[index].writebacks as usize;
                 if state.owns_nothing() && self.program.writebacks[writebacks].is_empty() {
                     self.frames[index].native_resident = false;
@@ -110,10 +108,7 @@ impl Vm<'_> {
         }
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn import_native(&mut self, index: usize) {
-        use crate::native::NativeValue;
-
         debug_assert!(self.frames[index].native.is_none());
         let (body, base, pc) = {
             let frame = &self.frames[index];
@@ -212,7 +207,6 @@ impl Vm<'_> {
 
     /// Hands a resident native continuation to VM frames, so an unwind or failure site sees them
     /// all.
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn export_resident_native(&mut self) {
         if let Some(index) = self.frames.len().checked_sub(1)
             && self.frames[index].native_resident
@@ -222,7 +216,6 @@ impl Vm<'_> {
         }
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn export_native(&mut self, index: usize) -> usize {
         assert_eq!(
             index + 1,
@@ -323,9 +316,8 @@ impl Vm<'_> {
         self.frames.len() - 1
     }
 
-    /// Runs a native closure task's first chunk before it has a frame; `false` when that finished
+    /// A native closure task's first chunk, run before it has a frame; `false` when that finished
     /// the task.
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn start_native_task(&mut self, id: usize, pending: PendingNativeTask) -> bool {
         let cancelling = self.task(id).cancelling;
         // A drop in the first chunk defers to the child's own queue under the turn budget.
@@ -351,7 +343,7 @@ impl Vm<'_> {
             let chunk = native
                 .run_chunk(&mut state, &mut self.task_mut(id).depth, key, fuel)
                 .expect("native closure eligibility and execution agree");
-            let returned = matches!(chunk, (crate::native::NativeChunk::Returned(_), _))
+            let returned = matches!(chunk, (NativeChunk::Returned(_), _))
                 && state.owns_nothing()
                 && !state.has_started_tasks();
             if span.is_some() {
@@ -362,7 +354,7 @@ impl Vm<'_> {
                 }));
             }
             drop(span);
-            if let (crate::native::NativeChunk::Returned(value), left) = chunk
+            if let (NativeChunk::Returned(value), left) = chunk
                 && returned
             {
                 self.observe_transition(
@@ -380,7 +372,7 @@ impl Vm<'_> {
                     .expect("a child reserves its root before publication");
                 root.retire(&mut self.task_mut(id).depth);
                 native.keep_closure_state(state);
-                self.complete_task(native_value(value));
+                self.complete_task(value.into_guest());
                 return false;
             }
             started = Some((state, entry, chunk));
@@ -388,7 +380,7 @@ impl Vm<'_> {
         let captures = pending
             .captures
             .into_iter()
-            .map(|value| Capture::Snapshot(native_value(value)))
+            .map(|value| Capture::Snapshot(value.into_guest()))
             .collect();
         self.enter_task(pending.body, captures, pending.site);
         if let Some((state, entry, chunk)) = started {
@@ -409,7 +401,6 @@ impl Vm<'_> {
     }
 
     /// Registers the tasks a chunk started, in order, before the VM acts on the chunk.
-    #[cfg(not(target_family = "wasm"))]
     fn register_started_tasks(&mut self, state: &mut crate::native::NativeState) {
         for task in state.take_started_tasks() {
             let caller = self.program.body(task.caller_body);
@@ -434,15 +425,11 @@ impl Vm<'_> {
         }
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn observe_native_transition(
         &mut self,
         state: &crate::native::NativeState,
-        chunk: &crate::native::NativeChunk,
+        chunk: &NativeChunk,
     ) {
-        use crate::native::NativeChunk;
-        use crate::runtime::observations::NativeTransition;
-
         let transition = match chunk {
             NativeChunk::Spawn { .. } => NativeTransition::Spawn,
             NativeChunk::Yielded => NativeTransition::Yielded,
@@ -466,7 +453,6 @@ impl Vm<'_> {
             });
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn spawn_from_native(
         &mut self,
         index: usize,
@@ -500,14 +486,12 @@ impl Vm<'_> {
         Ok(None)
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn export_state(&mut self, index: usize, state: crate::native::NativeState) -> usize {
         self.frames[index].native = Some(state);
         self.export_native(index)
     }
 
     /// Keeps a continuation that will resume natively on its frame across the scheduler's turn.
-    #[cfg(not(target_family = "wasm"))]
     fn keep_native(&mut self, index: usize, state: crate::native::NativeState) {
         let frame = &mut self.frames[index];
         frame.pc = state.root_pc() as usize;
@@ -515,12 +499,10 @@ impl Vm<'_> {
         frame.native_resident = true;
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn finish_frame(&mut self, value: Value) -> Trap<Value> {
         self.finish_frame_slot(Slot::from_value(value))
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn native_resource_limit(
         &mut self,
         index: usize,
@@ -548,16 +530,13 @@ impl Vm<'_> {
         Err(failure)
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn export_slots(
         &mut self,
         base: usize,
-        slots: Vec<crate::native::NativeSlot>,
+        slots: Vec<NativeSlot>,
         offset: usize,
         bases: &[usize],
     ) {
-        use crate::native::{NativeSlot, NativeValue};
-
         for (reg, slot) in slots.into_iter().enumerate() {
             let value = match slot {
                 NativeSlot::Opaque => {
@@ -577,7 +556,6 @@ impl Vm<'_> {
         }
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn restore_active_plan(&mut self) {
         let active = self.frames.last_mut().expect("an exported continuation");
         active.plan = self
@@ -590,7 +568,6 @@ impl Vm<'_> {
         active.taken.clear();
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn native_site(
         &self,
         state: &crate::native::NativeState,
@@ -605,19 +582,22 @@ impl Vm<'_> {
         }
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn register_native_task(
         &mut self,
         prepared: PreparedTask,
         body: BodyId,
-        captures: Vec<crate::native::NativeValue>,
+        captures: Vec<NativeValue>,
         handle: crate::native::NativePendingHandle,
         linear: bool,
         site: Site,
     ) {
         for capture in &captures {
-            self.observe_crossing(CrossingSite::Spawn, &native_value(*capture), 0);
+            self.observe_crossing(CrossingSite::Spawn, &capture.into_guest(), 0);
         }
+        let heap = !self
+            .native
+            .expect("a native task requires a native program")
+            .supports_closure(body, &captures);
         let state = TaskState::ReadyNative(PendingNativeTask {
             body,
             captures,
@@ -630,18 +610,6 @@ impl Vm<'_> {
                 SchedulerTaskHandle::Compact(handle)
             }
         };
-        let TaskState::ReadyNative(pending) = &state else {
-            unreachable!("a native task starts ready")
-        };
-        let heap = !self
-            .native
-            .expect("a native task requires a native program")
-            .supports_closure(pending.body, &pending.captures);
         self.register_task_state(prepared, state, handle, linear, heap);
     }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn native_value(value: crate::native::NativeValue) -> Value {
-    value.into_guest()
 }

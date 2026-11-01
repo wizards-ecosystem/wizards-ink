@@ -2,14 +2,14 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use crate::check::types::ModuleId;
-use crate::check::world;
+use crate::check::world::Builtin;
 use crate::execution::{CallOwnership, FailureCause};
 use crate::interp::Panic;
 use crate::interp::value::{ChanSender, ChanState, Heap, TaskResult, Value};
 use crate::runtime::observations::CrossingSite;
 use crate::span::Span;
 
-use super::calls::blocking;
+use super::calls::scheduling;
 use super::tasks::{TaskResume, WaitReason, WaitToken};
 use super::{DeliveryTarget, Site, Trap, Vm};
 
@@ -17,27 +17,26 @@ const DEADLOCK: &str = "every task is blocked: the program cannot make progress"
 const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
 
 impl Vm<'_> {
-    /// `Some` when the builtin is a scheduling primitive; `Ok(None)` inside means the thread parked
+    /// `Some` when the builtin is a scheduling primitive; `Ok(None)` inside means the task parked
     /// and the instruction will run again.
     pub(super) fn concurrency(
         &mut self,
-        kind: world::Builtin,
+        kind: Builtin,
         args: &[Value],
         site: Site,
     ) -> Option<Trap<Option<Value>>> {
-        use world::Builtin as B;
-        if !blocking(kind) {
+        if !scheduling(kind) {
             return None;
         }
         if let Some(panic) = self.pending_failure(site) {
             return Some(Err(panic));
         }
         match kind {
-            B::TaskJoin => Some(self.join_task(&args[0], site)),
-            B::ChanNew => Some(self.new_chan(&args[0], site)),
-            B::ChanSend => Some(self.chan_send(&args[0], args[1].clone(), site)),
-            B::ChanReceive => Some(self.chan_receive(&args[0], site)),
-            B::ChanClose => {
+            Builtin::TaskJoin => Some(self.join_task(&args[0], site)),
+            Builtin::ChanNew => Some(self.new_chan(&args[0], site)),
+            Builtin::ChanSend => Some(self.chan_send(&args[0], args[1].clone(), site)),
+            Builtin::ChanReceive => Some(self.chan_receive(&args[0], site)),
+            Builtin::ChanClose => {
                 self.chan_close(&args[0]);
                 Some(Ok(Some(Value::unit())))
             }

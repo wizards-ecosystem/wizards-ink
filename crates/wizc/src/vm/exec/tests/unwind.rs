@@ -256,7 +256,7 @@ fn slot_reads_and_entry_cleanup_preserve_the_owning_storage() {
         assert!(matches!(moved, Slot::Int(9)));
         assert!(matches!(*cell.borrow(), Value::Unit));
         assert!(matches!(vm.regs[2], Slot::Cell(_)));
-        vm.write_slot_slot(0, 2, Slot::Int(11));
+        vm.write_slot(0, 2, Slot::Int(11));
         assert!(matches!(vm.read_reg(0, 2), Value::Int(11)));
     })
     .join()

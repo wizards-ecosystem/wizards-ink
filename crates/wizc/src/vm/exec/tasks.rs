@@ -39,7 +39,7 @@ pub(super) struct PendingNativeTask {
     pub(super) stack: Rc<Vec<StackEntry>>,
 }
 
-/// Where a live scheduler slot is; a finished thread's answer moved into the handle callers hold.
+/// Where a live scheduler slot is; a finished task's answer moved into the handle callers hold.
 pub(super) enum TaskState {
     Running,
     ReadyStart(PendingTask),
@@ -133,9 +133,9 @@ pub(super) struct Task {
     pub(super) scope: Option<usize>,
     /// Scopes this task has opened, innermost last.
     pub(super) open: Vec<usize>,
-    /// Threads parked in `join()` on this one.
+    /// Tasks parked in `join()` on this one.
     pub(super) joiners: VecDeque<TaskKey>,
-    /// This thread's place in its scope's ledger.
+    /// This task's place in its scope's ledger.
     pub(super) child_slot: usize,
     pub(super) resume: Option<TaskResume>,
     pub(super) observation_wait: u64,
@@ -238,7 +238,7 @@ impl ScopeResult {
 }
 
 /// One `scope { }` block. A retiring child clears its own place, and holes are compacted once they
-/// outnumber the threads still in the ledger, which keeps cancellation's order and the memory
+/// outnumber the tasks still in the ledger, which keeps cancellation's order and the memory
 /// bounded.
 pub(super) struct Scope {
     pub(super) owner: TaskKey,
@@ -268,7 +268,7 @@ impl Scope {
         }
     }
 
-    /// Takes the delivered results no join took, in spawn order.
+    /// The delivered results no join took, in spawn order.
     pub(super) fn finished_results(&mut self) -> Vec<Value> {
         let mut finished = Vec::new();
         self.results.retain(|result| {
@@ -282,7 +282,7 @@ impl Scope {
         finished
     }
 
-    /// Takes every result no join took, in spawn order; a join after this fails.
+    /// Every result no join took, in spawn order; a join after this fails.
     pub(super) fn exit_results(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.results)
             .iter()
@@ -411,11 +411,11 @@ impl Vm<'_> {
             global_cancel: false,
             deadlocked: false,
         });
-        let s = self.scope_mut(scope);
-        s.keep_result(ScopeResult { handle, linear });
-        s.children.push(Some(key));
-        let slot = s.children.len() - 1;
-        s.live += 1;
+        let entry = self.scope_mut(scope);
+        entry.keep_result(ScopeResult { handle, linear });
+        entry.children.push(Some(key));
+        let slot = entry.children.len() - 1;
+        entry.live += 1;
         self.task_mut(id).child_slot = slot;
         debug_assert_eq!(self.current, parent);
         self.enqueue_ready(id);
@@ -470,7 +470,7 @@ impl Vm<'_> {
         self.free_scopes.insert(id);
     }
 
-    /// Leaves the innermost scope once its tasks finish; `false` means the thread parked and the op
+    /// Leaves the innermost scope once its tasks finish; `false` means the task parked and the op
     /// will run again.
     pub(super) fn close_scope(&mut self, site: Site) -> Trap<bool> {
         if let Some(panic) = self.pending_failure(site) {
@@ -502,7 +502,7 @@ impl Vm<'_> {
                 .any(|scope| self.scope(*scope).failure.is_some())
     }
 
-    /// A scope whose child failed raises at its owner's next checkpoint, so a thread parked
+    /// A scope whose child failed raises at its owner's next checkpoint, so a task parked
     /// elsewhere learns of it.
     pub(super) fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
         if std::mem::take(&mut self.task_mut(self.current).deadlocked) {
@@ -514,10 +514,10 @@ impl Vm<'_> {
         }
         let open = self.task(self.current).open.clone();
         let floor = self.cleanup_floor().min(open.len());
-        let hit = open[floor..]
+        let Some(failed) = open[floor..]
             .iter()
-            .position(|scope| self.scope(*scope).failure.is_some());
-        if hit.is_none() {
+            .position(|scope| self.scope(*scope).failure.is_some())
+        else {
             self.observe_transition(
                 self.current_key(),
                 crate::runtime::observations::Kind::ScopeFailureCheckpoint {
@@ -534,15 +534,17 @@ impl Vm<'_> {
                 );
             }
             return None;
-        }
-        let hit = floor + hit.expect("the index of a failed scope");
+        };
+        let failed = floor + failed;
         // Leaving through a failed scope abandons everything nested in it.
-        for scope in &open[hit..] {
+        for scope in &open[failed..] {
             for child in self.scope(*scope).living_children() {
                 self.cancel_task(child);
             }
         }
-        let deferred = open[hit..].iter().any(|scope| self.scope(*scope).live > 0);
+        let deferred = open[failed..]
+            .iter()
+            .any(|scope| self.scope(*scope).live > 0);
         self.observe_transition(
             self.current_key(),
             crate::runtime::observations::Kind::ScopeFailureCheckpoint {
@@ -566,11 +568,14 @@ impl Vm<'_> {
             return None;
         }
         // The unwind leaves these scopes as their frames go, like any other exit.
-        self.scope_mut(open[hit]).failure.take().map(|mut failure| {
-            failure.unwind_module = site.module;
-            failure.unwind_span = site.span;
-            failure
-        })
+        self.scope_mut(open[failed])
+            .failure
+            .take()
+            .map(|mut failure| {
+                failure.unwind_module = site.module;
+                failure.unwind_span = site.span;
+                failure
+            })
     }
 
     pub(super) fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
@@ -643,7 +648,7 @@ impl Vm<'_> {
         }
     }
 
-    /// Makes a parked task ready without what it waits for; `false` when it was not parked.
+    /// A parked task made ready without what it waits for; `false` when it was not parked.
     pub(super) fn abandon_wait(&mut self, key: TaskKey) -> bool {
         let state = {
             let task = self.task_by_key_mut(key).expect("the task stays live");
@@ -819,7 +824,7 @@ impl Vm<'_> {
         if let Some(heap) = &mut task.heap {
             heap.finish();
         }
-        // Pay a budget here too, so the queue drains at the rate threads retire.
+        // Pay a budget here too, so the queue drains at the rate tasks retire.
         drain_deferred(DEFERRED_DROP_BUDGET);
         self.free_tasks.insert(id);
     }

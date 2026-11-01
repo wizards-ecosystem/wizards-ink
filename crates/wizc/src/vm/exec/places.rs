@@ -386,24 +386,20 @@ impl Vm<'_> {
             // A slice is a value window; writeback replaces the selected range.
             (Proj::Slice(range), Value::List(items)) => {
                 let len = items.len();
-                let (a, b) = self.slice_bounds(base, *range, len, site)?;
-                if rest.is_empty() {
-                    let selected = items.as_mut_slice()[a..b]
-                        .iter_mut()
-                        .map(|value| std::mem::replace(value, Value::unit()))
-                        .collect();
-                    return Ok(Value::List(WzList::new(selected)));
-                }
-                let selected = items.as_mut_slice()[a..b]
+                let (start, end) = self.slice_bounds(base, *range, len, site)?;
+                let selected = items.as_mut_slice()[start..end]
                     .iter_mut()
                     .map(|value| std::mem::replace(value, Value::unit()))
                     .collect();
+                if rest.is_empty() {
+                    return Ok(Value::List(WzList::new(selected)));
+                }
                 let mut inner = Value::List(WzList::new(selected));
                 let taken = self.take_projected(&mut inner, rest, base, site);
                 let Value::List(segment) = inner else {
                     unreachable!("a slice window stays a list")
                 };
-                items.replace_range(a..b, segment);
+                items.replace_range(start..end, segment);
                 taken
             }
             (proj, value) => unreachable!("{proj:?} through {value:?} survived checking"),
@@ -562,20 +558,20 @@ impl Vm<'_> {
             }
             (Proj::Slice(range), Value::List(items)) => {
                 let len = items.len();
-                let (a, b) = self.slice_bounds(base, *range, len, site)?;
+                let (start, end) = self.slice_bounds(base, *range, len, site)?;
                 if rest.is_empty() {
                     let Value::List(segment) = new.take().expect("a write has a value") else {
                         unreachable!("slice assignment type survived checking")
                     };
-                    items.replace_range(a..b, segment);
+                    items.replace_range(start..end, segment);
                     return Ok(());
                 }
-                let mut inner = Value::List(items.slice(a, b));
+                let mut inner = Value::List(items.slice(start, end));
                 self.write_projected(&mut inner, rest, new, base, site)?;
                 let Value::List(segment) = inner else {
                     unreachable!("a slice window stays a list")
                 };
-                items.replace_range(a..b, segment);
+                items.replace_range(start..end, segment);
                 Ok(())
             }
             (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
@@ -609,7 +605,6 @@ impl Vm<'_> {
     }
 
     fn remove_vacancy(&self, root: &mut Value, path: &[Proj], base: usize, site: Site) -> Trap<()> {
-        use crate::interp::value::ValueProjection;
         let invalid =
             || self.raise_boxed(site.module, site.span, "invalid list vacancy".to_string());
         let mut resolved = Vec::with_capacity(path.len());

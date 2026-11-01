@@ -244,8 +244,8 @@ pub(super) fn op_is_native(
         return true;
     }
     match op {
-        Op::Cleanup(dst, plan) => {
-            local(dst) && {
+        Op::Cleanup(scratch, plan) => {
+            local(scratch) && {
                 let plan = &program.cleanups[plan as usize];
                 plan.vacancies.is_empty() && plan.entries.iter().all(|drop| local(drop.slot))
             }

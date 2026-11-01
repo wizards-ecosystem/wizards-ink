@@ -173,7 +173,7 @@ impl Vm<'_> {
                 .contains(&index)
             {
                 let value = self.materialize(slot);
-                self.write_slot(base, index, value);
+                self.write_slot_value(base, index, value);
             } else {
                 self.regs[base + index as usize] = slot;
             }
@@ -208,21 +208,21 @@ impl Vm<'_> {
         failure
     }
 
-    pub(super) fn write_slot_slot(&mut self, base: usize, slot: u32, held: Slot) {
-        let is_cell = self
+    pub(super) fn write_slot(&mut self, base: usize, reg: Reg, held: Slot) {
+        let cell = self
             .frames
             .last()
-            .is_some_and(|frame| frame.base == base && frame.cells.contains(&slot));
-        if is_cell {
+            .is_some_and(|frame| frame.base == base && frame.cells.contains(&reg));
+        if cell {
             let value = self.materialize(held);
-            let entry = &mut self.regs[base + slot as usize];
+            let entry = &mut self.regs[base + reg as usize];
             match entry {
                 Slot::Cell(cell) => *cell.borrow_mut() = value,
                 _ => *entry = Slot::Cell(Heap::new(RefCell::new(value))),
             }
             return;
         }
-        let entry = &mut self.regs[base + slot as usize];
+        let entry = &mut self.regs[base + reg as usize];
         *entry = held;
     }
 
@@ -513,13 +513,13 @@ impl Vm<'_> {
         }
     }
 
-    /// Moves a value out of a register the compiler knows is dead, leaving a hole.
+    /// A value moved out of a register the compiler knows is dead, leaving a hole.
     pub(super) fn take_reg(&mut self, base: usize, reg: Reg) -> Value {
         let slot = self.move_reg(base, reg);
         self.materialize(slot)
     }
 
-    /// Takes a cleanup owner out of its place, emptying a captured cell: a copy left beside the
+    /// A cleanup owner taken out of its place, emptying a captured cell: a copy left beside the
     /// value would hand `close` a second reference the interpreter never makes.
     pub(super) fn take_cleanup_reg(&mut self, base: usize, reg: Reg) -> Value {
         let at = base + reg as usize;
@@ -542,13 +542,13 @@ impl Vm<'_> {
     }
 
     pub(super) fn take_root_slot(&mut self, frame: usize, root: Root) -> Slot {
-        let f = &mut self.frames[frame];
+        let owner = &mut self.frames[frame];
         match root {
             Root::Local(slot) => {
-                let base = f.base;
+                let base = owner.base;
                 self.move_reg(base, slot)
             }
-            Root::Capture(index) => Slot::from_value(f.captures[index as usize].take()),
+            Root::Capture(index) => Slot::from_value(owner.captures[index as usize].take()),
         }
     }
 
@@ -557,10 +557,10 @@ impl Vm<'_> {
     }
 
     pub(super) fn read_root_slot(&self, frame: usize, root: Root) -> Slot {
-        let f = &self.frames[frame];
+        let owner = &self.frames[frame];
         match root {
-            Root::Local(slot) => self.clone_absolute_slot(f.base + slot as usize),
-            Root::Capture(index) => Slot::from_value(f.captures[index as usize].read()),
+            Root::Local(slot) => self.clone_absolute_slot(owner.base + slot as usize),
+            Root::Capture(index) => Slot::from_value(owner.captures[index as usize].read()),
         }
     }
 
@@ -572,7 +572,7 @@ impl Vm<'_> {
         let index = self.frames.len() - 1;
         let base = self.frames[index].base;
         match root {
-            Root::Local(root) => self.write_slot_slot(base, root, slot),
+            Root::Local(root) => self.write_slot(base, root, slot),
             Root::Capture(capture) => match &self.frames[index].captures[capture as usize] {
                 Capture::Cell(cell) => *cell.borrow_mut() = self.materialize(slot),
                 Capture::Snapshot(_) => unreachable!("the checker rejects snapshot mutation"),
@@ -593,21 +593,7 @@ impl Vm<'_> {
                 .get(..slots)
                 .expect("a resumed main has one register per logical local")
                 .iter()
-                .map(|slot| match slot {
-                    Slot::Uninit => None,
-                    Slot::Int(value) => Some(Value::Int(*value)),
-                    Slot::Float(value) => Some(Value::Float(*value)),
-                    Slot::Bool(value) => Some(Value::Bool(*value)),
-                    Slot::Unit => Some(Value::Unit),
-                    Slot::Direct(value) => Some(value.clone()),
-                    #[cfg(not(target_family = "wasm"))]
-                    Slot::Native(value) => Some(value.clone().into_value()),
-                    Slot::Cell(cell) => Some(cell.borrow().clone()),
-                    Slot::Borrowed(owner) => Some(self.read_absolute(*owner)),
-                    Slot::BorrowedPlace { owner, path } => {
-                        Some(self.read_borrowed_place(*owner, path))
-                    }
-                })
+                .map(|slot| (!matches!(slot, Slot::Uninit)).then(|| self.slot_value(slot)))
                 .collect();
             self.saved_main = Some(MainState { slots });
         }
@@ -624,7 +610,7 @@ impl Vm<'_> {
         frame
     }
 
-    fn write_slot(&mut self, base: usize, slot: u32, value: Value) {
-        self.write_slot_slot(base, slot, Slot::from_value(value));
+    fn write_slot_value(&mut self, base: usize, reg: Reg, value: Value) {
+        self.write_slot(base, reg, Slot::from_value(value));
     }
 }

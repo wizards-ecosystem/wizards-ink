@@ -194,8 +194,8 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
         Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Return(reg) | Op::Panic(reg) => {
             flow.read(reg);
         }
-        Op::Cleanup(reg, cleanup) => {
-            flow.define(reg);
+        Op::Cleanup(scratch, cleanup) => {
+            flow.define(scratch);
             for drop in &tables.cleanups[cleanup as usize].entries {
                 flow.read(drop.slot);
             }

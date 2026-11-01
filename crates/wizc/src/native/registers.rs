@@ -289,7 +289,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::ReadPath(..)
         | Op::WritePath(..) => place_op_regs(op, program),
         Op::Call(..) => call_regs(op, program),
-        Op::Cleanup(dst, plan) => std::iter::once(dst)
+        Op::Cleanup(scratch, plan) => std::iter::once(scratch)
             .chain(
                 program.cleanups[plan as usize]
                     .entries

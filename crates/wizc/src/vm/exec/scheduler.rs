@@ -1,4 +1,4 @@
-use crate::check::world;
+use crate::check::world::Builtin;
 use crate::execution::CallAdmission;
 use crate::interp::heap;
 use crate::interp::value::{TaskKey, Value, drain_deferred};
@@ -64,12 +64,11 @@ impl Vm<'_> {
                     if self.current == 0 {
                         return Ok(value);
                     }
-                    let site = root_site;
                     if self.task(self.current).cancelling {
-                        let panic = self.cancellation(site);
+                        let panic = self.cancellation(root_site);
                         self.fail_task(panic)?;
                     } else {
-                        self.finish_task(value, site)?;
+                        self.finish_task(value, root_site)?;
                     }
                 }
                 Ok(_) => {}
@@ -112,11 +111,11 @@ impl Vm<'_> {
     }
 
     pub(super) fn task(&self, id: usize) -> &Task {
-        self.tasks[id].as_ref().expect("a live thread")
+        self.tasks[id].as_ref().expect("a live task")
     }
 
     pub(super) fn task_mut(&mut self, id: usize) -> &mut Task {
-        self.tasks[id].as_mut().expect("a live thread")
+        self.tasks[id].as_mut().expect("a live task")
     }
 
     pub(super) fn current_key(&self) -> TaskKey {
@@ -145,7 +144,7 @@ impl Vm<'_> {
         self.scopes[id].as_mut().expect("an open scope")
     }
 
-    /// Re-runs the current instruction when this thread wakes.
+    /// Re-runs the current instruction when this task wakes.
     pub(super) fn retry(&mut self) {
         self.frames.last_mut().expect("a frame").pc -= 1;
     }
@@ -334,12 +333,12 @@ impl Vm<'_> {
                 TaskState::ReadyNative(pending) => Some((pending.body, 0)),
                 _ => None,
             }
-            .map(|(id, pc)| {
-                let body = self.program.body(id);
+            .map(|(body_id, pc)| {
+                let body = self.program.body(body_id);
                 crate::runtime::observations::SourceSite {
                     module: body.module.0,
                     span: body.spans.get(pc).copied().unwrap_or(body.span),
-                    body: Some(id.0),
+                    body: Some(body_id.0),
                     pc: Some(pc as u32),
                 }
             });
@@ -622,7 +621,6 @@ impl Vm<'_> {
     }
 
     fn parked_in_handoff(&self) -> bool {
-        use world::Builtin as B;
         let Some(frame) = self.frames.last() else {
             return false;
         };
@@ -640,7 +638,7 @@ impl Vm<'_> {
         };
         matches!(
             self.checked.world.builtin(*id).kind,
-            B::TaskJoin | B::ChanSend | B::ChanReceive
+            Builtin::TaskJoin | Builtin::ChanSend | Builtin::ChanReceive
         )
     }
 

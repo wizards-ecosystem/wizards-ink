@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::check::world;
+use crate::check::world::Builtin;
 use crate::execution::{CallAdmission, CallOwnership};
 use crate::interp::builtins::{Host, RetainMask};
 use crate::interp::value::{Capture, ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
@@ -108,7 +108,7 @@ impl Vm<'_> {
             Callee::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
                 let retain = self.retained_call_args(frame, callee, start, count, writebacks);
-                let args = self.collect(base, start, count, blocking(kind));
+                let args = self.collect(base, start, count, scheduling(kind));
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let target = DeliveryTarget {
                         frame,
@@ -143,10 +143,10 @@ impl Vm<'_> {
             Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
             Callee::Value(reg) => {
                 let value = self.read_reg(base, reg);
-                // A blocking builtin behind a value parks and re-runs this
+                // A scheduling builtin behind a value parks and re-runs this
                 // instruction, so its argument window must survive the retry.
                 let restartable = matches!(&value, Value::Builtin(id)
-                    if blocking(self.checked.world.builtin(*id).kind));
+                    if scheduling(self.checked.world.builtin(*id).kind));
                 let retain = if matches!(&value, Value::Builtin(_)) {
                     self.retained_call_args(frame, callee, start, count, writebacks)
                 } else {
@@ -320,7 +320,7 @@ impl Vm<'_> {
     }
 
     /// Empties the argument window into the call, which keeps an argument uniquely held and `inout`
-    /// free. A blocking op parks by rewinding onto its own instruction, so its window survives to
+    /// free. A scheduling op parks by rewinding onto its own instruction, so its window survives to
     /// be read again.
     fn collect(&mut self, base: usize, start: Reg, count: u32, restartable: bool) -> Vec<Value> {
         (0..count)
@@ -574,12 +574,15 @@ impl Vm<'_> {
     }
 }
 
-/// Whether a builtin can park; waking re-runs the instruction, so each is written to be
-/// restartable.
-pub(super) fn blocking(kind: world::Builtin) -> bool {
-    use world::Builtin as B;
+/// Whether a builtin takes a failure checkpoint and may park; waking re-runs the instruction, so
+/// each is written to be restartable.
+pub(super) fn scheduling(kind: Builtin) -> bool {
     matches!(
         kind,
-        B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose
+        Builtin::TaskJoin
+            | Builtin::ChanNew
+            | Builtin::ChanSend
+            | Builtin::ChanReceive
+            | Builtin::ChanClose
     )
 }

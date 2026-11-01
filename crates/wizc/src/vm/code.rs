@@ -376,7 +376,7 @@ pub enum Op {
     /// Increments a proven-exclusive integer range index and jumps back.
     IncrementInt(Reg, u32),
     Return(Reg),
-    /// Structurally closes one reverse-lexical scope plan.
+    /// Scratch register, plan: structurally closes one reverse-lexical scope plan.
     Cleanup(Reg, u32),
 
     /// `dst`, first register of the run, how many.

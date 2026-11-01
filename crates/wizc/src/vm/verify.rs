@@ -641,8 +641,8 @@ impl BodyVerifier<'_> {
                 self.regs(&[left, right])?;
                 self.target(target)?;
             }
-            Op::Cleanup(reg, index) => {
-                self.reg(reg)?;
+            Op::Cleanup(scratch, index) => {
+                self.reg(scratch)?;
                 self.scope_plan(
                     index,
                     "a cleanup index names an existing plan",

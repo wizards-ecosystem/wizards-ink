@@ -81,7 +81,7 @@ pub(super) struct FrameUnwind {
     pub(super) retiring: Option<Reg>,
     pub(super) leaves: VecDeque<(FnId, Value)>,
     pub(super) observations: VecDeque<Option<u64>>,
-    pub(super) arg: u32,
+    pub(super) arg: Reg,
 }
 
 impl Vm<'_> {
@@ -402,7 +402,7 @@ impl Vm<'_> {
         }
     }
 
-    /// Runs one instruction of a close call the unwind is waiting for.
+    /// One instruction of a close call the unwind is waiting for.
     fn step_awaited_close(&mut self, owner_depth: usize) -> Trap<Option<Value>> {
         match self.step_instruction() {
             Ok(_) => Ok(None),
@@ -461,7 +461,7 @@ impl Vm<'_> {
     }
 
     /// Waits for every child to retire, then closes the results no join took before the frame's
-    /// older owners. `false` means the thread parked.
+    /// older owners. `false` means the task parked.
     fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
         if self.scope(scope).live > 0 {
             let parked = if self.nothing_can_run(Some(self.current_key())) {
@@ -558,7 +558,7 @@ impl Vm<'_> {
 
     /// Before a task's last frame goes, waits for a scope a deadlock detached while any task can
     /// run; children that still cannot run pass to this task's own scope. `None` means no detached
-    /// scope, `Some(false)` that the thread parked.
+    /// scope, `Some(false)` that the task parked.
     fn retire_detached_scope(&mut self, site: Site) -> Option<bool> {
         let current = self.current;
         let at = self
@@ -806,7 +806,7 @@ impl Vm<'_> {
         }
     }
 
-    /// Moves what the top frame's interrupted cleanup still owes onto the cursor unwinding it.
+    /// What the top frame's interrupted cleanup still owes, moved onto the cursor unwinding it.
     fn adopt_frame_cleanup(&mut self, cursor: &mut FrameUnwind, target_depth: usize) {
         let frame = self.frames.last_mut().expect("frame being unwound");
         let Some(cleanup) = frame.cleanup.take() else {
@@ -896,7 +896,7 @@ impl Vm<'_> {
         let leaves = self.retired_leaves();
         if !leaves.is_empty() {
             let base = self.frames.last().expect("frame being unwound").base;
-            let arg = (self.regs.len() - base) as u32;
+            let arg = (self.regs.len() - base) as Reg;
             self.regs.push(Slot::Uninit);
             self.queue_unwind_leaves(leaves, arg);
         }

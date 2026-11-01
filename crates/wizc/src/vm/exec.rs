@@ -191,7 +191,7 @@ pub struct Vm<'program> {
     stack: Rc<Vec<StackEntry>>,
     frames: Vec<Frame>,
     regs: Vec<Slot>,
-    /// Scheduler slots; a retired thread's slot is emptied and reused.
+    /// Scheduler slots; a retired task's slot is emptied and reused.
     tasks: Vec<Option<Task>>,
     task_generations: Vec<u64>,
     free_tasks: BTreeSet<usize>,
@@ -372,11 +372,11 @@ impl Vm<'_> {
         self.frames[index].pc += 1;
 
         match op {
-            Op::Int(dst, n) => self.set_int(base, dst, n),
-            Op::Float(dst, f) => self.set_float(
+            Op::Int(dst, value) => self.set_int(base, dst, value),
+            Op::Float(dst, value) => self.set_float(
                 base,
                 dst,
-                checked_float(f).expect("lowering admits only finite Float literals"),
+                checked_float(value).expect("lowering admits only finite Float literals"),
             ),
             Op::Number(dst, index) => {
                 let value = match self.program.numbers[index as usize] {
@@ -385,7 +385,7 @@ impl Vm<'_> {
                 };
                 self.set_reg(base, dst, value);
             }
-            Op::Bool(dst, b) => self.set_bool(base, dst, b),
+            Op::Bool(dst, value) => self.set_bool(base, dst, value),
             Op::Str(dst, index) => {
                 let text = crate::interp::value::load_literal(
                     &mut self.literals[index as usize],
@@ -685,9 +685,9 @@ impl Vm<'_> {
                 self.int_div_imm(base, dst, src, value, Site { module, span }, true)?;
             }
             Op::NegInt(dst, src) => {
-                let n = self.read_int(base, src);
-                match n.checked_neg() {
-                    Some(v) => self.set_int(base, dst, v),
+                let value = self.read_int(base, src);
+                match value.checked_neg() {
+                    Some(negated) => self.set_int(base, dst, negated),
                     None => {
                         return Err(self.raise_boxed(
                             module,
@@ -713,8 +713,12 @@ impl Vm<'_> {
                 self.float_op(base, dst, a, b, BinOp::Rem, Site { module, span })?;
             }
             Op::NegFloat(dst, src) => {
-                let f = self.read_float(base, src);
-                self.set_float(base, dst, checked_float(-f).expect("negation stays finite"));
+                let value = self.read_float(base, src);
+                self.set_float(
+                    base,
+                    dst,
+                    checked_float(-value).expect("negation stays finite"),
+                );
             }
             Op::Numeric(dst, a, b, numeric) => {
                 let value = crate::interp::value::numeric_binary(
@@ -732,8 +736,8 @@ impl Vm<'_> {
                 self.set_reg(base, dst, value);
             }
             Op::Not(dst, src) => {
-                let b = self.read_bool(base, src);
-                self.set_bool(base, dst, !b);
+                let value = self.read_bool(base, src);
+                self.set_bool(base, dst, !value);
             }
             Op::Eq(dst, a, b) => {
                 let same = self
@@ -812,13 +816,13 @@ impl Vm<'_> {
                     // A cancelled child delivers no result, so its frame closes it.
                     return Err(self.cancellation(site));
                 }
-                let is_writeback = self
+                let writeback = self
                     .program
                     .body(body)
                     .params
                     .get(src as usize)
                     .is_some_and(|param| param.mode == super::code::ParamMode::Inout);
-                let mut value = if is_writeback {
+                let mut value = if writeback {
                     self.clone_absolute_slot(base + src as usize)
                 } else {
                     self.move_reg(base, src)
@@ -839,12 +843,19 @@ impl Vm<'_> {
                 }
                 return Ok(Some(self.finish_frame_slot(value)?));
             }
-            Op::Cleanup(src, cleanup) => {
+            Op::Cleanup(scratch, cleanup) => {
                 let starts = self.frames[index].cleanup.as_ref().is_none_or(|state| {
                     state.pc != pc || !matches!(&state.after, CleanupAfter::Instruction)
                 });
                 if starts {
-                    self.begin_frame_cleanup(index, base, src, pc, cleanup, Site { module, span });
+                    self.begin_frame_cleanup(
+                        index,
+                        base,
+                        scratch,
+                        pc,
+                        cleanup,
+                        Site { module, span },
+                    );
                 }
                 return self.drive_frame_cleanup(index);
             }
@@ -1058,7 +1069,7 @@ impl Vm<'_> {
                 for offset in 0..count {
                     let value = self.read_reg(base, start + offset);
                     match &value {
-                        Value::Str(s) => text.push_str(s),
+                        Value::Str(part) => text.push_str(part),
                         other => text.push_str(&render_display(other, &self.checked.world)),
                     }
                 }
@@ -1294,7 +1305,7 @@ impl Vm<'_> {
         result
     }
 
-    /// Reports each copy-on-write separation the span recorded, at `native` or the instruction.
+    /// The report of each copy-on-write separation the span recorded, at `native` or the instruction.
     fn observe_separations(&mut self, native: Option<crate::runtime::observations::SourceSite>) {
         if self.separations.is_none() {
             return;

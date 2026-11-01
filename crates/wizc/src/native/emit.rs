@@ -242,7 +242,7 @@ fn emit_value_op(
             emit_variant_construct(builder, context, pc, dst, (0, 0), (id, variant));
         }
         Op::Release(reg) => emit_release_register(builder, context, pc, reg),
-        Op::Cleanup(dst, plan) => emit_cleanup(builder, context, pc, dst, plan),
+        Op::Cleanup(scratch, plan) => emit_cleanup(builder, context, pc, scratch, plan),
         Op::List(dst, _, 0) => {
             emit_state_helper_call(
                 builder,

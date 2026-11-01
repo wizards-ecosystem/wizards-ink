@@ -174,7 +174,7 @@ impl<'program> Vm<'program> {
         result
     }
 
-    /// Runs one session entry: a session's `main` only grows at the end and slots follow
+    /// One session entry: a session's `main` only grows at the end and slots follow
     /// declaration order, so the new instructions are a suffix run on the locals the last entry
     /// left.
     pub(crate) fn resume_main(
