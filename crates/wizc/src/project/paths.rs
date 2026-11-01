@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::compiler_control::materialize::{Budget, append_prepaid_text};
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES};
@@ -122,12 +122,14 @@ pub(crate) fn replace_file_name_with_request(
     })
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn lexically_normal(path: &Path) -> PathBuf {
     let mut output = PathBuf::new();
     push_lexically_normal(&mut output, path);
     output
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn lexically_normal_with_request(
     request: &CompilerRequest,
     path: &Path,
@@ -215,9 +217,10 @@ fn path_part_is(
     Ok(part == expected)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn push_lexically_normal(output: &mut PathBuf, path: &Path) {
     for component in path.components() {
-        if component == Component::ParentDir {
+        if component == std::path::Component::ParentDir {
             output.pop();
         } else {
             output.push(component);

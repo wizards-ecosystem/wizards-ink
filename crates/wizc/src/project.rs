@@ -192,6 +192,7 @@ impl LoadError {
         Self::finish(control, "invalid-module-path", path, message)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn not_regular(request: &CompilerRequest, path: &Path) -> Result<Self, CompilerError> {
         let control = request.control();
         Self::admit(control)?;
