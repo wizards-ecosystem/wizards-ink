@@ -1,0 +1,7 @@
+pub fn f(value: Int) -> Int {
+    value
+}
+
+pub fn f(value: String) -> String {
+    value
+}

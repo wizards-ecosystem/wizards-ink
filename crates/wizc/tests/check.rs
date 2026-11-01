@@ -1700,6 +1700,20 @@ fn an_opaque_field_is_sealed_as_a_place() {
 }
 
 #[test]
+fn an_overloaded_module_function_is_not_a_value() {
+    let shapes = include_str!(
+        "fixtures/embedded/programs/check/an_overloaded_module_function_is_not_a_value-01.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/check/an_overloaded_module_function_is_not_a_value-02.wzi"
+    );
+    assert_eq!(
+        imported_module_codes(("shapes", shapes), main),
+        ["ambiguous-name"]
+    );
+}
+
+#[test]
 fn opaque_copy_contract_is_checked_at_the_declaration() {
     let source = include_str!(
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"

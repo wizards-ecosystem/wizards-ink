@@ -481,6 +481,17 @@ impl Checker<'_> {
                 self.insert_name_resolution(expr, resolution)?;
                 Ok(ty)
             }
+            Resolved::AmbiguousBuiltin => {
+                self.error(
+                    "ambiguous-name",
+                    span,
+                    format_text(self.budget, format_args!(
+                        "`{module_name}.{0}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {module_name}.{0}(x) }}",
+                        name.text
+                    ))?,
+                )?;
+                materialize::error_type(self.budget)
+            }
             _ => materialize::error_type(self.budget),
         }
     }

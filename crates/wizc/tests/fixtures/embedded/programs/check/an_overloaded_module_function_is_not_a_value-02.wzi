@@ -1,0 +1,6 @@
+import shapes
+
+fn main() {
+    let g = shapes.f
+    let _ = g
+}
