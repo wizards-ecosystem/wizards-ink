@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::check::transaction::retire::{add, admit, admit_fixed};
+use crate::check::transaction::retire::{Retirement, add, admit, admit_fixed};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 
@@ -88,7 +88,7 @@ impl Clause {
     }
 
     fn union(&self, budget: &dyn Budget, other: &Self) -> Result<Self> {
-        let mut result = Self::new(budget)?;
+        let mut union = Self::new(budget)?;
         let (mut left, mut right) = (0, 0);
         while left < self.params.len() || right < other.params.len() {
             budget.work(1)?;
@@ -97,35 +97,41 @@ impl Clause {
                     budget.work(1)?;
                     match a.cmp(b) {
                         Ordering::Less => {
-                            result.push(budget, || *a)?;
+                            union.push(budget, || *a)?;
                             left += 1;
                         }
                         Ordering::Equal => {
-                            result.push(budget, || *a)?;
+                            union.push(budget, || *a)?;
                             left += 1;
                             right += 1;
                         }
                         Ordering::Greater => {
-                            result.push(budget, || *b)?;
+                            union.push(budget, || *b)?;
                             right += 1;
                         }
                     }
                 }
                 (Some(a), None) => {
-                    result.push(budget, || *a)?;
+                    union.push(budget, || *a)?;
                     left += 1;
                 }
                 (None, Some(b)) => {
-                    result.push(budget, || *b)?;
+                    union.push(budget, || *b)?;
                     right += 1;
                 }
                 (None, None) => unreachable!("a clause left in either formula"),
             }
         }
-        Ok(result)
+        Ok(union)
     }
 
-    fn retirement(&self, budget: &dyn Budget) -> Result<u64> {
+    fn retire(self, budget: &dyn Budget) -> Result<()> {
+        budget.work(self.retirement_work_in(budget)?)
+    }
+}
+
+impl Retirement for Clause {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
         budget.work(2)?;
         let mut work = 2;
         for _ in &self.params {
@@ -133,11 +139,6 @@ impl Clause {
             work = add(budget, work, 1)?;
         }
         Ok(work)
-    }
-
-    fn dispose(self, budget: &dyn Budget) -> Result<()> {
-        budget.work(self.retirement(budget)?)?;
-        Ok(())
     }
 }
 
@@ -158,18 +159,18 @@ impl Formula {
     }
 
     pub(super) fn always(budget: &dyn Budget) -> Result<Self> {
-        let mut result = Self::never(budget)?;
+        let mut formula = Self::never(budget)?;
         let clause = Clause::new(budget)?;
-        result.append(budget, clause)?;
-        Ok(result)
+        formula.append(budget, clause)?;
+        Ok(formula)
     }
 
     pub(super) fn param(budget: &dyn Budget, index: u32) -> Result<Self> {
-        let mut result = Self::never(budget)?;
+        let mut formula = Self::never(budget)?;
         let mut clause = Clause::new(budget)?;
         clause.push(budget, || index)?;
-        result.append(budget, clause)?;
-        Ok(result)
+        formula.append(budget, clause)?;
+        Ok(formula)
     }
 
     pub(super) fn is_never(&self, budget: &dyn Budget) -> Result<bool> {
@@ -239,15 +240,15 @@ impl Formula {
             };
             union.append(budget, clause)?;
         }
-        let result = union.minimal(budget)?;
-        self.dispose(budget)?;
-        other.dispose(budget)?;
-        Ok(result)
+        let minimal = union.minimal(budget)?;
+        self.retire(budget)?;
+        other.retire(budget)?;
+        Ok(minimal)
     }
 
     pub(super) fn and(self, budget: &dyn Budget, other: Self) -> Result<Self> {
         budget.work(1)?;
-        let result = if self.clauses.len().saturating_mul(other.clauses.len()) > MAX_CLAUSES {
+        let conjunction = if self.clauses.len().saturating_mul(other.clauses.len()) > MAX_CLAUSES {
             Self::always(budget)?
         } else {
             let mut clauses = Self::never(budget)?;
@@ -260,13 +261,13 @@ impl Formula {
             }
             clauses.minimal(budget)?
         };
-        self.dispose(budget)?;
-        other.dispose(budget)?;
-        Ok(result)
+        self.retire(budget)?;
+        other.retire(budget)?;
+        Ok(conjunction)
     }
 
     pub(super) fn apply(&self, budget: &dyn Budget, args: &[Self]) -> Result<Self> {
-        let mut result = Self::never(budget)?;
+        let mut applied = Self::never(budget)?;
         for clause in &self.clauses {
             budget.work(1)?;
             let mut conjunction = Self::always(budget)?;
@@ -278,25 +279,16 @@ impl Formula {
                 };
                 conjunction = conjunction.and(budget, arg)?;
             }
-            result = result.or(budget, conjunction)?;
+            applied = applied.or(budget, conjunction)?;
         }
-        Ok(result)
-    }
-
-    pub(super) fn retirement(&self, budget: &dyn Budget) -> Result<u64> {
-        budget.work(2)?;
-        let mut work = 2;
-        for clause in &self.clauses {
-            work = add(budget, work, clause.retirement(budget)?)?;
-        }
-        Ok(work)
+        Ok(applied)
     }
 
     pub(super) fn prepare_drop(&self, budget: &dyn Budget) -> Result<()> {
-        budget.work(self.retirement(budget)?)
+        budget.work(self.retirement_work_in(budget)?)
     }
 
-    pub(super) fn dispose(self, budget: &dyn Budget) -> Result<()> {
+    pub(super) fn retire(self, budget: &dyn Budget) -> Result<()> {
         self.prepare_drop(budget)
     }
 
@@ -314,10 +306,10 @@ impl Formula {
 
     fn minimal(self, budget: &dyn Budget) -> Result<Self> {
         budget.work(1)?;
-        let result = if self.clauses.len() > MAX_CLAUSES {
+        let kept = if self.clauses.len() > MAX_CLAUSES {
             Self::always(budget)?
         } else {
-            let mut result = Self::never(budget)?;
+            let mut kept = Self::never(budget)?;
             for (index, clause) in self.clauses.iter().enumerate() {
                 budget.work(1)?;
                 let mut implied = false;
@@ -329,14 +321,14 @@ impl Formula {
                     }
                 }
                 if !implied {
-                    result.append(budget, clause.copy(budget)?)?;
+                    kept.append(budget, clause.copy(budget)?)?;
                 }
             }
-            result
+            kept
         };
-        self.dispose(budget)?;
+        self.retire(budget)?;
         budget.poll()?;
-        Ok(result)
+        Ok(kept)
     }
 
     fn insert(&mut self, budget: &dyn Budget, clause: Clause) -> Result<()> {
@@ -347,7 +339,7 @@ impl Formula {
             match self.clauses[middle].compare(budget, &clause)? {
                 Ordering::Less => low = middle + 1,
                 Ordering::Equal => {
-                    clause.dispose(budget)?;
+                    clause.retire(budget)?;
                     return Ok(());
                 }
                 Ordering::Greater => high = middle,
@@ -364,5 +356,16 @@ impl Formula {
             .work(u64::try_from(self.clauses.len() - low).map_err(|_| budget.overflow_error())?)?;
         self.clauses.insert(low, clause);
         Ok(())
+    }
+}
+
+impl Retirement for Formula {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        budget.work(2)?;
+        let mut work = 2;
+        for clause in &self.clauses {
+            work = add(budget, work, clause.retirement_work_in(budget)?)?;
+        }
+        Ok(work)
     }
 }

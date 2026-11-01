@@ -12,10 +12,11 @@ use crate::span::Span;
 
 use super::ModuleTables;
 use super::infer::TableStorage;
+use super::plan_walk::user_module_index;
 use super::transaction::retire::{admit, prepare_diagnostic, push_diagnostic_fixit};
 use super::world::{STD_MODULES, World};
 use formula::Formula;
-use table::Table;
+use table::{Seed, Table};
 
 const MAX_CLAUSES: usize = 32;
 
@@ -44,7 +45,7 @@ impl DiagnosticSlots for [ModuleTables] {
     }
 }
 
-/// Reports types that cannot hold a value because their recursion cannot bottom out.
+/// The diagnostics for types that cannot hold a value because their recursion cannot bottom out.
 pub fn check(
     request: &CompilerRequest,
     world: &World,
@@ -100,15 +101,15 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
     budget.work(1)?;
     // Minimal DNF is canonical for monotone functions, so iteration from false terminates.
     // From true a cycle reads as inhabited: uninhabited both ways has another cause, not ours.
-    let truth = Table::solve(budget, world, false)?;
-    let bottomed_out = Table::solve(budget, world, true)?;
+    let least = Table::solve(budget, world, Seed::Never)?;
+    let greatest = Table::solve(budget, world, Seed::Always)?;
     for index in 0..world.structs.len() {
         budget.work(1)?;
-        if !blames_recursion(budget, &truth.structs[index], &bottomed_out.structs[index])? {
+        if !blames_recursion(budget, &least.structs[index], &greatest.structs[index])? {
             continue;
         }
         let info = &world.structs[index];
-        let Some(slot) = slot(budget, info.module.0, diagnostics.len())? else {
+        let Some(slot) = user_module_index(budget, info.module, diagnostics.len())? else {
             continue;
         };
         let name = &info.name;
@@ -125,11 +126,11 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
     }
     for index in 0..world.enums.len() {
         budget.work(1)?;
-        if !blames_recursion(budget, &truth.enums[index], &bottomed_out.enums[index])? {
+        if !blames_recursion(budget, &least.enums[index], &greatest.enums[index])? {
             continue;
         }
         let info = &world.enums[index];
-        let Some(slot) = slot(budget, info.module.0, diagnostics.len())? else {
+        let Some(slot) = user_module_index(budget, info.module, diagnostics.len())? else {
             continue;
         };
         let name = &info.name;
@@ -146,24 +147,17 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
             ),
         )?;
     }
-    truth.prepare_drop(budget)?;
-    bottomed_out.prepare_drop(budget)?;
+    least.prepare_drop(budget)?;
+    greatest.prepare_drop(budget)?;
     budget.poll()
 }
 
 fn blames_recursion(
     budget: &dyn Budget,
-    truth: &Formula,
-    bottomed_out: &Formula,
+    least: &Formula,
+    greatest: &Formula,
 ) -> Result<bool, CompilerError> {
-    Ok(truth.is_never(budget)? && !bottomed_out.is_never(budget)?)
-}
-
-fn slot(budget: &dyn Budget, module: u32, len: usize) -> Result<Option<usize>, CompilerError> {
-    budget.work(1)?;
-    Ok((module as usize)
-        .checked_sub(STD_MODULES)
-        .filter(|slot| *slot < len))
+    Ok(least.is_never(budget)? && !greatest.is_never(budget)?)
 }
 
 fn emit(

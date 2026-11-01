@@ -190,12 +190,12 @@ fn diagnostic_refusal_and_cancellation_never_append_a_partial_entry_error() {
     assert!(stopped.cancel_handle().cancel());
     let mut clean = ModuleTables::default();
     assert_eq!(
-        invalid(&stopped, 8, 1, &mut clean, &TableStorage::default()),
+        invalid_entry_module(&stopped, 8, 1, &mut clean, &TableStorage::default()),
         Err(CompilerError::Cancelled)
     );
     assert!(clean.diagnostics.is_empty());
     let fresh = CompilerControl::new(CompilerProfile::default());
-    invalid(&fresh, 8, 1, &mut clean, &TableStorage::default()).unwrap();
+    invalid_entry_module(&fresh, 8, 1, &mut clean, &TableStorage::default()).unwrap();
     assert_eq!(
         clean.diagnostics[0].message,
         "entry module index 8 is out of range for 1 loaded module"

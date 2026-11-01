@@ -2,13 +2,16 @@ mod dependencies;
 
 use crate::ast;
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::diagnostics::new_edits;
 use crate::compiler_control::materialize::{Budget, format_text, reserve_next, reserve_vec};
-use crate::diagnostics::Severity;
+use crate::diagnostics::{Applicability, Severity};
+use crate::span::Span;
 
 use super::ModuleTables;
 use super::infer::TableStorage;
 use super::transaction::retire::{
     FixedRetirement, Retirement, add, admit, admit_fixed, prepare_diagnostic,
+    push_diagnostic_fixit, scalars,
 };
 use super::types::ConstId;
 use super::world::{STD_MODULES, World};
@@ -18,7 +21,7 @@ const EMPTY_DFS_RETIREMENT: u64 = 5;
 
 #[derive(Debug)]
 pub(super) struct ConstGraph {
-    pub(super) deps: Vec<Vec<ConstId>>,
+    pub(super) dependencies: Vec<Vec<ConstId>>,
     pub(super) order: Vec<ConstId>,
 }
 
@@ -28,7 +31,7 @@ impl Retirement for ConstGraph {
         let work = add(
             budget,
             OWNER_RETIREMENT,
-            self.deps.retirement_work_in(budget)?,
+            self.dependencies.retirement_work_in(budget)?,
         )?;
         add(budget, work, self.order.retirement_work_in(budget)?)
     }
@@ -41,16 +44,7 @@ enum VisitState {
     Finished,
 }
 
-impl FixedRetirement for VisitState {
-    const RETIREMENT_WORK: u64 = 1;
-}
-
-impl Retirement for VisitState {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
+scalars!(VisitState);
 
 struct Dfs {
     state: Vec<VisitState>,
@@ -89,7 +83,7 @@ impl Dfs {
     fn visit(
         &mut self,
         budget: &dyn Budget,
-        deps: &[Vec<ConstId>],
+        dependencies: &[Vec<ConstId>],
         node: usize,
     ) -> Result<(), CompilerError> {
         budget.work(1)?;
@@ -98,7 +92,7 @@ impl Dfs {
         }
         budget.work(1)?;
         self.state[node] = VisitState::Visiting;
-        push(
+        push_scalar(
             budget,
             &mut self.pending,
             &mut self.pending_capacity,
@@ -108,25 +102,25 @@ impl Dfs {
             budget.work(1)?;
             let (current, next) = *self.pending.last().expect("a constant graph frame");
             budget.work(1)?;
-            if let Some(dep) = deps[current].get(next) {
-                let dep = dep.0 as usize;
+            if let Some(dependency) = dependencies[current].get(next) {
+                let dependency = dependency.0 as usize;
                 budget.work(1)?;
-                match self.state[dep] {
+                match self.state[dependency] {
                     VisitState::Unvisited => {
                         budget.work(2)?;
                         self.pending.last_mut().expect("a parent constant frame").1 += 1;
-                        self.state[dep] = VisitState::Visiting;
-                        push(
+                        self.state[dependency] = VisitState::Visiting;
+                        push_scalar(
                             budget,
                             &mut self.pending,
                             &mut self.pending_capacity,
-                            || (dep, 0),
+                            || (dependency, 0),
                         )?;
                     }
                     VisitState::Visiting => {
                         budget.work(2)?;
                         self.pending.last_mut().expect("a parent constant frame").1 += 1;
-                        self.cycle_roots[dep] = true;
+                        self.cycle_roots[dependency] = true;
                     }
                     VisitState::Finished => {
                         budget.work(1)?;
@@ -146,7 +140,7 @@ impl Dfs {
             budget.work(1)?;
             self.pending.pop();
             self.state[current] = VisitState::Finished;
-            push(budget, &mut self.order, &mut self.order_capacity, || {
+            push_scalar(budget, &mut self.order, &mut self.order_capacity, || {
                 ConstId(id)
             })?;
         }
@@ -181,12 +175,12 @@ pub(super) fn check(
 ) -> Result<ConstGraph, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let mut deps = vector(budget)?;
-    reserve_vec(budget, &mut deps, &mut 0, world.consts.len())?;
+    let mut dependencies = owned_vec(budget)?;
+    reserve_vec(budget, &mut dependencies, &mut 0, world.consts.len())?;
     for info in &world.consts {
         budget.work(1)?;
         let module = modules[info.module.0 as usize - STD_MODULES].1;
-        deps.push(dependencies::collect(
+        dependencies.push(dependencies::collect(
             budget,
             world,
             info.module,
@@ -194,10 +188,10 @@ pub(super) fn check(
             info.value,
         )?);
     }
-    let mut dfs = Dfs::new(budget, deps.len())?;
-    for start in 0..deps.len() {
+    let mut dfs = Dfs::new(budget, dependencies.len())?;
+    for start in 0..dependencies.len() {
         budget.work(1)?;
-        dfs.visit(budget, &deps, start)?;
+        dfs.visit(budget, &dependencies, start)?;
     }
     for (index, cyclic) in dfs.cycle_roots.iter().enumerate() {
         budget.work(1)?;
@@ -217,12 +211,15 @@ pub(super) fn check(
         })?;
     }
     let order = dfs.finish(budget)?;
-    let graph = admit(budget, OWNER_RETIREMENT, || ConstGraph { deps, order })?;
+    let graph = admit(budget, OWNER_RETIREMENT, || ConstGraph {
+        dependencies,
+        order,
+    })?;
     budget.poll()?;
     Ok(graph)
 }
 
-pub(super) fn push<T: FixedRetirement>(
+pub(super) fn push_scalar<T: FixedRetirement>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,
@@ -235,8 +232,35 @@ pub(super) fn push<T: FixedRetirement>(
     Ok(())
 }
 
-fn vector<T>(budget: &dyn Budget) -> Result<Vec<T>, CompilerError> {
+fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>, CompilerError> {
     admit(budget, OWNER_RETIREMENT, Vec::new)
+}
+
+pub(super) fn linear_constant(
+    budget: &dyn Budget,
+    span: Span,
+    name: &str,
+    tables: &mut ModuleTables,
+    storage: &TableStorage,
+) -> Result<(), CompilerError> {
+    let producer = prepare_diagnostic(budget, Severity::Error, "linear-constant", span)?;
+    let prepared = storage.prepare_diagnostic(budget, &mut tables.diagnostics)?;
+    let edits = new_edits(budget)?;
+    let mut diagnostic = producer.create(format_args!(
+        "`{name}` is a module-level binding, so its value must have `Copy`"
+    ))?;
+    if let Err(error) = push_diagnostic_fixit(
+        budget,
+        &mut diagnostic,
+        &mut 0,
+        format_args!("make it inside the function that consumes it"),
+        edits,
+        Applicability::MaybeIncorrect,
+    ) {
+        return diagnostic.finish_in(budget, Err(error));
+    }
+    prepared.publish(diagnostic)?;
+    budget.poll()
 }
 
 #[cfg(test)]

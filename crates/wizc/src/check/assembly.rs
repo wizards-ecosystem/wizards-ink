@@ -3,12 +3,12 @@ use std::sync::{Arc, Weak};
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
-use super::definitions::{
-    components::{CoordinateData, Coordinates},
-    outline::{Catalog, InitialCatalog},
-    rebind::Bindings,
-};
+use super::definitions::RetainedSemanticOwners;
+use super::definitions::components::{CoordinateData, Coordinates};
+use super::definitions::outline::{Catalog, InitialCatalog};
+use super::definitions::rebind::Bindings;
 use super::transaction::retire::{self, Retirement};
+use super::types::Ty;
 use super::world::World;
 
 pub(super) struct AssemblyInputs {
@@ -19,7 +19,7 @@ pub(super) struct AssemblyInputs {
 }
 
 impl AssemblyInputs {
-    pub(super) fn create(
+    pub(super) fn new(
         budget: &dyn Budget,
         world: &Arc<World>,
         coordinates: &Coordinates,
@@ -68,7 +68,7 @@ impl AssemblyInputs {
         &self,
         budget: &dyn Budget,
         world: &Arc<World>,
-        initial_types: &[super::types::Ty],
+        initial_types: &[Ty],
     ) -> Result<Option<Catalog>, CompilerError> {
         budget.work(1)?;
         budget.poll()?;
@@ -81,7 +81,7 @@ impl AssemblyInputs {
     pub(super) fn retained_catalog_owners(
         &self,
         budget: &dyn Budget,
-        counts: &mut super::definitions::RetainedSemanticOwners,
+        counts: &mut RetainedSemanticOwners,
     ) -> Result<(), CompilerError> {
         budget.work(1)?;
         budget.poll()?;

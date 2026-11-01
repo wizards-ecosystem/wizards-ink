@@ -95,7 +95,7 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
     let bindings = AssemblyInputs::freeze_bindings(&initial, bindings).unwrap();
     let exercise = |budget: &dyn Budget| {
         let stored =
-            AssemblyInputs::create(budget, &checked.world, &coordinates, &bindings, &catalog)?;
+            AssemblyInputs::new(budget, &checked.world, &coordinates, &bindings, &catalog)?;
         let (reused_coordinates, reused_bindings) = stored.reuse(budget, &checked.world)?.unwrap();
         assert!(Arc::ptr_eq(&reused_bindings, &bindings));
         assert_eq!(reused_coordinates.modules.len(), coordinates.modules.len());
@@ -152,8 +152,7 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
         }
     }
     let stored =
-        AssemblyInputs::create(&initial, &checked.world, &coordinates, &bindings, &catalog)
-            .unwrap();
+        AssemblyInputs::new(&initial, &checked.world, &coordinates, &bindings, &catalog).unwrap();
     let fresh = project::check_modules(&modules, 0).unwrap();
     assert!(stored.reuse(&initial, &fresh.world).unwrap().is_none());
     assert!(stored.reuse(&initial, &checked.world).unwrap().is_some());

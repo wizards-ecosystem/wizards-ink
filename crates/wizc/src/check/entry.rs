@@ -1,8 +1,7 @@
-use crate::check::transaction::retire::{prepare_diagnostic, push_diagnostic_fixit};
+use crate::check::transaction::retire::prepare_diagnostic;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::diagnostics::new_edits;
 use crate::compiler_control::materialize::{Budget, format_text};
-use crate::diagnostics::{Applicability, Severity};
+use crate::diagnostics::Severity;
 use crate::span::Span;
 
 use super::infer::TableStorage;
@@ -79,7 +78,7 @@ pub(super) fn validate(
     output::main_entry(budget, id, abi.expect("a validated main ABI"))
 }
 
-pub(super) fn invalid(
+pub(super) fn invalid_entry_module(
     budget: &dyn Budget,
     entry: usize,
     count: usize,
@@ -103,33 +102,6 @@ pub(super) fn invalid(
             ),
         )
     })?;
-    budget.poll()
-}
-
-pub(super) fn linear_constant(
-    budget: &dyn Budget,
-    span: Span,
-    name: &str,
-    tables: &mut ModuleTables,
-    storage: &TableStorage,
-) -> Result<(), CompilerError> {
-    let producer = prepare_diagnostic(budget, Severity::Error, "linear-constant", span)?;
-    let prepared = storage.prepare_diagnostic(budget, &mut tables.diagnostics)?;
-    let edits = new_edits(budget)?;
-    let mut diagnostic = producer.create(format_args!(
-        "`{name}` is a module-level binding, so its value must have `Copy`"
-    ))?;
-    if let Err(error) = push_diagnostic_fixit(
-        budget,
-        &mut diagnostic,
-        &mut 0,
-        format_args!("make it inside the function that consumes it"),
-        edits,
-        Applicability::MaybeIncorrect,
-    ) {
-        return diagnostic.finish_in(budget, Err(error));
-    }
-    prepared.publish(diagnostic)?;
     budget.poll()
 }
 

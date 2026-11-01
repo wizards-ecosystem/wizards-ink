@@ -1,4 +1,4 @@
-use crate::check::transaction::retire::{add, admit};
+use crate::check::transaction::retire::{Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
@@ -8,13 +8,29 @@ use super::formula::Formula;
 
 type Result<T> = std::result::Result<T, CompilerError>;
 
+/// Where a fixed point starts: the least from `Never`, the greatest from `Always`.
+#[derive(Clone, Copy)]
+pub(super) enum Seed {
+    Never,
+    Always,
+}
+
+impl Seed {
+    fn formula(self, budget: &dyn Budget) -> Result<Formula> {
+        match self {
+            Self::Never => Formula::never(budget),
+            Self::Always => Formula::always(budget),
+        }
+    }
+}
+
 pub(super) struct Table {
     pub(super) structs: Vec<Formula>,
     pub(super) enums: Vec<Formula>,
 }
 
 impl Table {
-    pub(super) fn solve(budget: &dyn Budget, world: &World, inhabited: bool) -> Result<Self> {
+    pub(super) fn solve(budget: &dyn Budget, world: &World, seed: Seed) -> Result<Self> {
         budget.work(1)?;
         budget.nodes(1)?;
         let mut table = admit(budget, 3, || Self {
@@ -24,20 +40,12 @@ impl Table {
         reserve_vec(budget, &mut table.structs, &mut 0, world.structs.len())?;
         for _ in &world.structs {
             budget.work(1)?;
-            table.structs.push(if inhabited {
-                Formula::always(budget)?
-            } else {
-                Formula::never(budget)?
-            });
+            table.structs.push(seed.formula(budget)?);
         }
         reserve_vec(budget, &mut table.enums, &mut 0, world.enums.len())?;
         for _ in &world.enums {
             budget.work(1)?;
-            table.enums.push(if inhabited {
-                Formula::always(budget)?
-            } else {
-                Formula::never(budget)?
-            });
+            table.enums.push(seed.formula(budget)?);
         }
         loop {
             budget.work(1)?;
@@ -98,32 +106,33 @@ impl Table {
                     }
                 }
                 Step::Tuple(start) => {
-                    let mut result = Formula::always(budget)?;
+                    let mut conjunction = Formula::always(budget)?;
                     budget.work(1)?;
                     let mut values = walk.values.drain(start..);
                     while !values.as_slice().is_empty() {
                         budget.work(1)?;
-                        result = result.and(budget, values.next().expect("a tuple formula"))?;
+                        conjunction =
+                            conjunction.and(budget, values.next().expect("a tuple formula"))?;
                     }
                     drop(values);
-                    walk.value(budget, result)?;
+                    walk.value(budget, conjunction)?;
                 }
                 Step::Apply(formula, start) => {
-                    let result = formula.apply(budget, &walk.values[start..])?;
+                    let applied = formula.apply(budget, &walk.values[start..])?;
                     let mut retirement = 0;
                     for value in &walk.values[start..] {
-                        retirement = add(budget, retirement, value.retirement(budget)?)?;
+                        retirement = add(budget, retirement, value.retirement_work_in(budget)?)?;
                     }
                     budget.work(retirement)?;
                     budget.work(1)?;
                     walk.values.truncate(start);
-                    walk.value(budget, result)?;
+                    walk.value(budget, applied)?;
                 }
             }
         }
         budget.work(3)?;
         budget.poll()?;
-        assert_eq!(walk.values.len(), 1);
+        assert_eq!(walk.values.len(), 1, "a type walk leaves one formula");
         Ok(walk.values.pop().expect("an inhabitation formula"))
     }
 
@@ -131,7 +140,7 @@ impl Table {
         budget.work(3)?;
         let mut retirement = 3;
         for formula in self.structs.iter().chain(&self.enums) {
-            retirement = add(budget, retirement, formula.retirement(budget)?)?;
+            retirement = add(budget, retirement, formula.retirement_work_in(budget)?)?;
         }
         budget.work(retirement)
     }

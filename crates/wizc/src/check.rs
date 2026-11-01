@@ -210,7 +210,7 @@ impl Checked {
         let mut stack = vec![(target, 0usize)];
         let mut order = Vec::new();
         while let Some((current, next)) = stack.last_mut() {
-            if let Some(dependency) = self.const_graph.deps[current.0 as usize].get(*next) {
+            if let Some(dependency) = self.const_graph.dependencies[current.0 as usize].get(*next) {
                 *next += 1;
                 if seen.insert(*dependency) && !resolved(*dependency) {
                     stack.push((*dependency, 0));
@@ -552,7 +552,7 @@ impl<'request> Recording<'request> {
         world: &Arc<World>,
         archive: &mut InferenceArchive,
     ) -> Result<(), CompilerError> {
-        let next = assembly::AssemblyInputs::create(
+        let next = assembly::AssemblyInputs::new(
             budget,
             world,
             &self.coordinates,
@@ -626,7 +626,7 @@ impl Phase<'_> {
             // A module-level binding lives forever and may be read repeatedly.
             if world.is_linear_in(budget, module_id, &const_tys.as_ref()[index], &[])? {
                 budget.work(1)?;
-                entry::linear_constant(
+                const_graph::linear_constant(
                     budget,
                     info.span,
                     &info.name,
@@ -771,7 +771,7 @@ impl Phase<'_> {
         let entry_producer = output::prepare_module_id(budget)?;
         let entry_id = output::module_id(entry_producer, ids[entry_index])?;
         let main = if entry >= ids.len() {
-            entry::invalid(
+            entry::invalid_entry_module(
                 budget,
                 entry,
                 ids.len(),

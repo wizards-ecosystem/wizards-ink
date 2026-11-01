@@ -274,7 +274,7 @@ fn formula_ownership_has_exact_creation_copy_and_disposal_bills() {
                     _ => 10,
                 };
                 let disposal = limited(count, 0);
-                copied.dispose(&disposal).unwrap();
+                copied.retire(&disposal).unwrap();
                 assert_eq!(disposal.usage().work, count);
             } else {
                 assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
@@ -288,7 +288,7 @@ fn formula_owner_admission_stops_cleanly_on_error_cancellation_and_panic() {
     let success = AdmissionBudget::new(None);
     let value = Formula::param(&success, 7).unwrap();
     assert_eq!(success.admitted.borrow().as_slice(), [2, 2, 1]);
-    value.dispose(&success).unwrap();
+    value.retire(&success).unwrap();
 
     for target in 1..=3 {
         for stop in [InjectedStop::Error, InjectedStop::Cancel] {

@@ -160,8 +160,8 @@ fn empty_and_literal_graphs_have_exact_refusal_boundaries() {
                     graph.order,
                     (0..count as u32).map(ConstId).collect::<Vec<_>>()
                 );
-                assert_eq!(graph.deps.len(), count);
-                assert!(graph.deps.iter().all(Vec::is_empty));
+                assert_eq!(graph.dependencies.len(), count);
+                assert!(graph.dependencies.iter().all(Vec::is_empty));
                 assert_eq!(
                     budget.usage(),
                     CompilerUsage {
@@ -404,10 +404,10 @@ fn three_node_graph_keeps_dependency_and_backedge_diagnostic_order() {
         let budget = CompilerControl::new(CompilerProfile::default());
         let mut table = ModuleTables::default();
         let graph = checked(&budget, &world, &module, &mut table).unwrap();
-        assert_eq!(graph.deps[0], [ConstId(1), ConstId(1), ConstId(2)]);
-        assert_eq!(graph.deps[1], [ConstId(2)]);
+        assert_eq!(graph.dependencies[0], [ConstId(1), ConstId(1), ConstId(2)]);
+        assert_eq!(graph.dependencies[1], [ConstId(2)]);
         assert_eq!(
-            graph.deps[2],
+            graph.dependencies[2],
             if cyclic {
                 vec![ConstId(0), ConstId(1)]
             } else {

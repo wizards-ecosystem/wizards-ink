@@ -5,7 +5,7 @@ use crate::check::world::{ValueDef, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-use super::{push, vector};
+use super::{owned_vec, push_scalar};
 
 pub(super) fn collect(
     budget: &dyn Budget,
@@ -16,11 +16,11 @@ pub(super) fn collect(
 ) -> Result<Vec<ConstId>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let mut out = vector(budget)?;
-    let mut output_capacity = 0;
-    let mut pending = vector(budget)?;
+    let mut found = owned_vec(budget)?;
+    let mut found_capacity = 0;
+    let mut pending = owned_vec(budget)?;
     let mut pending_capacity = 0;
-    push(budget, &mut pending, &mut pending_capacity, || expr)?;
+    push_scalar(budget, &mut pending, &mut pending_capacity, || expr)?;
     while !pending.is_empty() {
         budget.work(2)?; // Continuation dispatch and the consumed scalar frame.
         let expr = pending.pop().expect("a pending constant expression");
@@ -29,34 +29,34 @@ pub(super) fn collect(
             ast::ExprKind::Name(name) => {
                 lookup(budget, name)?;
                 if let Some(ValueDef::Const(id)) = world.module(module_id).values.get(name) {
-                    push(budget, &mut out, &mut output_capacity, || *id)?;
+                    push_scalar(budget, &mut found, &mut found_capacity, || *id)?;
                 }
             }
             ast::ExprKind::Unary { operand, .. } => {
-                push(budget, &mut pending, &mut pending_capacity, || *operand)?;
+                push_scalar(budget, &mut pending, &mut pending_capacity, || *operand)?;
             }
             ast::ExprKind::Binary { lhs, rhs, .. } => {
-                push(budget, &mut pending, &mut pending_capacity, || *rhs)?;
-                push(budget, &mut pending, &mut pending_capacity, || *lhs)?;
+                push_scalar(budget, &mut pending, &mut pending_capacity, || *rhs)?;
+                push_scalar(budget, &mut pending, &mut pending_capacity, || *lhs)?;
             }
             ast::ExprKind::Range { start, end, .. } => {
-                push(budget, &mut pending, &mut pending_capacity, || *end)?;
-                push(budget, &mut pending, &mut pending_capacity, || *start)?;
+                push_scalar(budget, &mut pending, &mut pending_capacity, || *end)?;
+                push_scalar(budget, &mut pending, &mut pending_capacity, || *start)?;
             }
-            ast::ExprKind::Tuple(elems)
-            | ast::ExprKind::List(elems)
+            ast::ExprKind::Tuple(elements)
+            | ast::ExprKind::List(elements)
             | ast::ExprKind::Chain {
-                operands: elems, ..
+                operands: elements, ..
             } => {
-                for expr in elems.iter().rev() {
-                    push(budget, &mut pending, &mut pending_capacity, || *expr)?;
+                for expr in elements.iter().rev() {
+                    push_scalar(budget, &mut pending, &mut pending_capacity, || *expr)?;
                 }
             }
             ast::ExprKind::MapLit(entries) => {
                 for (key, value) in entries.iter().rev() {
                     budget.work(1)?;
-                    push(budget, &mut pending, &mut pending_capacity, || *value)?;
-                    push(budget, &mut pending, &mut pending_capacity, || *key)?;
+                    push_scalar(budget, &mut pending, &mut pending_capacity, || *value)?;
+                    push_scalar(budget, &mut pending, &mut pending_capacity, || *key)?;
                 }
             }
             ast::ExprKind::Call {
@@ -66,9 +66,9 @@ pub(super) fn collect(
                 base: head, args, ..
             } => {
                 for arg in args.iter().rev() {
-                    push(budget, &mut pending, &mut pending_capacity, || arg.value)?;
+                    push_scalar(budget, &mut pending, &mut pending_capacity, || arg.value)?;
                 }
-                push(budget, &mut pending, &mut pending_capacity, || *head)?;
+                push_scalar(budget, &mut pending, &mut pending_capacity, || *head)?;
             }
             ast::ExprKind::Field {
                 base,
@@ -78,19 +78,19 @@ pub(super) fn collect(
                 budget.work(1)?;
                 let target = imported_value(budget, world, module_id, ast, *base, &name.text)?;
                 if let Some(ValueDef::Const(id)) = target {
-                    push(budget, &mut out, &mut output_capacity, || *id)?;
+                    push_scalar(budget, &mut found, &mut found_capacity, || *id)?;
                 } else {
-                    push(budget, &mut pending, &mut pending_capacity, || *base)?;
+                    push_scalar(budget, &mut pending, &mut pending_capacity, || *base)?;
                 }
             }
             ast::ExprKind::Field { base, .. } => {
-                push(budget, &mut pending, &mut pending_capacity, || *base)?;
+                push_scalar(budget, &mut pending, &mut pending_capacity, || *base)?;
             }
             ast::ExprKind::Str(parts) => {
                 for part in parts.iter().rev() {
                     budget.work(1)?;
                     if let ast::StrPart::Hole { expr, .. } = part {
-                        push(budget, &mut pending, &mut pending_capacity, || *expr)?;
+                        push_scalar(budget, &mut pending, &mut pending_capacity, || *expr)?;
                     }
                 }
             }
@@ -99,7 +99,7 @@ pub(super) fn collect(
     }
     budget.work(pending.retirement_work_in(budget)?)?;
     budget.poll()?;
-    Ok(out)
+    Ok(found)
 }
 
 fn lookup(budget: &dyn Budget, name: &str) -> Result<(), CompilerError> {
