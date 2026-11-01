@@ -33,13 +33,15 @@ impl Fixture {
     ) -> Result<Walker<'fixture>, CompilerError> {
         let slots = SlotEffects::new_in(budget)?;
         Walker::new(
-            budget,
+            WalkInputs {
+                budget,
+                world: &self.world,
+                module: &self.module,
+                analysis: &self.analysis,
+                tables: &self.tables,
+                program: std::slice::from_ref(&self.tables),
+            },
             false,
-            &self.world,
-            &self.module,
-            &self.analysis,
-            &self.tables,
-            std::slice::from_ref(&self.tables),
             slots,
         )
     }
@@ -522,7 +524,7 @@ fn silent_and_reporting_walks_preserve_erasure_and_unknown_semantics() {
         world
             .builtins
             .iter()
-            .position(|b| b.kind == world::Builtin::Print)
+            .position(|builtin| builtin.kind == world::Builtin::Print)
             .unwrap() as u32,
     );
     let mut module = ast::Module::default();
@@ -548,13 +550,15 @@ fn silent_and_reporting_walks_preserve_erasure_and_unknown_semantics() {
             .unwrap(),
         );
         let mut walker = Walker::new(
-            &budget,
+            WalkInputs {
+                budget: &budget,
+                world: &world,
+                module: &module,
+                analysis: &analysis,
+                tables: &tables,
+                program: std::slice::from_ref(&tables),
+            },
             report,
-            &world,
-            &module,
-            &analysis,
-            &tables,
-            std::slice::from_ref(&tables),
             SlotEffects::new_in(&budget).unwrap(),
         )
         .unwrap();
@@ -589,13 +593,15 @@ fn capture_chains_borrow_original_frames_and_stop_without_consuming_them() {
     let locals = [CaptureSource::Local(7)];
     let captures = [CaptureSource::Capture(0)];
     let mut walker = Walker::new(
-        &budget,
+        WalkInputs {
+            budget: &budget,
+            world: &world,
+            module: &module,
+            analysis: &analysis,
+            tables: &tables,
+            program: std::slice::from_ref(&tables),
+        },
         false,
-        &world,
-        &module,
-        &analysis,
-        &tables,
-        std::slice::from_ref(&tables),
         SlotEffects::new_in(&budget).unwrap(),
     )
     .unwrap();

@@ -15,6 +15,15 @@ use crate::span::Span;
 use super::report::{join_names, retire_names, retire_text};
 use super::{EffectAnalysis, tables_of};
 
+#[derive(Clone, Copy)]
+struct Clause<'clause> {
+    budget: &'clause dyn Budget,
+    world: &'clause World,
+    info: &'clause world::FnInfo,
+    actual: &'clause EffectSet,
+    declared: &'clause EffectSet,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mismatch {
     Canonical,
@@ -62,23 +71,20 @@ pub(super) fn clauses(
         let actual = world.effects.canonical_in(budget, ground)?;
         let declared_set = world.effects.canonical_in(budget, &info.declared_effects)?;
         let diagnostic = verify_function(
-            budget,
-            world,
-            info,
+            Clause {
+                budget,
+                world,
+                info,
+                actual: &actual,
+                declared: &declared_set,
+            },
             ground,
-            &actual,
-            &declared_set,
             &carriable,
             effects_erased,
         )?;
         let diagnostic = diagnostic.try_continue(budget, |_| {
-            actual.prepare_drop(&Controlled(budget))?;
-            budget.poll()?;
-            drop(actual);
-            declared_set.prepare_drop(&Controlled(budget))?;
-            budget.poll()?;
-            drop(declared_set);
-            Ok(())
+            discard_set(budget, actual)?;
+            discard_set(budget, declared_set)
         })?;
         let table = info.module.0 as usize - world::STD_MODULES;
         storage[table].publish_optional_diagnostic(
@@ -145,52 +151,16 @@ pub(super) fn ceilings(
             let missing = outside_ceiling(budget, world, &requirement.declared_effects, ground)?;
             budget.work(1)?;
             if missing.is_empty() {
-                missing.prepare_drop(&Controlled(budget))?;
-                budget.poll()?;
-                drop(missing);
+                discard_set(budget, missing)?;
                 continue;
             }
             let canonical = world.effects.canonical_in(budget, &missing)?;
-            missing.prepare_drop(&Controlled(budget))?;
-            budget.poll()?;
-            drop(missing);
+            discard_set(budget, missing)?;
             let table = info.module.0 as usize - world::STD_MODULES;
             let prepared =
                 storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
-            let diagnostic = prepare_diagnostic(
-                budget,
-                Severity::Error,
-                "ceiling-exceeded",
-                info.name_span,
-            )?
-            .try_create(|| {
-                let names = world.effects.render_in(budget, &canonical)?;
-                let message = if requirement.declared_effects.is_empty() {
-                    format_text(
-                        budget,
-                        format_args!(
-                            "`{}` uses {names}, and `{}.{}` has no `uses` clause, so it admits none: every implementation stays under its requirement's ceiling",
-                            info.name, interface.name, requirement.name
-                        ),
-                    )?
-                } else {
-                    format_text(
-                        budget,
-                        format_args!(
-                            "`{}` uses {names}, outside the ceiling `{}.{}` declares: every implementation stays under its requirement's ceiling",
-                            info.name, interface.name, requirement.name
-                        ),
-                    )?
-                };
-                retire_text(budget, names)?;
-                Ok(message)
-            })?;
-            let diagnostic = diagnostic.try_continue(budget, |_| {
-                canonical.prepare_drop(&Controlled(budget))?;
-                budget.poll()?;
-                drop(canonical);
-                Ok(())
-            })?;
+            let diagnostic =
+                ceiling_diagnostic(budget, world, info, interface, requirement, canonical)?;
             prepared.publish(diagnostic)?;
         }
     }
@@ -228,20 +198,19 @@ pub(in crate::check) fn outside_ceiling(
     Ok(missing)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keeps each borrowed effect fact explicit at the diagnostic boundary"
-)]
 fn verify_function(
-    budget: &dyn Budget,
-    world: &World,
-    info: &world::FnInfo,
+    clause: Clause<'_>,
     ground: &EffectSet,
-    actual: &EffectSet,
-    declared_set: &EffectSet,
     carriable: &[&str],
     effects_erased: bool,
 ) -> Result<Transferred<Option<Diagnostic>>, CompilerError> {
+    let Clause {
+        budget,
+        world,
+        info,
+        actual,
+        declared: declared_set,
+    } = clause;
     let producer = prepare_optional_diagnostic(budget)?;
     let declared = &info.declared_effects;
     producer.try_create(|| {
@@ -254,18 +223,56 @@ fn verify_function(
         } else if actual.equal_in(budget, declared)? {
             None
         } else {
-            private_clause(
-                budget,
-                world,
-                info,
-                actual,
-                declared_set,
-                carriable,
-                effects_erased,
-            )?
+            private_clause(clause, carriable, effects_erased)?
         };
         Ok(diagnostic)
     })
+}
+
+fn discard_set(budget: &dyn Budget, set: EffectSet) -> Result<(), CompilerError> {
+    set.prepare_drop(&Controlled(budget))?;
+    budget.poll()?;
+    drop(set);
+    Ok(())
+}
+
+fn ceiling_diagnostic(
+    budget: &dyn Budget,
+    world: &World,
+    info: &world::FnInfo,
+    interface: &world::InterfaceInfo,
+    requirement: &world::RequirementInfo,
+    canonical: EffectSet,
+) -> Result<Transferred<Diagnostic>, CompilerError> {
+    let diagnostic = prepare_diagnostic(
+        budget,
+        Severity::Error,
+        "ceiling-exceeded",
+        info.name_span,
+    )?
+    .try_create(|| {
+        let names = world.effects.render_in(budget, &canonical)?;
+        let message = if requirement.declared_effects.is_empty() {
+            format_text(
+                budget,
+                format_args!(
+                    "`{}` uses {names}, and `{}.{}` has no `uses` clause, so it admits none: every implementation stays under its requirement's ceiling",
+                    info.name, interface.name, requirement.name
+                ),
+            )?
+        } else {
+            format_text(
+                budget,
+                format_args!(
+                    "`{}` uses {names}, outside the ceiling `{}.{}` declares: every implementation stays under its requirement's ceiling",
+                    info.name, interface.name, requirement.name
+                ),
+            )?
+        };
+        retire_text(budget, names)?;
+        Ok(message)
+    })?;
+    diagnostic.try_continue(budget, |_| discard_set(budget, canonical))
 }
 
 fn public_canonical(
@@ -320,21 +327,15 @@ fn public_missing(
     let missing = outside_ceiling(budget, world, &info.declared_effects, ground)?;
     budget.work(1)?;
     if missing.is_empty() {
-        missing.prepare_drop(&Controlled(budget))?;
-        budget.poll()?;
-        drop(missing);
+        discard_set(budget, missing)?;
         return Ok(None);
     }
     let canonical_missing = world.effects.canonical_in(budget, &missing)?;
-    missing.prepare_drop(&Controlled(budget))?;
-    budget.poll()?;
-    drop(missing);
+    discard_set(budget, missing)?;
     let mut widened = info.declared_effects.copy_in(budget)?;
     widened.extend_in(budget, ground)?;
     let canonical_widened = world.effects.canonical_in(budget, &widened)?;
-    widened.prepare_drop(&Controlled(budget))?;
-    budget.poll()?;
-    drop(widened);
+    discard_set(budget, widened)?;
     let diagnostic = prepare_diagnostic(
         budget,
         Severity::Error,
@@ -375,14 +376,17 @@ fn public_missing(
 }
 
 fn private_clause(
-    budget: &dyn Budget,
-    world: &World,
-    info: &world::FnInfo,
-    actual: &EffectSet,
-    declared: &EffectSet,
+    clause: Clause<'_>,
     carriable: &[&str],
     erased: bool,
 ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
+    let Clause {
+        budget,
+        world,
+        actual,
+        declared,
+        ..
+    } = clause;
     let missing = difference(budget, world, actual, declared)?;
     let dead = difference(budget, world, declared, actual)?;
     budget.work(1)?;
@@ -409,7 +413,7 @@ fn private_clause(
         budget.poll()?;
         return Ok(None);
     }
-    let diagnostic = private_diagnostic(budget, world, info, actual, &missing, &dead, kind)?;
+    let diagnostic = private_diagnostic(clause, &missing, &dead, kind)?;
     diagnostic
         .try_continue(budget, |_| {
             budget.poll()?;
@@ -526,14 +530,12 @@ fn dead_kind(
 }
 
 fn private_diagnostic(
-    budget: &dyn Budget,
-    world: &World,
-    info: &world::FnInfo,
-    actual: &EffectSet,
+    clause: Clause<'_>,
     missing: &[&str],
     dead: &[&str],
     kind: Mismatch,
 ) -> Result<Transferred<Diagnostic>, CompilerError> {
+    let Clause { budget, info, .. } = clause;
     budget.work(1)?;
     let code = match kind {
         Mismatch::Canonical => "uncanonical-effects",
@@ -548,107 +550,8 @@ fn private_diagnostic(
         code,
         info.uses_span.unwrap_or(info.span),
     )?
-    .try_create(|| {
-            budget.work(1)?;
-            match kind {
-                Mismatch::Canonical => {
-                    let rendered = world.effects.render_in(budget, actual)?;
-                    let message = format_text(
-                        budget,
-                        format_args!(
-                            "`{}` spells its effects the long way: every effect under `{rendered}` applies",
-                            info.name
-                        ),
-                    )?;
-                    retire_text(budget, rendered)?;
-                    Ok(message)
-                }
-                Mismatch::Missing => {
-                    let names = join_names(budget, missing, ", ")?;
-                    let message = format_text(
-                        budget,
-                        format_args!(
-                            "`{}` uses {names} but its signature does not say so",
-                            info.name
-                        ),
-                    )?;
-                    retire_text(budget, names)?;
-                    Ok(message)
-                }
-                Mismatch::Dead | Mismatch::Unperformable => {
-                    let names = join_names(budget, dead, ", ")?;
-                    budget.work(2)?;
-                    let pronoun = if dead.len() == 1 { "it" } else { "them" };
-                    let message = if kind == Mismatch::Unperformable {
-                        format_text(
-                            budget,
-                            format_args!(
-                                "nothing can perform {names} yet, so `{}` cannot use {pronoun}",
-                                info.name
-                            ),
-                        )?
-                    } else {
-                        format_text(
-                            budget,
-                            format_args!("`{}` claims {names} but never uses {pronoun}", info.name),
-                        )?
-                    };
-                    retire_text(budget, names)?;
-                    Ok(message)
-                }
-                Mismatch::Wrong => {
-                    let absent = join_names(budget, missing, ", ")?;
-                    let unused = join_names(budget, dead, ", ")?;
-                    let message = format_text(
-                        budget,
-                        format_args!("`{}` uses {absent} and does not use {unused}", info.name),
-                    )?;
-                    retire_text(budget, absent)?;
-                    retire_text(budget, unused)?;
-                    Ok(message)
-                }
-            }
-        })?;
-    diagnostic.try_continue(budget, |diagnostic| {
-        let wanted = world.effects.clause_in(budget, actual)?;
-        budget.work(1)?;
-        if kind == Mismatch::Unperformable {
-            add_fixit(
-                budget,
-                diagnostic,
-                info,
-                &wanted,
-                format_args!(
-                    "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values (v0.3)"
-                ),
-                Applicability::MaybeIncorrect,
-            )?;
-        } else {
-            budget.work(1)?;
-            if wanted.is_empty() {
-                add_fixit(
-                    budget,
-                    diagnostic,
-                    info,
-                    &wanted,
-                    format_args!(
-                        "drop the clause: a bare signature is a proof of authority freedom"
-                    ),
-                    Applicability::MachineApplicable,
-                )?;
-            } else {
-                add_fixit(
-                    budget,
-                    diagnostic,
-                    info,
-                    &wanted,
-                    format_args!("write `{wanted}`: `wzi fix` does this for you"),
-                    Applicability::MachineApplicable,
-                )?;
-            }
-        }
-        retire_text(budget, wanted)
-    })
+    .try_create(|| private_message(clause, missing, dead, kind))?;
+    diagnostic.try_continue(budget, |diagnostic| private_fixit(clause, diagnostic, kind))
 }
 
 fn edit_span(info: &world::FnInfo) -> Span {
@@ -656,6 +559,130 @@ fn edit_span(info: &world::FnInfo) -> Span {
         info.sig_end,
         info.uses_span.map_or(info.sig_end, |span| span.end),
     )
+}
+
+fn private_message(
+    clause: Clause<'_>,
+    missing: &[&str],
+    dead: &[&str],
+    kind: Mismatch,
+) -> Result<String, CompilerError> {
+    let Clause {
+        budget,
+        world,
+        info,
+        actual,
+        ..
+    } = clause;
+    budget.work(1)?;
+    match kind {
+        Mismatch::Canonical => {
+            let rendered = world.effects.render_in(budget, actual)?;
+            let message = format_text(
+                budget,
+                format_args!(
+                    "`{}` spells its effects the long way: every effect under `{rendered}` applies",
+                    info.name
+                ),
+            )?;
+            retire_text(budget, rendered)?;
+            Ok(message)
+        }
+        Mismatch::Missing => {
+            let names = join_names(budget, missing, ", ")?;
+            let message = format_text(
+                budget,
+                format_args!(
+                    "`{}` uses {names} but its signature does not say so",
+                    info.name
+                ),
+            )?;
+            retire_text(budget, names)?;
+            Ok(message)
+        }
+        Mismatch::Dead | Mismatch::Unperformable => {
+            let names = join_names(budget, dead, ", ")?;
+            budget.work(2)?;
+            let pronoun = if dead.len() == 1 { "it" } else { "them" };
+            let message = if kind == Mismatch::Unperformable {
+                format_text(
+                    budget,
+                    format_args!(
+                        "nothing can perform {names} yet, so `{}` cannot use {pronoun}",
+                        info.name
+                    ),
+                )?
+            } else {
+                format_text(
+                    budget,
+                    format_args!("`{}` claims {names} but never uses {pronoun}", info.name),
+                )?
+            };
+            retire_text(budget, names)?;
+            Ok(message)
+        }
+        Mismatch::Wrong => {
+            let absent = join_names(budget, missing, ", ")?;
+            let unused = join_names(budget, dead, ", ")?;
+            let message = format_text(
+                budget,
+                format_args!("`{}` uses {absent} and does not use {unused}", info.name),
+            )?;
+            retire_text(budget, absent)?;
+            retire_text(budget, unused)?;
+            Ok(message)
+        }
+    }
+}
+
+fn private_fixit(
+    clause: Clause<'_>,
+    diagnostic: &mut Diagnostic,
+    kind: Mismatch,
+) -> Result<(), CompilerError> {
+    let Clause {
+        budget,
+        world,
+        info,
+        actual,
+        ..
+    } = clause;
+    let wanted = world.effects.clause_in(budget, actual)?;
+    budget.work(1)?;
+    if kind == Mismatch::Unperformable {
+        add_fixit(
+            budget,
+            diagnostic,
+            info,
+            &wanted,
+            format_args!(
+                "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values (v0.3)"
+            ),
+            Applicability::MaybeIncorrect,
+        )?;
+    } else {
+        budget.work(1)?;
+        if wanted.is_empty() {
+            add_fixit(
+                budget,
+                diagnostic,
+                info,
+                &wanted,
+                format_args!("drop the clause: a bare signature is a proof of authority freedom"),
+                Applicability::MachineApplicable,
+            )?;
+        } else {
+            add_fixit(
+                budget,
+                diagnostic,
+                info,
+                &wanted,
+                format_args!("write `{wanted}`: `wzi fix` does this for you"),
+                Applicability::MachineApplicable,
+            )?;
+        }
+    }
+    retire_text(budget, wanted)
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::ast::{self, ExprKind};
 use crate::check::ModuleTables;
+use crate::check::effects::walker::WalkInputs;
 use crate::check::effects::{EffectAnalysis, SlotEffects};
 use crate::check::world::Builtin;
 use crate::compiler_control::materialize::Budget;
@@ -37,13 +38,15 @@ impl Fixture {
         budget: &'fixture dyn Budget,
     ) -> Result<Walker<'fixture>, CompilerError> {
         Walker::new(
-            budget,
+            WalkInputs {
+                budget,
+                world: &self.world,
+                module: &self.module,
+                analysis: &self.analysis,
+                tables: &self.tables,
+                program: std::slice::from_ref(&self.tables),
+            },
             true,
-            &self.world,
-            &self.module,
-            &self.analysis,
-            &self.tables,
-            std::slice::from_ref(&self.tables),
             SlotEffects::new_in(budget)?,
         )
     }

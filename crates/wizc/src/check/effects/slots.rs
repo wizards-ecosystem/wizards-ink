@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
 use crate::ast::ExprId;
+use crate::check::definitions::rebind::Rebinding;
+use crate::check::transaction::retire;
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -42,26 +44,23 @@ impl SlotEffects {
         Ok(slots)
     }
 
-    pub(in crate::check) fn rebound(
-        &self,
-        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
-    ) -> Result<Self, CompilerError> {
-        let mut result = Self::new_in(rebind.budget)?;
+    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
+        let mut rebound = Self::new_in(rebind.budget)?;
         for ((owner, slot), effects) in &self.entries {
             rebind.budget.work(1)?;
             let owner = owner.map(|owner| rebind.expr(owner)).transpose()?;
             let effects = effects.rebound(rebind)?;
-            result.absorb_in(rebind.budget, (owner, *slot), &effects)?;
-            crate::check::transaction::retire::finish(rebind.budget, effects, Ok(()))?;
+            rebound.absorb_in(rebind.budget, (owner, *slot), &effects)?;
+            retire::finish(rebind.budget, effects, Ok(()))?;
         }
         for (row, effects) in &self.rows {
             rebind.budget.work(1)?;
             let effects = effects.rebound(rebind)?;
-            result.absorb_row_in(rebind.budget, *row, &effects)?;
-            crate::check::transaction::retire::finish(rebind.budget, effects, Ok(()))?;
+            rebound.absorb_row_in(rebind.budget, *row, &effects)?;
+            retire::finish(rebind.budget, effects, Ok(()))?;
         }
         rebind.budget.poll()?;
-        Ok(result)
+        Ok(rebound)
     }
 
     pub(crate) fn effects_in(

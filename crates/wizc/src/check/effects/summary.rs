@@ -4,6 +4,7 @@ mod ordered;
 pub(super) use facets::FacetSet;
 pub(crate) use ordered::OrderedSet;
 
+use crate::check::definitions::rebind::Rebinding;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
@@ -75,19 +76,16 @@ impl FnEffects {
         Self::new_for(&Controlled(budget))
     }
 
-    pub(in crate::check) fn rebound(
-        &self,
-        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
-    ) -> Result<Self, CompilerError> {
+    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let budget = rebind.budget;
-        let mut result = Self::new_in(budget)?;
+        let mut rebound = Self::new_in(budget)?;
         for effect in self.ground.iter() {
             budget.work(1)?;
-            result.ground.insert_in(budget, rebind.effect(effect)?)?;
+            rebound.ground.insert_in(budget, rebind.effect(effect)?)?;
         }
         for origin in &self.origins {
             budget.work(1)?;
-            result.origins.insert_in(
+            rebound.origins.insert_in(
                 budget,
                 CaptureOrigin {
                     effect: rebind.effect(origin.effect)?,
@@ -97,20 +95,20 @@ impl FnEffects {
         }
         for param in &self.params {
             budget.work(1)?;
-            result.params.insert_in(budget, *param)?;
+            rebound.params.insert_in(budget, *param)?;
         }
         for param in &self.cleanup_params {
             budget.work(1)?;
-            result.cleanup_params.insert_in(budget, *param)?;
+            rebound.cleanup_params.insert_in(budget, *param)?;
         }
         for facet in &self.facets {
             budget.work(1)?;
-            result.facets.insert_in(budget, *facet)?;
+            rebound.facets.insert_in(budget, *facet)?;
         }
         budget.work(1)?;
-        result.unknown = self.unknown;
+        rebound.unknown = self.unknown;
         budget.poll()?;
-        Ok(result)
+        Ok(rebound)
     }
 
     pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {

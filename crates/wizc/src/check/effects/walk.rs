@@ -1,7 +1,7 @@
-use crate::ast::{ExprId, ExprKind, StmtKind};
-use crate::check::types::FnId;
+use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::{CallRes, CallTarget, NameRes, PatRes};
+use crate::check::types::{FnId, Row, Ty};
+use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::{
     CompilerError,
     materialize::{Budget, reserve_vec},
@@ -9,11 +9,11 @@ use crate::compiler_control::{
 use crate::span::Span;
 
 use super::walker::{Position, Walker};
-use super::*;
+use super::{BehaviorFacet, FnEffects};
 
-enum Step<'stmt> {
+enum Step<'statement> {
     Expr(ExprId, Position),
-    Stmt(&'stmt ast::Stmt),
+    Stmt(&'statement ast::Stmt),
     Pattern(ast::PatId),
     Abandon(Span),
     Structural(ExprId, Position),
@@ -70,6 +70,10 @@ impl<'budget> Pending<'budget> {
         Ok(())
     }
 
+    fn push_value(&mut self, expr: ExprId) -> Result<(), CompilerError> {
+        self.push(|| Step::Expr(expr, Position::Value))
+    }
+
     fn extend(
         &mut self,
         steps: impl ExactSizeIterator<Item = Step<'budget>>,
@@ -115,7 +119,7 @@ impl<'budget> Walker<'budget> {
             let Some(step) = step else { break };
             match step {
                 Step::Expr(expr, position) => self.schedule_expr(expr, position, &mut pending)?,
-                Step::Stmt(stmt) => self.schedule_stmt(stmt, &mut pending)?,
+                Step::Stmt(statement) => self.schedule_statement(statement, &mut pending)?,
                 Step::Pattern(pat) => self.schedule_pattern(pat, &mut pending)?,
                 Step::Abandon(span) => self.abandon(span)?,
                 Step::Structural(expr, position) => self.place_structural_fn(expr, position)?,
@@ -182,141 +186,72 @@ impl<'budget> Walker<'budget> {
             }
             ExprKind::Field { base, .. } => {
                 pending.push(|| Step::Structural(expr, position))?;
-                pending.push(|| Step::Expr(*base, Position::Value))?;
+                pending.push_value(*base)?;
             }
             ExprKind::Index { base, index } => {
                 pending.push(|| Step::Structural(expr, position))?;
-                pending.push(|| Step::Expr(*index, Position::Value))?;
-                pending.push(|| Step::Expr(*base, Position::Value))?;
+                pending.push_value(*index)?;
+                pending.push_value(*base)?;
             }
             ExprKind::Range { start, end, .. } => {
-                pending.push(|| Step::Expr(*end, Position::Value))?;
-                pending.push(|| Step::Expr(*start, Position::Value))?;
+                pending.push_value(*end)?;
+                pending.push_value(*start)?;
             }
-            ExprKind::Unary { operand, .. } => {
-                pending.push(|| Step::Expr(*operand, Position::Value))?
-            }
+            ExprKind::Unary { operand, .. } => pending.push_value(*operand)?,
             ExprKind::Binary { lhs, rhs, .. } => {
-                pending.push(|| Step::Expr(*rhs, Position::Value))?;
-                pending.push(|| Step::Expr(*lhs, Position::Value))?;
+                pending.push_value(*rhs)?;
+                pending.push_value(*lhs)?;
             }
             ExprKind::Chain { operands, .. } => {
                 for operand in operands.iter().rev() {
                     self.budget.work(1)?;
-                    pending.push(|| Step::Expr(*operand, Position::Value))?;
+                    pending.push_value(*operand)?;
                 }
             }
             ExprKind::If {
                 cond,
                 then_branch,
                 else_branch,
-            } => {
-                let position = self.branch_position(expr, position)?;
-                if let Some(other) = else_branch {
-                    pending.push(|| Step::Expr(*other, position))?;
-                }
-                pending.push(|| Step::Expr(*then_branch, position))?;
-                pending.push(|| Step::Expr(*cond, Position::Value))?;
-            }
+            } => self.schedule_if(expr, position, *cond, *then_branch, *else_branch, pending)?,
             ExprKind::Match {
                 scrutinee, arms, ..
-            } => {
-                let position = self.branch_position(expr, position)?;
-                for arm in arms.iter().rev() {
-                    self.budget.work(1)?;
-                    pending.push(|| Step::Pattern(arm.pat))?;
-                    pending.push(|| Step::Expr(arm.body, position))?;
-                    let span = self.ast().pat(arm.pat).span;
-                    pending.push(|| Step::Abandon(span))?;
-                    if let Some(guard) = arm.guard {
-                        pending.push(|| Step::Expr(guard, Position::Value))?;
-                    }
-                }
-                pending.push(|| Step::Expr(*scrutinee, Position::Value))?;
-            }
-            ExprKind::Block(block) => {
-                if let Some(tail) = block.tail {
-                    let position = self.branch_position(expr, position)?;
-                    pending.push(|| Step::Expr(tail, position))?;
-                }
-                pending.extend(block.stmts.iter().rev().map(Step::Stmt))?;
-            }
+            } => self.schedule_match(expr, position, *scrutinee, arms, pending)?,
+            ExprKind::Block(block) => self.schedule_block(expr, position, block, pending)?,
             ExprKind::Hole | ExprKind::Missing(_) => {
-                if let ExprKind::Missing(children) = &expression.kind {
-                    pending.extend(
-                        children
-                            .iter()
-                            .rev()
-                            .map(|&child| Step::Expr(child, Position::Value)),
-                    )?;
-                }
-                self.effects.unknown = true;
-                self.budget.lookup(4)?;
-                if matches!(
-                    self.tables.expr_tys.get(&expr),
-                    Some(crate::check::types::Ty::Fn(..))
-                ) {
-                    let mut found = FnEffects::new_in(self.budget)?;
-                    found.unknown = true;
-                    self.place_fn_value(expr, position, found)?;
-                }
+                self.schedule_unknown(expr, position, &expression.kind, pending)?;
             }
             ExprKind::Break | ExprKind::Continue => {}
             ExprKind::Return(value) => {
                 if let Some(value) = value {
-                    pending.push(|| Step::Expr(*value, Position::Value))?;
+                    pending.push_value(*value)?;
                 }
             }
-            ExprKind::Try(inner) => {
-                self.budget.lookup(4)?;
-                if let Some(conversion) = self.tables.call_res.get(&expr) {
-                    let target = conversion.target;
-                    pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
-                }
-                pending.push(|| Step::Expr(*inner, position))?
-            }
-            ExprKind::Spawn(thunk) => {
-                self.budget.work(1)?;
-                // The enclosing scope's exit waits for this task.
-                self.effects
-                    .facets
-                    .insert_in(self.budget, BehaviorFacet::Suspend)?;
-                let ExprKind::Closure { body, .. } = self.ast().expr(*thunk).kind else {
-                    unreachable!("a spawn thunk is a closure")
-                };
-                self.schedule_closure(*thunk, body, None, pending)?;
-            }
+            ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
+            ExprKind::Spawn(thunk) => self.schedule_spawn(*thunk, pending)?,
             ExprKind::Scope {
                 body,
                 deterministic,
-            } => {
-                if *deterministic {
-                    let inner = FnEffects::new_in(self.budget)?;
-                    let outer = std::mem::replace(&mut self.effects, inner);
-                    pending.push(|| Step::Deterministic { expr, outer })?;
-                }
-                pending.push(|| Step::Expr(*body, Position::Value))?;
-            }
-            ExprKind::List(elems) | ExprKind::Tuple(elems) => {
+            } => self.schedule_scope(expr, *body, *deterministic, pending)?,
+            ExprKind::List(elements) | ExprKind::Tuple(elements) => {
                 pending.extend(
-                    elems
+                    elements
                         .iter()
                         .rev()
-                        .map(|&elem| Step::Expr(elem, Position::Value)),
+                        .map(|&element| Step::Expr(element, Position::Value)),
                 )?;
             }
             ExprKind::MapLit(entries) => {
                 for &(key, value) in entries.iter().rev() {
                     self.budget.work(1)?;
-                    pending.push(|| Step::Expr(value, Position::Value))?;
-                    pending.push(|| Step::Expr(key, Position::Value))?;
+                    pending.push_value(value)?;
+                    pending.push_value(key)?;
                 }
             }
             ExprKind::Str(parts) => {
                 for part in parts.iter().rev() {
                     self.budget.work(1)?;
                     if let ast::StrPart::Hole { expr, .. } = part {
-                        pending.push(|| Step::Expr(*expr, Position::Value))?;
+                        pending.push_value(*expr)?;
                     }
                 }
             }
@@ -325,13 +260,13 @@ impl<'budget> Walker<'budget> {
         Ok(())
     }
 
-    fn schedule_stmt(
+    fn schedule_statement(
         &mut self,
-        stmt: &'budget ast::Stmt,
+        statement: &'budget ast::Stmt,
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
-        pending.push(|| Step::Abandon(stmt.span))?;
-        match &stmt.kind {
+        pending.push(|| Step::Abandon(statement.span))?;
+        match &statement.kind {
             StmtKind::RejectedFunction(_) => self.effects.unknown = true,
             StmtKind::Let { target, value, .. } => {
                 pending.push(|| Step::Pattern(*target))?;
@@ -356,12 +291,12 @@ impl<'budget> Walker<'budget> {
                         pending.push(|| Step::Expr(*value, Position::Bind(scope, slot)))?
                     }
                     None => {
-                        pending.push(|| Step::Expr(*value, Position::Value))?;
-                        pending.push(|| Step::Expr(*target, Position::Value))?;
+                        pending.push_value(*value)?;
+                        pending.push_value(*target)?;
                     }
                 }
             }
-            StmtKind::Expr(expr) => pending.push(|| Step::Expr(*expr, Position::Value))?,
+            StmtKind::Expr(expr) => pending.push_value(*expr)?,
             StmtKind::Loop(kind) => match kind {
                 ast::LoopKind::Iter {
                     pat,
@@ -370,24 +305,22 @@ impl<'budget> Walker<'budget> {
                     ..
                 } => {
                     pending.push(|| Step::Pattern(*pat))?;
-                    pending.push(|| Step::Expr(*body, Position::Value))?;
+                    pending.push_value(*body)?;
                     let span = self.ast().pat(*pat).span;
                     pending.push(|| Step::Abandon(span))?;
-                    pending.push(|| Step::Expr(*iterable, Position::Value))?;
+                    pending.push_value(*iterable)?;
                 }
                 ast::LoopKind::While { condition, body } => {
-                    pending.push(|| Step::Expr(*body, Position::Value))?;
-                    pending.push(|| Step::Expr(*condition, Position::Value))?;
+                    pending.push_value(*body)?;
+                    pending.push_value(*condition)?;
                 }
-                ast::LoopKind::Infinite { body } => {
-                    pending.push(|| Step::Expr(*body, Position::Value))?
-                }
+                ast::LoopKind::Infinite { body } => pending.push_value(*body)?,
             },
             StmtKind::Assert { cond, message } => {
                 if let Some(message) = message {
-                    pending.push(|| Step::Expr(*message, Position::Value))?;
+                    pending.push_value(*message)?;
                 }
-                pending.push(|| Step::Expr(*cond, Position::Value))?;
+                pending.push_value(*cond)?;
             }
         }
         Ok(())
@@ -463,7 +396,7 @@ impl<'budget> Walker<'budget> {
         {
             self.budget.work(1)?;
             if let ExprKind::Field { base, .. } = self.ast().expr(callee).kind {
-                pending.push(|| Step::Expr(base, Position::Value))?;
+                pending.push_value(base)?;
             }
         }
         Ok(())
@@ -490,7 +423,7 @@ impl<'budget> Walker<'budget> {
             position,
             outer,
         })?;
-        pending.push(|| Step::Expr(body, Position::Value))?;
+        pending.push_value(body)?;
         if let ExprKind::Closure { params, .. } = &self.ast().expr(expr).kind {
             for param in params {
                 self.budget.work(1)?;
@@ -514,7 +447,7 @@ impl<'budget> Walker<'budget> {
         if resolved.is_none() {
             self.effects.unknown = true;
         }
-        let poly: Option<&[u32]> = match resolved.map(|res| res.target) {
+        let poly: Option<&[u32]> = match resolved.map(|resolution| resolution.target) {
             Some(CallTarget::Fn(id)) => {
                 self.budget.work(1)?;
                 Some(self.analysis.fns[id.0 as usize].params.as_slice())
@@ -532,15 +465,15 @@ impl<'budget> Walker<'budget> {
             }
             _ => None,
         };
-        pending.push(|| Step::CallTarget(expr, callee, resolved.map(|res| res.target)))?;
-        if let (Some(res), Some(poly)) = (resolved, poly)
-            && let CallTarget::Fn(callee) = res.target
+        pending.push(|| {
+            Step::CallTarget(expr, callee, resolved.map(|resolution| resolution.target))
+        })?;
+        if let (Some(resolution), Some(poly)) = (resolved, poly)
+            && let CallTarget::Fn(callee) = resolution.target
         {
             for &param in poly.iter().rev() {
                 self.budget.work(2)?;
-                if let Some(crate::check::ArgSource::Default(default)) =
-                    res.args.get(param as usize)
-                {
+                if let Some(ArgSource::Default(default)) = resolution.args.get(param as usize) {
                     pending.push(|| Step::Default(callee, *default))?;
                 }
             }
@@ -567,12 +500,12 @@ impl<'budget> Walker<'budget> {
         }
         if let Some(base) = receiver {
             let mut is_poly = false;
-            if let (Some(res), Some(poly)) = (resolved, poly) {
+            if let (Some(resolution), Some(poly)) = (resolved, poly) {
                 for &param in poly {
                     self.budget.work(2)?;
                     if matches!(
-                        res.args.get(param as usize),
-                        Some(crate::check::ArgSource::Receiver)
+                        resolution.args.get(param as usize),
+                        Some(ArgSource::Receiver)
                     ) {
                         is_poly = true;
                         break;
@@ -594,17 +527,140 @@ impl<'budget> Walker<'budget> {
         Ok(())
     }
 
+    fn schedule_if(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        cond: ExprId,
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        let position = self.branch_position(expr, position)?;
+        if let Some(other) = else_branch {
+            pending.push(|| Step::Expr(other, position))?;
+        }
+        pending.push(|| Step::Expr(then_branch, position))?;
+        pending.push_value(cond)
+    }
+
+    fn schedule_match(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        scrutinee: ExprId,
+        arms: &[ast::MatchArm],
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        let position = self.branch_position(expr, position)?;
+        for arm in arms.iter().rev() {
+            self.budget.work(1)?;
+            pending.push(|| Step::Pattern(arm.pat))?;
+            pending.push(|| Step::Expr(arm.body, position))?;
+            let span = self.ast().pat(arm.pat).span;
+            pending.push(|| Step::Abandon(span))?;
+            if let Some(guard) = arm.guard {
+                pending.push_value(guard)?;
+            }
+        }
+        pending.push_value(scrutinee)
+    }
+
+    fn schedule_block(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        block: &'budget ast::Block,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        if let Some(tail) = block.tail {
+            let position = self.branch_position(expr, position)?;
+            pending.push(|| Step::Expr(tail, position))?;
+        }
+        pending.extend(block.stmts.iter().rev().map(Step::Stmt))
+    }
+
+    fn schedule_try(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        inner: ExprId,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if let Some(conversion) = self.tables.call_res.get(&expr) {
+            let target = conversion.target;
+            pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
+        }
+        pending.push(|| Step::Expr(inner, position))
+    }
+
+    fn schedule_unknown(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        kind: &ExprKind,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        if let ExprKind::Missing(children) = kind {
+            pending.extend(
+                children
+                    .iter()
+                    .rev()
+                    .map(|&child| Step::Expr(child, Position::Value)),
+            )?;
+        }
+        self.effects.unknown = true;
+        self.budget.lookup(4)?;
+        if matches!(self.tables.expr_tys.get(&expr), Some(Ty::Fn(..))) {
+            let mut found = FnEffects::new_in(self.budget)?;
+            found.unknown = true;
+            self.place_fn_value(expr, position, found)?;
+        }
+        Ok(())
+    }
+
+    fn schedule_spawn(
+        &mut self,
+        thunk: ExprId,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        // The enclosing scope's exit waits for this task.
+        self.effects
+            .facets
+            .insert_in(self.budget, BehaviorFacet::Suspend)?;
+        let ExprKind::Closure { body, .. } = self.ast().expr(thunk).kind else {
+            unreachable!("a spawn thunk is a closure")
+        };
+        self.schedule_closure(thunk, body, None, pending)
+    }
+
+    fn schedule_scope(
+        &mut self,
+        expr: ExprId,
+        body: ExprId,
+        deterministic: bool,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        if deterministic {
+            let inner = FnEffects::new_in(self.budget)?;
+            let outer = std::mem::replace(&mut self.effects, inner);
+            pending.push(|| Step::Deterministic { expr, outer })?;
+        }
+        pending.push_value(body)
+    }
+
     fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {
         self.absorb_direct(found)?;
         self.budget.lookup(4)?;
-        if let Some(res) = self.tables.call_res.get(&expr)
-            && let CallTarget::Fn(id) = res.target
+        if let Some(resolution) = self.tables.call_res.get(&expr)
+            && let CallTarget::Fn(id) = resolution.target
         {
             let info = self.world.fn_info(id);
-            for (index, source) in res.args.iter().enumerate() {
+            for (index, source) in resolution.args.iter().enumerate() {
                 self.budget.work(1)?;
-                if matches!(source, crate::check::ArgSource::Default(_)) && info.params[index].read
-                {
+                if matches!(source, ArgSource::Default(_)) && info.params[index].read {
                     self.budget.lookup(4)?;
                     let args = self
                         .tables
@@ -635,7 +691,7 @@ impl<'budget> Walker<'budget> {
         &self,
         expr: ExprId,
         target: Option<CallTarget>,
-    ) -> Result<Option<crate::check::types::Row>, CompilerError> {
+    ) -> Result<Option<Row>, CompilerError> {
         if target != Some(CallTarget::Value) {
             return Ok(None);
         }
@@ -643,7 +699,7 @@ impl<'budget> Walker<'budget> {
             return Ok(None);
         };
         self.budget.lookup(8)?;
-        let (Some(&field), Some(crate::check::types::Ty::Struct(id, args))) = (
+        let (Some(&field), Some(Ty::Struct(id, args))) = (
             self.tables.field_res.get(&expr),
             self.tables.expr_tys.get(&base),
         ) else {
@@ -655,7 +711,7 @@ impl<'budget> Walker<'budget> {
         };
         let ty = ty.instantiate_in(args, self.budget)?;
         let row = match &ty {
-            crate::check::types::Ty::Fn(_, _, row) => Some(row.clone()),
+            Ty::Fn(_, _, row) => Some(row.clone()),
             _ => None,
         };
         self.retire_ty(ty)?;
@@ -664,14 +720,14 @@ impl<'budget> Walker<'budget> {
 
     /// Whether a call passes its receiver to an `inout` parameter.
     fn receiver_is_inout(&self, resolved: Option<&CallRes>) -> Result<bool, CompilerError> {
-        let Some(res) = resolved else {
+        let Some(resolution) = resolved else {
             return Ok(false);
         };
-        for source in &res.inout_sources {
+        for source in &resolution.inout_sources {
             self.budget.work(1)?;
             if matches!(
-                res.args.get(source.param as usize),
-                Some(crate::check::ArgSource::Receiver)
+                resolution.args.get(source.param as usize),
+                Some(ArgSource::Receiver)
             ) {
                 return Ok(true);
             }
@@ -688,29 +744,29 @@ fn poly_args(
     budget.work(1)?;
     budget.nodes(1)?;
     Controlled(budget).prepay_retirement(1)?;
-    let mut result = Vec::new();
+    let mut positions = Vec::new();
     let mut capacity = 0;
     budget.poll()?;
     if let (Some(resolved), Some(poly)) = (resolved, poly) {
         for &param in poly {
             budget.work(2)?;
-            if let Some(crate::check::ArgSource::Given(index)) = resolved.args.get(param as usize) {
+            if let Some(ArgSource::Given(index)) = resolved.args.get(param as usize) {
                 budget.work(1)?;
                 budget.nodes(1)?;
-                let required = result
+                let required = positions
                     .len()
                     .checked_add(1)
                     .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, &mut result, &mut capacity, required)?;
+                reserve_vec(budget, &mut positions, &mut capacity, required)?;
                 Controlled(budget).prepay_retirement(1)?;
                 let index = *index as usize;
                 budget.poll()?;
-                result.push(index);
+                positions.push(index);
             }
         }
     }
     budget.poll()?;
-    Ok(result)
+    Ok(positions)
 }
 
 #[cfg(test)]

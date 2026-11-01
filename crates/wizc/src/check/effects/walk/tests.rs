@@ -3,10 +3,11 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::check::CallRes;
-use crate::check::effects::EffectSet;
+use crate::check::effects::walker::WalkInputs;
+use crate::check::effects::{EffectAnalysis, EffectSet, SlotEffects};
 use crate::check::types::BuiltinId;
-use crate::check::world::World;
+use crate::check::world::{self, World};
+use crate::check::{CallRes, ModuleTables};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
@@ -333,13 +334,15 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
         };
         let budget = CompilerControl::new(Default::default());
         let mut walker = Walker::new(
-            &budget,
+            WalkInputs {
+                budget: &budget,
+                world: &world,
+                module: &module,
+                analysis: &analysis,
+                tables: &tables,
+                program: std::slice::from_ref(&tables),
+            },
             true,
-            &world,
-            &module,
-            &analysis,
-            &tables,
-            std::slice::from_ref(&tables),
             SlotEffects::new_in(&budget).unwrap(),
         )
         .unwrap();
@@ -419,13 +422,15 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
     };
     let budget = CompilerControl::new(Default::default());
     let mut walker = Walker::new(
-        &budget,
+        WalkInputs {
+            budget: &budget,
+            world: &world,
+            module: &module,
+            analysis: &analysis,
+            tables: &tables,
+            program: std::slice::from_ref(&tables),
+        },
         true,
-        &world,
-        &module,
-        &analysis,
-        &tables,
-        std::slice::from_ref(&tables),
         SlotEffects::new_in(&budget).unwrap(),
     )
     .unwrap();
@@ -1028,13 +1033,15 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
         },
     ];
     let mut walker = Walker::new(
-        &budget,
+        WalkInputs {
+            budget: &budget,
+            world: &world,
+            module: &module,
+            analysis: &analysis,
+            tables: &tables,
+            program: std::slice::from_ref(&tables),
+        },
         false,
-        &world,
-        &module,
-        &analysis,
-        &tables,
-        std::slice::from_ref(&tables),
         SlotEffects::new_in(&budget).unwrap(),
     )
     .unwrap();

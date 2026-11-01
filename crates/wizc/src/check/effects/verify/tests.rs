@@ -290,8 +290,19 @@ fn verifier_option_none_has_one_exact_output_owner() {
     let empty = EffectSet::new();
 
     let budget = limited(4, 64);
-    let diagnostic =
-        verify_function(&budget, &world, &info, &empty, &empty, &empty, &[], false).unwrap();
+    let diagnostic = verify_function(
+        Clause {
+            budget: &budget,
+            world: &world,
+            info: &info,
+            actual: &empty,
+            declared: &empty,
+        },
+        &empty,
+        &[],
+        false,
+    )
+    .unwrap();
     assert!(diagnostic.as_ref().is_none());
     assert_eq!(
         budget.usage(),
@@ -319,17 +330,30 @@ fn verifier_option_none_has_one_exact_output_owner() {
     for (work, storage) in [(2, 64), (3, 63)] {
         let budget = limited(work, storage);
         assert!(matches!(
-            verify_function(&budget, &world, &info, &empty, &empty, &empty, &[], false,),
+            verify_function(
+                Clause {
+                    budget: &budget,
+                    world: &world,
+                    info: &info,
+                    actual: &empty,
+                    declared: &empty
+                },
+                &empty,
+                &[],
+                false
+            ),
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
     let retirement_short = limited(3, 64);
     let diagnostic = verify_function(
-        &retirement_short,
-        &world,
-        &info,
-        &empty,
-        &empty,
+        Clause {
+            budget: &retirement_short,
+            world: &world,
+            info: &info,
+            actual: &empty,
+            declared: &empty,
+        },
         &empty,
         &[],
         false,
@@ -350,8 +374,19 @@ fn public_missing_none_uses_the_same_single_output_wrapper() {
     let info = function_info(true, EffectSet::new());
     let empty = EffectSet::new();
     let budget = limited(14, 128);
-    let diagnostic =
-        verify_function(&budget, &world, &info, &empty, &empty, &empty, &[], false).unwrap();
+    let diagnostic = verify_function(
+        Clause {
+            budget: &budget,
+            world: &world,
+            info: &info,
+            actual: &empty,
+            declared: &empty,
+        },
+        &empty,
+        &[],
+        false,
+    )
+    .unwrap();
     assert!(diagnostic.as_ref().is_none());
     assert_eq!(
         budget.usage(),
@@ -379,7 +414,18 @@ fn public_missing_none_uses_the_same_single_output_wrapper() {
     for (work, storage) in [(12, 128), (13, 127)] {
         let budget = limited(work, storage);
         assert!(matches!(
-            verify_function(&budget, &world, &info, &empty, &empty, &empty, &[], false,),
+            verify_function(
+                Clause {
+                    budget: &budget,
+                    world: &world,
+                    info: &info,
+                    actual: &empty,
+                    declared: &empty
+                },
+                &empty,
+                &[],
+                false
+            ),
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
@@ -408,11 +454,13 @@ fn scratch_and_output_admission_sequences_are_exact() {
     let info = function_info(false, EffectSet::new());
     let output_budget = FaultBudget::new();
     let diagnostic = verify_function(
-        &output_budget,
-        &world,
-        &info,
-        &empty,
-        &empty,
+        Clause {
+            budget: &output_budget,
+            world: &world,
+            info: &info,
+            actual: &empty,
+            declared: &empty,
+        },
         &empty,
         &[],
         false,
@@ -430,11 +478,13 @@ fn scratch_and_output_admission_sequences_are_exact() {
     let public = function_info(true, EffectSet::new());
     let public_budget = FaultBudget::new();
     let diagnostic = verify_function(
-        &public_budget,
-        &world,
-        &public,
-        &empty,
-        &empty,
+        Clause {
+            budget: &public_budget,
+            world: &world,
+            info: &public,
+            actual: &empty,
+            declared: &empty,
+        },
         &empty,
         &[],
         false,
@@ -476,7 +526,18 @@ fn scratch_and_output_admission_stops_are_cleanup_free() {
         let budget = FaultBudget::new();
         budget.stop_at_admission(1, stop);
         assert_stopped_call(&budget, stop, || {
-            verify_function(&budget, &world, &info, &empty, &empty, &empty, &[], false)
+            verify_function(
+                Clause {
+                    budget: &budget,
+                    world: &world,
+                    info: &info,
+                    actual: &empty,
+                    declared: &empty,
+                },
+                &empty,
+                &[],
+                false,
+            )
         });
         assert_eq!(info.declared_effects, EffectSet::new());
     }
@@ -556,12 +617,14 @@ fn each_verifier_branch_uses_the_one_top_level_option_owner() {
     let actual = effects(&world, &["io"]);
     let private_budget = FaultBudget::new();
     let private = verify_function(
-        &private_budget,
-        &world,
-        &private_info,
+        Clause {
+            budget: &private_budget,
+            world: &world,
+            info: &private_info,
+            actual: &actual,
+            declared: &empty,
+        },
         &actual,
-        &actual,
-        &empty,
         &[],
         false,
     )
@@ -586,12 +649,14 @@ fn each_verifier_branch_uses_the_one_top_level_option_owner() {
     let public_info = function_info(true, EffectSet::new());
     let public_budget = FaultBudget::new();
     let public = verify_function(
-        &public_budget,
-        &world,
-        &public_info,
+        Clause {
+            budget: &public_budget,
+            world: &world,
+            info: &public_info,
+            actual: &actual,
+            declared: &empty,
+        },
         &actual,
-        &actual,
-        &empty,
         &[],
         false,
     )
@@ -619,12 +684,14 @@ fn each_verifier_branch_uses_the_one_top_level_option_owner() {
     let canonical_info = function_info(true, declared);
     let canonical_budget = FaultBudget::new();
     let canonical_output = verify_function(
-        &canonical_budget,
-        &world,
-        &canonical_info,
+        Clause {
+            budget: &canonical_budget,
+            world: &world,
+            info: &canonical_info,
+            actual: &empty,
+            declared: &canonical,
+        },
         &empty,
-        &empty,
-        &canonical,
         &[],
         false,
     )
@@ -647,12 +714,14 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
 
     let private_success = FaultBudget::new();
     let private = verify_function(
-        &private_success,
-        &world,
-        &private_info,
+        Clause {
+            budget: &private_success,
+            world: &world,
+            info: &private_info,
+            actual: &actual,
+            declared: &empty,
+        },
         &actual,
-        &actual,
-        &empty,
         &[],
         false,
     )
@@ -671,12 +740,14 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
             budget.stop_at_poll(poll, stop);
             assert_stopped_call(&budget, stop, || {
                 verify_function(
-                    &budget,
-                    &world,
-                    &private_info,
+                    Clause {
+                        budget: &budget,
+                        world: &world,
+                        info: &private_info,
+                        actual: &actual,
+                        declared: &empty,
+                    },
                     &actual,
-                    &actual,
-                    &empty,
                     &[],
                     false,
                 )
@@ -693,7 +764,18 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
             let budget = FaultBudget::new();
             budget.stop_at_poll(final_poll, stop);
             assert_stopped_call(&budget, stop, || {
-                verify_function(&budget, &world, info, &empty, &empty, &empty, &[], false)
+                verify_function(
+                    Clause {
+                        budget: &budget,
+                        world: &world,
+                        info,
+                        actual: &empty,
+                        declared: &empty,
+                    },
+                    &empty,
+                    &[],
+                    false,
+                )
             });
             assert!(info.declared_effects.is_empty());
         }
@@ -702,12 +784,14 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
     let public_missing = function_info(true, EffectSet::new());
     let public_success = FaultBudget::new();
     let output = verify_function(
-        &public_success,
-        &world,
-        &public_missing,
+        Clause {
+            budget: &public_success,
+            world: &world,
+            info: &public_missing,
+            actual: &actual,
+            declared: &empty,
+        },
         &actual,
-        &actual,
-        &empty,
         &[],
         false,
     )
@@ -724,12 +808,14 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
         budget.stop_at_poll(public_polls, stop);
         assert_stopped_call(&budget, stop, || {
             verify_function(
-                &budget,
-                &world,
-                &public_missing,
+                Clause {
+                    budget: &budget,
+                    world: &world,
+                    info: &public_missing,
+                    actual: &actual,
+                    declared: &empty,
+                },
                 &actual,
-                &actual,
-                &empty,
                 &[],
                 false,
             )
@@ -741,12 +827,14 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
     let canonical_info = function_info(true, declared);
     let canonical_success = FaultBudget::new();
     let output = verify_function(
-        &canonical_success,
-        &world,
-        &canonical_info,
+        Clause {
+            budget: &canonical_success,
+            world: &world,
+            info: &canonical_info,
+            actual: &empty,
+            declared: &canonical,
+        },
         &empty,
-        &empty,
-        &canonical,
         &[],
         false,
     )
@@ -763,12 +851,14 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
         budget.stop_at_poll(canonical_polls, stop);
         assert_stopped_call(&budget, stop, || {
             verify_function(
-                &budget,
-                &world,
-                &canonical_info,
+                Clause {
+                    budget: &budget,
+                    world: &world,
+                    info: &canonical_info,
+                    actual: &empty,
+                    declared: &canonical,
+                },
                 &empty,
-                &empty,
-                &canonical,
                 &[],
                 false,
             )

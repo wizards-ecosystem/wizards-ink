@@ -44,11 +44,13 @@ use std::collections::HashMap;
 
 use crate::ast;
 use crate::check::ModuleTables;
-use crate::check::transaction::retire::{Retirement, record};
-use crate::check::types::ModuleId;
+use crate::check::definitions::rebind::Rebinding;
+use crate::check::transaction::retire::{Retirement, TransferredVec, record};
+use crate::check::types::{FnId, ModuleId};
 use crate::check::world;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::diagnostics::Diagnostic;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EffectId(pub u32);
@@ -97,7 +99,7 @@ impl Effects {
     }
 
     pub fn all(&self) -> impl Iterator<Item = EffectId> + '_ {
-        (0..self.infos.len()).map(|i| EffectId(i as u32))
+        (0..self.infos.len()).map(|index| EffectId(index as u32))
     }
 
     pub fn is_declared(&self, id: EffectId) -> bool {
@@ -128,22 +130,17 @@ impl Retirement for EffectAnalysis {
 pub(in crate::check) struct BodyEffects {
     pub(in crate::check) summary: FnEffects,
     pub(in crate::check) slots: SlotEffects,
-    pub(in crate::check) calls: summary::OrderedSet<crate::check::types::FnId>,
-    pub(in crate::check) diagnostics:
-        crate::check::transaction::retire::TransferredVec<crate::diagnostics::Diagnostic>,
+    pub(in crate::check) calls: OrderedSet<FnId>,
+    pub(in crate::check) diagnostics: TransferredVec<Diagnostic>,
     pub(in crate::check) erased: bool,
 }
 
 impl BodyEffects {
-    pub(in crate::check) fn rebound(
-        &self,
-        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
-    ) -> Result<Self, CompilerError> {
-        use crate::check::transaction::retire::TransferredVec;
+    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let budget = rebind.budget;
         let summary = self.summary.rebound(rebind)?;
         let slots = self.slots.rebound(rebind)?;
-        let mut calls = summary::OrderedSet::<crate::check::types::FnId>::new_in(budget)?;
+        let mut calls = OrderedSet::<FnId>::new_in(budget)?;
         for callee in &self.calls {
             budget.work(1)?;
             calls.insert_in(budget, rebind.function_id(*callee)?)?;
@@ -154,7 +151,7 @@ impl BodyEffects {
             diagnostics.try_push_with(budget, || rebind.diagnostic_transferred(diagnostic))?;
         }
         budget.nodes(1)?;
-        let owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
         budget.poll()?;
         Ok(owner
             .create(|| Self {
@@ -194,13 +191,13 @@ impl Retirement for SlotEffects {
     }
 }
 
-impl Retirement for summary::OrderedSet<crate::check::types::FnId> {
+impl Retirement for OrderedSet<FnId> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         Self::retirement_work_in(self, budget)
     }
 }
 
-impl Retirement for summary::OrderedSet<u32> {
+impl Retirement for OrderedSet<u32> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         Self::retirement_work_in(self, budget)
     }

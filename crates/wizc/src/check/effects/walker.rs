@@ -13,7 +13,8 @@ use crate::span::Span;
 
 use super::summary::OrderedSet;
 use super::{
-    BehaviorFacet, CaptureOrigin, CaptureProvenance, EffectAnalysis, FnEffects, SlotEffects,
+    BehaviorFacet, CaptureOrigin, CaptureProvenance, EffectAnalysis, EffectId, EffectSet,
+    FnEffects, SlotEffects, tables_of,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +50,16 @@ pub(super) struct Outcome {
     pub(super) erased: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct WalkInputs<'budget> {
+    pub(super) budget: &'budget dyn Budget,
+    pub(super) world: &'budget World,
+    pub(super) module: &'budget ast::Module,
+    pub(super) analysis: &'budget EffectAnalysis,
+    pub(super) tables: &'budget ModuleTables,
+    pub(super) program: &'budget [ModuleTables],
+}
+
 pub(super) struct Walker<'budget> {
     pub(super) budget: &'budget dyn Budget,
     pub(super) report: bool,
@@ -68,17 +79,19 @@ pub(super) struct Walker<'budget> {
 }
 
 impl<'budget> Walker<'budget> {
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn new(
-        budget: &'budget dyn Budget,
+        inputs: WalkInputs<'budget>,
         report: bool,
-        world: &'budget World,
-        module: &'budget ast::Module,
-        analysis: &'budget EffectAnalysis,
-        tables: &'budget ModuleTables,
-        program: &'budget [ModuleTables],
         slots: SlotEffects,
     ) -> Result<Self, CompilerError> {
+        let WalkInputs {
+            budget,
+            world,
+            module,
+            analysis,
+            tables,
+            program,
+        } = inputs;
         budget.work(1)?;
         budget.nodes(3)?;
         Controlled(budget).prepay_retirement(3)?;
@@ -208,10 +221,10 @@ impl<'budget> Walker<'budget> {
 
     pub(super) fn name_effects(&mut self, expr: ExprId) -> Result<FnEffects, CompilerError> {
         self.budget.lookup(4)?;
-        let Some(res) = self.tables.name_res.get(&expr).copied() else {
+        let Some(resolution) = self.tables.name_res.get(&expr).copied() else {
             return FnEffects::new_in(self.budget);
         };
-        match res {
+        match resolution {
             NameRes::Fn(id) => {
                 if self.report {
                     self.budget.work(1)?;
@@ -257,7 +270,7 @@ impl<'budget> Walker<'budget> {
         default: ExprId,
     ) -> Result<FnEffects, CompilerError> {
         self.budget.work(1)?;
-        let tables = super::tables_of(self.program, self.world.fn_info(callee).module);
+        let tables = tables_of(self.program, self.world.fn_info(callee).module);
         self.budget.lookup(4)?;
         match tables.name_res.get(&default).copied() {
             Some(NameRes::Fn(id)) => self.fn_value_effects(id),
@@ -299,31 +312,7 @@ impl<'budget> Walker<'budget> {
     /// have; or whatever reached the row variable.
     pub(super) fn row_summary(&self, row: &Row) -> Result<FnEffects, CompilerError> {
         match row {
-            Row::Uses(row) => {
-                let mut found = FnEffects::new_in(self.budget)?;
-                for &effect in row.effects() {
-                    self.budget.work(1)?;
-                    found.ground.insert_in(self.budget, effect)?;
-                    found.origins.insert_in(
-                        self.budget,
-                        CaptureOrigin {
-                            effect,
-                            provenance: CaptureProvenance::Supplied,
-                        },
-                    )?;
-                }
-                for facet in [
-                    BehaviorFacet::State,
-                    BehaviorFacet::Suspend,
-                    BehaviorFacet::Nondeterministic,
-                    BehaviorFacet::Terminate,
-                    BehaviorFacet::Nonportable,
-                ] {
-                    self.budget.work(1)?;
-                    found.facets.insert_in(self.budget, facet)?;
-                }
-                Ok(found)
-            }
+            Row::Uses(row) => self.supplied_summary(row.effects().iter().copied()),
             Row::Var(var) => match self.slots.row_in(self.budget, *var)? {
                 Some(found) => found.copy_in(self.budget),
                 None => FnEffects::new_in(self.budget),
@@ -365,28 +354,7 @@ impl<'budget> Walker<'budget> {
         requirement: u32,
     ) -> Result<FnEffects, CompilerError> {
         let info = &self.world.interface_info(interface).requirements[requirement as usize];
-        let mut found = FnEffects::new_in(self.budget)?;
-        for effect in info.declared_effects.iter() {
-            self.budget.work(1)?;
-            found.ground.insert_in(self.budget, effect)?;
-            found.origins.insert_in(
-                self.budget,
-                CaptureOrigin {
-                    effect,
-                    provenance: CaptureProvenance::Supplied,
-                },
-            )?;
-        }
-        for facet in [
-            BehaviorFacet::State,
-            BehaviorFacet::Suspend,
-            BehaviorFacet::Nondeterministic,
-            BehaviorFacet::Terminate,
-            BehaviorFacet::Nonportable,
-        ] {
-            self.budget.work(1)?;
-            found.facets.insert_in(self.budget, facet)?;
-        }
+        let found = self.supplied_summary(info.declared_effects.iter())?;
         self.budget.poll()?;
         Ok(found)
     }
@@ -532,13 +500,13 @@ impl<'budget> Walker<'budget> {
     pub(super) fn lend_slot(&mut self, expr: ExprId) -> Result<(), CompilerError> {
         let tables = self.tables;
         self.budget.lookup(8)?;
-        let (Some(res), Some(Ty::Fn(_, _, row))) = (
+        let (Some(resolution), Some(Ty::Fn(_, _, row))) = (
             tables.name_res.get(&expr).copied(),
             tables.expr_tys.get(&expr),
         ) else {
             return Ok(());
         };
-        let slot = match res {
+        let slot = match resolution {
             NameRes::Local(slot) => Some((self.scopes.len() - 1, slot)),
             NameRes::Capture(index) => self.resolve_capture(self.scopes.len() - 1, index)?,
             _ => None,
@@ -570,9 +538,9 @@ impl<'budget> Walker<'budget> {
     fn fn_value_effects(&mut self, id: FnId) -> Result<FnEffects, CompilerError> {
         self.calls.insert_in(self.budget, id)?;
         self.budget.work(1)?;
-        let mut result = FnEffects::new_in(self.budget)?;
-        result.absorb_direct_in(self.budget, &self.analysis.fns[id.0 as usize])?;
-        Ok(result)
+        let mut found = FnEffects::new_in(self.budget)?;
+        found.absorb_direct_in(self.budget, &self.analysis.fns[id.0 as usize])?;
+        Ok(found)
     }
 
     fn builtin_value_effects(&self, id: BuiltinId) -> Result<FnEffects, CompilerError> {
@@ -632,14 +600,43 @@ impl<'budget> Walker<'budget> {
                     None => return FnEffects::new_in(self.budget),
                 };
                 if captured {
-                    let result = found.captured_in(self.budget);
+                    let captured = found.captured_in(self.budget);
                     self.retire_effects(found)?;
-                    result
+                    captured
                 } else {
                     Ok(found)
                 }
             }
         }
+    }
+
+    fn supplied_summary(
+        &self,
+        effects: impl Iterator<Item = EffectId>,
+    ) -> Result<FnEffects, CompilerError> {
+        let mut found = FnEffects::new_in(self.budget)?;
+        for effect in effects {
+            self.budget.work(1)?;
+            found.ground.insert_in(self.budget, effect)?;
+            found.origins.insert_in(
+                self.budget,
+                CaptureOrigin {
+                    effect,
+                    provenance: CaptureProvenance::Supplied,
+                },
+            )?;
+        }
+        for facet in [
+            BehaviorFacet::State,
+            BehaviorFacet::Suspend,
+            BehaviorFacet::Nondeterministic,
+            BehaviorFacet::Terminate,
+            BehaviorFacet::Nonportable,
+        ] {
+            self.budget.work(1)?;
+            found.facets.insert_in(self.budget, facet)?;
+        }
+        Ok(found)
     }
 
     /// The public function `expr` names, when it declares a ceiling.
@@ -685,7 +682,7 @@ impl<'budget> Walker<'budget> {
             self.erased = true;
             return self.report_escape(expr, found);
         }
-        let mut beyond = crate::check::effects::EffectSet::new_in(self.budget)?;
+        let mut beyond = EffectSet::new_in(self.budget)?;
         for effect in found.ground.iter() {
             if !self.world.row_admits_in(self.budget, allowed, effect)? {
                 beyond.insert_in(self.budget, effect)?;

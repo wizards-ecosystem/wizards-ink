@@ -123,6 +123,19 @@ impl EffectDeclarations {
     }
 }
 
+struct MissingPrefixes<'path> {
+    prefixes: Vec<&'path str>,
+    parent: Option<EffectId>,
+    prepared: bool,
+}
+
+struct StagedEntries {
+    infos: Vec<EffectInfo>,
+    keys: Vec<String>,
+    leaf: Option<EffectId>,
+    hash_work: usize,
+}
+
 impl Default for Effects {
     fn default() -> Self {
         ordinary(Self::new_for(&Ordinary))
@@ -200,112 +213,22 @@ impl Effects {
     ) -> Result<Option<EffectId>, M::Error> {
         meter.work(1)?;
         let module = owner.map(|(module, _)| module);
-        let mut missing = Vec::new();
-        let mut missing_capacity = 0;
-        let mut missing_prepared = false;
-        let mut prefix = path;
-        let parent = loop {
-            if let Some(id) = self.lookup_for(meter, module, prefix)? {
-                if missing.is_empty() && owner.is_some() {
-                    meter.work(1)?;
-                    if self.infos[id.0 as usize].declared {
-                        meter.work(1)?;
-                        meter.poll()?;
-                        return Ok(None);
-                    }
-                }
-                break Some(id);
-            }
-            meter.work(1)?;
-            if missing_prepared {
-                meter.prepay_retirement(1)?;
-            } else {
-                meter.prepay_retirement(2)?;
-                missing_prepared = true;
-            }
-            meter.nodes(1)?;
-            meter.grow(&mut missing, &mut missing_capacity, 1)?;
-            missing.push(prefix);
-            match last_dot(meter, prefix)? {
-                Some(dot) => prefix = &prefix[..dot],
-                None => break None,
-            }
+        let Some(missing) = self.missing_prefixes(meter, path, owner)? else {
+            return Ok(None);
         };
-
-        let count = missing.len();
-        if count != 0 {
-            meter.prepay_retirement(2)?;
-        }
-        let mut infos = Vec::new();
-        let mut keys = Vec::new();
-        meter.grow(&mut infos, &mut 0, count)?;
-        meter.grow(&mut keys, &mut 0, count)?;
-        let mut next_parent = parent;
-        let mut hash_work = self.path_hash_work;
-        for index in (0..count).rev() {
-            meter.work(1)?;
-            let prefix = missing[index];
-            meter.work(1)?;
-            let id = EffectId(meter.index(meter.add(self.infos.len(), infos.len())?)?);
-            meter.nodes(2)?;
-            let path = owned_copy(meter, prefix)?;
-            let key = owned_copy(meter, prefix)?;
-            meter.prepay_retirement(1)?;
-            let mut children = Vec::new();
-            let mut children_capacity = 0;
-            if index != 0 {
-                meter.work(2)?;
-                let child = EffectId(meter.index(meter.add(id.0 as usize, 1)?)?);
-                meter.grow(&mut children, &mut children_capacity, 1)?;
-                meter.prepay_retirement(1)?;
-                children.push(child);
-            }
-            let key_work = key_hash_work(meter, module, prefix)?;
-            hash_work = meter.add(hash_work, key_work)?;
-            meter.work(key_work)?;
-            meter.work(5)?;
-            meter.prepay_retirement(1)?;
-            infos.push(EffectInfo {
-                path,
-                parent: next_parent,
-                children,
-                children_capacity,
-                declared: false,
-                owner: module.map(|module| (module, false)),
-            });
-            meter.prepay_retirement(3)?;
-            keys.push(key);
-            next_parent = Some(id);
-        }
-        if missing_prepared {
-            meter.work(meter.add(missing.len(), 1)?)?;
+        let parent = missing.parent;
+        let staged = self.stage_entries(meter, module, &missing)?;
+        if missing.prepared {
+            meter.work(meter.add(missing.prefixes.len(), 1)?)?;
             meter.poll()?;
         }
+        let count = missing.prefixes.len();
         drop(missing);
-        let id = next_parent.expect("an effect path has a root");
-        meter.grow(&mut self.infos, &mut self.infos_capacity, count)?;
-        let required = meter.add(self.by_path.len(), count)?;
-        if required as u128 > u128::from(self.paths_capacity) {
-            meter.work(self.path_hash_work)?;
-        }
-        meter.grow_map(&mut self.by_path, &mut self.paths_capacity, count)?;
-        if count != 0
-            && let Some(parent) = parent
-        {
-            meter.work(1)?;
-            let info = &mut self.infos[parent.0 as usize];
-            meter.grow(&mut info.children, &mut info.children_capacity, 1)?;
-            meter.prepay_retirement(1)?;
-        }
-        meter.work(meter.add(count, 3)?)?;
-        meter.work(if owner.is_some() { 4 } else { 2 })?;
-        if count != 0 {
-            meter.work(2)?;
-        }
-        meter.poll()?;
+        let id = staged.leaf.expect("an effect path has a root");
+        self.reserve_entries(meter, count, parent, owner.is_some())?;
 
         let first = self.infos.len();
-        for (info, key) in infos.into_iter().zip(keys) {
+        for (info, key) in staged.infos.into_iter().zip(staged.keys) {
             let id = EffectId(self.infos.len() as u32);
             self.infos.push(info);
             self.by_path.insert((module, key), id);
@@ -317,7 +240,7 @@ impl Effects {
                 .children
                 .push(EffectId(first as u32));
         }
-        self.path_hash_work = hash_work;
+        self.path_hash_work = staged.hash_work;
         let info = &mut self.infos[id.0 as usize];
         info.declared = true;
         if let Some((_, public)) = owner {
@@ -443,6 +366,139 @@ impl Effects {
         inner: EffectId,
     ) -> Result<bool, CompilerError> {
         self.covers_for(&Controlled(budget), outer, inner)
+    }
+
+    fn missing_prefixes<'path, M: Producer>(
+        &self,
+        meter: &M,
+        path: &'path str,
+        owner: Option<(ModuleId, bool)>,
+    ) -> Result<Option<MissingPrefixes<'path>>, M::Error> {
+        let module = owner.map(|(module, _)| module);
+        let mut prefixes = Vec::new();
+        let mut capacity = 0;
+        let mut prepared = false;
+        let mut prefix = path;
+        let parent = loop {
+            if let Some(id) = self.lookup_for(meter, module, prefix)? {
+                if prefixes.is_empty() && owner.is_some() {
+                    meter.work(1)?;
+                    if self.infos[id.0 as usize].declared {
+                        meter.work(1)?;
+                        meter.poll()?;
+                        return Ok(None);
+                    }
+                }
+                break Some(id);
+            }
+            meter.work(1)?;
+            if prepared {
+                meter.prepay_retirement(1)?;
+            } else {
+                meter.prepay_retirement(2)?;
+                prepared = true;
+            }
+            meter.nodes(1)?;
+            meter.grow(&mut prefixes, &mut capacity, 1)?;
+            prefixes.push(prefix);
+            match last_dot(meter, prefix)? {
+                Some(dot) => prefix = &prefix[..dot],
+                None => break None,
+            }
+        };
+        Ok(Some(MissingPrefixes {
+            prefixes,
+            parent,
+            prepared,
+        }))
+    }
+
+    fn stage_entries<M: Producer>(
+        &self,
+        meter: &M,
+        module: Option<ModuleId>,
+        missing: &MissingPrefixes<'_>,
+    ) -> Result<StagedEntries, M::Error> {
+        let count = missing.prefixes.len();
+        if count != 0 {
+            meter.prepay_retirement(2)?;
+        }
+        let mut infos = Vec::new();
+        let mut keys = Vec::new();
+        meter.grow(&mut infos, &mut 0, count)?;
+        meter.grow(&mut keys, &mut 0, count)?;
+        let mut next_parent = missing.parent;
+        let mut hash_work = self.path_hash_work;
+        for index in (0..count).rev() {
+            meter.work(1)?;
+            let prefix = missing.prefixes[index];
+            meter.work(1)?;
+            let id = EffectId(meter.index(meter.add(self.infos.len(), infos.len())?)?);
+            meter.nodes(2)?;
+            let path = owned_copy(meter, prefix)?;
+            let key = owned_copy(meter, prefix)?;
+            meter.prepay_retirement(1)?;
+            let mut children = Vec::new();
+            let mut children_capacity = 0;
+            if index != 0 {
+                meter.work(2)?;
+                let child = EffectId(meter.index(meter.add(id.0 as usize, 1)?)?);
+                meter.grow(&mut children, &mut children_capacity, 1)?;
+                meter.prepay_retirement(1)?;
+                children.push(child);
+            }
+            let key_work = key_hash_work(meter, module, prefix)?;
+            hash_work = meter.add(hash_work, key_work)?;
+            meter.work(key_work)?;
+            meter.work(5)?;
+            meter.prepay_retirement(1)?;
+            infos.push(EffectInfo {
+                path,
+                parent: next_parent,
+                children,
+                children_capacity,
+                declared: false,
+                owner: module.map(|module| (module, false)),
+            });
+            meter.prepay_retirement(3)?;
+            keys.push(key);
+            next_parent = Some(id);
+        }
+        Ok(StagedEntries {
+            infos,
+            keys,
+            leaf: next_parent,
+            hash_work,
+        })
+    }
+
+    fn reserve_entries<M: Producer>(
+        &mut self,
+        meter: &M,
+        count: usize,
+        parent: Option<EffectId>,
+        owned: bool,
+    ) -> Result<(), M::Error> {
+        meter.grow(&mut self.infos, &mut self.infos_capacity, count)?;
+        let required = meter.add(self.by_path.len(), count)?;
+        if required as u128 > u128::from(self.paths_capacity) {
+            meter.work(self.path_hash_work)?;
+        }
+        meter.grow_map(&mut self.by_path, &mut self.paths_capacity, count)?;
+        if count != 0
+            && let Some(parent) = parent
+        {
+            meter.work(1)?;
+            let info = &mut self.infos[parent.0 as usize];
+            meter.grow(&mut info.children, &mut info.children_capacity, 1)?;
+            meter.prepay_retirement(1)?;
+        }
+        meter.work(meter.add(count, 3)?)?;
+        meter.work(if owned { 4 } else { 2 })?;
+        if count != 0 {
+            meter.work(2)?;
+        }
+        meter.poll()
     }
 
     fn covers_for<M: Materializer>(

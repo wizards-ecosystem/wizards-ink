@@ -1,7 +1,8 @@
 pub(super) use crate::compiler_control::materialize::retire_owned_text as retire_text;
 
-use crate::ast::ExprId;
+use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::retire::{self, TransferredVec};
+use crate::check::types::EffectRow;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::World;
 use crate::compiler_control::materialize::{
@@ -13,7 +14,7 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
 use super::walker::Walker;
-use super::{BehaviorFacet, FnEffects};
+use super::{BehaviorFacet, EffectSet, FnEffects};
 
 impl Walker<'_> {
     pub(super) fn report_polymorphic(
@@ -22,14 +23,12 @@ impl Walker<'_> {
         name: &str,
         cleanup: bool,
     ) -> Result<(), CompilerError> {
-        if !self.report {
-            return self.budget.poll();
-        }
-        self.budget.work(1)?;
-        let span = self.ast().expr(expr).span;
+        let Some(span) = self.report_span(expr)? else {
+            return Ok(());
+        };
         emit_with(
             self.budget,
-            true,
+            self.report,
             &mut self.diagnostics,
             "effect-polymorphic-value",
             span,
@@ -61,14 +60,12 @@ impl Walker<'_> {
         expr: ExprId,
         found: &FnEffects,
     ) -> Result<(), CompilerError> {
-        if !self.report {
-            return self.budget.poll();
-        }
-        self.budget.work(1)?;
-        let span = self.ast().expr(expr).span;
+        let Some(span) = self.report_span(expr)? else {
+            return Ok(());
+        };
         emit_with(
             self.budget,
-            true,
+            self.report,
             &mut self.diagnostics,
             "escaping-effectful-fn",
             span,
@@ -103,27 +100,21 @@ impl Walker<'_> {
     pub(super) fn report_beyond_row(
         &mut self,
         expr: ExprId,
-        beyond: &crate::check::effects::EffectSet,
-        allowed: &crate::check::types::EffectRow,
+        beyond: &EffectSet,
+        allowed: &EffectRow,
     ) -> Result<(), CompilerError> {
-        if !self.report {
-            return self.budget.poll();
-        }
-        self.budget.work(1)?;
-        let span = self.ast().expr(expr).span;
+        let Some(span) = self.report_span(expr)? else {
+            return Ok(());
+        };
         emit_with(
             self.budget,
-            true,
+            self.report,
             &mut self.diagnostics,
             "escaping-effectful-fn",
             span,
             || {
                 let extra = self.world.effects.render_in(self.budget, beyond)?;
-                let mut held = crate::check::effects::EffectSet::new_in(self.budget)?;
-                for &effect in allowed.effects() {
-                    self.budget.work(1)?;
-                    held.insert_in(self.budget, effect)?;
-                }
+                let held = row_effects(self.budget, allowed)?;
                 let message = if held.is_empty() {
                     format_text(
                         self.budget,
@@ -154,27 +145,23 @@ impl Walker<'_> {
     pub(super) fn report_unknown_row(
         &mut self,
         expr: ExprId,
-        allowed: &crate::check::types::EffectRow,
+        allowed: &EffectRow,
     ) -> Result<(), CompilerError> {
-        if !self.report {
-            return self.budget.poll();
-        }
-        self.budget.work(1)?;
-        let span = self.ast().expr(expr).span;
+        let Some(span) = self.report_span(expr)? else {
+            return Ok(());
+        };
         let source = match &self.ast().expr(expr).kind {
-            crate::ast::ExprKind::Hole => "a `???` hole",
-            crate::ast::ExprKind::Missing(_) => "source the parser could not read",
-            crate::ast::ExprKind::Closure { .. } => {
+            ExprKind::Hole => "a `???` hole",
+            ExprKind::Missing(_) => "source the parser could not read",
+            ExprKind::Closure { .. } => {
                 "a closure whose body reaches a `???` hole or a call nothing resolves"
             }
-            crate::ast::ExprKind::Call { .. } | crate::ast::ExprKind::MethodCall { .. } => {
-                "a call nothing resolves"
-            }
+            ExprKind::Call { .. } | ExprKind::MethodCall { .. } => "a call nothing resolves",
             _ => "a value whose authority nothing resolves",
         };
         emit_with(
             self.budget,
-            true,
+            self.report,
             &mut self.diagnostics,
             "unknown-authority",
             span,
@@ -182,11 +169,7 @@ impl Walker<'_> {
                 let required = if allowed.is_free() {
                     copy_owned_text(self.budget, "an authority-free function")?
                 } else {
-                    let mut held = crate::check::effects::EffectSet::new_in(self.budget)?;
-                    for &effect in allowed.effects() {
-                        self.budget.work(1)?;
-                        held.insert_in(self.budget, effect)?;
-                    }
+                    let held = row_effects(self.budget, allowed)?;
                     let kept = self.world.effects.render_in(self.budget, &held)?;
                     held.retire_in(self.budget)?;
                     let text = format_owned_text(
@@ -220,54 +203,30 @@ impl Walker<'_> {
         self.budget.work(2)?;
         let span = self.ast().expr(expr).span;
         if found.unknown {
-            emit_with(
-                self.budget,
-                true,
-                &mut self.diagnostics,
+            self.emit_text(
                 "deterministic-unknown",
                 span,
-                || {
-                    materialize::copy_text(
-                        self.budget,
-                        "this deterministic scope reaches behavior the compiler cannot resolve",
-                    )
-                },
+                "this deterministic scope reaches behavior the compiler cannot resolve",
             )?;
         }
         if found
             .facets
             .contains_in(self.budget, &BehaviorFacet::Terminate)?
         {
-            emit_with(
-                self.budget,
-                true,
-                &mut self.diagnostics,
+            self.emit_text(
                 "deterministic-termination",
                 span,
-                || {
-                    materialize::copy_text(
-                        self.budget,
-                        "a deterministic scope cannot terminate the process",
-                    )
-                },
+                "a deterministic scope cannot terminate the process",
             )?;
         }
         if found
             .facets
             .contains_in(self.budget, &BehaviorFacet::Nondeterministic)?
         {
-            emit_with(
-                self.budget,
-                true,
-                &mut self.diagnostics,
+            self.emit_text(
                 "nondeterministic-scope",
                 span,
-                || {
-                    materialize::copy_text(
-                        self.budget,
-                        "this scope reaches nondeterministic behavior",
-                    )
-                },
+                "this scope reaches nondeterministic behavior",
             )?;
         }
         let forbidden = forbidden_names(self.budget, self.world, found)?;
@@ -275,7 +234,7 @@ impl Walker<'_> {
         if !forbidden.is_empty() {
             emit_with(
                 self.budget,
-                true,
+                self.report,
                 &mut self.diagnostics,
                 "deterministic-effect",
                 span,
@@ -292,6 +251,31 @@ impl Walker<'_> {
         }
         retire_names(self.budget, forbidden)?;
         self.budget.poll()
+    }
+
+    fn report_span(&self, expr: ExprId) -> Result<Option<Span>, CompilerError> {
+        if !self.report {
+            self.budget.poll()?;
+            return Ok(None);
+        }
+        self.budget.work(1)?;
+        Ok(Some(self.ast().expr(expr).span))
+    }
+
+    fn emit_text(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        text: &str,
+    ) -> Result<(), CompilerError> {
+        emit_with(
+            self.budget,
+            self.report,
+            &mut self.diagnostics,
+            code,
+            span,
+            || materialize::copy_text(self.budget, text),
+        )
     }
 }
 
@@ -333,6 +317,15 @@ pub(super) fn retire_names(budget: &dyn Budget, values: Vec<&str>) -> Result<(),
     let retirement = retire_collection(budget, values.iter(), true, |_, _| Ok(()));
     drop(values);
     retirement
+}
+
+fn row_effects(budget: &dyn Budget, row: &EffectRow) -> Result<EffectSet, CompilerError> {
+    let mut effects = EffectSet::new_in(budget)?;
+    for &effect in row.effects() {
+        budget.work(1)?;
+        effects.insert_in(budget, effect)?;
+    }
+    Ok(effects)
 }
 
 fn forbidden_names<'world>(
