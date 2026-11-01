@@ -1,4 +1,4 @@
-use crate::check::types::{BuiltinId, EnumId};
+use crate::check::types::EnumId;
 use crate::check::world::Builtin;
 use crate::vm::Program;
 use crate::vm::code::{
@@ -15,7 +15,7 @@ use super::dataflow::{
 use super::emit::{native_number, native_numeric};
 use super::fusion::aggregate_construction;
 use super::preparation::{register_kinds, scalar_kind_at};
-use super::registers::{list_push_writeback, native_regs};
+use super::registers::{is_builtin, list_push_writeback, native_regs};
 use super::tasks::{ScalarCapture, ScalarClosurePlan};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -645,24 +645,18 @@ fn builtin_call_is_native(
     program: &Program,
 ) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
-    let builtin = |id: BuiltinId| {
-        program
-            .builtins
-            .get(id.0 as usize)
-            .map(|builtin| &builtin.kind)
-    };
     match op {
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks) => {
             local(dst)
                 && start.checked_add(1).is_some_and(local)
-                && builtin(id) == Some(&Builtin::ListPush)
+                && is_builtin(program, id, Builtin::ListPush)
                 && list_push_writeback(program, writebacks).is_some_and(local)
         }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0) => {
-            local(dst) && builtin(id) == Some(&Builtin::MapNew)
+            local(dst) && is_builtin(program, id, Builtin::MapNew)
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if builtin(id) == Some(&Builtin::CountOnes) =>
+            if is_builtin(program, id, Builtin::CountOnes) =>
         {
             local(dst)
                 && local(start)
@@ -673,7 +667,7 @@ fn builtin_call_is_native(
                 )
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0) => {
-            local(dst) && local(start) && builtin(id) == Some(&Builtin::TaskJoin)
+            local(dst) && local(start) && is_builtin(program, id, Builtin::TaskJoin)
         }
         _ => false,
     }

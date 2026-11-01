@@ -23,11 +23,11 @@ use super::{
 
 #[derive(Clone, Copy)]
 pub(super) struct NativeCall {
-    pub pc: usize,
-    pub dst: Reg,
-    pub start: Reg,
-    pub count: u32,
-    pub target: BodyId,
+    pub(super) pc: usize,
+    pub(super) dst: Reg,
+    pub(super) start: Reg,
+    pub(super) count: u32,
+    pub(super) target: BodyId,
 }
 
 /// A machine call when allowance, stack, fuel and destination permit; otherwise the trampoline.

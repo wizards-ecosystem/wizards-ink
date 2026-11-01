@@ -124,11 +124,9 @@ pub(super) fn fused_aggregate_pairs(
         let Some(second) = unary_construction(body.code[pc + 2]) else {
             continue;
         };
-        let mut registers = [first.dst, intermediate, second.dst, first.start];
-        registers.sort_unstable();
         if moved != first.dst
             || second.start != intermediate
-            || registers.windows(2).any(|pair| pair[0] == pair[1])
+            || !all_distinct(&[first.dst, intermediate, second.dst, first.start])
             || !run_can_fuse(run, covered, pc)
         {
             continue;
@@ -228,9 +226,7 @@ pub(super) fn fused_tree_wrappers(
         if outer.fields != 1
             || moved != inner.dst
             || outer.start != intermediate
-            || outputs[0] == outputs[1]
-            || outputs[0] == outputs[2]
-            || outputs[1] == outputs[2]
+            || !all_distinct(&outputs)
             || (inner.start..inner.start + inner.fields).any(|reg| outputs.contains(&reg))
             || !run_can_fuse(run, covered, pc)
         {
@@ -363,9 +359,7 @@ pub(super) fn fused_struct_projects(
         let Op::Call(construct, Callee::Struct(id), start, count, 0) = body.code[pc] else {
             continue;
         };
-        let Some(store_pc) = pc.checked_add(1) else {
-            continue;
-        };
+        let store_pc = pc + 1;
         let Some(Op::Store(local_place!(local), local_operand!(stored, OperandMode::Move))) =
             body.code.get(store_pc).copied()
         else {
@@ -413,6 +407,13 @@ pub(super) fn fused_struct_projects(
         }
     }
     (fused, skipped)
+}
+
+fn all_distinct(registers: &[Reg]) -> bool {
+    registers
+        .iter()
+        .enumerate()
+        .all(|(at, reg)| !registers[..at].contains(reg))
 }
 
 fn unary_construction(op: Op) -> Option<AggregateConstruction> {

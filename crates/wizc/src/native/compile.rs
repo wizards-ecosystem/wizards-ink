@@ -428,7 +428,6 @@ fn emit_function(
     let entry = builder.create_block();
     let body_blocks = new_body_blocks(&mut builder, plan, &analysis);
     let BodyCompile {
-        id: body_id,
         direct_entry,
         body,
         direct_parameter_kinds,
@@ -456,9 +455,11 @@ fn emit_function(
     let regs = entry_registers(
         &mut builder,
         plan,
-        (analysis.published, analysis.unwind),
+        analysis.published,
+        analysis.unwind,
         &params,
-        (register_base, exit),
+        register_base,
+        exit,
     );
     let helper_refs = declare_helper_refs(module, helpers, &mut builder);
     let direct_functions = declare_direct_functions(module, plan.direct_functions, &mut builder);
@@ -482,7 +483,6 @@ fn emit_function(
         tree_results: plan.tree_results,
         guarded_returns: plan.guarded_returns,
         kinds: plan.kinds,
-        spill_at: &regs.published,
         fused_structs: &analysis.fused.structs,
         fused_pairs: &analysis.fused.pairs,
         fused_tree_wrappers: &analysis.fused.tree_wrappers,
@@ -493,9 +493,6 @@ fn emit_function(
         entries: plan.entries,
         direct: plan.direct,
     };
-    if body_blocks.blocks.is_empty() {
-        return Err(format!("body {} has no instructions", body_id.0));
-    }
     emit_entry_dispatch(
         &mut builder,
         plan,
@@ -526,8 +523,8 @@ fn emit_function(
 
 /// Sealing every block leaves trivial phis, which would carry invariants across a loop back edge.
 fn simplify_block_graph(function: &mut Function) {
-    let blocks = fold_constant_branches(function);
-    remove_unreachable_blocks(function, blocks);
+    fold_constant_branches(function);
+    remove_unreachable_blocks(function);
     let entry = function.layout.entry_block();
     loop {
         let edges = incoming_edges(function);
@@ -670,7 +667,7 @@ fn new_body_blocks(
     let blocks: Vec<_> = leaders
         .into_iter()
         .map(|leader| {
-            if leader || current.is_none() {
+            if leader {
                 current = Some(builder.create_block());
             }
             current.expect("the first instruction starts a block")
@@ -711,9 +708,11 @@ fn emit_tree_fields_load(builder: &mut FunctionBuilder<'_>, state: Value, pointe
 fn entry_registers(
     builder: &mut FunctionBuilder<'_>,
     plan: &BodyCompile<'_>,
-    (published, unwind): (Vec<Vec<bool>>, Vec<Vec<bool>>),
+    published: Vec<Vec<bool>>,
+    unwind: Vec<Vec<bool>>,
     params: &[Value],
-    (base, exit): (Value, Value),
+    base: Value,
+    exit: Value,
 ) -> NativeRegisters {
     let BodyCompile {
         id: body_id,
@@ -837,12 +836,7 @@ fn emit_resume_entries(
     guarded_entries: &[bool],
     list_guards: &ListGuards,
 ) {
-    let EmitContext {
-        regs,
-        body,
-        spill_at,
-        ..
-    } = context;
+    let EmitContext { regs, body, .. } = context;
     let BodyBlocks {
         blocks,
         entry_blocks,
@@ -857,7 +851,7 @@ fn emit_resume_entries(
         for reg in 0..body.registers {
             if let Some(initialized) = &initialized[pc]
                 && initialized[reg as usize]
-                && spill_at[pc][reg as usize]
+                && regs.published[pc][reg as usize]
                 && let Some(kind) = direct_scalar_kind_at(context, pc, reg)
             {
                 let tag = builder.ins().iconst(types::I64, kind.tag());
@@ -909,9 +903,9 @@ fn emit_instructions(
     Ok(())
 }
 
-fn fold_constant_branches(function: &mut Function) -> Vec<Block> {
+fn fold_constant_branches(function: &mut Function) {
     let blocks: Vec<_> = function.layout.blocks().collect();
-    for &block in &blocks {
+    for block in blocks {
         let Some(inst) = function.layout.last_inst(block) else {
             continue;
         };
@@ -923,7 +917,7 @@ fn fold_constant_branches(function: &mut Function) -> Vec<Block> {
         else {
             continue;
         };
-        let Some(condition) = iconst_value(function, arg) else {
+        let Some(condition) = iconst_value(&function.dfg, function.dfg.resolve_aliases(arg)) else {
             continue;
         };
         let call = if condition != 0 { then } else { otherwise };
@@ -932,10 +926,10 @@ fn fold_constant_branches(function: &mut Function) -> Vec<Block> {
         let arguments: Vec<BlockArg> = call.args(pool).collect();
         function.replace(inst).jump(target, &arguments);
     }
-    blocks
 }
 
-fn remove_unreachable_blocks(function: &mut Function, blocks: Vec<Block>) {
+fn remove_unreachable_blocks(function: &mut Function) {
+    let blocks: Vec<_> = function.layout.blocks().collect();
     let mut reachable = HashSet::new();
     let mut work: Vec<_> = function.layout.entry_block().into_iter().collect();
     while let Some(block) = work.pop() {
@@ -1090,9 +1084,7 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
         .zip(resumable)
         .map(|((entry, guarded), resumable)| *entry || *guarded || *resumable)
         .collect();
-    if !leaders.is_empty() {
-        leaders[0] = true;
-    }
+    leaders[0] = true;
     for (pc, op) in body.code.iter().copied().enumerate() {
         match op {
             Op::Jump(target) | Op::IncrementInt(_, target) => {
@@ -1151,9 +1143,8 @@ fn loop_headers(body: &Body) -> Vec<bool> {
     headers
 }
 
-fn iconst_value(function: &Function, value: Value) -> Option<i64> {
-    let dfg = &function.dfg;
-    match dfg.value_def(dfg.resolve_aliases(value)) {
+fn iconst_value(dfg: &DataFlowGraph, value: Value) -> Option<i64> {
+    match dfg.value_def(value) {
         ValueDef::Result(inst, 0) => match dfg.insts[inst] {
             InstructionData::UnaryImm {
                 opcode: Opcode::Iconst,
@@ -1166,13 +1157,5 @@ fn iconst_value(function: &Function, value: Value) -> Option<i64> {
 }
 
 fn argument_source(dfg: &DataFlowGraph, argument: Value) -> Source {
-    if let ValueDef::Result(inst, 0) = dfg.value_def(argument)
-        && let InstructionData::UnaryImm {
-            opcode: Opcode::Iconst,
-            imm,
-        } = dfg.insts[inst]
-    {
-        return Source::Constant(imm.bits());
-    }
-    Source::Value(argument)
+    iconst_value(dfg, argument).map_or(Source::Value(argument), Source::Constant)
 }

@@ -492,19 +492,23 @@ impl NativeProgram {
             })
     }
 
-    pub(super) fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        if !compiled.closure_complete && !compiled.complete {
-            return Err(format!("body {} has no native closure lowering", body.0));
-        }
-        Ok(NativeState::new(
+    fn fresh_state(&self, body: BodyId, registers: u32) -> NativeState {
+        NativeState::new(
             body,
-            compiled.registers,
+            registers,
             Rc::clone(&self.closure_plans),
             Rc::clone(&self.tree_schemas),
             Rc::clone(&self.tree_schema_tags),
             &self.tree_field_pool,
-        ))
+        )
+    }
+
+    fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
+        let compiled = self.compiled(body)?;
+        if !compiled.closure_complete && !compiled.complete {
+            return Err(format!("body {} has no native closure lowering", body.0));
+        }
+        Ok(self.fresh_state(body, compiled.registers))
     }
 
     pub(super) fn start_closure(
@@ -646,14 +650,7 @@ impl NativeProgram {
                 actual.name()
             ));
         }
-        let mut state = NativeState::new(
-            body,
-            compiled.registers,
-            Rc::clone(&self.closure_plans),
-            Rc::clone(&self.tree_schemas),
-            Rc::clone(&self.tree_schema_tags),
-            &self.tree_field_pool,
-        );
+        let mut state = self.fresh_state(body, compiled.registers);
         for (reg, value) in args.iter().copied().enumerate() {
             state.write(reg as Reg, value);
         }
@@ -663,14 +660,7 @@ impl NativeProgram {
     pub(super) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
         count_transition(|count| count.region_starts += 1);
-        Ok(NativeState::new(
-            body,
-            compiled.registers,
-            Rc::clone(&self.closure_plans),
-            Rc::clone(&self.tree_schemas),
-            Rc::clone(&self.tree_schema_tags),
-            &self.tree_field_pool,
-        ))
+        Ok(self.fresh_state(body, compiled.registers))
     }
 
     /// `observe` sees each body's generated function before Cranelift optimizes it.
@@ -1046,10 +1036,10 @@ fn prepare_body(
         &native,
         &retained_linear_calls,
         capture_preloads.as_deref(),
-        (
-            complete || closure_complete || direct_bodies[index],
-            closure_complete,
-        ),
+        EntryDemands {
+            at_start: complete || closure_complete || direct_bodies[index],
+            after_captures: closure_complete,
+        },
     )?;
     if !entries.iter().any(|entry| *entry) {
         return Ok((hot_loop_complete, None));
@@ -1283,6 +1273,11 @@ fn body_closure_plans<'program>(
         })
 }
 
+struct EntryDemands {
+    at_start: bool,
+    after_captures: bool,
+}
+
 fn body_entries(
     body: &Body,
     program: &Program,
@@ -1290,7 +1285,7 @@ fn body_entries(
     native: &[bool],
     retained_linear_calls: &[bool],
     capture_preloads: Option<&[(Reg, usize)]>,
-    (enters_at_start, closure_complete): (bool, bool),
+    demands: EntryDemands,
 ) -> Result<Vec<bool>, String> {
     let mut entries = native_cycle_entries(body, native);
     if let Some(preloads) = capture_preloads {
@@ -1303,10 +1298,10 @@ fn body_entries(
             *entry |= computation;
         }
     }
-    if enters_at_start {
+    if demands.at_start {
         entries[0] = true;
     }
-    if closure_complete {
+    if demands.after_captures {
         let prefix = capture_preloads.expect("complete closure preloads").len();
         let entry = entries.get_mut(prefix).ok_or_else(|| {
             format!("body {index} has no instruction after its native capture preloads")

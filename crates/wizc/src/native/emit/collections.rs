@@ -426,7 +426,6 @@ pub(super) fn emit_int_list_push(
     dst: Reg,
     list: Reg,
     value: Reg,
-    writeback: Reg,
 ) {
     let EmitContext {
         state,
@@ -486,11 +485,6 @@ pub(super) fn emit_int_list_push(
     builder
         .ins()
         .store(MemFlagsData::trusted(), dirty, view, VIEW_DIRTY);
-    if list != writeback {
-        regs.clear(builder, list);
-        let object = builder.ins().iconst(types::I64, SLOT_INT_LIST_OBJECT);
-        regs.set(builder, writeback, view, object);
-    }
     regs.clear(builder, value);
     let zero = builder.ins().iconst(types::I64, 0);
     store_reg(builder, regs, dst, zero, ScalarType::Unit);
@@ -501,13 +495,13 @@ pub(super) fn emit_int_list_push(
         builder,
         context,
         pc,
-        &object_aliases(context, pc, &[dst, list, value, writeback]),
+        &object_aliases(context, pc, &[dst, list, value, list]),
         helpers.list_push,
         &[
             i64::from(dst),
             i64::from(list),
             i64::from(value),
-            i64::from(writeback),
+            i64::from(list),
         ],
     );
     builder.ins().jump(joined, &[]);

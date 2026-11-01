@@ -96,13 +96,15 @@ pub(super) fn emit_call_op(
         Op::Call(dst, Callee::Variant(id, variant), start, count, 0) => {
             emit_variant_construct(builder, context, pc, dst, (start, count), (id, variant));
         }
-        Op::Call(dst, Callee::Builtin(_), start, 2, writebacks) => {
+        Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
+            if is_builtin(program, id, Builtin::ListPush) =>
+        {
             let writeback = list_push_writeback(program, writebacks)
                 .ok_or_else(|| format!("instruction {pc} lost list-push eligibility"))?;
             let value = start
                 .checked_add(1)
                 .ok_or_else(|| format!("instruction {pc} has an invalid argument run"))?;
-            emit_int_list_push(builder, context, pc, dst, writeback, value, writeback);
+            emit_int_list_push(builder, context, pc, dst, writeback, value);
         }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0) if is_builtin(program, id, Builtin::MapNew) => {
             emit_state_helper_call(

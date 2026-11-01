@@ -23,6 +23,14 @@ use super::{
     count_transition, direct_stack_floor, stack,
 };
 
+struct ExportedWindow {
+    body: BodyId,
+    pc: u32,
+    ownership: Option<CallOwnership>,
+    caller: Option<NativeCaller>,
+    registers: Vec<i64>,
+}
+
 impl NativeProgram {
     pub(crate) fn run_chunk(
         &self,
@@ -443,33 +451,31 @@ impl NativeState {
         count_transition(|count| count.exports += 1);
         let mut windows = std::mem::take(&mut self.call_frames)
             .into_iter()
-            .map(|frame| {
-                (
-                    frame.body,
-                    frame.pc,
-                    frame.ownership,
-                    Some(NativeCaller {
-                        body: frame.body,
-                        call_pc: frame.call_pc,
-                        pc: frame.pc,
-                        dst: frame.dst,
-                        arg_start: frame.arg_start,
-                        arg_count: frame.arg_count,
-                    }),
-                    frame.registers,
-                )
+            .map(|frame| ExportedWindow {
+                body: frame.body,
+                pc: frame.pc,
+                ownership: frame.ownership,
+                caller: Some(NativeCaller {
+                    body: frame.body,
+                    call_pc: frame.call_pc,
+                    pc: frame.pc,
+                    dst: frame.dst,
+                    arg_start: frame.arg_start,
+                    arg_count: frame.arg_count,
+                }),
+                registers: frame.registers,
             })
             .collect::<Vec<_>>();
-        windows.push((
-            self.body,
-            self.pc,
-            self.ownership.take(),
-            None,
-            std::mem::take(&mut self.registers),
-        ));
+        windows.push(ExportedWindow {
+            body: self.body,
+            pc: self.pc,
+            ownership: self.ownership.take(),
+            caller: None,
+            registers: std::mem::take(&mut self.registers),
+        });
         let mut owners = HashMap::new();
-        for (frame, (_, _, _, _, registers)) in windows.iter().enumerate() {
-            for (reg, slot) in registers.as_chunks::<2>().0.iter().enumerate() {
+        for (frame, window) in windows.iter().enumerate() {
+            for (reg, slot) in window.registers.as_chunks::<2>().0.iter().enumerate() {
                 if is_owned_tag(slot[1]) {
                     owners
                         .entry((slot[1], slot[0]))
@@ -479,8 +485,9 @@ impl NativeState {
         }
         let origins = windows
             .iter()
-            .map(|(_, _, _, _, registers)| {
-                registers
+            .map(|window| {
+                window
+                    .registers
                     .as_chunks::<2>()
                     .0
                     .iter()
@@ -496,10 +503,8 @@ impl NativeState {
             .collect::<Vec<_>>();
         let mut caller = None;
         let mut frames = Vec::with_capacity(windows.len());
-        for ((body, pc, ownership, next_caller, registers), origins) in
-            windows.into_iter().zip(origins)
-        {
-            self.registers = registers;
+        for (window, origins) in windows.into_iter().zip(origins) {
+            self.registers = window.registers;
             let mut slots = Vec::with_capacity(self.register_count());
             for (reg, origin) in origins.into_iter().enumerate() {
                 let reg = reg as Reg;
@@ -521,13 +526,13 @@ impl NativeState {
                 });
             }
             frames.push(NativeContinuationFrame {
-                body,
-                pc,
-                ownership,
+                body: window.body,
+                pc: window.pc,
+                ownership: window.ownership,
                 caller,
                 slots,
             });
-            caller = next_caller;
+            caller = window.caller;
         }
         NativeContinuation { frames }
     }

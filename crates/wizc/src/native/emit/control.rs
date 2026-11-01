@@ -28,7 +28,7 @@ pub(super) fn emit_jump(
             exit,
             target_block,
             target,
-            &context.spill_at[target as usize],
+            &context.regs.published[target as usize],
         );
     } else {
         builder.ins().jump(target_block, &[]);
@@ -100,7 +100,7 @@ pub(super) fn emit_increment(
         exit,
         targets.branch(pc, target)?,
         target,
-        &context.spill_at[target as usize],
+        &context.regs.published[target as usize],
     );
     Ok(())
 }
@@ -114,7 +114,11 @@ pub(super) fn emit_finish_return(
     let EmitContext { regs, exit, .. } = context;
     let value = regs.value(builder, reg);
 
-    regs.spill_return(builder, &context.spill_at[pc], context.body.param_count());
+    regs.spill_return(
+        builder,
+        &context.regs.published[pc],
+        context.body.param_count(),
+    );
     regs.spill_fuel(builder, exit);
     store_exit(builder, exit, EXIT_VALUE, value);
     let zero = builder.ins().iconst(types::I32, 0);
@@ -161,7 +165,7 @@ pub(super) fn emit_spawn(
     builder.ins().brif(refused, handed, &[], started, &[]);
 
     builder.switch_to_block(handed);
-    regs.spill_live(builder, &context.spill_at[pc]);
+    regs.spill_live(builder, &context.regs.published[pc]);
     regs.spill_fuel(builder, exit);
     for (offset, value) in [
         (EXIT_PC, pc as i64),

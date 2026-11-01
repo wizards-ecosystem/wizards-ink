@@ -58,7 +58,6 @@ pub(super) struct EmitContext<'regs> {
     pub(super) tree_results: &'regs [bool],
     pub(super) guarded_returns: &'regs [Vec<DirectGuardedReturn>],
     pub(super) kinds: &'regs [Option<ScalarType>],
-    pub(super) spill_at: &'regs [Vec<bool>],
     pub(super) fused_structs: &'regs [Option<FusedStruct>],
     pub(super) fused_pairs: &'regs [Option<FusedAggregatePair>],
     pub(super) fused_tree_wrappers: &'regs [Option<FusedTreeWrapper>],

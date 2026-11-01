@@ -264,25 +264,25 @@ impl NativeOwned {
 }
 
 pub(crate) struct NativeContinuation {
-    pub frames: Vec<NativeContinuationFrame>,
+    pub(crate) frames: Vec<NativeContinuationFrame>,
 }
 
 pub(crate) struct NativeContinuationFrame {
-    pub body: BodyId,
-    pub pc: u32,
-    pub ownership: Option<CallOwnership>,
-    pub caller: Option<NativeCaller>,
-    pub slots: Vec<NativeSlot>,
+    pub(crate) body: BodyId,
+    pub(crate) pc: u32,
+    pub(crate) ownership: Option<CallOwnership>,
+    pub(crate) caller: Option<NativeCaller>,
+    pub(crate) slots: Vec<NativeSlot>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeCaller {
-    pub body: BodyId,
-    pub call_pc: u32,
-    pub pc: u32,
-    pub dst: Reg,
-    pub arg_start: Reg,
-    pub arg_count: u32,
+    pub(crate) body: BodyId,
+    pub(crate) call_pc: u32,
+    pub(crate) pc: u32,
+    pub(crate) dst: Reg,
+    pub(crate) arg_start: Reg,
+    pub(crate) arg_count: u32,
 }
 
 pub(crate) enum NativeSlot {
@@ -300,22 +300,22 @@ pub(crate) struct NativeSpawnDestination {
 }
 
 pub(crate) struct NativeSpawn {
-    pub body: BodyId,
-    pub captures: Vec<NativeValue>,
-    pub caller_body: BodyId,
-    pub pc: u32,
-    pub dst: NativeSpawnDestination,
+    pub(crate) body: BodyId,
+    pub(crate) captures: Vec<NativeValue>,
+    pub(crate) caller_body: BodyId,
+    pub(crate) pc: u32,
+    pub(crate) dst: NativeSpawnDestination,
 }
 
 /// A task compiled code started; the VM registers it before it acts on the chunk that started it.
 pub(crate) struct NativeStartedTask {
-    pub body: BodyId,
-    pub captures: Vec<NativeValue>,
-    pub caller_body: BodyId,
-    pub pc: u32,
-    pub handle: NativePendingHandle,
-    pub depth: CallDepth,
-    pub ownership: CallOwnership,
+    pub(crate) body: BodyId,
+    pub(crate) captures: Vec<NativeValue>,
+    pub(crate) caller_body: BodyId,
+    pub(crate) pc: u32,
+    pub(crate) handle: NativePendingHandle,
+    pub(crate) depth: CallDepth,
+    pub(crate) ownership: CallOwnership,
 }
 
 pub(super) struct NativeCallFrame {

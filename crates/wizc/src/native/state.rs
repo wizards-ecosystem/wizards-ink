@@ -275,7 +275,6 @@ impl NativeState {
             GuestValue::Struct { fields, .. } => fields
                 .iter()
                 .all(|field| NativeValue::of_guest(field).is_some()),
-            GuestValue::Enum { .. } => unary_aggregate(value),
             _ => false,
         }) || unary_aggregate(value)
     }
