@@ -1,10 +1,10 @@
 use crate::check::transaction::retire;
-use crate::check::types::{FnId, ModuleId, Ty};
+use crate::check::types::{FnId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::RetirementPermit;
 use crate::span::Span;
 
-use super::driver::Traversal;
+use super::driver::{Frame, Traversal};
 use super::storage::{CallableListId, Segment, TypeRef, UnknownKind, ValueId, ValueListId};
 use super::structure::{BoundType, bind_type_arg};
 use super::{Checker, Site};
@@ -65,13 +65,27 @@ impl<'budget> Checker<'budget, '_> {
                 .env_local_born(self.budget, work.env, slot)?
                 .is_none_or(|born| work.state.suspensions > born);
             if !seen && crossed {
-                self.enter_drop_cleanup(module, at, true, index, work)?;
+                work.defer(
+                    self.budget,
+                    Frame::DropCleanup {
+                        at,
+                        unwind: true,
+                        index,
+                    },
+                )?;
             }
         }
 
         for index in (0..normal_len).rev() {
             self.budget.work(1)?;
-            self.enter_drop_cleanup(module, at, false, index, work)?;
+            work.defer(
+                self.budget,
+                Frame::DropCleanup {
+                    at,
+                    unwind: false,
+                    index,
+                },
+            )?;
         }
         self.budget.poll()
     }
@@ -94,48 +108,67 @@ impl<'budget> Checker<'budget, '_> {
         let leaves = self.cleanup_leaves(ty, moved)?;
         for index in (0..leaves.len).rev() {
             self.budget.work(1)?;
-            let leaf = self.workspace.cleanup_leaf(leaves, index);
-            let actual = if leaf.imprecise {
-                self.workspace.value_unknown(self.budget)?
-            } else {
-                self.workspace
-                    .value_projected_path(self.budget, stored, leaf.path)?
-            };
-            let type_args = if leaf.imprecise {
-                let start = self.workspace.begin_types();
-                for _ in 0..self.world.fn_info(leaf.close).generics {
-                    self.budget.work(1)?;
-                    let permit = RetirementPermit::new(self.budget, 1)?;
-                    let ty = permit.create(|| Ty::Error).into_inner();
-                    self.workspace.push_type(self.budget, ty)?;
-                }
-                self.workspace.finish_types(self.budget, start)?
-            } else {
-                self.cleanup_type_args(leaf.close, leaf.ty)?
-            };
-            let actuals =
-                self.workspace
-                    .value_list_push(self.budget, ValueListId::EMPTY, actual)?;
-            self.enter_named(
-                leaf.close,
-                actuals,
-                CallableListId::EMPTY,
-                type_args,
-                site,
-                work,
+            work.defer(
+                self.budget,
+                Frame::LeafCleanup {
+                    site,
+                    leaves,
+                    index,
+                    stored,
+                },
             )?;
         }
         Ok(())
     }
 
-    fn enter_drop_cleanup(
+    pub(super) fn enter_leaf_cleanup(
         &mut self,
-        module: ModuleId,
+        site: Site,
+        leaves: Segment,
+        index: usize,
+        stored: ValueId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let leaf = self.workspace.cleanup_leaf(leaves, index);
+        let actual = if leaf.imprecise {
+            self.workspace.value_unknown(self.budget)?
+        } else {
+            self.workspace
+                .value_projected_path(self.budget, stored, leaf.path)?
+        };
+        let type_args = if leaf.imprecise {
+            let start = self.workspace.begin_types();
+            for _ in 0..self.world.fn_info(leaf.close).generics {
+                self.budget.work(1)?;
+                let permit = RetirementPermit::new(self.budget, 1)?;
+                let ty = permit.create(|| Ty::Error).into_inner();
+                self.workspace.push_type(self.budget, ty)?;
+            }
+            self.workspace.finish_types(self.budget, start)?
+        } else {
+            self.cleanup_type_args(leaf.close, leaf.ty)?
+        };
+        let actuals = self
+            .workspace
+            .value_list_push(self.budget, ValueListId::EMPTY, actual)?;
+        self.enter_named(
+            leaf.close,
+            actuals,
+            CallableListId::EMPTY,
+            type_args,
+            site,
+            work,
+        )
+    }
+
+    pub(super) fn enter_drop_cleanup(
+        &mut self,
         at: Span,
         unwind: bool,
         index: usize,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let module = work.module;
         self.budget.lookup(8)?;
         let drop = if unwind {
             self.tables(module)

@@ -94,6 +94,13 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn conflicts(source: &str) -> usize {
+    codes(source)
+        .iter()
+        .filter(|code| **code == "nondeterministic-channel")
+        .count()
+}
+
 fn diagnostics(source: &str) -> Vec<(&'static str, String)> {
     let modules = analyzed(source);
     project::check_modules(&modules, 0)
@@ -584,6 +591,85 @@ fn main() {
         set(&c, a, b)
         let _ = spawn a.send(1)
         c.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
+fn each_cleanup_starts_from_the_state_of_its_caller() {
+    let rejected = r#"
+resource Marker {
+    channel: Channel<Int>
+}
+
+fn close(marker: Marker) {
+    match marker {
+        Marker(channel: channel) => channel.send(1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let first = Marker(channel: a)
+        let second = Marker(channel: b)
+        let _ = spawn a.send(2)
+        let _ = spawn b.send(2)
+    }
+}
+"#;
+    assert_eq!(conflicts(rejected), 2);
+    let rejected_2 = r#"
+resource Marker {
+    channel: Channel<Int>
+}
+
+fn close(marker: Marker) {
+    match marker {
+        Marker(channel: channel) => channel.send(1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let pair = (Marker(channel: a), Marker(channel: b))
+        let _ = spawn a.send(2)
+    }
+}
+"#;
+    assert_eq!(conflicts(rejected_2), 1);
+    let accepted = r#"
+resource Marker {
+    channel: Channel<Int>
+}
+
+fn close(marker: Marker) {
+    match marker {
+        Marker(channel: channel) => channel.send(1)
+    }
+}
+
+resource Other {
+    channel: Channel<Int>
+}
+
+fn close(other: Other) {
+    match other {
+        Other(channel: channel) => channel.send(1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let first = Marker(channel: a)
+        let second = Other(channel: b)
     }
 }
 "#;

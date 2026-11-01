@@ -151,6 +151,17 @@ pub(super) enum Frame<'key> {
         value: ExprId,
     },
     Cleanup(Span),
+    DropCleanup {
+        at: Span,
+        unwind: bool,
+        index: usize,
+    },
+    LeafCleanup {
+        site: Site,
+        leaves: Segment,
+        index: usize,
+        stored: ValueId,
+    },
     LoopPop,
     IterValueDone(IterLoop),
     IterBodyDone {
@@ -363,6 +374,15 @@ impl<'budget> Checker<'budget, '_> {
             Frame::LetDone { target, value } => self.finish_let(target, value, work),
             Frame::AssignDone { target, value } => self.finish_assign(target, value, work),
             Frame::Cleanup(span) => self.enter_cleanup(span, work),
+            Frame::DropCleanup { at, unwind, index } => {
+                self.enter_drop_cleanup(at, unwind, index, work)
+            }
+            Frame::LeafCleanup {
+                site,
+                leaves,
+                index,
+                stored,
+            } => self.enter_leaf_cleanup(site, leaves, index, stored, work),
             Frame::LoopPop => self.finish_loop(work),
             Frame::IterValueDone(iter) => self.finish_iter_value(iter, work),
             Frame::IterBodyDone {
