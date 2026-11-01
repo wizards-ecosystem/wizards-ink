@@ -17,7 +17,7 @@ use crate::check::world::World;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use policy::Policy;
+use policy::TypeProducer;
 use solver::Table;
 
 pub const ALL: [Trait; 7] = [
@@ -157,7 +157,7 @@ pub(super) fn holds_from_ordinary(
     ordinary(holds_with(world, from, ty, wanted, bounds, &Ordinary))
 }
 
-fn holds_with<M: Policy>(
+fn holds_with<M: TypeProducer>(
     world: &World,
     from: ModuleId,
     ty: &Ty,
@@ -172,7 +172,7 @@ fn holds_with<M: Policy>(
     Ok(result)
 }
 
-fn blame_with<M: Policy>(
+fn blame_with<M: TypeProducer>(
     world: &World,
     from: ModuleId,
     ty: &Ty,

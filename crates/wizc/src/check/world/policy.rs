@@ -16,7 +16,7 @@ pub(super) struct OrdinaryDiagnosticBatch<'diagnostics> {
     staged: Vec<Diagnostic>,
 }
 
-pub(super) trait Policy: Producer {
+pub(super) trait DeclarationPolicy: Producer {
     type Diagnostics;
     type DiagnosticStaging;
     type PreparedDiagnostics<'policy>
@@ -110,7 +110,7 @@ pub(super) trait Policy: Producer {
     fn type_text(&self, ty: &Ty, names: &dyn TypeNames) -> Result<String, Self::Error>;
 }
 
-impl Policy for Controlled<'_> {
+impl DeclarationPolicy for Controlled<'_> {
     type Diagnostics = TableStorage;
     type DiagnosticStaging = TransferredVec<Diagnostic>;
     type PreparedDiagnostics<'batch>
@@ -274,7 +274,7 @@ impl Policy for Controlled<'_> {
     }
 }
 
-impl Policy for Ordinary {
+impl DeclarationPolicy for Ordinary {
     type Diagnostics = ();
     type DiagnosticStaging = Vec<Diagnostic>;
     type PreparedDiagnostics<'batch>
@@ -423,7 +423,7 @@ impl Policy for Ordinary {
     }
 }
 
-pub(super) fn with_diagnostic_batch<M: Policy, R>(
+pub(super) fn with_diagnostic_batch<M: DeclarationPolicy, R>(
     meter: &M,
     diagnostics: &mut Vec<Diagnostic>,
     storage: &M::Diagnostics,

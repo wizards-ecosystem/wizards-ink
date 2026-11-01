@@ -18,7 +18,7 @@ use super::builtins::RESERVED_TYPE_NAMES;
 use super::conformances::{ConformanceInfo, InterfaceInfo, RequirementInfo};
 use super::declarations::{key_of_with, resolve_bounds_after_with, resolve_bounds_with};
 use super::functions::FunctionSet;
-use super::policy::Policy;
+use super::policy::DeclarationPolicy;
 use super::storage::SiteStorage;
 use super::{
     ConstInfo, EnumInfo, FnInfo, ModuleInfo, StructInfo, TestInfo, TypeDef, ValueDef, World,
@@ -64,7 +64,7 @@ struct StagedModule {
 }
 
 impl StagedModule {
-    fn new<M: Policy>(meter: &M, name: &str) -> Result<Self, M::Error> {
+    fn new<M: DeclarationPolicy>(meter: &M, name: &str) -> Result<Self, M::Error> {
         Ok(Self {
             info: bootstrap::module(meter, &[], name, &[], &[])?,
             structs: vector(meter)?,
@@ -150,7 +150,7 @@ impl World {
         )
     }
 
-    fn register_module_with<M: Policy>(
+    fn register_module_with<M: DeclarationPolicy>(
         &mut self,
         meter: &M,
         name: &str,
@@ -175,7 +175,7 @@ impl World {
         }
     }
 
-    fn register_module_staged_with<M: Policy>(
+    fn register_module_staged_with<M: DeclarationPolicy>(
         &mut self,
         meter: &M,
         name: &str,
@@ -274,7 +274,7 @@ impl World {
         Ok(module_id)
     }
 
-    fn stage_struct<M: Policy>(
+    fn stage_struct<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -323,7 +323,7 @@ impl World {
         Ok(())
     }
 
-    fn stage_enum<M: Policy>(
+    fn stage_enum<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -366,7 +366,7 @@ impl World {
         Ok(())
     }
 
-    fn stage_function<M: Policy>(
+    fn stage_function<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -408,7 +408,7 @@ impl World {
         )
     }
 
-    fn stage_const<M: Policy>(
+    fn stage_const<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -460,7 +460,7 @@ impl World {
         Ok(())
     }
 
-    fn stage_interface<M: Policy>(
+    fn stage_interface<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -494,7 +494,7 @@ impl World {
         Ok(())
     }
 
-    fn reserve_for_staged<M: Policy>(
+    fn reserve_for_staged<M: DeclarationPolicy>(
         &mut self,
         meter: &M,
         staged: &StagedModule,
@@ -564,7 +564,7 @@ impl World {
         self.modules.push(staged.info);
     }
 
-    fn register_function<M: Policy>(
+    fn register_function<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module: &ast::Module,
@@ -645,7 +645,7 @@ impl World {
     }
 }
 
-fn declare_effect<M: Policy>(
+fn declare_effect<M: DeclarationPolicy>(
     meter: &M,
     base: &Effects,
     effects: &mut effects::EffectDeclarations,
@@ -681,7 +681,7 @@ fn declare_effect<M: Policy>(
     Ok(())
 }
 
-fn stage_test<M: Policy>(
+fn stage_test<M: DeclarationPolicy>(
     meter: &M,
     module_id: ModuleId,
     def: &ast::TestDef,
@@ -698,7 +698,7 @@ fn stage_test<M: Policy>(
     push_staged(meter, &mut staged.tests, &mut staged.tests_capacity, value)
 }
 
-fn stage_conformance<M: Policy>(
+fn stage_conformance<M: DeclarationPolicy>(
     meter: &M,
     module_id: ModuleId,
     module: &ast::Module,
@@ -735,7 +735,10 @@ fn stage_conformance<M: Policy>(
     )
 }
 
-fn prepare_staged_retirement<M: Policy>(meter: &M, staged: &StagedModule) -> Result<(), M::Error> {
+fn prepare_staged_retirement<M: DeclarationPolicy>(
+    meter: &M,
+    staged: &StagedModule,
+) -> Result<(), M::Error> {
     prepare_transfer_and_staging_retirement(meter, &staged.structs)?;
     prepare_transfer_and_staging_retirement(meter, &staged.enums)?;
     prepare_transfer_and_staging_retirement(meter, &staged.fns)?;
@@ -747,7 +750,7 @@ fn prepare_staged_retirement<M: Policy>(meter: &M, staged: &StagedModule) -> Res
     prepare_transfer_and_staging_retirement(meter, &staged.conformances)
 }
 
-fn check_type_name<M: Policy>(
+fn check_type_name<M: DeclarationPolicy>(
     meter: &M,
     name: &ast::Name,
     info: &ModuleInfo,
@@ -791,14 +794,14 @@ fn check_type_name<M: Policy>(
     Ok(true)
 }
 
-fn generic_names<M: Policy>(
+fn generic_names<M: DeclarationPolicy>(
     meter: &M,
     generics: &[ast::GenericParam],
 ) -> Result<Vec<String>, M::Error> {
     generic_names_after(meter, &[], generics)
 }
 
-fn push_staged<M: Policy, T>(
+fn push_staged<M: DeclarationPolicy, T>(
     meter: &M,
     values: &mut Vec<T>,
     capacity: &mut u64,
@@ -811,7 +814,7 @@ fn push_staged<M: Policy, T>(
 }
 
 /// An interface never takes a derived trait's name, so `T: Ord` always means the trait.
-fn check_interface_name<M: Policy>(
+fn check_interface_name<M: DeclarationPolicy>(
     meter: &M,
     name: &ast::Name,
     info: &ModuleInfo,
@@ -833,7 +836,7 @@ fn check_interface_name<M: Policy>(
 }
 
 /// An interface as registration knows it: its requirements' signatures are lowered once imports resolve.
-fn interface_record<M: Policy>(
+fn interface_record<M: DeclarationPolicy>(
     meter: &M,
     module_id: ModuleId,
     module: &ast::Module,
@@ -897,7 +900,7 @@ fn interface_record<M: Policy>(
     })
 }
 
-fn unsigned_fn_info<M: Policy>(
+fn unsigned_fn_info<M: DeclarationPolicy>(
     meter: &M,
     module: &ast::Module,
     def: &ast::FnDef,
@@ -933,7 +936,7 @@ fn unsigned_fn_info<M: Policy>(
     })
 }
 
-fn insert_staged_site<M: Policy>(
+fn insert_staged_site<M: DeclarationPolicy>(
     meter: &M,
     sites: &mut HashSet<ast::ItemId>,
     capacity: &mut u64,
@@ -958,7 +961,7 @@ fn insert_staged_site<M: Policy>(
     Ok(())
 }
 
-fn prepare_transfer_and_staging_retirement<M: Policy, T>(
+fn prepare_transfer_and_staging_retirement<M: DeclarationPolicy, T>(
     meter: &M,
     values: &[T],
 ) -> Result<(), M::Error> {
@@ -966,13 +969,16 @@ fn prepare_transfer_and_staging_retirement<M: Policy, T>(
     meter.work(1)
 }
 
-fn prepare_set_retirement<M: Policy, T>(meter: &M, values: &HashSet<T>) -> Result<(), M::Error> {
+fn prepare_set_retirement<M: DeclarationPolicy, T>(
+    meter: &M,
+    values: &HashSet<T>,
+) -> Result<(), M::Error> {
     meter.work(1)?;
     meter.work(values.len())
 }
 
 /// `leading` followed by the names `generics` declare.
-fn generic_names_after<M: Policy>(
+fn generic_names_after<M: DeclarationPolicy>(
     meter: &M,
     leading: &[String],
     generics: &[ast::GenericParam],

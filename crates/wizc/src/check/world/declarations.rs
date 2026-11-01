@@ -2,10 +2,10 @@ use crate::ast;
 use crate::check::traits::TraitSet;
 use crate::check::types::materialize::{Ordinary, ordinary};
 
-use super::policy::Policy;
+use super::policy::DeclarationPolicy;
 
 /// The derived traits each of `generics` is bounded by; any other bound is an interface bound for signature lowering.
-pub(super) fn resolve_bounds_with<M: Policy>(
+pub(super) fn resolve_bounds_with<M: DeclarationPolicy>(
     meter: &M,
     module: &ast::Module,
     generics: &[ast::GenericParam],
@@ -14,7 +14,7 @@ pub(super) fn resolve_bounds_with<M: Policy>(
 }
 
 /// A copy of `leading`, then the bounds of `generics`.
-pub(super) fn resolve_bounds_after_with<M: Policy>(
+pub(super) fn resolve_bounds_after_with<M: DeclarationPolicy>(
     meter: &M,
     module: &ast::Module,
     leading: &[TraitSet],
@@ -77,7 +77,10 @@ pub fn key_of(name: &ast::Name) -> String {
     ordinary(key_of_with(&Ordinary, name))
 }
 
-pub(super) fn key_of_with<M: Policy>(meter: &M, name: &ast::Name) -> Result<String, M::Error> {
+pub(super) fn key_of_with<M: DeclarationPolicy>(
+    meter: &M,
+    name: &ast::Name,
+) -> Result<String, M::Error> {
     meter.work(1)?;
     meter.prepay_retirement(1)?;
     if name.text.is_empty() {

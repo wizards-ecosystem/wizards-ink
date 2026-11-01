@@ -3,7 +3,7 @@ use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::world::{EnumInfo, World};
 
 use super::formula::{Key, Ordered};
-use super::policy::Policy;
+use super::policy::TypeProducer;
 use super::solver::Table;
 use super::{Trait, TraitSet};
 
@@ -30,7 +30,7 @@ impl<'ty> Node<'ty> {
         Ok(Self::Owned(ty))
     }
 
-    fn into_ty<M: Policy>(self, meter: &M) -> Result<Ty, M::Error> {
+    fn into_ty<M: TypeProducer>(self, meter: &M) -> Result<Ty, M::Error> {
         meter.work(2)?;
         match self {
             Self::Borrowed(ty) => meter.copy_ty(ty),
@@ -38,7 +38,7 @@ impl<'ty> Node<'ty> {
         }
     }
 
-    fn descend<M: Policy>(
+    fn descend<M: TypeProducer>(
         self,
         world: &World,
         table: &Table,
@@ -147,7 +147,7 @@ impl Key for NominalKey {
     }
 }
 
-pub(super) fn find<M: Policy>(
+pub(super) fn find<M: TypeProducer>(
     world: &World,
     table: &Table,
     ty: &Ty,
@@ -193,7 +193,7 @@ pub(super) fn find<M: Policy>(
     }
 }
 
-fn select<M: Policy>(
+fn select<M: TypeProducer>(
     ty: &Ty,
     world: &World,
     table: &Table,
@@ -275,7 +275,7 @@ fn child(ty: &Ty, index: usize) -> &Ty {
     }
 }
 
-fn retire_parent<M: Policy>(ty: &Ty, selected: usize, meter: &M) -> Result<(), M::Error> {
+fn retire_parent<M: TypeProducer>(ty: &Ty, selected: usize, meter: &M) -> Result<(), M::Error> {
     meter.work(1)?;
     let containers = match ty {
         Ty::Map(..) => 2,
@@ -309,7 +309,7 @@ fn take_child(ty: &mut Ty, index: usize) -> Ty {
     }
 }
 
-fn failing_instance<M: Policy>(
+fn failing_instance<M: TypeProducer>(
     ty: &Ty,
     args: &[Ty],
     table: &Table,
@@ -325,7 +325,7 @@ fn failing_instance<M: Policy>(
     }
 }
 
-fn failing_payload<M: Policy>(
+fn failing_payload<M: TypeProducer>(
     info: &EnumInfo,
     args: &[Ty],
     table: &Table,

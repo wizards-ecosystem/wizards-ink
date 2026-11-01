@@ -22,7 +22,7 @@ use crate::span::Span;
 
 use super::builtins::STD_MODULES;
 use super::overlap::overlaps_with;
-use super::policy::{Policy, with_diagnostic_batch};
+use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{
     FnInfo, ParamSig, TypeDef, World, bootstrap, prepare_bounds_drop, prepare_texts_drop,
     prepare_ty_drop, prepare_ty_vector_drop,
@@ -411,7 +411,7 @@ impl World {
         self.entails_with(&Controlled(budget), ty, interface, args, scope)
     }
 
-    pub(super) fn entails_with<M: Policy>(
+    pub(super) fn entails_with<M: DeclarationPolicy>(
         &self,
         meter: &M,
         ty: &Ty,
@@ -657,7 +657,7 @@ impl World {
     }
 
     /// The conformance of `ty`'s head to `interface<args>`, its bounds judged where it is declared so every module gets one answer.
-    fn conformance_for<M: Policy>(
+    fn conformance_for<M: DeclarationPolicy>(
         &self,
         meter: &M,
         ty: &Ty,
@@ -700,7 +700,7 @@ impl World {
     }
 
     /// The conforming type and the interface instance, as the conformance writes them.
-    fn pair_text<M: Policy>(
+    fn pair_text<M: DeclarationPolicy>(
         &self,
         meter: &M,
         info: &ConformanceInfo,
@@ -769,7 +769,7 @@ impl World {
         Ok(false)
     }
 
-    fn check_conformances_with<M: Policy>(
+    fn check_conformances_with<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -878,7 +878,7 @@ impl World {
         Ok(false)
     }
 
-    fn report_mismatch<M: Policy>(
+    fn report_mismatch<M: DeclarationPolicy>(
         &self,
         meter: &M,
         staged: &mut M::DiagnosticStaging,

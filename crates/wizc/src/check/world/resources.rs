@@ -10,7 +10,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 
-use super::policy::{Policy, with_diagnostic_batch};
+use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{FnInfo, STD_MODULES, StructInfo, ValueDef, World, bootstrap};
 use formula::Formula;
 
@@ -401,7 +401,7 @@ impl World {
         formula.into_params(meter)
     }
 
-    fn resolve_resource_cleanups_with<M: Policy>(
+    fn resolve_resource_cleanups_with<M: DeclarationPolicy>(
         &mut self,
         meter: &M,
         module_id: ModuleId,
@@ -476,7 +476,7 @@ fn settle<M: Producer>(slot: &mut Formula, next: Formula, meter: &M) -> Result<b
     Ok(true)
 }
 
-fn report_close_contract<M: Policy>(
+fn report_close_contract<M: DeclarationPolicy>(
     meter: &M,
     staged: &mut M::DiagnosticStaging,
     info: &StructInfo,
@@ -506,7 +506,7 @@ fn report_close_contract<M: Policy>(
     Ok(())
 }
 
-fn report_missing_close<M: Policy>(
+fn report_missing_close<M: DeclarationPolicy>(
     meter: &M,
     staged: &mut M::DiagnosticStaging,
     info: &StructInfo,

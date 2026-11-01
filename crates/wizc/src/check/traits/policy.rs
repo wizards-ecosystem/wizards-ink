@@ -1,13 +1,13 @@
 use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 
-pub(super) trait Policy: Producer {
+pub(super) trait TypeProducer: Producer {
     fn copy_ty(&self, ty: &Ty) -> Result<Ty, Self::Error>;
     fn instantiate_ty(&self, ty: &Ty, args: &[Ty]) -> Result<Ty, Self::Error>;
     fn retire_ty(&self, ty: &Ty) -> Result<(), Self::Error>;
 }
 
-impl Policy for Controlled<'_> {
+impl TypeProducer for Controlled<'_> {
     fn copy_ty(&self, ty: &Ty) -> Result<Ty, Self::Error> {
         ty.copy_in(self.0)
     }
@@ -22,7 +22,7 @@ impl Policy for Controlled<'_> {
     }
 }
 
-impl Policy for Ordinary {
+impl TypeProducer for Ordinary {
     fn copy_ty(&self, ty: &Ty) -> Result<Ty, Self::Error> {
         Ok(ty.clone())
     }

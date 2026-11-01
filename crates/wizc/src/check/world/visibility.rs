@@ -7,7 +7,7 @@ use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 
-use super::policy::{Policy, with_diagnostic_batch};
+use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{
     EnumInfo, FnInfo, STD_MODULES, StructInfo, TypeDef, ValueDef, World, bootstrap, joined_text,
 };
@@ -63,7 +63,7 @@ impl World {
         ));
     }
 
-    fn validate_opaque_copy_contracts_with<M: Policy>(
+    fn validate_opaque_copy_contracts_with<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -99,7 +99,7 @@ impl World {
         })
     }
 
-    fn check_public_signatures_with<M: Policy>(
+    fn check_public_signatures_with<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -168,7 +168,7 @@ impl World {
         Ok(names)
     }
 
-    fn check_public_values<M: Policy>(
+    fn check_public_values<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -199,7 +199,7 @@ impl World {
         Ok(())
     }
 
-    fn check_public_interfaces<M: Policy>(
+    fn check_public_interfaces<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -235,7 +235,7 @@ impl World {
         Ok(())
     }
 
-    fn check_public_types<M: Policy>(
+    fn check_public_types<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -256,7 +256,7 @@ impl World {
         Ok(())
     }
 
-    fn check_public_function<M: Policy>(
+    fn check_public_function<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -281,7 +281,7 @@ impl World {
         )
     }
 
-    fn report_private_types_with<M: Policy>(
+    fn report_private_types_with<M: DeclarationPolicy>(
         &self,
         meter: &M,
         diagnostics: &mut M::DiagnosticStaging,
@@ -304,7 +304,7 @@ impl World {
         Ok(())
     }
 
-    fn check_public_struct<M: Policy>(
+    fn check_public_struct<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -322,7 +322,7 @@ impl World {
         Ok(())
     }
 
-    fn check_public_enum<M: Policy>(
+    fn check_public_enum<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -359,7 +359,7 @@ fn generic_nominal_type<M: Producer, Id: Copy>(
     bootstrap::materialize::nominal(meter, id, args, make)
 }
 
-fn report_opaque_copy_contract<M: Policy>(
+fn report_opaque_copy_contract<M: DeclarationPolicy>(
     meter: &M,
     staged: &mut M::DiagnosticStaging,
     name: &str,

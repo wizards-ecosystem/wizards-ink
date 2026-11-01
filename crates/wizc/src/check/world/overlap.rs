@@ -8,7 +8,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 
-use super::policy::{Policy, with_diagnostic_batch};
+use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{FnInfo, World, bootstrap, joined_text};
 
 type Scoped<'ty> = (bool, &'ty Ty);
@@ -29,7 +29,7 @@ impl World {
         self.check_overloads_with(&Controlled(budget), module_id, diagnostics, storage)
     }
 
-    fn check_overloads_with<M: Policy>(
+    fn check_overloads_with<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_id: ModuleId,
@@ -56,7 +56,7 @@ impl World {
         })
     }
 
-    fn check_overload_pair<M: Policy>(
+    fn check_overload_pair<M: DeclarationPolicy>(
         &self,
         meter: &M,
         staged: &mut M::DiagnosticStaging,
@@ -106,7 +106,7 @@ impl World {
         )
     }
 
-    fn overload_clash_note<M: Policy>(
+    fn overload_clash_note<M: DeclarationPolicy>(
         &self,
         meter: &M,
         a: &FnInfo,

@@ -11,7 +11,7 @@ use crate::naming::NameClass;
 use crate::span::Span;
 
 use super::bootstrap::materialize::record;
-use super::policy::Policy;
+use super::policy::DeclarationPolicy;
 use super::{InterfaceId, ModuleId, ModuleInfo, RESERVED_TYPE_NAMES, STD_MODULES, TypeDef, World};
 
 #[derive(Clone, Copy)]
@@ -120,7 +120,7 @@ impl World {
         ordinary(self.type_is_pub_with(&Ordinary, def))
     }
 
-    fn resolve_imports_with<M: Policy>(
+    fn resolve_imports_with<M: DeclarationPolicy>(
         &mut self,
         meter: &M,
         module_id: ModuleId,
@@ -231,7 +231,7 @@ impl World {
         Ok(result)
     }
 
-    fn import_target_with<M: Policy>(
+    fn import_target_with<M: DeclarationPolicy>(
         &self,
         meter: &M,
         import: &ast::Import,
@@ -299,7 +299,7 @@ impl World {
         Ok(None)
     }
 
-    fn import_module_id<M: Policy>(
+    fn import_module_id<M: DeclarationPolicy>(
         &self,
         meter: &M,
         module_path: &[ast::Name],
@@ -373,7 +373,7 @@ impl World {
     }
 }
 
-fn import_name_taken<M: Policy>(
+fn import_name_taken<M: DeclarationPolicy>(
     meter: &M,
     info: &ModuleInfo,
     alias: &str,
@@ -392,7 +392,7 @@ fn import_name_taken<M: Policy>(
     })
 }
 
-fn bind_import<M: Policy>(
+fn bind_import<M: DeclarationPolicy>(
     meter: &M,
     info: &mut ModuleInfo,
     alias: &str,
