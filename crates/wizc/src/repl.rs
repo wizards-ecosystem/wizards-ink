@@ -323,9 +323,9 @@ impl Repl {
                 return Err(error);
             }
         };
-        self.commit_rename(renamed);
         // An entry that compiles to nothing (a comment) has nothing to run.
         let Some(from) = from else {
+            self.commit_rename(renamed);
             self.closure_declarations = declarations;
             self.clause = clause;
             return Ok(EntryAnswer::Published(Answer::Quiet));
@@ -344,6 +344,7 @@ impl Repl {
         let printed = String::from_utf8_lossy(&stdout).into_owned();
         Ok(EntryAnswer::Published(match outcome {
             Ok(state) => {
+                self.commit_rename(renamed);
                 self.closure_declarations = declarations;
                 self.state = state;
                 self.clause = clause;

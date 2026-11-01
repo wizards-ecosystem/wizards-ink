@@ -3,6 +3,7 @@ use super::*;
 use std::fmt;
 
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
+use crate::execution::ExecutionOptions;
 
 fn exact_profile(usage: CompilerUsage) -> CompilerProfile {
     CompilerLimits {
@@ -1285,6 +1286,24 @@ fn what_held_the_name_keeps_its_value() {
     .unwrap();
     let checked = crate::project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
+}
+
+#[test]
+fn a_failed_entry_gives_back_the_name_it_took() {
+    let mut repl = Repl::new();
+    printed(&mut repl, "let x = 1");
+    let report = panicked(&mut repl, "let x = 1 / 0");
+    assert!(report.contains("division by zero"), "{report}");
+    assert_eq!(printed(&mut repl, "x"), "1\n");
+    assert!(repl.source().unwrap().contains("let x = 1\n"));
+
+    let mut limited = Repl::new();
+    printed(&mut limited, "let x = 1");
+    limited.profile = ExecutionOptions { max_call_depth: 0 }.validate().unwrap();
+    let report = panicked(&mut limited, "let x = 2");
+    assert!(report.contains("guest-call-depth"), "{report}");
+    limited.profile = ExecutionProfile::default();
+    assert_eq!(printed(&mut limited, "x"), "1\n");
 }
 
 #[test]
