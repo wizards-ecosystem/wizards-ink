@@ -8,9 +8,7 @@ use wizc::memory::RuntimeCounters;
 use wizc::runtime::{RuntimeDriver, ScriptedFault, SimulationDriver};
 use wizc::{interp, project, vm};
 
-fn units(modules: &[project::ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
-    modules.iter().map(|module| module.unit()).collect()
-}
+use backends::units;
 
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
