@@ -663,8 +663,8 @@ impl Excerpt {
         let before = &self.shown[..self.before_end];
         let under = &self.shown[self.before_end..self.under_end];
         let after = &self.shown[self.under_end..];
-        visible_width(budget, before)?;
-        let carets = visible_width(budget, under)?.max(1);
+        charge_visible_walk(budget, before)?;
+        charge_visible_walk(budget, under)?;
         push_decimal(budget, output, self.line_number)?;
         output.push_str(" | ")?;
         push_visible(budget, output, before)?;
@@ -673,8 +673,9 @@ impl Excerpt {
         output.push_str("\n")?;
         push_repeated(budget, output, " ", self.gutter_width)?;
         output.push_str(" | ")?;
-        push_caret_padding(budget, output, before)?;
-        push_repeated(budget, output, "^", carets)?;
+        push_columns(budget, output, before, " ")?;
+        budget.poll()?;
+        push_carets(budget, output, under)?;
         budget.poll()
     }
 
@@ -835,19 +836,37 @@ fn push_repeated(
     budget.poll()
 }
 
-fn push_caret_padding(
+fn push_carets(
     budget: &dyn Budget,
     output: &mut CompilerAnswer<'_>,
-    before: &str,
+    under: &str,
 ) -> Result<(), CompilerError> {
-    for character in before.chars() {
-        let cell = if character == '\t' { "\t" } else { " " };
+    let visible = under
+        .chars()
+        .any(|character| character != '\t' && character_columns(character) != 0);
+    if visible {
+        push_columns(budget, output, under, "^")?;
+    } else {
+        budget.work(1)?;
+        output.push_str("^")?;
+    }
+    budget.poll()
+}
+
+fn push_columns(
+    budget: &dyn Budget,
+    output: &mut CompilerAnswer<'_>,
+    text: &str,
+    mark: &'static str,
+) -> Result<(), CompilerError> {
+    for character in text.chars() {
+        let cell = if character == '\t' { "\t" } else { mark };
         for _ in 0..character_columns(character) {
             budget.work(1)?;
             output.push_str(cell)?;
         }
     }
-    budget.poll()
+    Ok(())
 }
 
 fn push_decimal(
@@ -953,25 +972,15 @@ fn decimal_digits(mut value: u64) -> usize {
     digits
 }
 
-fn visible_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
-    let mut width = 0usize;
+fn charge_visible_walk(budget: &dyn Budget, text: &str) -> Result<(), CompilerError> {
     let mut offset = 0;
     while let Some(character) = scan::character(budget, text, offset)? {
         budget.work(1)?;
-        let character_width = if character.is_control() && character != '\t' {
-            8
-        } else {
-            unicode_width::UnicodeWidthChar::width(character).unwrap_or(0)
-        };
-        width = width
-            .checked_add(character_width)
-            .ok_or_else(|| budget.overflow_error())?;
         offset = offset
             .checked_add(character.len_utf8())
             .ok_or_else(|| budget.overflow_error())?;
     }
-    budget.poll()?;
-    Ok(width)
+    budget.poll()
 }
 
 fn character_columns(character: char) -> usize {

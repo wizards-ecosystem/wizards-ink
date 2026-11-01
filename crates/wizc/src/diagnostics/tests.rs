@@ -522,3 +522,17 @@ fn a_caret_follows_the_tabs_before_it() {
         "  | \t   \t  ^^^^^",
     );
 }
+
+#[test]
+fn a_caret_run_keeps_the_tabs_it_covers() {
+    let caret_line = |source: &str, covered: &str| {
+        let start = source.find(covered).expect("in the line") as u32;
+        let span = Span::new(start, start + covered.len() as u32);
+        let rendered =
+            render(&Diagnostic::error("test", span, "here"), "main.wzi", source).unwrap();
+        rendered.lines().last().expect("a caret line").to_owned()
+    };
+    assert_eq!(caret_line("a x\ty b", "x\ty"), "  |   ^\t^");
+    assert_eq!(caret_line("a\tb", "\t"), "  |  ^");
+    assert_eq!(caret_line("a \tb", "\tb"), "  |   \t^");
+}
