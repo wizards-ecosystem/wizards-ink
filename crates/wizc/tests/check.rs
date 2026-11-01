@@ -1227,6 +1227,16 @@ fn a_parameter_pattern_checks_what_it_retained() {
 }
 
 #[test]
+fn a_rejected_variant_call_owes_no_inference() {
+    assert_eq!(
+        checked_codes(include_str!(
+            "fixtures/embedded/programs/check/a_rejected_variant_call_owes_no_inference-01.wzi"
+        )),
+        ["unknown-variant"; 2]
+    );
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),

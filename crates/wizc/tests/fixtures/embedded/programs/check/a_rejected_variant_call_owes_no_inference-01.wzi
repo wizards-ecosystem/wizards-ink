@@ -1,0 +1,8 @@
+enum Color {
+    Red
+}
+
+fn main() {
+    let _ = Color.Nope(None)
+    let _ = Color.Nope(fn(x) { x + 1 })
+}

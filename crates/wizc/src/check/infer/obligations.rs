@@ -1243,7 +1243,28 @@ impl Checker<'_> {
                 return Ok(true);
             }
         }
+        if self.inside_rejected_variant_call(span)? {
+            return Ok(true);
+        }
         self.holds_a_mark(span)
+    }
+
+    fn inside_rejected_variant_call(&self, span: Span) -> CheckResult<bool> {
+        for expr in &self.ast.exprs {
+            self.budget.work(1)?;
+            if let ExprKind::MethodCall { name, .. } = &expr.kind
+                && expr.span.start <= span.start
+                && span.end <= expr.span.end
+            {
+                for diagnostic in &self.tables.diagnostics {
+                    self.budget.work(1)?;
+                    if diagnostic.code == "unknown-variant" && diagnostic.span == name.span {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn holds_a_mark(&self, span: Span) -> CheckResult<bool> {
