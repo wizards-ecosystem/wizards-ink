@@ -1,16 +1,19 @@
-use super::*;
+use crate::compiler_control::CompilerError;
+use crate::diagnostics::Applicability;
+use crate::span::Span;
+use crate::syntax::kind::NodeKind::*;
+
+use super::driver::Rule;
+use super::{Parser, T};
 
 impl Parser<'_, '_, '_> {
-    /// `interface Name<Params> { fn requirement(...) -> T uses ... }`
-    /// ([ADR-0133](../../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+    /// `interface Name<Params> { fn requirement(...) -> T uses ... }` ([ADR-0133](../../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
     pub(super) fn interface_item(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.eat(T::Pub)?;
         self.expect(T::Interface)?;
         self.expect(T::Ident)?;
-        if self.at(T::Lt)? {
-            self.generic_params()?;
-        }
+        self.optional_generic_params()?;
         self.expect(T::LBrace)?;
         loop {
             self.skip_newlines()?;
@@ -28,21 +31,14 @@ impl Parser<'_, '_, '_> {
                 )?;
                 self.sync_to_member()?;
             }
-            if !self.at(T::Newline)? && !self.at(T::RBrace)? && !self.at_eof()? {
-                self.err_here(
-                    "expected",
-                    format_args!("expected a newline after this requirement"),
-                )?;
-                self.sync_to_member()?;
-            }
+            self.end_member(format_args!("expected a newline after this requirement"))?;
         }
         self.expect(T::RBrace)?;
         self.close(mark, InterfaceItem)?;
         Ok(())
     }
 
-    /// `conform Type<Params> to Interface<Args> { fn ... { body } }`: ordinary
-    /// functions that together supply an interface's requirements.
+    /// `conform Type<Params> to Interface<Args> { fn ... { body } }`.
     pub(super) fn conform_item(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         if self.at(T::Pub)? {
@@ -55,13 +51,8 @@ impl Parser<'_, '_, '_> {
         self.expect(T::Conform)?;
         let target = self.open()?;
         self.expect(T::Ident)?;
-        while self.at(T::Dot)? {
-            self.advance()?;
-            self.expect(T::Ident)?;
-        }
-        if self.at(T::Lt)? {
-            self.generic_params()?;
-        }
+        self.path_rest()?;
+        self.optional_generic_params()?;
         self.close(target, ConformTarget)?;
         if self.at(T::Ident)? && self.text_is(self.current_text()?, "to")? {
             self.advance()?;
@@ -87,16 +78,37 @@ impl Parser<'_, '_, '_> {
                 )?;
                 self.sync_to_member()?;
             }
-            if !self.at(T::Newline)? && !self.at(T::RBrace)? && !self.at_eof()? {
-                self.err_here(
-                    "expected",
-                    format_args!("expected a newline after this function"),
-                )?;
-                self.sync_to_member()?;
-            }
+            self.end_member(format_args!("expected a newline after this function"))?;
         }
         self.expect(T::RBrace)?;
         self.close(mark, ConformItem)?;
+        Ok(())
+    }
+
+    pub(super) fn module(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        loop {
+            self.skip_newlines()?;
+            if self.at_eof()? {
+                break;
+            }
+            let before = self.position;
+            self.item()?;
+            if !self.at(T::Newline)? && !self.at_eof()? {
+                self.err_here(
+                    "expected",
+                    format_args!("expected a newline after this item"),
+                )?;
+                self.sync_to_newline()?;
+            }
+            if self.position == before {
+                self.advance_with_error("expected-item", format_args!("expected an item"))?;
+                if self.position == before {
+                    self.advance()?;
+                }
+            }
+        }
+        self.close(mark, Module)?;
         Ok(())
     }
 
@@ -105,10 +117,8 @@ impl Parser<'_, '_, '_> {
         let mark = self.open()?;
         self.expect(T::Fn)?;
         self.expect(T::Ident)?;
-        if self.at(T::Lt)? {
-            self.generic_params()?;
-        }
-        self.param_list()?;
+        self.optional_generic_params()?;
+        self.parse_rule(Rule::Parameters)?;
         if self.at_past_newlines(T::Arrow)? {
             self.skip_newlines()?;
             self.advance()?;
@@ -133,14 +143,13 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    /// Recovers inside a member block: to the end of the line, without taking
-    /// the `}` that closes the block, and past anything bracketed on the way.
+    /// Recovers to the end of the line without taking the block's `}`, skipping anything bracketed.
     fn sync_to_member(&mut self) -> Result<(), CompilerError> {
-        if self.at(T::Newline)? || self.at(T::RBrace)? || self.at_eof()? {
+        if self.at_member_end()? {
             return Ok(());
         }
         let mark = self.open()?;
-        while !self.at(T::Newline)? && !self.at(T::RBrace)? && !self.at_eof()? {
+        while !self.at_member_end()? {
             if matches!(self.nth(0)?, T::LParen | T::LBracket | T::LBrace) {
                 self.skip_balanced(false)?;
             } else {
@@ -148,6 +157,287 @@ impl Parser<'_, '_, '_> {
             }
         }
         self.close(mark, ErrorTree)?;
+        Ok(())
+    }
+
+    fn end_member(&mut self, missing: std::fmt::Arguments<'_>) -> Result<(), CompilerError> {
+        if !self.at_member_end()? {
+            self.err_here("expected", missing)?;
+            self.sync_to_member()?;
+        }
+        Ok(())
+    }
+
+    fn item(&mut self) -> Result<(), CompilerError> {
+        let after_pub = usize::from(self.at(T::Pub)?);
+        let has_opaque = self.nth(after_pub)? == T::Opaque;
+        let kind = self.nth(after_pub + usize::from(has_opaque))?;
+        if has_opaque && !matches!(kind, T::Struct | T::Resource | T::Enum) {
+            self.err_here(
+                "opaque-item",
+                format_args!("`opaque` seals a `struct`, `enum`, or `resource` representation"),
+            )?;
+            self.sync_to_newline()?;
+            return Ok(());
+        }
+        match kind {
+            T::Import => self.import_item()?,
+            T::Struct | T::Resource => self.struct_item()?,
+            T::Enum => self.enum_item()?,
+            T::Fn => self.fn_item()?,
+            T::Let => self.const_item()?,
+            T::Test => self.test_item()?,
+            T::Effect => self.effect_item()?,
+            T::Interface => self.interface_item()?,
+            T::Conform => self.conform_item()?,
+            // A reserved word here names a whole construct Wizzy does not have, so the whole construct is refused.
+            T::Reserved => {
+                let diagnostic = self.reserved_diagnostic()?;
+                self.push_diagnostic(diagnostic)?;
+                let mark = self.open()?;
+                self.advance()?;
+                while !self.at(T::Newline)? && !self.at(T::LBrace)? && !self.at_eof()? {
+                    self.advance()?;
+                }
+                if self.at(T::LBrace)? {
+                    self.skip_balanced(false)?;
+                }
+                self.close(mark, ErrorTree)?;
+            }
+            _ => {
+                self.err_here(
+                    "expected-item",
+                    format_args!("expected an item: `import`, `struct`, `enum`, `interface`, `conform`, `fn`, `let`, or `test`"),
+                )?;
+                self.sync_to_newline()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_to_newline(&mut self) -> Result<(), CompilerError> {
+        if self.at(T::Newline)? || self.at_eof()? {
+            return Ok(());
+        }
+        let mark = self.open()?;
+        while !self.at(T::Newline)? && !self.at_eof()? {
+            self.advance()?;
+        }
+        self.close(mark, ErrorTree)?;
+        Ok(())
+    }
+
+    fn at_member_end(&self) -> Result<bool, CompilerError> {
+        Ok(self.at(T::Newline)? || self.at(T::RBrace)? || self.at_eof()?)
+    }
+
+    fn import_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.expect(T::Import)?;
+        self.expect(T::Ident)?;
+        while self.at(T::Dot)? {
+            if matches!(self.nth(1)?, T::Star | T::LBrace) {
+                self.import_list()?;
+                break;
+            }
+            self.advance()?;
+            self.expect(T::Ident)?;
+        }
+        if self.at(T::As)? {
+            let binding = self.open()?;
+            self.advance()?;
+            self.expect(T::Ident)?;
+            self.close(binding, ImportBinding)?;
+        }
+        self.close(mark, ImportItem)?;
+        Ok(())
+    }
+
+    fn struct_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.eat(T::Pub)?;
+        self.eat(T::Opaque)?;
+        if !self.eat(T::Resource)? {
+            self.expect(T::Struct)?;
+        }
+        self.expect(T::Ident)?;
+        self.optional_generic_params()?;
+        self.expect(T::LBrace)?;
+        loop {
+            self.skip_separators()?;
+            if self.at(T::RBrace)? || self.at_eof()? {
+                break;
+            }
+            self.field_def()?;
+            self.end_field(format_args!("expected a newline or `,` between fields"))?;
+        }
+        self.expect(T::RBrace)?;
+        self.close(mark, StructItem)?;
+        Ok(())
+    }
+
+    fn enum_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.eat(T::Pub)?;
+        self.eat(T::Opaque)?;
+        self.expect(T::Enum)?;
+        self.expect(T::Ident)?;
+        self.optional_generic_params()?;
+        self.expect(T::LBrace)?;
+        loop {
+            self.skip_separators()?;
+            if self.at(T::RBrace)? || self.at_eof()? {
+                break;
+            }
+            let variant = self.open()?;
+            self.expect(T::Ident)?;
+            if self.at(T::LParen)? {
+                self.variant_fields()?;
+            }
+            self.close(variant, VariantDef)?;
+            self.end_field(format_args!("expected a newline or `,` between variants"))?;
+        }
+        self.expect(T::RBrace)?;
+        self.close(mark, EnumItem)?;
+        Ok(())
+    }
+
+    fn const_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.eat(T::Pub)?;
+        self.expect(T::Let)?;
+        self.expect(T::Ident)?;
+        if self.eat(T::Colon)? {
+            self.type_ref()?;
+        }
+        self.expect(T::Eq)?;
+        self.skip_newlines()?;
+        self.parse_rule(Rule::Expression(0))?;
+        self.close(mark, ConstItem)?;
+        Ok(())
+    }
+
+    fn test_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.expect(T::Test)?;
+        if self.at(T::StringOpen)? {
+            self.string_expr()?;
+        } else {
+            self.err_here("expected", format_args!("expected a test name string"))?;
+        }
+        if self.at_past_newlines(T::LBrace)? {
+            self.skip_newlines()?;
+        }
+        self.block()?;
+        self.close(mark, TestItem)?;
+        Ok(())
+    }
+
+    /// `effect ai`: a module declaring an effect its primitives carry.
+    fn effect_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.eat(T::Pub)?;
+        self.expect(T::Effect)?;
+        self.effect_path()?;
+        self.close(mark, EffectItem)?;
+        Ok(())
+    }
+
+    /// `.*` or `.{a, b}` after an import path; removing the list leaves the import of the path.
+    fn import_list(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        let start = self.current_span()?.start;
+        self.advance()?;
+        let glob = self.at(T::Star)?;
+        if glob {
+            self.advance()?;
+        } else {
+            self.skip_balanced(false)?;
+        }
+        let end = self.previous_token_end()?;
+        let span = Span::new(start, end);
+        let mut diagnostic = if glob {
+            self.meter.diagnostic(
+                "no-glob-imports",
+                span,
+                format_args!(
+                    "Wizzy has no glob imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+                ),
+            )?
+        } else {
+            self.meter.diagnostic(
+                "no-glob-imports",
+                span,
+                format_args!(
+                    "Wizzy has no selective imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+                ),
+            )?
+        };
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            format_args!("import the module"),
+            [(span, String::new())],
+            Applicability::MaybeIncorrect,
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        self.close(mark, ErrorTree)?;
+        Ok(())
+    }
+
+    fn field_def(&mut self) -> Result<(), CompilerError> {
+        let field = self.open()?;
+        self.expect(T::Ident)?;
+        self.expect(T::Colon)?;
+        self.type_ref()?;
+        self.external_name()?;
+        self.close(field, FieldDef)?;
+        Ok(())
+    }
+
+    fn end_field(&mut self, missing: std::fmt::Arguments<'_>) -> Result<(), CompilerError> {
+        if !self.at(T::Newline)? && !self.at(T::Comma)? && !self.at(T::RBrace)? {
+            self.err_here("expected", missing)?;
+            self.sync_to_newline()?;
+        }
+        Ok(())
+    }
+
+    fn variant_fields(&mut self) -> Result<(), CompilerError> {
+        self.advance()?;
+        let saved = self.set_newlines(false)?;
+        loop {
+            self.skip_newlines()?;
+            if self.at(T::RParen)? || self.at_eof()? {
+                break;
+            }
+            if self.at(T::Ident)? && self.nth(1)? == T::Colon {
+                self.field_def()?;
+            } else {
+                self.type_ref()?;
+            }
+            self.skip_newlines()?;
+            if !self.eat(T::Comma)? {
+                break;
+            }
+        }
+        self.expect(T::RParen)?;
+        self.restore_newlines(saved)
+    }
+
+    /// `as "key"` after a field's type: the name a format writes it under.
+    fn external_name(&mut self) -> Result<(), CompilerError> {
+        if !self.eat(T::As)? {
+            return Ok(());
+        }
+        if self.at(T::StringOpen)? {
+            self.string_expr()?;
+        } else {
+            self.err_here(
+                "expected",
+                format_args!("expected the field's external name as a string after `as`"),
+            )?;
+        }
         Ok(())
     }
 }

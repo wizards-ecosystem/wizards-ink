@@ -1,5 +1,16 @@
+use crate::compiler_control::CompilerError;
+use crate::diagnostics::Applicability;
+use crate::span::Span;
+use crate::syntax::kind::NodeKind::*;
+
 use super::driver::{Rule, Step, Work};
-use super::*;
+use super::{MAX_NESTING, MarkOpened, Parser, T};
+
+pub(super) struct ClosureHead {
+    mark: MarkOpened,
+    params: MarkOpened,
+    saved: bool,
+}
 
 pub(super) enum Frame {
     If,
@@ -34,22 +45,10 @@ pub(super) enum Frame {
         first: usize,
     },
     Closure,
-    ClosureNext {
-        mark: MarkOpened,
-        params: MarkOpened,
-        saved: bool,
-    },
+    ClosureNext(ClosureHead),
     ClosureType,
-    ClosureAfter {
-        mark: MarkOpened,
-        params: MarkOpened,
-        saved: bool,
-    },
-    ClosureReturn {
-        mark: MarkOpened,
-        params: MarkOpened,
-        saved: bool,
-    },
+    ClosureAfter(ClosureHead),
+    ClosureReturn(ClosureHead),
 }
 
 impl Parser<'_, '_, '_> {
@@ -69,46 +68,8 @@ impl Parser<'_, '_, '_> {
                     Step::Control(Frame::IfElse { mark, refusals }),
                 ])?;
             }
-            Frame::IfElse { mark, refusals } => {
-                if !self.at(T::Else)? && self.at_past_newlines(T::Else)? {
-                    let after_block = self.current_span()?.start;
-                    self.skip_newlines()?;
-                    let at_else = self.current_span()?;
-                    let mut diagnostic = self.meter.diagnostic(
-                        "else-on-its-own-line",
-                        at_else,
-                        format_args!(
-                            "`else` continues the line its `}}` is on: write `}} else {{`"
-                        ),
-                    )?;
-                    self.meter.fixit(
-                        &mut diagnostic,
-                        &mut 0,
-                        format_args!("bring it up to the closing brace"),
-                        [(
-                            Span::new(after_block, at_else.start),
-                            self.meter.copy_text(" ")?,
-                        )],
-                        Applicability::MachineApplicable,
-                    )?;
-                    self.push_diagnostic(diagnostic)?;
-                }
-                work.push(Step::Control(Frame::IfClose { mark, refusals }))?;
-                if self.eat(T::Else)? {
-                    if self.at(T::If)? {
-                        if self.depth_refusals != refusals {
-                            work.push(Step::Control(Frame::RefuseIf))?;
-                        } else if self.depth >= MAX_NESTING - 1 {
-                            self.too_deep()?;
-                            work.push(Step::Control(Frame::RefuseIf))?;
-                        } else {
-                            work.push(Step::Parse(Rule::NestedIf))?;
-                        }
-                    } else {
-                        work.push(Step::Parse(Rule::Block))?;
-                    }
-                }
-            }
+            Frame::IfElse { mark, refusals } => self.if_else(mark, refusals, work)?,
+
             Frame::IfClose { mark, refusals } => {
                 work.emit(self.close(
                     mark,
@@ -136,18 +97,8 @@ impl Parser<'_, '_, '_> {
                     Step::Control(Frame::RefuseAfter),
                 ])?;
             }
-            Frame::RefuseAfter => {
-                if !self.at(T::Else)? && self.at_past_newlines(T::Else)? {
-                    self.skip_newlines()?;
-                }
-                if self.eat(T::Else)? {
-                    if self.at(T::If)? {
-                        work.push(Step::Control(Frame::RefuseNext))?;
-                    } else {
-                        work.push(Step::Parse(Rule::Block))?;
-                    }
-                }
-            }
+            Frame::RefuseAfter => self.refuse_after(work)?,
+
             Frame::Match => {
                 let mark = self.open()?;
                 self.expect(T::Match)?;
@@ -161,35 +112,8 @@ impl Parser<'_, '_, '_> {
                 let saved = self.set_newlines(true)?;
                 work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
             }
-            Frame::MatchNext { mark, saved } => {
-                while self.at(T::Newline)? || self.at(T::Comma)? {
-                    self.advance()?;
-                }
-                if matches!(
-                    self.nth(0)?,
-                    T::RBrace | T::HoleRejected | T::StringRejected
-                ) || self.at_eof()?
-                {
-                    self.expect(T::RBrace)?;
-                    self.restore_newlines(saved)?;
-                    work.emit(self.close(mark, MatchExpr)?)?;
-                } else {
-                    let before = self.position;
-                    let arm = self.open()?;
-                    work.schedule([
-                        Step::Parse(Rule::Pattern),
-                        Step::Control(Frame::MatchGuard {
-                            mark: arm,
-                            first: before,
-                        }),
-                        Step::Control(Frame::MatchAfter {
-                            mark,
-                            saved,
-                            before,
-                        }),
-                    ])?;
-                }
-            }
+            Frame::MatchNext { mark, saved } => self.match_next(mark, saved, work)?,
+
             Frame::MatchGuard { mark, first } => {
                 work.push(Step::Control(Frame::MatchValue { mark, first }))?;
                 if self.at(T::If)? {
@@ -201,136 +125,244 @@ impl Parser<'_, '_, '_> {
                     ])?;
                 }
             }
-            Frame::MatchValue { mark, first } => {
-                if !self.eat(T::FatArrow)? {
-                    self.swallowed_arrow(first)?;
-                    self.expect(T::FatArrow)?;
-                    self.sync_statement()?;
-                    work.emit(self.close(mark, MatchArm)?)?;
-                    return Ok(());
-                }
-                self.skip_newlines()?;
-                let rule = if self.at(T::LBrace)? {
-                    Rule::Block
-                } else {
-                    Rule::Expression(0)
-                };
-                work.schedule([Step::Parse(rule), Step::Close(mark, MatchArm)])?;
-            }
+            Frame::MatchValue { mark, first } => self.match_value(mark, first, work)?,
+
             Frame::MatchAfter {
                 mark,
                 saved,
                 before,
-            } => {
-                if !matches!(
-                    self.nth(0)?,
-                    T::Newline | T::HoleRejected | T::StringRejected
-                ) && !self.at(T::Comma)?
-                    && !self.at(T::RBrace)?
-                    && !self.at_eof()?
-                {
-                    self.err_here(
-                        "expected",
-                        format_args!("expected a newline or `,` between match arms"),
-                    )?;
-                    self.sync_statement()?;
-                }
-                if self.position == before
-                    && !matches!(self.nth(0)?, T::HoleRejected | T::StringRejected)
-                {
-                    self.advance()?;
-                }
-                work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
-            }
-            Frame::Closure => {
-                let mark = self.open()?;
-                self.expect(T::Fn)?;
-                let params = self.open()?;
-                self.expect(T::LParen)?;
-                let saved = self.set_newlines(false)?;
-                work.push(Step::Control(Frame::ClosureNext {
-                    mark,
-                    params,
-                    saved,
-                }))?;
-            }
-            Frame::ClosureNext {
-                mark,
-                params,
-                saved,
-            } => {
-                self.skip_newlines()?;
-                if self.at(T::RParen)? || self.at_eof()? {
-                    work.push(Step::Control(Frame::ClosureReturn {
-                        mark,
-                        params,
-                        saved,
-                    }))?;
-                } else {
-                    let parameter = self.open()?;
-                    work.schedule([
-                        Step::Parse(Rule::Pattern),
-                        Step::Control(Frame::ClosureType),
-                        Step::Close(parameter, Param),
-                        Step::Control(Frame::ClosureAfter {
-                            mark,
-                            params,
-                            saved,
-                        }),
-                    ])?;
-                }
-            }
+            } => self.match_after(mark, saved, before, work)?,
+
+            Frame::Closure => self.closure(work)?,
+
+            Frame::ClosureNext(closure) => self.closure_next(closure, work)?,
+
             Frame::ClosureType => {
                 if self.eat(T::Colon)? {
                     work.push(Step::Parse(Rule::Type))?;
                 }
             }
-            Frame::ClosureAfter {
-                mark,
-                params,
-                saved,
-            } => {
+            Frame::ClosureAfter(closure) => {
                 self.skip_newlines()?;
-                if self.eat(T::Comma)? {
-                    work.push(Step::Control(Frame::ClosureNext {
-                        mark,
-                        params,
-                        saved,
-                    }))?;
+                let next = if self.eat(T::Comma)? {
+                    Frame::ClosureNext(closure)
                 } else {
-                    work.push(Step::Control(Frame::ClosureReturn {
-                        mark,
-                        params,
-                        saved,
-                    }))?;
-                }
+                    Frame::ClosureReturn(closure)
+                };
+                work.push(Step::Control(next))?;
             }
-            Frame::ClosureReturn {
-                mark,
-                params,
-                saved,
-            } => {
-                self.expect(T::RParen)?;
-                self.restore_newlines(saved)?;
-                self.close(params, ParamList)?;
-                work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ClosureExpr)])?;
-                if self.eat(T::Arrow)? {
-                    work.push(Step::Parse(Rule::Type))?;
-                }
-            }
+            Frame::ClosureReturn(closure) => self.closure_return(closure, work)?,
         }
         Ok(())
     }
-}
 
-impl Parser<'_, '_, '_> {
-    /// A string pattern whose hole read the arm's `=>` as code: the refusal
-    /// names the hole, since lowering never sees an arm the parser refused.
+    fn if_else(
+        &mut self,
+        mark: MarkOpened,
+        refusals: u32,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        if !self.at(T::Else)? && self.at_past_newlines(T::Else)? {
+            self.else_on_its_own_line()?;
+        }
+        work.push(Step::Control(Frame::IfClose { mark, refusals }))?;
+        if self.eat(T::Else)? {
+            if self.at(T::If)? {
+                if self.depth_refusals != refusals {
+                    work.push(Step::Control(Frame::RefuseIf))?;
+                } else if self.depth >= MAX_NESTING - 1 {
+                    self.too_deep()?;
+                    work.push(Step::Control(Frame::RefuseIf))?;
+                } else {
+                    work.push(Step::Parse(Rule::NestedIf))?;
+                }
+            } else {
+                work.push(Step::Parse(Rule::Block))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn refuse_after(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+        if !self.at(T::Else)? && self.at_past_newlines(T::Else)? {
+            self.skip_newlines()?;
+        }
+        if self.eat(T::Else)? {
+            if self.at(T::If)? {
+                work.push(Step::Control(Frame::RefuseNext))?;
+            } else {
+                work.push(Step::Parse(Rule::Block))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn match_next(
+        &mut self,
+        mark: MarkOpened,
+        saved: bool,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        self.skip_separators()?;
+        if self.at_block_end()? {
+            self.end_delimited(mark, saved, T::RBrace, MatchExpr, work)?;
+        } else {
+            let before = self.position;
+            let arm = self.open()?;
+            work.schedule([
+                Step::Parse(Rule::Pattern),
+                Step::Control(Frame::MatchGuard {
+                    mark: arm,
+                    first: before,
+                }),
+                Step::Control(Frame::MatchAfter {
+                    mark,
+                    saved,
+                    before,
+                }),
+            ])?;
+        }
+
+        Ok(())
+    }
+
+    fn match_value(
+        &mut self,
+        mark: MarkOpened,
+        first: usize,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        if !self.eat(T::FatArrow)? {
+            self.swallowed_arrow(first)?;
+            self.expect(T::FatArrow)?;
+            self.sync_statement()?;
+            work.emit(self.close(mark, MatchArm)?)?;
+            return Ok(());
+        }
+        self.skip_newlines()?;
+        let rule = if self.at(T::LBrace)? {
+            Rule::Block
+        } else {
+            Rule::Expression(0)
+        };
+        work.schedule([Step::Parse(rule), Step::Close(mark, MatchArm)])?;
+
+        Ok(())
+    }
+
+    fn match_after(
+        &mut self,
+        mark: MarkOpened,
+        saved: bool,
+        before: usize,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        if !matches!(
+            self.nth(0)?,
+            T::Newline | T::HoleRejected | T::StringRejected
+        ) && !self.at(T::Comma)?
+            && !self.at(T::RBrace)?
+            && !self.at_eof()?
+        {
+            self.err_here(
+                "expected",
+                format_args!("expected a newline or `,` between match arms"),
+            )?;
+            self.sync_statement()?;
+        }
+        if self.position == before && !self.at_rejected()? {
+            self.advance()?;
+        }
+        work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
+
+        Ok(())
+    }
+
+    fn closure(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.expect(T::Fn)?;
+        let params = self.open()?;
+        self.expect(T::LParen)?;
+        let saved = self.set_newlines(false)?;
+        work.push(Step::Control(Frame::ClosureNext(ClosureHead {
+            mark,
+            params,
+            saved,
+        })))?;
+
+        Ok(())
+    }
+
+    fn closure_next(
+        &mut self,
+        closure: ClosureHead,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        self.skip_newlines()?;
+        if self.at(T::RParen)? || self.at_eof()? {
+            work.push(Step::Control(Frame::ClosureReturn(closure)))?;
+        } else {
+            let parameter = self.open()?;
+            work.schedule([
+                Step::Parse(Rule::Pattern),
+                Step::Control(Frame::ClosureType),
+                Step::Close(parameter, Param),
+                Step::Control(Frame::ClosureAfter(closure)),
+            ])?;
+        }
+
+        Ok(())
+    }
+
+    fn closure_return(
+        &mut self,
+        closure: ClosureHead,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        self.expect(T::RParen)?;
+        self.restore_newlines(closure.saved)?;
+        self.close(closure.params, ParamList)?;
+        work.schedule([
+            Step::Parse(Rule::Block),
+            Step::Close(closure.mark, ClosureExpr),
+        ])?;
+        if self.eat(T::Arrow)? {
+            work.push(Step::Parse(Rule::Type))?;
+        }
+
+        Ok(())
+    }
+
+    fn else_on_its_own_line(&mut self) -> Result<(), CompilerError> {
+        let after_block = self.current_span()?.start;
+        self.skip_newlines()?;
+        let at_else = self.current_span()?;
+        let mut diagnostic = self.meter.diagnostic(
+            "else-on-its-own-line",
+            at_else,
+            format_args!("`else` continues the line its `}}` is on: write `}} else {{`"),
+        )?;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            format_args!("bring it up to the closing brace"),
+            [(
+                Span::new(after_block, at_else.start),
+                self.meter.copy_text(" ")?,
+            )],
+            Applicability::MachineApplicable,
+        )?;
+        self.push_diagnostic(diagnostic)
+    }
+
+    /// A string pattern whose hole read the arm's `=>` as code: the refusal names the hole.
     fn swallowed_arrow(&mut self, first: usize) -> Result<(), CompilerError> {
         if self
             .significant
             .get(first)
-            .map(|&i| self.lexed.tokens[i].kind)
+            .map(|&token| self.lexed.tokens[token].kind)
             != Some(T::StringOpen)
         {
             return Ok(());
@@ -346,21 +378,26 @@ impl Parser<'_, '_, '_> {
                 T::StringClose | T::StringRejected => {
                     depth -= 1;
                     if depth == 0 {
-                        if hole {
-                            let start = self.lexed.tokens[self.significant[first]].span.start;
-                            let diagnostic = self.meter.diagnostic(
-                                "pattern-string-hole",
-                                Span::new(start, token.span.end),
-                                format_args!("string patterns are literal: no `{{}}` holes"),
-                            )?;
-                            self.push_diagnostic(diagnostic)?;
-                        }
-                        return Ok(());
+                        return if hole {
+                            self.pattern_string_hole(first, token.span.end)
+                        } else {
+                            Ok(())
+                        };
                     }
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    fn pattern_string_hole(&mut self, first: usize, end: u32) -> Result<(), CompilerError> {
+        let start = self.lexed.tokens[self.significant[first]].span.start;
+        let diagnostic = self.meter.diagnostic(
+            "pattern-string-hole",
+            Span::new(start, end),
+            format_args!("string patterns are literal: no `{{}}` holes"),
+        )?;
+        self.push_diagnostic(diagnostic)
     }
 }

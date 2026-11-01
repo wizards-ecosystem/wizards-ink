@@ -1,5 +1,10 @@
+use crate::compiler_control::CompilerError;
+use crate::span::Span;
+use crate::syntax::kind::NodeKind::*;
+use crate::syntax::token::TokenKind;
+
 use super::driver::{Rule, Step, Work};
-use super::*;
+use super::{MarkOpened, Parser, T, infix_power};
 
 pub(super) enum Frame {
     Start { rejected: bool },
@@ -19,34 +24,8 @@ impl Parser<'_, '_, '_> {
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         match frame {
-            Frame::Start { rejected } => {
-                let mark = self.open()?;
-                self.eat(T::Pub)?;
-                let start = self.current_span()?;
-                self.expect(T::Fn)?;
-                if rejected {
-                    let name = self.current_span()?;
-                    self.expect(T::Ident)?;
-                    let diagnostic = self.meter.diagnostic(
-                        "local-named-function",
-                        Span::new(start.start, name.end),
-                        format_args!("named functions are declared at module scope; a local function value uses `let name = fn(...) {{ ... }}`"),
-                    )?;
-                    self.push_diagnostic(diagnostic)?;
-                } else if !self.operator_name()? {
-                    self.expect(T::Ident)?;
-                }
-                if self.at(T::Lt)? {
-                    self.generic_params()?;
-                }
-                work.schedule([
-                    Step::Parse(Rule::Parameters),
-                    Step::Function(Frame::Return),
-                    Step::Function(Frame::Body),
-                    Step::Parse(Rule::Block),
-                    Step::Close(mark, if rejected { RejectedFunction } else { FnItem }),
-                ])?;
-            }
+            Frame::Start { rejected } => self.function_start(rejected, work)?,
+
             Frame::Return => {
                 if self.at_past_newlines(T::Arrow)? {
                     self.skip_newlines()?;
@@ -72,9 +51,7 @@ impl Parser<'_, '_, '_> {
             Frame::ParameterNext { mark, saved } => {
                 self.skip_newlines()?;
                 if self.at(T::RParen)? || self.at_eof()? {
-                    self.expect(T::RParen)?;
-                    self.restore_newlines(saved)?;
-                    work.emit(self.close(mark, ParamList)?)?;
+                    self.end_delimited(mark, saved, T::RParen, ParamList, work)?;
                 } else {
                     let parameter = self.open()?;
                     work.schedule([
@@ -104,12 +81,169 @@ impl Parser<'_, '_, '_> {
                 if self.eat(T::Comma)? {
                     work.push(Step::Function(Frame::ParameterNext { mark, saved }))?;
                 } else {
-                    self.expect(T::RParen)?;
-                    self.restore_newlines(saved)?;
-                    work.emit(self.close(mark, ParamList)?)?;
+                    self.end_delimited(mark, saved, T::RParen, ParamList, work)?;
                 }
             }
         }
         Ok(())
     }
+
+    pub(super) fn fn_item(&mut self) -> Result<(), CompilerError> {
+        self.parse_rule(Rule::Function { rejected: false })?;
+        Ok(())
+    }
+
+    pub(super) fn optional_generic_params(&mut self) -> Result<(), CompilerError> {
+        if self.at(T::Lt)? {
+            self.generic_params()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn uses_clause(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.expect(T::Uses)?;
+        loop {
+            self.effect_path()?;
+            if !self.eat(T::Comma)? {
+                break;
+            }
+            self.skip_newlines()?;
+        }
+        self.close(mark, UsesClause)?;
+        Ok(())
+    }
+
+    pub(super) fn effect_path(&mut self) -> Result<(), CompilerError> {
+        let effect = self.open()?;
+        self.expect(T::Ident)?;
+        self.path_rest()?;
+        self.close(effect, EffectPath)?;
+        Ok(())
+    }
+
+    fn function_start(
+        &mut self,
+        rejected: bool,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.eat(T::Pub)?;
+        let start = self.current_span()?;
+        self.expect(T::Fn)?;
+        if rejected {
+            let name = self.current_span()?;
+            self.expect(T::Ident)?;
+            let diagnostic = self.meter.diagnostic(
+                        "local-named-function",
+                        Span::new(start.start, name.end),
+                        format_args!("named functions are declared at module scope; a local function value uses `let name = fn(...) {{ ... }}`"),
+                    )?;
+            self.push_diagnostic(diagnostic)?;
+        } else if !self.operator_name()? {
+            self.expect(T::Ident)?;
+        }
+        self.optional_generic_params()?;
+        work.schedule([
+            Step::Parse(Rule::Parameters),
+            Step::Function(Frame::Return),
+            Step::Function(Frame::Body),
+            Step::Parse(Rule::Block),
+            Step::Close(mark, if rejected { RejectedFunction } else { FnItem }),
+        ])?;
+
+        Ok(())
+    }
+
+    fn at_read_mode(&self) -> Result<bool, CompilerError> {
+        Ok(self.at(T::Ident)?
+            && self.text_is(self.current_text()?, "read")?
+            && matches!(self.nth(1)?, T::Ident | T::Fn | T::LParen))
+    }
+
+    fn generic_params(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.expect(T::Lt)?;
+        // The formatter breaks a long parameter list across lines, and its output has to read back.
+        let saved = self.set_newlines(false)?;
+        loop {
+            self.skip_newlines()?;
+            let parameter = self.open()?;
+            self.expect(T::Ident)?;
+            if self.eat(T::Colon)? {
+                loop {
+                    self.bound()?;
+                    if !self.eat(T::Plus)? {
+                        break;
+                    }
+                }
+            }
+            self.close(parameter, GenericParam)?;
+            if !self.eat(T::Comma)? {
+                break;
+            }
+            self.skip_newlines()?;
+            if self.at(T::Gt)? {
+                break;
+            }
+        }
+        self.skip_newlines()?;
+        self.expect(T::Gt)?;
+        self.restore_newlines(saved)?;
+        self.close(mark, GenericParamList)?;
+        Ok(())
+    }
+
+    /// `fn +(...)` or `fn operator==(...)`, then read without a name so the body is still checked.
+    fn operator_name(&mut self) -> Result<bool, CompilerError> {
+        let named = self.at(T::Ident)? && self.text_is(self.current_text()?, "operator")?;
+        let at = usize::from(named);
+        let mut end = at;
+        while is_operator_token(self.nth(end)?) {
+            end += 1;
+        }
+        if end == at || self.nth(end)? != T::LParen {
+            return Ok(false);
+        }
+        let mark = self.open()?;
+        let start = self.current_span()?.start;
+        for _ in 0..end {
+            self.advance()?;
+        }
+        let diagnostic = self.meter.diagnostic(
+            "no-operator-overloading",
+            Span::new(start, self.previous_token_end()?),
+            format_args!(
+                "Wizzy has no operator overloading: operators are built in and never run user code, so name the function, `fn plus(a: Vector, b: Vector)`, and call it as `a.plus(b)`"
+            ),
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        self.close(mark, ErrorTree)?;
+        Ok(true)
+    }
+
+    /// A bound, written as a type; a missing one is reported without taking the `>` or `+` after it.
+    fn bound(&mut self) -> Result<(), CompilerError> {
+        if matches!(self.nth(0)?, T::Gt | T::Plus) {
+            return self.err_here("expected-type", format_args!("expected a type"));
+        }
+        self.type_ref()?;
+        Ok(())
+    }
+}
+
+fn is_operator_token(kind: TokenKind) -> bool {
+    infix_power(kind).is_some()
+        || matches!(
+            kind,
+            T::Bang
+                | T::Tilde
+                | T::LBracket
+                | T::RBracket
+                | T::PlusEq
+                | T::MinusEq
+                | T::StarEq
+                | T::SlashEq
+                | T::PercentEq
+        )
 }

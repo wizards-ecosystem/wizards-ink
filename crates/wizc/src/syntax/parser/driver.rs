@@ -1,4 +1,12 @@
-use super::*;
+use crate::compiler_control::CompilerError;
+use crate::db::phase::PhaseMeter;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::kind::NodeKind::*;
+
+use super::{
+    MAX_NESTING, MarkClosed, MarkOpened, Parser, T, controls, expressions, functions, literals,
+    next_len, patterns, statements, types,
+};
 
 pub(super) enum Rule {
     Expression(u8),
@@ -115,6 +123,20 @@ impl Parser<'_, '_, '_> {
         work.closed()
     }
 
+    pub(super) fn end_delimited(
+        &mut self,
+        mark: MarkOpened,
+        saved: bool,
+        closer: T,
+        kind: NodeKind,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        self.expect(closer)?;
+        self.restore_newlines(saved)?;
+        work.emit(self.close(mark, kind)?)?;
+        Ok(())
+    }
+
     fn start_rule(&mut self, rule: Rule, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         if matches!(
             rule,
@@ -170,11 +192,11 @@ impl Parser<'_, '_, '_> {
                 let mark = self.open()?;
                 self.expect(T::Lt)?;
                 let saved = self.set_newlines(false)?;
-                work.push(Step::Type(types::Frame::List {
+                work.push(Step::Type(types::Frame::List(types::TypeList {
                     mark,
                     saved,
                     kind: TypeArgList,
-                }))?;
+                })))?;
             }
         }
         Ok(())

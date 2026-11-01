@@ -1,24 +1,32 @@
+use crate::compiler_control::CompilerError;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::kind::NodeKind::*;
+
 use super::driver::{Rule, Step, Work};
-use super::*;
+use super::{MarkClosed, MarkOpened, Parser, T};
+
+pub(super) struct TypeList {
+    pub(super) mark: MarkOpened,
+    pub(super) saved: bool,
+    pub(super) kind: NodeKind,
+}
+
+impl TypeList {
+    fn closer(&self) -> T {
+        if self.kind == TypeArgList {
+            T::Gt
+        } else {
+            T::RParen
+        }
+    }
+}
 
 pub(super) enum Frame {
     Atom,
     Optional,
-    List {
-        mark: MarkOpened,
-        saved: bool,
-        kind: NodeKind,
-    },
-    AfterElement {
-        mark: MarkOpened,
-        saved: bool,
-        kind: NodeKind,
-    },
-    EndList {
-        mark: MarkOpened,
-        saved: bool,
-        kind: NodeKind,
-    },
+    List(TypeList),
+    AfterElement(TypeList),
+    EndList(TypeList),
     FunctionReturn(MarkOpened),
 }
 
@@ -29,60 +37,8 @@ impl Parser<'_, '_, '_> {
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         match frame {
-            Frame::Atom => match self.nth(0)? {
-                T::Fn | T::LParen => {
-                    let mark = self.open()?;
-                    let kind = if self.eat(T::Fn)? { FnType } else { TupleType };
-                    self.expect(T::LParen)?;
-                    let saved = self.set_newlines(false)?;
-                    work.push(Step::Type(Frame::List { mark, saved, kind }))?;
-                }
-                T::Ident => {
-                    let mark = self.open()?;
-                    self.advance()?;
-                    while self.at(T::Dot)? {
-                        self.advance()?;
-                        self.expect(T::Ident)?;
-                    }
-                    work.push(Step::Close(mark, PathType))?;
-                    if self.at(T::Lt)? {
-                        work.push(Step::Parse(Rule::TypeArguments))?;
-                    }
-                }
-                T::Reserved | T::Opaque | T::Interface | T::Conform => {
-                    work.emit(self.reserved_error()?)?
-                }
-                T::Star | T::Amp => {
-                    let mark = self.open()?;
-                    if self.at(T::Star)? {
-                        self.err_here(
-                            "no-pointers",
-                            format_args!("Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)"),
-                        )?;
-                    } else {
-                        self.err_here(
-                            "no-pointers",
-                            format_args!("Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself"),
-                        )?;
-                    }
-                    self.advance()?;
-                    while matches!(self.nth(0)?, T::Star | T::Amp)
-                        || (self.at(T::Ident)?
-                            && (self.text_is(self.current_text()?, "const")?
-                                || self.text_is(self.current_text()?, "mut")?)
-                            && matches!(
-                                self.nth(1)?,
-                                T::Ident | T::LParen | T::Fn | T::Star | T::Amp
-                            ))
-                    {
-                        self.advance()?;
-                    }
-                    work.schedule([Step::Parse(Rule::Type), Step::Close(mark, ErrorTree)])?;
-                }
-                _ => work.emit(
-                    self.advance_with_error("expected-type", format_args!("expected a type"))?,
-                )?,
-            },
+            Frame::Atom => self.type_atom(work)?,
+
             Frame::Optional => {
                 let mut ty = work.closed()?;
                 while self.eat(T::Question)? {
@@ -97,44 +53,36 @@ impl Parser<'_, '_, '_> {
                 }
                 work.emit(ty)?;
             }
-            Frame::List { mark, saved, kind } => {
+            Frame::List(list) => {
                 self.skip_newlines()?;
-                let closer = if kind == TypeArgList {
-                    T::Gt
-                } else {
-                    T::RParen
-                };
-                if self.at(closer)? || self.at_eof()? {
-                    work.push(Step::Type(Frame::EndList { mark, saved, kind }))?;
+                if self.at(list.closer())? || self.at_eof()? {
+                    work.push(Step::Type(Frame::EndList(list)))?;
                 } else {
                     work.schedule([
                         Step::Parse(Rule::Type),
-                        Step::Type(Frame::AfterElement { mark, saved, kind }),
+                        Step::Type(Frame::AfterElement(list)),
                     ])?;
                 }
             }
-            Frame::AfterElement { mark, saved, kind } => {
+            Frame::AfterElement(list) => {
                 self.skip_newlines()?;
-                if self.eat(T::Comma)? {
-                    work.push(Step::Type(Frame::List { mark, saved, kind }))?;
+                let next = if self.eat(T::Comma)? {
+                    Frame::List(list)
                 } else {
-                    work.push(Step::Type(Frame::EndList { mark, saved, kind }))?;
-                }
+                    Frame::EndList(list)
+                };
+                work.push(Step::Type(next))?;
             }
-            Frame::EndList { mark, saved, kind } => {
-                self.expect(if kind == TypeArgList {
-                    T::Gt
-                } else {
-                    T::RParen
-                })?;
-                self.restore_newlines(saved)?;
-                if kind == FnType {
-                    work.push(Step::Type(Frame::FunctionReturn(mark)))?;
+            Frame::EndList(list) => {
+                self.expect(list.closer())?;
+                self.restore_newlines(list.saved)?;
+                if list.kind == FnType {
+                    work.push(Step::Type(Frame::FunctionReturn(list.mark)))?;
                     if self.eat(T::Arrow)? {
                         work.push(Step::Parse(Rule::Type))?;
                     }
                 } else {
-                    work.emit(self.close(mark, kind)?)?;
+                    work.emit(self.close(list.mark, list.kind)?)?;
                 }
             }
             Frame::FunctionReturn(mark) => {
@@ -144,6 +92,95 @@ impl Parser<'_, '_, '_> {
                 work.emit(self.close(mark, FnType)?)?;
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn type_ref(&mut self) -> Result<MarkClosed, CompilerError> {
+        self.parse_rule(Rule::Type)
+    }
+
+    fn type_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+        match self.nth(0)? {
+            T::Fn | T::LParen => {
+                let mark = self.open()?;
+                let kind = if self.eat(T::Fn)? { FnType } else { TupleType };
+                self.expect(T::LParen)?;
+                let saved = self.set_newlines(false)?;
+                work.push(Step::Type(Frame::List(TypeList { mark, saved, kind })))?;
+            }
+            T::Ident => {
+                let mark = self.open()?;
+                self.advance()?;
+                self.path_rest()?;
+                work.push(Step::Close(mark, PathType))?;
+                if self.at(T::Lt)? {
+                    work.push(Step::Parse(Rule::TypeArguments))?;
+                }
+            }
+            T::Reserved | T::Opaque | T::Interface | T::Conform => {
+                work.emit(self.reserved_error()?)?
+            }
+            T::Star | T::Amp => self.pointer_type(work)?,
+
+            _ => work
+                .emit(self.advance_with_error("expected-type", format_args!("expected a type"))?)?,
+        }
+        Ok(())
+    }
+
+    /// The effect row of a function type: several effects are parenthesised, because a bare comma reads as the next parameter.
+    fn type_uses_row(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.expect(T::Uses)?;
+        if self.eat(T::LParen)? {
+            let saved = self.set_newlines(false)?;
+            loop {
+                self.skip_newlines()?;
+                if self.at(T::RParen)? || self.at_eof()? {
+                    break;
+                }
+                self.effect_path()?;
+                self.skip_newlines()?;
+                if !self.eat(T::Comma)? {
+                    break;
+                }
+            }
+            self.expect(T::RParen)?;
+            self.restore_newlines(saved)?;
+        } else {
+            self.effect_path()?;
+        }
+        self.close(mark, UsesClause)?;
+        Ok(())
+    }
+
+    fn pointer_type(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        if self.at(T::Star)? {
+            self.err_here(
+                            "no-pointers",
+                            format_args!("Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)"),
+                        )?;
+        } else {
+            self.err_here(
+                            "no-pointers",
+                            format_args!("Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself"),
+                        )?;
+        }
+        self.advance()?;
+        while matches!(self.nth(0)?, T::Star | T::Amp)
+            || (self.at(T::Ident)?
+                && (self.text_is(self.current_text()?, "const")?
+                    || self.text_is(self.current_text()?, "mut")?)
+                && matches!(
+                    self.nth(1)?,
+                    T::Ident | T::LParen | T::Fn | T::Star | T::Amp
+                ))
+        {
+            self.advance()?;
+        }
+        work.schedule([Step::Parse(Rule::Type), Step::Close(mark, ErrorTree)])?;
+
         Ok(())
     }
 }

@@ -1,25 +1,22 @@
+use crate::compiler_control::CompilerError;
+use crate::syntax::kind::NodeKind::*;
+
 use super::driver::{Rule, Step, Work};
-use super::*;
+use super::{MarkOpened, Parser, T, next_len};
+
+pub(super) struct PatternList {
+    mark: MarkOpened,
+    saved: bool,
+    arguments: bool,
+}
 
 pub(super) enum Frame {
     Atom,
     AfterAtom,
     Or(MarkOpened),
-    List {
-        mark: MarkOpened,
-        saved: bool,
-        arguments: bool,
-    },
-    AfterElement {
-        mark: MarkOpened,
-        saved: bool,
-        arguments: bool,
-    },
-    EndList {
-        mark: MarkOpened,
-        saved: bool,
-        arguments: bool,
-    },
+    List(PatternList),
+    AfterElement(PatternList),
+    EndList(PatternList),
 }
 
 impl Parser<'_, '_, '_> {
@@ -29,70 +26,8 @@ impl Parser<'_, '_, '_> {
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         match frame {
-            Frame::Atom => match self.nth(0)? {
-                _ if self.signed_int_width(0)? > 0 => {
-                    let mark = self.open()?;
-                    let ranged = matches!(
-                        self.nth(self.signed_int_width(0)?)?,
-                        T::DotDot | T::DotDotEq
-                    );
-                    self.signed_int()?;
-                    if ranged {
-                        self.advance()?;
-                        self.signed_int()?;
-                    }
-                    work.emit(self.close(mark, if ranged { RangePat } else { LiteralPat })?)?;
-                }
-                T::True | T::False => {
-                    let mark = self.open()?;
-                    self.advance()?;
-                    work.emit(self.close(mark, LiteralPat)?)?;
-                }
-                T::StringOpen => {
-                    let mark = self.open()?;
-                    work.schedule([Step::Parse(Rule::String), Step::Close(mark, LiteralPat)])?;
-                }
-                T::LParen => {
-                    let mark = self.open()?;
-                    self.advance()?;
-                    let saved = self.set_newlines(false)?;
-                    work.push(Step::Pattern(Frame::List {
-                        mark,
-                        saved,
-                        arguments: false,
-                    }))?;
-                }
-                T::Ident => {
-                    let mark = self.open()?;
-                    self.advance()?;
-                    while self.at(T::Dot)? {
-                        self.advance()?;
-                        self.expect(T::Ident)?;
-                    }
-                    work.push(Step::Close(mark, PathPat))?;
-                    if self.at(T::LParen)? {
-                        let mark = self.open()?;
-                        self.advance()?;
-                        let saved = self.set_newlines(false)?;
-                        work.push(Step::Pattern(Frame::List {
-                            mark,
-                            saved,
-                            arguments: true,
-                        }))?;
-                    }
-                }
-                word if word.is_word() => {
-                    let diagnostic = self.name_keyword_diagnostic()?;
-                    self.push_diagnostic(diagnostic)?;
-                    let mark = self.open()?;
-                    self.advance()?;
-                    work.emit(self.close(mark, PathPat)?)?;
-                }
-                _ => work.emit(self.advance_with_error(
-                    "expected-pattern",
-                    format_args!("expected a pattern"),
-                )?)?,
-            },
+            Frame::Atom => self.pattern_atom(work)?,
+
             Frame::AfterAtom => {
                 if self.at(T::Pipe)? {
                     let mark = self.open_before(work.closed()?)?;
@@ -107,83 +42,127 @@ impl Parser<'_, '_, '_> {
                     work.emit(self.close(mark, OrPat)?)?;
                 }
             }
-            Frame::List {
-                mark,
-                saved,
-                arguments,
-            } => {
+            Frame::List(list) => self.pattern_list(list, work)?,
+            Frame::AfterElement(list) => {
                 self.skip_newlines()?;
-                if self.at(T::RParen)? || self.at_eof()? {
-                    work.push(Step::Pattern(Frame::EndList {
-                        mark,
-                        saved,
-                        arguments,
-                    }))?;
-                    return Ok(());
-                }
-                work.push(Step::Pattern(Frame::AfterElement {
-                    mark,
-                    saved,
-                    arguments,
-                }))?;
-                if arguments && self.at(T::DotDot)? {
-                    let rest = self.open()?;
-                    self.advance()?;
-                    work.emit(self.close(rest, RestPat)?)?;
+                let next = if self.eat(T::Comma)? {
+                    Frame::List(list)
                 } else {
-                    if arguments {
-                        let argument = self.open()?;
-                        if matches!(
-                            self.nth(0)?,
-                            T::Ident | T::Reserved | T::Opaque | T::Interface | T::Conform
-                        ) && self.nth(1)? == T::Colon
-                        {
-                            if matches!(
-                                self.nth(0)?,
-                                T::Reserved | T::Opaque | T::Interface | T::Conform
-                            ) {
-                                let diagnostic = self.reserved_diagnostic()?;
-                                self.push_diagnostic(diagnostic)?;
-                            }
-                            self.advance()?;
-                            self.advance()?;
-                            self.skip_newlines()?;
-                        }
-                        work.push(Step::Close(argument, PatArg))?;
-                    }
-                    work.push(Step::Parse(Rule::Pattern))?;
-                }
+                    Frame::EndList(list)
+                };
+                work.push(Step::Pattern(next))?;
             }
-            Frame::AfterElement {
-                mark,
-                saved,
-                arguments,
-            } => {
-                self.skip_newlines()?;
-                if self.eat(T::Comma)? {
-                    work.push(Step::Pattern(Frame::List {
-                        mark,
-                        saved,
-                        arguments,
-                    }))?;
-                } else {
-                    work.push(Step::Pattern(Frame::EndList {
-                        mark,
-                        saved,
-                        arguments,
-                    }))?;
-                }
-            }
-            Frame::EndList {
-                mark,
-                saved,
-                arguments,
-            } => {
-                self.expect(T::RParen)?;
-                self.restore_newlines(saved)?;
-                work.emit(self.close(mark, if arguments { PatArgList } else { TuplePat })?)?;
+            Frame::EndList(list) => {
+                let kind = if list.arguments { PatArgList } else { TuplePat };
+                self.end_delimited(list.mark, list.saved, T::RParen, kind, work)?;
             }
         }
         Ok(())
+    }
+
+    fn pattern_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+        match self.nth(0)? {
+            _ if self.signed_int_width(0)? > 0 => {
+                let mark = self.open()?;
+                let ranged = matches!(
+                    self.nth(self.signed_int_width(0)?)?,
+                    T::DotDot | T::DotDotEq
+                );
+                self.signed_int()?;
+                if ranged {
+                    self.advance()?;
+                    self.signed_int()?;
+                }
+                work.emit(self.close(mark, if ranged { RangePat } else { LiteralPat })?)?;
+            }
+            T::True | T::False => {
+                let mark = self.open()?;
+                self.advance()?;
+                work.emit(self.close(mark, LiteralPat)?)?;
+            }
+            T::StringOpen => {
+                let mark = self.open()?;
+                work.schedule([Step::Parse(Rule::String), Step::Close(mark, LiteralPat)])?;
+            }
+            T::LParen => {
+                self.open_pattern_list(false, work)?;
+            }
+            T::Ident => {
+                let mark = self.open()?;
+                self.advance()?;
+                self.path_rest()?;
+                work.push(Step::Close(mark, PathPat))?;
+                if self.at(T::LParen)? {
+                    self.open_pattern_list(true, work)?;
+                }
+            }
+            word if word.is_word() => {
+                let diagnostic = self.name_keyword_diagnostic()?;
+                self.push_diagnostic(diagnostic)?;
+                let mark = self.open()?;
+                self.advance()?;
+                work.emit(self.close(mark, PathPat)?)?;
+            }
+            _ => work.emit(
+                self.advance_with_error("expected-pattern", format_args!("expected a pattern"))?,
+            )?,
+        }
+        Ok(())
+    }
+
+    fn pattern_list(
+        &mut self,
+        list: PatternList,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        self.skip_newlines()?;
+        if self.at(T::RParen)? || self.at_eof()? {
+            return work.push(Step::Pattern(Frame::EndList(list)));
+        }
+        let arguments = list.arguments;
+        work.push(Step::Pattern(Frame::AfterElement(list)))?;
+        if arguments && self.at(T::DotDot)? {
+            let rest = self.open()?;
+            self.advance()?;
+            return work.emit(self.close(rest, RestPat)?);
+        }
+        if arguments {
+            let argument = self.open()?;
+            self.argument_label()?;
+            work.push(Step::Close(argument, PatArg))?;
+        }
+        work.push(Step::Parse(Rule::Pattern))
+    }
+
+    /// How many tokens the signed integer at `ahead` takes, or zero; a pattern has nothing to subtract from, so `-` is its sign.
+    fn signed_int_width(&self, ahead: usize) -> Result<usize, CompilerError> {
+        Ok(
+            match (self.nth(ahead)?, self.nth(next_len(ahead, self.meter)?)?) {
+                (T::Int, _) => 1,
+                (T::Minus, T::Int) => 2,
+                _ => 0,
+            },
+        )
+    }
+
+    fn signed_int(&mut self) -> Result<(), CompilerError> {
+        self.eat(T::Minus)?;
+        self.expect(T::Int)?;
+        Ok(())
+    }
+
+    fn open_pattern_list(
+        &mut self,
+        arguments: bool,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.advance()?;
+        let saved = self.set_newlines(false)?;
+        work.push(Step::Pattern(Frame::List(PatternList {
+            mark,
+            saved,
+            arguments,
+        })))
     }
 }

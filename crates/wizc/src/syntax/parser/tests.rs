@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::syntax::tree::NodeId;
+
 fn lex(source: &str) -> Lexed {
     crate::syntax::lex(source)
         .expect("lexer test admitted")
@@ -23,7 +25,6 @@ fn parse_ok(source: &str) -> Parsed {
     parsed
 }
 
-/// The losslessness contract, for a file that does not parse.
 fn reconstructs(source: &str) {
     let lexed = lex(source);
     let parsed = parse(source, &lexed);
@@ -41,9 +42,6 @@ fn parse_codes(source: &str) -> Vec<&'static str> {
 
 #[test]
 fn a_token_nobody_can_read_still_holds_its_place() {
-    // It used to be trivia, which meant the tree simply did not have it:
-    // `f(1, @)` reached the checker as `f(1)`, and the reader was told
-    // about an argument they had written.
     reconstructs("fn main() {\n    let xs = [1, @, 3]\n}\n");
     reconstructs("fn f(a: Int, b: Int) {\n}\n\nfn main() {\n    f(1, @)\n}\n");
     assert_eq!(
@@ -90,8 +88,6 @@ fn shut_words_teach_the_language_mechanism() {
     );
 }
 
-/// The closed constructs of G-055 that the parser refuses, each once and
-/// with the spelling Wizzy has, read so the construct around it survives.
 #[test]
 fn the_closed_syntax_teaches_its_replacement() {
     fn refused(source: &str) -> Diagnostic {
@@ -331,7 +327,6 @@ fn items_parse() {
     parse_ok("test \"adds\" {\n    assert 1 + 1 == 2\n}\n");
 }
 
-/// Both declarations parse into their own nodes, losslessly.
 #[test]
 fn interface_and_conform_declarations_parse_into_their_own_nodes() {
     let source = "pub interface Sink<Item> {\n    /// Takes one item.\n    fn take(sink: inout Self, item: Item) uses io\n    fn count(sink: Self) -> Int\n}\n\nconform shapes.Buffer<T: Show> to Sink<T> {\n    pub fn take(buffer: inout Buffer<T>, item: T) uses io {\n        print(\"{item}\")\n    }\n\n    fn count(buffer: Buffer<T>) -> Int {\n        0\n    }\n}\n";
@@ -356,8 +351,6 @@ fn interface_and_conform_declarations_parse_into_their_own_nodes() {
     assert_eq!(tree.nodes_of(conform, FnItem).count(), 2);
 }
 
-/// A bound is read as a type, so an interface bound has its shape: a path,
-/// and arguments. A missing bound does not take the `>` or `+` after it.
 #[test]
 fn a_bound_is_written_as_a_type() {
     let parsed = parse_ok(
@@ -415,9 +408,6 @@ fn an_import_without_as_parses_and_is_reported_by_lowering() {
     assert_eq!(parse_codes("import std.fs as\n"), vec!["expected"]);
 }
 
-/// A line beginning with an operator that cannot begin an expression
-/// continues the one before it ([ADR-0096]). `..` is excluded because it
-/// opens a rest-pattern, and a flush `-` is negation.
 #[test]
 fn a_leading_operator_continues_its_line() {
     for operator in [
@@ -428,8 +418,6 @@ fn a_leading_operator_continues_its_line() {
         ));
     }
     parse_ok("fn f() {\n    let x = a\n        - b\n}\n");
-    // Flush against its operand, `-b` is negation, so the line before it
-    // has already ended and the statement is `-b`.
     assert_eq!(
         parse_codes("fn f() {\n    let x = a\n        -b\n}\n"),
         Vec::<&str>::new()
@@ -438,7 +426,6 @@ fn a_leading_operator_continues_its_line() {
         parse_codes("fn f() {\n    let x = a\n        ..b\n}\n").contains(&"expected-expression"),
         "`..` opens a rest-pattern and must not continue a line"
     );
-    // The rest-pattern spelling the exclusion protects.
     parse_ok(
         "fn f(u: User) -> Int {\n    match u {\n        User(id: n,\n            ..) => n\n    }\n}\n",
     );
@@ -708,7 +695,6 @@ fn deterministic_is_a_keyword_only_after_scope() {
 
 #[test]
 fn newline_ends_statement_before_paren() {
-    // `f` then `(x)` on the next line is two statements, not a call.
     let source = "fn g() {\n    let a = f\n    (x)\n}\n";
     let lexed = lex(source);
     let parsed = parse(source, &lexed);
@@ -720,9 +706,6 @@ fn newline_ends_statement_before_paren() {
     assert_eq!(tree.child_nodes(block).count(), 2);
 }
 
-/// A header may wrap before `->`, `uses`, or `{`: the formatter's own
-/// output does, for a signature too long for one line. Nothing inside a
-/// body may, because nothing inside a body has a header to wrap.
 #[test]
 fn only_an_item_header_wraps_before_its_brace() {
     for source in [

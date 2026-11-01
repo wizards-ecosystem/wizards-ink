@@ -1,4 +1,13 @@
-use super::*;
+use crate::compiler_control::CompilerError;
+use crate::db::phase::PhaseMeter;
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::lexer::Lexed;
+use crate::syntax::token::{Token, TokenKind};
+use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
+
+use super::{Event, Parser};
 
 struct TreeFrame {
     kind: NodeKind,
@@ -27,6 +36,109 @@ impl TreeFrame {
             self.extent.end = self.extent.end.max(span.end);
         }
         self.children.push(child);
+        Ok(())
+    }
+}
+
+struct TreeBuilder<'lexed, 'meter, 'db> {
+    wrappers: Vec<NodeKind>,
+    wrapper_capacity: u64,
+    stack: Vec<TreeFrame>,
+    stack_capacity: u64,
+    nodes: Vec<Node>,
+    node_capacity: u64,
+    raw: &'lexed [Token],
+    raw_position: usize,
+    meter: &'meter PhaseMeter<'db>,
+}
+
+impl TreeBuilder<'_, '_, '_> {
+    fn open_nodes(
+        &mut self,
+        events: &mut [Event],
+        index: usize,
+        kind: NodeKind,
+        forward_parent: Option<u32>,
+    ) -> Result<(), CompilerError> {
+        let meter = self.meter;
+        // A wrapped node opens after every node wrapping it, outermost first.
+        self.wrappers.clear();
+        meter.reserve_vec(&mut self.wrappers, &mut self.wrapper_capacity, 1)?;
+        self.wrappers.push(kind);
+        let mut parent = index;
+        let mut link = forward_parent;
+        while let Some(distance) = link {
+            meter.work(1)?;
+            parent += distance as usize;
+            match std::mem::replace(&mut events[parent], Event::Tombstone) {
+                Event::Open {
+                    kind,
+                    forward_parent,
+                } => {
+                    let required = next_len(self.wrappers.len(), meter)?;
+                    meter.reserve_vec(&mut self.wrappers, &mut self.wrapper_capacity, required)?;
+                    self.wrappers.push(kind);
+                    link = forward_parent;
+                }
+                Event::Close | Event::Advance | Event::Tombstone => {
+                    unreachable!("a forward parent is an unopened node")
+                }
+            }
+        }
+        for kind in self.wrappers.iter().rev() {
+            meter.nodes(1)?;
+            let required = next_len(self.stack.len(), meter)?;
+            meter.reserve_vec(&mut self.stack, &mut self.stack_capacity, required)?;
+            self.stack.push(TreeFrame {
+                kind: *kind,
+                children: Vec::new(),
+                child_capacity: 0,
+                extent: Span::new(u32::MAX, 0),
+                first_start: None,
+            });
+        }
+        Ok(())
+    }
+
+    fn advance(&mut self) -> Result<(), CompilerError> {
+        let frame = self.stack.last_mut().expect("open node for advance");
+        loop {
+            let trivia = attach_token(frame, self.raw, self.raw_position, self.meter)?;
+            self.raw_position += 1;
+            if !trivia {
+                return Ok(());
+            }
+        }
+    }
+
+    fn close(&mut self) -> Result<(), CompilerError> {
+        let meter = self.meter;
+        let mut frame = self.stack.pop().expect("open node for close");
+        if self.stack.is_empty() {
+            while self.raw_position < self.raw.len() {
+                attach_token(&mut frame, self.raw, self.raw_position, meter)?;
+                self.raw_position += 1;
+            }
+        }
+        let span = if frame.extent.start == u32::MAX {
+            meter.work(1)?;
+            let at = frame.first_start.unwrap_or(0);
+            Span::new(at, at)
+        } else {
+            frame.extent
+        };
+        let id = NodeId(u32::try_from(self.nodes.len()).map_err(|_| meter.overflow_error())?);
+        meter.nodes(1)?;
+        let required = next_len(self.nodes.len(), meter)?;
+        meter.reserve_vec(&mut self.nodes, &mut self.node_capacity, required)?;
+        self.nodes.push(Node {
+            kind: frame.kind,
+            span,
+            children: frame.children,
+        });
+        if let Some(parent) = self.stack.last_mut() {
+            parent.push(Child::Node(id), span, !span.is_empty(), meter)?;
+        }
         Ok(())
     }
 }
@@ -86,124 +198,58 @@ pub(super) fn materialize_tree(
     events: &mut [Event],
     meter: &PhaseMeter<'_>,
 ) -> Result<SyntaxTree, CompilerError> {
-    let raw = &lexed.tokens;
-    let mut raw_position = 0usize;
-    let mut nodes = Vec::new();
-    let mut node_capacity = 0;
-    let mut stack: Vec<TreeFrame> = Vec::new();
-    let mut stack_capacity = 0;
-    let mut wrappers: Vec<NodeKind> = Vec::new();
-    let mut wrapper_capacity = 0;
+    let mut builder = TreeBuilder {
+        wrappers: Vec::new(),
+        wrapper_capacity: 0,
+        stack: Vec::new(),
+        stack_capacity: 0,
+        nodes: Vec::new(),
+        node_capacity: 0,
+        raw: &lexed.tokens,
+        raw_position: 0,
+        meter,
+    };
     for index in 0..events.len() {
         meter.work(1)?;
         match std::mem::replace(&mut events[index], Event::Tombstone) {
             Event::Open {
                 kind,
                 forward_parent,
-            } => {
-                // A wrapped node opens after every node wrapping it, outermost first.
-                wrappers.clear();
-                meter.reserve_vec(&mut wrappers, &mut wrapper_capacity, 1)?;
-                wrappers.push(kind);
-                let mut parent = index;
-                let mut link = forward_parent;
-                while let Some(distance) = link {
-                    meter.work(1)?;
-                    parent += distance as usize;
-                    match std::mem::replace(&mut events[parent], Event::Tombstone) {
-                        Event::Open {
-                            kind,
-                            forward_parent,
-                        } => {
-                            let required = next_len(wrappers.len(), meter)?;
-                            meter.reserve_vec(&mut wrappers, &mut wrapper_capacity, required)?;
-                            wrappers.push(kind);
-                            link = forward_parent;
-                        }
-                        Event::Close | Event::Advance | Event::Tombstone => {
-                            unreachable!("a forward parent is an unopened node")
-                        }
-                    }
-                }
-                for kind in wrappers.iter().rev() {
-                    meter.nodes(1)?;
-                    let required = next_len(stack.len(), meter)?;
-                    meter.reserve_vec(&mut stack, &mut stack_capacity, required)?;
-                    stack.push(TreeFrame {
-                        kind: *kind,
-                        children: Vec::new(),
-                        child_capacity: 0,
-                        extent: Span::new(u32::MAX, 0),
-                        first_start: None,
-                    });
-                }
-            }
+            } => builder.open_nodes(events, index, kind, forward_parent)?,
             Event::Tombstone => {}
-            Event::Advance => {
-                let frame = stack.last_mut().expect("open node for advance");
-                loop {
-                    meter.work(1)?;
-                    let raw_token = &raw[raw_position];
-                    let trivia = is_trivia(raw_token.kind);
-                    let token = u32::try_from(raw_position).map_err(|_| meter.overflow_error())?;
-                    frame.push(
-                        Child::Token(token),
-                        raw_token.span,
-                        !trivia && raw_token.kind != TokenKind::Eof,
-                        meter,
-                    )?;
-                    raw_position += 1;
-                    if !trivia {
-                        break;
-                    }
-                }
-            }
-            Event::Close => {
-                let mut frame = stack.pop().expect("open node for close");
-                if stack.is_empty() {
-                    while raw_position < raw.len() {
-                        meter.work(1)?;
-                        let token =
-                            u32::try_from(raw_position).map_err(|_| meter.overflow_error())?;
-                        let raw_token = &raw[raw_position];
-                        frame.push(
-                            Child::Token(token),
-                            raw_token.span,
-                            !is_trivia(raw_token.kind) && raw_token.kind != TokenKind::Eof,
-                            meter,
-                        )?;
-                        raw_position += 1;
-                    }
-                }
-                let span = if frame.extent.start == u32::MAX {
-                    meter.work(1)?;
-                    let at = frame.first_start.unwrap_or(0);
-                    Span::new(at, at)
-                } else {
-                    frame.extent
-                };
-                let id = NodeId(u32::try_from(nodes.len()).map_err(|_| meter.overflow_error())?);
-                meter.nodes(1)?;
-                let required = next_len(nodes.len(), meter)?;
-                meter.reserve_vec(&mut nodes, &mut node_capacity, required)?;
-                nodes.push(Node {
-                    kind: frame.kind,
-                    span,
-                    children: frame.children,
-                });
-                if let Some(parent) = stack.last_mut() {
-                    parent.push(Child::Node(id), span, !span.is_empty(), meter)?;
-                }
-            }
+            Event::Advance => builder.advance()?,
+            Event::Close => builder.close()?,
         }
     }
     meter.nodes(1)?;
-    let root = NodeId(u32::try_from(nodes.len() - 1).map_err(|_| meter.overflow_error())?);
-    Ok(SyntaxTree { nodes, root })
+    let root = NodeId(u32::try_from(builder.nodes.len() - 1).map_err(|_| meter.overflow_error())?);
+    Ok(SyntaxTree {
+        nodes: builder.nodes,
+        root,
+    })
 }
 
 pub(super) fn next_len(len: usize, meter: &PhaseMeter<'_>) -> Result<usize, CompilerError> {
     len.checked_add(1).ok_or_else(|| meter.overflow_error())
+}
+
+fn attach_token(
+    frame: &mut TreeFrame,
+    raw: &[Token],
+    position: usize,
+    meter: &PhaseMeter<'_>,
+) -> Result<bool, CompilerError> {
+    meter.work(1)?;
+    let raw_token = &raw[position];
+    let trivia = is_trivia(raw_token.kind);
+    let token = u32::try_from(position).map_err(|_| meter.overflow_error())?;
+    frame.push(
+        Child::Token(token),
+        raw_token.span,
+        !trivia && raw_token.kind != TokenKind::Eof,
+        meter,
+    )?;
+    Ok(trivia)
 }
 
 #[cfg(test)]
