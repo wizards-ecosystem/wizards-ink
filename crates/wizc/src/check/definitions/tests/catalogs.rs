@@ -104,6 +104,44 @@ fn capture_evaluation_transaction(
 }
 
 #[test]
+fn a_pattern_name_snapshot_charges_for_every_type_in_scope() {
+    let work_with = |types: usize| {
+        let declarations: String = (0..types)
+            .map(|index| format!("struct S{index} {{ value: Int }}\n"))
+            .collect();
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                format!("{declarations}fn main() {{}}\n"),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let sources = modules
+            .iter()
+            .map(|module| identity::SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>();
+        let setup = CompilerControl::new(CompilerProfile::default());
+        let catalog =
+            outline::Catalog::new_in(&setup, checked.world(), &sources, &checked.const_tys)
+                .unwrap();
+        let key = dependencies::StableLookup::PatternName {
+            module: "main".to_owned(),
+            name: "Red".to_owned(),
+        };
+        let budget = CompilerControl::new(CompilerProfile::default());
+        key.snapshot(&budget, checked.world(), &catalog).unwrap();
+        budget.usage().work
+    };
+    assert!(work_with(33) >= work_with(1) + 32);
+}
+
+#[test]
 fn request_evaluations_compare_colliding_full_keys_and_reset_constant_proofs() {
     use dependencies::StableLookup;
     let (_, checked, mut catalog) = evaluation_fixture();

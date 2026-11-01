@@ -624,6 +624,44 @@ impl StableLookup {
             return Ok(());
         }
         output.scalar(budget, 0)?;
+        Self::variant_facts(budget, output, world, keys, module, name)?;
+        budget.lookup(name.len() as u64)?;
+        Self::type_fact(budget, output, keys, info.types.get(name))?;
+        budget.work(1)?;
+        match world.prelude_enum(name) {
+            Some(id) => {
+                output.scalar(budget, 1)?;
+                output.definition(budget, &keys.enums[id.0 as usize])?;
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        Ok(())
+    }
+
+    fn pattern_name(
+        budget: &dyn Budget,
+        output: &mut Outline,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<(), CompilerError> {
+        Self::variant_facts(budget, output, world, keys, module, name)?;
+        budget.lookup(name.len() as u64)?;
+        Self::value_fact(budget, output, keys, world.prelude_values.get(name))?;
+        budget.lookup(name.len() as u64)?;
+        Self::type_fact(budget, output, keys, world.module(module).types.get(name))
+    }
+
+    fn variant_facts(
+        budget: &dyn Budget,
+        output: &mut Outline,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<(), CompilerError> {
+        let info = world.module(module);
         budget.lookup(name.len() as u64)?;
         match info.variants.get(name) {
             Some(variants) => {
@@ -651,39 +689,7 @@ impl StableLookup {
             }
             Ok(())
         })();
-        retire::finish(budget, types, outcome)?;
-        budget.lookup(name.len() as u64)?;
-        Self::type_fact(budget, output, keys, info.types.get(name))?;
-        budget.work(1)?;
-        match world.prelude_enum(name) {
-            Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.enums[id.0 as usize])?;
-            }
-            None => output.scalar(budget, 0)?,
-        }
-        Ok(())
-    }
-
-    fn pattern_name(
-        budget: &dyn Budget,
-        output: &mut Outline,
-        world: &crate::check::world::World,
-        keys: &DefinitionKeys,
-        module: ModuleId,
-        name: &str,
-    ) -> Result<(), CompilerError> {
-        let variants = world.bare_variants(module, name);
-        output.scalar(
-            budget,
-            u64::try_from(variants.len()).map_err(|_| budget.overflow_error())?,
-        )?;
-        for (id, index) in &variants {
-            output.definition(budget, &keys.enums[id.0 as usize])?;
-            output.scalar(budget, u64::from(*index))?;
-        }
-        budget.lookup(name.len() as u64)?;
-        Self::type_fact(budget, output, keys, world.module(module).types.get(name))
+        retire::finish(budget, types, outcome)
     }
 
     fn type_fact(
