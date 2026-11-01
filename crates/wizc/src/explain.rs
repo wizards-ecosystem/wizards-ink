@@ -2253,15 +2253,16 @@ See docs/spec/04-expressions-and-control-flow.md.",
     (
         "reserved-type-name",
         "\
-A declaration used a built-in type's name.
+A declaration or a type import used a built-in type's name.
 
 `Int`, the sized integers `Int8` to `Int128` and `Uint8` to `Uint128`, `Byte`,
 `Float`, `Float32`, `Float64`, `Bool`, `String`, `Bytes`, `List`, `Map`, `Set`,
 `Deque`, `Heap`, `Option`, `Result`, `ParseError`, `Utf8Error`, `Desc`, `Task`,
 `Channel`, `Range`, `Caps`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
-different modules, which is precisely what a type name must not do.
+different modules, which is precisely what a type name must not do. Give the
+import its own name with `as`.
 
-See docs/spec/03-types.md.",
+See docs/spec/09-modules.md.",
     ),
     (
         "duplicate-field",

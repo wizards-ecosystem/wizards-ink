@@ -88,6 +88,9 @@ import geometry.Shape               // a pub type inside that module; binds Shap
   ([chapter 10](10-traits.md#interfaces)). An interface and a type share a module's names,
   so one binding cannot be both, and the binding is never a derived trait's name
   (`reserved-interface-name`), so `T: Ord` means the trait in every file.
+- A binding that names an imported type or interface is never a built-in type's name
+  (`reserved-type-name`), as in `import shapes.Point as Int`, so `Int` means the built-in
+  type in every file.
 - **Case is grammar in the path too.** A `snake_case` last segment names a module and an
   `UpperCamel` one names a type, and the binding takes that segment's class whether or
   not `as` is written: `import lexer.TokenKind as tok` is a naming error.
