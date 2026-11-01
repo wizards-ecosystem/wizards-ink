@@ -183,8 +183,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn category(self) -> Category {
-        match self {
+    fn category(self) -> Result<Category, Refusal> {
+        Ok(match self {
             Self::QuantumYield => Category::QuantumYield,
             Self::Queued => Category::Queued,
             Self::QueueAbandoned => Category::QueueAbandoned,
@@ -210,8 +210,8 @@ impl Kind {
             Self::Native { transition } => Category::Native { transition },
             Self::HostBegin { operation } => Category::HostBegin { operation },
             Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
-            Self::Refused { reason } => Category::Refused { reason },
-        }
+            Self::Refused { reason } => return Err(reason),
+        })
     }
 }
 
@@ -380,9 +380,6 @@ pub enum Category {
         operation: HostOperation,
         outcome: HostOutcome,
     },
-    Refused {
-        reason: Refusal,
-    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -529,11 +526,7 @@ impl Collector {
     pub fn observe(&mut self, observation: Observation) {
         let stamp = self.stamp();
         self.observed = self.observed.saturating_add(1);
-        if let Kind::Refused { reason } = observation.kind {
-            self.refuse(reason);
-        }
-        let category = observation.kind.category();
-        let Some((state, row)) = self.admit(observation, category) else {
+        let Some((category, state, row)) = self.admit(observation) else {
             self.omitted = self.omitted.saturating_add(1);
             return;
         };
@@ -667,17 +660,20 @@ impl Collector {
         self.refusal.get_or_insert(reason);
     }
 
-    fn admit(
-        &mut self,
-        observation: Observation,
-        category: Category,
-    ) -> Option<(Option<usize>, usize)> {
+    fn admit(&mut self, observation: Observation) -> Option<(Category, Option<usize>, usize)> {
+        let category = observation
+            .kind
+            .category()
+            .inspect_err(|reason| self.refuse(*reason))
+            .ok()?;
         if self.refusal.is_some() {
             return None;
         }
-        self.reserve_rows(observation, category)
+        let (state, row) = self
+            .reserve_rows(observation, category)
             .inspect_err(|reason| self.refuse(*reason))
-            .ok()
+            .ok()?;
+        Some((category, state, row))
     }
 
     fn advance_task(&mut self, index: usize, kind: Kind, stamp: Stamp) -> Option<Interval> {
@@ -1077,7 +1073,10 @@ impl<'collector> HostInterval<'collector> {
             };
             let interval = end.interval_since(self.start);
             event.interval = Some(interval);
-            let category = ended.kind.category();
+            let category = Category::HostEnd {
+                operation: self.operation,
+                outcome,
+            };
             if let Some(row) = self
                 .collector
                 .aggregates

@@ -147,6 +147,7 @@ fn every_capacity_refusal_keeps_trace_and_profile_counts_consistent() {
     });
     assert_eq!(c.refusal, Some(Refusal::IdentityExhausted));
     assert_eq!(c.omitted, 1);
+    assert!(c.events.is_empty() && c.aggregates.is_empty());
 }
 
 #[test]
