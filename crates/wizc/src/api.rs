@@ -47,7 +47,9 @@ use crate::check::types::ModuleId;
 use crate::compiler_control::materialize::{
     Budget, OwnedText, RetirementPermit, format_owned_text, retire_owned_text, text_eq, u64_len,
 };
-use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::compiler_control::{
+    CompilerError, CompilerProfile, CompilerRequest, publish_default, publish_under,
+};
 use crate::db::{AnalysisPurpose, AnalysisRole};
 use crate::db::{ModuleFile, QueryCounts, Versions};
 use crate::diagnostics::Diagnostic;
@@ -247,8 +249,7 @@ impl Session {
 
     /// Which of this program's modules an id belongs to.
     pub fn index_of_module(&self, module: ModuleId) -> Option<usize> {
-        let index = (module.0 as usize).checked_sub(crate::check::world::STD_MODULES)?;
-        (index < self.modules.len()).then_some(index)
+        module_position(module, self.modules.len())
     }
 
     /// Where a span is, for a caller that already knows the module.
@@ -973,10 +974,10 @@ pub fn diagnostics_of_with_request(
     ProgramView::new(modules, checked).diagnostics_with_request(request)
 }
 
-fn publish_default<T>(
-    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    publish_under(CompilerProfile::default(), work)
+fn module_position(id: ModuleId, modules: usize) -> Option<usize> {
+    (id.0 as usize)
+        .checked_sub(crate::check::world::STD_MODULES)
+        .filter(|index| *index < modules)
 }
 
 // `{error}` and a bare `_` say nothing about a position; a type with an unknown part does.
@@ -1021,16 +1022,6 @@ fn copy_temporary_text(
     let mut copied = OwnedText::default();
     copied.append(meter, source)?;
     Ok(copied.into_inner())
-}
-
-fn publish_under<T>(
-    profile: CompilerProfile,
-    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    let request = CompilerRequest::new(profile);
-    let value = work(&request)?;
-    request.try_publish()?;
-    Ok(value)
 }
 
 fn copy_temporary_source_inputs(

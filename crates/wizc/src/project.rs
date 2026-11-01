@@ -71,8 +71,8 @@ use std::sync::Arc;
 use crate::ast;
 use crate::compiler_control::materialize::{copy_owned_text, format_owned_text, retire_text};
 use crate::compiler_control::{
-    CompilerControl, CompilerError, CompilerProfile, CompilerRequest, CompilerUsage,
-    LOGICAL_NODE_BYTES,
+    CompilerControl, CompilerError, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
+    publish_default,
 };
 use crate::diagnostics::Diagnostic;
 use crate::lower::Lowered;
@@ -350,15 +350,6 @@ fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
         std::io::ErrorKind::OutOfMemory => "out of memory",
         _ => "I/O error",
     }
-}
-
-fn publish_default<T>(
-    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let value = work(&request)?;
-    request.try_publish()?;
-    Ok(value)
 }
 
 fn stop_load_error(

@@ -16,7 +16,7 @@ use crate::compiler_control::materialize::{
     admit_collection_growth, copy_owned_text, finish_owned, format_owned_text, next_len,
     push_prepaid, reserve_map, retire_collection, retire_owned_text, retire_text,
 };
-use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
 const INVENTORY_ENTRY_RETIREMENT_WORK: u64 = 1;
 const BUILTIN_ID_KEY_BYTES: u64 = 4;
@@ -75,10 +75,7 @@ impl<T> OwnedVec<T> {
 }
 
 pub fn standard_inventory() -> Result<Vec<InventoryEntry>, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let entries = standard_inventory_with_request(&request)?;
-    request.try_publish()?;
-    Ok(entries)
+    publish_default(standard_inventory_with_request)
 }
 
 pub fn standard_inventory_with_request(
@@ -88,10 +85,7 @@ pub fn standard_inventory_with_request(
 }
 
 pub fn standard_inventory_markdown() -> Result<String, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let markdown = standard_inventory_markdown_with_request(&request)?;
-    request.try_publish()?;
-    Ok(markdown)
+    publish_default(standard_inventory_markdown_with_request)
 }
 
 pub fn standard_inventory_markdown_with_request(

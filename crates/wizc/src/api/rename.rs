@@ -1025,10 +1025,7 @@ fn module_index(
     id: ModuleId,
 ) -> Result<Option<usize>, CompilerError> {
     budget.work(1)?;
-    let index = id.0 as usize;
-    Ok(index
-        .checked_sub(crate::check::world::STD_MODULES)
-        .filter(|index| *index < modules))
+    Ok(super::module_position(id, modules))
 }
 
 #[cfg(test)]

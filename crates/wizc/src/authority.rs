@@ -7,7 +7,7 @@ use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
 use crate::check::effects::EffectSet;
 use crate::check::world::World;
-use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
 /// Effects equivalent to holding every authority, so a manifest says so instead of listing them as peers.
 const FULL_AUTHORITY: &[&str] = &["unsafe", "ffi", "proc"];
@@ -170,17 +170,11 @@ pub(crate) fn leaves_inference_complete(code: &str) -> bool {
 }
 
 pub fn unsoundness(session: &Session) -> Result<Option<String>, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let unsoundness = session.authority_unsoundness_with_request(&request)?;
-    request.try_publish()?;
-    Ok(unsoundness)
+    publish_default(|request| session.authority_unsoundness_with_request(request))
 }
 
 pub fn manifest(session: &Session) -> Result<Manifest, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let manifest = manifest_with_request(session, &request)?;
-    request.try_publish()?;
-    Ok(manifest)
+    publish_default(|request| manifest_with_request(session, request))
 }
 
 pub fn manifest_with_request(

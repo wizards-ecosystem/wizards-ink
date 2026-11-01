@@ -40,10 +40,7 @@ impl<'modules> ProgramView<'modules> {
     }
 
     pub(super) fn module_index(&self, id: crate::check::types::ModuleId) -> Option<usize> {
-        let index = id.0 as usize;
-        index
-            .checked_sub(crate::check::world::STD_MODULES)
-            .filter(|index| *index < self.modules.len())
+        super::module_position(id, self.modules.len())
     }
 
     pub fn modules(self) -> impl ExactSizeIterator<Item = &'modules ModuleData> {

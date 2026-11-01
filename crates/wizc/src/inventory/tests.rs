@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::compiler_control::{CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project::LoadError;
 
 fn limits_for(usage: CompilerUsage) -> CompilerLimits {

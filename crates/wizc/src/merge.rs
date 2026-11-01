@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::RootDatabase;
-use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 use crate::db::SourceFile;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
@@ -31,11 +31,8 @@ pub enum Outcome {
 }
 
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Outcome, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
     let db = RootDatabase::default();
-    let result = merge_with_request(&request, &db, base, ours, theirs)?;
-    request.try_publish()?;
-    Ok(result)
+    publish_default(|request| merge_with_request(request, &db, base, ours, theirs))
 }
 
 pub(crate) fn merge_with_request(
