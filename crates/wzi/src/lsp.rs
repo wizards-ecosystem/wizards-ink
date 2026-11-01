@@ -25,7 +25,7 @@ use crate::wire::{
 };
 
 use documents::{
-    DocumentChange, DocumentState, StagedDocumentMaps, copy_document_maps, insert_uri_entry,
+    DocumentChange, DocumentMaps, StagedDocumentMaps, copy_document_maps, insert_uri_entry,
     insert_version_entry, prepare_documents, publish, remove_entry,
 };
 use features::{
@@ -50,9 +50,7 @@ use transport::{
 
 struct Server<'out> {
     out: &'out mut dyn Write,
-    published_uris: HashMap<String, String>,
-    document_uris: HashMap<String, String>,
-    versions: HashMap<String, i64>,
+    documents: DocumentMaps,
     service: Service,
     client_capabilities: ClientCapabilities,
     initialized: bool,
@@ -64,9 +62,7 @@ impl<'out> Server<'out> {
     fn new(out: &'out mut dyn Write) -> Self {
         Self {
             out,
-            published_uris: HashMap::new(),
-            document_uris: HashMap::new(),
-            versions: HashMap::new(),
+            documents: DocumentMaps::default(),
             service: Service::new(),
             client_capabilities: ClientCapabilities::default(),
             initialized: false,
@@ -197,14 +193,7 @@ impl<'out> Server<'out> {
             );
         }
         self.client_initialized = true;
-        publish(
-            request,
-            &mut self.service,
-            self.out,
-            &mut self.document_uris,
-            &mut self.versions,
-            &mut self.published_uris,
-        )
+        publish(request, &mut self.service, self.out, &mut self.documents)
     }
 
     fn did_open(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
@@ -221,11 +210,15 @@ impl<'out> Server<'out> {
             Ok(key) => key,
             Err(error) => return self.notify_failure(request, REFUSED, error),
         };
-        if let Err(error) = refuse_reopening(request, &self.versions, &key) {
+        if let Err(error) = refuse_reopening(request, &self.documents.versions, &key) {
             return self.notify_failure(request, REFUSED, error);
         }
         let staged = (|| {
-            let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
+            let mut staged = copy_document_maps(
+                request,
+                &self.documents.document_uris,
+                &self.documents.versions,
+            )?;
             insert_uri_entry(
                 request,
                 &mut staged,
@@ -248,13 +241,17 @@ impl<'out> Server<'out> {
             Ok(document) => document,
             Err(error) => return self.notify_failure(request, REFUSED, error),
         };
-        let (version, text) = match changed_version_and_text(request, &self.versions, &key, params)
-        {
-            Ok(changed) => changed,
-            Err(error) => return self.notify_failure(request, REFUSED, error),
-        };
+        let (version, text) =
+            match changed_version_and_text(request, &self.documents.versions, &key, params) {
+                Ok(changed) => changed,
+                Err(error) => return self.notify_failure(request, REFUSED, error),
+            };
         let staged = (|| {
-            let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
+            let mut staged = copy_document_maps(
+                request,
+                &self.documents.document_uris,
+                &self.documents.versions,
+            )?;
             insert_version_entry(request, &mut staged, key, version)?;
             Ok::<_, QueryError>(staged)
         })();
@@ -281,11 +278,15 @@ impl<'out> Server<'out> {
             Ok(document) => document,
             Err(error) => return self.notify_failure(request, REFUSED, error),
         };
-        let change = match saved_change(request, &self.versions, &key, &path, params) {
+        let change = match saved_change(request, &self.documents.versions, &key, &path, params) {
             Ok(change) => change,
             Err(error) => return self.notify_failure(request, REFUSED, error),
         };
-        let staged = copy_document_maps(request, &self.document_uris, &self.versions);
+        let staged = copy_document_maps(
+            request,
+            &self.documents.document_uris,
+            &self.documents.versions,
+        );
         self.apply_change(request, change, staged, "document save reload failed")
     }
 
@@ -295,11 +296,20 @@ impl<'out> Server<'out> {
             Ok(document) => document,
             Err(error) => return self.notify_failure(request, REFUSED, error),
         };
-        if let Err(error) = require_closable(request, &self.document_uris, &self.versions, &key) {
+        if let Err(error) = require_closable(
+            request,
+            &self.documents.document_uris,
+            &self.documents.versions,
+            &key,
+        ) {
             return self.notify_failure(request, REFUSED, error);
         }
         let staged = (|| {
-            let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
+            let mut staged = copy_document_maps(
+                request,
+                &self.documents.document_uris,
+                &self.documents.versions,
+            )?;
             remove_entry(
                 request,
                 &mut staged.document_uris,
@@ -326,21 +336,10 @@ impl<'out> Server<'out> {
         failed: &str,
     ) -> std::io::Result<()> {
         let prepared = staged.and_then(|staged| {
-            prepare_documents(
-                request,
-                &mut self.service,
-                change,
-                staged,
-                DocumentState::new(&self.document_uris, &self.versions, &self.published_uris),
-            )
+            prepare_documents(request, &mut self.service, change, staged, &self.documents)
         });
         match prepared {
-            Ok(prepared) => prepared.commit(
-                self.out,
-                &mut self.document_uris,
-                &mut self.versions,
-                &mut self.published_uris,
-            ),
+            Ok(prepared) => prepared.commit(self.out, &mut self.documents),
             Err(error) => self.notify_failure(request, failed, error),
         }
     }
@@ -401,8 +400,12 @@ impl<'out> Server<'out> {
             Ok(None) => publish_reply(self.out, request, id, ()),
             Ok(Some(location)) => {
                 publish_temporary_reply(self.out, request, id, location, |location, id| {
-                    let reply =
-                        definition_location(request, &self.service, &self.document_uris, location)?;
+                    let reply = definition_location(
+                        request,
+                        &self.service,
+                        &self.documents.document_uris,
+                        location,
+                    )?;
                     prepare_reply(request, id, &reply)
                 })
             }
@@ -421,8 +424,8 @@ impl<'out> Server<'out> {
                 let edit = workspace_edit(
                     request,
                     &self.service,
-                    &self.versions,
-                    &self.document_uris,
+                    &self.documents.versions,
+                    &self.documents.document_uris,
                     self.client_capabilities,
                     change,
                 )?;
@@ -504,7 +507,12 @@ impl<'out> Server<'out> {
         if !self.client_capabilities.code_action_literals {
             return publish_reply(self.out, request, id, &[] as &[CodeAction]);
         }
-        match code_actions(request, &self.service, &self.document_uris, params) {
+        match code_actions(
+            request,
+            &self.service,
+            &self.documents.document_uris,
+            params,
+        ) {
             Ok(actions) => publish_reply(self.out, request, id, &actions),
             Err(error) => publish_invalid_params(self.out, request, id, error),
         }

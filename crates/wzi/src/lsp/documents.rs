@@ -33,10 +33,15 @@ pub(super) enum DocumentChange<'file> {
     Unchanged,
 }
 
+#[derive(Default)]
+pub(super) struct DocumentMaps {
+    pub(super) document_uris: HashMap<String, String>,
+    pub(super) versions: HashMap<String, i64>,
+    pub(super) published_uris: HashMap<String, String>,
+}
+
 pub(super) struct PreparedDocuments {
-    document_uris: HashMap<String, String>,
-    versions: HashMap<String, i64>,
-    published_uris: HashMap<String, String>,
+    maps: DocumentMaps,
     pub(super) bodies: Vec<String>,
 }
 
@@ -44,38 +49,13 @@ impl PreparedDocuments {
     pub(super) fn commit(
         self,
         out: &mut dyn Write,
-        document_uris: &mut HashMap<String, String>,
-        versions: &mut HashMap<String, i64>,
-        published_uris: &mut HashMap<String, String>,
+        maps: &mut DocumentMaps,
     ) -> std::io::Result<()> {
-        *document_uris = self.document_uris;
-        *versions = self.versions;
-        *published_uris = self.published_uris;
+        *maps = self.maps;
         for body in self.bodies {
             write_prepared_message(out, &body)?;
         }
         Ok(())
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct DocumentState<'document_uris> {
-    document_uris: &'document_uris HashMap<String, String>,
-    versions: &'document_uris HashMap<String, i64>,
-    published_uris: &'document_uris HashMap<String, String>,
-}
-
-impl<'document_uris> DocumentState<'document_uris> {
-    pub(super) fn new(
-        document_uris: &'document_uris HashMap<String, String>,
-        versions: &'document_uris HashMap<String, i64>,
-        published_uris: &'document_uris HashMap<String, String>,
-    ) -> Self {
-        Self {
-            document_uris,
-            versions,
-            published_uris,
-        }
     }
 }
 
@@ -187,21 +167,14 @@ pub(super) fn publish(
     request: &CompilerRequest,
     service: &mut Service,
     out: &mut dyn Write,
-    document_uris: &mut HashMap<String, String>,
-    versions: &mut HashMap<String, i64>,
-    published_uris: &mut HashMap<String, String>,
+    maps: &mut DocumentMaps,
 ) -> std::io::Result<()> {
-    let prepared = copy_document_maps(request, document_uris, versions).and_then(|staged| {
-        prepare_documents(
-            request,
-            service,
-            DocumentChange::Unchanged,
-            staged,
-            DocumentState::new(document_uris, versions, published_uris),
-        )
-    });
+    let prepared =
+        copy_document_maps(request, &maps.document_uris, &maps.versions).and_then(|staged| {
+            prepare_documents(request, service, DocumentChange::Unchanged, staged, maps)
+        });
     match prepared {
-        Ok(prepared) => prepared.commit(out, document_uris, versions, published_uris),
+        Ok(prepared) => prepared.commit(out, maps),
         Err(failure) => {
             publish_notification_failure(out, request, "diagnostics were not published", failure)
         }
@@ -252,7 +225,7 @@ pub(super) fn prepare_documents(
     service: &mut Service,
     change: DocumentChange<'_>,
     staged: StagedDocumentMaps,
-    current: DocumentState<'_>,
+    current: &DocumentMaps,
 ) -> Result<PreparedDocuments, QueryError> {
     let StagedDocumentMaps {
         document_uris,
@@ -288,7 +261,7 @@ pub(super) fn prepare_publications(
     view: WorkspaceView<'_>,
     document_uris: HashMap<String, String>,
     versions: HashMap<String, i64>,
-    current: DocumentState<'_>,
+    current: &DocumentMaps,
     precharged_entries: usize,
 ) -> Result<PreparedDocuments, QueryError> {
     request.work(1)?;
@@ -306,7 +279,7 @@ pub(super) fn prepare_publications(
             precharged_entries,
         )?;
         let next_uris = next_published_uris(request, &publications)?;
-        let stale_uris = sorted_stale_uris(request, current.published_uris, &next_uris)?;
+        let stale_uris = sorted_stale_uris(request, &current.published_uris, &next_uris)?;
         admit_scalar_collection_owner(request)?;
         let mut bodies = Vec::new();
         let mut capacity = 0;
@@ -329,9 +302,11 @@ pub(super) fn prepare_publications(
         request.nodes(1)?;
         admit_scalar_owner(request)?;
         Ok(PreparedDocuments {
-            document_uris,
-            versions,
-            published_uris: next_uris,
+            maps: DocumentMaps {
+                document_uris,
+                versions,
+                published_uris: next_uris,
+            },
             bodies,
         })
     })();
@@ -476,7 +451,7 @@ fn charge_diagnostic_publications_retirement_walk(
 
 fn precharge_transition_entries(
     request: &CompilerRequest,
-    current: DocumentState<'_>,
+    current: &DocumentMaps,
     document_uris: usize,
     versions: usize,
     publications: usize,

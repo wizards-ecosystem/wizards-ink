@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 
-use crate::lsp::documents::diagnostic_publications;
+use crate::lsp::documents::{DocumentMaps, diagnostic_publications};
 use crate::lsp::identity::to_uri;
 use crate::queries::QueryError;
 use crate::serve::test_support::{PROGRAM, scratch};
@@ -104,7 +104,7 @@ fn typed_diagnostic_batch_reaches_answer_admission_and_zero_bytes_stays_sticky()
 #[test]
 fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
     use crate::lsp::{
-        documents::DocumentChange, documents::DocumentState, documents::document_entry_count,
+        documents::DocumentChange, documents::document_entry_count,
         documents::precharge_document_entry_retirement, documents::prepare_documents,
         documents::prepare_publications, identity::version_key,
     };
@@ -120,15 +120,20 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
     service
         .open_buffer(other, "fn other() {}\n".to_string())
         .unwrap();
-    let mut uris: std::collections::HashMap<String, String> = [
+    let uris: std::collections::HashMap<String, String> = [
         (version_key(file), file.to_string()),
         (version_key(other), other.to_string()),
     ]
     .into();
-    let mut versions: std::collections::HashMap<String, i64> =
+    let versions: std::collections::HashMap<String, i64> =
         [(version_key(file), 1), (version_key(other), 1)].into();
-    let mut published = uris.clone();
-    let mut next_versions = versions.clone();
+    let published = uris.clone();
+    let mut maps = DocumentMaps {
+        document_uris: uris,
+        versions,
+        published_uris: published,
+    };
+    let mut next_versions = maps.versions.clone();
     next_versions.insert(version_key(file), 2);
     let revision = service.session_of(file).unwrap().revision(file);
 
@@ -138,15 +143,20 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
         .open_buffer(other, "fn other() {}\n".to_string())
         .unwrap();
     let expected_request = CompilerRequest::new(CompilerProfile::default());
-    let precharged_entries =
-        document_entry_count(&expected_request, uris.len(), next_versions.len(), 0).unwrap();
+    let precharged_entries = document_entry_count(
+        &expected_request,
+        maps.document_uris.len(),
+        next_versions.len(),
+        0,
+    )
+    .unwrap();
     precharge_document_entry_retirement(&expected_request, precharged_entries).unwrap();
     let prepared = prepare_publications(
         &expected_request,
         expected.view(),
-        uris.clone(),
+        maps.document_uris.clone(),
         next_versions.clone(),
-        DocumentState::new(&uris, &versions, &published),
+        &maps,
         precharged_entries,
     )
     .unwrap();
@@ -166,18 +176,19 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
         .validate()
         .unwrap(),
     );
-    let rejected = stage_changed_document(&request, &uris, &versions, file, 2).and_then(|staged| {
-        prepare_documents(
-            &request,
-            &mut service,
-            DocumentChange::Buffer {
-                file,
-                source: changed,
-            },
-            staged,
-            DocumentState::new(&uris, &versions, &published),
-        )
-    });
+    let rejected = stage_changed_document(&request, &maps.document_uris, &maps.versions, file, 2)
+        .and_then(|staged| {
+            prepare_documents(
+                &request,
+                &mut service,
+                DocumentChange::Buffer {
+                    file,
+                    source: changed,
+                },
+                staged,
+                &maps,
+            )
+        });
     assert!(matches!(
         rejected,
         Err(QueryError::Compiler(CompilerError::BudgetExceeded { .. }))
@@ -187,8 +198,8 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
         Some(original)
     );
     assert_eq!(service.session_of(file).unwrap().revision(file), revision);
-    assert_eq!(versions[&version_key(file)], 1);
-    assert_eq!(published, uris);
+    assert_eq!(maps.versions[&version_key(file)], 1);
+    assert_eq!(maps.published_uris, maps.document_uris);
     assert!(matches!(
         request.try_publish(),
         Err(CompilerError::BudgetExceeded { .. })
@@ -202,7 +213,7 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
         .validate()
         .unwrap(),
     );
-    let prepared = stage_changed_document(&request, &uris, &versions, file, 2)
+    let prepared = stage_changed_document(&request, &maps.document_uris, &maps.versions, file, 2)
         .and_then(|staged| {
             prepare_documents(
                 &request,
@@ -212,7 +223,7 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
                     source: changed,
                 },
                 staged,
-                DocumentState::new(&uris, &versions, &published),
+                &maps,
             )
         })
         .unwrap();
@@ -225,14 +236,12 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
         exact
     );
     let mut output = Vec::new();
-    prepared
-        .commit(&mut output, &mut uris, &mut versions, &mut published)
-        .unwrap();
+    prepared.commit(&mut output, &mut maps).unwrap();
     assert_eq!(
         service.session_of(file).unwrap().source(file).unwrap(),
         Some(changed)
     );
-    assert_eq!(versions[&version_key(file)], 2);
+    assert_eq!(maps.versions[&version_key(file)], 2);
     let messages = unframe(&output);
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["method"], "textDocument/publishDiagnostics");
@@ -258,8 +267,7 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
 #[test]
 fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
     use crate::lsp::{
-        documents::DocumentChange, documents::DocumentState, documents::prepare_documents,
-        identity::version_key,
+        documents::DocumentChange, documents::prepare_documents, identity::version_key,
     };
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
@@ -284,17 +292,20 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
             let uris: HashMap<String, String> = [(version_key(file), file.to_string())].into();
             let versions: HashMap<String, i64> = [(version_key(file), 1)].into();
             let published = uris.clone();
-            (service, uris, versions, published)
+            (
+                service,
+                DocumentMaps {
+                    document_uris: uris,
+                    versions,
+                    published_uris: published,
+                },
+            )
         };
-        let run = |request: &CompilerRequest,
-                   service: &mut Service,
-                   uris: &HashMap<String, String>,
-                   versions: &HashMap<String, i64>,
-                   published: &HashMap<String, String>| {
+        let run = |request: &CompilerRequest, service: &mut Service, maps: &DocumentMaps| {
             let staged = if close {
-                stage_closed_document(request, uris, versions, file)?
+                stage_closed_document(request, &maps.document_uris, &maps.versions, file)?
             } else {
-                stage_changed_document(request, uris, versions, file, 2)?
+                stage_changed_document(request, &maps.document_uris, &maps.versions, file, 2)?
             };
             let change = if close {
                 DocumentChange::Close { file }
@@ -304,69 +315,67 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
                     source: changed,
                 }
             };
-            prepare_documents(
-                request,
-                service,
-                change,
-                staged,
-                DocumentState::new(uris, versions, published),
-            )
+            prepare_documents(request, service, change, staged, maps)
         };
 
-        let (mut service, mut uris, mut versions, mut published) = opened();
+        let (mut service, mut maps) = opened();
         let request = CompilerRequest::new(CompilerProfile::default());
-        let prepared = run(&request, &mut service, &uris, &versions, &published).unwrap();
+        let prepared = run(&request, &mut service, &maps).unwrap();
         let usage = request.usage();
         assert!(usage.work > 0);
         assert!(usage.storage > 0);
         let mut output = Vec::new();
-        prepared
-            .commit(&mut output, &mut uris, &mut versions, &mut published)
-            .unwrap();
+        prepared.commit(&mut output, &mut maps).unwrap();
         if close {
             assert!(service.session_of(file).is_none());
-            assert!(uris.is_empty() && versions.is_empty() && published.is_empty());
+            assert!(
+                maps.document_uris.is_empty()
+                    && maps.versions.is_empty()
+                    && maps.published_uris.is_empty()
+            );
         } else {
             assert_eq!(
                 service.session_of(file).unwrap().source(file).unwrap(),
                 Some(changed)
             );
-            assert_eq!(versions[&version_key(file)], 2);
+            assert_eq!(maps.versions[&version_key(file)], 2);
         }
 
-        let (mut service, mut uris, mut versions, mut published) = opened();
+        let (mut service, mut maps) = opened();
         let request = CompilerRequest::new(profile(usage.work, usage.storage));
-        let prepared = run(&request, &mut service, &uris, &versions, &published).unwrap();
+        let prepared = run(&request, &mut service, &maps).unwrap();
         assert_eq!(request.usage(), usage);
         let mut output = Vec::new();
-        prepared
-            .commit(&mut output, &mut uris, &mut versions, &mut published)
-            .unwrap();
+        prepared.commit(&mut output, &mut maps).unwrap();
         if close {
             assert!(service.session_of(file).is_none());
-            assert!(uris.is_empty() && versions.is_empty() && published.is_empty());
+            assert!(
+                maps.document_uris.is_empty()
+                    && maps.versions.is_empty()
+                    && maps.published_uris.is_empty()
+            );
         } else {
             assert_eq!(
                 service.session_of(file).unwrap().source(file).unwrap(),
                 Some(changed)
             );
-            assert_eq!(versions[&version_key(file)], 2);
+            assert_eq!(maps.versions[&version_key(file)], 2);
         }
 
         for (work, storage) in [
             (usage.work - 1, CompilerLimits::V1.storage),
             (CompilerLimits::V1.work, usage.storage - 1),
         ] {
-            let (mut service, uris, versions, published) = opened();
-            let original_uris = uris.clone();
-            let original_versions = versions.clone();
-            let original_published = published.clone();
-            let uri_capacity = uris.capacity();
-            let version_capacity = versions.capacity();
-            let published_capacity = published.capacity();
+            let (mut service, maps) = opened();
+            let original_uris = maps.document_uris.clone();
+            let original_versions = maps.versions.clone();
+            let original_published = maps.published_uris.clone();
+            let uri_capacity = maps.document_uris.capacity();
+            let version_capacity = maps.versions.capacity();
+            let published_capacity = maps.published_uris.capacity();
             let revision = service.session_of(file).unwrap().revision(file);
             let request = CompilerRequest::new(profile(work, storage));
-            let failure = run(&request, &mut service, &uris, &versions, &published)
+            let failure = run(&request, &mut service, &maps)
                 .err()
                 .expect("a one-under limit must refuse publication");
             assert!(matches!(
@@ -379,14 +388,14 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
                 Some(original)
             );
             assert_eq!(service.session_of(file).unwrap().revision(file), revision);
-            assert_eq!(uris, original_uris);
-            assert_eq!(versions, original_versions);
-            assert_eq!(published, original_published);
-            assert_eq!(uris.capacity(), uri_capacity);
-            assert_eq!(versions.capacity(), version_capacity);
-            assert_eq!(published.capacity(), published_capacity);
+            assert_eq!(maps.document_uris, original_uris);
+            assert_eq!(maps.versions, original_versions);
+            assert_eq!(maps.published_uris, original_published);
+            assert_eq!(maps.document_uris.capacity(), uri_capacity);
+            assert_eq!(maps.versions.capacity(), version_capacity);
+            assert_eq!(maps.published_uris.capacity(), published_capacity);
             assert_eq!(
-                run(&request, &mut service, &uris, &versions, &published)
+                run(&request, &mut service, &maps)
                     .err()
                     .expect("the refusal must be sticky"),
                 failure
@@ -402,8 +411,8 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
 #[test]
 fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
     use crate::lsp::{
-        documents::DocumentChange, documents::DocumentState, documents::StagedDocumentMaps,
-        documents::prepare_documents, documents::prepare_publications, identity::version_key,
+        documents::DocumentChange, documents::StagedDocumentMaps, documents::prepare_documents,
+        documents::prepare_publications, identity::version_key,
     };
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest, CompilerUsage};
@@ -414,22 +423,27 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
         let changed = "fn value() -> Int { missing }\n";
         let mut service = Service::new();
         service.open_buffer(file, original.to_string()).unwrap();
-        let mut uris: std::collections::HashMap<String, String> =
+        let uris: std::collections::HashMap<String, String> =
             [(version_key(file), file.to_string())].into();
-        let mut versions: std::collections::HashMap<String, i64> = [(version_key(file), 1)].into();
-        let mut published = uris.clone();
-        let original_uris = uris.clone();
-        let original_versions = versions.clone();
-        let original_published = published.clone();
-        let uri_capacity = uris.capacity();
-        let version_capacity = versions.capacity();
-        let published_capacity = published.capacity();
+        let versions: std::collections::HashMap<String, i64> = [(version_key(file), 1)].into();
+        let published = uris.clone();
+        let mut maps = DocumentMaps {
+            document_uris: uris,
+            versions,
+            published_uris: published,
+        };
+        let original_uris = maps.document_uris.clone();
+        let original_versions = maps.versions.clone();
+        let original_published = maps.published_uris.clone();
+        let uri_capacity = maps.document_uris.capacity();
+        let version_capacity = maps.versions.capacity();
+        let published_capacity = maps.published_uris.capacity();
         let revision = service.session_of(file).unwrap().revision(file);
         let request = CompilerRequest::new(CompilerProfile::default());
         let staged = if close {
-            stage_closed_document(&request, &uris, &versions, file).unwrap()
+            stage_closed_document(&request, &maps.document_uris, &maps.versions, file).unwrap()
         } else {
-            stage_changed_document(&request, &uris, &versions, file, 2).unwrap()
+            stage_changed_document(&request, &maps.document_uris, &maps.versions, file, 2).unwrap()
         };
         let StagedDocumentMaps {
             document_uris: next_uris,
@@ -445,7 +459,7 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
                 view,
                 next_uris,
                 next_versions,
-                DocumentState::new(&uris, &versions, &published),
+                &maps,
                 precharged_entries,
             )?;
             assert_eq!(prepared.bodies.len(), 1);
@@ -490,19 +504,19 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
             Some(original)
         );
         assert_eq!(service.session_of(file).unwrap().revision(file), revision);
-        assert_eq!(uris, original_uris);
-        assert_eq!(versions, original_versions);
-        assert_eq!(published, original_published);
-        assert_eq!(uris.capacity(), uri_capacity);
-        assert_eq!(versions.capacity(), version_capacity);
-        assert_eq!(published.capacity(), published_capacity);
+        assert_eq!(maps.document_uris, original_uris);
+        assert_eq!(maps.versions, original_versions);
+        assert_eq!(maps.published_uris, original_published);
+        assert_eq!(maps.document_uris.capacity(), uri_capacity);
+        assert_eq!(maps.versions.capacity(), version_capacity);
+        assert_eq!(maps.published_uris.capacity(), published_capacity);
         assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
 
         let request = CompilerRequest::new(CompilerProfile::default());
         let staged = if close {
-            stage_closed_document(&request, &uris, &versions, file).unwrap()
+            stage_closed_document(&request, &maps.document_uris, &maps.versions, file).unwrap()
         } else {
-            stage_changed_document(&request, &uris, &versions, file, 2).unwrap()
+            stage_changed_document(&request, &maps.document_uris, &maps.versions, file, 2).unwrap()
         };
         let change = if close {
             DocumentChange::Close { file }
@@ -512,21 +526,16 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
                 source: changed,
             }
         };
-        let prepared = prepare_documents(
-            &request,
-            &mut service,
-            change,
-            staged,
-            DocumentState::new(&uris, &versions, &published),
-        )
-        .unwrap();
+        let prepared = prepare_documents(&request, &mut service, change, staged, &maps).unwrap();
         let mut output = Vec::new();
-        prepared
-            .commit(&mut output, &mut uris, &mut versions, &mut published)
-            .unwrap();
+        prepared.commit(&mut output, &mut maps).unwrap();
         if close {
             assert!(service.session_of(file).is_none());
-            assert!(uris.is_empty() && versions.is_empty() && published.is_empty());
+            assert!(
+                maps.document_uris.is_empty()
+                    && maps.versions.is_empty()
+                    && maps.published_uris.is_empty()
+            );
             assert!(
                 unframe(&output)[0]["params"]["diagnostics"]
                     .as_array()
@@ -538,7 +547,7 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
                 service.session_of(file).unwrap().source(file).unwrap(),
                 Some(changed)
             );
-            assert_eq!(versions[&version_key(file)], 2);
+            assert_eq!(maps.versions[&version_key(file)], 2);
         }
     }
 }
@@ -576,16 +585,25 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
         let uris = HashMap::from([(key.clone(), to_uri(&file))]);
         let versions = HashMap::from([(key.clone(), 1)]);
         let published = uris.clone();
-        (service, uris, versions, published)
+        (
+            service,
+            DocumentMaps {
+                document_uris: uris,
+                versions,
+                published_uris: published,
+            },
+        )
     };
     let run = |request: &CompilerRequest,
                service: &mut crate::queries::Service,
-               uris: &HashMap<String, String>,
-               versions: &HashMap<String, i64>,
-               published: &HashMap<String, String>,
+               maps: &DocumentMaps,
                save: bool| {
         let next = (|| {
-            let mut staged = crate::lsp::documents::copy_document_maps(request, uris, versions)?;
+            let mut staged = crate::lsp::documents::copy_document_maps(
+                request,
+                &maps.document_uris,
+                &maps.versions,
+            )?;
             if !save {
                 let key = crate::lsp::identity::version_key_with_request(request, &file)?;
                 crate::lsp::documents::insert_version_entry(request, &mut staged, key, 2)?;
@@ -601,7 +619,7 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
                     source: MISSING,
                 },
                 staged,
-                crate::lsp::documents::DocumentState::new(uris, versions, published),
+                maps,
             )
         });
         let Err(failure) = prepared else {
@@ -624,9 +642,9 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
     };
 
     for save in [false, true] {
-        let (mut service, uris, versions, published) = opened();
+        let (mut service, maps) = opened();
         let measured = CompilerRequest::new(CompilerProfile::default());
-        let (expected, load) = run(&measured, &mut service, &uris, &versions, &published, save);
+        let (expected, load) = run(&measured, &mut service, &maps, save);
         assert!(load, "the real reload must produce a Load error");
         assert!(
             unframe(&expected)[0]["params"]["message"]
@@ -645,12 +663,9 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
             Some(ORIGINAL)
         );
 
-        let (mut service, uris, versions, published) = opened();
+        let (mut service, maps) = opened();
         let exact = CompilerRequest::new(request_profile(usage.work, usage.storage));
-        assert_eq!(
-            run(&exact, &mut service, &uris, &versions, &published, save,),
-            (expected, true)
-        );
+        assert_eq!(run(&exact, &mut service, &maps, save,), (expected, true));
         assert_eq!(exact.usage(), usage);
         assert!(matches!(exact.try_publish(), Err(CompilerError::Load(_))));
         assert_eq!(
@@ -662,9 +677,9 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
             (usage.work - 1, CompilerLimits::V1.storage),
             (CompilerLimits::V1.work, usage.storage - 1),
         ] {
-            let (mut service, uris, versions, published) = opened();
+            let (mut service, maps) = opened();
             let request = CompilerRequest::new(request_profile(work, storage));
-            let (output, _) = run(&request, &mut service, &uris, &versions, &published, save);
+            let (output, _) = run(&request, &mut service, &maps, save);
             assert_eq!(unframe(&output)[0]["method"], "window/showMessage");
             assert!(matches!(
                 request.try_publish(),
