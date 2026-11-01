@@ -1484,7 +1484,8 @@ expression, or when the next line of a `fn` or `test` header starts with `->`,
 the `else` starts a statement of its own.
 
 The compiler reads it as the `else` you meant anyway, so the rest of the file
-is still checked and `wzi fix` can join the two lines for you.
+is still checked, and `wzi fix` can join the two lines for you unless a comment
+lies between them.
 
 See docs/spec/01-lexical.md.",
     ),
