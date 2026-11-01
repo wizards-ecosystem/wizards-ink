@@ -31,8 +31,6 @@ pub struct Repl {
     statements: Vec<String>,
     state: MainState,
     closure_declarations: Vec<RetainedClosureDeclaration>,
-    /// The last number a shown value took, so each gets its own name.
-    values: u32,
     /// Each candidate is first checked without this clause to infer it, then compiled with it.
     clause: String,
     /// One seed per session, so a session drawing from `std.random` replays the same way.
@@ -55,7 +53,6 @@ impl Repl {
             statements: Vec::new(),
             state: MainState::default(),
             closure_declarations: Vec::new(),
-            values: 0,
             clause: String::new(),
             seed: crate::interp::eval::fresh_seed(),
             allowance: Allowance::default(),
@@ -114,7 +111,6 @@ impl Repl {
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<Answer, CompilerError> {
-        let values = self.values;
         let previous_failure = self.last_failure.take();
         let result = self
             .feed_candidate(entry, request, db)
@@ -126,7 +122,6 @@ impl Repl {
                 EntryAnswer::Published(answer) => Ok(answer),
             });
         if result.is_err() {
-            self.values = values;
             self.last_failure = previous_failure;
         }
         result
@@ -185,13 +180,11 @@ impl Repl {
             EntryAnswer::Prepared(Answer::Rejected(rejection))
                 if rejection.code == Some("unused-result") =>
             {
-                let name = self.next_value_name();
+                let name = self.fresh_name("_result", request, db)?;
                 let bind = format!("let {name} = {entry}");
-                match self.run_statements(
-                    &[bind.clone(), format!("print(\"{{{name}}}\")")],
-                    request,
-                    db,
-                )? {
+                let show = format!("print(\"{{{name}}}\")");
+                retire_owned_text(request.control(), name)?;
+                match self.run_statements(&[bind.clone(), show], request, db)? {
                     // No text form: keep the binding and say nothing.
                     EntryAnswer::Prepared(Answer::Rejected(_)) => {
                         self.run_statements(&[bind], request, db)
@@ -200,21 +193,6 @@ impl Repl {
                 }
             }
             answer => Ok(answer),
-        }
-    }
-
-    fn next_value_name(&mut self) -> String {
-        loop {
-            self.values += 1;
-            let name = format!("_result{}", self.values);
-            let free = !self
-                .items
-                .iter()
-                .chain(&self.statements)
-                .any(|text| text.contains(&name));
-            if free {
-                return name;
-            }
         }
     }
 

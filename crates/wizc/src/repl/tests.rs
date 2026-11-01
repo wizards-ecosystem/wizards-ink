@@ -395,7 +395,6 @@ fn duplicate_name_takeover_has_an_exact_and_rollback_boundary() {
     let items = refused_repl.items.clone();
     let statements = refused_repl.statements.clone();
     let clause = refused_repl.clause.clone();
-    let values = refused_repl.values;
     let error = refused_repl
         .feed_with_request("let x = 2", &one_under, &RootDatabase::default())
         .expect_err("one work unit below duplicate-name retirement");
@@ -405,7 +404,6 @@ fn duplicate_name_takeover_has_an_exact_and_rollback_boundary() {
     assert_eq!(refused_repl.items, items);
     assert_eq!(refused_repl.statements, statements);
     assert_eq!(refused_repl.clause, clause);
-    assert_eq!(refused_repl.values, values);
     assert_eq!(one_under.try_publish(), Err(error));
 }
 
@@ -565,7 +563,6 @@ fn stopped_compilation_preserves_the_session_for_a_fresh_request() {
     let items = repl.items.clone();
     let statements = repl.statements.clone();
     let clause = repl.clause.clone();
-    let values = repl.values;
     let db = RootDatabase::default();
     for entry in ["fn stopped() {}", "let stopped = saved()", "saved()"] {
         let request = CompilerRequest::new(CompilerProfile::default());
@@ -577,7 +574,6 @@ fn stopped_compilation_preserves_the_session_for_a_fresh_request() {
         assert_eq!(repl.items, items);
         assert_eq!(repl.statements, statements);
         assert_eq!(repl.clause, clause);
-        assert_eq!(repl.values, values);
         assert!(repl.last_failure().is_none());
     }
     assert_eq!(printed(&mut repl, "saved()"), "7\n");
@@ -1328,6 +1324,13 @@ fn a_shown_value_leaves_a_binding_of_the_generated_name_alone() {
     printed(&mut repl, "let _result1 = 5");
     assert_eq!(printed(&mut repl, "1 + 1"), "2\n");
     assert_eq!(printed(&mut repl, "_result1"), "5\n");
+
+    let mut after_panic = Repl::new();
+    let report = panicked(&mut after_panic, "1 / 0");
+    assert!(report.contains("division by zero"), "{report}");
+    assert_eq!(printed(&mut after_panic, "2 + 2"), "4\n");
+    let source = after_panic.source().unwrap();
+    assert!(source.contains("let _result1 = 2 + 2"), "{source}");
 }
 
 #[test]
