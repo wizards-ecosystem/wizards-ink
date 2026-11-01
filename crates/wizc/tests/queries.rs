@@ -2215,3 +2215,24 @@ fn a_standard_module_offers_its_functions() {
     let names = member_names(&session(source), "main.wzi", source, "    fs.", 0);
     assert!(names.contains(&"exists".to_string()), "{names:?}");
 }
+
+#[test]
+fn a_match_guard_names_the_binding_of_its_arm() {
+    let source = include_str!("fixtures/embedded/programs/queries/a_guard_sees_its_arm-01.wzi");
+    let session = session(source);
+    let found = session.diagnostics().unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    let target = |at: u32| {
+        session
+            .definition("main.wzi", at)
+            .unwrap()
+            .map(|location| location.span.start)
+    };
+    let arm = nth(source, "Some(x)", 0) + 5;
+    assert_eq!(target(nth(source, "x > 0", 0)), Some(arm));
+    assert_eq!(target(nth(source, "=> x", 0) + 3), Some(arm));
+    assert_eq!(
+        target(nth(source, "=> x", 1) + 3),
+        Some(nth(source, "x: Int", 0))
+    );
+}

@@ -418,7 +418,11 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         };
         self.next(move |checker, walk| {
-            checker.push_scope(checker.ast.expr(arm.body).span)?;
+            let body = checker.ast.expr(arm.body).span;
+            let start = arm
+                .guard
+                .map_or(body.start, |guard| checker.ast.expr(guard).span.start);
+            checker.push_scope(Span::new(start, body.end))?;
             checker.bind_pattern(arm.pat, &scrutinee, None)?;
             let body_expected = checker.copy_optional_ty(expected.as_ref())?;
             walk.next(move |checker, walk| {

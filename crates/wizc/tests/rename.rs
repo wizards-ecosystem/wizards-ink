@@ -923,3 +923,25 @@ fn a_confined_session_inspects_a_rename_destination_through_its_root() {
     let RenameFailure { code, .. } = rejection(&session, &models, 0, "entities");
     assert_eq!(code, "rename-destination-unreadable");
 }
+
+#[test]
+fn a_rename_follows_a_match_guard_to_its_arm() {
+    let root = scratch(
+        "guard",
+        &[(
+            "main.wzi",
+            include_str!("fixtures/embedded/projects/rename/guard/main.wzi"),
+        )],
+    );
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &path, "x > 0");
+    let change = renamed(&session, &path, at, "inner");
+    let changed = changed_source(&session, &change, &path);
+    assert!(
+        changed.contains("Some(inner) if inner > 0 => inner"),
+        "{changed}"
+    );
+    assert!(changed.contains("fn first(x: Int"), "{changed}");
+    assert!(changed.contains("_ => x"), "{changed}");
+}

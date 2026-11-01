@@ -1,0 +1,10 @@
+fn first(x: Int, value: Int?) -> Int {
+    match value {
+        Some(x) if x > 0 => x
+        _ => x
+    }
+}
+
+fn main() {
+    assert first(1, Some(2)) == 2
+}
