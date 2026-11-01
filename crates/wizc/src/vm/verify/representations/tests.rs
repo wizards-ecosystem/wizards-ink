@@ -346,20 +346,12 @@ fn joins_retain_each_reaching_representation_and_dead_code_is_not_a_value_fact()
 }
 
 #[test]
-fn a_whole_local_write_ends_what_the_verifier_knew_of_the_local() {
-    let tuple_write = Op::TupleWrite(Root::Local(0), 0, 1, 1, OwnershipClass::None);
-    let path_write = Op::WritePath(
-        Place {
-            root: Root::Local(0),
-            path: 0,
-        },
-        Operand::local(1, Mode::Copy),
-    );
-    for write in [tuple_write, path_write] {
+fn a_whole_local_write_replaces_what_the_verifier_knew_of_the_local() {
+    let case = |source: Op, write: Op| {
         let mut case = program(
             vec![
                 Op::Int(0, 1),
-                Op::Tuple(1, 2, 0),
+                source,
                 write,
                 Op::AddFloat(2, 0, 0),
                 Op::Return(2),
@@ -367,13 +359,26 @@ fn a_whole_local_write_ends_what_the_verifier_knew_of_the_local() {
             3,
         );
         case.paths.push(vec![Proj::Field(0)]);
-        case.bodies[0].result_ownership[1] = OwnershipClass::Counted;
-        assert_eq!(
-            super::verify(&case),
-            Ok(()),
-            "a stale Int fact refused a Float read"
-        );
-    }
+        super::verify(&case)
+    };
+    let write_path = Op::WritePath(
+        Place {
+            root: Root::Local(0),
+            path: 0,
+        },
+        Operand::local(1, Mode::Copy),
+    );
+    let tuple_write = Op::TupleWrite(Root::Local(0), 0, 1, 1, OwnershipClass::None);
+    assert_eq!(case(Op::Tuple(1, 2, 0), tuple_write), Ok(()));
+    assert_eq!(case(Op::Float(1, 1.0), write_path), Ok(()));
+    assert_eq!(
+        case(Op::Tuple(1, 2, 0), write_path),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: Some(3),
+            invariant: "a typed operation reads its pointwise representation",
+        })
+    );
 }
 
 #[test]

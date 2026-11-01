@@ -75,6 +75,7 @@ fn watched_registers(program: &Program, body: &Body) -> BTreeSet<Reg> {
             Op::Assign(_, source)
             | Op::Load(_, source)
             | Op::Store(_, source)
+            | Op::WritePath(_, source)
             | Op::ReadPath(_, source) => {
                 watched.extend(whole_local(source));
             }
@@ -270,10 +271,11 @@ fn transfer(program: &Program, body: &Body, watched: &BTreeSet<Reg>, state: &mut
         output = scalar(kind);
     }
     match op {
-        Op::Release(reg)
-        | Op::WritePath(local_place!(reg), _)
-        | Op::TupleWrite(Root::Local(reg), 0, ..) => {
+        Op::Release(reg) | Op::TupleWrite(Root::Local(reg), 0, ..) => {
             state.remove(&reg);
+        }
+        Op::WritePath(local_place!(reg), source) => {
+            record(watched, state, reg, operand(state, source));
         }
         Op::Cleanup(_, plan) => {
             for drop in &program.cleanups[plan as usize].entries {
