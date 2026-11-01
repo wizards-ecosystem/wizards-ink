@@ -283,64 +283,6 @@ impl Checker<'_> {
         finish(self.budget, mismatch, result)
     }
 
-    fn report_mismatch(
-        &mut self,
-        found: &Ty,
-        expected: &Ty,
-        span: Span,
-        what: &str,
-    ) -> CheckResult<()> {
-        let found_ty = self.known(found)?;
-        let result = (|| {
-            let expected_ty = self.known(expected)?;
-            let result = self.report_known_mismatch(&found_ty, &expected_ty, span, what);
-            finish(self.budget, expected_ty, result)
-        })();
-        finish(self.budget, found_ty, result)
-    }
-
-    fn report_known_mismatch(
-        &mut self,
-        found: &Ty,
-        expected: &Ty,
-        span: Span,
-        what: &str,
-    ) -> CheckResult<()> {
-        let found = display_prepaid_in(
-            found,
-            &crate::check::types::WithParams {
-                names: self.world,
-                params: &self.generic_names,
-            },
-            self.budget,
-        )?;
-        let expected = display_prepaid_in(
-            expected,
-            &crate::check::types::WithParams {
-                names: self.world,
-                params: &self.generic_names,
-            },
-            self.budget,
-        )?;
-        found.retire_in(self.budget, |found| {
-            expected.retire_in(self.budget, |expected| {
-                let contains_error = mentions_error_type(self.budget, expected)?;
-                self.error_with("type-mismatch", span, |budget| {
-                    if contains_error {
-                        format_text(budget, format_args!("{what} has type {found}"))
-                    } else {
-                        format_text(
-                            budget,
-                            format_args!(
-                                "{what} has type {found}, but {expected} is required here"
-                            ),
-                        )
-                    }
-                })
-            })
-        })
-    }
-
     pub(super) fn push_body(
         &mut self,
         key: ExprId,
@@ -706,7 +648,7 @@ impl Checker<'_> {
                 match source {
                     CaptureSource::Local(slot) => self.insert_cell(top - 1, slot)?,
                     CaptureSource::Capture(capture) => {
-                        self.insert_capture_cell(top - 1, capture)?
+                        self.insert_capture_cell(top - 1, capture)?;
                     }
                 }
             }
@@ -800,7 +742,7 @@ impl Checker<'_> {
                     match source {
                         CaptureSource::Local(slot) => self.insert_cell(body - 1, slot)?,
                         CaptureSource::Capture(capture) => {
-                            self.insert_capture_cell(body - 1, capture)?
+                            self.insert_capture_cell(body - 1, capture)?;
                         }
                     }
                 }
@@ -862,6 +804,22 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    fn report_mismatch(
+        &mut self,
+        found: &Ty,
+        expected: &Ty,
+        span: Span,
+        what: &str,
+    ) -> CheckResult<()> {
+        let found_ty = self.known(found)?;
+        let result = (|| {
+            let expected_ty = self.known(expected)?;
+            let result = self.report_known_mismatch(&found_ty, &expected_ty, span, what);
+            finish(self.budget, expected_ty, result)
+        })();
+        finish(self.budget, found_ty, result)
     }
 
     fn prepare_scope_span(&mut self) -> CheckResult<usize> {
@@ -1011,6 +969,48 @@ impl Checker<'_> {
 
     fn push_bound_name(&mut self, name: &str, slot: u32) -> CheckResult<()> {
         self.push_scope_binding(name, resources::ScopeBinding::Local(slot))
+    }
+
+    fn report_known_mismatch(
+        &mut self,
+        found: &Ty,
+        expected: &Ty,
+        span: Span,
+        what: &str,
+    ) -> CheckResult<()> {
+        let found = display_prepaid_in(
+            found,
+            &crate::check::types::WithParams {
+                names: self.world,
+                params: &self.generic_names,
+            },
+            self.budget,
+        )?;
+        let expected = display_prepaid_in(
+            expected,
+            &crate::check::types::WithParams {
+                names: self.world,
+                params: &self.generic_names,
+            },
+            self.budget,
+        )?;
+        found.retire_in(self.budget, |found| {
+            expected.retire_in(self.budget, |expected| {
+                let contains_error = mentions_error_type(self.budget, expected)?;
+                self.error_with("type-mismatch", span, |budget| {
+                    if contains_error {
+                        format_text(budget, format_args!("{what} has type {found}"))
+                    } else {
+                        format_text(
+                            budget,
+                            format_args!(
+                                "{what} has type {found}, but {expected} is required here"
+                            ),
+                        )
+                    }
+                })
+            })
+        })
     }
 }
 

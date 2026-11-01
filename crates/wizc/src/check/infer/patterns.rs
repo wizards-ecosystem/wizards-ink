@@ -261,35 +261,28 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         shared: Option<&[(String, u32)]>,
         span: Span,
     ) -> CheckResult<()> {
-        let slot = match shared {
-            Some(bindings) => {
-                if let Some(index) = named(self.checker.budget, bindings, name)? {
-                    let slot = bindings[index].1;
-                    let slot_ty = self
-                        .checker
-                        .copy_ty(&self.checker.body().locals[slot as usize].ty)?;
-                    self.checker
-                        .unify_at(ty, &slot_ty, span, "this or-pattern binding")?;
-                    self.checker
-                        .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
-                    Some(slot)
-                } else {
-                    None
-                }
-            }
-            None => {
-                let (mutable, parameter) = self.mode.flags();
-                let slot = self.checker.declare(
-                    name,
-                    mutable,
-                    parameter,
-                    self.checker.copy_ty(ty)?,
-                    span,
-                )?;
+        let slot = if let Some(bindings) = shared {
+            if let Some(index) = named(self.checker.budget, bindings, name)? {
+                let slot = bindings[index].1;
+                let slot_ty = self
+                    .checker
+                    .copy_ty(&self.checker.body().locals[slot as usize].ty)?;
+                self.checker
+                    .unify_at(ty, &slot_ty, span, "this or-pattern binding")?;
                 self.checker
                     .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
                 Some(slot)
+            } else {
+                None
             }
+        } else {
+            let (mutable, parameter) = self.mode.flags();
+            let slot =
+                self.checker
+                    .declare(name, mutable, parameter, self.checker.copy_ty(ty)?, span)?;
+            self.checker
+                .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
+            Some(slot)
         };
         if !self.record_name(name, span, slot)? && slot.is_none() {
             self.binding_mismatch(name, span)?;
@@ -320,7 +313,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 return self.check_literal(pat, expected, span);
             }
             ast::PatKind::Tuple(elems) => {
-                return self.check_tuple(elems, expected, shared, span);
+                return self.check_tuple(elems, expected, &shared, span);
             }
             ast::PatKind::Or(alts) => {
                 self.refutable_binder(span)?;
@@ -378,7 +371,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         &mut self,
         elems: Vec<PatId>,
         expected: Ty,
-        shared: Shared,
+        shared: &Shared,
         span: Span,
     ) -> CheckResult<()> {
         let budget = self.checker.budget;

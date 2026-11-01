@@ -17,16 +17,16 @@ impl<'budget> Walk<'budget> {
         checker: &mut Checker<'budget>,
         mut state: Method,
         field: Option<(u32, Ty)>,
-        field_probe: Option<ProbeOutcome>,
-        candidate_probes: Vec<(CallTarget, ProbeOutcome)>,
+        field_probe: Option<&ProbeOutcome>,
+        candidate_probes: &[(CallTarget, ProbeOutcome)],
     ) -> CheckResult<()> {
         let mut candidates = std::mem::take(&mut state.candidates);
-        let field_viable = field_probe.as_ref().is_some_and(ProbeOutcome::is_possible);
-        let viable_candidates = materialize::possible_targets(checker.budget, &candidate_probes)?;
-        if field_probe.as_ref().is_some_and(|probe| probe.missing)
+        let field_viable = field_probe.is_some_and(ProbeOutcome::is_possible);
+        let viable_candidates = materialize::possible_targets(checker.budget, candidate_probes)?;
+        if field_probe.is_some_and(|probe| probe.missing)
             || candidate_probes.iter().any(|(_, probe)| probe.missing)
         {
-            apply_probed_uses(checker, field_probe.as_ref(), &candidate_probes, false)?;
+            apply_probed_uses(checker, field_probe, candidate_probes, false)?;
             self.result(materialize::error_type(self.budget)?)?;
             return Ok(());
         }
@@ -34,8 +34,8 @@ impl<'budget> Walk<'budget> {
             && field_viable
             && !viable_candidates.is_empty()
         {
-            apply_probed_uses(checker, field_probe.as_ref(), &candidate_probes, true)?;
-            self.ambiguous_field_call(checker, &state, field_ty, &viable_candidates)?;
+            apply_probed_uses(checker, field_probe, candidate_probes, true)?;
+            Self::ambiguous_field_call(checker, &state, field_ty, &viable_candidates)?;
             self.result(materialize::error_type(self.budget)?)?;
             return Ok(());
         }
@@ -69,7 +69,6 @@ impl<'budget> Walk<'budget> {
     }
 
     fn ambiguous_field_call(
-        &mut self,
         checker: &mut Checker<'budget>,
         state: &Method,
         field_ty: &Ty,

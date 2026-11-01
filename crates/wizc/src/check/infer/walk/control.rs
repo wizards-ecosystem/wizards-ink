@@ -9,6 +9,11 @@ use crate::span::Span;
 
 use super::Walk;
 
+const READ_PATTERN: &str =
+    "a `read` parameter must be one plain name: taking it apart would move the caller's value";
+const INOUT_PATTERN: &str =
+    "an `inout` parameter must be one plain name so its value has one place to write back to";
+
 impl<'budget> Walk<'budget> {
     pub(super) fn block(
         &mut self,
@@ -44,12 +49,12 @@ impl<'budget> Walk<'budget> {
                 ast::StmtKind::Expr(expr) => {
                     walk.expr_statement(expr)?;
                 }
-                ast::StmtKind::Loop(loop_kind) => walk.loop_statement(loop_kind)?,
+                ast::StmtKind::Loop(loop_kind) => walk.loop_statement(&loop_kind)?,
                 ast::StmtKind::RejectedFunction(function) => walk.rejected_function(function)?,
                 ast::StmtKind::Assert { condition, message } => {
                     walk.assert_statement(condition, message)?;
                 }
-            };
+            }
             Ok(())
         })?;
 
@@ -319,8 +324,8 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn loop_statement(&mut self, kind: ast::LoopKind) -> CheckResult<()> {
-        match kind {
+    fn loop_statement(&mut self, kind: &ast::LoopKind) -> CheckResult<()> {
+        match *kind {
             ast::LoopKind::Iter {
                 inout,
                 pat,
@@ -329,7 +334,7 @@ impl<'budget> Walk<'budget> {
             } => {
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
-                    let held = checker.begin_iteration(inout, pat, iterable, body, ty)?;
+                    let held = checker.begin_iteration(inout, pat, iterable, body, &ty)?;
                     walk.next(move |checker, _| {
                         checker.pop_scope()?;
                         if let Some(held) = held {
@@ -532,7 +537,13 @@ impl Walk<'_> {
                 &function,
             )?;
             checker.extend_diagnostics(diagnostics)?;
-            let crate::check::world::RejectedSignature { names, bounds, witnesses, params, return_type } = signature;
+            let crate::check::world::RejectedSignature {
+                names,
+                bounds,
+                witnesses,
+                params,
+                return_type,
+            } = signature;
             let frame = retire::admit(checker.budget, 1, || rejected::RejectedFrame {
                 names: std::mem::replace(&mut checker.generic_names, names),
                 bounds: std::mem::replace(&mut checker.param_bounds, bounds),
@@ -544,7 +555,12 @@ impl Walk<'_> {
                 const_mode: std::mem::replace(&mut checker.const_mode, false),
                 scope_depth: std::mem::replace(&mut checker.scope_depth, 0),
             })?;
-            checker.push_body_mode(function.body, checker.copy_ty(&return_type)?, false, Some(function.span))?;
+            checker.push_body_mode(
+                function.body,
+                checker.copy_ty(&return_type)?,
+                false,
+                Some(function.span),
+            )?;
             for (param, ty) in function.params.iter().zip(&params) {
                 checker.budget.work(1)?;
                 let root = checker.reserve_param(param.inout, checker.copy_ty(ty)?)?;
@@ -553,9 +569,9 @@ impl Walk<'_> {
                         ast::PatKind::Path { segments, args: None } if segments.len() == 1)
                 {
                     let (code, message) = if param.read {
-                        ("read-pattern", "a `read` parameter must be one plain name: taking it apart would move the caller's value")
+                        ("read-pattern", READ_PATTERN)
                     } else {
-                        ("inout-pattern", "an `inout` parameter must be one plain name so its value has one place to write back to")
+                        ("inout-pattern", INOUT_PATTERN)
                     };
                     checker.error(code, checker.ast.pat(param.pattern).span, message)?;
                 }
@@ -563,7 +579,9 @@ impl Walk<'_> {
             }
             let expected = if checker.names_numeric_domain(&return_type)? {
                 Some(checker.copy_ty(&return_type)?)
-            } else { None };
+            } else {
+                None
+            };
             walk.next(move |checker, walk| {
                 let body_ty = walk.take()?;
                 checker.check_body_result(function.body, &body_ty, &return_type)?;

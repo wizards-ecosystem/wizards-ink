@@ -138,22 +138,22 @@ impl<'budget> Walk<'budget> {
         &mut self,
         checker: &mut Checker<'budget>,
         input: CandidateInput,
-        name: String,
-        known_first: Ty,
+        name: &str,
+        known_first: &Ty,
         found: &UfcsCandidates,
         finish: impl FnOnce(&mut Checker<'budget>, &mut Self, UfcsSelection) -> CheckResult<()>
         + 'budget,
     ) -> CheckResult<()> {
         let selected = found.selection();
-        if found.is_empty() || !checker.is_resolved(&known_first)? {
+        if found.is_empty() || !checker.is_resolved(known_first)? {
             return finish(checker, self, selected);
         }
         let hidden = checker
             .world
             .shadowed_direct_candidates_in(
                 checker.module_id,
-                &name,
-                &known_first,
+                name,
+                known_first,
                 &checker.param_bounds,
                 checker.budget,
             )?

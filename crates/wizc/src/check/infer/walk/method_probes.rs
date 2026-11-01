@@ -225,6 +225,26 @@ impl<'budget> Walk<'budget> {
     }
 }
 
+fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> CheckResult<bool> {
+    let mut indexed = false;
+    loop {
+        budget.work(1)?;
+        match &ast.expr(expr).kind {
+            ExprKind::Name(_) => return Ok(indexed),
+            ExprKind::Field {
+                base,
+                optional: false,
+                ..
+            } => expr = *base,
+            ExprKind::Index { base, .. } => {
+                indexed = true;
+                expr = *base;
+            }
+            _ => return Ok(false),
+        }
+    }
+}
+
 fn refuse_receiver_mismatch(
     checker: &mut Checker<'_>,
     walk: &mut Walk<'_>,
@@ -260,26 +280,6 @@ fn refuse_receiver_mismatch(
         Ok(())
     })();
     found.finish_in(checker.budget, result)
-}
-
-fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> CheckResult<bool> {
-    let mut indexed = false;
-    loop {
-        budget.work(1)?;
-        match &ast.expr(expr).kind {
-            ExprKind::Name(_) => return Ok(indexed),
-            ExprKind::Field {
-                base,
-                optional: false,
-                ..
-            } => expr = *base,
-            ExprKind::Index { base, .. } => {
-                indexed = true;
-                expr = *base;
-            }
-            _ => return Ok(false),
-        }
-    }
 }
 
 #[cfg(test)]

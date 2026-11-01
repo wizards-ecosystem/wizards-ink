@@ -32,7 +32,7 @@ impl Checker<'_> {
         while self.row_checks.len() > frame.row_checks {
             self.budget.work(1)?;
             let check = self.row_checks.pop().expect("a rejected-body row check");
-            self.settle_row_check(check)?;
+            self.settle_row_check(&check)?;
         }
         for index in frame.audit..self.audit.len() {
             self.budget.work(1)?;
@@ -115,6 +115,30 @@ impl Checker<'_> {
         Ok(None)
     }
 
+    pub(super) fn bind_rejected_name(
+        &mut self,
+        name: &ast::Name,
+        boundary: Span,
+    ) -> CheckResult<()> {
+        if self.binding_exists(&name.text)? {
+            self.error(
+                "duplicate-binding",
+                name.span,
+                format_args!(
+                    "`{}` is already defined in this scope: shadowing needs a new scope",
+                    name.text
+                ),
+            )?;
+        }
+        self.push_scope_binding(
+            &name.text,
+            resources::ScopeBinding::Marked(MarkedName {
+                declaration: name.span,
+                boundary,
+            }),
+        )
+    }
+
     fn marked_binding(
         &self,
         binding: &resources::ScopeBinding,
@@ -146,30 +170,6 @@ impl Checker<'_> {
             },
             self.resolve(&local.ty)?,
         )))
-    }
-
-    pub(super) fn bind_rejected_name(
-        &mut self,
-        name: &ast::Name,
-        boundary: Span,
-    ) -> CheckResult<()> {
-        if self.binding_exists(&name.text)? {
-            self.error(
-                "duplicate-binding",
-                name.span,
-                format_args!(
-                    "`{}` is already defined in this scope: shadowing needs a new scope",
-                    name.text
-                ),
-            )?;
-        }
-        self.push_scope_binding(
-            &name.text,
-            resources::ScopeBinding::Marked(MarkedName {
-                declaration: name.span,
-                boundary,
-            }),
-        )
     }
 }
 

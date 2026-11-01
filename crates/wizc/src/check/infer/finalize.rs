@@ -185,28 +185,6 @@ impl Checker<'_> {
         Ok(args)
     }
 
-    fn require_bounds(
-        &mut self,
-        args: &[Ty],
-        bounds: &[TraitSet],
-        what: &str,
-        span: Span,
-    ) -> CheckResult<()> {
-        for (arg, wanted) in args.iter().zip(bounds) {
-            self.budget.work(1)?;
-            for &wanted in wanted {
-                self.budget.work(1)?;
-                self.require(
-                    arg,
-                    wanted,
-                    span,
-                    format_text(self.budget, format_args!("`{what}` needs it"))?,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn call_type_args(&self, expr: ExprId) -> CheckResult<Vec<ast::TypeId>> {
         self.budget.work(1)?;
         match &self.ast.expr(expr).kind {
@@ -435,7 +413,7 @@ impl Checker<'_> {
             self.settle_conversion(pending)?;
         }
         for check in std::mem::take(&mut self.row_checks) {
-            self.settle_row_check(check)?;
+            self.settle_row_check(&check)?;
         }
         for flow in std::mem::take(&mut self.flows) {
             self.publish_flow(flow)?;
@@ -587,6 +565,28 @@ impl Checker<'_> {
             index = next;
         }
         Ok(best.map(|(_, name)| name))
+    }
+
+    fn require_bounds(
+        &mut self,
+        args: &[Ty],
+        bounds: &[TraitSet],
+        what: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        for (arg, wanted) in args.iter().zip(bounds) {
+            self.budget.work(1)?;
+            for &wanted in wanted {
+                self.budget.work(1)?;
+                self.require(
+                    arg,
+                    wanted,
+                    span,
+                    format_text(self.budget, format_args!("`{what}` needs it"))?,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn publish_holes(&mut self) -> CheckResult<()> {
@@ -1040,18 +1040,6 @@ pub(super) fn contains_nominal_in(
     Ok(false)
 }
 
-pub(super) fn push<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> CheckResult<()> {
-    budget.work(1)?;
-    reserve_next(budget, values, capacity)?;
-    values.push(value);
-    Ok(())
-}
-
 pub(super) fn push_node<T>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
@@ -1060,6 +1048,18 @@ pub(super) fn push_node<T>(
 ) -> CheckResult<()> {
     budget.work(1)?;
     budget.nodes(1)?;
+    reserve_next(budget, values, capacity)?;
+    values.push(value);
+    Ok(())
+}
+
+pub(super) fn push<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
     reserve_next(budget, values, capacity)?;
     values.push(value);
     Ok(())

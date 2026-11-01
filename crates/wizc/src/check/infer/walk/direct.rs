@@ -69,10 +69,10 @@ impl<'budget> Walk<'budget> {
                 if update {
                     match checker.resolve_call_name(&name)? {
                         Resolved::StructType(id) => {
-                            walk.struct_call(expr, id, args, span, expected)?
+                            walk.struct_call(expr, id, args, span, expected)?;
                         }
                         Resolved::StructVariants(structure, _) => {
-                            walk.struct_call(expr, structure, args, span, expected)?
+                            walk.struct_call(expr, structure, args, span, expected)?;
                         }
                         _ => walk.refuse_update(checker, args, span)?,
                     }
@@ -141,7 +141,6 @@ impl<'budget> Walk<'budget> {
             };
             match &mut checker.shallow(&callee)? {
                 Ty::Fn(params, return_type, _) => {
-                    let params = std::mem::take(params);
                     let return_type = return_type.take();
                     walk.function_value_call(checker, expr, params, return_type, args, span)?;
                 }
@@ -167,73 +166,6 @@ impl<'budget> Walk<'budget> {
 
             Ok(())
         })?;
-
-        Ok(())
-    }
-
-    fn function_value_call(
-        &mut self,
-        checker: &mut Checker<'budget>,
-        expr: ExprId,
-        params: Vec<Ty>,
-        return_type: Ty,
-        args: Vec<ast::Arg>,
-        span: Span,
-    ) -> CheckResult<()> {
-        if args.len() != params.len() {
-            checker.error_with("arity", span, |budget| {
-                budget.work(2)?;
-                format_text(
-                    budget,
-                    format_args!(
-                        "this function takes {} argument{}, found {}",
-                        params.len(),
-                        if params.len() == 1 { "" } else { "s" },
-                        args.len()
-                    ),
-                )
-            })?;
-        }
-        let count = args.len().min(params.len());
-        self.next(move |checker, walk| {
-            checker.insert_call_resolution(
-                expr,
-                CallRes {
-                    inout_sources: checker.empty_inout_sources()?,
-                    target: CallTarget::Value,
-                    args: materialize::given_args(checker.budget, count)?,
-                },
-            )?;
-            walk.result(return_type)?;
-
-            Ok(())
-        })?;
-        for (index, arg) in args.into_iter().enumerate().rev() {
-            let expected = checker.copy_optional_ty(params.get(index))?;
-            self.next(move |checker, walk| {
-                let span = checker.ast.expr(arg.value).span;
-                if expected.is_some() {
-                    if arg.label.is_some() {
-                        checker.error(
-                            "unexpected-label",
-                            span,
-                            "function values take positional arguments",
-                        )?;
-                    }
-                    if arg.by_ref {
-                        checker.error(
-                            "unexpected-ref",
-                            span,
-                            "`&` marks inout parameters; function values have none",
-                        )?;
-                    }
-                }
-                walk.discard()?;
-                walk.argument(arg.value, expected, false)?;
-
-                Ok(())
-            })?;
-        }
 
         Ok(())
     }
@@ -324,6 +256,73 @@ impl<'budget> Walk<'budget> {
         }
 
         Ok(None)
+    }
+
+    fn function_value_call(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        params: &[Ty],
+        return_type: Ty,
+        args: Vec<ast::Arg>,
+        span: Span,
+    ) -> CheckResult<()> {
+        if args.len() != params.len() {
+            checker.error_with("arity", span, |budget| {
+                budget.work(2)?;
+                format_text(
+                    budget,
+                    format_args!(
+                        "this function takes {} argument{}, found {}",
+                        params.len(),
+                        if params.len() == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                )
+            })?;
+        }
+        let count = args.len().min(params.len());
+        self.next(move |checker, walk| {
+            checker.insert_call_resolution(
+                expr,
+                CallRes {
+                    inout_sources: checker.empty_inout_sources()?,
+                    target: CallTarget::Value,
+                    args: materialize::given_args(checker.budget, count)?,
+                },
+            )?;
+            walk.result(return_type)?;
+
+            Ok(())
+        })?;
+        for (index, arg) in args.into_iter().enumerate().rev() {
+            let expected = checker.copy_optional_ty(params.get(index))?;
+            self.next(move |checker, walk| {
+                let span = checker.ast.expr(arg.value).span;
+                if expected.is_some() {
+                    if arg.label.is_some() {
+                        checker.error(
+                            "unexpected-label",
+                            span,
+                            "function values take positional arguments",
+                        )?;
+                    }
+                    if arg.by_ref {
+                        checker.error(
+                            "unexpected-ref",
+                            span,
+                            "`&` marks inout parameters; function values have none",
+                        )?;
+                    }
+                }
+                walk.discard()?;
+                walk.argument(arg.value, expected, false)?;
+
+                Ok(())
+            })?;
+        }
+
+        Ok(())
     }
 
     fn receiverless_requirement_call(

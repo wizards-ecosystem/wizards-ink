@@ -43,32 +43,54 @@ impl<'budget> Walk<'budget> {
         self.next(move |checker, walk| {
             let first = match args.first() {
                 Some(arg) if arg.label.is_none() => Some(0),
-                _ => match checker.labelled_first(&name, &args)? {
-                    Ok(found) => found.map(|found| args.iter().position(|arg| std::ptr::eq(arg, found)).expect("the selected argument")),
-                    Err(()) => {
-                        checker.error("ambiguous-call", span, format_args!("`{name}` is several functions, and these labels name more than one of them first"))?;
-                        walk.abandon_call(args)?; return Ok(());
+                _ => {
+                    if let Ok(found) = checker.labelled_first(&name, &args)? {
+                        found.map(|found| {
+                            args.iter()
+                                .position(|arg| std::ptr::eq(arg, found))
+                                .expect("the selected argument")
+                        })
+                    } else {
+                        refuse_overload_labels(checker, &name, span)?;
+                        walk.abandon_call(args)?;
+                        return Ok(());
                     }
-                },
+                }
             };
             let scope = walk.transaction(checker, receiver.is_none())?;
             let first_expr = first.map(|index| (args[index].value, args[index].by_ref));
-            let known = receiver.as_ref().map(|(_, ty)| checker.copy_ty(ty)).transpose()?;
+            let known = receiver
+                .as_ref()
+                .map(|(_, ty)| checker.copy_ty(ty))
+                .transpose()?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
-            let state = Overload { call: CallInput::new(checker.budget, expr, args, span)?, name, receiver, first, scope, expected };
+            let state = Overload {
+                call: CallInput::new(checker.budget, expr, args, span)?,
+                name,
+                receiver,
+                first,
+                scope,
+                expected,
+            };
             if let Some(ty) = known {
-                walk.overload_first(state)?; walk.result(ty)?;
+                walk.overload_first(state)?;
+                walk.result(ty)?;
             } else if let Some((expr, by_ref)) = first_expr {
                 walk.overload_first(state)?;
-                if by_ref { walk.place(expr, true)?; } else { walk.argument(expr, None, false)?; }
+                if by_ref {
+                    walk.place(expr, true)?;
+                } else {
+                    walk.argument(expr, None, false)?;
+                }
             } else {
-                checker.error("ambiguous-name", span, format_args!("`{}` is several functions, and which one this is depends on its first argument", state.name))?;
-                walk.commit(checker, scope)?; walk.result(materialize::error_type(walk.budget)?)?;
+                refuse_overload_without_first(checker, &state.name, span)?;
+                walk.commit(checker, scope)?;
+                walk.result(materialize::error_type(walk.budget)?)?;
             }
 
-Ok(())
-})?;
+            Ok(())
+        })?;
 
         Ok(())
     }
@@ -83,7 +105,9 @@ Ok(())
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let first = if args.first().is_some_and(|arg| arg.label.is_none()) { Some(0) } else {
+            let first = if args.first().is_some_and(|arg| arg.label.is_none()) {
+                Some(0)
+            } else {
                 let mut first = None;
                 for (index, arg) in args.iter().enumerate() {
                     checker.budget.work(1)?;
@@ -91,30 +115,54 @@ Ok(())
                     let mut fits = false;
                     for id in &set {
                         checker.budget.work(1)?;
-                        if let Some(name) = checker.world.fn_info(*id).params.first().and_then(|param| param.label.as_deref())
+                        if let Some(name) = checker
+                            .world
+                            .fn_info(*id)
+                            .params
+                            .first()
+                            .and_then(|param| param.label.as_deref())
                             && text_eq(checker.budget, name, &label.text)?
-                        { fits = true; break; }
+                        {
+                            fits = true;
+                            break;
+                        }
                     }
                     if fits {
-                        if first.is_some() { first = None; break; }
+                        if first.is_some() {
+                            first = None;
+                            break;
+                        }
                         first = Some(index);
                     }
                 }
                 first
             };
             let Some(first) = first else {
-                checker.error("ambiguous-call", span, format_args!("`{name}` is several functions here, and they are told apart by their first argument"))?;
-                walk.abandon_call(args)?; return Ok(());
+                refuse_named_overload_without_first(checker, &name, span)?;
+                walk.abandon_call(args)?;
+                return Ok(());
             };
             let value = args[first].value;
             let by_ref = args[first].by_ref;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
-            walk.named_first(Named { expr, name, set, args, span, first, expected })?;
-            if by_ref { walk.place(value, true)?; } else { walk.argument(value, None, false)?; }
+            walk.named_first(Named {
+                expr,
+                name,
+                set,
+                args,
+                span,
+                first,
+                expected,
+            })?;
+            if by_ref {
+                walk.place(value, true)?;
+            } else {
+                walk.argument(value, None, false)?;
+            }
 
-Ok(())
-})?;
+            Ok(())
+        })?;
 
         Ok(())
     }
@@ -123,7 +171,7 @@ Ok(())
         self.next(move |checker, walk| {
             let first_ty = walk.take()?;
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
-                walk.overload_error_arguments(state, None)?;
+                walk.overload_error_arguments(&state, None)?;
                 return Ok(());
             }
             let unresolved = !checker.is_resolved(&first_ty)?;
@@ -154,7 +202,7 @@ Ok(())
                             state.name
                         ),
                     )?;
-                    walk.overload_error_arguments(state, None)?;
+                    walk.overload_error_arguments(&state, None)?;
                     return Ok(());
                 }
             }
@@ -195,11 +243,11 @@ Ok(())
                 walk.direct_fallback(
                     checker,
                     probe,
-                    name,
-                    known,
+                    &name,
+                    &known,
                     found,
                     move |checker, walk, selected| {
-                        walk.overload_selected(checker, state, first_ty, unresolved, selected)?;
+                        walk.overload_selected(checker, state, &first_ty, unresolved, selected)?;
 
                         Ok(())
                     },
@@ -261,7 +309,7 @@ Ok(())
             let result = (|| {
                 match found.functions() {
                     [id] => {
-                        walk.function_call(expr, CallTarget::Fn(*id), args, None, span, expected)?
+                        walk.function_call(expr, CallTarget::Fn(*id), args, None, span, expected)?;
                     }
                     [] => {
                         refuse_named_overload(checker, &first_ty, &name, span)?;
@@ -294,10 +342,11 @@ Ok(())
     /// With `unreached`, the call is never reached and that is its type.
     fn overload_error_arguments(
         &mut self,
-        state: Overload,
+        state: &Overload,
         unreached: Option<Ty>,
     ) -> CheckResult<()> {
         let never = unreached.is_some();
+        let scope = state.scope;
         let done = state.first.map(|index| state.call.args[index].value);
         let mut args = Vec::new();
         let mut capacity = 0;
@@ -309,7 +358,7 @@ Ok(())
             }
         }
         self.next(move |checker, walk| {
-            walk.commit(checker, state.scope)?;
+            walk.commit(checker, scope)?;
             let result = match unreached {
                 Some(ty) => ty,
                 None => materialize::error_type(walk.budget)?,
@@ -331,7 +380,7 @@ Ok(())
         &mut self,
         checker: &mut Checker<'budget>,
         state: Overload,
-        first_ty: Ty,
+        first_ty: &Ty,
         unresolved: bool,
         selected: UfcsSelection,
     ) -> CheckResult<()> {
@@ -361,21 +410,21 @@ Ok(())
         ) && let Some(selecting) = selecting
             && let Some(never) = checker.unreached_call(
                 selecting,
-                &first_ty,
+                first_ty,
                 UnresolvedCall::Function(&state.name),
                 span,
             )?
         {
-            self.overload_error_arguments(state, Some(never))?;
+            self.overload_error_arguments(&state, Some(never))?;
             return Ok(());
         }
         if selected == UfcsSelection::MultipleFunctions {
-            self.ambiguous_functions(checker, state, &first_ty, unresolved)?;
+            self.ambiguous_functions(checker, &state, first_ty, unresolved)?;
             return Ok(());
         }
         match selected {
             UfcsSelection::None => {
-                let shown = checker.show(&first_ty)?;
+                let shown = checker.show(first_ty)?;
                 shown.retire_in(checker.budget, |shown| {
                     checker.error(
                         "no-overload",
@@ -383,7 +432,7 @@ Ok(())
                         format_args!("`{}` does not accept {shown}", state.name),
                     )
                 })?;
-                self.overload_error_arguments(state, None)?;
+                self.overload_error_arguments(&state, None)?;
             }
             UfcsSelection::Builtin(id) => {
                 self.overload_builtin(checker, state, id, first_ty)?;
@@ -402,7 +451,7 @@ Ok(())
                         ),
                     )?;
                 }
-                self.overload_error_arguments(state, None)?;
+                self.overload_error_arguments(&state, None)?;
             }
             UfcsSelection::Function(_) | UfcsSelection::MultipleFunctions => {
                 unreachable!("function candidates return before builtin selection")
@@ -414,7 +463,7 @@ Ok(())
     fn ambiguous_functions(
         &mut self,
         checker: &mut Checker<'budget>,
-        state: Overload,
+        state: &Overload,
         first_ty: &Ty,
         unresolved: bool,
     ) -> CheckResult<()> {
@@ -445,7 +494,7 @@ Ok(())
         checker: &mut Checker<'budget>,
         state: Overload,
         id: BuiltinId,
-        first_ty: Ty,
+        first_ty: &Ty,
     ) -> CheckResult<()> {
         let span = state.call.span;
         let scope = state.scope;
@@ -466,10 +515,10 @@ Ok(())
             self.builtin_after_first(
                 checker,
                 state.call,
-                state.name,
+                &state.name,
                 id,
                 first_ty,
-                state.expected,
+                state.expected.as_ref(),
             )?;
         }
 
@@ -480,10 +529,10 @@ Ok(())
         &mut self,
         checker: &mut Checker<'budget>,
         call: CallInput,
-        name: String,
+        name: &str,
         id: BuiltinId,
-        first_ty: Ty,
-        expected: Option<Ty>,
+        first_ty: &Ty,
+        expected: Option<&Ty>,
     ) -> CheckResult<()> {
         let signature = checker.world.builtin(id);
         let bounds = checker.builtin_bounds(id)?;
@@ -492,7 +541,7 @@ Ok(())
         let params =
             materialize::instantiate_tys(checker.budget, &signature.params, &generic_args)?;
         let return_type = checker.instantiate_ty(&signature.return_type, &generic_args)?;
-        let hints = checker.literal_var_hints(&return_type, expected.as_ref())?;
+        let hints = checker.literal_var_hints(&return_type, expected)?;
         if signature.first_inout {
             if let Some(arg) = call.args.first()
                 && !arg.by_ref
@@ -511,7 +560,7 @@ Ok(())
             )?;
         }
         if let Some(param) = params.first() {
-            checker.unify_at(&first_ty, param, call.span, "the first argument")?;
+            checker.unify_at(first_ty, param, call.span, "the first argument")?;
         }
         if call.args.len() != params.len() {
             checker.error_with("arity", call.span, |budget| {
@@ -609,6 +658,44 @@ impl Checker<'_> {
 
         Ok(label_fits)
     }
+}
+
+fn refuse_overload_labels(checker: &mut Checker<'_>, name: &str, span: Span) -> CheckResult<()> {
+    checker.error(
+        "ambiguous-call",
+        span,
+        format_args!(
+            "`{name}` is several functions, and these labels name more than one of them first"
+        ),
+    )
+}
+
+fn refuse_overload_without_first(
+    checker: &mut Checker<'_>,
+    name: &str,
+    span: Span,
+) -> CheckResult<()> {
+    checker.error(
+        "ambiguous-name",
+        span,
+        format_args!(
+            "`{name}` is several functions, and which one this is depends on its first argument"
+        ),
+    )
+}
+
+fn refuse_named_overload_without_first(
+    checker: &mut Checker<'_>,
+    name: &str,
+    span: Span,
+) -> CheckResult<()> {
+    checker.error(
+        "ambiguous-call",
+        span,
+        format_args!(
+            "`{name}` is several functions here, and they are told apart by their first argument"
+        ),
+    )
 }
 
 fn refuse_named_overload(

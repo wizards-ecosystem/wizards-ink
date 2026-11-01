@@ -28,11 +28,10 @@ impl<'checkpoint> PreparedTransaction<'checkpoint> {
         budget: &dyn Budget,
     ) -> CheckResult<Self> {
         let mut prepared = Self::prepare_in(checker, budget, true)?;
-        prepared.candidate = Some(
-            checker
-                .probes
-                .prepare_candidate(budget, &mut checker.resources.probes)?,
-        );
+        prepared.candidate = Some(probes::Probes::prepare_candidate(
+            budget,
+            &mut checker.resources.probes,
+        )?);
         Ok(prepared)
     }
 

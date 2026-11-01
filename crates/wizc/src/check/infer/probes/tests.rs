@@ -156,10 +156,7 @@ impl Harness {
         }
     }
     fn enter_candidate(&mut self) -> SuspendedCandidate {
-        let prepared = self
-            .inner
-            .prepare_candidate(&self.control, &mut self.storage)
-            .unwrap();
+        let prepared = Probes::prepare_candidate(&self.control, &mut self.storage).unwrap();
         self.inner.enter_candidate(prepared)
     }
     fn missing(&mut self) {
@@ -455,7 +452,7 @@ fn candidate_finish_includes_typed_pair_admission_and_retains_on_refusal() {
         };
         let mut probes = Probes::default();
         let mut storage = ProbeStorage::new(&probes);
-        let prepared = probes.prepare_candidate(&budget, &mut storage).unwrap();
+        let prepared = Probes::prepare_candidate(&budget, &mut storage).unwrap();
         probes.enter_candidate(prepared);
         let context = probes.begin(inputs(), vec![1], &budget).unwrap();
         probes.missing(&budget).unwrap();
@@ -515,7 +512,7 @@ fn candidate_storage_refusal_precedes_semantic_entry() {
     let probes = Probes::default();
     let mut storage = ProbeStorage::new(&probes);
     assert!(matches!(
-        probes.prepare_candidate(&budget, &mut storage),
+        Probes::prepare_candidate(&budget, &mut storage),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(probes.candidate.is_none());

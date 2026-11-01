@@ -294,10 +294,11 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                 )
                 .unwrap();
             if !checker.probes.active() {
-                let prepared = checker
-                    .probes
-                    .prepare_candidate(checker.budget, &mut checker.resources.probes)
-                    .unwrap();
+                let prepared = probes::Probes::prepare_candidate(
+                    checker.budget,
+                    &mut checker.resources.probes,
+                )
+                .unwrap();
                 checker.probes.enter_candidate(prepared);
             }
             checker.probes.potential(checker.budget).unwrap();

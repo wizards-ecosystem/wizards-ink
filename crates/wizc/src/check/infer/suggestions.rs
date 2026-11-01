@@ -169,6 +169,44 @@ fn exact_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckRes
     })
 }
 
+fn lowercase_text(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<String>> {
+    Scratch::collect(budget, |lowercase| {
+        let mut offset = 0;
+        let mut bytes = 0u64;
+        while let Some(value) = character(budget, text, offset)? {
+            for mapped in value.to_lowercase() {
+                budget.work(1)?;
+                bytes = bytes
+                    .checked_add(mapped.len_utf8() as u64)
+                    .ok_or_else(|| budget.overflow_error())?;
+            }
+            offset = offset
+                .checked_add(value.len_utf8())
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+        let capacity = logical_capacity_growth(0, bytes).ok_or_else(|| budget.overflow_error())?;
+        budget.storage(capacity)?;
+        lowercase.push_with(budget, || {
+            let value = text.to_lowercase();
+            debug_assert_eq!(value.len() as u64, bytes);
+            value
+        })
+    })
+}
+
+fn codepoints(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<u32>> {
+    Scratch::collect(budget, |values| {
+        let mut offset = 0;
+        while let Some(value) = character(budget, text, offset)? {
+            values.push_with(budget, || u32::from(value))?;
+            offset = offset
+                .checked_add(value.len_utf8())
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+        Ok(())
+    })
+}
+
 fn edit_distance_of(budget: &dyn Budget, left: &[u32], right: &[u32]) -> CheckResult<usize> {
     let columns = right
         .len()
@@ -208,44 +246,6 @@ fn checked_step(budget: &dyn Budget, value: usize, step: usize) -> CheckResult<u
     value
         .checked_add(step)
         .ok_or_else(|| budget.overflow_error())
-}
-
-fn lowercase_text(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<String>> {
-    Scratch::collect(budget, |lowercase| {
-        let mut offset = 0;
-        let mut bytes = 0u64;
-        while let Some(value) = character(budget, text, offset)? {
-            for mapped in value.to_lowercase() {
-                budget.work(1)?;
-                bytes = bytes
-                    .checked_add(mapped.len_utf8() as u64)
-                    .ok_or_else(|| budget.overflow_error())?;
-            }
-            offset = offset
-                .checked_add(value.len_utf8())
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-        let capacity = logical_capacity_growth(0, bytes).ok_or_else(|| budget.overflow_error())?;
-        budget.storage(capacity)?;
-        lowercase.push_with(budget, || {
-            let value = text.to_lowercase();
-            debug_assert_eq!(value.len() as u64, bytes);
-            value
-        })
-    })
-}
-
-fn codepoints(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<u32>> {
-    Scratch::collect(budget, |values| {
-        let mut offset = 0;
-        while let Some(value) = character(budget, text, offset)? {
-            values.push_with(budget, || u32::from(value))?;
-            offset = offset
-                .checked_add(value.len_utf8())
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-        Ok(())
-    })
 }
 
 #[cfg(test)]

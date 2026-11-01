@@ -32,7 +32,6 @@ impl Probes {
     }
 
     pub(super) fn prepare_candidate(
-        &self,
         budget: &dyn Budget,
         storage: &mut ProbeStorage,
     ) -> Result<PreparedCandidate, CompilerError> {
@@ -526,7 +525,7 @@ impl Retirement for CandidateProbe {
     }
 }
 
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct CandidateCheckpoint {
     potential: bool,
     potential_events: u32,
@@ -704,6 +703,7 @@ pub(super) struct SuspendedCandidate(Option<CandidateProbe>);
 
 pub(super) struct PreparedCandidate(CandidateProbe);
 
+#[derive(Clone, Copy)]
 pub(super) struct Inputs<'diagnostics> {
     pub(super) diagnostics: &'diagnostics [Diagnostic],
     pub(super) audit: &'diagnostics [(Span, Ty)],

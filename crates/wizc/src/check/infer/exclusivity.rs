@@ -21,6 +21,7 @@ pub(super) struct AccessPath {
     segs: Vec<Seg>,
 }
 
+#[derive(Clone, Copy)]
 enum Context {
     Call,
     Loop,
@@ -284,7 +285,7 @@ impl<'budget> Exclusivity<'budget> {
                 Access::Path(expr) => {
                     match &self.ast.expr(expr).kind {
                         ExprKind::Field { base, .. } => {
-                            self.step(&mut pending, &mut capacity, Access::Path(*base))?
+                            self.step(&mut pending, &mut capacity, Access::Path(*base))?;
                         }
                         ExprKind::Index { base, index } => {
                             self.step(&mut pending, &mut capacity, Access::Expr(*index))?;

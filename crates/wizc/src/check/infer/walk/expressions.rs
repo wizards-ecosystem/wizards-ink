@@ -38,7 +38,7 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Bool(_) => self.result(materialize::bool_type(self.budget)?)?,
             ExprKind::Name(name) => {
-                self.result(checker.infer_name(expr, &name, span, expected.as_ref())?)?
+                self.result(checker.infer_name(expr, &name, span, expected.as_ref())?)?;
             }
             ExprKind::Field {
                 base,
@@ -78,7 +78,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Range { start, end, .. } => self.range(start, end)?,
             ExprKind::Unary { op, operand } => self.unary(checker, op, operand, span, expected)?,
             ExprKind::Binary { op, lhs, rhs } => {
-                self.binary(checker, op, (lhs, rhs), span, expected)?
+                self.binary(checker, op, (lhs, rhs), span, expected.as_ref())?;
             }
             ExprKind::Chain { operands, ops } => self.chain(checker, operands, ops, span)?,
             ExprKind::If {
@@ -105,20 +105,6 @@ impl<'budget> Walk<'budget> {
         }
 
         Ok(())
-    }
-
-    fn hole_expression(
-        &mut self,
-        checker: &mut Checker<'budget>,
-        expr: ExprId,
-        expected: Option<Ty>,
-    ) -> CheckResult<()> {
-        let ty = match expected {
-            Some(ty) => ty,
-            None => checker.fresh()?,
-        };
-        checker.push_hole(expr, checker.copy_ty(&ty)?)?;
-        self.result(ty)
     }
 
     fn missing(
@@ -182,6 +168,20 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    fn hole_expression(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        let ty = match expected {
+            Some(ty) => ty,
+            None => checker.fresh()?,
+        };
+        checker.push_hole(expr, checker.copy_ty(&ty)?)?;
+        self.result(ty)
+    }
+
     fn field(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -215,7 +215,7 @@ impl<'budget> Walk<'budget> {
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let base_ty = walk.take()?;
-            walk.index(checker, expr, base_ty, index, false, span)?;
+            walk.index(checker, expr, &base_ty, index, false, span)?;
 
             Ok(())
         })?;
@@ -353,13 +353,13 @@ impl<'budget> Walk<'budget> {
         op: BinOp,
         (lhs, rhs): (ExprId, ExprId),
         span: Span,
-        expected: Option<Ty>,
+        expected: Option<&Ty>,
     ) -> CheckResult<()> {
         let shift = matches!(op, BinOp::Shl | BinOp::Shr);
         let symmetric = !shift && !matches!(op, BinOp::And | BinOp::Or | BinOp::OrElse);
         let literal_lhs = numeric_literal(&checker.ast.expr(lhs).kind);
         let lhs_hint = if literal_lhs && op.numeric().is_some() {
-            checker.literal_hint(expected.as_ref())?
+            checker.literal_hint(expected)?
         } else {
             None
         };

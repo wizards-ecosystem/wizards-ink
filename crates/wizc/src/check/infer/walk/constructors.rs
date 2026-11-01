@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use crate::ast::{self, ExprId, ExprKind};
+use crate::check::infer::finalize::named;
 use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::types::{EnumId, StructId, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget};
@@ -8,8 +9,6 @@ use crate::compiler_control::materialize::{
     append_format, append_text, copy_text, format_text, reserve_next,
 };
 use crate::span::Span;
-
-use crate::check::infer::finalize::named;
 
 use super::Walk;
 
@@ -58,14 +57,27 @@ impl<'budget> Walk<'budget> {
             if args.first().is_some_and(|arg| arg.base) {
                 return walk.refuse_update(checker, args, span);
             }
-            if checker.sealed_enum(enumeration, span)? { walk.abandon_call(args)?; return Ok(()); }
+            if checker.sealed_enum(enumeration, span)? {
+                walk.abandon_call(args)?;
+                return Ok(());
+            }
             let info = checker.world.enum_info(enumeration);
             let name = copy_text(checker.budget, &info.variants[index as usize].0)?;
             let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
-            let payload = materialize::instantiate_tys(checker.budget, &info.variants[index as usize].1, &generic_args)?;
+            let payload = materialize::instantiate_tys(
+                checker.budget,
+                &info.variants[index as usize].1,
+                &generic_args,
+            )?;
             if payload.is_empty() {
-                checker.error("variant-arity", span, format_args!("`{name}` carries no values and is already a value; write `{name}` without `()`"))?;
-                walk.result(materialize::enum_type(checker.budget, enumeration, generic_args)?)?; walk.ignored_arguments(args)?; return Ok(());
+                refuse_value_variant_arguments(checker, &name, span)?;
+                walk.result(materialize::enum_type(
+                    checker.budget,
+                    enumeration,
+                    generic_args,
+                )?)?;
+                walk.ignored_arguments(args)?;
+                return Ok(());
             }
             let result = materialize::enum_type(
                 checker.budget,
@@ -77,50 +89,56 @@ impl<'budget> Walk<'budget> {
             let info = checker.world.enum_info(enumeration);
             let labels = info.variant_labels(index);
             if !labels.is_empty() {
-                let mut fields = Vec::new();
-                let mut capacity = 0;
-                for (label, ty) in labels.iter().zip(payload) {
-                    checker.budget.nodes(1)?;
-                    let label = copy_text(checker.budget, label)?;
-                    reserve_next(checker.budget, &mut fields, &mut capacity)?;
-                    fields.push((label, ty));
-                }
+                let fields = labeled_variant_fields(checker, labels, payload)?;
                 let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
                 checker.budget.work(1)?;
                 checker.budget.nodes(1)?;
-                walk.struct_arguments(StructCall { expr, target: CallTarget::Variant(enumeration, index), name, span, args, fields, generic_args, hints, sources, next: 0 })?;
+                walk.struct_arguments(StructCall {
+                    expr,
+                    target: CallTarget::Variant(enumeration, index),
+                    name,
+                    span,
+                    args,
+                    fields,
+                    generic_args,
+                    hints,
+                    sources,
+                    next: 0,
+                })?;
                 return Ok(());
             }
             if args.len() != payload.len() {
-                checker.error_with("arity", span, |budget| {
-                    budget.work(2)?;
-                    format_text(budget, format_args!("`{name}` carries {} value{}, found {}", payload.len(), if payload.len() == 1 { "" } else { "s" }, args.len()))
-                })?;
+                refuse_variant_arity(checker, &name, payload.len(), args.len(), span)?;
             }
             let count = args.len();
             walk.next(move |checker, walk| {
-                checker.insert_call_resolution(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Variant(enumeration, index), args: materialize::given_args(checker.budget, count)? })?;
-                walk.result(materialize::enum_type(checker.budget, enumeration, generic_args)?)?;
+                checker.insert_call_resolution(
+                    expr,
+                    CallRes {
+                        inout_sources: checker.empty_inout_sources()?,
+                        target: CallTarget::Variant(enumeration, index),
+                        args: materialize::given_args(checker.budget, count)?,
+                    },
+                )?;
+                walk.result(materialize::enum_type(
+                    checker.budget,
+                    enumeration,
+                    generic_args,
+                )?)?;
 
-Ok(())
-})?;
+                Ok(())
+            })?;
             let hints = std::rc::Rc::new(hints);
             for (index, arg) in args.into_iter().enumerate().rev() {
                 let expected = checker.copy_optional_ty(payload.get(index))?;
                 let hints = Rc::clone(&hints);
                 walk.next(move |checker, walk| {
-                    if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "this variant takes positional values")?; }
-                    if let Some(open) = &expected {
-                        checker.literal_from_hints(&hints, open, arg.value)?;
-                    }
-                    walk.discard()?; walk.argument(arg.value, expected, false)?;
-
-Ok(())
-})?;
+                    positional_variant_argument(checker, walk, &arg, expected, &hints)
+                })?;
             }
 
-Ok(())
-})?;
+            Ok(())
+        })?;
 
         Ok(())
     }
@@ -331,6 +349,76 @@ Ok(())
 
         Ok(())
     }
+}
+
+fn refuse_value_variant_arguments(
+    checker: &mut Checker<'_>,
+    name: &str,
+    span: Span,
+) -> CheckResult<()> {
+    checker.error(
+        "variant-arity",
+        span,
+        format_args!(
+            "`{name}` carries no values and is already a value; write `{name}` without `()`"
+        ),
+    )
+}
+
+fn labeled_variant_fields(
+    checker: &Checker<'_>,
+    labels: &[String],
+    payload: Vec<Ty>,
+) -> CheckResult<Vec<(String, Ty)>> {
+    let mut fields = Vec::new();
+    let mut capacity = 0;
+    for (label, ty) in labels.iter().zip(payload) {
+        checker.budget.nodes(1)?;
+        let label = copy_text(checker.budget, label)?;
+        reserve_next(checker.budget, &mut fields, &mut capacity)?;
+        fields.push((label, ty));
+    }
+    Ok(fields)
+}
+
+fn refuse_variant_arity(
+    checker: &mut Checker<'_>,
+    name: &str,
+    wanted: usize,
+    found: usize,
+    span: Span,
+) -> CheckResult<()> {
+    checker.error_with("arity", span, |budget| {
+        budget.work(2)?;
+        format_text(
+            budget,
+            format_args!(
+                "`{name}` carries {wanted} value{}, found {found}",
+                if wanted == 1 { "" } else { "s" }
+            ),
+        )
+    })
+}
+
+fn positional_variant_argument(
+    checker: &mut Checker<'_>,
+    walk: &mut Walk<'_>,
+    arg: &ast::Arg,
+    expected: Option<Ty>,
+    hints: &[(u32, Ty)],
+) -> CheckResult<()> {
+    if arg.label.is_some() {
+        checker.error(
+            "unexpected-label",
+            checker.ast.expr(arg.value).span,
+            "this variant takes positional values",
+        )?;
+    }
+    if let Some(open) = &expected {
+        checker.literal_from_hints(hints, open, arg.value)?;
+    }
+    walk.discard()?;
+    walk.argument(arg.value, expected, false)
 }
 
 fn has_struct_shape(

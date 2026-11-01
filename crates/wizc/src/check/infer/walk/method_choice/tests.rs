@@ -252,8 +252,8 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                                 crate::check::types::Row::free(),
                             ),
                         )),
-                        Some(viable()),
-                        vec![(CallTarget::Fn(target), viable())],
+                        Some(&viable()),
+                        &[(CallTarget::Fn(target), viable())],
                     )
                 })
             });

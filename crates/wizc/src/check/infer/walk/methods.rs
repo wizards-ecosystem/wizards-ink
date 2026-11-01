@@ -128,6 +128,22 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    pub(super) fn inout_receiver(&mut self, base: ExprId, expected: Ty) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let receiver = walk.take()?;
+            checker.unify_at(
+                &receiver,
+                &expected,
+                checker.ast.expr(base).span,
+                "the receiver",
+            )?;
+            walk.result(receiver)?;
+
+            Ok(())
+        })?;
+        self.place(base, true)
+    }
+
     fn module_call(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -229,27 +245,25 @@ impl<'budget> Walk<'budget> {
         let span = input.call.span;
 
         let info = checker.world.enum_info(id);
-        match info.variant(&name.text) {
-            Some(index) => self.variant_call(
-                expr,
-                id,
-                index,
-                materialize::copy_args(checker.budget, args)?,
-                span,
-                materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
-            ),
-            None => {
-                let enum_name = copy_text(checker.budget, &info.name)?;
-                checker.error(
-                    "unknown-variant",
-                    name.span,
-                    format_args!("`{enum_name}` has no variant `{}`", name.text),
-                )?;
-                checker.budget.work(1)?;
-                drop(enum_name);
-                self.result(materialize::error_type(self.budget)?)
-            }
-        }
+        let Some(index) = info.variant(&name.text) else {
+            let enum_name = copy_text(checker.budget, &info.name)?;
+            checker.error(
+                "unknown-variant",
+                name.span,
+                format_args!("`{enum_name}` has no variant `{}`", name.text),
+            )?;
+            checker.budget.work(1)?;
+            drop(enum_name);
+            return self.result(materialize::error_type(self.budget)?);
+        };
+        self.variant_call(
+            expr,
+            id,
+            index,
+            materialize::copy_args(checker.budget, args)?,
+            span,
+            materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+        )
     }
 
     fn method_base(
@@ -502,7 +516,7 @@ impl<'budget> Walk<'budget> {
             match checker.contextual_receiver_expected(target)? {
                 Some((expected, _, true)) => self.inout_receiver(base, expected)?,
                 Some((expected, nonescaping, false)) => {
-                    self.argument(base, Some(expected), nonescaping)?
+                    self.argument(base, Some(expected), nonescaping)?;
                 }
                 None => self.infer(base, None)?,
             }
@@ -511,22 +525,6 @@ impl<'budget> Walk<'budget> {
         }
 
         Ok(())
-    }
-
-    pub(super) fn inout_receiver(&mut self, base: ExprId, expected: Ty) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let receiver = walk.take()?;
-            checker.unify_at(
-                &receiver,
-                &expected,
-                checker.ast.expr(base).span,
-                "the receiver",
-            )?;
-            walk.result(receiver)?;
-
-            Ok(())
-        })?;
-        self.place(base, true)
     }
 
     /// The one callee a literal receiver could reach: `[0x89].to_bytes()` reaches `List<Byte>`.
@@ -632,12 +630,12 @@ impl<'budget> Walk<'budget> {
             let targets =
                 materialize::sequence(checker.budget, &state.candidates, |target| Ok(*target))?;
             self.candidates(input, targets, false, move |checker, walk, probes| {
-                walk.method_choice(checker, state, field, field_probe, probes)?;
+                walk.method_choice(checker, state, field, field_probe.as_ref(), &probes)?;
 
                 Ok(())
             })?;
         } else {
-            self.method_choice(checker, state, field, field_probe, Vec::new())?;
+            self.method_choice(checker, state, field, field_probe.as_ref(), &[])?;
         }
 
         Ok(())

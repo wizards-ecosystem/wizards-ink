@@ -179,7 +179,10 @@ impl Checker<'_> {
     }
 
     pub(super) fn binary_result(&mut self, op: BinOp, lhs_ty: &Ty, span: Span) -> CheckResult<Ty> {
-        use BinOp::*;
+        use BinOp::{
+            Add, And, BitAnd, BitOr, BitXor, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Or, OrElse, Rem,
+            Shl, Shr, Sub,
+        };
         self.budget.work(1)?;
         let constructor: fn(&dyn Budget) -> CheckResult<Ty> = match op {
             Add | Sub | Mul | Div | Rem => {
@@ -321,12 +324,12 @@ impl Checker<'_> {
         pat: PatId,
         iterable: ExprId,
         body: ExprId,
-        ty: Ty,
+        ty: &Ty,
     ) -> CheckResult<Option<AccessPath>> {
         self.budget.work(1)?;
         let span = self.ast.expr(iterable).span;
-        let open = self.hole_open(&ty)?;
-        let elem_ty = self.iteration_element(inout, &ty, open, span)?;
+        let open = self.hole_open(ty)?;
+        let elem_ty = self.iteration_element(inout, ty, open, span)?;
         let plain_name = if inout {
             self.budget.work(1)?;
             match &self.ast.pat(pat).kind {
@@ -366,7 +369,7 @@ impl Checker<'_> {
             None
         };
         if !inout && self.recovery_boundary().is_none() {
-            let slot = self.reserve_hidden(self.resolve(&ty)?)?;
+            let slot = self.reserve_hidden(self.resolve(ty)?)?;
             self.tables.insert_in(
                 |tables| &mut tables.iter_slots,
                 iterable,
@@ -421,60 +424,15 @@ impl Checker<'_> {
         }
     }
 
-    fn require_mutable_name(
-        &mut self,
-        name: &str,
-        resolution: NameRes,
-        span: Span,
-    ) -> CheckResult<()> {
-        let how = match resolution {
-            NameRes::Local(slot) if self.body().locals[slot as usize].assignable => Mutability::Yes,
-            NameRes::Capture(index) => self.body().captures[index as usize].mutability,
-            _ => Mutability::Declared,
-        };
-        if how == Mutability::Yes {
-            return Ok(());
-        }
-        // A closure that outlives the frame holds copies ([spec/05](../../../../../docs/spec/05-functions.md)).
-        let (code, message) = match (resolution, how) {
-            (_, Mutability::Copied) => (
-                "escaping-capture",
-                format_text(
-                    self.budget,
-                    format_args!("`{name}` is captured by value in an escaping closure"),
-                )?,
-            ),
-            (NameRes::Const(_), _) => (
-                "immutable",
-                format_text(
-                    self.budget,
-                    format_args!("`{name}` is a constant and can never change"),
-                )?,
-            ),
-            (NameRes::Local(_) | NameRes::Capture(_), _) => (
-                "immutable",
-                format_text(
-                    self.budget,
-                    format_args!("`{name}` is immutable: declare it with `var` to mutate it"),
-                )?,
-            ),
-            _ => (
-                "immutable",
-                format_text(self.budget, format_args!("`{name}` is not a variable"))?,
-            ),
-        };
-        self.error(code, span, message)
-    }
-
     pub(super) fn place_field(
         &mut self,
         expr: ExprId,
-        base_ty: Ty,
+        base_ty: &Ty,
         name: &ast::Name,
         span: Span,
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
-        let field_ty = match self.shallow(&base_ty)? {
+        let field_ty = match self.shallow(base_ty)? {
             Ty::Struct(id, ref args) => self.struct_field_type(expr, id, args, name)?,
             Ty::Never => materialize::never_type(self.budget)?,
             Ty::Error => materialize::error_type(self.budget)?,
@@ -546,9 +504,11 @@ impl Checker<'_> {
                 self.error("cannot-infer", span, UNKNOWN_ITERABLE)?;
                 materialize::error_type(self.budget)?
             }
-            (true, Ty::List(element)) => element.take(),
+            (_, Ty::List(element)) | (false, Ty::Set(element) | Ty::Deque(element)) => {
+                element.take()
+            }
             (_, Ty::Never) => materialize::never_type(self.budget)?,
-            (true, Ty::Error) => materialize::error_type(self.budget)?,
+            (_, Ty::Error) => materialize::error_type(self.budget)?,
             (true, other) => {
                 self.refuse_resolved("inout-for-list", span, other, |budget, shown| {
                     format_text(
@@ -557,7 +517,6 @@ impl Checker<'_> {
                     )
                 })?
             }
-            (false, Ty::List(element)) => element.take(),
             (false, Ty::Map(key, value)) => {
                 let mut elements = Vec::new();
                 reserve_vec(self.budget, &mut elements, &mut 0, 2)?;
@@ -566,14 +525,12 @@ impl Checker<'_> {
                 elements.push(value.take());
                 self.tuple_type(elements)?
             }
-            (false, Ty::Set(element) | Ty::Deque(element)) => element.take(),
             (false, Ty::Bytes) => {
                 materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?
             }
             (false, Ty::Struct(id, _)) if *id == self.world.range => {
                 materialize::int_type(self.budget)?
             }
-            (false, Ty::Error) => materialize::error_type(self.budget)?,
             (false, other) => {
                 self.refuse_resolved("not-iterable", span, other, |budget, shown| {
                     format_text(
@@ -585,6 +542,51 @@ impl Checker<'_> {
                 })?
             }
         })
+    }
+
+    fn require_mutable_name(
+        &mut self,
+        name: &str,
+        resolution: NameRes,
+        span: Span,
+    ) -> CheckResult<()> {
+        let how = match resolution {
+            NameRes::Local(slot) if self.body().locals[slot as usize].assignable => Mutability::Yes,
+            NameRes::Capture(index) => self.body().captures[index as usize].mutability,
+            _ => Mutability::Declared,
+        };
+        if how == Mutability::Yes {
+            return Ok(());
+        }
+        // A closure that outlives the frame holds copies ([spec/05](../../../../../docs/spec/05-functions.md)).
+        let (code, message) = match (resolution, how) {
+            (_, Mutability::Copied) => (
+                "escaping-capture",
+                format_text(
+                    self.budget,
+                    format_args!("`{name}` is captured by value in an escaping closure"),
+                )?,
+            ),
+            (NameRes::Const(_), _) => (
+                "immutable",
+                format_text(
+                    self.budget,
+                    format_args!("`{name}` is a constant and can never change"),
+                )?,
+            ),
+            (NameRes::Local(_) | NameRes::Capture(_), _) => (
+                "immutable",
+                format_text(
+                    self.budget,
+                    format_args!("`{name}` is immutable: declare it with `var` to mutate it"),
+                )?,
+            ),
+            _ => (
+                "immutable",
+                format_text(self.budget, format_args!("`{name}` is not a variable"))?,
+            ),
+        };
+        self.error(code, span, message)
     }
 
     fn place_type_and_resource_ancestor(&mut self, expr: ExprId) -> CheckResult<(Ty, bool)> {
@@ -627,6 +629,23 @@ impl Checker<'_> {
             }
             Err(error) => Err(retire::reject_owner(self.budget, pending, error)),
         }
+    }
+
+    fn check_inout_resource_ancestors(
+        &mut self,
+        args: &[ast::Arg],
+        receiver: Option<ExprId>,
+    ) -> CheckResult<()> {
+        if let Some(receiver) = receiver {
+            self.check_inout_resource_ancestor(receiver)?;
+        }
+        for arg in args {
+            self.budget.work(1)?;
+            if arg.by_ref {
+                self.check_inout_resource_ancestor(arg.value)?;
+            }
+        }
+        Ok(())
     }
 
     fn place_root_type(
@@ -685,23 +704,6 @@ impl Checker<'_> {
             }
             _ => unreachable!("place projection"),
         }
-    }
-
-    fn check_inout_resource_ancestors(
-        &mut self,
-        args: &[ast::Arg],
-        receiver: Option<ExprId>,
-    ) -> CheckResult<()> {
-        if let Some(receiver) = receiver {
-            self.check_inout_resource_ancestor(receiver)?;
-        }
-        for arg in args {
-            self.budget.work(1)?;
-            if arg.by_ref {
-                self.check_inout_resource_ancestor(arg.value)?;
-            }
-        }
-        Ok(())
     }
 
     fn check_inout_resource_ancestor(&mut self, expr: ExprId) -> CheckResult<()> {

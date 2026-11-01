@@ -114,7 +114,7 @@ impl Checker<'_> {
         Ok(joined)
     }
 
-    pub(super) fn settle_row_check(&mut self, check: PendingRowCheck) -> CheckResult<()> {
+    pub(super) fn settle_row_check(&mut self, check: &PendingRowCheck) -> CheckResult<()> {
         let own = self.u.row_in(&check.own, self.budget)?;
         let copied = self.u.row_in(&check.copied, self.budget)?;
         let (smaller, larger) = if check.widens {
@@ -171,7 +171,7 @@ impl Checker<'_> {
     /// A constant's rows are the union of those of the function values that reach it, all known since it holds no closure.
     pub(super) fn settle_constant_rows(&mut self) -> CheckResult<()> {
         for check in std::mem::take(&mut self.row_checks) {
-            self.settle_row_check(check)?;
+            self.settle_row_check(&check)?;
         }
         for index in 0..self.flows.len() {
             self.budget.work(1)?;
@@ -190,15 +190,14 @@ impl Checker<'_> {
                 continue;
             };
             self.budget.work(reached.len() as u64)?;
-            let at = match reached.iter().position(|(known, _)| *known == var) {
-                Some(at) => at,
-                None => {
-                    let required = reached.len() + 1;
-                    reserve_vec(self.budget, &mut reached, &mut capacity, required)?;
-                    let effects = crate::check::effects::EffectSet::new_in(self.budget)?;
-                    reached.push((var, effects));
-                    reached.len() - 1
-                }
+            let at = if let Some(at) = reached.iter().position(|(known, _)| *known == var) {
+                at
+            } else {
+                let required = reached.len() + 1;
+                reserve_vec(self.budget, &mut reached, &mut capacity, required)?;
+                let effects = crate::check::effects::EffectSet::new_in(self.budget)?;
+                reached.push((var, effects));
+                reached.len() - 1
             };
             if let Row::Uses(own) = self.u.row_in(&self.flows[index].own, self.budget)? {
                 for &effect in own.effects() {

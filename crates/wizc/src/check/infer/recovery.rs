@@ -236,34 +236,6 @@ impl<'budget> Recovery<'budget> {
         budget.poll()
     }
 
-    fn bind_recovery_name(
-        &self,
-        pat: PatId,
-        text: &str,
-        role: PatternRole,
-        bindings: &mut Bindings,
-    ) -> CheckResult<()> {
-        let budget = self.budget;
-        let name = copy_text(budget, text)?;
-        let mut declarations = Vec::new();
-        let mut capacity = 0;
-        push_node(
-            budget,
-            &mut declarations,
-            &mut capacity,
-            self.ast.pat(pat).span,
-        )?;
-        if matches!(role, PatternRole::Match)
-            && !self.world.bare_variants(self.module_id, &name).is_empty()
-            && let Some(outer) = bindings.resolve(budget, &name)?
-        {
-            for declaration in outer {
-                push_node(budget, &mut declarations, &mut capacity, *declaration)?;
-            }
-        }
-        bindings.bind(budget, name, declarations)
-    }
-
     fn rejected_pattern_inputs(&self, pat: PatId) -> CheckResult<Vec<ExprId>> {
         let mut pending = Vec::new();
         let mut capacity = 0;
@@ -449,16 +421,32 @@ impl<'budget> Recovery<'budget> {
         Ok(())
     }
 
-    fn mark_missing_types(
+    fn bind_recovery_name(
         &self,
-        types: &[ast::TypeId],
-        frontier: &mut Frontier<'_>,
+        pat: PatId,
+        text: &str,
+        role: PatternRole,
+        bindings: &mut Bindings,
     ) -> CheckResult<()> {
-        for &ty in types {
-            self.budget.work(1)?;
-            frontier.mark(self.budget, self.recovery_type_missing(ty)?)?;
+        let budget = self.budget;
+        let name = copy_text(budget, text)?;
+        let mut declarations = Vec::new();
+        let mut capacity = 0;
+        push_node(
+            budget,
+            &mut declarations,
+            &mut capacity,
+            self.ast.pat(pat).span,
+        )?;
+        if matches!(role, PatternRole::Match)
+            && !self.world.bare_variants(self.module_id, &name).is_empty()
+            && let Some(outer) = bindings.resolve(budget, &name)?
+        {
+            for declaration in outer {
+                push_node(budget, &mut declarations, &mut capacity, *declaration)?;
+            }
         }
-        Ok(())
+        bindings.bind(budget, name, declarations)
     }
 
     fn recovery_type_missing(&self, ty: ast::TypeId) -> CheckResult<bool> {
@@ -477,7 +465,7 @@ impl<'budget> Recovery<'budget> {
                     }
                 }
                 ast::TypeRefKind::Optional(inner) => {
-                    push_node(budget, &mut pending, &mut capacity, *inner)?
+                    push_node(budget, &mut pending, &mut capacity, *inner)?;
                 }
                 ast::TypeRefKind::Fn {
                     params,
@@ -495,6 +483,18 @@ impl<'budget> Recovery<'budget> {
         }
         budget.poll()?;
         Ok(false)
+    }
+
+    fn mark_missing_types(
+        &self,
+        types: &[ast::TypeId],
+        frontier: &mut Frontier<'_>,
+    ) -> CheckResult<()> {
+        for &ty in types {
+            self.budget.work(1)?;
+            frontier.mark(self.budget, self.recovery_type_missing(ty)?)?;
+        }
+        Ok(())
     }
 }
 
@@ -567,13 +567,11 @@ pub(super) fn collect_recovery_marks(
     budget.poll()
 }
 
-fn holds_rejected_function(budget: &dyn Budget, block: &ast::Block) -> CheckResult<bool> {
-    let mut found = false;
-    for statement in &block.statements {
-        budget.work(1)?;
-        found |= matches!(statement.kind, ast::StmtKind::RejectedFunction(_));
-    }
-    Ok(found)
+fn mark(budget: &dyn Budget, count: &mut usize, missing: bool) -> CheckResult<()> {
+    *count = count
+        .checked_add(usize::from(missing))
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok(())
 }
 
 fn record_recovery_uses(
@@ -599,11 +597,13 @@ fn record_recovery_uses(
     Ok(())
 }
 
-fn mark(budget: &dyn Budget, count: &mut usize, missing: bool) -> CheckResult<()> {
-    *count = count
-        .checked_add(usize::from(missing))
-        .ok_or_else(|| budget.overflow_error())?;
-    Ok(())
+fn holds_rejected_function(budget: &dyn Budget, block: &ast::Block) -> CheckResult<bool> {
+    let mut found = false;
+    for statement in &block.statements {
+        budget.work(1)?;
+        found |= matches!(statement.kind, ast::StmtKind::RejectedFunction(_));
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

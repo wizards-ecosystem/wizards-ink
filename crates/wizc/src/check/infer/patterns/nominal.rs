@@ -705,7 +705,7 @@ impl Patterns<'_, '_> {
             },
         )?;
 
-        self.bind_positional_payload(args, &payload, variant_name, shared)?;
+        self.bind_positional_payload(args, &payload, variant_name, &shared)?;
         Ok(())
     }
 
@@ -867,7 +867,7 @@ impl Patterns<'_, '_> {
         args: Option<&ast::PatArgs>,
         payload: &[Ty],
         variant_name: &ast::Name,
-        shared: Shared,
+        shared: &Shared,
     ) -> CheckResult<()> {
         let span = variant_name.span;
         let Some(pat_args) = args else {

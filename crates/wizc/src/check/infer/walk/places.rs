@@ -8,13 +8,18 @@ use crate::span::Span;
 
 use super::Walk;
 
+const MAP_COMPOUND: &str =
+    "map entries update with `m[k] = ...`: a compound read could find nothing";
+const INVALID_ASSIGN_TARGET: &str =
+    "only a variable, a field path, an index, or a tuple of those can be assigned";
+
 impl<'budget> Walk<'budget> {
     pub(super) fn place(&mut self, expr: ExprId, need_mut: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let span = checker.ast.expr(expr).span;
             match materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)? {
                 ExprKind::Name(name) => {
-                    walk.result(checker.place_name(expr, &name, need_mut, span)?)?
+                    walk.result(checker.place_name(expr, &name, need_mut, span)?)?;
                 }
                 ExprKind::Field {
                     base,
@@ -26,7 +31,7 @@ impl<'budget> Walk<'budget> {
                     }
                     walk.next(move |checker, walk| {
                         let base_ty = walk.take()?;
-                        let ty = checker.place_field(expr, base_ty, &name, span)?;
+                        let ty = checker.place_field(expr, &base_ty, &name, span)?;
                         walk.result(ty)?;
 
                         Ok(())
@@ -44,7 +49,7 @@ impl<'budget> Walk<'budget> {
 
                             Ok(())
                         })?;
-                        walk.index(checker, expr, base_ty, index, true, span)?;
+                        walk.index(checker, expr, &base_ty, index, true, span)?;
 
                         Ok(())
                     })?;
@@ -74,39 +79,50 @@ impl<'budget> Walk<'budget> {
                 checker.push_expr_ty(target, checker.copy_ty(&ty)?)?;
                 walk.result(ty)?;
 
-Ok(())
-})?;
+                Ok(())
+            })?;
             match materialize::copy_expr_kind(checker.budget, &checker.ast.expr(target).kind)? {
                 ExprKind::Name(_) => walk.place(target, true)?,
                 ExprKind::Field { .. } | ExprKind::Index { .. } => {
                     walk.next(move |checker, _| {
-                        if compound && matches!(checker.ast.expr(target).kind, ExprKind::Index { .. })
+                        if compound
+                            && matches!(checker.ast.expr(target).kind, ExprKind::Index { .. })
                             && checker.tables.index_kind.get(&target) == Some(&IndexKind::MapKey)
                         {
-                            checker.error("map-compound", span, "map entries update with `m[k] = ...`: a compound read could find nothing")?;
+                            checker.error("map-compound", span, MAP_COMPOUND)?;
                         }
 
-Ok(())
-})?;
+                        Ok(())
+                    })?;
                     walk.place(target, true)?;
                 }
                 ExprKind::Tuple(elems) => {
-                    if compound { checker.error("tuple-compound", span, "compound assignment needs a single target")?; }
+                    if compound {
+                        checker.error(
+                            "tuple-compound",
+                            span,
+                            "compound assignment needs a single target",
+                        )?;
+                    }
                     let start = walk.values.len();
-                    walk.next(move |checker, walk| { let elems = walk.take_many(start)?; walk.result(checker.tuple_type(elems)?)?;
-Ok(())
-})?;
-                    for element in elems.into_iter().rev() { walk.assignment_target(element, false)?; }
+                    walk.next(move |checker, walk| {
+                        let elems = walk.take_many(start)?;
+                        walk.result(checker.tuple_type(elems)?)?;
+                        Ok(())
+                    })?;
+                    for element in elems.into_iter().rev() {
+                        walk.assignment_target(element, false)?;
+                    }
                 }
                 ExprKind::Missing(_) => walk.infer(target, None)?,
                 _ => {
-                    checker.error("invalid-assign-target", span, "only a variable, a field path, an index, or a tuple of those can be assigned")?;
+                    checker.error("invalid-assign-target", span, INVALID_ASSIGN_TARGET)?;
                     walk.result(materialize::error_type(walk.budget)?)?;
                 }
             }
 
-Ok(())
-})?;
+            Ok(())
+        })?;
 
         Ok(())
     }
@@ -115,13 +131,13 @@ Ok(())
         &mut self,
         checker: &mut Checker<'budget>,
         expr: ExprId,
-        base_ty: Ty,
+        base_ty: &Ty,
         index: ExprId,
         write: bool,
         span: Span,
     ) -> CheckResult<()> {
-        let open = checker.hole_open(&base_ty)?;
-        let mut container = checker.shallow(&base_ty)?;
+        let open = checker.hole_open(base_ty)?;
+        let mut container = checker.shallow(base_ty)?;
         match &mut container {
             Ty::List(_) | Ty::Bytes => {
                 self.next(move |checker, walk| {
@@ -152,7 +168,7 @@ Ok(())
             Ty::Never => self.result(materialize::never_type(self.budget)?)?,
             Ty::Error => self.result(materialize::error_type(self.budget)?)?,
             Ty::Var(_) if open => {
-                self.result(checker.unreached(&base_ty, span, UNKNOWN_HERE)?)?
+                self.result(checker.unreached(base_ty, span, UNKNOWN_HERE)?)?;
             }
             Ty::Var(_) => {
                 checker.error("cannot-infer", span, UNKNOWN_HERE)?;

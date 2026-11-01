@@ -382,6 +382,7 @@ impl Obligations {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Context<'lookups> {
     pub(super) lookups: Option<&'lookups crate::check::definitions::LookupRecorder>,
     pub(super) budget: &'lookups dyn Budget,
@@ -398,7 +399,7 @@ impl Context<'_> {
         &self,
         code: &'static str,
         span: Span,
-        message: String,
+        message: &str,
     ) -> Result<Transferred<Diagnostic>, CompilerError> {
         crate::check::transaction::retire::diagnostic(
             self.budget,
@@ -441,7 +442,7 @@ impl Context<'_> {
                     let shown = display_prepaid_in(&ty, &named, self.budget)?;
                     let diagnostic = shown.retire_in(self.budget, |shown| {
                         let (code, message) = operator.refusal(self.budget, &ty, shown)?;
-                        self.error(code, span, message)
+                        self.error(code, span, &message)
                     })?;
                     self.append(&mut diagnostics, diagnostic)?;
                 }
@@ -449,7 +450,7 @@ impl Context<'_> {
             Requirement::Unreached(message) => {
                 if !matches!(ty, Ty::Never | Ty::Error) {
                     let diagnostic =
-                        self.error("cannot-infer", span, copy_text(self.budget, message)?)?;
+                        self.error("cannot-infer", span, &copy_text(self.budget, message)?)?;
                     self.append(&mut diagnostics, diagnostic)?;
                 }
             }
@@ -506,7 +507,7 @@ impl Context<'_> {
             self.error(
                 "unused-result",
                 span,
-                format_text(
+                &format_text(
                     self.budget,
                     format_args!(
                         "this {shown} value is unused: a discarded value is written `let _ = ...`{cleanup}"
@@ -589,7 +590,7 @@ impl Context<'_> {
                         format_args!("`{shown}` has no text form: `{blamed}` inside it has none"),
                     )?
                 };
-                self.error("not-displayable", span, message)
+                self.error("not-displayable", span, &message)
             })
         })
     }
@@ -648,7 +649,7 @@ impl Context<'_> {
                 self.error(
                     "missing-bound",
                     span,
-                    format_text(
+                    &format_text(
                         self.budget,
                         format_args!("`{shown}` must {requirement} here: {why}, but {detail}"),
                     )?,
@@ -771,7 +772,7 @@ impl Context<'_> {
             self.error(
                 "missing-bound",
                 span,
-                format_text(
+                &format_text(
                     self.budget,
                     format_args!("`{shown}` must conform to `{wanted}` here: {why}, but {detail}"),
                 )?,
@@ -793,14 +794,13 @@ impl Context<'_> {
             names: self.world,
             params: self.names,
         };
-        let part = match at {
-            Some(at) => at,
-            None => {
-                let shown = display_prepaid_in(ty, &named, self.budget)?;
-                shown.retire_in(self.budget, |shown| {
-                    format_text(self.budget, format_args!("`{shown}`"))
-                })?
-            }
+        let part = if let Some(at) = at {
+            at
+        } else {
+            let shown = display_prepaid_in(ty, &named, self.budget)?;
+            shown.retire_in(self.budget, |shown| {
+                format_text(self.budget, format_args!("`{shown}`"))
+            })?
         };
 
         let kind = match ty {
@@ -1044,7 +1044,7 @@ impl Context<'_> {
                 )?,
                 _ => return Ok(None),
             };
-            Ok(Some(self.error("bad-format-for-type", span, wrong)?))
+            Ok(Some(self.error("bad-format-for-type", span, &wrong)?))
         })
     }
 }

@@ -313,13 +313,14 @@ impl Checker<'_> {
             self.budget.work(1)?;
             match slot {
                 Some(source) => sources.push(*source),
-                None => match param.default {
-                    Some(default) => sources.push(ArgSource::Default(default)),
-                    None => {
+                None => {
+                    if let Some(default) = param.default {
+                        sources.push(ArgSource::Default(default));
+                    } else {
                         self.missing_argument(param, index, span)?;
                         sources.push(ArgSource::Given(u32::MAX));
                     }
-                },
+                }
             }
         }
 
@@ -327,26 +328,24 @@ impl Checker<'_> {
     }
 
     fn missing_argument(&mut self, param: &ParamView, index: usize, span: Span) -> CheckResult<()> {
-        match &param.name {
-            Some(name) => self.error(
+        if let Some(name) = &param.name {
+            return self.error(
                 "missing-arg",
                 span,
                 format_args!("missing argument `{name}`"),
-            )?,
-            None => {
-                let ordinal = ordinal_in(self.budget, index + 1)?;
-                let shown = self.show(&param.ty)?;
-                shown.retire_in(self.budget, |shown| {
-                    self.error(
-                        "missing-arg",
-                        span,
-                        format_args!("missing the {ordinal} argument, which is {shown}"),
-                    )
-                })?;
-                self.budget.work(1)?;
-                drop(ordinal);
-            }
+            );
         }
+        let ordinal = ordinal_in(self.budget, index + 1)?;
+        let shown = self.show(&param.ty)?;
+        shown.retire_in(self.budget, |shown| {
+            self.error(
+                "missing-arg",
+                span,
+                format_args!("missing the {ordinal} argument, which is {shown}"),
+            )
+        })?;
+        self.budget.work(1)?;
+        drop(ordinal);
 
         Ok(())
     }
@@ -433,10 +432,10 @@ impl Checker<'_> {
         let generic_args = self.instantiate_for_call(expr, &bounds, signature.name, span)?;
         match signature.kind {
             Builtin::MapNew => {
-                self.push_map_key_obligation(self.copy_ty(&generic_args[0])?, span)?
+                self.push_map_key_obligation(self.copy_ty(&generic_args[0])?, span)?;
             }
             Builtin::SetNew => {
-                self.push_set_element_obligation(self.copy_ty(&generic_args[0])?, span)?
+                self.push_set_element_obligation(self.copy_ty(&generic_args[0])?, span)?;
             }
             _ => {}
         }
@@ -527,7 +526,7 @@ impl Checker<'_> {
                 let param = &state.params[0];
                 match receiver {
                     CallReceiver::Known(expr, ty) => {
-                        self.unify_at(ty, &param.ty, self.ast.expr(*expr).span, "the receiver")?
+                        self.unify_at(ty, &param.ty, self.ast.expr(*expr).span, "the receiver")?;
                     }
                     CallReceiver::Contextual(expr) => {
                         context = Some(ContextualReceiver {
@@ -535,7 +534,7 @@ impl Checker<'_> {
                             expected: self.copy_ty(&param.ty)?,
                             inout: param.inout,
                             nonescaping: param.nonescaping,
-                        })
+                        });
                     }
                 }
                 state.filled[0] = Some(ArgSource::Receiver);

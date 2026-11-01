@@ -485,43 +485,6 @@ impl Checker<'_> {
         }
     }
 
-    fn module_struct_constructor(
-        &mut self,
-        expr: ExprId,
-        id: StructId,
-        module_name: &str,
-        span: Span,
-    ) -> CheckResult<Ty> {
-        self.check_type_visibility(TypeDef::Struct(id), module_name, span)?;
-        if self.sealed_struct(id, span)? {
-            return materialize::error_type(self.budget);
-        }
-        self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
-        let info = self.world.struct_info(id);
-        let args = self.instantiate(&info.bounds, &info.name)?;
-        let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
-            ty.instantiate_in(&args, self.budget)
-        })?;
-        let result = materialize::struct_type(self.budget, id, args)?;
-        materialize::function_type(self.budget, fields, result, Row::free())
-    }
-
-    fn value_is_private(&self, def: &ValueDef) -> CheckResult<bool> {
-        match def {
-            ValueDef::Fns(set) => {
-                for id in set {
-                    self.budget.work(1)?;
-                    if self.world.fn_info(*id).public {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            ValueDef::Const(id) => Ok(!self.world.const_info(*id).public),
-            _ => Ok(false),
-        }
-    }
-
     pub(super) fn names_module_callable(&mut self, expr: ExprId) -> CheckResult<bool> {
         let ast = self.ast;
         let ExprKind::Field {
@@ -855,6 +818,43 @@ impl Checker<'_> {
         }
         self.error("unknown-name", span, message)?;
         materialize::error_type(self.budget)
+    }
+
+    fn module_struct_constructor(
+        &mut self,
+        expr: ExprId,
+        id: StructId,
+        module_name: &str,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        self.check_type_visibility(TypeDef::Struct(id), module_name, span)?;
+        if self.sealed_struct(id, span)? {
+            return materialize::error_type(self.budget);
+        }
+        self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
+        let info = self.world.struct_info(id);
+        let args = self.instantiate(&info.bounds, &info.name)?;
+        let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
+            ty.instantiate_in(&args, self.budget)
+        })?;
+        let result = materialize::struct_type(self.budget, id, args)?;
+        materialize::function_type(self.budget, fields, result, Row::free())
+    }
+
+    fn value_is_private(&self, def: &ValueDef) -> CheckResult<bool> {
+        match def {
+            ValueDef::Fns(set) => {
+                for id in set {
+                    self.budget.work(1)?;
+                    if self.world.fn_info(*id).public {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            ValueDef::Const(id) => Ok(!self.world.const_info(*id).public),
+            _ => Ok(false),
+        }
     }
 }
 

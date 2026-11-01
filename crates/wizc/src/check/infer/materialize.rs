@@ -313,27 +313,6 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
     })
 }
 
-fn copy_str_part(budget: &dyn Budget, part: &StrPart) -> CheckResult<StrPart> {
-    record(budget)?;
-    Ok(match part {
-        StrPart::Text(value) => StrPart::Text(copy_text(budget, value)?),
-        StrPart::Hole {
-            expr,
-            source_text,
-            format,
-        } => {
-            if format.is_some() {
-                record(budget)?;
-            }
-            StrPart::Hole {
-                expr: *expr,
-                source_text: copy_text(budget, source_text)?,
-                format: *format,
-            }
-        }
-    })
-}
-
 pub(super) fn copy_args(budget: &dyn Budget, values: &[ast::Arg]) -> CheckResult<Vec<ast::Arg>> {
     sequence(budget, values, |value| copy_arg(budget, value))
 }
@@ -623,6 +602,27 @@ fn record(budget: &dyn Budget) -> CheckResult<()> {
     budget.nodes(1)
 }
 
+fn copy_str_part(budget: &dyn Budget, part: &StrPart) -> CheckResult<StrPart> {
+    record(budget)?;
+    Ok(match part {
+        StrPart::Text(value) => StrPart::Text(copy_text(budget, value)?),
+        StrPart::Hole {
+            expr,
+            source_text,
+            format,
+        } => {
+            if format.is_some() {
+                record(budget)?;
+            }
+            StrPart::Hole {
+                expr: *expr,
+                source_text: copy_text(budget, source_text)?,
+                format: *format,
+            }
+        }
+    })
+}
+
 fn copy_rejected_function(
     budget: &dyn Budget,
     function: &ast::RejectedFunction,
@@ -659,20 +659,6 @@ fn copy_rejected_function(
     })
 }
 
-fn copy_uses_clause(budget: &dyn Budget, uses: &ast::UsesClause) -> CheckResult<ast::UsesClause> {
-    record(budget)?;
-    Ok(ast::UsesClause {
-        effects: sequence(budget, &uses.effects, |effect| {
-            record(budget)?;
-            Ok(ast::EffectPath {
-                segments: sequence(budget, &effect.segments, |name| copy_name(budget, name))?,
-                span: effect.span,
-            })
-        })?,
-        span: uses.span,
-    })
-}
-
 fn scalar_type(budget: &dyn Budget, make: impl FnOnce() -> Ty) -> CheckResult<Ty> {
     Ok(type_owner(budget)?.create(make).into_inner())
 }
@@ -692,6 +678,20 @@ fn boxed(budget: &dyn Budget, value: Ty) -> CheckResult<Box<Ty>> {
     let owner = RetirementPermit::new(budget, 1)?;
     let reservation = prepare_box(budget)?;
     Ok(owner.create(|| reservation.write(value)).into_inner())
+}
+
+fn copy_uses_clause(budget: &dyn Budget, uses: &ast::UsesClause) -> CheckResult<ast::UsesClause> {
+    record(budget)?;
+    Ok(ast::UsesClause {
+        effects: sequence(budget, &uses.effects, |effect| {
+            record(budget)?;
+            Ok(ast::EffectPath {
+                segments: sequence(budget, &effect.segments, |name| copy_name(budget, name))?,
+                span: effect.span,
+            })
+        })?,
+        span: uses.span,
+    })
 }
 
 #[cfg(test)]
