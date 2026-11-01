@@ -69,7 +69,7 @@ impl Lowerer<'_, '_, '_> {
                     let ty = if kind == N::TupleType
                         && let [element] = children[..]
                     {
-                        self.refuse_one_element_tuple_type(span, element)?;
+                        self.refuse_one_tuple(node, span, "type")?;
                         element
                     } else {
                         let kind = self.type_ref_kind(kind, node, span, children)?;
@@ -96,24 +96,6 @@ impl Lowerer<'_, '_, '_> {
             children.truncate(1);
         }
         Ok(children)
-    }
-
-    fn refuse_one_element_tuple_type(
-        &mut self,
-        span: Span,
-        element: TypeId,
-    ) -> Result<(), CompilerError> {
-        if matches!(
-            self.module.types[element.0 as usize].kind,
-            TypeRefKind::Missing
-        ) {
-            return Ok(());
-        }
-        self.error(
-            "one-tuple",
-            span,
-            format_args!("a one-element tuple does not exist: write the type without parentheses"),
-        )
     }
 
     fn type_ref_kind(

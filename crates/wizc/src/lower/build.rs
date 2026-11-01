@@ -180,6 +180,25 @@ impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
         )
     }
 
+    /// A list its `)` did not close has its own syntax error.
+    pub(super) fn refuse_one_tuple(
+        &mut self,
+        node: NodeId,
+        span: Span,
+        written: &str,
+    ) -> Result<(), CompilerError> {
+        if self.token_of(node, T::RParen)?.is_none() {
+            return Ok(());
+        }
+        self.error(
+            "one-tuple",
+            span,
+            format_args!(
+                "a one-element tuple does not exist: write the {written} without parentheses"
+            ),
+        )
+    }
+
     pub(super) fn alloc_expr(
         &mut self,
         kind: ExprKind,

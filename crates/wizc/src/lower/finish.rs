@@ -201,15 +201,7 @@ impl Lowerer<'_, '_, '_> {
             if node_kind == N::TuplePat
                 && let [element] = children[..]
             {
-                if !matches!(self.module.pat(element).kind, PatKind::Missing(_)) {
-                    self.error(
-                        "one-tuple",
-                        span,
-                        format_args!(
-                            "a one-element tuple does not exist: write the pattern without parentheses"
-                        ),
-                    )?;
-                }
+                self.refuse_one_tuple(node, span, "pattern")?;
                 return Ok(element);
             }
             self.pattern_kind(node, children)?

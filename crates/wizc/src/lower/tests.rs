@@ -879,6 +879,26 @@ fn a_one_element_tuple_type_or_pattern_is_refused_and_lowers_to_its_element() {
 }
 
 #[test]
+fn a_one_element_tuple_its_paren_did_not_close_reports_only_the_syntax_error() {
+    for source in ["fn f(x: (Int {}\n", "fn main() {\n    let (x = 1\n}\n"] {
+        assert!(!lower_codes(source).contains(&"one-tuple"), "{source}");
+        let module =
+            crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+        let codes: Vec<_> = module
+            .syntax_diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect();
+        assert!(codes.contains(&"expected"), "{source}: {codes:?}");
+        assert!(!codes.contains(&"one-tuple"), "{source}: {codes:?}");
+    }
+    assert_eq!(
+        lower_codes("fn f(x: ((Int))) {}\n"),
+        ["one-tuple", "one-tuple"]
+    );
+}
+
+#[test]
 fn loop_forms_lower_to_one_neutral_model() {
     let module = lower_ok(
         "fn f() {\n    for x in xs {\n    }\n    for inout x in &xs {\n    }\n    while i < 3 {\n    }\n    loop {\n        break\n    }\n}\n",
