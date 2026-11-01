@@ -1896,6 +1896,16 @@ fn a_sealed_field_reports_once_under_any_projection() {
 }
 
 #[test]
+fn one_binder_is_refutable_once() {
+    assert_eq!(
+        checked_codes(include_str!(
+            "fixtures/embedded/programs/check/one_binder_is_refutable_once-01.wzi"
+        )),
+        ["refutable-binder"; 3]
+    );
+}
+
+#[test]
 fn opaque_copy_contract_is_checked_at_the_declaration() {
     let source = include_str!(
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"

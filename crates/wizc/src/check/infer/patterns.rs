@@ -76,6 +76,7 @@ enum Step {
 struct Patterns<'checker, 'input> {
     checker: &'checker mut Checker<'input>,
     mode: Mode,
+    refutable_reported: bool,
     pending: Vec<Step>,
     alternatives: Vec<alternatives::Frame>,
     pending_capacity: u64,
@@ -87,6 +88,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         Self {
             checker,
             mode,
+            refutable_reported: false,
             pending: Vec::new(),
             alternatives: Vec::new(),
             pending_capacity: 0,
@@ -187,7 +189,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         Ok(())
     }
     fn refutable_binder(&mut self, span: Span) -> CheckResult<()> {
-        if matches!(self.mode, Mode::Binder { .. }) {
+        if matches!(self.mode, Mode::Binder { .. }) && !self.refutable_reported {
+            self.refutable_reported = true;
             self.checker.error(
                 "refutable-binder",
                 span,
