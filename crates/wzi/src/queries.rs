@@ -23,16 +23,18 @@ use serde_json::Value;
 use wizc::api::{At, FileDiagnostic, ProgramView, Session, SourcePositions};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::compiler::{
+    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
+    checked_sum, request_capacity, request_size,
+};
 
 use catalogue::{QueryKind, number, required_text, validate_query, value_text};
 use edit::BufferChange;
 use limits::{
-    ServiceLimits, append_transferred_values, charge_collection_retirement_walk, checked_sum,
-    collect_program_membership_with_request, dropped_programs_retirement_work,
-    open_program_after_target_retirement_work, open_program_retirement_work,
-    option_scalar_retirement_work, program_target_retirement_work, resident_target_text_bytes,
-    service_base_retirement_work,
+    ServiceLimits, append_transferred_values, collect_program_membership_with_request,
+    dropped_programs_retirement_work, open_program_after_target_retirement_work,
+    open_program_retirement_work, option_scalar_retirement_work, program_target_retirement_work,
+    resident_target_text_bytes, service_base_retirement_work,
 };
 
 /// A workspace: one session per program the client has opened.
@@ -347,16 +349,11 @@ impl Service {
                 };
                 Ok(keep)
             })?;
-        let required = self
-            .programs
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        let required = request_capacity(request, self.programs.len(), 1)?;
         charge_collection_retirement_walk(request, retained.len())?;
         let committed_retirement =
             dropped_programs_retirement_work(request, &self.programs, &retained)?;
-        let commit_work = u64::try_from(self.programs.len())
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?
+        let commit_work = request_size(request, self.programs.len())?
             .checked_add(4)
             .and_then(|work| work.checked_add(committed_retirement))
             .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
@@ -768,10 +765,7 @@ impl Service {
             request.work(1)?;
             let diagnostics = session.diagnostics_with_request(request)?;
             append_transferred_values(request, &mut found, &mut found_capacity, diagnostics)?;
-            let required = sources
-                .len()
-                .checked_add(session.modules.len())
-                .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+            let required = request_capacity(request, sources.len(), session.modules.len())?;
             if sources.is_empty() && required != 0 {
                 admit_scalar_collection_owner(request)?;
             }

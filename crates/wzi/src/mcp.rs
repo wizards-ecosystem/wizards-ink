@@ -13,6 +13,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
+use crate::compiler::{checked_sum, request_capacity, request_size, scalar_retirement_work};
 use crate::queries::{
     ParamRule, ParamType, QUERIES, Query, QueryAnswer, QueryError, Service, request_error,
 };
@@ -216,16 +217,11 @@ impl Workspaces {
         let mut service = Service::within_with_request(request, &self.root)?;
         service.retirement_work_with_request(request)?;
         let handle = self.fresh_handle(request, &mut fill_handle)?;
-        let moved_work = u64::try_from(self.open.len())
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-        request.work(add_work(request, moved_work, 2)?)?;
+        let moved_work = request_size(request, self.open.len())?;
+        request.work(checked_sum(request, moved_work, 2)?)?;
         let mut next_open = Vec::new();
         let mut capacity = 0;
-        let required = self
-            .open
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        let required = request_capacity(request, self.open.len(), 1)?;
         request.reserve_vec(&mut next_open, &mut capacity, required)?;
         request.work(1)?;
         let response =
@@ -249,7 +245,7 @@ impl Workspaces {
         mut fill: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
     ) -> Result<String, QueryError> {
         for _ in 0..4 {
-            let candidate_retirement = retirement_work_for_handle(request)?;
+            let candidate_retirement = scalar_retirement_work(request)?;
             request.work(candidate_retirement)?;
             request.work(1)?;
             let mut bytes = [0_u8; 16];
@@ -328,10 +324,9 @@ impl Workspaces {
                 )
             })?;
         let index = self.workspace_index(request, handle)?;
-        let shifted = u64::try_from(self.open.len() - index)
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+        let shifted = request_size(request, self.open.len() - index)?;
         let retirement = workspace_retirement_work(request, &self.open[index])?;
-        request.work(add_work(request, shifted, retirement)?)?;
+        request.work(checked_sum(request, shifted, retirement)?)?;
         let response = crate::queries::prepare_query_answer(request, QueryAnswer::Closed, prepare)?;
         request.try_publish()?;
         self.open.remove(index);
@@ -375,8 +370,7 @@ impl Workspaces {
         request: &CompilerRequest,
         handle: &str,
     ) -> Result<usize, QueryError> {
-        let handle_len = u64::try_from(handle.len())
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+        let handle_len = request_size(request, handle.len())?;
         for (index, workspace) in self.open.iter().enumerate() {
             request.work(1)?;
             request.lookup(handle_len)?;
@@ -510,11 +504,6 @@ fn dispatch_legacy(
     }
 }
 
-fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
 fn prepare_opened_workspace<'request, R>(
     request: &'request CompilerRequest,
     opened: &QueryAnswer<'request>,
@@ -551,11 +540,6 @@ fn prepare_opened_workspace<'request, R>(
     )
 }
 
-fn retirement_work_for_handle(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    Ok(1)
-}
-
 fn encode_handle(request: &CompilerRequest, bytes: [u8; 16]) -> Result<String, CompilerError> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
 
@@ -578,7 +562,7 @@ fn workspace_retirement_work(
     workspace: &Workspace,
 ) -> Result<u64, CompilerError> {
     request.work(2)?;
-    add_work(
+    checked_sum(
         request,
         2,
         workspace.service.retirement_work_with_request(request)?,

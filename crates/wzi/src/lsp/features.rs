@@ -11,16 +11,17 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::FixIt;
 use wizc::span::Span;
 
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::compiler::{
+    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
+    charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+};
 use crate::queries::{QueryError, Service, request_error};
 
 use super::identity::{
     document_with_request, to_uri_with_request, uri_for_with_request, version_key_with_request,
 };
 use super::metering::{
-    admit_temporary_lsp_collection, admit_temporary_lsp_scalar,
-    charge_lsp_collection_retirement_walk, charge_owned_text_retirement_walk, request_capacity,
-    request_size, request_work_product, request_work_sum,
+    admit_temporary_lsp_collection, admit_temporary_lsp_scalar, request_work_product,
 };
 use super::protocol::{
     CallableDocumentation, CallableText, ClientCapabilities, CodeAction, CodeActionDiagnostic,
@@ -92,7 +93,7 @@ impl<'change> WorkspaceEditOutput<'change> {
         } else {
             request.lookup(request_size(request, uri.len())?)?;
             request.nodes(1)?;
-            self.changes_key_bytes = request_work_sum(
+            self.changes_key_bytes = checked_sum(
                 request,
                 self.changes_key_bytes,
                 request_size(request, uri.len())?,
@@ -261,7 +262,7 @@ pub(super) fn completion_items<'symbols>(
             },
         )?;
     }
-    charge_lsp_collection_retirement_walk(request, ranks.len())?;
+    charge_collection_retirement_walk(request, ranks.len())?;
     Ok(items)
 }
 
@@ -790,7 +791,7 @@ fn u32_at_with_request(
     pointer: &str,
     name: &str,
 ) -> Result<u32, QueryError> {
-    request.work(request_work_sum(
+    request.work(checked_sum(
         request,
         request_size(request, pointer.len())?,
         1,

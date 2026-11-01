@@ -2,14 +2,16 @@ use std::path::PathBuf;
 
 use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
 
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::compiler::{
+    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
+    checked_sum, request_capacity, request_size,
+};
 
 use super::{
     CompilerError, CompilerRequest, OpenProgram, ProgramTarget, QueryError, Service,
-    WorkspacePrograms, WorkspaceView, charge_collection_retirement_walk, checked_sum,
-    dropped_programs_retirement_work, open_program_after_target_retirement_work,
-    path_text_with_request, program_target_retirement_work, request_error,
-    resident_target_text_bytes,
+    WorkspacePrograms, WorkspaceView, dropped_programs_retirement_work,
+    open_program_after_target_retirement_work, path_text_with_request,
+    program_target_retirement_work, request_error, resident_target_text_bytes,
 };
 
 pub(super) enum BufferChange<'input> {
@@ -79,10 +81,7 @@ impl<'buffers> BufferEdit<'buffers> {
             }
             (None, Some(source)) => {
                 request.work(1)?;
-                let required = buffers
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+                let required = request_capacity(request, buffers.len(), 1)?;
                 let retirement = buffers_retirement_work(request, required)?;
                 request.work(retirement)?;
                 let mut next = Vec::new();
@@ -468,9 +467,7 @@ fn anchored_program_count(
     request: &CompilerRequest,
     programs_len: usize,
 ) -> Result<usize, CompilerError> {
-    programs_len
-        .checked_add(1)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
+    request_capacity(request, programs_len, 1)
 }
 
 fn buffered_source<'buffers>(
@@ -585,27 +582,16 @@ fn change_commit_work(
     closing: bool,
     anchored: bool,
 ) -> Result<u64, CompilerError> {
-    let mut commit_work = u64::try_from(prepared_len)
-        .map_err(|_| request.fail(CompilerError::AllocationFailed))?
+    let mut commit_work = request_size(request, prepared_len)?
         .checked_add(2)
         .and_then(|work| work.checked_add(committed_retirement))
         .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
     if closing {
-        commit_work = commit_work
-            .checked_add(
-                u64::try_from(programs_len)
-                    .map_err(|_| request.fail(CompilerError::AllocationFailed))?,
-            )
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        commit_work = checked_sum(request, commit_work, request_size(request, programs_len)?)?;
     }
     if anchored {
-        let anchor_commit_work = u64::try_from(programs_len)
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?
-            .checked_add(3)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-        commit_work = commit_work
-            .checked_add(anchor_commit_work)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        let anchor_commit_work = checked_sum(request, request_size(request, programs_len)?, 3)?;
+        commit_work = checked_sum(request, commit_work, anchor_commit_work)?;
     }
     Ok(commit_work)
 }
@@ -629,10 +615,7 @@ fn answer_prepared<R>(
 ) -> Result<R, QueryError> {
     let mut views = Vec::new();
     let mut capacity = 0;
-    let required = prepared
-        .len()
-        .checked_add(usize::from(anchor.is_some()))
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+    let required = request_capacity(request, prepared.len(), usize::from(anchor.is_some()))?;
     request.reserve_vec(&mut views, &mut capacity, required)?;
     for program in prepared {
         request.push_vec(&mut views, &mut capacity, program.view())?;
@@ -770,10 +753,7 @@ fn target_covers_with_request(
             let Some(name) = parent.file_name().and_then(|name| name.to_str()) else {
                 return Ok(false);
             };
-            request.lookup(
-                u64::try_from(name.len())
-                    .map_err(|_| request.fail(CompilerError::AllocationFailed))?,
-            )?;
+            request.lookup(request_size(request, name.len())?)?;
             if name != "src" && name != "tests" {
                 return Ok(false);
             }

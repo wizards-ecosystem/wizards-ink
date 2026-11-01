@@ -7,10 +7,12 @@ use wizc::diagnostics::{Diagnostic, FixIt, Label, Severity};
 use wizc::project;
 use wizc::project::{FormatSource, LoadError};
 
+use crate::compiler::charge_owned_text_retirement_walk;
+
 use super::{
     CommitChange, Format, MeteredVec, charge_owned_path_retirement_walk,
-    charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk, commit_changes,
-    compiler, exit_code, fail, fail_request, plural,
+    charge_scalar_collection_retirement_walk, commit_changes, compiler, exit_code, fail,
+    fail_request, plural,
 };
 
 #[derive(serde::Serialize)]

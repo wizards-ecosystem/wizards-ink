@@ -4,13 +4,13 @@ use serde_json::Value;
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::CompilerRequest;
 
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::compiler::{
+    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
+    charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+};
 use crate::queries::{QueryError, request_error};
 
-use super::metering::{
-    charge_lsp_collection_retirement_walk, charge_owned_text_retirement_walk,
-    json_field_with_request, request_capacity, request_size, request_work_sum,
-};
+use super::metering::json_field_with_request;
 
 pub(super) fn document_with_request(
     request: &CompilerRequest,
@@ -281,7 +281,7 @@ pub(super) fn from_uri_with_request(
     let (scheme, hierarchy) = uri
         .split_once(':')
         .ok_or_else(|| request_error(request, format_args!("document URI needs a scheme")))?;
-    request.work(request_work_sum(
+    request.work(checked_sum(
         request,
         request_size(request, scheme.len())?,
         request_size(request, hierarchy.len())?,
@@ -382,7 +382,7 @@ pub(super) fn percent_decode_path_with_request(
             Ok(segment) => segment,
             Err(error) => {
                 if request.poll().is_ok() {
-                    charge_lsp_collection_retirement_walk(request, bytes.len())?;
+                    charge_collection_retirement_walk(request, bytes.len())?;
                 }
                 return Err(error);
             }
@@ -391,7 +391,7 @@ pub(super) fn percent_decode_path_with_request(
         for byte in segment.bytes() {
             request.work(1)?;
             if byte == b'/' || cfg!(windows) && byte == b'\\' {
-                charge_lsp_collection_retirement_walk(request, bytes.len())?;
+                charge_collection_retirement_walk(request, bytes.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an encoded path separator"),
@@ -405,7 +405,7 @@ pub(super) fn percent_decode_path_with_request(
         Ok(text) => Ok(text),
         Err(error) => {
             let bytes = error.into_bytes();
-            charge_lsp_collection_retirement_walk(request, bytes.len())?;
+            charge_collection_retirement_walk(request, bytes.len())?;
             Err(request_error(
                 request,
                 format_args!("file URI contains invalid UTF-8"),
@@ -428,28 +428,28 @@ pub(super) fn percent_decode_with_request(
         request.work(1)?;
         let byte = if bytes[index] == b'%' {
             let Some(high) = bytes.get(index + 1).copied() else {
-                charge_lsp_collection_retirement_walk(request, decoded.len())?;
+                charge_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an incomplete percent escape"),
                 ));
             };
             let Some(low) = bytes.get(index + 2).copied() else {
-                charge_lsp_collection_retirement_walk(request, decoded.len())?;
+                charge_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an incomplete percent escape"),
                 ));
             };
             let Some(high) = hex_digit(high) else {
-                charge_lsp_collection_retirement_walk(request, decoded.len())?;
+                charge_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an invalid percent escape"),
                 ));
             };
             let Some(low) = hex_digit(low) else {
-                charge_lsp_collection_retirement_walk(request, decoded.len())?;
+                charge_collection_retirement_walk(request, decoded.len())?;
                 return Err(request_error(
                     request,
                     format_args!("file URI has an invalid percent escape"),
@@ -469,7 +469,7 @@ pub(super) fn percent_decode_with_request(
         Ok(text) => Ok(text),
         Err(error) => {
             let bytes = error.into_bytes();
-            charge_lsp_collection_retirement_walk(request, bytes.len())?;
+            charge_collection_retirement_walk(request, bytes.len())?;
             Err(request_error(
                 request,
                 format_args!("file URI contains invalid UTF-8"),

@@ -30,7 +30,10 @@ use wizc::project;
 
 use authority::{authority_transition, capabilities, effects};
 use check::{Analyzed, analyze_at, check, rendered_diagnostics, report, units};
-use compiler::{CompilerArgs, admit_scalar_collection_owner, admit_scalar_owner};
+use compiler::{
+    CompilerArgs, admit_scalar_collection_owner, admit_scalar_owner,
+    charge_collection_retirement_walk,
+};
 use edit::{CommitChange, commit_changes};
 use explain::{explain, explain_memory};
 use fix::fix;
@@ -769,22 +772,8 @@ fn charge_scalar_collection_retirement_walk(
     if capacity == 0 {
         return Ok(());
     }
-    request.work(1)?;
-    for _ in 0..length {
-        request.work(1)?;
-    }
+    charge_collection_retirement_walk(request, length)?;
     request.poll()
-}
-
-fn charge_owned_text_retirement_walk(
-    request: &CompilerRequest,
-    text: &str,
-) -> Result<(), CompilerError> {
-    if text.is_empty() {
-        Ok(())
-    } else {
-        request.work(1)
-    }
 }
 
 fn charge_owned_path_retirement_walk(request: &CompilerRequest) -> Result<(), CompilerError> {

@@ -1,7 +1,9 @@
 mod admission;
 
 pub(crate) use admission::{
-    admit_scalar_collection_owner, admit_scalar_owner, retire_scalar_owner,
+    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
+    charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    retire_scalar_owner, scalar_retirement_work,
 };
 
 use std::fmt;

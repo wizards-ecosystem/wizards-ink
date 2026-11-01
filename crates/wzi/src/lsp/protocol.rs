@@ -5,9 +5,10 @@ use serde_json::Value;
 use wizc::api::{At, CallableFacts, Hover};
 use wizc::compiler_control::CompilerRequest;
 
+use crate::compiler::request_size;
 use crate::queries::{QueryError, request_error};
 
-use super::metering::{json_field_with_request, json_path_with_request, request_size};
+use super::metering::{json_field_with_request, json_path_with_request};
 
 #[derive(Clone, Copy, serde::Serialize)]
 struct Position {

@@ -23,6 +23,7 @@ use serde_json::Value;
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
+use crate::compiler::request_size;
 use crate::queries::{QueryError, Service, prepare_query_error, request_error};
 use crate::wire::{
     BACKLOG_EXCEEDED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NOT_INITIALIZED,
@@ -42,7 +43,6 @@ use identity::{
     document_version_with_request, document_with_request, root_path_with_request,
     version_key_with_request,
 };
-use metering::request_size;
 use protocol::{
     ClientCapabilities, CodeAction, CompletionReply, HoverReply, HoverText, MarkupContent,
     initialize_result,

@@ -1,7 +1,10 @@
 use wizc::api::{RetainedInputUsage, Session};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::compiler::{
+    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
+    checked_sum, request_capacity, request_size, scalar_retirement_work,
+};
 
 use super::answers::{QueryError, request_error};
 use super::{OpenProgram, ProgramTarget};
@@ -101,7 +104,7 @@ impl ResidentUsage {
                 usage.buffer_text_bytes = checked_sum(
                     request,
                     usage.buffer_text_bytes,
-                    resident_text_bytes(request, text)?,
+                    request_size(request, text.len())?,
                 )?;
             }
         }
@@ -123,11 +126,7 @@ pub(super) fn resident_target_text_bytes<'targets>(
             }
             ProgramTarget::Virtual(file) => file.len(),
         };
-        bytes = checked_sum(
-            request,
-            bytes,
-            u64::try_from(length).map_err(|_| request.fail(CompilerError::AllocationFailed))?,
-        )?;
+        bytes = checked_sum(request, bytes, request_size(request, length)?)?;
     }
     Ok(bytes)
 }
@@ -159,17 +158,6 @@ pub(super) fn collect_program_membership_with_request(
     Ok(retained)
 }
 
-pub(super) fn charge_collection_retirement_walk(
-    request: &CompilerRequest,
-    length: usize,
-) -> Result<(), CompilerError> {
-    request.work(1)?;
-    for _ in 0..length {
-        request.work(1)?;
-    }
-    Ok(())
-}
-
 pub(super) fn dropped_programs_retirement_work(
     request: &CompilerRequest,
     programs: &[OpenProgram],
@@ -198,19 +186,11 @@ pub(super) fn append_transferred_values<T>(
     if target.is_empty() && !values.is_empty() {
         admit_scalar_collection_owner(request)?;
     }
-    let required = target
-        .len()
-        .checked_add(values.len())
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+    let required = request_capacity(request, target.len(), values.len())?;
     request.reserve_vec(target, capacity, required)?;
-    let transfer =
-        u64::try_from(values.len()).map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    let transfer = request_size(request, values.len())?;
     let source_shell = u64::from(!values.is_empty());
-    request.work(
-        transfer
-            .checked_add(source_shell)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?,
-    )?;
+    request.work(checked_sum(request, transfer, source_shell)?)?;
     target.extend(values);
     request.poll()
 }
@@ -263,22 +243,4 @@ pub(super) fn open_program_after_target_retirement_work(
 ) -> Result<u64, CompilerError> {
     request.work(1)?;
     checked_sum(request, 1, session.retirement_work_with_request(request)?)
-}
-
-pub(super) fn checked_sum(
-    request: &CompilerRequest,
-    left: u64,
-    right: u64,
-) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
-fn resident_text_bytes(request: &CompilerRequest, text: &str) -> Result<u64, CompilerError> {
-    u64::try_from(text.len()).map_err(|_| request.fail(CompilerError::AllocationFailed))
-}
-
-fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    Ok(1)
 }

@@ -5,14 +5,15 @@ use wizc::api::{FileDiagnostic, ProgramView, RetireWithRequest, SourcePositions}
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::Severity;
 
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::compiler::{
+    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
+    charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+};
 use crate::queries::{QueryError, Service, WorkspaceView, request_error};
 
 use super::identity::{to_uri_with_request, version_key_with_request};
 use super::metering::{
-    admit_temporary_lsp_collection, admit_temporary_lsp_scalar,
-    charge_lsp_collection_retirement_walk, charge_owned_text_retirement_walk, request_capacity,
-    request_size, request_work_sum, retire_source_positions,
+    admit_temporary_lsp_collection, admit_temporary_lsp_scalar, retire_source_positions,
 };
 use super::protocol::{DiagnosticPublication, EmptyDiagnostics, LspDiagnostic, Range};
 use super::transport::{
@@ -365,7 +366,7 @@ pub(super) fn precharge_document_entry_retirement(
     let mut retirement = 0;
     for _ in 0..count {
         request.work(3)?;
-        retirement = request_work_sum(request, retirement, 3)?;
+        retirement = checked_sum(request, retirement, 3)?;
     }
     request.work(retirement)
 }
@@ -473,10 +474,10 @@ fn charge_diagnostic_publications_retirement_walk(
     request: &CompilerRequest,
     publications: &[(String, DiagnosticPublication<'_>)],
 ) -> Result<(), CompilerError> {
-    charge_lsp_collection_retirement_walk(request, publications.len())?;
+    charge_collection_retirement_walk(request, publications.len())?;
     for (key, publication) in publications {
         charge_owned_text_retirement_walk(request, key)?;
-        charge_lsp_collection_retirement_walk(request, publication.diagnostics.len())?;
+        charge_collection_retirement_walk(request, publication.diagnostics.len())?;
         charge_owned_text_retirement_walk(request, &publication.uri)?;
     }
     Ok(())
@@ -548,7 +549,7 @@ fn sorted_stale_uris(
         }
     }
     let stale_key_bytes = stale_uris.iter().try_fold(0u64, |total, uri| {
-        request_work_sum(request, total, request_size(request, uri.len())?)
+        checked_sum(request, total, request_size(request, uri.len())?)
     })?;
     request.sort(request_size(request, stale_uris.len())?, stale_key_bytes)?;
     stale_uris.sort();

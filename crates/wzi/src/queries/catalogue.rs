@@ -3,6 +3,8 @@ use std::fmt;
 use serde_json::{Map, Value};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
+use crate::compiler::request_size;
+
 use super::answers::{QueryError, request_error};
 
 pub(crate) const QUERIES: &[Query] = &[
@@ -353,7 +355,7 @@ pub(super) fn value_text<'value>(
     name: &str,
 ) -> Result<&'value str, QueryError> {
     request.work(1)?;
-    request.lookup(wire_len(request, name.len())?)?;
+    request.lookup(request_size(request, name.len())?)?;
     value
         .as_str()
         .ok_or_else(|| request_error(request, format_args!("`{name}` must be a string")))
@@ -366,7 +368,7 @@ pub(super) fn number(
 ) -> Result<u32, QueryError> {
     // Truncating to `u32` would answer for a different position.
     request.work(1)?;
-    request.lookup(wire_len(request, name.len())?)?;
+    request.lookup(request_size(request, name.len())?)?;
     value
         .as_u64()
         .and_then(|position| u32::try_from(position).ok())
@@ -399,7 +401,7 @@ const fn position(name: &'static str, about: &'static str) -> Param {
 fn find_query(request: &CompilerRequest, method: &str) -> Result<&'static Query, QueryError> {
     for query in QUERIES {
         request.work(1)?;
-        request.lookup(wire_len(request, method.len())?)?;
+        request.lookup(request_size(request, method.len())?)?;
         if query.name == method {
             return Ok(query);
         }
@@ -423,7 +425,7 @@ fn reject_unknown_params(
 ) -> Result<(), QueryError> {
     for name in object.keys() {
         request.work(1)?;
-        request.lookup(wire_len(request, name.len())?)?;
+        request.lookup(request_size(request, name.len())?)?;
         let mut known = false;
         for param in query.params {
             request.work(1)?;
@@ -460,7 +462,7 @@ fn require_params(
     for param in query.params {
         request.work(1)?;
         if param.rule == ParamRule::Required {
-            request.lookup(wire_len(request, param.name.len())?)?;
+            request.lookup(request_size(request, param.name.len())?)?;
             if !object.contains_key(param.name) {
                 return Err(request_error(
                     request,
@@ -480,7 +482,7 @@ fn check_param_types(
 ) -> Result<(), QueryError> {
     for param in query.params {
         request.work(1)?;
-        request.lookup(wire_len(request, param.name.len())?)?;
+        request.lookup(request_size(request, param.name.len())?)?;
         let Some(value) = object.get(param.name) else {
             continue;
         };
@@ -528,7 +530,7 @@ fn check_exclusive_groups(
         for member in query.params {
             request.work(1)?;
             if member.rule == ParamRule::ExactlyOne(group) {
-                request.lookup(wire_len(request, member.name.len())?)?;
+                request.lookup(request_size(request, member.name.len())?)?;
                 supplied = supplied
                     .checked_add(usize::from(object.contains_key(member.name)))
                     .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
@@ -545,9 +547,4 @@ fn check_exclusive_groups(
         }
     }
     Ok(())
-}
-
-fn wire_len(request: &CompilerRequest, value: usize) -> Result<u64, QueryError> {
-    u64::try_from(value)
-        .map_err(|_| QueryError::Compiler(request.fail(CompilerError::AllocationFailed)))
 }

@@ -6,10 +6,12 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::project;
 use wizc::project::ModuleData;
 
+use crate::compiler::charge_owned_text_retirement_walk;
+
 use super::{
-    CommitChange, Failure, Format, MeteredVec, charge_owned_text_retirement_walk,
-    charge_scalar_collection_retirement_walk, commit_changes, compiler, exit_code, fail,
-    fail_request, failure_with_request, open_session_classified_with_request, plural,
+    CommitChange, Failure, Format, MeteredVec, charge_scalar_collection_retirement_walk,
+    commit_changes, compiler, exit_code, fail, fail_request, failure_with_request,
+    open_session_classified_with_request, plural,
 };
 
 const FIX_ROUNDS: usize = 8;
