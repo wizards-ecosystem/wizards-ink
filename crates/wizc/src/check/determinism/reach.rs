@@ -113,7 +113,6 @@ fn push_expression_children(
     push: &mut dyn FnMut(ExprId) -> Result<(), CompilerError>,
 ) -> Result<(), CompilerError> {
     match kind {
-        ExprKind::Closure { body, .. } => push(*body)?,
         ExprKind::Block(block) => push_block_children(budget, block, push)?,
         ExprKind::Str(parts) => {
             for part in parts.iter().rev() {
@@ -123,11 +122,12 @@ fn push_expression_children(
                 }
             }
         }
-        ExprKind::Try(base) => push(*base)?,
-        ExprKind::Field { base, .. }
-        | ExprKind::Unary { operand: base, .. }
-        | ExprKind::Spawn(base) => push(*base)?,
-        ExprKind::Scope { body, .. } => push(*body)?,
+        ExprKind::Closure { body: child, .. }
+        | ExprKind::Scope { body: child, .. }
+        | ExprKind::Try(child)
+        | ExprKind::Field { base: child, .. }
+        | ExprKind::Unary { operand: child, .. }
+        | ExprKind::Spawn(child) => push(*child)?,
         ExprKind::Return(value) => {
             if let Some(value) = value {
                 push(*value)?;

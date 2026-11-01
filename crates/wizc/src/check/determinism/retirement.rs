@@ -3,13 +3,13 @@ use std::cmp::Ordering;
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
 use crate::check::transaction::retire;
 use crate::check::types::with_display_in;
-use crate::check::types::{ModuleId, Ty};
+use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::{CallTarget, PatRes, world};
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Severity;
 
 use super::driver::{Frame, Traversal};
-use super::storage::{Projection, RetirementFact, Stack, ValueId};
+use super::storage::{ChannelId, Projection, RetirementFact, Stack, ValueId};
 use super::{Checker, ScopeFacts, Site};
 
 #[derive(Clone, Copy)]
@@ -132,54 +132,70 @@ impl<'budget> Checker<'budget, '_> {
             else {
                 continue;
             };
-            let mut settled = false;
-            for other in 0..facts.retirements.len {
-                self.budget.work(1)?;
-                settled = match self.workspace.retirement_fact(facts, other) {
-                    RetirementFact::Drained(drained) => {
-                        self.workspace.channel_cmp(self.budget, drained, channel)?
-                            == Ordering::Equal
-                    }
-                    RetirementFact::Sent {
-                        channel: earlier, ..
-                    } => {
-                        other < index
-                            && self.workspace.channel_cmp(self.budget, earlier, channel)?
-                                == Ordering::Equal
-                    }
-                };
-                if settled {
-                    break;
-                }
+            if !self.send_settled(facts, index, channel)? {
+                self.report_unsettled_send(facts, channel, close, operation)?;
             }
-            if settled {
-                continue;
-            }
-            let Some(param) = self.world.fn_info(close).params.first() else {
-                return Err(self.budget.stop_error(CompilerError::Invalidated));
-            };
-            let channel_name = self.channel_name(channel);
-            let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
-                retire::diagnostic(
-                    self.budget,
-                    Severity::Error,
-                    "nondeterministic-scope",
-                    facts.scope.span(),
-                    format_args!(
-                        "a `{payload}` left in {channel_name} is closed by whichever task drops \
-                         the channel last"
-                    ),
-                )
-            })?;
-            let diagnostic = self.add_label(
-                diagnostic,
-                facts.module,
-                operation,
-                format_args!("sent here: drain the channel before the scope ends"),
-            )?;
-            self.push_diagnostic(facts.module, diagnostic)?;
         }
         self.budget.poll()
+    }
+
+    fn send_settled(
+        &self,
+        facts: ScopeFacts,
+        index: usize,
+        channel: ChannelId,
+    ) -> Result<bool, CompilerError> {
+        for other in 0..facts.retirements.len {
+            self.budget.work(1)?;
+            let settles = match self.workspace.retirement_fact(facts, other) {
+                RetirementFact::Drained(drained) => {
+                    self.workspace.channel_cmp(self.budget, drained, channel)? == Ordering::Equal
+                }
+                RetirementFact::Sent {
+                    channel: earlier, ..
+                } => {
+                    other < index
+                        && self.workspace.channel_cmp(self.budget, earlier, channel)?
+                            == Ordering::Equal
+                }
+            };
+            if settles {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn report_unsettled_send(
+        &mut self,
+        facts: ScopeFacts,
+        channel: ChannelId,
+        close: FnId,
+        operation: Site,
+    ) -> Result<(), CompilerError> {
+        let Some(param) = self.world.fn_info(close).params.first() else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let channel_name = self.channel_name(channel);
+        let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
+            retire::diagnostic(
+                self.budget,
+                Severity::Error,
+                "nondeterministic-scope",
+                facts.scope.span(),
+                format_args!(
+                    "a `{payload}` left in {channel_name} is closed by whichever task drops \
+                     the channel last"
+                ),
+            )
+        })?;
+        let diagnostic = self.add_label(
+            diagnostic,
+            facts.module,
+            operation,
+            format_args!("sent here: drain the channel before the scope ends"),
+        )?;
+        self.push_diagnostic(facts.module, diagnostic)
     }
 
     fn received_channel(

@@ -147,51 +147,62 @@ impl<'world> Solver<'world> {
             self.push_roots(budget, world, dependent)?;
             while let Some(ty) = pop_fixed(budget, &mut self.pending)? {
                 budget.work(1)?;
-                match ty {
-                    Ty::List(inner)
-                    | Ty::Set(inner)
-                    | Ty::Deque(inner)
-                    | Ty::Heap(inner)
-                    | Ty::Task(inner) => self.push_pending(budget, inner)?,
-                    Ty::Map(key, value) => {
-                        self.push_pending(budget, value)?;
-                        self.push_pending(budget, key)?;
-                    }
-                    Ty::Tuple(parts) => {
-                        for part in parts.iter().rev() {
-                            self.push_pending(budget, part)?;
-                        }
-                    }
-                    Ty::Struct(_, args) | Ty::Enum(_, args) => {
-                        let dependency = nominal_shape(budget, world, ty)?;
-                        self.push_edge(
-                            budget,
-                            Edge {
-                                dependency,
-                                dependent,
-                            },
-                        )?;
-                        for arg in args.iter().rev() {
-                            self.push_pending(budget, arg)?;
-                        }
-                    }
-                    Ty::Chan(_)
-                    | Ty::Fn(..)
-                    | Ty::Param(_)
-                    | Ty::Var(_)
-                    | Ty::Error
-                    | Ty::Never
-                    | Ty::Int
-                    | Ty::Float
-                    | Ty::Fixed(_)
-                    | Ty::Raw(_)
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Bytes => {}
-                }
+                self.collect_type_edges(budget, world, dependent, ty)?;
             }
         }
         budget.poll()
+    }
+
+    fn collect_type_edges(
+        &mut self,
+        budget: &dyn Budget,
+        world: &'world World,
+        dependent: usize,
+        ty: &'world Ty,
+    ) -> Result<(), CompilerError> {
+        match ty {
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Deque(inner)
+            | Ty::Heap(inner)
+            | Ty::Task(inner) => self.push_pending(budget, inner)?,
+            Ty::Map(key, value) => {
+                self.push_pending(budget, value)?;
+                self.push_pending(budget, key)?;
+            }
+            Ty::Tuple(parts) => {
+                for part in parts.iter().rev() {
+                    self.push_pending(budget, part)?;
+                }
+            }
+            Ty::Struct(_, args) | Ty::Enum(_, args) => {
+                let dependency = nominal_shape(budget, world, ty)?;
+                self.push_edge(
+                    budget,
+                    Edge {
+                        dependency,
+                        dependent,
+                    },
+                )?;
+                for arg in args.iter().rev() {
+                    self.push_pending(budget, arg)?;
+                }
+            }
+            Ty::Chan(_)
+            | Ty::Fn(..)
+            | Ty::Param(_)
+            | Ty::Var(_)
+            | Ty::Error
+            | Ty::Never
+            | Ty::Int
+            | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes => {}
+        }
+        Ok(())
     }
 
     fn canonicalize_edges(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {

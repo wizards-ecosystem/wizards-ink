@@ -406,55 +406,33 @@ impl<T: Copy> Plan<T> {
             let last = frame.depth + 1 == LEVELS;
             match frame.stage {
                 UpdateStage::BuildZero => {
-                    if frame.start == frame.split {
-                        stack.values[index].zero = PlanChild::existing(frame.old.zero);
-                        stack.values[index].stage = UpdateStage::BuildOne;
-                    } else if last {
-                        let value = updates
-                            .get(frame.start)
-                            .map(|update| update.1)
-                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                        stack.values[index].zero = self.push_leaf(budget, value)?;
+                    let child = UpdateSubtree {
+                        old: frame.old.zero,
+                        depth: frame.depth + 1,
+                        start: frame.start,
+                        end: frame.split,
+                    };
+                    if let Some(planned) = self.plan_settled_child(budget, updates, last, child)? {
+                        stack.values[index].zero = planned;
                         stack.values[index].stage = UpdateStage::BuildOne;
                     } else {
                         stack.values[index].stage = UpdateStage::WaitForZero;
-                        stack.push(
-                            budget,
-                            trie,
-                            updates,
-                            UpdateSubtree {
-                                old: frame.old.zero,
-                                depth: frame.depth + 1,
-                                start: frame.start,
-                                end: frame.split,
-                            },
-                        )?;
+                        stack.push(budget, trie, updates, child)?;
                     }
                 }
                 UpdateStage::BuildOne => {
-                    if frame.split == frame.end {
-                        stack.values[index].one = PlanChild::existing(frame.old.one);
-                        stack.values[index].stage = UpdateStage::Complete;
-                    } else if last {
-                        let value = updates
-                            .get(frame.split)
-                            .map(|update| update.1)
-                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                        stack.values[index].one = self.push_leaf(budget, value)?;
+                    let child = UpdateSubtree {
+                        old: frame.old.one,
+                        depth: frame.depth + 1,
+                        start: frame.split,
+                        end: frame.end,
+                    };
+                    if let Some(planned) = self.plan_settled_child(budget, updates, last, child)? {
+                        stack.values[index].one = planned;
                         stack.values[index].stage = UpdateStage::Complete;
                     } else {
                         stack.values[index].stage = UpdateStage::WaitForOne;
-                        stack.push(
-                            budget,
-                            trie,
-                            updates,
-                            UpdateSubtree {
-                                old: frame.old.one,
-                                depth: frame.depth + 1,
-                                start: frame.split,
-                                end: frame.end,
-                            },
-                        )?;
+                        stack.push(budget, trie, updates, child)?;
                     }
                 }
                 UpdateStage::Complete => {
@@ -469,6 +447,26 @@ impl<T: Copy> Plan<T> {
                 }
             }
         }
+    }
+
+    fn plan_settled_child(
+        &mut self,
+        budget: &dyn Budget,
+        updates: &[(u32, T)],
+        last: bool,
+        child: UpdateSubtree,
+    ) -> Result<Option<PlanChild>, CompilerError> {
+        if child.start == child.end {
+            return Ok(Some(PlanChild::existing(child.old)));
+        }
+        if !last {
+            return Ok(None);
+        }
+        let value = updates
+            .get(child.start)
+            .map(|update| update.1)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        self.push_leaf(budget, value).map(Some)
     }
 
     fn remap<const N: usize>(

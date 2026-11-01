@@ -57,43 +57,57 @@ impl Checker<'_, '_> {
                     expr = base;
                 }
                 ExprKind::Index { base, index } => {
-                    self.budget.lookup(4)?;
-                    match self.tables(module).index_kind.get(&expr) {
-                        Some(IndexKind::ListIndex | IndexKind::MapKey) => {
-                            let key = self.index_key(module, index);
-                            path = self.workspace.path_prepend(
-                                self.budget,
-                                Projection::Element(key),
-                                path,
-                            )?;
-                        }
-                        Some(IndexKind::ListSlice) => {
-                            match self.workspace.path_first(path) {
-                                Some(Projection::Element(_)) => {
-                                    path = self.workspace.path_tail(path);
-                                }
-                                None => {
-                                    *value = self.workspace.value_projected(
-                                        self.budget,
-                                        *value,
-                                        Projection::ANY_ELEMENT,
-                                    )?;
-                                }
-                                _ => return Ok(None),
-                            }
-                            path = self.workspace.path_prepend(
-                                self.budget,
-                                Projection::ANY_ELEMENT,
-                                path,
-                            )?;
-                        }
-                        None => return Ok(None),
-                    }
+                    let Some(indexed) =
+                        self.indexed_place_path(module, expr, index, path, value)?
+                    else {
+                        return Ok(None);
+                    };
+                    path = indexed;
                     expr = base;
                 }
                 _ => return Ok(None),
             }
         }
+    }
+
+    fn indexed_place_path(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        index: ExprId,
+        path: PathId,
+        value: &mut ValueId,
+    ) -> Result<Option<PathId>, CompilerError> {
+        self.budget.lookup(4)?;
+        match self.tables(module).index_kind.get(&expr) {
+            Some(IndexKind::ListIndex | IndexKind::MapKey) => {
+                let key = self.index_key(module, index);
+                self.workspace
+                    .path_prepend(self.budget, Projection::Element(key), path)
+                    .map(Some)
+            }
+            Some(IndexKind::ListSlice) => self.sliced_place_path(path, value),
+            None => Ok(None),
+        }
+    }
+
+    fn sliced_place_path(
+        &mut self,
+        mut path: PathId,
+        value: &mut ValueId,
+    ) -> Result<Option<PathId>, CompilerError> {
+        match self.workspace.path_first(path) {
+            Some(Projection::Element(_)) => path = self.workspace.path_tail(path),
+            None => {
+                *value =
+                    self.workspace
+                        .value_projected(self.budget, *value, Projection::ANY_ELEMENT)?;
+            }
+            _ => return Ok(None),
+        }
+        self.workspace
+            .path_prepend(self.budget, Projection::ANY_ELEMENT, path)
+            .map(Some)
     }
 
     pub(super) fn bind_pattern(
@@ -171,40 +185,48 @@ impl Checker<'_, '_> {
             }
             ast::PatKind::Path {
                 args: Some(args), ..
-            } => {
-                self.budget.lookup(4)?;
-                match self.tables(module).pattern_resolutions.get(&pat) {
-                    Some(PatRes::Struct { fields, .. }) => {
-                        self.push_field_parts(fields, value, pending)?;
-                    }
-                    Some(PatRes::Variant {
-                        variant, fields, ..
-                    }) => {
-                        let variant = self.workspace.value_projected(
-                            self.budget,
-                            value,
-                            Projection::Variant(*variant),
-                        )?;
-                        self.push_field_parts(fields, variant, pending)?;
-                    }
-                    _ => {
-                        for arg in args.args.iter().rev() {
-                            self.budget.work(1)?;
-                            let value = self.workspace.value_unknown(self.budget)?;
-                            pending.push(
-                                self.budget,
-                                PatternStep {
-                                    pat: arg.pat,
-                                    value,
-                                },
-                            )?;
-                        }
-                    }
-                }
-            }
+            } => self.push_path_pattern_parts(module, pat, args, value, pending)?,
             _ => {}
         }
         Ok(())
+    }
+
+    fn push_path_pattern_parts(
+        &mut self,
+        module: ModuleId,
+        pat: PatId,
+        args: &ast::PatArgs,
+        value: ValueId,
+        pending: &mut Stack<PatternStep>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        match self.tables(module).pattern_resolutions.get(&pat) {
+            Some(PatRes::Struct { fields, .. }) => self.push_field_parts(fields, value, pending),
+            Some(PatRes::Variant {
+                variant, fields, ..
+            }) => {
+                let variant = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    Projection::Variant(*variant),
+                )?;
+                self.push_field_parts(fields, variant, pending)
+            }
+            _ => {
+                for arg in args.args.iter().rev() {
+                    self.budget.work(1)?;
+                    let value = self.workspace.value_unknown(self.budget)?;
+                    pending.push(
+                        self.budget,
+                        PatternStep {
+                            pat: arg.pat,
+                            value,
+                        },
+                    )?;
+                }
+                Ok(())
+            }
+        }
     }
 
     fn push_field_parts(
@@ -244,18 +266,12 @@ pub(super) fn ty_mentions_any_param(
             budget.work(1)?;
             match ty {
                 Ty::Param(index) => {
-                    for param in params {
-                        budget.work(1)?;
-                        if param == index {
-                            return Ok(true);
-                        }
+                    if param_listed(budget, params, *index)? {
+                        return Ok(true);
                     }
                 }
                 Ty::Tuple(parts) | Ty::Struct(_, parts) | Ty::Enum(_, parts) => {
-                    for part in parts.iter().rev() {
-                        budget.work(1)?;
-                        pending.push(budget, part)?;
-                    }
+                    push_types_reversed(budget, &mut pending, parts)?;
                 }
                 Ty::List(inner)
                 | Ty::Set(inner)
@@ -269,10 +285,7 @@ pub(super) fn ty_mentions_any_param(
                 }
                 Ty::Fn(arguments, result, _) => {
                     pending.push(budget, result)?;
-                    for argument in arguments.iter().rev() {
-                        budget.work(1)?;
-                        pending.push(budget, argument)?;
-                    }
+                    push_types_reversed(budget, &mut pending, arguments)?;
                 }
                 _ => {}
             }
@@ -305,17 +318,11 @@ pub(super) fn bind_type_arg<'template>(
                     Some(_) => {}
                 },
                 (Ty::Tuple(left), Ty::Tuple(right)) => {
-                    for pair in left.iter().zip(right).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left, right)?;
                 }
                 (Ty::Fn(left, left_result, _), Ty::Fn(right, right_result, _)) => {
                     pending.push(budget, (left_result, right_result))?;
-                    for pair in left.iter().zip(right).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left, right)?;
                 }
                 (Ty::List(left), Ty::List(right))
                 | (Ty::Set(left), Ty::Set(right))
@@ -330,16 +337,10 @@ pub(super) fn bind_type_arg<'template>(
                     pending.push(budget, (left_key, right_key))?;
                 }
                 (Ty::Struct(left, left_args), Ty::Struct(right, right_args)) if left == right => {
-                    for pair in left_args.iter().zip(right_args).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left_args, right_args)?;
                 }
                 (Ty::Enum(left, left_args), Ty::Enum(right, right_args)) if left == right => {
-                    for pair in left_args.iter().zip(right_args).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left_args, right_args)?;
                 }
                 _ => {}
             }
@@ -347,6 +348,41 @@ pub(super) fn bind_type_arg<'template>(
         Ok(found.map_or(BoundType::Missing, BoundType::Exact))
     })();
     pending.finish(budget, result)
+}
+
+fn param_listed(budget: &dyn Budget, params: &[u32], index: u32) -> Result<bool, CompilerError> {
+    for param in params {
+        budget.work(1)?;
+        if *param == index {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn push_types_reversed<'ty>(
+    budget: &dyn Budget,
+    pending: &mut Stack<&'ty Ty>,
+    types: &'ty [Ty],
+) -> Result<(), CompilerError> {
+    for ty in types.iter().rev() {
+        budget.work(1)?;
+        pending.push(budget, ty)?;
+    }
+    Ok(())
+}
+
+fn push_type_pairs<'ty>(
+    budget: &dyn Budget,
+    pending: &mut Stack<(&'ty Ty, &'ty Ty)>,
+    left: &'ty [Ty],
+    right: &'ty [Ty],
+) -> Result<(), CompilerError> {
+    for pair in left.iter().zip(right).rev() {
+        budget.work(1)?;
+        pending.push(budget, pair)?;
+    }
+    Ok(())
 }
 
 fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, CompilerError> {
@@ -370,19 +406,13 @@ fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, Compiler
                 (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
                     if left == right => {}
                 (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {
-                    for pair in left.iter().zip(right).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left, right)?;
                 }
                 (Ty::Fn(left, left_result, _), Ty::Fn(right, right_result, _))
                     if left.len() == right.len() =>
                 {
                     pending.push(budget, (left_result, right_result))?;
-                    for pair in left.iter().zip(right).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left, right)?;
                 }
                 (Ty::List(left), Ty::List(right))
                 | (Ty::Set(left), Ty::Set(right))
@@ -397,18 +427,12 @@ fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, Compiler
                 (Ty::Struct(left, left_args), Ty::Struct(right, right_args))
                     if left == right && left_args.len() == right_args.len() =>
                 {
-                    for pair in left_args.iter().zip(right_args).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left_args, right_args)?;
                 }
                 (Ty::Enum(left, left_args), Ty::Enum(right, right_args))
                     if left == right && left_args.len() == right_args.len() =>
                 {
-                    for pair in left_args.iter().zip(right_args).rev() {
-                        budget.work(1)?;
-                        pending.push(budget, pair)?;
-                    }
+                    push_type_pairs(budget, &mut pending, left_args, right_args)?;
                 }
                 _ => return Ok(false),
             }

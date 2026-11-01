@@ -337,13 +337,7 @@ impl Workspace<'_> {
                     if !covered {
                         return budget.work(1);
                     }
-                    covered = match self.bindings.get(budget, wide_root, key)? {
-                        Some(held) => {
-                            self.value_covers(budget, held.value, binding.value)?
-                                && self.callable_covers(budget, held.callable, binding.callable)?
-                        }
-                        None => true,
-                    };
+                    covered = self.binding_covered(budget, wide_root, key, binding)?;
                     Ok(())
                 })?;
         }
@@ -510,6 +504,20 @@ impl Workspace<'_> {
             capacity,
             permit,
         })
+    }
+
+    fn binding_covered(
+        &self,
+        budget: &dyn Budget,
+        wide_root: TrieRoot<Binding>,
+        key: u32,
+        binding: Binding,
+    ) -> Result<bool, CompilerError> {
+        let Some(held) = self.bindings.get(budget, wide_root, key)? else {
+            return Ok(true);
+        };
+        Ok(self.value_covers(budget, held.value, binding.value)?
+            && self.callable_covers(budget, held.callable, binding.callable)?)
     }
 
     fn publish_env(&mut self, prepared: PreparedEnv, record: EnvRecord) -> EnvId {

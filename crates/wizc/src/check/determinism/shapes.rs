@@ -3,7 +3,7 @@ mod solver;
 use crate::check::definitions::globals::AnalysisPass;
 use crate::check::transaction::{TransferredVec, retire};
 use crate::check::types::Ty;
-use crate::check::types::{EnumId, StructId};
+use crate::check::types::{EnumId, FnId, StructId};
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
@@ -319,6 +319,45 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
+    fn push_imprecise_cleanup(
+        &mut self,
+        ty: TypeRef<'budget>,
+        path: PathId,
+    ) -> Result<(), CompilerError> {
+        let closes = {
+            let ty = self.workspace.type_ref(ty);
+            self.world.cleanup_fns_in(self.budget, ty)?
+        };
+        let result = self.push_imprecise_leaves(&closes, path);
+        retire::finish(self.budget, closes, result)
+    }
+
+    fn push_imprecise_leaves(
+        &mut self,
+        closes: &[FnId],
+        path: PathId,
+    ) -> Result<(), CompilerError> {
+        if !closes.is_empty() {
+            let ty = RetirementPermit::new(self.budget, 1)?
+                .create(|| Ty::Error)
+                .into_inner();
+            let error_ty = self.workspace.push_type(self.budget, ty)?;
+            for close in closes {
+                self.budget.work(1)?;
+                self.workspace.push_cleanup_leaf(
+                    self.budget,
+                    CleanupLeaf {
+                        close: *close,
+                        path,
+                        ty: TypeRef::Stored(error_ty),
+                        imprecise: true,
+                    },
+                )?;
+            }
+        }
+        self.budget.poll()
+    }
+
     fn project_recursive(
         &mut self,
         step: ProjectStep<'budget>,
@@ -338,38 +377,7 @@ impl<'budget> Checker<'budget, '_> {
                 }
                 Ok(())
             }
-            Purpose::Cleanup => {
-                let closes = {
-                    let ty = self.workspace.type_ref(step.ty);
-                    self.world.cleanup_fns_in(self.budget, ty)?
-                };
-                let result = (|| {
-                    let error_ty = if closes.is_empty() {
-                        None
-                    } else {
-                        let ty = RetirementPermit::new(self.budget, 1)?
-                            .create(|| Ty::Error)
-                            .into_inner();
-                        Some(self.workspace.push_type(self.budget, ty)?)
-                    };
-                    for close in &closes {
-                        self.budget.work(1)?;
-                        self.workspace.push_cleanup_leaf(
-                            self.budget,
-                            CleanupLeaf {
-                                close: *close,
-                                path,
-                                ty: TypeRef::Stored(
-                                    error_ty.expect("an imprecise cleanup has an error type"),
-                                ),
-                                imprecise: true,
-                            },
-                        )?;
-                    }
-                    self.budget.poll()
-                })();
-                retire::finish(self.budget, closes, result)
-            }
+            Purpose::Cleanup => self.push_imprecise_cleanup(step.ty, path),
         }
     }
 }
@@ -529,50 +537,7 @@ fn formula_for<'roots>(
         let mut always = false;
         while let Some(ty) = pending.pop(budget)? {
             budget.work(1)?;
-            match ty {
-                Ty::Chan(_) | Ty::Var(_) | Ty::Error => always = true,
-                Ty::Param(index) => push_param(budget, &mut params, *index)?,
-                Ty::List(inner)
-                | Ty::Set(inner)
-                | Ty::Deque(inner)
-                | Ty::Heap(inner)
-                | Ty::Task(inner) => pending.push(budget, inner)?,
-                Ty::Map(key, value) => {
-                    pending.push(budget, value)?;
-                    pending.push(budget, key)?;
-                }
-                Ty::Tuple(parts) => {
-                    for part in parts.iter().rev() {
-                        budget.work(1)?;
-                        pending.push(budget, part)?;
-                    }
-                }
-                Ty::Struct(_, args) | Ty::Enum(_, args) => {
-                    let shape = match ty {
-                        Ty::Struct(id, _) => Shape::Struct(id.0 as usize),
-                        Ty::Enum(id, _) => Shape::Enum(id.0 as usize),
-                        _ => unreachable!("a nominal type has a nominal shape"),
-                    };
-                    let formula = workspace.formula(shape_id(budget, workspace, shape)?);
-                    always |= formula.always;
-                    for index in workspace.formula_params(formula).iter().rev() {
-                        budget.work(1)?;
-                        match args.get(*index as usize) {
-                            Some(arg) => pending.push(budget, arg)?,
-                            None => always = true,
-                        }
-                    }
-                }
-                Ty::Fn(..)
-                | Ty::Never
-                | Ty::Int
-                | Ty::Float
-                | Ty::Fixed(_)
-                | Ty::Raw(_)
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Bytes => {}
-            }
+            always |= formula_type_step(budget, workspace, ty, &mut pending, &mut params)?;
         }
         budget.poll()?;
         Ok(always)
@@ -587,6 +552,69 @@ fn formula_for<'roots>(
         Ok(always) => Ok(FormulaScratch { always, params }),
         Err(error) => Err(params.reject_in(budget, error)),
     }
+}
+
+fn formula_type_step<'roots>(
+    budget: &dyn Budget,
+    workspace: &Workspace<'_>,
+    ty: &'roots Ty,
+    pending: &mut Stack<&'roots Ty>,
+    params: &mut TransferredVec<u32>,
+) -> Result<bool, CompilerError> {
+    match ty {
+        Ty::Chan(_) | Ty::Var(_) | Ty::Error => return Ok(true),
+        Ty::Param(index) => push_param(budget, params, *index)?,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner) => {
+            pending.push(budget, inner)?
+        }
+        Ty::Map(key, value) => {
+            pending.push(budget, value)?;
+            pending.push(budget, key)?;
+        }
+        Ty::Tuple(parts) => {
+            for part in parts.iter().rev() {
+                budget.work(1)?;
+                pending.push(budget, part)?;
+            }
+        }
+        Ty::Struct(id, args) => {
+            let shape = Shape::Struct(id.0 as usize);
+            return push_nominal_args(budget, workspace, shape, args, pending);
+        }
+        Ty::Enum(id, args) => {
+            let shape = Shape::Enum(id.0 as usize);
+            return push_nominal_args(budget, workspace, shape, args, pending);
+        }
+        Ty::Fn(..)
+        | Ty::Never
+        | Ty::Int
+        | Ty::Float
+        | Ty::Fixed(_)
+        | Ty::Raw(_)
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes => {}
+    }
+    Ok(false)
+}
+
+fn push_nominal_args<'roots>(
+    budget: &dyn Budget,
+    workspace: &Workspace<'_>,
+    shape: Shape,
+    args: &'roots [Ty],
+    pending: &mut Stack<&'roots Ty>,
+) -> Result<bool, CompilerError> {
+    let formula = workspace.formula(shape_id(budget, workspace, shape)?);
+    let mut always = formula.always;
+    for index in workspace.formula_params(formula).iter().rev() {
+        budget.work(1)?;
+        match args.get(*index as usize) {
+            Some(arg) => pending.push(budget, arg)?,
+            None => always = true,
+        }
+    }
+    Ok(always)
 }
 
 fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
