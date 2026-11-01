@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::check::types::ModuleId;
@@ -151,7 +152,7 @@ impl fmt::Debug for EffectInfo {
             .field("children", &self.children)
             .field("declared", &self.declared)
             .field("owner", &self.owner)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -161,7 +162,7 @@ impl fmt::Debug for Effects {
             .debug_struct("Effects")
             .field("infos", &self.infos)
             .field("by_path", &self.by_path)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -172,7 +173,7 @@ impl Effects {
         meter.prepay_retirement(3)?;
         Ok(Self {
             infos: Vec::new(),
-            by_path: Default::default(),
+            by_path: HashMap::default(),
             infos_capacity: 0,
             paths_capacity: 0,
             path_hash_work: 0,

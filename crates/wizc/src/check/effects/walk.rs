@@ -129,7 +129,7 @@ impl<'budget> Walker<'budget> {
                     self.retire_effects(found)?;
                 }
                 Step::CallTarget(expr, callee, target) => {
-                    self.call_target(expr, callee, target, &mut pending)?
+                    self.call_target(expr, callee, target, &mut pending)?;
                 }
                 Step::Closure {
                     expr,
@@ -138,12 +138,11 @@ impl<'budget> Walker<'budget> {
                 } => {
                     self.pop_scope()?;
                     let found = std::mem::replace(&mut self.effects, outer);
-                    match position {
-                        Some(position) => self.place_fn_value(expr, position, found)?,
-                        None => {
-                            self.effects.absorb_in(self.budget, &found)?;
-                            self.retire_effects(found)?;
-                        }
+                    if let Some(position) = position {
+                        self.place_fn_value(expr, position, found)?;
+                    } else {
+                        self.effects.absorb_in(self.budget, &found)?;
+                        self.retire_effects(found)?;
                     }
                 }
                 Step::Deterministic { expr, outer } => {
@@ -169,7 +168,7 @@ impl<'budget> Walker<'budget> {
         pending.push(|| Step::Abandon(expression.span))?;
         match &expression.kind {
             ExprKind::Closure { body, .. } => {
-                self.schedule_closure(expr, *body, Some(position), pending)?
+                self.schedule_closure(expr, *body, Some(position), pending)?;
             }
             ExprKind::Name(_) if position == Position::Inout => self.lend_slot(expr)?,
             ExprKind::Name(_) => {
@@ -227,7 +226,6 @@ impl<'budget> Walker<'budget> {
             ExprKind::Hole | ExprKind::Missing(_) => {
                 self.schedule_unknown(expr, position, &expression.kind, pending)?;
             }
-            ExprKind::Break | ExprKind::Continue => {}
             ExprKind::Return(value) => {
                 if let Some(value) = value {
                     pending.push_value(*value)?;
@@ -247,22 +245,13 @@ impl<'budget> Walker<'budget> {
                         .map(|&element| Step::Expr(element, Position::Value)),
                 )?;
             }
-            ExprKind::MapLit(entries) => {
-                for &(key, value) in entries.iter().rev() {
-                    self.budget.work(1)?;
-                    pending.push_value(value)?;
-                    pending.push_value(key)?;
-                }
-            }
-            ExprKind::Str(parts) => {
-                for part in parts.iter().rev() {
-                    self.budget.work(1)?;
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        pending.push_value(*expr)?;
-                    }
-                }
-            }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => {}
+            ExprKind::MapLit(entries) => self.schedule_map_entries(entries, pending)?,
+            ExprKind::Str(parts) => self.schedule_holes(parts, pending)?,
+            ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_) => {}
         }
         Ok(())
     }
@@ -293,14 +282,11 @@ impl<'budget> Walker<'budget> {
                     }
                     _ => None,
                 };
-                match slot {
-                    Some((scope, slot)) => {
-                        pending.push(|| Step::Expr(*value, Position::Bind(scope, slot)))?
-                    }
-                    None => {
-                        pending.push_value(*value)?;
-                        pending.push_value(*target)?;
-                    }
+                if let Some((scope, slot)) = slot {
+                    pending.push(|| Step::Expr(*value, Position::Bind(scope, slot)))?;
+                } else {
+                    pending.push_value(*value)?;
+                    pending.push_value(*target)?;
                 }
             }
             StmtKind::Expr(expr) => pending.push_value(*expr)?,
@@ -656,6 +642,33 @@ impl<'budget> Walker<'budget> {
             pending.push(|| Step::Deterministic { expr, outer })?;
         }
         pending.push_value(body)
+    }
+
+    fn schedule_map_entries(
+        &self,
+        entries: &[(ExprId, ExprId)],
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        for &(key, value) in entries.iter().rev() {
+            self.budget.work(1)?;
+            pending.push_value(value)?;
+            pending.push_value(key)?;
+        }
+        Ok(())
+    }
+
+    fn schedule_holes(
+        &self,
+        parts: &[ast::StrPart],
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        for part in parts.iter().rev() {
+            self.budget.work(1)?;
+            if let ast::StrPart::Hole { expr, .. } = part {
+                pending.push_value(*expr)?;
+            }
+        }
+        Ok(())
     }
 
     fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {

@@ -85,7 +85,9 @@ impl<'budget> Walk<'budget> {
             path.finish(self.budget)?;
         }
         let tuple = matches!(self.expr_kind(target)?, ExprKind::Tuple(_));
-        let source = if !tuple {
+        let source = if tuple {
+            source
+        } else {
             if let Some((value, path)) = source {
                 work.push(|| Frame::AssignDelivered {
                     target,
@@ -94,8 +96,6 @@ impl<'budget> Walk<'budget> {
                 })?;
             }
             None
-        } else {
-            source
         };
         match self.expr_kind(target)? {
             ExprKind::Field { base, .. } => {
@@ -121,38 +121,52 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Expr(*index, Use::Value))?;
                 work.push(|| Frame::Expr(*base, Use::Borrow))?;
             }
-            ExprKind::Tuple(targets) => {
-                for (index, target) in targets.iter().enumerate().rev() {
-                    self.budget.work(1)?;
-                    self.budget.lookup(4)?;
-                    let gives_linear = self.linear_entry(*target)?.is_some();
-                    let child_source = match &source {
-                        Some((value, path)) => {
-                            let mut child = Path::new(self.budget)?;
-                            for component in path.as_slice() {
-                                self.budget.work(1)?;
-                                child.push(self.budget, *component)?;
-                            }
-                            child.push(
-                                self.budget,
-                                u32::try_from(index).map_err(|_| self.budget.overflow_error())?,
-                            )?;
-                            Some((*value, child))
-                        }
-                        None => None,
-                    };
-                    work.push(|| Frame::AssignTarget {
-                        target: *target,
-                        gives_linear,
-                        source: child_source,
-                    })?;
-                }
-                if let Some((_, path)) = source {
-                    path.finish(self.budget)?;
-                }
-            }
+            ExprKind::Tuple(targets) => self.start_tuple_assignment(targets, source, work)?,
             _ => {}
         }
         Ok(())
+    }
+
+    fn start_tuple_assignment(
+        &mut self,
+        targets: &[ExprId],
+        source: Option<(ExprId, Path)>,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        for (index, target) in targets.iter().enumerate().rev() {
+            self.budget.work(1)?;
+            self.budget.lookup(4)?;
+            let gives_linear = self.linear_entry(*target)?.is_some();
+            let child_source = self.tuple_element_source(source.as_ref(), index)?;
+            work.push(|| Frame::AssignTarget {
+                target: *target,
+                gives_linear,
+                source: child_source,
+            })?;
+        }
+        if let Some((_, path)) = source {
+            path.finish(self.budget)?;
+        }
+        Ok(())
+    }
+
+    fn tuple_element_source(
+        &self,
+        source: Option<&(ExprId, Path)>,
+        index: usize,
+    ) -> Result<Option<(ExprId, Path)>> {
+        let Some((value, path)) = source else {
+            return Ok(None);
+        };
+        let mut child = Path::new(self.budget)?;
+        for component in path.as_slice() {
+            self.budget.work(1)?;
+            child.push(self.budget, *component)?;
+        }
+        child.push(
+            self.budget,
+            u32::try_from(index).map_err(|_| self.budget.overflow_error())?,
+        )?;
+        Ok(Some((*value, child)))
     }
 }

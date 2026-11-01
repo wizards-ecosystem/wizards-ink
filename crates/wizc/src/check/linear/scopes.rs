@@ -286,10 +286,10 @@ impl<'budget> Walk<'budget> {
             push_drop(self.budget, &mut drops, self.admit_drop(*slot, status)?)?;
         }
         reverse(self.budget, &mut drops)?;
-        if !drops.is_empty() {
-            self.drops.append(self.budget, at, drops)?;
-        } else {
+        if drops.is_empty() {
             retire::finish(self.budget, drops, Ok(()))?;
+        } else {
+            self.drops.append(self.budget, at, drops)?;
         }
         for slot in slots {
             self.budget.work(1)?;
@@ -401,10 +401,10 @@ impl<'budget> Walk<'budget> {
             return owned_vec(self.budget);
         }
         reverse(self.budget, &mut live)?;
-        if !live.is_empty() {
-            self.drops.append(self.budget, at, live)?;
-        } else {
+        if live.is_empty() {
             retire::finish(self.budget, live, Ok(()))?;
+        } else {
+            self.drops.append(self.budget, at, live)?;
         }
         self.budget.sort(
             u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,

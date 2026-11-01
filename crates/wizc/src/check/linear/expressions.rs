@@ -45,14 +45,10 @@ impl<'budget> Walk<'budget> {
                 ..
             } => self.start_method_call(expr, *base, args, *optional, work)?,
             ExprKind::Call { callee, args, .. } => {
-                self.lint_send(expr)?;
-                work.push(|| Frame::Writebacks(expr))?;
-                work.push(|| Frame::Discard(*callee, span))?;
-                work.push(|| Frame::Arguments(expr, args))?;
-                work.push(|| Frame::Expr(*callee, Use::Borrow))?;
+                self.start_call(expr, *callee, args, span, work)?;
             }
             ExprKind::Index { base, index } => {
-                self.start_index(expr, *base, *index, span, as_place, work)?
+                self.start_index(expr, *base, *index, span, as_place, work)?;
             }
             ExprKind::Range { start, end, .. } => work.aggregate(&[*start, *end])?,
             ExprKind::Unary { operand, .. } => {
@@ -80,17 +76,11 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Block(block) => self.start_block(block, span, work)?,
             ExprKind::Closure { params, body, .. } => {
-                self.start_closure(expr, params, *body, span, work)?
+                self.start_closure(expr, params, *body, span, work)?;
             }
             ExprKind::Break => self.start_loop_exit(true, span, work)?,
             ExprKind::Continue => self.start_loop_exit(false, span, work)?,
-            ExprKind::Return(value) => {
-                work.push(|| Frame::Flow(Flow::Diverged))?;
-                work.push(|| Frame::Drops(span))?;
-                if let Some(value) = value {
-                    work.consumed(*value)?;
-                }
-            }
+            ExprKind::Return(value) => start_return(*value, span, work)?,
             ExprKind::Try(inner) => {
                 work.push(|| Frame::Drops(span))?;
                 work.consumed(*inner)?;
@@ -167,25 +157,18 @@ impl<'budget> Walk<'budget> {
                 if !as_place {
                     self.read_path(slot, path.as_slice(), span)?;
                 }
-                path.finish(self.budget)?;
+                return path.finish(self.budget);
             }
-            Some((PlaceRoot::Capture, path)) => {
-                path.finish(self.budget)?;
-                work.push(|| Frame::Expr(base, if as_place { Use::Place } else { Use::Borrow }))?;
-            }
-            None => {
-                if linear && !as_place {
-                    self.report_fixit(
-                                "linear-element-copy",
-                                span,
-                                "this field access cannot transfer its linear result out of the containing value",
-                                "bind the containing value, then move a direct field, or decompose it with a pattern",
-                            )?;
-                }
-                work.push(|| Frame::Expr(base, if as_place { Use::Place } else { Use::Borrow }))?;
-            }
+            Some((PlaceRoot::Capture, path)) => path.finish(self.budget)?,
+            None if linear && !as_place => self.report_fixit(
+                "linear-element-copy",
+                span,
+                "this field access cannot transfer its linear result out of the containing value",
+                "bind the containing value, then move a direct field, or decompose it with a pattern",
+            )?,
+            None => {}
         }
-        Ok(())
+        work.push(|| Frame::Expr(base, if as_place { Use::Place } else { Use::Borrow }))
     }
 
     fn start_method_call(
@@ -218,6 +201,21 @@ impl<'budget> Walk<'budget> {
         };
         work.push(|| Frame::Expr(base, usage))?;
         Ok(())
+    }
+
+    fn start_call(
+        &mut self,
+        expr: ExprId,
+        callee: ExprId,
+        args: &'budget [ast::Arg],
+        span: Span,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        self.lint_send(expr)?;
+        work.push(|| Frame::Writebacks(expr))?;
+        work.push(|| Frame::Discard(callee, span))?;
+        work.push(|| Frame::Arguments(expr, args))?;
+        work.push(|| Frame::Expr(callee, Use::Borrow))
     }
 
     fn start_index(
@@ -500,6 +498,15 @@ fn start_binary(
             work.push(|| Frame::Expr(rhs, Use::Value))?;
         }
         work.push(|| Frame::Expr(lhs, Use::Value))?;
+    }
+    Ok(())
+}
+
+fn start_return(value: Option<ExprId>, span: Span, work: &mut Work<'_>) -> Result<()> {
+    work.push(|| Frame::Flow(Flow::Diverged))?;
+    work.push(|| Frame::Drops(span))?;
+    if let Some(value) = value {
+        work.consumed(value)?;
     }
     Ok(())
 }

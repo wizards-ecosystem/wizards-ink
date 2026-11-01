@@ -527,65 +527,21 @@ impl<'budget> Walk<'budget> {
         let bounds = self.assumed.unwrap_or(self.bounds);
         let mut pending: Vec<(Vec<u32>, Ty)> = owned_vec(self.budget)?;
         let mut capacity = 0;
-        let mut push = |pending: &mut Vec<(Vec<u32>, Ty)>,
-                        parent: &[u32],
-                        index: Option<usize>,
-                        ty: Ty|
-         -> Result<()> {
-            let mut part = owned_vec(self.budget)?;
-            let mut part_capacity = 0;
-            reserve_vec(self.budget, &mut part, &mut part_capacity, parent.len() + 1)?;
-            self.budget
-                .work(u64::try_from(parent.len()).map_err(|_| self.budget.overflow_error())?)?;
-            part.extend_from_slice(parent);
-            if let Some(index) = index {
-                part.push(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
-            }
-            reserve_vec(self.budget, pending, &mut capacity, pending.len() + 1)?;
-            pending.push((part, ty));
-            Ok(())
-        };
         let result = (|| {
-            push(&mut pending, &[], None, root.copy_in(self.budget)?)?;
+            let root = root.copy_in(self.budget)?;
+            self.push_part(&mut pending, &mut capacity, &[], None, root)?;
             while let Some((part, ty)) = pending.pop() {
                 self.budget.work(1)?;
                 let shared = part.len().min(path.len());
                 self.budget
                     .work(u64::try_from(shared).map_err(|_| self.budget.overflow_error())?)?;
-                let live_leaf = if part[..shared] != path[..shared] {
-                    false
-                } else if part.len() < path.len()
-                    || !(moved.covers(self.budget, &part)?
-                        || !self
-                            .world
-                            .is_linear_in(self.budget, self.module, &ty, bounds)?)
-                {
-                    match &ty {
-                        Ty::Struct(id, args) if !self.world.struct_info(*id).resource => {
-                            for (index, (_, field)) in
-                                self.world.struct_info(*id).fields.iter().enumerate()
-                            {
-                                let field = field.instantiate_in(args, self.budget)?;
-                                push(&mut pending, &part, Some(index), field)?;
-                            }
-                            false
-                        }
-                        Ty::Tuple(elems) => {
-                            for (index, element) in elems.iter().enumerate() {
-                                push(
-                                    &mut pending,
-                                    &part,
-                                    Some(index),
-                                    element.copy_in(self.budget)?,
-                                )?;
-                            }
-                            false
-                        }
-                        _ => true,
-                    }
-                } else {
-                    false
-                };
+                let live_leaf = part[..shared] == path[..shared]
+                    && (part.len() < path.len()
+                        || (!moved.covers(self.budget, &part)?
+                            && self
+                                .world
+                                .is_linear_in(self.budget, self.module, &ty, bounds)?))
+                    && self.queue_parts_unless_leaf(&mut pending, &mut capacity, &part, &ty)?;
                 retire::finish(self.budget, (part, ty), Ok(()))?;
                 if live_leaf {
                     return Ok(false);
@@ -594,6 +550,54 @@ impl<'budget> Walk<'budget> {
             Ok(true)
         })();
         retire::finish(self.budget, pending, result)
+    }
+
+    fn push_part(
+        &self,
+        pending: &mut Vec<(Vec<u32>, Ty)>,
+        capacity: &mut u64,
+        parent: &[u32],
+        index: Option<usize>,
+        ty: Ty,
+    ) -> Result<()> {
+        let mut part = owned_vec(self.budget)?;
+        let mut part_capacity = 0;
+        reserve_vec(self.budget, &mut part, &mut part_capacity, parent.len() + 1)?;
+        self.budget
+            .work(u64::try_from(parent.len()).map_err(|_| self.budget.overflow_error())?)?;
+        part.extend_from_slice(parent);
+        if let Some(index) = index {
+            part.push(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
+        }
+        reserve_vec(self.budget, pending, capacity, pending.len() + 1)?;
+        pending.push((part, ty));
+        Ok(())
+    }
+
+    fn queue_parts_unless_leaf(
+        &self,
+        pending: &mut Vec<(Vec<u32>, Ty)>,
+        capacity: &mut u64,
+        part: &[u32],
+        ty: &Ty,
+    ) -> Result<bool> {
+        match ty {
+            Ty::Struct(id, args) if !self.world.struct_info(*id).resource => {
+                for (index, (_, field)) in self.world.struct_info(*id).fields.iter().enumerate() {
+                    let field = field.instantiate_in(args, self.budget)?;
+                    self.push_part(pending, capacity, part, Some(index), field)?;
+                }
+                Ok(false)
+            }
+            Ty::Tuple(elems) => {
+                for (index, element) in elems.iter().enumerate() {
+                    let element = element.copy_in(self.budget)?;
+                    self.push_part(pending, capacity, part, Some(index), element)?;
+                }
+                Ok(false)
+            }
+            _ => Ok(true),
+        }
     }
 }
 

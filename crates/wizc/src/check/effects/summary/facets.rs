@@ -34,7 +34,7 @@ impl FacetSet {
         Iter { bits: self.bits }
     }
     pub fn contains(&self, value: &BehaviorFacet) -> bool {
-        ordinary(self.contains_for(&Ordinary, value))
+        ordinary(self.contains_for(&Ordinary, *value))
     }
     pub fn insert(&mut self, value: BehaviorFacet) -> bool {
         ordinary(self.insert_for(&Ordinary, value))
@@ -50,7 +50,7 @@ impl FacetSet {
     pub(in crate::check::effects) fn contains_in(
         &self,
         budget: &dyn Budget,
-        value: &BehaviorFacet,
+        value: BehaviorFacet,
     ) -> Result<bool, CompilerError> {
         self.contains_for(&Controlled(budget), value)
     }
@@ -64,10 +64,10 @@ impl FacetSet {
     pub(super) fn contains_for<M: Materializer>(
         &self,
         meter: &M,
-        value: &BehaviorFacet,
+        value: BehaviorFacet,
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
-        let contains = self.bits & bit(*value) != 0;
+        let contains = self.bits & bit(value) != 0;
         meter.poll()?;
         Ok(contains)
     }

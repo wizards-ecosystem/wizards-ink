@@ -425,7 +425,9 @@ fn wake(
     let Some(&is_queued) = queued.get(index) else {
         return Err(budget.stop_error(CompilerError::Invalidated));
     };
-    if !is_queued {
+    if is_queued {
+        budget.poll()?;
+    } else {
         reserve_next(budget, queue, capacity)?;
         budget.work(2)?;
         budget.nodes(1)?;
@@ -433,8 +435,6 @@ fn wake(
         budget.poll()?;
         queue.push(index);
         queued[index] = true;
-    } else {
-        budget.poll()?;
     }
     Ok(())
 }
@@ -841,16 +841,15 @@ fn publish_functions(
         budget.work(1)?;
         budget.poll()?;
         let definition = Definition::Function(function_id(budget, index)?);
-        let body = match bodies[index].take() {
-            Some(body) => retain_body(budget, pass.as_deref_mut(), definition, body, analysis)?,
-            None => {
-                let candidate = candidates[index]
-                    .take()
-                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                pass.as_deref_mut()
-                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-                    .effects_reuse(budget, definition, candidate)?
-            }
+        let body = if let Some(body) = bodies[index].take() {
+            retain_body(budget, pass.as_deref_mut(), definition, body, analysis)?
+        } else {
+            let candidate = candidates[index]
+                .take()
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            pass.as_deref_mut()
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+                .effects_reuse(budget, definition, candidate)?
         };
         erased |= publish_body(
             budget,

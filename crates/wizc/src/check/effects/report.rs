@@ -163,7 +163,7 @@ impl Walker<'_> {
         }
         if found
             .facets
-            .contains_in(self.budget, &BehaviorFacet::Terminate)?
+            .contains_in(self.budget, BehaviorFacet::Terminate)?
         {
             self.emit_text(
                 "deterministic-termination",
@@ -173,7 +173,7 @@ impl Walker<'_> {
         }
         if found
             .facets
-            .contains_in(self.budget, &BehaviorFacet::Nondeterministic)?
+            .contains_in(self.budget, BehaviorFacet::Nondeterministic)?
         {
             self.emit_text(
                 "nondeterministic-scope",
@@ -203,15 +203,6 @@ impl Walker<'_> {
         }
         retire_names(self.budget, forbidden)?;
         self.budget.poll()
-    }
-
-    fn report_span(&self, expr: ExprId) -> Result<Option<Span>, CompilerError> {
-        if !self.report {
-            self.budget.poll()?;
-            return Ok(None);
-        }
-        self.budget.work(1)?;
-        Ok(Some(self.ast().expr(expr).span))
     }
 
     fn emit_at(
@@ -248,17 +239,14 @@ impl Walker<'_> {
             || materialize::copy_text(self.budget, text),
         )
     }
-}
 
-fn unknown_authority_source(kind: &ExprKind) -> &'static str {
-    match kind {
-        ExprKind::Hole => "a `???` hole",
-        ExprKind::Missing(_) => "source the parser could not read",
-        ExprKind::Closure { .. } => {
-            "a closure whose body reaches a `???` hole or a call nothing resolves"
+    fn report_span(&self, expr: ExprId) -> Result<Option<Span>, CompilerError> {
+        if !self.report {
+            self.budget.poll()?;
+            return Ok(None);
         }
-        ExprKind::Call { .. } | ExprKind::MethodCall { .. } => "a call nothing resolves",
-        _ => "a value whose authority nothing resolves",
+        self.budget.work(1)?;
+        Ok(Some(self.ast().expr(expr).span))
     }
 }
 
@@ -309,6 +297,18 @@ fn row_effects(budget: &dyn Budget, row: &EffectRow) -> Result<EffectSet, Compil
         effects.insert_in(budget, effect)?;
     }
     Ok(effects)
+}
+
+fn unknown_authority_source(kind: &ExprKind) -> &'static str {
+    match kind {
+        ExprKind::Hole => "a `???` hole",
+        ExprKind::Missing(_) => "source the parser could not read",
+        ExprKind::Closure { .. } => {
+            "a closure whose body reaches a `???` hole or a call nothing resolves"
+        }
+        ExprKind::Call { .. } | ExprKind::MethodCall { .. } => "a call nothing resolves",
+        _ => "a value whose authority nothing resolves",
+    }
 }
 
 fn forbidden_names<'world>(

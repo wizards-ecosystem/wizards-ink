@@ -227,11 +227,11 @@ impl<'budget> Walker<'budget> {
                 if self.report {
                     self.budget.work(1)?;
                     let found = &self.analysis.fns[id.0 as usize];
-                    let polymorphic = if !found.params.is_empty() {
-                        true
-                    } else {
+                    let polymorphic = if found.params.is_empty() {
                         self.budget.work(1)?;
                         !found.cleanup_params.is_empty()
+                    } else {
+                        true
                     };
                     if polymorphic {
                         self.budget.work(1)?;
@@ -443,46 +443,7 @@ impl<'budget> Walker<'budget> {
         found: FnEffects,
     ) -> Result<(), CompilerError> {
         if !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
-            let row = self.flow_row(expr, position)?;
-            let stored = match &row {
-                Some(Row::Uses(allowed)) => {
-                    self.hold_to_row(expr, &found, allowed)?;
-                    true
-                }
-                Some(Row::Var(var)) => {
-                    self.slots_grew |= self.slots.absorb_row_in(self.budget, *var, &found)?;
-                    false
-                }
-                Some(Row::Forwarded) | None => false,
-            };
-            match position {
-                Position::PolyArg | Position::Callee => {
-                    self.effects.absorb_in(self.budget, &found)?;
-                }
-                Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
-                    self.budget.work(1)?;
-                    let key = (self.scopes[scope].body, slot);
-                    self.slots_grew |= self.slots.absorb_in(self.budget, key, &found)?;
-                }
-                Position::Constant | Position::Inout => {}
-                Position::Value | Position::Flow(_) => {
-                    if row.is_none() && !found.is_authority_free_in(self.budget)? {
-                        self.erased = true;
-                        self.report_escape(expr, &found)?;
-                    } else if stored {
-                        for effect in found.ground.iter() {
-                            self.budget.work(1)?;
-                            self.effects.origins.insert_in(
-                                self.budget,
-                                CaptureOrigin {
-                                    effect,
-                                    provenance: CaptureProvenance::Retained,
-                                },
-                            )?;
-                        }
-                    }
-                }
-            }
+            self.flow_fn_value(expr, position, &found)?;
         }
         self.retire_effects(found)
     }
@@ -640,6 +601,64 @@ impl<'budget> Walker<'budget> {
         Ok((info.public && !info.declared_effects.is_empty()).then_some(id))
     }
 
+    fn flow_fn_value(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        found: &FnEffects,
+    ) -> Result<(), CompilerError> {
+        let row = self.flow_row(expr, position)?;
+        let stored = match &row {
+            Some(Row::Uses(allowed)) => {
+                self.hold_to_row(expr, found, allowed)?;
+                true
+            }
+            Some(Row::Var(var)) => {
+                self.slots_grew |= self.slots.absorb_row_in(self.budget, *var, found)?;
+                false
+            }
+            Some(Row::Forwarded) | None => false,
+        };
+        match position {
+            Position::PolyArg | Position::Callee => {
+                self.effects.absorb_in(self.budget, found)?;
+            }
+            Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
+                self.budget.work(1)?;
+                let key = (self.scopes[scope].body, slot);
+                self.slots_grew |= self.slots.absorb_in(self.budget, key, found)?;
+            }
+            Position::Constant | Position::Inout => {}
+            Position::Value | Position::Flow(_) => {
+                if row.is_none() && !found.is_authority_free_in(self.budget)? {
+                    self.erased = true;
+                    self.report_escape(expr, found)?;
+                } else if stored {
+                    self.retain_ground_origins(found)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The row of a function-typed slot of the body `scope` walks.
+    fn slot_row(&self, scope: usize, slot: u32) -> Result<Option<Row>, CompilerError> {
+        let body = match (self.scopes[scope].body, self.scopes[scope].fn_id) {
+            (Some(body), _) => body,
+            (None, Some(id)) => self.world.fn_info(id).body,
+            (None, None) => return Ok(None),
+        };
+        self.budget.lookup(4)?;
+        let Some(info) = self.tables.bodies.get(&body) else {
+            return Ok(None);
+        };
+        self.budget.work(1)?;
+        Ok(match info.slot_tys.get(slot as usize) {
+            Some(Ty::Fn(_, _, row)) => Some(row.clone()),
+            _ => None,
+        })
+    }
+
     /// The row of the position `expr` flows into, recorded for it or for the expression whose value it produces.
     fn flow_row(&self, expr: ExprId, position: Position) -> Result<Option<Row>, CompilerError> {
         self.budget.lookup(4)?;
@@ -690,22 +709,18 @@ impl<'budget> Walker<'budget> {
         beyond.retire_in(self.budget)
     }
 
-    /// The row of a function-typed slot of the body `scope` walks.
-    fn slot_row(&self, scope: usize, slot: u32) -> Result<Option<Row>, CompilerError> {
-        let body = match (self.scopes[scope].body, self.scopes[scope].fn_id) {
-            (Some(body), _) => body,
-            (None, Some(id)) => self.world.fn_info(id).body,
-            (None, None) => return Ok(None),
-        };
-        self.budget.lookup(4)?;
-        let Some(info) = self.tables.bodies.get(&body) else {
-            return Ok(None);
-        };
-        self.budget.work(1)?;
-        Ok(match info.slot_tys.get(slot as usize) {
-            Some(Ty::Fn(_, _, row)) => Some(row.clone()),
-            _ => None,
-        })
+    fn retain_ground_origins(&mut self, found: &FnEffects) -> Result<(), CompilerError> {
+        for effect in found.ground.iter() {
+            self.budget.work(1)?;
+            self.effects.origins.insert_in(
+                self.budget,
+                CaptureOrigin {
+                    effect,
+                    provenance: CaptureProvenance::Retained,
+                },
+            )?;
+        }
+        Ok(())
     }
 }
 

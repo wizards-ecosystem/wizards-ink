@@ -411,8 +411,7 @@ impl Retirement for Ownership {
         budget.work(1)?;
         match self {
             Self::Live { moved } => add(budget, 1, moved.retirement_work_in(budget)?),
-            Self::Moved { .. } | Self::Maybe { .. } => Ok(1),
-            Self::Borrowed | Self::Read => Ok(1),
+            Self::Moved { .. } | Self::Maybe { .. } | Self::Borrowed | Self::Read => Ok(1),
         }
     }
 }

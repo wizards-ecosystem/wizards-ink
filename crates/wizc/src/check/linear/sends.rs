@@ -5,10 +5,52 @@ use crate::check::transaction::retire;
 use crate::check::types::{Ty, with_display_in};
 use crate::check::world::Builtin;
 use crate::check::{ArgSource, CallTarget};
+use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::Severity;
 
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
+
+struct TypeScan<'budget> {
+    budget: &'budget dyn Budget,
+    seen: Vec<(bool, u32)>,
+    seen_capacity: u64,
+    pending: Vec<(&'budget Ty, usize)>,
+    pending_capacity: u64,
+    frames: Vec<(&'budget [Ty], usize)>,
+    frame_capacity: u64,
+}
+
+impl<'budget> TypeScan<'budget> {
+    fn queue(&mut self, ty: &'budget Ty, frame: usize) -> Result<()> {
+        push_scalar(
+            self.budget,
+            &mut self.pending,
+            &mut self.pending_capacity,
+            || (ty, frame),
+        )
+    }
+
+    fn enter_unseen(
+        &mut self,
+        key: (bool, u32),
+        args: &'budget [Ty],
+        frame: usize,
+    ) -> Result<Option<usize>> {
+        if self.seen.contains(&key) {
+            return Ok(None);
+        }
+        push_scalar(self.budget, &mut self.seen, &mut self.seen_capacity, || key)?;
+        let inner = self.frames.len();
+        push_scalar(
+            self.budget,
+            &mut self.frames,
+            &mut self.frame_capacity,
+            || (args, frame),
+        )?;
+        Ok(Some(inner))
+    }
+}
 
 impl<'budget> Walk<'budget> {
     pub(super) fn lint_send(&mut self, call: ExprId) -> Result<()> {
@@ -24,13 +66,13 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         let payload = match (self.expr_kind(call)?, resolution.args.get(1)) {
-            (ExprKind::MethodCall { args, .. }, Some(ArgSource::Given(index)))
-            | (ExprKind::Call { args, .. }, Some(ArgSource::Given(index))) => {
-                match args.get(*index as usize) {
-                    Some(arg) => arg.value,
-                    None => return Ok(()),
-                }
-            }
+            (
+                ExprKind::MethodCall { args, .. } | ExprKind::Call { args, .. },
+                Some(ArgSource::Given(index)),
+            ) => match args.get(*index as usize) {
+                Some(arg) => arg.value,
+                None => return Ok(()),
+            },
             (ExprKind::MethodCall { base, .. }, Some(ArgSource::Receiver)) => *base,
             _ => return Ok(()),
         };
@@ -89,88 +131,69 @@ impl<'budget> Walk<'budget> {
         push_scalar(self.budget, &mut frames, &mut frame_capacity, || {
             (&[][..], usize::MAX)
         })?;
-        let mut pending: Vec<(&'budget Ty, usize)> = owned_vec(self.budget)?;
-        let mut pending_capacity = 0;
-        let mut seen: Vec<(bool, u32)> = owned_vec(self.budget)?;
-        let mut seen_capacity = 0;
-        push_scalar(self.budget, &mut pending, &mut pending_capacity, || (ty, 0))?;
-        let result = (|| {
-            while let Some((ty, frame)) = pop_scalar(self.budget, &mut pending)? {
-                self.budget.work(1)?;
-                match ty {
-                    Ty::List(_)
-                    | Ty::Map(..)
-                    | Ty::Set(_)
-                    | Ty::Deque(_)
-                    | Ty::Heap(_)
-                    | Ty::Bytes => {
-                        return Ok(true);
-                    }
-                    Ty::Tuple(parts) => {
-                        for part in parts {
-                            push_scalar(self.budget, &mut pending, &mut pending_capacity, || {
-                                (part, frame)
-                            })?;
-                        }
-                    }
-                    Ty::Param(index) => {
-                        let (args, parent) = frames[frame];
-                        if let Some(arg) = args.get(*index as usize) {
-                            push_scalar(self.budget, &mut pending, &mut pending_capacity, || {
-                                (arg, parent)
-                            })?;
-                        }
-                    }
-                    Ty::Struct(id, args) => {
-                        let info = self.world.struct_info(*id);
-                        if info.opaque && info.module != self.module {
-                            continue;
-                        }
-                        if seen.contains(&(true, id.0)) {
-                            return Ok(true);
-                        }
-                        push_scalar(self.budget, &mut seen, &mut seen_capacity, || (true, id.0))?;
-                        let inner = frames.len();
-                        push_scalar(self.budget, &mut frames, &mut frame_capacity, || {
-                            (args.as_slice(), frame)
-                        })?;
-                        for (_, field) in &info.fields {
-                            push_scalar(self.budget, &mut pending, &mut pending_capacity, || {
-                                (field, inner)
-                            })?;
-                        }
-                    }
-                    Ty::Enum(id, args) => {
-                        let info = self.world.enum_info(*id);
-                        if info.opaque && info.module != self.module {
-                            continue;
-                        }
-                        if seen.contains(&(false, id.0)) {
-                            return Ok(true);
-                        }
-                        push_scalar(self.budget, &mut seen, &mut seen_capacity, || (false, id.0))?;
-                        let inner = frames.len();
-                        push_scalar(self.budget, &mut frames, &mut frame_capacity, || {
-                            (args.as_slice(), frame)
-                        })?;
-                        for (_, payload) in &info.variants {
-                            for part in payload {
-                                push_scalar(
-                                    self.budget,
-                                    &mut pending,
-                                    &mut pending_capacity,
-                                    || (part, inner),
-                                )?;
-                            }
-                        }
-                    }
-                    _ => {}
+        let pending = owned_vec(self.budget)?;
+        let seen = owned_vec(self.budget)?;
+        let mut scan = TypeScan {
+            budget: self.budget,
+            seen,
+            seen_capacity: 0,
+            pending,
+            pending_capacity: 0,
+            frames,
+            frame_capacity,
+        };
+        scan.queue(ty, 0)?;
+        let result = self.scan_for_unbounded(&mut scan);
+        let result = retire::finish(self.budget, scan.seen, result);
+        let result = retire::finish(self.budget, scan.pending, result);
+        retire::finish(self.budget, scan.frames, result)
+    }
+
+    fn scan_for_unbounded(&self, scan: &mut TypeScan<'budget>) -> Result<bool> {
+        while let Some((ty, frame)) = pop_scalar(self.budget, &mut scan.pending)? {
+            self.budget.work(1)?;
+            match ty {
+                Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) | Ty::Bytes => {
+                    return Ok(true);
                 }
+                Ty::Tuple(parts) => {
+                    for part in parts {
+                        scan.queue(part, frame)?;
+                    }
+                }
+                Ty::Param(index) => {
+                    let (args, parent) = scan.frames[frame];
+                    if let Some(arg) = args.get(*index as usize) {
+                        scan.queue(arg, parent)?;
+                    }
+                }
+                Ty::Struct(id, args) => {
+                    let info = self.world.struct_info(*id);
+                    if info.opaque && info.module != self.module {
+                        continue;
+                    }
+                    let Some(inner) = scan.enter_unseen((true, id.0), args, frame)? else {
+                        return Ok(true);
+                    };
+                    for (_, field) in &info.fields {
+                        scan.queue(field, inner)?;
+                    }
+                }
+                Ty::Enum(id, args) => {
+                    let info = self.world.enum_info(*id);
+                    if info.opaque && info.module != self.module {
+                        continue;
+                    }
+                    let Some(inner) = scan.enter_unseen((false, id.0), args, frame)? else {
+                        return Ok(true);
+                    };
+                    for part in info.variants.iter().flat_map(|(_, payload)| payload) {
+                        scan.queue(part, inner)?;
+                    }
+                }
+                _ => {}
             }
-            Ok(false)
-        })();
-        let result = retire::finish(self.budget, seen, result);
-        let result = retire::finish(self.budget, pending, result);
-        retire::finish(self.budget, frames, result)
+        }
+        Ok(false)
     }
 }

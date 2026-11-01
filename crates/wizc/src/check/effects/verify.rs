@@ -195,10 +195,10 @@ fn verify_function(
     let declared = &info.declared_effects;
     producer.try_create(|| {
         let diagnostic = if info.public {
-            if !declared.equal_in(budget, declared_set)? {
-                Some(public_canonical(budget, world, info, declared_set)?)
-            } else {
+            if declared.equal_in(budget, declared_set)? {
                 public_missing(budget, world, info, ground)?
+            } else {
+                Some(public_canonical(budget, world, info, declared_set)?)
             }
         // Against the clause as written, so a long spelling is corrected rather than accepted.
         } else if actual.equal_in(budget, declared)? {
@@ -256,49 +256,6 @@ fn ceiling_diagnostic(
     diagnostic.try_continue(budget, |_| discard_set(budget, canonical))
 }
 
-fn public_canonical(
-    budget: &dyn Budget,
-    world: &World,
-    info: &world::FnInfo,
-    declared: &EffectSet,
-) -> Result<Transferred<Diagnostic>, CompilerError> {
-    budget.nodes(1)?;
-    Controlled(budget).prepay_retirement(1)?;
-    let mut wanted = None;
-    let diagnostic = prepare_diagnostic(
-        budget,
-        Severity::Error,
-        "uncanonical-effects",
-        info.uses_span.unwrap_or(info.span),
-    )?
-    .try_create(|| {
-        let clause = world.effects.clause_in(budget, declared)?;
-        let message = format_text(
-            budget,
-            format_args!(
-                "`{}` spells its public authority ceiling the long way: write `{clause}`",
-                info.name
-            ),
-        )?;
-        wanted = Some(clause);
-        Ok(message)
-    })?;
-    let wanted = wanted.expect("a prepared clause");
-    diagnostic.try_continue(budget, |diagnostic| {
-        budget.work(1)?;
-        budget.poll()?;
-        add_fixit(
-            budget,
-            diagnostic,
-            info,
-            &wanted,
-            format_args!("write the one canonical ceiling, `{wanted}`"),
-            Applicability::MachineApplicable,
-        )?;
-        retire_text(budget, wanted)
-    })
-}
-
 fn public_missing(
     budget: &dyn Budget,
     world: &World,
@@ -354,6 +311,49 @@ fn public_missing(
         Ok(())
     })?;
     Ok(Some(diagnostic))
+}
+
+fn public_canonical(
+    budget: &dyn Budget,
+    world: &World,
+    info: &world::FnInfo,
+    declared: &EffectSet,
+) -> Result<Transferred<Diagnostic>, CompilerError> {
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut wanted = None;
+    let diagnostic = prepare_diagnostic(
+        budget,
+        Severity::Error,
+        "uncanonical-effects",
+        info.uses_span.unwrap_or(info.span),
+    )?
+    .try_create(|| {
+        let clause = world.effects.clause_in(budget, declared)?;
+        let message = format_text(
+            budget,
+            format_args!(
+                "`{}` spells its public authority ceiling the long way: write `{clause}`",
+                info.name
+            ),
+        )?;
+        wanted = Some(clause);
+        Ok(message)
+    })?;
+    let wanted = wanted.expect("a prepared clause");
+    diagnostic.try_continue(budget, |diagnostic| {
+        budget.work(1)?;
+        budget.poll()?;
+        add_fixit(
+            budget,
+            diagnostic,
+            info,
+            &wanted,
+            format_args!("write the one canonical ceiling, `{wanted}`"),
+            Applicability::MachineApplicable,
+        )?;
+        retire_text(budget, wanted)
+    })
 }
 
 fn private_clause(

@@ -1,6 +1,6 @@
 use crate::ast::{ExprId, ExprKind};
-use crate::check::CallTarget;
 use crate::check::transaction::retire;
+use crate::check::{CallRes, CallTarget, InoutMode, InoutSource};
 use crate::compiler_control::CompilerError;
 
 use super::storage::{Ownership, Path, Result};
@@ -16,29 +16,10 @@ impl Walk<'_> {
         let own_loans = self.read_loans.len() - self.call_read_loans(call)?;
         for source in &resolution.args {
             self.budget.work(1)?;
-            let Some(mut place) = self.writeback_argument(call, *source)? else {
+            let Some(place) = self.writeback_argument(call, *source)? else {
                 continue;
             };
-            let span = self.expr_span(place)?;
-            loop {
-                if let Some((root, path)) = self.place(place)? {
-                    let result = match root {
-                        PlaceRoot::Local(slot) => {
-                            self.read_path(slot, path.as_slice(), span).and_then(|()| {
-                                self.check_read_loans(own_loans, slot, path.as_slice(), span)
-                            })
-                        }
-                        PlaceRoot::Capture => Ok(()),
-                    };
-                    path.finish(self.budget)?;
-                    result?;
-                    break;
-                }
-                match self.expr_kind(place)? {
-                    ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => place = *base,
-                    _ => break,
-                }
-            }
+            self.check_argument_access(place, own_loans)?;
         }
         Ok(())
     }
@@ -80,97 +61,12 @@ impl Walk<'_> {
         let Some(resolution) = self.tables.call_resolutions.get(&call) else {
             return Ok(());
         };
-        let mut has_writebacks = false;
-        let mut count = 0usize;
-        for (param, source) in resolution.args.iter().enumerate() {
-            self.budget.work(1)?;
-            if self.writeback_argument(call, *source)?.is_some() {
-                let fact = resolution
-                    .inout_sources
-                    .get(count)
-                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-                if fact.param as usize != param {
-                    return Err(self.budget.stop_error(CompilerError::Invalidated));
-                }
-                count += 1;
-                has_writebacks = true;
-            }
-        }
-        if count != resolution.inout_sources.len() {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
-        }
-        if !has_writebacks {
+        if !self.has_writebacks(call, resolution)? {
             return Ok(());
         }
         let original = self.state.copy_in(self.budget)?;
         let mut taken = owned_vec(self.budget)?;
-        let mut taken_capacity = 0;
-        let result = (|| {
-            for slot in &self.block_slots {
-                self.budget.work(1)?;
-                if self
-                    .state
-                    .get(self.budget, *slot)?
-                    .is_some_and(|status| matches!(status.ownership, Ownership::Borrowed))
-                {
-                    let live = Ownership::live(self.budget)?;
-                    self.state
-                        .get_mut(self.budget, *slot)?
-                        .expect("frame parameter")
-                        .replace_ownership(self.budget, live)?;
-                }
-            }
-            for fact in &resolution.inout_sources {
-                self.budget.work(1)?;
-                let mut took = false;
-                if fact.mode != crate::check::InoutMode::Copy
-                    && let Some(expr) =
-                        self.writeback_argument(call, resolution.args[fact.param as usize])?
-                    && let Some((slot, path)) = self.owned_writeback_place(expr)?
-                {
-                    let span = self.expr_span(expr)?;
-                    let status = self
-                        .state
-                        .get_mut(self.budget, slot)?
-                        .expect("owned writeback");
-                    if path.is_empty() {
-                        let next = Ownership::moved(self.budget, span)?;
-                        status.replace_ownership(self.budget, next)?;
-                        path.finish(self.budget)?;
-                        took = true;
-                    } else if let Ownership::Live { moved } = &mut status.ownership {
-                        moved.insert(self.budget, path, span)?;
-                        took = true;
-                    } else {
-                        path.finish(self.budget)?;
-                    }
-                }
-                push_scalar(self.budget, &mut taken, &mut taken_capacity, || took)?;
-            }
-            let mut ordinal = 0u32;
-            for source in &resolution.args {
-                self.budget.work(1)?;
-                let Some(expr) = self.writeback_argument(call, *source)? else {
-                    continue;
-                };
-                let drops = self.live_drops(&[])?;
-                self.writeback_drops
-                    .set(self.budget, (call, ordinal), drops)?;
-                ordinal = ordinal
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                if resolution.inout_sources[(ordinal - 1) as usize].mode
-                    == crate::check::InoutMode::Move
-                    && taken[(ordinal - 1) as usize]
-                    && let Some((slot, path)) = self.owned_writeback_place(expr)?
-                {
-                    let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
-                    path.finish(self.budget)?;
-                    result?;
-                }
-            }
-            Ok(())
-        })();
+        let result = self.plan_writebacks(call, resolution, &mut taken);
         let result = retire::finish(self.budget, taken, result);
         match result {
             Ok(()) => self.set_state(original),
@@ -283,6 +179,134 @@ impl Walk<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    fn check_argument_access(&mut self, mut place: ExprId, own_loans: usize) -> Result<()> {
+        let span = self.expr_span(place)?;
+        loop {
+            if let Some((root, path)) = self.place(place)? {
+                let result = match root {
+                    PlaceRoot::Local(slot) => {
+                        self.read_path(slot, path.as_slice(), span).and_then(|()| {
+                            self.check_read_loans(own_loans, slot, path.as_slice(), span)
+                        })
+                    }
+                    PlaceRoot::Capture => Ok(()),
+                };
+                path.finish(self.budget)?;
+                return result;
+            }
+            match self.expr_kind(place)? {
+                ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => place = *base,
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    fn has_writebacks(&self, call: ExprId, resolution: &CallRes) -> Result<bool> {
+        let mut count = 0usize;
+        for (param, source) in resolution.args.iter().enumerate() {
+            self.budget.work(1)?;
+            if self.writeback_argument(call, *source)?.is_some() {
+                let fact = resolution
+                    .inout_sources
+                    .get(count)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                if fact.param as usize != param {
+                    return Err(self.budget.stop_error(CompilerError::Invalidated));
+                }
+                count += 1;
+            }
+        }
+        if count != resolution.inout_sources.len() {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        }
+        Ok(count > 0)
+    }
+
+    fn plan_writebacks(
+        &mut self,
+        call: ExprId,
+        resolution: &CallRes,
+        taken: &mut Vec<bool>,
+    ) -> Result<()> {
+        for slot in &self.block_slots {
+            self.budget.work(1)?;
+            if self
+                .state
+                .get(self.budget, *slot)?
+                .is_some_and(|status| matches!(status.ownership, Ownership::Borrowed))
+            {
+                let live = Ownership::live(self.budget)?;
+                self.state
+                    .get_mut(self.budget, *slot)?
+                    .expect("frame parameter")
+                    .replace_ownership(self.budget, live)?;
+            }
+        }
+        let mut taken_capacity = 0;
+        for fact in &resolution.inout_sources {
+            self.budget.work(1)?;
+            let took = self.take_writeback(call, resolution, fact)?;
+            push_scalar(self.budget, taken, &mut taken_capacity, || took)?;
+        }
+        let mut ordinal = 0u32;
+        for source in &resolution.args {
+            self.budget.work(1)?;
+            let Some(expr) = self.writeback_argument(call, *source)? else {
+                continue;
+            };
+            let drops = self.live_drops(&[])?;
+            self.writeback_drops
+                .set(self.budget, (call, ordinal), drops)?;
+            ordinal = ordinal
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
+            if resolution.inout_sources[(ordinal - 1) as usize].mode == InoutMode::Move
+                && taken[(ordinal - 1) as usize]
+                && let Some((slot, path)) = self.owned_writeback_place(expr)?
+            {
+                let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
+                path.finish(self.budget)?;
+                result?;
+            }
+        }
+        Ok(())
+    }
+
+    fn take_writeback(
+        &mut self,
+        call: ExprId,
+        resolution: &CallRes,
+        fact: &InoutSource,
+    ) -> Result<bool> {
+        if fact.mode == InoutMode::Copy {
+            return Ok(false);
+        }
+        let Some(expr) = self.writeback_argument(call, resolution.args[fact.param as usize])?
+        else {
+            return Ok(false);
+        };
+        let Some((slot, path)) = self.owned_writeback_place(expr)? else {
+            return Ok(false);
+        };
+        let span = self.expr_span(expr)?;
+        let status = self
+            .state
+            .get_mut(self.budget, slot)?
+            .expect("owned writeback");
+        if path.is_empty() {
+            let next = Ownership::moved(self.budget, span)?;
+            status.replace_ownership(self.budget, next)?;
+            path.finish(self.budget)?;
+            return Ok(true);
+        }
+        if let Ownership::Live { moved } = &mut status.ownership {
+            moved.insert(self.budget, path, span)?;
+            return Ok(true);
+        }
+        path.finish(self.budget)?;
+        Ok(false)
     }
 
     fn owned_writeback_place(&self, expr: ExprId) -> Result<Option<(u32, Path)>> {

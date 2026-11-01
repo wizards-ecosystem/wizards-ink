@@ -292,24 +292,6 @@ impl fmt::Debug for EffectSet {
     }
 }
 
-fn union<M: Materializer>(
-    meter: &M,
-    left: &[EffectId],
-    right: &[EffectId],
-    emit: impl FnMut(&EffectId) -> Result<(), M::Error>,
-) -> Result<(), M::Error> {
-    sorted_union(
-        meter,
-        left,
-        right,
-        |meter, left, right| {
-            meter.work(3)?;
-            Ok(left.cmp(right))
-        },
-        emit,
-    )
-}
-
 pub(super) fn sorted_union<T, M: Materializer>(
     meter: &M,
     left: &[T],
@@ -344,6 +326,24 @@ pub(super) fn sorted_union<T, M: Materializer>(
         emit(value)?;
     }
     Ok(())
+}
+
+fn union<M: Materializer>(
+    meter: &M,
+    left: &[EffectId],
+    right: &[EffectId],
+    emit: impl FnMut(&EffectId) -> Result<(), M::Error>,
+) -> Result<(), M::Error> {
+    sorted_union(
+        meter,
+        left,
+        right,
+        |meter, left, right| {
+            meter.work(3)?;
+            Ok(left.cmp(right))
+        },
+        emit,
+    )
 }
 
 #[cfg(test)]

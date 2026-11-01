@@ -218,10 +218,7 @@ impl<'budget> Walk<'budget> {
         while let Some(frame) = work.pop()? {
             self.budget.work(1)?;
             match frame {
-                Frame::Expr(expr, usage) => {
-                    self.observe_from(self.expr_span(expr)?.start)?;
-                    self.start_expr(expr, usage, &mut work)?
-                }
+                Frame::Expr(expr, usage) => self.observe_and_start(expr, usage, &mut work)?,
                 Frame::AfterExpr(expr, own) => self.finish_expr(expr, own, &mut work)?,
                 Frame::Flow(flow) => work.flow = flow,
                 Frame::Consume(expr) => self.consume_result(expr)?,
@@ -232,22 +229,12 @@ impl<'budget> Walk<'budget> {
                 Frame::Discard(expr, span) => self.discard_result(expr, span)?,
                 Frame::Unwind(span) => self.record_unwind(span)?,
                 Frame::Drops(span) => self.record_drops(span, 0)?,
-                Frame::Maybe(expr, usage) => {
-                    let entry = self.state.copy_in(self.budget)?;
-                    let flow = work.flow;
-                    work.push(|| Frame::Rejoin(entry, flow))?;
-                    work.push(|| Frame::Expr(expr, usage))?;
-                }
+                Frame::Maybe(expr, usage) => self.start_maybe(expr, usage, &mut work)?,
                 Frame::Rejoin(entry, flow) => {
                     self.rejoin(entry, work.flow)?;
                     work.flow = flow;
                 }
-                Frame::PreCall(expr) => {
-                    self.check_access(expr)?;
-                    self.check_update(expr)?;
-                    let drops = self.live_drops(&[])?;
-                    self.pre_call_drops.set(self.budget, expr, drops)?;
-                }
+                Frame::PreCall(expr) => self.before_call(expr)?,
                 Frame::Writebacks(expr) => self.record_writebacks(expr)?,
                 Frame::Arguments(expr, args) => self.start_arguments(expr, args, &mut work)?,
                 Frame::Method {
@@ -276,16 +263,11 @@ impl<'budget> Walk<'budget> {
                     outer,
                     scrutinee,
                     pat,
-                } => {
-                    self.in_guard = outer;
-                    self.bind_arm(scrutinee, pat)?;
-                }
+                } => self.finish_guard(outer, scrutinee, pat)?,
                 Frame::BlockNext(state) => self.next_statement(state, &mut work)?,
                 Frame::LeaveBlock(span) => self.leave_block(work.flow, span, None)?,
                 Frame::Closure { body, outer, flow } => {
-                    self.consume_result(body)?;
-                    self.leave_block(work.flow, self.expr_span(body)?, None)?;
-                    self.restore_outer(*outer)?;
+                    self.finish_closure(body, *outer, work.flow)?;
                     work.flow = flow;
                 }
                 Frame::Spawn(outer) => self.in_spawn = outer,
@@ -294,11 +276,7 @@ impl<'budget> Walk<'budget> {
                     target,
                     value,
                     span,
-                } => {
-                    self.bind_pattern(target)?;
-                    self.consume_result(value)?;
-                    self.discard_pattern(target, span)?;
-                }
+                } => self.finish_let(target, value, span)?,
                 Frame::Assignment {
                     target,
                     value,
@@ -308,24 +286,12 @@ impl<'budget> Walk<'budget> {
                     target,
                     gives_linear,
                     source,
-                } => match source {
-                    Some((_, path)) if work.flow.diverges() => path.finish(self.budget)?,
-                    source => {
-                        self.start_assignment(target, gives_linear, source, &mut work)?;
-                    }
-                },
+                } => self.start_assign_target(target, gives_linear, source, &mut work)?,
                 Frame::AssignDelivered {
                     target,
                     value,
                     path,
-                } => {
-                    if work.flow.diverges() {
-                        path.finish(self.budget)?;
-                    } else {
-                        self.record_unwind(self.expr_span(target)?)?;
-                        self.move_assignment_source(Some((value, path)), self.expr_span(target)?)?;
-                    }
-                }
+                } => self.deliver_assignment(target, value, path, work.flow)?,
                 Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work)?,
                 Frame::LoopBody {
                     kind,
@@ -333,14 +299,22 @@ impl<'budget> Walk<'budget> {
                     entry,
                     restores,
                 } => self.start_loop_body(kind, span, entry, restores, &mut work)?,
-                Frame::LoopFinish(state) => {
-                    work.flow = self.finish_loop(state, work.flow)?;
-                }
+                Frame::LoopFinish(state) => work.flow = self.finish_loop(state, work.flow)?,
             }
         }
         let flow = work.flow;
         work.finish()?;
         Ok(flow)
+    }
+
+    fn observe_and_start(
+        &mut self,
+        expr: ExprId,
+        usage: Use,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        self.observe_from(self.expr_span(expr)?.start)?;
+        self.start_expr(expr, usage, work)
     }
 
     fn finish_expr(&mut self, expr: ExprId, own: bool, work: &mut Work<'budget>) -> Result<()> {
@@ -393,6 +367,20 @@ impl<'budget> Walk<'budget> {
         pop_scalar(self.budget, &mut self.read_loans)?
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
         Ok(())
+    }
+
+    fn start_maybe(&mut self, expr: ExprId, usage: Use, work: &mut Work<'budget>) -> Result<()> {
+        let entry = self.state.copy_in(self.budget)?;
+        let flow = work.flow;
+        work.push(|| Frame::Rejoin(entry, flow))?;
+        work.push(|| Frame::Expr(expr, usage))
+    }
+
+    fn before_call(&mut self, expr: ExprId) -> Result<()> {
+        self.check_access(expr)?;
+        self.check_update(expr)?;
+        let drops = self.live_drops(&[])?;
+        self.pre_call_drops.set(self.budget, expr, drops)
     }
 
     fn start_arguments(
@@ -568,6 +556,11 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    fn finish_guard(&mut self, outer: bool, scrutinee: ExprId, pat: ast::PatId) -> Result<()> {
+        self.in_guard = outer;
+        self.bind_arm(scrutinee, pat)
+    }
+
     fn next_statement(
         &mut self,
         mut state: BlockState<'budget>,
@@ -586,6 +579,23 @@ impl<'budget> Walk<'budget> {
             }
         }
         Ok(())
+    }
+
+    fn finish_closure(
+        &mut self,
+        body: ExprId,
+        outer: ClosureState<'budget>,
+        flow: Flow,
+    ) -> Result<()> {
+        self.consume_result(body)?;
+        self.leave_block(flow, self.expr_span(body)?, None)?;
+        self.restore_outer(outer)
+    }
+
+    fn finish_let(&mut self, target: ast::PatId, value: ExprId, span: Span) -> Result<()> {
+        self.bind_pattern(target)?;
+        self.consume_result(value)?;
+        self.discard_pattern(target, span)
     }
 
     fn finish_assignment(
@@ -608,6 +618,33 @@ impl<'budget> Walk<'budget> {
             self.record_assign_unwinds(target)?;
         }
         Ok(())
+    }
+
+    fn start_assign_target(
+        &mut self,
+        target: ExprId,
+        gives_linear: bool,
+        source: Option<(ExprId, Path)>,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        match source {
+            Some((_, path)) if work.flow.diverges() => path.finish(self.budget),
+            source => self.start_assignment(target, gives_linear, source, work),
+        }
+    }
+
+    fn deliver_assignment(
+        &mut self,
+        target: ExprId,
+        value: ExprId,
+        path: Path,
+        flow: Flow,
+    ) -> Result<()> {
+        if flow.diverges() {
+            return path.finish(self.budget);
+        }
+        self.record_unwind(self.expr_span(target)?)?;
+        self.move_assignment_source(Some((value, path)), self.expr_span(target)?)
     }
 
     fn finish_match(

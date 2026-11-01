@@ -276,14 +276,7 @@ fn schedule_children(
                 pending.push(budget, || *value)?;
             }
         }
-        ExprKind::Str(parts) => {
-            for part in parts.iter().rev() {
-                budget.work(1)?;
-                if let ast::StrPart::Hole { expr, .. } = part {
-                    pending.push(budget, || *expr)?;
-                }
-            }
-        }
+        ExprKind::Str(parts) => schedule_holes(budget, parts, pending)?,
         ExprKind::Field { base, .. }
         | ExprKind::Unary { operand: base, .. }
         | ExprKind::Try(base)
@@ -326,16 +319,7 @@ fn schedule_children(
         } => schedule_if(budget, *condition, *then_branch, *else_branch, pending)?,
         ExprKind::Match {
             scrutinee, arms, ..
-        } => {
-            for arm in arms.iter().rev() {
-                budget.work(1)?;
-                pending.push(budget, || arm.body)?;
-                if let Some(guard) = arm.guard {
-                    pending.push(budget, || guard)?;
-                }
-            }
-            pending.push(budget, || *scrutinee)?;
-        }
+        } => schedule_match(budget, *scrutinee, arms, pending)?,
         ExprKind::Block(block) => schedule_block(budget, block, pending)?,
         ExprKind::Missing(items) | ExprKind::List(items) | ExprKind::Tuple(items) => {
             for item in items.iter().rev() {
@@ -373,6 +357,20 @@ fn schedule_body(
     Ok(())
 }
 
+fn schedule_holes(
+    budget: &dyn Budget,
+    parts: &[ast::StrPart],
+    pending: &mut Pending<ExprId>,
+) -> Result<()> {
+    for part in parts.iter().rev() {
+        budget.work(1)?;
+        if let ast::StrPart::Hole { expr, .. } = part {
+            pending.push(budget, || *expr)?;
+        }
+    }
+    Ok(())
+}
+
 fn schedule_if(
     budget: &dyn Budget,
     condition: ExprId,
@@ -386,6 +384,22 @@ fn schedule_if(
     pending.push(budget, || then_branch)?;
     pending.push(budget, || condition)?;
     Ok(())
+}
+
+fn schedule_match(
+    budget: &dyn Budget,
+    scrutinee: ExprId,
+    arms: &[ast::MatchArm],
+    pending: &mut Pending<ExprId>,
+) -> Result<()> {
+    for arm in arms.iter().rev() {
+        budget.work(1)?;
+        pending.push(budget, || arm.body)?;
+        if let Some(guard) = arm.guard {
+            pending.push(budget, || guard)?;
+        }
+    }
+    pending.push(budget, || scrutinee)
 }
 
 fn schedule_block(
@@ -411,7 +425,7 @@ fn schedule_statement(
     match &statement.kind {
         StmtKind::RejectedFunction(_) => {}
         StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } | StmtKind::Expr(value) => {
-            pending.push(budget, || *value)?
+            pending.push(budget, || *value)?;
         }
         StmtKind::Loop(loop_) => match loop_ {
             ast::LoopKind::Iter { iterable, body, .. } => {
