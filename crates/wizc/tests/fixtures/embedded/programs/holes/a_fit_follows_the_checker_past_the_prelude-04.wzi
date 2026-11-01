@@ -1,0 +1,4 @@
+fn main() {
+    let value: Int = ???
+    assert value == 1
+}

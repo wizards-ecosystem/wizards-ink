@@ -1674,3 +1674,66 @@ fn a_fit_is_typed_by_the_name_this_module_sees() {
     assert!(fits.contains(&("helper()", "refine")), "{fits:?}");
     assert!(fits.contains(&("limit", "exact")), "{fits:?}");
 }
+
+#[test]
+fn a_name_this_module_gives_another_meaning_is_not_the_prelude_function() {
+    let fits = |session: &Session| -> Vec<String> {
+        session.holes().unwrap()[0]
+            .fits
+            .iter()
+            .map(|fit| fit.text.clone())
+            .collect()
+    };
+    let offered = session(include_str!(
+        "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-04.wzi"
+    ));
+    let names = fits(&offered);
+    assert!(names.iter().any(|fit| fit.starts_with("sum(")), "{names:?}");
+
+    let constant = session(include_str!(
+        "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-01.wzi"
+    ));
+    let codes: Vec<_> = constant
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.diagnostic.code)
+        .collect();
+    assert_eq!(codes, ["hole"]);
+    let names = fits(&constant);
+    assert!(
+        names.iter().all(|fit| !fit.starts_with("sum(")),
+        "{names:?}"
+    );
+    assert!(names.contains(&"sum".to_string()), "{names:?}");
+
+    let imported = Session::from_modules(
+        vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!(
+                    "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-02.wzi"
+                )
+                .to_string(),
+            )
+            .unwrap(),
+            project::analyze_source(
+                "sum",
+                "sum.wzi",
+                include_str!(
+                    "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-03.wzi"
+                )
+                .to_string(),
+            )
+            .unwrap(),
+        ],
+        0,
+    )
+    .unwrap();
+    let names = fits(&imported);
+    assert!(
+        names.iter().all(|fit| !fit.starts_with("sum(")),
+        "{names:?}"
+    );
+}

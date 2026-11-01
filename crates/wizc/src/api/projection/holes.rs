@@ -185,11 +185,27 @@ impl Projection<'_, '_> {
                 found
             }
             SymbolKind::Function => {
-                let functions = match self.visible_value(index, &symbol.name)? {
+                let module = world.module(module_id(index));
+                let name = symbol.name.as_str();
+                let key_bytes = u64_len(meter, name.len())?;
+                meter.lookup(key_bytes)?;
+                let functions = match module.values.get(name) {
                     Some(ValueDef::Fns(functions)) => Some(functions),
-                    _ => {
-                        meter.lookup(u64_len(meter, symbol.name.len())?)?;
-                        world.prelude_fns.get(&symbol.name)
+                    Some(_) => None,
+                    None => {
+                        meter.lookup(key_bytes)?;
+                        if module.imports.contains_key(name) {
+                            None
+                        } else {
+                            meter.lookup(key_bytes)?;
+                            match world.prelude_values.get(name) {
+                                Some(ValueDef::Fns(functions)) => Some(functions),
+                                _ => {
+                                    meter.lookup(key_bytes)?;
+                                    world.prelude_fns.get(name)
+                                }
+                            }
+                        }
                     }
                 };
                 meter.work(1)?;
