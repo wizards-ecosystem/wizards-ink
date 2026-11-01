@@ -900,6 +900,90 @@ fn main() {
 }
 
 #[test]
+fn a_tuple_assignment_updates_each_target() {
+    let rejected = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var d = b
+        (c, d) = (d, c)
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let rejected_2 = r#"
+fn swapped(a: Channel<Int>, b: Channel<Int>) -> (Channel<Int>, Channel<Int>) {
+    (b, a)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var d = b
+        (c, d) = swapped(a, b)
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
+    let rejected_3 = r#"
+struct Holder {
+    channel: Channel<Int>
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var holder = Holder(channel: a)
+        var n = 0
+        ((holder.channel, n), n) = ((b, 1), 2)
+        let _ = spawn b.send(1)
+        holder.channel.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_3), ["nondeterministic-channel"]);
+    let rejected_4 = r#"
+fn nothing() {
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        var f: fn() = nothing
+        var n = 0
+        (f, n) = (fn() { a.send(1) }, 1)
+        let _ = spawn a.send(1)
+        f()
+    }
+}
+"#;
+    assert_eq!(codes(rejected_4), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var d = b
+        (c, d) = (d, c)
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

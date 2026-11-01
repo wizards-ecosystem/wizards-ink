@@ -6,7 +6,8 @@ use crate::compiler_control::materialize::Budget;
 use crate::span::Span;
 
 use super::storage::{
-    AggregateKind, CallableListId, EnvId, IndexKey, MapListId, Segment, Stack, ValueId, ValueListId,
+    AggregateKind, CallableListId, CallableValueId, EnvId, IndexKey, MapListId, Segment, Stack,
+    ValueId, ValueListId,
 };
 use super::{Checker, Owner, ScopeFacts, Site, WalkState};
 
@@ -153,6 +154,11 @@ pub(super) enum Frame<'key> {
     AssignDone {
         target: ExprId,
         value: ExprId,
+    },
+    AssignPlace {
+        target: ExprId,
+        value: ValueId,
+        callable: Option<CallableValueId>,
     },
     Cleanup(Span),
     DropCleanup {
@@ -388,6 +394,11 @@ impl<'budget> Checker<'budget, '_> {
             Frame::Stmt { block, index } => self.enter_statement(block, index, work),
             Frame::LetDone { target, value } => self.finish_let(target, value, work),
             Frame::AssignDone { target, value } => self.finish_assign(target, value, work),
+            Frame::AssignPlace {
+                target,
+                value,
+                callable,
+            } => self.assign_target(target, value, callable, work),
             Frame::Cleanup(span) => self.enter_cleanup(span, work),
             Frame::DropCleanup { at, unwind, index } => {
                 self.enter_drop_cleanup(at, unwind, index, work)

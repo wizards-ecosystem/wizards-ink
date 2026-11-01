@@ -4,7 +4,7 @@ use crate::check::{NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 
 use super::driver::{Frame, IterLoop, LoopTurn, Traversal};
-use super::storage::{EnvId, Projection, ValueId};
+use super::storage::{CallableValueId, EnvId, Projection, Stack, ValueId};
 use super::{Checker, LOOP_TURNS, Site};
 
 impl<'budget> Checker<'budget, '_> {
@@ -74,8 +74,22 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
+        if matches!(self.ast(module).expr(target).kind, ExprKind::Tuple(_)) {
+            return self.defer_tuple_targets(target, value, work);
+        }
         let callable = self.callable_value(module, value, work.env)?;
         let callable = self.expr_is_callable(module, target)?.then_some(callable);
+        self.assign_target(target, work.value, callable, work)
+    }
+
+    pub(super) fn assign_target(
+        &mut self,
+        target: ExprId,
+        value: ValueId,
+        callable: Option<CallableValueId>,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
         self.budget.lookup(4)?;
         match self.tables(module).name_resolutions.get(&target) {
             Some(NameRes::Local(slot)) => {
@@ -83,7 +97,7 @@ impl<'budget> Checker<'budget, '_> {
                     self.budget,
                     work.env,
                     *slot,
-                    work.value,
+                    value,
                     callable,
                 )?;
             }
@@ -92,12 +106,12 @@ impl<'budget> Checker<'budget, '_> {
                     self.budget,
                     work.env,
                     *index,
-                    work.value,
+                    value,
                     callable,
                 )?;
             }
             _ => {
-                if self.assign_place(module, target, work.value, &mut work.env)? {
+                if self.assign_place(module, target, value, &mut work.env)? {
                     self.defer_place_indexes(module, target, work)?;
                 } else {
                     work.expr(self.budget, target)?;
@@ -320,6 +334,59 @@ impl<'budget> Checker<'budget, '_> {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         }
         Ok(env)
+    }
+
+    /// Every element's value and callable is read before the first target is written.
+    fn defer_tuple_targets(
+        &mut self,
+        target: ExprId,
+        value: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let mut pending = Stack::new(self.budget)?;
+        let deferred = (|| {
+            pending.push(self.budget, (target, Some(value), work.value))?;
+            while let Some((target, source, value)) = pending.pop(self.budget)? {
+                self.budget.work(1)?;
+                let ExprKind::Tuple(targets) = &self.ast(module).expr(target).kind else {
+                    let callable = if self.expr_is_callable(module, target)? {
+                        Some(match source {
+                            Some(source) => self.callable_value(module, source, work.env)?,
+                            None => self.workspace.callable_unknown(self.budget)?,
+                        })
+                    } else {
+                        None
+                    };
+                    work.defer(
+                        self.budget,
+                        Frame::AssignPlace {
+                            target,
+                            value,
+                            callable,
+                        },
+                    )?;
+                    continue;
+                };
+                let sources = source.and_then(|source| match &self.ast(module).expr(source).kind {
+                    ExprKind::Tuple(sources) => Some(sources),
+                    _ => None,
+                });
+                for (index, target) in targets.iter().enumerate() {
+                    self.budget.work(1)?;
+                    let field = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    let element = self.workspace.value_projected(
+                        self.budget,
+                        value,
+                        Projection::Field(field),
+                    )?;
+                    let source = sources.and_then(|sources| sources.get(index)).copied();
+                    pending.push(self.budget, (*target, source, element))?;
+                }
+            }
+            Ok(())
+        })();
+        pending.finish(self.budget, deferred)
     }
 
     fn defer_place_indexes(
