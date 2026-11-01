@@ -188,8 +188,8 @@ fn deferred_work_is_budgeted_and_task_local() {
         .collect();
     drop(Heap::new_with(
         children,
-        super::super::value::drain_payload::<Vec<Value>>,
-        super::super::value::reset_payload::<Vec<Value>>,
+        crate::interp::value::drain_payload::<Vec<Value>>,
+        crate::interp::value::reset_payload::<Vec<Value>>,
     ));
     assert_eq!(counters().deferred, 1024);
 
@@ -218,7 +218,6 @@ fn deferred_work_is_budgeted_and_task_local() {
     assert_eq!(counters().deferred_turns, 4);
 }
 
-/// The first of two VMs to leave is not the last turn.
 #[test]
 fn a_departing_machine_leaves_orphans_to_whoever_is_still_running() {
     let mut leaving = TaskContext::new(true);
@@ -228,8 +227,8 @@ fn a_departing_machine_leaves_orphans_to_whoever_is_still_running() {
         .collect();
     drop(Heap::new_with(
         children,
-        super::super::value::drain_payload::<Vec<Value>>,
-        super::super::value::reset_payload::<Vec<Value>>,
+        crate::interp::value::drain_payload::<Vec<Value>>,
+        crate::interp::value::reset_payload::<Vec<Value>>,
     ));
     assert_eq!(counters().deferred, 1024);
 
@@ -260,8 +259,8 @@ fn orphaned_deferred_work_outlives_its_task_and_is_retired_at_teardown() {
         .collect();
     drop(Heap::new_with(
         children,
-        super::super::value::drain_payload::<Vec<Value>>,
-        super::super::value::reset_payload::<Vec<Value>>,
+        crate::interp::value::drain_payload::<Vec<Value>>,
+        crate::interp::value::reset_payload::<Vec<Value>>,
     ));
     assert_eq!(counters().deferred, 1024);
 
@@ -288,10 +287,7 @@ fn orphaned_deferred_work_outlives_its_task_and_is_retired_at_teardown() {
     );
 }
 
-/// With no heap task there is no turn to defer to, so the remainder past
-/// the inline budget takes the one drain nothing budgets, and that drain is
-/// counted: the count is what every machine path is asserted to leave at
-/// zero, and here it is the exact number of values past the inline budget.
+/// With no heap task, the remainder past the inline budget takes the one drain nothing budgets.
 #[test]
 fn a_value_dropped_with_no_task_active_is_drained_at_once_and_counted() {
     reset_counters();
@@ -300,8 +296,8 @@ fn a_value_dropped_with_no_task_active_is_drained_at_once_and_counted() {
         .collect();
     drop(Heap::new_with(
         children,
-        super::super::value::drain_payload::<Vec<Value>>,
-        super::super::value::reset_payload::<Vec<Value>>,
+        crate::interp::value::drain_payload::<Vec<Value>>,
+        crate::interp::value::reset_payload::<Vec<Value>>,
     ));
     assert_eq!(counters().deferred, 0);
     assert_eq!(counters().deferred_enqueued, 0);

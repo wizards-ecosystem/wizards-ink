@@ -14,18 +14,18 @@ use super::faults::{arm, disarm};
 /// Every text here is unique to one test, so no other test roots it first.
 const PROGRAM: &str = r#"fn hold_texts() -> Int {
     var pair = ["literal-tests-cancelled-machine", "literal-tests-cancelled-machine"]
-    for i in 0..100000 {
+    for index in 0..100000 {
         pair = [pair[0], pair[1]]
-        let _ = i
+        let _ = index
     }
     0
 }
 
 fn hold_bools() -> Int {
     var pair = [true, true]
-    for i in 0..100000 {
+    for index in 0..100000 {
         pair = [pair[0], pair[1]]
-        let _ = i
+        let _ = index
     }
     0
 }
@@ -66,10 +66,10 @@ fn panic_bools() -> Int {
 
 fn load_texts() -> Int {
     var count = 0
-    for i in 0..1000 {
+    for index in 0..1000 {
         let text = "literal-tests-thousand-loads"
         let _ = text
-        let _ = i
+        let _ = index
         count = count + 1
     }
     count
@@ -77,10 +77,10 @@ fn load_texts() -> Int {
 
 fn load_bools() -> Int {
     var count = 0
-    for i in 0..1000 {
+    for index in 0..1000 {
         let flag = true
         let _ = flag
-        let _ = i
+        let _ = index
         count = count + 1
     }
     count
@@ -142,8 +142,7 @@ fn function(checked: &Checked, name: &str) -> FnId {
     )
 }
 
-/// Runs `name` on a fresh machine, returning its value and this thread's
-/// counters after the machine and its driver finish.
+/// Runs `name` on a fresh machine, returning its value and this thread's counters afterwards.
 fn run(checked: &Checked, program: &Program, name: &str) -> (Option<Value>, RuntimeCounters) {
     let mut output = Vec::new();
     let mut stderr = Vec::new();
@@ -168,8 +167,7 @@ fn node_address(value: &Value) -> usize {
     }
 }
 
-/// The keeper's destructor runs at thread exit, in whatever order the platform
-/// picks against the heap's own thread-local state.
+/// The keeper's destructor runs at thread exit, in any order against the heap's thread-locals.
 fn a_kept_literal_is_read_at_thread_exit(text: &'static str, keeper_first: bool) {
     let read = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&read);

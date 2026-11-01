@@ -1,7 +1,5 @@
 //! Allocation failure at every node allocation the heap makes (FD-07).
-//!
-//! `handle_alloc_error` aborts, so each injected failure runs in a child copy of
-//! this test binary and the parent classifies how it ended.
+//! `handle_alloc_error` aborts, so each failure runs in a child copy of this test binary.
 
 use std::io::Write;
 use std::process::{Command, ExitStatus, Output};
@@ -97,8 +95,7 @@ struct Run {
 
 #[derive(PartialEq, Eq, Debug)]
 enum Exit {
-    /// Aborted with nothing after the target began but the injected null and
-    /// the standard allocation-failure report.
+    /// Aborted with nothing after the target began but the null and the allocation-failure report.
     AllocationFailure {
         allocation: u64,
         bytes: usize,
@@ -110,8 +107,7 @@ enum Exit {
     Code(Option<i32>),
 }
 
-/// The platform allocator under this thread's plan: it counts every node
-/// allocation and returns null for the planned one.
+/// The platform allocator under this thread's plan: it returns null for the planned allocation.
 pub(crate) unsafe fn planned_alloc(layout: Layout) -> *mut u8 {
     let mut plan = PLAN.get();
     plan.allocations += 1;
@@ -296,8 +292,7 @@ fn completes_and_releases(site: Site) {
     assert_eq!(counters.pooled, 0);
 }
 
-/// In a child: arm the plan, run the scenario, and panic if the planned
-/// failure was never injected.
+/// In a child: arm the plan, run the scenario, and panic if the failure was never injected.
 fn run_child(site: Site, fail_at: u64) {
     arm(Some(fail_at));
     let run = scenario(site);

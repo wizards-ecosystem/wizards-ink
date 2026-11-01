@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::check::types::StructId;
+use crate::interp::heap::Elements;
 
 use super::{Heap, HeapPayload, MapKey, Value, WzList};
 
@@ -42,14 +43,9 @@ impl SliceRequest {
     }
 }
 
-/// Insertion-ordered map: updating a key keeps its position; removing and
-/// reinserting moves it to the end (spec 03, guaranteed on every backend).
-///
-/// A removed entry leaves a tombstone so that every other entry keeps its
-/// position and removal is O(1) ([ADR-0095]). `live` is what `len` reports;
-/// `entries.len()` is the physical length, which iteration walks and nothing
-/// in Wizzy can observe. Every position below `front` is dead, so the oldest
-/// entry is read without walking the dead prefix ([ADR-0097]).
+/// Insertion-ordered map: updating a key keeps its position; removing and reinserting moves it to
+/// the end (spec 03). A removed entry leaves a tombstone, so removal is O(1) ([ADR-0095]); every
+/// position below `front` is dead, so the oldest entry is read without walking them ([ADR-0097]).
 #[derive(Clone, Default, Debug)]
 pub struct WzMap {
     pub(super) entries: Vec<Option<(MapKey, Value)>>,
@@ -64,8 +60,7 @@ impl WzMap {
         self.entries[at].as_ref().map(|(_, value)| value)
     }
 
-    /// The value in place, which is what taking one out of a place needs:
-    /// rewriting a key's value keeps its position, and this cannot move it.
+    /// The value in place: rewriting a key's value keeps its position, and this cannot move it.
     pub fn get_mut(&mut self, key: &MapKey) -> Option<&mut Value> {
         let at = *self.index.get(key)?;
         self.entries[at].as_mut().map(|(_, value)| value)
@@ -93,9 +88,7 @@ impl WzMap {
         let (_, value) = self.entries[at].take()?;
         self.live -= 1;
         if at == self.front {
-            while self.entries.get(self.front).is_some_and(Option::is_none) {
-                self.front += 1;
-            }
+            self.front = first_live(&self.entries, self.front);
         }
         self.compact_if_mostly_dead();
         Some(value)
@@ -122,31 +115,24 @@ impl WzMap {
         self.entries.len()
     }
 
-    /// The first live position at or after `at`, or the physical length when
-    /// there is none.
     pub(crate) fn live_at_or_after(&self, at: usize) -> usize {
-        let mut at = at.max(self.front);
-        while self.entries.get(at).is_some_and(Option::is_none) {
-            at += 1;
-        }
-        at
+        first_live(&self.entries, at.max(self.front))
     }
 
     pub(crate) fn entry_at(&self, at: usize) -> &(MapKey, Value) {
         self.entries[at].as_ref().expect("a live position")
     }
 
-    /// Amortizes removal by bounding the physical length at about twice the
-    /// live count, which also bounds what iteration walks past.
+    /// Amortizes removal by bounding the physical length at about twice the live count.
     fn compact_if_mostly_dead(&mut self) {
         // `len > 2 * live` is exactly `dead > live`.
         if self.entries.len() <= self.live.saturating_mul(2) {
             return;
         }
         self.entries.retain(Option::is_some);
-        for (at, entry) in self.entries.iter().enumerate() {
+        for (position, entry) in self.entries.iter().enumerate() {
             let (key, _) = entry.as_ref().expect("compaction dropped every tombstone");
-            *self.index.get_mut(key).expect("a live entry is indexed") = at;
+            *self.index.get_mut(key).expect("a live entry is indexed") = position;
         }
         self.front = 0;
     }
@@ -157,7 +143,7 @@ impl WzMap {
     }
 }
 
-impl crate::interp::heap::Elements for WzMap {
+impl Elements for WzMap {
     fn elements(&self) -> usize {
         self.len()
     }
@@ -183,8 +169,7 @@ impl HeapPayload for WzMap {
     }
 }
 
-/// Insertion-ordered hash set. Removing and reinserting an element moves it
-/// to the end, the same observable rule as Map.
+/// Insertion-ordered hash set, with `WzMap`'s rule for removing and reinserting.
 #[derive(Clone, Default, Debug)]
 pub struct WzSet {
     pub(super) entries: Vec<Option<MapKey>>,
@@ -211,9 +196,7 @@ impl WzSet {
         self.entries[at] = None;
         self.live -= 1;
         if at == self.front {
-            while self.entries.get(self.front).is_some_and(Option::is_none) {
-                self.front += 1;
-            }
+            self.front = first_live(&self.entries, self.front);
         }
         self.compact_if_mostly_dead();
         true
@@ -240,14 +223,8 @@ impl WzSet {
         self.entries.len()
     }
 
-    /// The first live position at or after `at`, or the physical length when
-    /// there is none.
     pub(crate) fn live_at_or_after(&self, at: usize) -> usize {
-        let mut at = at.max(self.front);
-        while self.entries.get(at).is_some_and(Option::is_none) {
-            at += 1;
-        }
-        at
+        first_live(&self.entries, at.max(self.front))
     }
 
     pub(crate) fn element_at(&self, at: usize) -> &MapKey {
@@ -259,18 +236,18 @@ impl WzSet {
             return;
         }
         self.entries.retain(Option::is_some);
-        for (at, entry) in self.entries.iter().enumerate() {
+        for (position, entry) in self.entries.iter().enumerate() {
             let element = entry.as_ref().expect("compaction dropped every tombstone");
             *self
                 .index
                 .get_mut(element)
-                .expect("a live element is indexed") = at;
+                .expect("a live element is indexed") = position;
         }
         self.front = 0;
     }
 }
 
-impl crate::interp::heap::Elements for WzSet {
+impl Elements for WzSet {
     fn elements(&self) -> usize {
         self.len()
     }
@@ -375,8 +352,7 @@ pub(crate) fn range_slice_bounds(
 pub(crate) fn iter_len(value: &Value) -> usize {
     match value {
         Value::List(items) => items.len(),
-        // A map and a set walk physical positions, tombstones included, and
-        // `iter_advance` steps past them ([ADR-0095], [ADR-0097]).
+        // A map and a set walk physical positions; `iter_advance` skips tombstones ([ADR-0095]).
         Value::Map(map) => map.physical_len(),
         Value::Set(set) => set.physical_len(),
         Value::Deque(items) => items.len(),
@@ -385,9 +361,8 @@ pub(crate) fn iter_len(value: &Value) -> usize {
     }
 }
 
-/// The first position at or after `at` that holds an element. Only the two
-/// tombstoned containers answer anything but `at`, and the loop calls this
-/// only for those.
+/// The first position at or after `at` that holds an element, which only the tombstoned
+/// containers answer with anything but `at`.
 pub(crate) fn iter_advance(value: &Value, at: usize) -> usize {
     match value {
         Value::Map(map) => map.live_at_or_after(at),
@@ -421,6 +396,13 @@ pub(crate) fn iter_element(value: &Value, at: usize) -> Value {
         Value::Bytes(bytes) => Value::byte(bytes.as_slice()[at]),
         other => unreachable!("iterating {other:?} survived checking"),
     }
+}
+
+fn first_live<T>(entries: &[Option<T>], mut at: usize) -> usize {
+    while entries.get(at).is_some_and(Option::is_none) {
+        at += 1;
+    }
+    at
 }
 
 fn slice_request(range: &Value, range_id: StructId) -> SliceRequest {

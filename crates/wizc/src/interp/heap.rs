@@ -8,7 +8,8 @@ use std::alloc::{Layout, handle_alloc_error};
 use std::alloc::{alloc, dealloc};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
@@ -17,6 +18,8 @@ use std::ops::Deref;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard};
+
+use crate::runtime::observations::Crossing;
 
 use super::value::Value;
 #[cfg(test)]
@@ -64,18 +67,15 @@ pub struct RuntimeCounters {
     pub cow_clones: u64,
     /// `Bytes` slices made in O(1) as a window over storage they share.
     pub byte_slices: u64,
-    /// The bytes outside each new slice's window that its shared storage
-    /// held when the slice was made: what a retained small slice keeps alive.
+    /// Bytes outside each new slice's window that its storage held: what a small slice keeps alive.
     pub byte_slice_retained: u64,
     /// Bytes copied when a write to shared `Bytes` storage separated it.
     pub bytes_copied: u64,
     /// Values that crossed to another task with nothing else sharing them.
     pub crossing_moves: u64,
-    /// Values that crossed still shared with their sender; copy-on-write
-    /// separates the two at the first write.
+    /// Values that crossed still shared with their sender.
     pub crossing_copies: u64,
-    /// Atomic promotions at a crossing. Only shared-state construction
-    /// promotes and none has shipped, so this stays zero.
+    /// Atomic promotions at a crossing: zero until shared-state construction ships.
     pub crossing_promotes: u64,
     pub immortal_allocations: u64,
     pub immortal_hits: u64,
@@ -89,9 +89,8 @@ pub struct RuntimeCounters {
     pub deferred_drained: u64,
     pub deferred_turns: u64,
     pub max_deferred_batch: u64,
-    /// Values retired with no heap task to defer them to: the one drain the
-    /// per-turn bound does not cover, so the only proof it is not taken on a
-    /// path is this count staying zero there.
+    /// Values retired with no heap task to defer to, outside the per-turn bound. Zero on a path is
+    /// the only proof that path avoids this drain.
     pub unbudgeted_drained: u64,
 }
 
@@ -223,13 +222,10 @@ struct Engine {
     active_task: Option<u64>,
     next_task: u64,
     tasks: HashMap<u64, DeferredQueue>,
-    /// Drops left by a retired green thread. They keep the scheduler's per-turn
-    /// budget ([ADR-0018]); teardown retires them through synthetic turns under
-    /// the same bound ([ADR-0140]).
+    /// Drops left by a retired green thread, under the per-turn budget ([ADR-0018], [ADR-0140]).
     orphaned: DeferredQueue,
-    /// Values a channel or task identity still owned when its last reference
-    /// went. A running machine closes their linear parts before it executes
-    /// further ([ADR-0132]); with no machine running they are ordinary drops.
+    /// Values a channel or task identity owned when its last reference went: a running machine
+    /// closes their linear parts before executing further ([ADR-0132]).
     retired: Vec<Value>,
     machines: u32,
     live: u64,
@@ -274,8 +270,7 @@ impl Engine {
     }
 }
 
-/// Marks a machine as running for as long as it lives, so identities that
-/// retire meanwhile hand it what they own.
+/// Marks a machine as running, so identities that retire meanwhile hand it what they own.
 pub(crate) struct RunningMachine(PhantomData<Rc<()>>);
 
 impl RunningMachine {
@@ -317,8 +312,7 @@ impl SeparationWatch {
         }
     }
 
-    /// The elements of each separation since the last take, and whether one
-    /// could not be recorded.
+    /// The elements of each separation since the last take, and whether one could not be recorded.
     pub(crate) fn take(&mut self) -> (&[u64], bool) {
         self.taken.clear();
         let refused = engine(|engine| {
@@ -330,8 +324,7 @@ impl SeparationWatch {
     }
 }
 
-/// Records separations while an observed machine executes, keeping any an
-/// enclosing span recorded apart until it ends.
+/// Records separations while an observed machine executes, keeping an enclosing span's apart.
 pub(crate) struct SeparationSpan {
     armed: bool,
     span: u64,
@@ -383,8 +376,7 @@ impl Drop for SeparationSpan {
     }
 }
 
-/// Stops recording for as long as a machine that is not observed lives
-/// inside an observed span, and resumes it if that span is still open.
+/// Stops recording while an unobserved machine lives inside an observed span, resuming if open.
 pub(crate) struct SeparationPause {
     paused: Option<u64>,
     _confined: PhantomData<Rc<()>>,
@@ -425,7 +417,7 @@ impl<T> Elements for Vec<T> {
     }
 }
 
-impl<T> Elements for std::collections::VecDeque<T> {
+impl<T> Elements for VecDeque<T> {
     fn elements(&self) -> usize {
         self.len()
     }
@@ -552,8 +544,7 @@ impl Drop for TaskContext {
     }
 }
 
-/// A published literal node. Immortal nodes cross threads under one invariant:
-/// after publication no code writes an immortal node's header or payload.
+/// A published literal node, crossing threads because no code writes an immortal node afterwards.
 #[derive(Clone, Copy)]
 struct Rooted(NonNull<Node<String>>);
 
@@ -743,8 +734,7 @@ impl<T: 'static> Heap<T> {
 }
 
 impl Heap<String> {
-    /// The process root's node for `text`, which the first load of that text in
-    /// the process publishes ([ADR-0146]).
+    /// The process root's node for `text`, published by the first load of that text ([ADR-0146]).
     pub(crate) fn literal(text: &str) -> Self {
         #[cfg(test)]
         tests::faults::record_root_load();
@@ -832,13 +822,13 @@ impl<T: PartialEq + 'static> PartialEq for Heap<T> {
 impl<T: Eq + 'static> Eq for Heap<T> {}
 
 impl<T: PartialOrd + 'static> PartialOrd for Heap<T> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         (**self).partial_cmp(&**other)
     }
 }
 
 impl<T: Ord + 'static> Ord for Heap<T> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         (**self).cmp(&**other)
     }
 }
@@ -866,8 +856,7 @@ impl<T: 'static> Drop for Heap<T> {
     }
 }
 
-/// Hands what a retiring identity still owns to the running machine, or to
-/// `work` to be freed when no machine runs.
+/// Hands what a retiring identity owns to the running machine, or to `work` when none runs.
 pub(crate) fn retire_owned(values: impl Iterator<Item = Value>, work: &mut Vec<Value>) {
     let mut values = values.peekable();
     if values.peek().is_none() {
@@ -888,7 +877,6 @@ pub(crate) fn retire_owned(values: impl Iterator<Item = Value>, work: &mut Vec<V
     }
 }
 
-/// Whether the active heap task or the orphaned queue still holds drops.
 pub(crate) fn deferred_pending() -> bool {
     engine(|engine| {
         !engine.orphaned.chunks.is_empty()
@@ -950,8 +938,8 @@ pub(crate) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
     }
 }
 
-/// A chunk to retire this turn, and whether it outlived its thread. Orphans go
-/// first: nothing else will ask for them.
+/// A chunk to retire this turn, and whether it outlived its thread. Orphans go first: nothing else
+/// will ask for them.
 pub(crate) fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
     let measured = tracking();
     engine(|engine| {
@@ -999,10 +987,8 @@ pub(crate) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
     assert!(returned, "deferred work belongs to an active heap task");
 }
 
-/// Whether a synthetic teardown turn has orphaned work to retire (ADR-0140).
-///
-/// The queue is shared by every VM on this thread, so a machine that leaves
-/// while another still has tasks is not the last turn and retires nothing.
+/// Whether a synthetic teardown turn has orphaned work to retire ([ADR-0140]). The queue is shared
+/// by every VM on this thread, so a machine leaving while another has tasks retires nothing.
 pub(crate) fn orphaned_deferred_remains() -> bool {
     engine(|engine| {
         engine.tasks.is_empty()
@@ -1013,21 +999,15 @@ pub(crate) fn orphaned_deferred_remains() -> bool {
 }
 
 pub(crate) fn record_deferred_drained(values: usize) {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| {
-        engine.counters.deferred_drained += values as u64;
-        engine.counters.deferred_turns += 1;
-        engine.counters.max_deferred_batch = engine.counters.max_deferred_batch.max(values as u64);
+    count(|counters| {
+        counters.deferred_drained += values as u64;
+        counters.deferred_turns += 1;
+        counters.max_deferred_batch = counters.max_deferred_batch.max(values as u64);
     });
 }
 
 pub(crate) fn record_unbudgeted_drained(values: usize) {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| engine.counters.unbudgeted_drained += values as u64);
+    count(|counters| counters.unbudgeted_drained += values as u64);
 }
 
 pub(crate) fn reset_counters() {
@@ -1066,20 +1046,15 @@ pub(crate) fn stop_counters() {
     set_instrument(COUNTING, false);
 }
 
-pub(crate) fn record_crossing(crossing: crate::runtime::observations::Crossing) {
-    if !tracking() {
-        return;
-    }
-    use crate::runtime::observations::Crossing;
-    let _ = engine(|engine| match crossing {
-        Crossing::Move => engine.counters.crossing_moves += 1,
-        Crossing::Copy => engine.counters.crossing_copies += 1,
-        Crossing::Promote => engine.counters.crossing_promotes += 1,
+pub(crate) fn record_crossing(crossing: Crossing) {
+    count(|counters| match crossing {
+        Crossing::Move => counters.crossing_moves += 1,
+        Crossing::Copy => counters.crossing_copies += 1,
+        Crossing::Promote => counters.crossing_promotes += 1,
     });
 }
 
-/// One copy of shared storage that gave its new owner `elements` elements of
-/// its own: values, map entries, set members, or bytes.
+/// One copy of shared storage giving its new owner `elements` values, entries, members, or bytes.
 pub(crate) fn record_cow_clone(elements: usize) {
     let instruments = instruments();
     if instruments == 0 {
@@ -1100,27 +1075,18 @@ pub(crate) fn record_cow_clone(elements: usize) {
 }
 
 pub(crate) fn record_byte_slice(retained: usize) {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| {
-        engine.counters.byte_slices += 1;
-        engine.counters.byte_slice_retained += retained as u64;
+    count(|counters| {
+        counters.byte_slices += 1;
+        counters.byte_slice_retained += retained as u64;
     });
 }
 
-pub(crate) fn record_bytes_copied(count: usize) {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| engine.counters.bytes_copied += count as u64);
+pub(crate) fn record_bytes_copied(copied: usize) {
+    count(|counters| counters.bytes_copied += copied as u64);
 }
 
 pub(crate) fn record_immortal_hit() {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| engine.counters.immortal_hits += 1);
+    count(|counters| counters.immortal_hits += 1);
 }
 
 pub(crate) fn tracking() -> bool {
@@ -1136,6 +1102,13 @@ unsafe fn drop_value<T>(ptr: NonNull<u8>) {
     // SAFETY: callers use this function only for an initialized block tagged and
     // allocated as `Node<T>`, under the pool's exclusive ownership.
     unsafe { ManuallyDrop::drop(&mut ptr.as_mut().value) };
+}
+
+fn count(record: impl FnOnce(&mut RuntimeCounters)) {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| record(&mut engine.counters));
 }
 
 fn abandon_unpublished<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool, counted: bool) {
@@ -1213,8 +1186,8 @@ fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
     .flatten()
 }
 
-/// The one path from a node to the platform allocator, and FD-07's boundary: a
-/// failed allocation ends at `handle_alloc_error` before anything reads the node.
+/// The one path from a node to the platform allocator: a failed allocation ends at
+/// `handle_alloc_error` before anything reads the node (FD-07).
 fn allocate_node<T: 'static>() -> NonNull<Node<T>> {
     let layout = Layout::new::<Node<T>>();
     // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is handled
@@ -1326,8 +1299,8 @@ fn literal_root() -> MutexGuard<'static, HashMap<&'static str, Rooted>> {
         .expect("the literal root's critical sections cannot panic")
 }
 
-/// Roots `candidate` under `text` unless a load rooted that text first, in which
-/// case the candidate is freed once the lock is released.
+/// Roots `candidate` under `text` unless a load rooted that text first, in which case the candidate
+/// is freed once the lock is released.
 fn publish_literal(text: &str, candidate: UnpublishedNode<String>) -> Publication {
     let outcome = {
         let mut root = literal_root();
@@ -1378,10 +1351,7 @@ fn literal_candidate(text: &str) -> UnpublishedNode<String> {
 }
 
 fn record_immortal_allocation() {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| engine.counters.immortal_allocations += 1);
+    count(|counters| counters.immortal_allocations += 1);
 }
 
 fn record_retain() {

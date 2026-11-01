@@ -1,6 +1,11 @@
+mod capture;
+mod field_path;
+mod vacancy;
+
 use super::*;
 
 use crate::ast::{Align, FmtKind, FormatSpec};
+use crate::check::world::World;
 
 use super::render::render_float;
 
@@ -12,10 +17,6 @@ fn spec() -> FormatSpec {
     FormatSpec::default()
 }
 
-/// A `Map` or `Set` used as a key is canonicalized by sorting its entries,
-/// and each comparison walks the subkeys structurally. That is the cost the
-/// spec now names; this pins that it is paid on content and not on
-/// insertion history, which is the property the sort exists for.
 #[test]
 fn a_collection_key_is_canonical_regardless_of_how_it_was_built() {
     let mut forward = WzMap::default();
@@ -74,15 +75,15 @@ fn one_code_point_strings_need_no_heap_cell() {
             .collect::<String>(),
         text
     );
-    assert_eq!(super::super::heap::counters().allocations, 0);
+    assert_eq!(crate::interp::heap::counters().allocations, 0);
     drop(characters);
-    assert_eq!(super::super::heap::counters().live, 0);
+    assert_eq!(crate::interp::heap::counters().live, 0);
 
     let empty = Value::str("");
     let flag = Value::str("\u{1f1fa}\u{1f1f8}");
-    assert_eq!(super::super::heap::counters().allocations, 2);
+    assert_eq!(crate::interp::heap::counters().allocations, 2);
     drop((empty, flag));
-    assert_eq!(super::super::heap::counters().live, 0);
+    assert_eq!(crate::interp::heap::counters().live, 0);
 }
 
 #[test]
@@ -111,10 +112,6 @@ fn string_repetition_checks_size_before_copying() {
     );
 }
 
-/// Removal writes a tombstone rather than shifting, so the physical length
-/// runs ahead of the live count until compaction pulls it back
-/// ([ADR-0095]). What matters is that neither the order nor the index
-/// notices: every live key still finds its own value afterwards.
 #[test]
 fn a_map_compacts_once_the_dead_outnumber_the_live() {
     let int = |value: &Value| match value {
@@ -122,23 +119,21 @@ fn a_map_compacts_once_the_dead_outnumber_the_live() {
         other => unreachable!("an Int, not {other:?}"),
     };
     let mut map = WzMap::default();
-    for n in 0..64 {
-        let _ = map.insert(key(Value::Int(n)), Value::Int(n * 10));
+    for index in 0..64 {
+        let _ = map.insert(key(Value::Int(index)), Value::Int(index * 10));
     }
     assert_eq!(map.physical_len(), 64);
 
-    // Level with the threshold: 32 dead against 32 live do not outnumber
-    // them, so nothing has moved.
-    for n in 0..32 {
+    // 32 dead against 32 live do not outnumber them, so nothing has moved.
+    for index in 0..32 {
         assert_eq!(
-            map.remove(&key(Value::Int(n))).as_ref().map(int),
-            Some(n * 10)
+            map.remove(&key(Value::Int(index))).as_ref().map(int),
+            Some(index * 10)
         );
     }
     assert_eq!(map.len(), 32);
     assert_eq!(map.physical_len(), 64);
 
-    // The next one crosses it and the tombstones go.
     assert_eq!(
         map.remove(&key(Value::Int(32))).as_ref().map(int),
         Some(320)
@@ -146,29 +141,25 @@ fn a_map_compacts_once_the_dead_outnumber_the_live() {
     assert_eq!(map.len(), 31);
     assert_eq!(map.physical_len(), 31);
 
-    // Order survived, and so did every key's own value.
     let live: Vec<i64> = map.iter().map(|(k, _)| int(&k.to_value())).collect();
     assert_eq!(live, (33..64).collect::<Vec<i64>>());
-    for n in 33..64 {
-        assert_eq!(map.get(&key(Value::Int(n))).map(int), Some(n * 10));
+    for index in 33..64 {
+        assert_eq!(map.get(&key(Value::Int(index))).map(int), Some(index * 10));
     }
     assert!(!map.contains(&key(Value::Int(32))));
 
-    // Reinserting a removed key puts it at the end, as the chapter says.
     let _ = map.insert(key(Value::Int(0)), Value::Int(7));
     let last = map.iter().next_back().expect("a live entry");
     assert_eq!(int(&last.1), 7);
     assert_eq!(int(&last.0.to_value()), 0);
 }
 
-/// The oldest entry is read without walking what removal left behind
-/// ([ADR-0097]). Retiring the front repeatedly is the eviction workload,
-/// and it is the one that grows a dead prefix in front of the answer.
+/// Retiring the front repeatedly is the eviction workload that grows a dead prefix ([ADR-0097]).
 #[test]
 fn the_oldest_entry_costs_nothing_to_find() {
     let mut map = WzMap::default();
-    for n in 0..64 {
-        let _ = map.insert(key(Value::Int(n)), Value::Int(n));
+    for index in 0..64 {
+        let _ = map.insert(key(Value::Int(index)), Value::Int(index));
     }
 
     let int = |element: &MapKey| match element.to_value() {
@@ -176,23 +167,18 @@ fn the_oldest_entry_costs_nothing_to_find() {
         other => unreachable!("an Int, not {other:?}"),
     };
 
-    for n in 0..32 {
+    for index in 0..32 {
         let (oldest, _) = map.iter().next().expect("a live entry");
-        assert_eq!(int(oldest), n);
-        // Every position below the cursor is dead, so the walk from it is
-        // one step however long the prefix behind it has grown.
-        assert_eq!(map.live_at_or_after(0), n as usize);
-        assert_eq!(map.front, n as usize);
-        assert!(map.remove(&key(Value::Int(n))).is_some());
+        assert_eq!(int(oldest), index);
+        assert_eq!(map.live_at_or_after(0), index as usize);
+        assert_eq!(map.front, index as usize);
+        assert!(map.remove(&key(Value::Int(index))).is_some());
     }
 
-    // Thirty-two dead do not outnumber thirty-two live, so the cursor is
-    // carrying the whole dead prefix on its own here.
     assert_eq!(map.front, 32);
     assert_eq!(map.physical_len(), 64);
 
-    // The removal that crosses the threshold compacts, and compaction
-    // resets the cursor rather than stranding it past the live entries.
+    // Compaction resets the cursor rather than stranding it past the live entries.
     assert!(map.remove(&key(Value::Int(32))).is_some());
     assert_eq!(map.front, 0);
     assert_eq!(map.physical_len(), 31);
@@ -200,10 +186,6 @@ fn the_oldest_entry_costs_nothing_to_find() {
     assert_eq!(int(oldest), 33);
 }
 
-/// A set is the map one column narrower, and holds the same two
-/// properties: removal touches no other element's position, and
-/// compaction restores a dense array without disturbing the order
-/// ([ADR-0097]).
 #[test]
 fn a_set_compacts_once_the_dead_outnumber_the_live() {
     let int = |element: &MapKey| match element.to_value() {
@@ -211,16 +193,16 @@ fn a_set_compacts_once_the_dead_outnumber_the_live() {
         other => unreachable!("an Int, not {other:?}"),
     };
     let mut set = WzSet::default();
-    for n in 0..64 {
-        assert!(set.insert(key(Value::Int(n))));
+    for index in 0..64 {
+        assert!(set.insert(key(Value::Int(index))));
     }
     assert!(!set.insert(key(Value::Int(0))));
     assert_eq!(set.len(), 64);
     assert_eq!(set.physical_len(), 64);
 
-    for n in 0..32 {
-        assert!(set.remove(&key(Value::Int(n))));
-        assert!(!set.remove(&key(Value::Int(n))));
+    for index in 0..32 {
+        assert!(set.remove(&key(Value::Int(index))));
+        assert!(!set.remove(&key(Value::Int(index))));
     }
     assert_eq!(set.len(), 32);
     assert_eq!(set.physical_len(), 64);
@@ -232,13 +214,11 @@ fn a_set_compacts_once_the_dead_outnumber_the_live() {
 
     let live: Vec<i64> = set.iter().map(int).collect();
     assert_eq!(live, (33..64).collect::<Vec<i64>>());
-    for n in 33..64 {
-        assert!(set.contains(&key(Value::Int(n))));
+    for index in 33..64 {
+        assert!(set.contains(&key(Value::Int(index))));
     }
     assert!(!set.contains(&key(Value::Int(32))));
 
-    // Removing and reinserting moves an element to the end; the physical
-    // positions the iteration protocol walks stay in step with it.
     assert!(set.insert(key(Value::Int(0))));
     assert_eq!(int(set.iter().next_back().expect("a live element")), 0);
     let walked: Vec<i64> = (0..set.physical_len())
@@ -589,7 +569,7 @@ fn list_windows_share_then_detach_only_the_visible_value() {
 
     slice.as_mut_slice()[0] = Value::Int(10);
     assert!(!slice.storage.ptr_eq(&nested.storage));
-    assert_eq!(super::super::heap::counters().cow_clones, 2);
+    assert_eq!(crate::interp::heap::counters().cow_clones, 2);
     assert_eq!(slice.storage.len(), slice.len());
     assert!(matches!(nested[0], Value::Int(2)));
 
@@ -700,7 +680,7 @@ fn concatenating_unique_lists_reuses_the_left_storage() {
     super::super::heap::reset_counters();
     let joined = WzList::new(vec![Value::Int(1), Value::Int(2)])
         .concat(WzList::new(vec![Value::Int(3), Value::Int(4)]));
-    let counters = super::super::heap::counters();
+    let counters = crate::interp::heap::counters();
 
     assert!(values_equal(
         &Value::List(joined),
@@ -769,7 +749,7 @@ fn every_recursive_heap_payload_drops_iteratively_on_a_small_stack() {
 
             let shared = value.clone();
             drop(Value::Tuple(Heap::new(vec![value, shared])));
-            let counters = super::super::heap::counters();
+            let counters = crate::interp::heap::counters();
             assert_eq!(counters.live, 0, "the deep graph was leaked");
             assert_eq!(counters.allocations, counters.logical_frees);
         })
@@ -860,12 +840,9 @@ fn finite_float_order_agrees_with_equality_across_bit_classes() {
 
 #[test]
 fn float_render() {
-    // A `Float` never prints as an `Int` would. The two never mix
-    // implicitly, so a reader of the output has nothing else to go on.
     assert_eq!(render_float(99.0), "99.0");
     assert_eq!(render_float(-0.0), "-0.0");
     assert_eq!(render_float(2.5), "2.5");
-    // And an exponent rather than three hundred digits.
     assert_eq!(render_float(1e300), "1e300");
     assert_eq!(render_float(5e-324), "5e-324");
 }

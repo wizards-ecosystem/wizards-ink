@@ -8,9 +8,8 @@ use crate::numeric::{FixedInt, IntKind};
 
 use super::{Heap, HeapPayload, Value};
 
-/// Contiguous binary data: shared storage plus the window this value sees.
-/// A slice shares the storage in O(1); a write to shared storage first
-/// copies only the visible window ([ADR-0134]).
+/// Contiguous binary data: shared storage plus this value's window. A slice shares in O(1); a
+/// write to shared storage first copies only the window ([ADR-0134]).
 ///
 /// [ADR-0134]: ../../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md
 #[derive(Clone)]
@@ -71,8 +70,7 @@ impl WzBytes {
         self.len = storage.len();
     }
 
-    /// The window as storage of its own when the storage is shared, so a
-    /// write never reaches another value.
+    /// The window as storage of its own when shared, so a write never reaches another value.
     fn separate(&mut self) {
         if self.storage.is_unique() {
             return;
@@ -102,8 +100,8 @@ impl WzBytes {
 impl fmt::Display for WzBytes {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("Bytes[")?;
-        for (at, byte) in self.as_slice().iter().enumerate() {
-            if at > 0 {
+        for (index, byte) in self.as_slice().iter().enumerate() {
+            if index > 0 {
                 formatter.write_str(" ")?;
             }
             write!(formatter, "{byte:02x}")?;
@@ -149,7 +147,6 @@ impl Value {
         Self::Fixed(FixedInt::wrap(IntKind::U8, u128::from(byte)))
     }
 
-    /// The byte a `Byte` value holds.
     pub(crate) fn as_byte(&self) -> u8 {
         let Self::Fixed(byte) = self else {
             unreachable!("a Byte survived checking")

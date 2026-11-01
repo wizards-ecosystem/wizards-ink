@@ -1,4 +1,5 @@
 mod bytes;
+mod cleanup;
 mod collections;
 mod render;
 
@@ -6,6 +7,7 @@ pub use super::heap::Heap;
 pub use super::key::MapKey;
 pub use crate::execution::TaskKey;
 pub use bytes::WzBytes;
+pub(crate) use cleanup::{argument_plan, cleanup_plan, cleanup_values};
 pub use collections::{WzMap, WzSet};
 pub(crate) use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_list,
@@ -24,12 +26,12 @@ use std::ops::{Deref, Range};
 use std::rc::Rc;
 
 use crate::ast::{BinOp, ClosureId, FloatLit, ItemId};
-use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId, Ty};
-use crate::check::world::World;
+use crate::check::types::{BuiltinId, EnumId, ModuleId, StructId, Ty};
 use crate::numeric::{
     Exact, FixedInt, FloatKind, FloatOp, IntFault, IntKind, NumOp, RawFloat, overflow_message,
     shift_message,
 };
+use crate::runtime::observations::Crossing;
 
 pub(crate) trait HeapPayload: Sized {
     fn drain_into(&mut self, work: &mut Vec<Value>);
@@ -431,8 +433,7 @@ pub enum Value {
     Map(Heap<WzMap>),
     Set(Heap<WzSet>),
     Deque(Heap<VecDeque<Self>>),
-    /// A min-heap. The outer name is the language type; the inner is the
-    /// reference-counted box every payload sits in.
+    /// A min-heap. The outer name is the language type; the inner is the reference-counted box.
     Heap(Heap<Vec<Self>>),
     Struct {
         id: StructId,
@@ -448,12 +449,9 @@ pub enum Value {
     StructCtor(StructId),
     VariantCtor(EnumId, u32),
     Closure(Heap<ClosureValue>),
-    /// A handle to a green thread. The result outlives the thread, so the
-    /// handle owns it: the scheduler's own slot is recycled the moment the
-    /// thread retires.
+    /// A handle to a green thread, owning the result because the scheduler recycles its slot.
     Task(Heap<RefCell<TaskResult>>),
-    /// A channel is the one reference-semantic value in the language: it is
-    /// how two green threads share anything at all.
+    /// The one reference-semantic value: how two green threads share anything.
     Chan(Heap<RefCell<ChanState>>),
 }
 
@@ -466,7 +464,6 @@ impl Value {
         }
     }
 
-    /// The integer this value is, in its domain.
     pub fn as_integer(&self) -> Option<FixedInt> {
         match self {
             Self::Int(value) => Some(FixedInt::from_i64(*value)),
@@ -475,7 +472,6 @@ impl Value {
         }
     }
 
-    /// An integer literal in the domain the checker selected for it.
     pub(crate) fn int_literal(value: Exact, ty: Option<&Ty>) -> Self {
         let kind = ty.and_then(Ty::int_kind).unwrap_or(IntKind::I64);
         Self::integer(
@@ -497,11 +493,9 @@ impl Value {
         }
     }
 
-    /// How a value crossing to another task travels when `holders` of the
-    /// references to its root are the crossing's own: it moves when nothing
-    /// else shares the root. A value without a counted root is copied.
-    pub(crate) fn crossing(&self, holders: usize) -> crate::runtime::observations::Crossing {
-        use crate::runtime::observations::Crossing;
+    /// How a value crossing to another task travels when `holders` of its root's references are
+    /// the crossing's own: it moves when nothing else shares the root.
+    pub(crate) fn crossing(&self, holders: usize) -> Crossing {
         let count = match self {
             Self::Str(text) => match &text.repr {
                 StringRepr::Heap(text) => text.strong_count(),
@@ -540,7 +534,6 @@ impl Value {
         self.selected_window(path).is_some()
     }
 
-    /// The length of the list or `Bytes` window a path selects.
     pub(crate) fn selected_list_len(&self, path: &[ValueProjection]) -> Option<usize> {
         let (value, window) = self.selected_window(path)?;
         let len = match value {
@@ -569,17 +562,16 @@ impl Value {
     pub(crate) fn remove_selected_vacancy(&mut self, path: &[ValueProjection]) -> bool {
         let mut value = self;
         let mut window = None;
-        for (at, projection) in path.iter().enumerate() {
+        for (depth, projection) in path.iter().enumerate() {
             match projection {
                 ValueProjection::Slice(start, end) => {
                     let Self::List(items) = value else {
                         return false;
                     };
-                    let (offset, limit) = window.unwrap_or((0, items.len()));
-                    if start > end || *end > limit - offset {
+                    let Some(narrowed) = narrowed_window(window, items.len(), *start, *end) else {
                         return false;
-                    }
-                    window = Some((offset + start, offset + end));
+                    };
+                    window = Some(narrowed);
                 }
                 ValueProjection::Index(index) => {
                     let Self::List(items) = value else {
@@ -589,7 +581,7 @@ impl Value {
                     if *index >= limit - offset {
                         return false;
                     }
-                    if at + 1 == path.len() {
+                    if depth + 1 == path.len() {
                         if !matches!(items.as_slice()[offset + index], Self::Unit) {
                             return false;
                         }
@@ -674,46 +666,38 @@ impl Value {
         Self::Unit
     }
 
-    pub fn str(s: impl AsRef<str>) -> Self {
-        Self::Str(WzString::new(s.as_ref()))
+    pub fn str(text: impl AsRef<str>) -> Self {
+        Self::Str(WzString::new(text.as_ref()))
     }
 
     pub(crate) fn character(character: char) -> Self {
         Self::Str(WzString::from_char(character))
     }
 
-    pub(crate) fn interned_str(s: &str) -> Self {
-        if let Some(character) = s.chars().next()
-            && character.len_utf8() == s.len()
+    pub(crate) fn interned_str(text: &str) -> Self {
+        if let Some(character) = text.chars().next()
+            && character.len_utf8() == text.len()
         {
             return Self::character(character);
         }
-        Self::Str(WzString::from_heap(Heap::literal(s)))
+        Self::Str(WzString::from_heap(Heap::literal(text)))
     }
 
     fn selected_window(&self, path: &[ValueProjection]) -> Option<(&Self, Option<(usize, usize)>)> {
         let mut value = self;
         let mut window = None;
-        for (at, projection) in path.iter().enumerate() {
+        for (depth, projection) in path.iter().enumerate() {
             match (projection, &value) {
                 (ValueProjection::Slice(start, end), Self::List(items)) => {
-                    let (offset, limit) = window.unwrap_or((0, items.len()));
-                    if start > end || *end > limit - offset {
-                        return None;
-                    }
-                    window = Some((offset + start, offset + end));
+                    window = Some(narrowed_window(window, items.len(), *start, *end)?);
                 }
                 (ValueProjection::Slice(start, end), Self::Bytes(bytes)) => {
-                    let (offset, limit) = window.unwrap_or((0, bytes.len()));
-                    if start > end || *end > limit - offset {
-                        return None;
-                    }
-                    window = Some((offset + start, offset + end));
+                    window = Some(narrowed_window(window, bytes.len(), *start, *end)?);
                 }
                 // A byte is the last step of a path: the window is that byte.
                 (ValueProjection::Index(index), Self::Bytes(bytes)) => {
                     let (offset, limit) = window.unwrap_or((0, bytes.len()));
-                    if *index >= limit - offset || at + 1 != path.len() {
+                    if *index >= limit - offset || depth + 1 != path.len() {
                         return None;
                     }
                     window = Some((offset + index, offset + index + 1));
@@ -789,9 +773,7 @@ pub(crate) enum ValueProjection {
     Slice(usize, usize),
 }
 
-/// What a `Task<T>` handle holds. `Running` names one logical use of a
-/// scheduler slot; once the thread is done the slot is gone and the answer
-/// lives here.
+/// What a `Task<T>` handle holds. Once the thread is done its slot is gone and the answer is here.
 #[derive(Debug)]
 pub enum TaskResult {
     Running(TaskKey),
@@ -819,10 +801,10 @@ pub struct ChanSender {
 pub struct ChanState {
     pub id: u64,
     pub capacity: usize,
-    pub queue: std::collections::VecDeque<Value>,
+    pub queue: VecDeque<Value>,
     pub closed: bool,
-    pub senders: std::collections::VecDeque<ChanSender>,
-    pub receivers: std::collections::VecDeque<TaskKey>,
+    pub senders: VecDeque<ChanSender>,
+    pub receivers: VecDeque<TaskKey>,
 }
 
 impl HeapPayload for ChanState {
@@ -856,7 +838,7 @@ impl HeapPayload for ClosureValue {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
         for capture in self.captures.drain(..) {
             match capture {
-                Capture::Cell(cell) => drain_heap(cell, work),
+                Capture::Cell(cell) => cell.drain_into(work),
                 Capture::Snapshot(value) => work.push(value),
             }
         }
@@ -933,30 +915,23 @@ pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static st
             _ => {}
         }
     }
-    let (value, symbol) = match op {
-        Add => (a + b, "+"),
-        Sub => (a - b, "-"),
-        Mul => (a * b, "*"),
-        Div => (a / b, "/"),
-        Rem => (a % b, "%"),
+    let (value, overflow) = match op {
+        Add => (a + b, "Float overflow in `+`"),
+        Sub => (a - b, "Float overflow in `-`"),
+        Mul => (a * b, "Float overflow in `*`"),
+        Div => (a / b, "Float overflow in `/`"),
+        Rem => (a % b, "Float overflow in `%`"),
         _ => unreachable!("only Float arithmetic reaches float_binary"),
     };
-    checked_float(value).map_err(|()| match symbol {
-        "+" => "Float overflow in `+`",
-        "-" => "Float overflow in `-`",
-        "*" => "Float overflow in `*`",
-        "/" => "Float overflow in `/`",
-        _ => "Float overflow in `%`",
-    })
+    checked_float(value).map_err(|()| overflow)
 }
 
 pub(crate) fn checked_float(value: f64) -> Result<f64, ()> {
     value.is_finite().then_some(value).ok_or(())
 }
 
-/// An arithmetic or bit operator on a fixed-width integer or raw float, or a
-/// bit operator on `Int`: the one implementation the tree walker and the VM
-/// share. `Err` is the panic message.
+/// An arithmetic or bit operator on a fixed-width integer or raw float, or a bit operator on `Int`.
+/// `Err` is the panic message.
 pub(crate) fn numeric_binary(op: NumOp, a: &Value, b: &Value) -> Result<Value, String> {
     if let (Value::Raw(a), Value::Raw(b)) = (a, b) {
         let op = match op {
@@ -1029,8 +1004,8 @@ pub(crate) fn numeric_unary(op: NumOp, value: &Value) -> Result<Value, String> {
     }))
 }
 
-/// A machine's literal load. The slot keeps the first load's rooted handle, so a
-/// later load touches neither the root nor a count ([ADR-0146]).
+/// A machine's literal load. The slot keeps the first load's rooted handle, so a later load
+/// touches neither the root nor a count ([ADR-0146]).
 pub(crate) fn load_literal(slot: &mut Option<Value>, text: &str) -> Value {
     match slot {
         Some(literal) => {
@@ -1044,82 +1019,6 @@ pub(crate) fn load_literal(slot: &mut Option<Value>, text: &str) -> Value {
         }
         None => slot.insert(Value::interned_str(text)).clone(),
     }
-}
-
-/// The plan of a `close`'s own argument still whole when that `close` fails:
-/// its fields', never the same `close` again.
-pub(crate) fn argument_plan(value: Value, world: &World) -> VecDeque<(FnId, Value)> {
-    let Value::Struct { fields, .. } = value else {
-        unreachable!("a close argument is its resource's constructor")
-    };
-    cleanup_values(fields.to_vec(), world)
-}
-
-pub(crate) fn cleanup_values(values: Vec<Value>, world: &World) -> VecDeque<(FnId, Value)> {
-    let mut leaves = VecDeque::new();
-    for value in values.into_iter().rev() {
-        leaves.extend(cleanup_plan(value, world, &[]));
-    }
-    leaves
-}
-
-/// The resource leaves abandoned by one value, in deterministic cleanup order.
-pub(crate) fn cleanup_plan(
-    value: Value,
-    world: &World,
-    moved: &[Vec<u32>],
-) -> VecDeque<(FnId, Value)> {
-    if moved.iter().any(Vec::is_empty) {
-        return VecDeque::new();
-    }
-    let mut leaves = VecDeque::new();
-    let mut work = vec![(value, moved.to_vec())];
-    while let Some((value, moved)) = work.pop() {
-        match value {
-            Value::Tuple(values) => push_children(&mut work, values.iter(), &moved),
-            Value::List(values) => push_children(&mut work, values.iter(), &[]),
-            Value::Map(map) => {
-                for (key, value) in map.iter() {
-                    work.push((key.to_value(), Vec::new()));
-                    work.push((value.clone(), Vec::new()));
-                }
-            }
-            Value::Deque(values) => push_children(&mut work, values.iter(), &[]),
-            Value::Heap(values) => push_children(&mut work, values.iter(), &[]),
-            Value::Struct { id, fields } => {
-                let info = world.struct_info(id);
-                if info.resource {
-                    leaves.push_back((
-                        info.close.expect("checked resource close"),
-                        Value::Struct { id, fields },
-                    ));
-                } else {
-                    push_children(&mut work, fields.iter(), &moved);
-                }
-            }
-            Value::Enum { payload, .. } => push_children(&mut work, payload.iter(), &moved),
-            Value::Closure(closure) => {
-                let captures: Vec<Value> = closure.captures.iter().map(Capture::read).collect();
-                push_children(&mut work, captures.iter(), &[]);
-            }
-            Value::Int(_)
-            | Value::Float(_)
-            | Value::Fixed(_)
-            | Value::Raw(_)
-            | Value::Bool(_)
-            | Value::Unit
-            | Value::Str(_)
-            | Value::Bytes(_)
-            | Value::Set(_)
-            | Value::Fn(_)
-            | Value::Builtin(_)
-            | Value::StructCtor(_)
-            | Value::VariantCtor(_, _)
-            | Value::Task(_)
-            | Value::Chan(_) => {}
-        }
-    }
-    leaves
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -1172,94 +1071,97 @@ pub(crate) fn drain_deferred(budget: usize) {
 }
 
 /// Structural equality; finite Float uses numeric equality (`-0.0 == 0.0`).
-///
-/// Iterative, like [compare_values] and [render_debug]. A value nests as deep
-/// as the program that built it, and nothing bounds that: a hundred thousand
-/// `Cons` cells build fine, and comparing two of them walked the Rust stack off
-/// its end: a process abort with no Wizzy panic and no diagnostic. Building a
-/// value you cannot then compare or print is not a language.
-pub fn values_equal(a: &Value, b: &Value) -> bool {
-    let mut work = vec![(a, b)];
-    while let Some((a, b)) = work.pop() {
-        let same = match (a, b) {
-            (Value::Int(x), Value::Int(y)) => x == y,
-            (Value::Float(x), Value::Float(y)) => x == y,
-            (Value::Fixed(x), Value::Fixed(y)) => x == y,
-            (Value::Raw(x), Value::Raw(y)) => x == y,
-            (Value::Bool(x), Value::Bool(y)) => x == y,
+/// Iterative, because a value nests as deep as the program that built it.
+pub fn values_equal(left: &Value, right: &Value) -> bool {
+    let mut work = vec![(left, right)];
+    while let Some((left, right)) = work.pop() {
+        let same = match (left, right) {
+            (Value::Int(left), Value::Int(right)) => left == right,
+            (Value::Float(left), Value::Float(right)) => left == right,
+            (Value::Fixed(left), Value::Fixed(right)) => left == right,
+            (Value::Raw(left), Value::Raw(right)) => left == right,
+            (Value::Bool(left), Value::Bool(right)) => left == right,
             (Value::Unit, Value::Unit) => true,
-            (Value::Str(x), Value::Str(y)) => x == y,
-            (Value::Bytes(x), Value::Bytes(y)) => x == y,
-            (Value::Tuple(x), Value::Tuple(y)) => {
-                x.len() == y.len() && {
-                    work.extend(x.iter().zip(y.iter()));
+            (Value::Str(left), Value::Str(right)) => left == right,
+            (Value::Bytes(left), Value::Bytes(right)) => left == right,
+            (Value::Tuple(left), Value::Tuple(right)) => {
+                left.len() == right.len() && {
+                    work.extend(left.iter().zip(right.iter()));
                     true
                 }
             }
-            (Value::List(x), Value::List(y)) => {
-                x.len() == y.len() && {
-                    work.extend(x.iter().zip(y.iter()));
+            (Value::List(left), Value::List(right)) => {
+                left.len() == right.len() && {
+                    work.extend(left.iter().zip(right.iter()));
                     true
                 }
             }
-            (Value::Deque(x), Value::Deque(y)) => {
-                x.len() == y.len() && {
-                    work.extend(x.iter().zip(y.iter()));
+            (Value::Deque(left), Value::Deque(right)) => {
+                left.len() == right.len() && {
+                    work.extend(left.iter().zip(right.iter()));
                     true
                 }
             }
-            // A heap's identity is the multiset it holds, not the array
-            // underneath it, exactly as a Set's is not its insertion vector.
-            // Canonicalising both sides needs one total order used on both and
-            // nothing more: which order it is cannot change whether the two
-            // multisets are equal, so `Desc` reversal is deliberately not
-            // applied and this needs no `World`.
-            (Value::Heap(x), Value::Heap(y)) => {
+            // A heap's identity is the multiset it holds. Any one total order canonicalizes both
+            // sides without changing whether they are equal, so `Desc` is not applied.
+            (Value::Heap(left), Value::Heap(right)) => {
                 const CANONICAL: EnumId = EnumId(u32::MAX);
-                x.len() == y.len() && {
-                    let mut left: Vec<&Value> = x.iter().collect();
-                    let mut right: Vec<&Value> = y.iter().collect();
+                left.len() == right.len() && {
+                    let mut left: Vec<&Value> = left.iter().collect();
+                    let mut right: Vec<&Value> = right.iter().collect();
                     left.sort_by(|a, b| compare_values(CANONICAL, a, b));
                     right.sort_by(|a, b| compare_values(CANONICAL, a, b));
                     work.extend(left.into_iter().zip(right));
                     true
                 }
             }
-            (Value::Map(x), Value::Map(y)) => {
-                x.len() == y.len()
-                    && x.iter().all(|(k, v)| match y.get(k) {
+            (Value::Map(left), Value::Map(right)) => {
+                left.len() == right.len()
+                    && left.iter().all(|(key, value)| match right.get(key) {
                         Some(other) => {
-                            work.push((v, other));
+                            work.push((value, other));
                             true
                         }
                         None => false,
                     })
             }
-            (Value::Set(x), Value::Set(y)) => {
-                x.len() == y.len() && x.iter().all(|element| y.contains(element))
+            (Value::Set(left), Value::Set(right)) => {
+                left.len() == right.len() && left.iter().all(|element| right.contains(element))
             }
-            (Value::Struct { id: xi, fields: xf }, Value::Struct { id: yi, fields: yf }) => {
-                xi == yi && xf.len() == yf.len() && {
-                    work.extend(xf.iter().zip(yf.iter()));
+            (
+                Value::Struct {
+                    id: left_id,
+                    fields: left_fields,
+                },
+                Value::Struct {
+                    id: right_id,
+                    fields: right_fields,
+                },
+            ) => {
+                left_id == right_id && left_fields.len() == right_fields.len() && {
+                    work.extend(left_fields.iter().zip(right_fields.iter()));
                     true
                 }
             }
             (
                 Value::Enum {
-                    id: xi,
-                    variant: xv,
-                    payload: xp,
+                    id: left_id,
+                    variant: left_variant,
+                    payload: left_payload,
                 },
                 Value::Enum {
-                    id: yi,
-                    variant: yv,
-                    payload: yp,
+                    id: right_id,
+                    variant: right_variant,
+                    payload: right_payload,
                 },
             ) => {
-                xi == yi && xv == yv && xp.len() == yp.len() && {
-                    work.extend(xp.iter().zip(yp.iter()));
-                    true
-                }
+                left_id == right_id
+                    && left_variant == right_variant
+                    && left_payload.len() == right_payload.len()
+                    && {
+                        work.extend(left_payload.iter().zip(right_payload.iter()));
+                        true
+                    }
             }
             _ => false,
         };
@@ -1270,78 +1172,78 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
     true
 }
 
-/// The total order `Ord` supplies: numeric for `Int` and finite `Float`, byte order
-/// for `String`, lexicographic for products, and declaration order for enum
-/// variants. `Desc` reverses its payload's order. Maps have no order: the checker
-/// rejects them.
-pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
-    // Depth-first, left to right, first difference wins, the same order the
-    // recursive form had, on an explicit stack so a deep value cannot end the
-    // process. `Lengths` is what `compare_all` did after its loop: two
-    // sequences that agree elementwise are ordered by how many elements they
-    // have, and that comparison happens *after* the elements, so it is pushed
-    // first.
+/// The total order `Ord` supplies: numeric for `Int` and finite `Float`, byte order for `String`,
+/// lexicographic for products, declaration order for enum variants. `Desc` reverses its payload.
+/// Maps have no order: the checker rejects them.
+pub fn compare_values(desc: EnumId, left: &Value, right: &Value) -> Ordering {
+    // Depth-first, left to right, first difference wins. Sequences that agree elementwise are then
+    // ordered by length, so `Lengths` is pushed before the elements.
     enum Step<'value> {
         Pair(&'value Value, &'value Value),
         Lengths(usize, usize),
     }
-    /// Reversed, because a stack pops backwards and the leftmost difference is
-    /// the one that decides.
-    fn push_sequence<'work>(work: &mut Vec<Step<'work>>, xs: &'work [Value], ys: &'work [Value]) {
-        work.push(Step::Lengths(xs.len(), ys.len()));
-        for (x, y) in xs.iter().zip(ys).rev() {
-            work.push(Step::Pair(x, y));
+    // Reversed: a stack pops backwards and the leftmost difference decides.
+    fn push_sequence<'work>(
+        work: &mut Vec<Step<'work>>,
+        lefts: &'work [Value],
+        rights: &'work [Value],
+    ) {
+        work.push(Step::Lengths(lefts.len(), rights.len()));
+        for (left, right) in lefts.iter().zip(rights).rev() {
+            work.push(Step::Pair(left, right));
         }
     }
-    let mut work = vec![Step::Pair(a, b)];
+    let mut work = vec![Step::Pair(left, right)];
     while let Some(step) = work.pop() {
         let ordering = match step {
-            Step::Lengths(x, y) => x.cmp(&y),
-            Step::Pair(a, b) => match (a, b) {
-                (Value::Int(x), Value::Int(y)) => x.cmp(y),
-                (Value::Float(x), Value::Float(y)) => x
-                    .partial_cmp(y)
+            Step::Lengths(left, right) => left.cmp(&right),
+            Step::Pair(left, right) => match (left, right) {
+                (Value::Int(left), Value::Int(right)) => left.cmp(right),
+                (Value::Float(left), Value::Float(right)) => left
+                    .partial_cmp(right)
                     .expect("non-finite Float reached derived order"),
-                (Value::Fixed(x), Value::Fixed(y)) => x.compare(*y),
-                (Value::Raw(x), Value::Raw(y)) => x.total_key().compare(y.total_key()),
-                (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+                (Value::Fixed(left), Value::Fixed(right)) => left.compare(*right),
+                (Value::Raw(left), Value::Raw(right)) => {
+                    left.total_key().compare(right.total_key())
+                }
+                (Value::Bool(left), Value::Bool(right)) => left.cmp(right),
                 (Value::Unit, Value::Unit) => Ordering::Equal,
-                (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
-                (Value::Bytes(x), Value::Bytes(y)) => x.cmp(y),
-                (Value::Tuple(x), Value::Tuple(y))
-                | (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => {
-                    push_sequence(&mut work, x, y);
+                (Value::Str(left), Value::Str(right)) => left.as_ref().cmp(right.as_ref()),
+                (Value::Bytes(left), Value::Bytes(right)) => left.cmp(right),
+                (Value::Tuple(left), Value::Tuple(right))
+                | (Value::Struct { fields: left, .. }, Value::Struct { fields: right, .. }) => {
+                    push_sequence(&mut work, left, right);
                     Ordering::Equal
                 }
-                (Value::List(x), Value::List(y)) => {
-                    push_sequence(&mut work, x.as_slice(), y.as_slice());
+                (Value::List(left), Value::List(right)) => {
+                    push_sequence(&mut work, left.as_slice(), right.as_slice());
                     Ordering::Equal
                 }
-                (Value::Deque(x), Value::Deque(y)) => {
-                    work.push(Step::Lengths(x.len(), y.len()));
-                    for (x, y) in x.iter().zip(y.iter()).rev() {
-                        work.push(Step::Pair(x, y));
+                (Value::Deque(lefts), Value::Deque(rights)) => {
+                    work.push(Step::Lengths(lefts.len(), rights.len()));
+                    for (left, right) in lefts.iter().zip(rights.iter()).rev() {
+                        work.push(Step::Pair(left, right));
                     }
                     Ordering::Equal
                 }
                 (
                     Value::Enum {
-                        id: xid,
-                        variant: xv,
-                        payload: xp,
+                        id: left_id,
+                        variant: left_variant,
+                        payload: left_payload,
                     },
                     Value::Enum {
-                        id: yid,
-                        variant: yv,
-                        payload: yp,
+                        id: right_id,
+                        variant: right_variant,
+                        payload: right_payload,
                     },
                 ) => {
-                    let by_variant = xv.cmp(yv);
+                    let by_variant = left_variant.cmp(right_variant);
                     if by_variant == Ordering::Equal {
-                        if *xid == desc && *yid == desc {
-                            push_sequence(&mut work, yp, xp);
+                        if *left_id == desc && *right_id == desc {
+                            push_sequence(&mut work, right_payload, left_payload);
                         } else {
-                            push_sequence(&mut work, xp, yp);
+                            push_sequence(&mut work, left_payload, right_payload);
                         }
                     }
                     by_variant
@@ -1370,27 +1272,17 @@ fn take_window(storage: Heap<Vec<Value>>, start: usize, len: usize) -> Vec<Value
     }
 }
 
-fn drain_heap<T: HeapPayload>(heap: Heap<T>, work: &mut Vec<Value>) {
-    heap.drain_into(work);
-}
-
-fn push_children<'values>(
-    work: &mut Vec<(Value, Vec<Vec<u32>>)>,
-    values: impl Iterator<Item = &'values Value>,
-    moved: &[Vec<u32>],
-) {
-    for (index, value) in values.enumerate() {
-        let index = index as u32;
-        if moved.iter().any(|path| path.as_slice() == [index]) {
-            continue;
-        }
-        let below = moved
-            .iter()
-            .filter(|path| path.first() == Some(&index) && path.len() > 1)
-            .map(|path| path[1..].to_vec())
-            .collect();
-        work.push((value.clone(), below));
+fn narrowed_window(
+    window: Option<(usize, usize)>,
+    len: usize,
+    start: usize,
+    end: usize,
+) -> Option<(usize, usize)> {
+    let (offset, limit) = window.unwrap_or((0, len));
+    if start > end || end > limit - offset {
+        return None;
     }
+    Some((offset + start, offset + end))
 }
 
 fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
@@ -1415,17 +1307,17 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                 drained += 1;
                 match value {
                     Value::Str(_) | Value::Bytes(_) => {}
-                    Value::Tuple(values) => drain_heap(values, work),
-                    Value::List(list) => drain_heap(list.storage, work),
-                    Value::Map(map) => drain_heap(map, work),
-                    Value::Set(set) => drain_heap(set, work),
-                    Value::Deque(values) => drain_heap(values, work),
-                    Value::Heap(values) => drain_heap(values, work),
-                    Value::Struct { fields, .. } => drain_heap(fields, work),
-                    Value::Enum { payload, .. } => drain_heap(payload, work),
-                    Value::Closure(closure) => drain_heap(closure, work),
-                    Value::Task(task) => drain_heap(task, work),
-                    Value::Chan(channel) => drain_heap(channel, work),
+                    Value::Tuple(values) => values.drain_into(work),
+                    Value::List(list) => list.storage.drain_into(work),
+                    Value::Map(map) => map.drain_into(work),
+                    Value::Set(set) => set.drain_into(work),
+                    Value::Deque(values) => values.drain_into(work),
+                    Value::Heap(values) => values.drain_into(work),
+                    Value::Struct { fields, .. } => fields.drain_into(work),
+                    Value::Enum { payload, .. } => payload.drain_into(work),
+                    Value::Closure(closure) => closure.drain_into(work),
+                    Value::Task(task) => task.drain_into(work),
+                    Value::Chan(channel) => channel.drain_into(work),
                     Value::Int(_)
                     | Value::Float(_)
                     | Value::Fixed(_)
@@ -1435,282 +1327,12 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                     | Value::Fn(_)
                     | Value::Builtin(_)
                     | Value::StructCtor(_)
-                    | Value::VariantCtor(_, _) => unreachable!(),
+                    | Value::VariantCtor(_, _) => unreachable!("a scalar left the outer match"),
                 }
             }
         }
     }
     drained
-}
-
-#[cfg(test)]
-mod capture_tests {
-    use super::*;
-
-    #[test]
-    fn capture_moves_empty_the_payload_and_copy_reads_preserve_it() {
-        let cell = Heap::new(RefCell::new(Value::Int(7)));
-        let mut captures = [
-            Capture::Cell(cell.clone()),
-            Capture::Snapshot(Value::Int(9)),
-        ];
-        for (capture, expected) in captures.iter_mut().zip([7, 9]) {
-            assert!(matches!(capture.read(), Value::Int(value) if value == expected));
-            assert!(matches!(capture.take(), Value::Int(value) if value == expected));
-            assert!(matches!(capture.read(), Value::Unit));
-        }
-        assert!(matches!(*cell.borrow(), Value::Unit));
-        *cell.borrow_mut() = Value::Int(11);
-        assert!(matches!(captures[0].read(), Value::Int(11)));
-    }
-}
-
-#[cfg(test)]
-mod field_path_tests {
-    use super::*;
-
-    fn old_take(value: &mut Value, path: &[u32]) -> Option<Value> {
-        let Some((first, rest)) = path.split_first() else {
-            return Some(std::mem::replace(value, Value::unit()));
-        };
-        match value {
-            Value::Struct { fields, .. }
-            | Value::Tuple(fields)
-            | Value::Enum {
-                payload: fields, ..
-            } => {
-                if fields.is_unique() {
-                    old_take(fields.make_mut().get_mut(*first as usize)?, rest)
-                } else {
-                    fields.get(*first as usize)?.copy_fields(rest)
-                }
-            }
-            Value::List(items) => old_take(items.as_mut_slice().get_mut(*first as usize)?, rest),
-            _ => None,
-        }
-    }
-
-    fn nested() -> Value {
-        Value::Tuple(Heap::new(vec![
-            Value::List(WzList::new(vec![
-                Value::Enum {
-                    id: crate::check::types::EnumId(7),
-                    variant: 0,
-                    payload: Heap::new(vec![
-                        Value::Struct {
-                            id: crate::check::types::StructId(8),
-                            fields: Heap::new(vec![Value::Int(23), Value::Int(24)]),
-                        },
-                        Value::Int(25),
-                    ]),
-                },
-                Value::Int(26),
-            ])),
-            Value::Int(27),
-        ]))
-    }
-
-    #[test]
-    fn iterative_field_take_preserves_the_recursive_unique_and_shared_results() {
-        for path in [vec![], vec![0], vec![0, 0], vec![0, 0, 0], vec![0, 0, 0, 0]] {
-            for shared in [false, true] {
-                let mut old = nested();
-                let mut new = nested();
-                let old_alias = shared.then(|| old.clone());
-                let new_alias = shared.then(|| new.clone());
-                assert_eq!(
-                    format!("{:?}", old_take(&mut old, &path)),
-                    format!("{:?}", new.take_fields(&path))
-                );
-                assert_eq!(format!("{old:?}"), format!("{new:?}"));
-                assert_eq!(format!("{old_alias:?}"), format!("{new_alias:?}"));
-            }
-        }
-        let mut value = nested();
-        let selected = value.copy_fields(&[0, 0, 0, 0]);
-        assert!(matches!(selected, Some(Value::Int(23))));
-        assert!(matches!(
-            value.take_fields(&[0, 0, 0, 0]),
-            Some(Value::Int(23))
-        ));
-        assert!(matches!(
-            value.copy_fields(&[0, 0, 0, 0]),
-            Some(Value::Unit)
-        ));
-        assert!(matches!(
-            value.copy_fields(&[0, 0, 0, 1]),
-            Some(Value::Int(24))
-        ));
-    }
-
-    #[test]
-    fn shared_inner_list_detaches_before_the_shared_aggregate_suffix_is_copied() {
-        fn list_in(value: &Value) -> &WzList {
-            let Value::Tuple(fields) = value else {
-                unreachable!()
-            };
-            let Value::List(list) = &fields[0] else {
-                unreachable!()
-            };
-            list
-        }
-        let mut old = nested();
-        let mut new = nested();
-        let old_alias = list_in(&old).clone();
-        let new_alias = list_in(&new).clone();
-        let old_allocation = list_in(&old).storage.as_ptr();
-        let new_allocation = list_in(&new).storage.as_ptr();
-        assert!(!list_in(&new).storage.is_unique());
-        let path = [0, 0, 0, 0];
-        assert_eq!(
-            format!("{:?}", old_take(&mut old, &path)),
-            format!("{:?}", new.take_fields(&path))
-        );
-        assert_eq!(format!("{old:?}"), format!("{new:?}"));
-        assert_eq!(format!("{old_alias:?}"), format!("{new_alias:?}"));
-        assert_ne!(list_in(&old).storage.as_ptr(), old_allocation);
-        assert_ne!(list_in(&new).storage.as_ptr(), new_allocation);
-        assert_eq!(old_alias.storage.as_ptr(), old_allocation);
-        assert_eq!(new_alias.storage.as_ptr(), new_allocation);
-        assert!(matches!(new.copy_fields(&path), Some(Value::Int(23))));
-    }
-
-    #[test]
-    fn invalid_field_take_does_not_detach_shared_list_or_transfer_a_prefix() {
-        for path in [[0, 7].as_slice(), &[0, 0, 0, 9], &[0, 0, 0, 0, 0]] {
-            let mut value = nested();
-            let Value::Tuple(fields) = &value else {
-                unreachable!()
-            };
-            let Value::List(list) = &fields[0] else {
-                unreachable!()
-            };
-            let list_alias = list.clone();
-            let allocation = list.storage.as_ptr();
-            let before = format!("{value:?}");
-            for _ in 0..2 {
-                assert!(value.take_fields(path).is_none());
-                assert_eq!(format!("{value:?}"), before);
-                let Value::Tuple(fields) = &value else {
-                    unreachable!()
-                };
-                let Value::List(list) = &fields[0] else {
-                    unreachable!()
-                };
-                assert_eq!(list.storage.as_ptr(), allocation);
-                assert!(!list.storage.is_unique());
-            }
-            assert_eq!(list_alias.storage.as_ptr(), allocation);
-        }
-    }
-
-    #[test]
-    fn long_field_paths_transfer_on_a_small_stack_without_recursive_descent() {
-        std::thread::Builder::new()
-            .stack_size(128 * 1024)
-            .spawn(|| {
-                let mut value = Value::Int(31);
-                for _ in 0..4096 {
-                    value = Value::Tuple(Heap::new(vec![value]));
-                }
-                let path = vec![0; 4096];
-                assert!(matches!(value.copy_fields(&path), Some(Value::Int(31))));
-                assert!(matches!(value.take_fields(&path), Some(Value::Int(31))));
-                loop {
-                    let Value::Tuple(mut fields) = value else {
-                        break;
-                    };
-                    value = fields.make_mut().pop().expect("one nested field");
-                }
-                assert!(matches!(value, Value::Unit));
-            })
-            .expect("small-stack thread")
-            .join()
-            .expect("iterative traversal");
-    }
-}
-
-#[cfg(test)]
-mod vacancy_tests {
-    use super::*;
-
-    #[test]
-    fn composed_vacancy_windows_mutate_the_unique_backing_in_place() {
-        let list = WzList::new(vec![
-            Value::Unit,
-            Value::Int(1),
-            Value::Unit,
-            Value::Int(3),
-            Value::Unit,
-            Value::Int(5),
-        ]);
-        let allocation = list.storage.as_ptr();
-        let mut root = Value::Tuple(Heap::new(vec![Value::List(list)]));
-        let path = [
-            ValueProjection::Field(0),
-            ValueProjection::Slice(1, 5),
-            ValueProjection::Slice(1, 3),
-        ];
-        assert_eq!(root.selected_list_len(&path), Some(2));
-        let mut selected = path.to_vec();
-        selected.push(ValueProjection::Index(0));
-        assert!(root.remove_selected_vacancy(&selected));
-        let Value::Tuple(fields) = &root else {
-            unreachable!()
-        };
-        let Value::List(list) = &fields[0] else {
-            unreachable!()
-        };
-        assert_eq!(allocation, list.storage.as_ptr());
-        assert!(matches!(
-            list.as_slice(),
-            [
-                Value::Unit,
-                Value::Int(1),
-                Value::Int(3),
-                Value::Unit,
-                Value::Int(5)
-            ]
-        ));
-        assert!(!root.remove_selected_vacancy(&selected));
-    }
-
-    #[test]
-    fn removing_an_exact_vacancy_preserves_real_units_and_slice_storage() {
-        let whole = WzList::new(vec![
-            Value::Int(9),
-            Value::Unit,
-            Value::Unit,
-            Value::Int(2),
-            Value::Int(8),
-        ]);
-        let mut selected = whole.slice(1, 4);
-        assert!(matches!(selected.remove(1), Value::Unit));
-        assert!(matches!(selected.as_slice(), [Value::Unit, Value::Int(2)]));
-        assert!(matches!(
-            whole.as_slice(),
-            [
-                Value::Int(9),
-                Value::Unit,
-                Value::Unit,
-                Value::Int(2),
-                Value::Int(8)
-            ]
-        ));
-
-        let mut unique = whole;
-        unique.start = 1;
-        unique.len = 3;
-        let allocation = unique.storage.as_ptr();
-        assert!(matches!(unique.remove(1), Value::Unit));
-        assert_eq!(allocation, unique.storage.as_ptr());
-        assert_eq!(unique.start, 1);
-        assert!(matches!(
-            unique.storage.as_slice(),
-            [Value::Int(9), Value::Unit, Value::Int(2), Value::Int(8)]
-        ));
-        assert!(matches!(unique.as_slice(), [Value::Unit, Value::Int(2)]));
-    }
 }
 
 #[cfg(test)]
