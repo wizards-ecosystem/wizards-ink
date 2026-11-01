@@ -311,11 +311,16 @@ impl Checker<'_> {
         Ok(())
     }
 
+    pub(super) fn struct_is_sealed(&self, id: StructId) -> bool {
+        let info = self.world.struct_info(id);
+        info.public && info.opaque && info.module != self.module_id
+    }
+
     pub(super) fn sealed_struct(&mut self, id: StructId, span: Span) -> CheckResult<bool> {
         self.budget.work(1)?;
         let world = self.world;
         let info = world.struct_info(id);
-        if !info.public || !info.opaque || info.module == self.module_id {
+        if !self.struct_is_sealed(id) {
             return Ok(false);
         }
         self.report_sealed(info.module, &info.name, OpaqueNominal::Struct(id), span)?;

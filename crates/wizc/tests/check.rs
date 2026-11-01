@@ -1880,6 +1880,20 @@ fn a_refused_call_still_checks_its_arguments() {
 }
 
 #[test]
+fn a_sealed_field_reports_once_under_any_projection() {
+    let vault = include_str!(
+        "fixtures/embedded/programs/check/a_sealed_field_reports_once_under_any_projection-01.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/check/a_sealed_field_reports_once_under_any_projection-02.wzi"
+    );
+    assert_eq!(
+        imported_module_codes(("vault", vault), main),
+        ["sealed-representation"; 4]
+    );
+}
+
+#[test]
 fn opaque_copy_contract_is_checked_at_the_declaration() {
     let source = include_str!(
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"

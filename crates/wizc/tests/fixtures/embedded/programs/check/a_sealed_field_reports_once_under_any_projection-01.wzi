@@ -1,0 +1,23 @@
+pub resource Inner {
+    id: Int
+}
+
+pub fn close(Inner(id: _): Inner) {}
+
+pub opaque struct Token {
+    raw: Int
+    items: List<Int>
+    m: Map<String, Int>
+}
+
+pub opaque resource Box {
+    inner: Inner
+}
+
+pub fn close(Box(inner: inner): Box) {
+    close(inner)
+}
+
+pub fn token() -> Token {
+    Token(raw: 1, items: [], m: Map())
+}

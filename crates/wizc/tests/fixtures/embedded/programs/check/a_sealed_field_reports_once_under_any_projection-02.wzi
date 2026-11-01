@@ -1,0 +1,13 @@
+import vault
+
+fn bump(inner: inout vault.Inner) {}
+
+fn touch(b: vault.Box) {
+    var t = vault.token()
+    var held = b
+    t.raw[0] = 1
+    t.items["x"] = 1
+    t.m["k"] += 1
+    bump(&held.inner)
+    vault.close(held)
+}

@@ -671,6 +671,9 @@ impl Checker<'_> {
                 let Ty::Struct(id, args) = base else {
                     return materialize::error_type(self.budget);
                 };
+                if self.struct_is_sealed(*id) {
+                    return materialize::error_type(self.budget);
+                }
                 let fields = &self.world.struct_info(*id).fields;
                 match named(self.budget, fields, &name.text)? {
                     Some(index) => self.instantiate_ty(&fields[index].1, args),
