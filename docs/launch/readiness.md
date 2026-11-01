@@ -50,15 +50,15 @@ one immutable commit. Nothing about Gate 1 is a public action.
 
 ### Law and surface
 
-D01 to D18 are the eighteen owner decisions of the retired planning record. M0 and M1 hold
-evidence these boxes read, and the boxes stay unticked until the owner reads it against
-them: the [reconciliation record](../research/godfile-reconciliation-2026-09-04.md) maps
-each decision to its current records, and the
+D01 to D18 are the eighteen owner decisions of the retired planning record. The
+[reconciliation record](../research/godfile-reconciliation-2026-09-04.md) maps each decision
+to its current ADR or reaffirmation, which is the evidence for the first box. M1 holds evidence
+the others read, and they stay unticked until it is read against them: the
 [M1 declaration](../research/milestone-declarations-2026-10-29.md) holds G-040 to G-045,
 the six forms, and G-046 to G-052, the interfaces, effect rows, numerics, `Bytes`, and
 `Transfer`.
 
-- [ ] Every decision D01 to D18 is represented by a current ADR or an explicit
+- [x] Every decision D01 to D18 is represented by a current ADR or an explicit
   reaffirmation.
 - [ ] Spec, design documents, Core, examples, generated corpus, and formatter agree.
 - [ ] The six changes of decision D17
