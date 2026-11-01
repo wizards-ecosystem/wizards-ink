@@ -570,13 +570,18 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
         }
         return ExitCode::FAILURE;
     }
+    let visibility = if private {
+        wizc::docgen::Visibility::IncludingPrivate
+    } else {
+        wizc::docgen::Visibility::PublicOnly
+    };
     let page = if json {
-        let modules = wizc::docgen::collect(&session, private);
+        let modules = wizc::docgen::collect(&session, visibility);
         let mut text = serde_json::to_string_pretty(&modules).expect("documentation serializes");
         text.push('\n');
         text
     } else {
-        wizc::docgen::render(&session, private)
+        wizc::docgen::render(&session, visibility)
     };
     match out {
         Some(path) => match output::publish(path, page.as_bytes(), None) {

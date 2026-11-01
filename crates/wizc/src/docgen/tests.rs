@@ -15,7 +15,7 @@ interface Hidden {
 ";
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
-    let public = collect(&session, false);
+    let public = collect(&session, Visibility::PublicOnly);
     let interfaces: Vec<_> = public[0]
         .items
         .iter()
@@ -28,7 +28,7 @@ interface Hidden {
         interfaces[0].signature,
         "{\n    fn describe(value: Self) -> String\n    fn tell(value: Self, prefix: String) uses io\n}"
     );
-    let private = collect(&session, true);
+    let private = collect(&session, Visibility::IncludingPrivate);
     assert_eq!(
         private[0]
             .items

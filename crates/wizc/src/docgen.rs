@@ -76,11 +76,18 @@ pub struct Module {
     pub items: Vec<Entry>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Visibility {
+    PublicOnly,
+    /// Also what a module keeps to itself.
+    IncludingPrivate,
+}
+
 /// One self-contained HTML page of every public item, with no assets and no scripts.
-pub fn render(session: &Session, private: bool) -> String {
+pub fn render(session: &Session, visibility: Visibility) -> String {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("docs.render");
-    let modules = collect(session, private);
+    let modules = collect(session, visibility);
     let mut page = String::new();
     page.push_str(HEAD);
 
@@ -113,8 +120,8 @@ pub fn render(session: &Session, private: bool) -> String {
     page
 }
 
-/// Every documented item of every module; `private` includes what a module keeps to itself.
-pub fn collect(session: &Session, private: bool) -> Vec<Module> {
+/// Every documented item of every module the visibility admits.
+pub fn collect(session: &Session, visibility: Visibility) -> Vec<Module> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("docs.collect");
     let world = &session.checked.world;
@@ -125,7 +132,12 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             continue;
         }
         let name = world.module(id).name.clone();
-        let entries = module_entries(session, module, id, private);
+        let entries = module_entries(
+            session,
+            module,
+            id,
+            visibility == Visibility::IncludingPrivate,
+        );
         if !entries.is_empty() {
             modules.push(Module {
                 name,

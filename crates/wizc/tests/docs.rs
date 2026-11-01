@@ -63,7 +63,7 @@ fn hover_reads_the_same_text() {
 
 #[test]
 fn the_page_documents_what_is_public() {
-    let page = wizc::docgen::render(&session(PROGRAM), false);
+    let page = wizc::docgen::render(&session(PROGRAM), wizc::docgen::Visibility::PublicOnly);
     assert!(page.contains("The straight-line distance between two points."));
     assert!(page.contains("Second paragraph."));
     assert!(page.contains("(a: Int, b: Int) -&gt; Int"));
@@ -79,7 +79,7 @@ fn a_labeled_variant_documents_its_fields() {
         "fixtures/embedded/programs/docs/a_labeled_variant_documents_its_fields-01.wzi"
     );
     let session = session(source);
-    let page = wizc::docgen::render(&session, false);
+    let page = wizc::docgen::render(&session, wizc::docgen::Visibility::PublicOnly);
     assert!(page.contains("NotFound(path: String)"), "{page}");
     assert!(
         page.contains("InvalidConfig(path: String, reason: String)"),
@@ -101,7 +101,7 @@ fn public_docs_separate_inferred_behavior_from_reserved_authority() {
     let session = session(include_str!(
         "fixtures/embedded/programs/overloads/a_pub_clause_may_reserve_headroom-01.wzi"
     ));
-    let modules = wizc::docgen::collect(&session, false);
+    let modules = wizc::docgen::collect(&session, wizc::docgen::Visibility::PublicOnly);
     let sync = modules
         .iter()
         .flat_map(|module| &module.items)
@@ -120,7 +120,7 @@ fn public_docs_separate_inferred_behavior_from_reserved_authority() {
     assert_eq!(shown["unknown"], false);
     assert!(shown.get("effects").is_none());
 
-    let page = wizc::docgen::render(&session, false);
+    let page = wizc::docgen::render(&session, wizc::docgen::Visibility::PublicOnly);
     assert!(
         page.contains("inferred authority: none. This does not imply purity"),
         "{page}"
@@ -134,7 +134,7 @@ fn function_types_say_what_a_call_may_exercise() {
     let session = session(include_str!(
         "fixtures/embedded/programs/docs/function_types_say_what_a_call_may_exercise-01.wzi"
     ));
-    let modules = wizc::docgen::collect(&session, false);
+    let modules = wizc::docgen::collect(&session, wizc::docgen::Visibility::PublicOnly);
     let notes = |name: &str| {
         modules
             .iter()
@@ -155,7 +155,7 @@ fn function_types_say_what_a_call_may_exercise() {
         notes("each"),
         ["visit: a bare parameter, forwarding whatever the function passed does"]
     );
-    let page = wizc::docgen::render(&session, false);
+    let page = wizc::docgen::render(&session, wizc::docgen::Visibility::PublicOnly);
     assert!(
         page.contains("handler: fn(String) -&gt; String uses io"),
         "{page}"
@@ -168,7 +168,10 @@ fn function_types_say_what_a_call_may_exercise() {
 
 #[test]
 fn private_is_for_writing_not_publishing() {
-    let page = wizc::docgen::render(&session(PROGRAM), true);
+    let page = wizc::docgen::render(
+        &session(PROGRAM),
+        wizc::docgen::Visibility::IncludingPrivate,
+    );
     assert!(page.contains("hidden"));
     assert!(page.contains("A thing kept to itself."));
 }
@@ -179,7 +182,7 @@ fn private_documents_what_was_written_and_not_the_derived_codec() {
         &session(include_str!(
             "fixtures/embedded/programs/docs/private_documents_what_was_written_and_not_the_derived_codec-01.wzi"
         )),
-        true,
+        wizc::docgen::Visibility::IncludingPrivate,
     );
     assert!(page.contains("Point"));
     assert!(page.contains("blank"));
@@ -195,7 +198,7 @@ fn an_undocumented_item_says_so_rather_than_showing_nothing() {
         &session(include_str!(
             "fixtures/embedded/programs/docs/an_undocumented_item_says_so_rather_than_showing_nothing-01.wzi"
         )),
-        false,
+        wizc::docgen::Visibility::PublicOnly,
     );
     assert!(page.contains("undocumented"));
 }
@@ -210,8 +213,8 @@ fn the_formatter_keeps_doc_comments_where_they_were() {
 fn the_page_is_a_rendering_of_the_items() {
     // Rule 1 of docs/design/tooling.md: the `--json` twin is the answer the page renders.
     let session = session(PROGRAM);
-    let page = wizc::docgen::render(&session, false);
-    for module in wizc::docgen::collect(&session, false) {
+    let page = wizc::docgen::render(&session, wizc::docgen::Visibility::PublicOnly);
+    for module in wizc::docgen::collect(&session, wizc::docgen::Visibility::PublicOnly) {
         for item in &module.items {
             assert!(
                 page.contains(&item.name),
@@ -228,7 +231,7 @@ fn a_signature_cannot_break_out_of_the_page() {
     let session = session(include_str!(
         "fixtures/embedded/programs/docs/a_signature_cannot_break_out_of_the_page-01.wzi"
     ));
-    let page = wizc::docgen::render(&session, false);
+    let page = wizc::docgen::render(&session, wizc::docgen::Visibility::PublicOnly);
     assert!(page.contains("List&lt;String&gt;"), "{page}");
     assert!(page.contains("&quot;like this&quot;"), "{page}");
     assert!(!page.contains("List<String>)"));
@@ -246,7 +249,7 @@ fn an_incomplete_summary_is_not_rendered_authority_free() {
         .to_string(),
     ).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
-    let modules = wizc::docgen::collect(&session, false);
+    let modules = wizc::docgen::collect(&session, wizc::docgen::Visibility::PublicOnly);
     let shown = modules
         .iter()
         .flat_map(|module| &module.items)
@@ -258,7 +261,7 @@ fn an_incomplete_summary_is_not_rendered_authority_free() {
     assert_eq!(packet["inferred"], serde_json::json!([]));
     assert_eq!(packet["unknown"], true);
     assert!(packet.get("effects").is_none());
-    let page = wizc::docgen::render(&session, false);
+    let page = wizc::docgen::render(&session, wizc::docgen::Visibility::PublicOnly);
     assert!(page.contains("incomplete"), "{page}");
     assert!(!page.contains("inferred authority: none"), "{page}");
 }
