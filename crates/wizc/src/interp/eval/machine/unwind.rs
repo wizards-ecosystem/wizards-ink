@@ -20,18 +20,14 @@ impl Machine<'_, '_> {
                         return Ok(action);
                     }
                 }
-                Cont::Call(call) => {
-                    if matches!(&signal, Signal::Return(_)) {
-                        let Signal::Return(value) = signal else {
-                            unreachable!("a returning signal")
-                        };
-                        return Ok(self.finish_call(call, value));
-                    }
-                    if matches!(signal, Signal::Panic(_)) {
+                Cont::Call(call) => match signal {
+                    Signal::Return(value) => return Ok(self.finish_call(call, value)),
+                    Signal::Panic(_) => {
                         self.conts.push(Cont::UnwindFrame(Some(call)));
                         return Ok(self.start_unwind_cleanup(signal));
                     }
-                }
+                    Signal::Break | Signal::Continue => {}
+                },
                 Cont::UnwindFrame(boundary) => {
                     let Signal::Panic(panic) = &mut signal else {
                         unreachable!("only a panic unwinds a frame")
@@ -96,10 +92,7 @@ impl Machine<'_, '_> {
                 }
                 None
             }
-            Signal::Return(_) => match self.commit_inout(&state) {
-                Ok(()) => None,
-                Err(failure) => Some(self.start_failed_write(failure)),
-            },
+            Signal::Return(_) => None,
         }
     }
 
