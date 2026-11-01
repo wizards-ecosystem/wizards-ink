@@ -11,8 +11,8 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 #[cfg(windows)]
 use super::paths::{charge_path_allocation, overflow};
 use super::paths::{
-    charge_path_retirement_walk, copy_path_with_request, join_path_with_request, scan_bytes,
-    scan_pair,
+    charge_path_retirement_walk, copy_path_with_request, join_path_with_request, lexically_normal,
+    lexically_normal_with_request, scan_bytes, scan_pair,
 };
 use super::{LoadError, stop_load_error};
 
@@ -34,6 +34,7 @@ impl ConfinedSourceRoot {
             std::path::absolute(ambient_base.join(root))
         }
         .map_err(|error| LoadError::unreadable(root, &error))?;
+        let named = lexically_normal(&named);
         let directory = Dir::open_ambient_dir(&named, ambient_authority())
             .map_err(|error| LoadError::unreadable(root, &error))?;
         if !directory
@@ -136,10 +137,17 @@ impl ConfinedSourceRoot {
     ) -> Result<PathBuf, ConfinementError> {
         request.poll()?;
         scan_bytes(request.control(), path.as_os_str().len())?;
-        if forbidden_windows_path(path) || has_parent_component(path) {
+        if forbidden_windows_path(path) {
             return Err(ConfinementError::OutsideRoot);
         }
         let absolute = absolute_path_with_request(request, path, &self.ambient_base)?;
+        let absolute = if has_parent_component(&absolute) {
+            let normal = lexically_normal_with_request(request, &absolute)?;
+            charge_path_retirement_walk(request)?;
+            normal
+        } else {
+            absolute
+        };
         let relative = confined_relative_with_request(request, &absolute, &self.named);
         if request.poll().is_ok() {
             charge_path_retirement_walk(request)?;
@@ -148,7 +156,7 @@ impl ConfinedSourceRoot {
     }
 
     fn relative_path(&self, path: &Path) -> Result<PathBuf, RelativeError> {
-        if forbidden_windows_path(path) || has_parent_component(path) {
+        if forbidden_windows_path(path) {
             return Err(RelativeError::OutsideRoot);
         }
         let absolute = if path.is_absolute() {
@@ -157,7 +165,8 @@ impl ConfinedSourceRoot {
             std::path::absolute(self.ambient_base.join(path))
         }
         .map_err(RelativeError::Unreadable)?;
-        confined_relative(&absolute, &self.named).map_err(|()| RelativeError::OutsideRoot)
+        confined_relative(&lexically_normal(&absolute), &self.named)
+            .map_err(|()| RelativeError::OutsideRoot)
     }
 }
 

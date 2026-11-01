@@ -117,25 +117,87 @@ fn confined_relative_paths_have_exact_request_boundaries() {
 }
 
 #[test]
-fn a_parent_component_never_passes_confinement() {
+fn parent_components_resolve_lexically_in_the_root_and_the_path() {
     let directory = std::env::current_dir().expect("workspace directory");
-    let root = super::ConfinedSourceRoot::open(&directory).expect("confined workspace");
-    for path in [
-        directory.join("..").join("outside.wzi"),
-        directory.join("src").join("..").join("inside.wzi"),
-        std::path::PathBuf::from("..").join("outside.wzi"),
+    let name = directory.file_name().expect("a named workspace");
+    for spelling in [
+        std::path::PathBuf::from("..").join(name),
+        directory.join("..").join(name),
+        directory.clone(),
     ] {
-        assert_eq!(
-            root.admit(&path).unwrap_err().code,
-            "outside-root",
-            "{path:?}"
-        );
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let error = root.admit_with_request(&request, &path).unwrap_err();
-        let CompilerError::Load(load) = &error else {
-            panic!("outside path is a load error: {error:?}")
-        };
-        assert_eq!(load.code, "outside-root", "{path:?}");
-        assert_eq!(request.try_publish(), Err(error.clone()));
+        let root = super::ConfinedSourceRoot::open(&spelling).expect("confined workspace");
+        for path in [
+            std::path::PathBuf::from("inside.wzi"),
+            std::path::PathBuf::from("src")
+                .join("..")
+                .join("inside.wzi"),
+            directory.join("src").join("..").join("inside.wzi"),
+            std::path::PathBuf::from("..").join(name).join("inside.wzi"),
+        ] {
+            assert_eq!(
+                root.relative(&path).unwrap(),
+                std::path::Path::new("inside.wzi"),
+                "{spelling:?} {path:?}"
+            );
+            let request = CompilerRequest::new(CompilerProfile::default());
+            assert_eq!(
+                root.relative_with_request(&request, &path).unwrap(),
+                std::path::Path::new("inside.wzi"),
+                "{spelling:?} {path:?}"
+            );
+            request.try_publish().unwrap();
+        }
+        for path in [
+            directory.join("..").join("outside.wzi"),
+            std::path::PathBuf::from("..").join("outside.wzi"),
+            std::path::PathBuf::from("src")
+                .join("..")
+                .join("..")
+                .join("outside.wzi"),
+        ] {
+            assert_eq!(
+                root.admit(&path).unwrap_err().code,
+                "outside-root",
+                "{path:?}"
+            );
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let error = root.admit_with_request(&request, &path).unwrap_err();
+            let CompilerError::Load(load) = &error else {
+                panic!("outside path is a load error: {error:?}")
+            };
+            assert_eq!(load.code, "outside-root", "{path:?}");
+            assert_eq!(request.try_publish(), Err(error.clone()));
+        }
+    }
+}
+
+#[test]
+fn an_inner_parent_component_has_exact_request_boundaries() {
+    let directory = std::env::current_dir().expect("workspace directory");
+    let path = std::path::PathBuf::from("src")
+        .join("..")
+        .join("inside.wzi");
+    let root = super::ConfinedSourceRoot::open(&directory).expect("confined workspace");
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    root.admit_with_request(&measured, &path).unwrap();
+    let usage = measured.usage();
+
+    let plain = CompilerRequest::new(CompilerProfile::default());
+    root.admit_with_request(&plain, std::path::Path::new("inside.wzi"))
+        .unwrap();
+    assert!(usage.work > plain.usage().work);
+
+    let exact = request(usage.work, usage.storage, usage.diagnostics);
+    root.admit_with_request(&exact, &path).unwrap();
+    assert_eq!(exact.usage(), usage);
+    exact.try_publish().unwrap();
+
+    for limited in [
+        request(usage.work - 1, usage.storage, usage.diagnostics),
+        request(usage.work, usage.storage - 1, usage.diagnostics),
+    ] {
+        let error = root.admit_with_request(&limited, &path).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(limited.try_publish(), Err(error));
     }
 }
