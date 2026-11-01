@@ -2,6 +2,7 @@ use super::*;
 
 use cranelift::codegen::control::ControlPlane;
 
+use crate::native::fusion::{DirectConstant, DirectGuardedReturn, direct_guarded_returns};
 use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::vm::code::Numeric;
 
@@ -937,4 +938,38 @@ fn a_64_bit_negation_or_signed_quotient_stays_on_the_vm() {
         binary(NumOp::Rem, i64::MIN, -1).run_scalar(BodyId(0), &[]),
         Ok(NativeOutcome::Returned(NativeValue::Int(0)))
     );
+}
+
+#[test]
+fn a_guarded_return_reads_one_register_file() {
+    let local = |reg| Place {
+        root: Root::Local(reg),
+        path: 0,
+    };
+    let copied = |reg| Operand::local(reg, OperandMode::Copy);
+    for code in [
+        vec![
+            Op::Int(0, 1),
+            Op::Int(1, 2),
+            Op::Store(local(0), copied(1)),
+            Op::Return(0),
+        ],
+        vec![
+            Op::Int(1, 1),
+            Op::Store(local(0), copied(1)),
+            Op::Int(0, 2),
+            Op::Load(1, copied(0)),
+            Op::Return(1),
+        ],
+    ] {
+        let program = program(code, 2);
+        let returns = direct_guarded_returns(&program.bodies[0], &program, &[], &[]);
+        assert!(matches!(
+            returns.as_slice(),
+            [DirectGuardedReturn {
+                result: DirectConstant::Scalar(NativeValue::Int(2)),
+                ..
+            }]
+        ));
+    }
 }

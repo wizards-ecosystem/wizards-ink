@@ -63,7 +63,6 @@ pub(super) struct AggregateConstruction {
 struct GuardedPath {
     pc: usize,
     registers: Vec<DirectAbstract>,
-    locals: Vec<DirectAbstract>,
     conditions: Vec<DirectCondition>,
 }
 
@@ -287,7 +286,6 @@ pub(super) fn direct_guarded_returns(
     let mut pending = vec![GuardedPath {
         pc: 0,
         registers,
-        locals: vec![DirectAbstract::Unknown; body.registers as usize],
         conditions: Vec::new(),
     }];
     let mut summaries = Vec::new();
@@ -516,26 +514,17 @@ fn interpret_constant_op(
             .expect("zero-field enum has a tree schema");
             state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
         }
-        Op::Assign(dst, local_operand!(src, OperandMode::Copy)) => {
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy))
+        | Op::Load(dst, local_operand!(src, OperandMode::Copy))
+        | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Copy)) => {
             state.registers[dst as usize] = state.registers[src as usize];
         }
-        Op::Load(dst, local_operand!(src, OperandMode::Copy)) => {
-            state.registers[dst as usize] = state.locals[src as usize];
-        }
-        Op::Assign(dst, local_operand!(src, OperandMode::Move)) => {
-            state.registers[dst as usize] = state.registers[src as usize];
-            state.registers[src as usize] = DirectAbstract::Unknown;
-        }
-        Op::Store(local_place!(dst), local_operand!(src, OperandMode::Copy)) => {
-            state.locals[dst as usize] = state.registers[src as usize];
-        }
-        Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
-            state.locals[dst as usize] = state.registers[src as usize];
-            state.registers[src as usize] = DirectAbstract::Unknown;
-        }
-        Op::Load(dst, local_operand!(src, OperandMode::Move)) => {
-            state.registers[dst as usize] = state.locals[src as usize];
-            state.locals[src as usize] = DirectAbstract::Unknown;
+        Op::Assign(dst, local_operand!(src, OperandMode::Move))
+        | Op::Load(dst, local_operand!(src, OperandMode::Move))
+        | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
+            let value =
+                std::mem::replace(&mut state.registers[src as usize], DirectAbstract::Unknown);
+            state.registers[dst as usize] = value;
         }
         Op::Eq(dst, left, right) => {
             state.registers[dst as usize] = scalar_eq(
