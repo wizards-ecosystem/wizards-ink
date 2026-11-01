@@ -30,6 +30,8 @@ use super::protocol::{
     WorkspaceChanges, WorkspaceEdit,
 };
 
+const LSP_UINTEGER_MAX: u64 = i32::MAX as u64;
+
 pub(super) struct CompletionOwners {
     pub(super) symbols: Vec<Symbol>,
     pub(super) ranked: Vec<Fit>,
@@ -878,7 +880,13 @@ fn u32_at_with_request(
     let number = value.as_u64().ok_or_else(|| {
         request_error(request, format_args!("{name} must be an unsigned integer"))
     })?;
-    u32::try_from(number).map_err(|_| request_error(request, format_args!("{name} is too large")))
+    if number > LSP_UINTEGER_MAX {
+        return Err(request_error(
+            request,
+            format_args!("{name} is past the LSP uinteger maximum of {LSP_UINTEGER_MAX}"),
+        ));
+    }
+    Ok(number as u32)
 }
 
 fn reserve_first_sighting(

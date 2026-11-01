@@ -2100,3 +2100,32 @@ fn a_position_inside_a_crlf_terminator_is_the_line_end() {
     assert_eq!(reply(&out, 2)["result"], json!([]));
     assert_eq!(reply(&out, 3)["result"], json!([]));
 }
+
+#[test]
+fn a_coordinate_past_the_lsp_uinteger_maximum_is_invalid_params() {
+    let source = "fn main() {\n    let s = \"\u{e9}\"\n}\n";
+    let path = scratch("lsp_uinteger_limit.wzi", source);
+    let out = talk(&script(&[
+        &opened(&path, source),
+        &[
+            completion_at(2, &path, 1, 2_147_483_647),
+            completion_at(3, &path, 1, 2_147_483_648),
+            completion_at(4, &path, 1, u32::MAX),
+            completion_at(5, &path, 2_147_483_648, 0),
+        ],
+        &bye(),
+    ]));
+    assert!(reply(&out, 2).get("error").is_none(), "{}", reply(&out, 2));
+    for (id, name) in [
+        (3, "position.character"),
+        (4, "position.character"),
+        (5, "position.line"),
+    ] {
+        let refusal = reply(&out, id);
+        assert_eq!(refusal["error"]["code"], -32602, "{refusal}");
+        assert_eq!(
+            refusal["error"]["message"],
+            format!("{name} is past the LSP uinteger maximum of 2147483647")
+        );
+    }
+}
