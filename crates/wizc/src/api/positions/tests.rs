@@ -370,13 +370,13 @@ fn persistent_index_owners_have_exact_limits_and_all_publication_stops() {
         );
         assert_eq!(std::sync::Arc::strong_count(&modules[0].lowered), owners);
     }
-    for at in 1..=measured.calls.get() {
+    for call in 1..=measured.calls.get() {
         for mode in 0..=2 {
             let meter = control(1_000_000, 1_000_000);
             let boundary = IndexBoundary {
                 control: &meter,
                 calls: std::cell::Cell::new(0),
-                stop: Some((at, mode)),
+                stop: Some((call, mode)),
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 module_indices(&boundary, modules, &[], &session.checked)
@@ -389,7 +389,7 @@ fn persistent_index_owners_have_exact_limits_and_all_publication_stops() {
             assert_eq!(
                 std::sync::Arc::strong_count(&modules[0].lowered),
                 owners,
-                "at {at}, mode {mode}"
+                "at {call}, mode {mode}"
             );
         }
     }
@@ -421,13 +421,13 @@ fn mutable_snapshot_equality_reads_bounded_complete_chunks() {
         stop: None,
     };
     assert!(snapshot_text_eq(&measured, &source, &source).unwrap());
-    for at in 1..=measured.calls.get() {
+    for call in 1..=measured.calls.get() {
         for mode in 0..=2 {
             let meter = control(261, 0);
             let boundary = IndexBoundary {
                 control: &meter,
                 calls: std::cell::Cell::new(0),
-                stop: Some((at, mode)),
+                stop: Some((call, mode)),
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 snapshot_text_eq(&boundary, &source, &source)

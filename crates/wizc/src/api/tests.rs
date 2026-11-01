@@ -8,14 +8,14 @@ use super::member_access::{finish_member_access, member_access_with_request};
 
 /// Every struct a type mentions, outermost first.
 fn referenced_types(ty: &Ty) -> Vec<StructId> {
-    let mut out = Vec::new();
+    let mut structs = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut pending = vec![ty];
     while let Some(ty) = pending.pop() {
         match ty {
             Ty::Struct(id, args) => {
                 if seen.insert(id.0) {
-                    out.push(*id);
+                    structs.push(*id);
                 }
                 pending.extend(args.iter().rev());
             }
@@ -49,7 +49,7 @@ fn referenced_types(ty: &Ty) -> Vec<StructId> {
             | Ty::Var(_) => {}
         }
     }
-    out
+    structs
 }
 
 fn collect_probe_modules(

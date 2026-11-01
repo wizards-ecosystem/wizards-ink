@@ -43,9 +43,9 @@ use std::sync::Arc;
 use crate::RootDatabase;
 use crate::ast;
 use crate::check::Checked;
-use crate::check::types::StructId;
+use crate::check::types::{ModuleId, StructId};
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, format_owned_text, retire_owned_text, text_eq, u64_len,
+    Budget, OwnedText, RetirementPermit, format_owned_text, retire_owned_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole};
@@ -248,7 +248,7 @@ impl Session {
     }
 
     /// Which of this program's modules an id belongs to.
-    pub fn index_of_module(&self, module: crate::check::types::ModuleId) -> Option<usize> {
+    pub fn index_of_module(&self, module: ModuleId) -> Option<usize> {
         let index = (module.0 as usize).checked_sub(crate::check::world::STD_MODULES)?;
         (index < self.modules.len()).then_some(index)
     }
@@ -528,9 +528,8 @@ impl Session {
     fn retained_counts_in(&self, budget: &dyn Budget) -> Result<RetainedCounts, CompilerError> {
         budget.poll()?;
         budget.nodes(2)?;
-        let semantic_owner =
-            crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
-        let result_owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        let semantic_owner = RetirementPermit::new(budget, 1)?;
+        let result_owner = RetirementPermit::new(budget, 1)?;
         let published = self.versions.published(budget)?;
         let spare = self.versions.spare(budget)?;
         let mut semantic = semantic_owner
@@ -1047,8 +1046,8 @@ fn copy_temporary_source_inputs(
 }
 
 /// A source file's module id: the world numbers the std modules first.
-fn module_id(index: usize) -> crate::check::types::ModuleId {
-    crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32)
+fn module_id(index: usize) -> ModuleId {
+    ModuleId((index + crate::check::world::STD_MODULES) as u32)
 }
 
 fn narrower(a: Span, b: Span) -> bool {

@@ -247,8 +247,8 @@ fn workspace_aggregation_matches_complete_existing_dedup_and_obeys_one_request()
         }
     }
     assert_eq!(
-        expected.len(),
-        sessions[0].diagnostics().unwrap().len() + sessions[2].diagnostics().unwrap().len()
+        sessions[0].diagnostics().unwrap().len() + sessions[2].diagnostics().unwrap().len(),
+        expected.len()
     );
     for cancelled in [false, true] {
         let request = CompilerRequest::new(

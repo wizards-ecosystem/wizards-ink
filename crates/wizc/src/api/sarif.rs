@@ -9,9 +9,6 @@ use super::retirement::RetireWithRequest;
 use super::{At, FileDiagnostic, SourcePositions};
 
 /// A metered SARIF 2.1.0 report that serializes without an intermediate JSON tree.
-///
-/// Call [`SarifReport::retire_with_request`] after serialization and before
-/// publishing the request that prepared this report.
 #[must_use = "retire the SARIF report before publishing its compiler request"]
 #[derive(Debug)]
 pub struct SarifReport<'source, 'request> {
@@ -633,9 +630,6 @@ struct SarifDescriptor<'id> {
 }
 
 /// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.
-///
-/// SARIF is an interchange format, never the internal model. This projects the
-/// diagnostics every other frontend receives into SARIF locations and fixes.
 pub fn sarif(
     found: &[FileDiagnostic],
     sources: &[(String, String)],
@@ -663,11 +657,7 @@ pub fn owned_sarif_report_with_request<'request>(
     prepared.into_owned(request, found)
 }
 
-/// A failure to run at all, as SARIF.
-///
-/// SARIF has a place for this: an invocation that was not successful, with a
-/// notification saying why. A CI consumer that gets prose on stderr instead has
-/// nothing to show and no way to tell this apart from a clean run.
+/// A failure to run at all, as an unsuccessful SARIF invocation with a notification saying why.
 pub fn sarif_failure(code: &str, message: &str) -> Result<String, CompilerError> {
     super::publish_unbounded(|request| sarif_failure_with_request(request, code, message))
 }
@@ -762,7 +752,6 @@ fn report_view<'found>(
     }
 }
 
-/// SARIF wants a URI, and a Windows path is not one.
 fn file_uri_with_request(request: &CompilerRequest, path: &str) -> Result<String, CompilerError> {
     let meter = request.control();
     let mut uri = OwnedText::default();

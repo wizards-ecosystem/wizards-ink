@@ -441,9 +441,6 @@ fn byte_comparison_charges_only_the_inspected_pairs() {
     }
 }
 
-/// A candidate is the current modules with the edited one replaced, so the
-/// arenas hold the active version and a spare that differs from it in one
-/// module, whatever the edits commit or drop.
 #[test]
 fn later_candidates_use_only_current_modules_and_hold_two_versions() {
     let mut session = session();
@@ -772,11 +769,7 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
 fn whole_session_retirement_has_an_exact_sticky_request_boundary() {
     use crate::compiler_control::CompilerLimits;
 
-    // Over main, values and the prelude: the shell (1), the modules (1 + 3 x
-    // 9), the checked tables and the entry (1 + 1), the module inputs and the
-    // revisions (1 + 3 each), the project flag (1) and the role (3), 43 units;
-    // the versions add their shell and active root, and the spare root's
-    // option: 3 units with no spare, 4 with one.
+    // Shell 1, modules 1 + 3 x 9, tables and entry 1 + 1, inputs and revisions 1 + 3 each, project flag 1, role 3: 43; versions add 3, or 4 with a spare.
     for (warm, retirement) in [(false, 43 + 3), (true, 43 + 4)] {
         let indexed = session();
         let index_work = 3
@@ -1044,8 +1037,6 @@ fn panic_after_preparation_drops_the_candidate_without_publishing_it() {
     assert_fresh(&session);
 }
 
-/// Through the public counts, a session owns one active version and at most
-/// one spare, whatever its edits come to.
 #[test]
 fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_come_to() {
     use crate::compiler_control::CompilerLimits;
@@ -1084,8 +1075,7 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
     assert_eq!(versions(&editor), (2, 2));
     assert_fresh(&editor);
 
-    // Refused at its first units, partway through, and at its last unit. The
-    // candidate becomes the spare only after every fallible preparation.
+    // The candidate becomes the spare only after every fallible preparation.
     let measured = CompilerRequest::new(CompilerProfile::default());
     drop(
         session()

@@ -8,9 +8,6 @@ use crate::span::Span;
 use super::At;
 
 /// Source coordinates prepared and projected under one compiler request.
-///
-/// Call [`SourcePositions::retire_with_request`] after the last projection and
-/// before publishing the request that created this handle.
 #[must_use = "retire source positions with retire_with_request before publishing the request"]
 #[derive(Debug)]
 pub struct SourcePositions<'request> {

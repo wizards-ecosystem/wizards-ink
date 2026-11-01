@@ -25,9 +25,7 @@ struct Edited {
     indices: super::positions::ProgramIndices,
 }
 
-/// A checked edit that publishes only when committed. Dropping it preserves the
-/// published session; the version it staged and its query work remain the
-/// session's spare, available for reuse.
+/// A checked edit that publishes only when committed; dropped, its version stays the session's spare.
 #[must_use]
 #[derive(Debug)]
 pub struct PreparedSessionEdit<'session> {
@@ -114,8 +112,7 @@ impl Session {
         Ok(usage)
     }
 
-    /// Measures this session's structural retirement. The walk is charged as
-    /// it runs; a caller that will drop the session also charges the result.
+    /// This session's structural retirement; a caller that will drop the session also charges it.
     #[doc(hidden)]
     pub fn retirement_work_with_request(
         &self,
@@ -173,9 +170,7 @@ impl Session {
         Ok(prepared)
     }
 
-    /// Builds the candidate from new records: the edited module's version and
-    /// a program over it and the other active modules, which the request's
-    /// root owns until the session's spare root adopts the checked version.
+    /// The candidate's new records stay owned by the request's root until the spare root adopts them.
     pub fn prepare_edit_with_request(
         &mut self,
         request: &CompilerRequest,
@@ -422,10 +417,8 @@ fn session_without_modules_retirement_work(
     add_work(request, work, role_retirement_work(request)?)
 }
 
-/// What publishing an edit retires, or what dropping the candidate does,
-/// whichever is more: a commit replaces one module input, the modules, the
-/// checked tables and a revision; a dropped candidate retires its index, its
-/// module input, its checked tables, its revision and its modules.
+/// The larger of what a commit retires (a module input, the modules, the tables, a revision) and
+/// what a dropped candidate retires (those and its index).
 fn edited_publication_work(
     request: &CompilerRequest,
     session: &Session,

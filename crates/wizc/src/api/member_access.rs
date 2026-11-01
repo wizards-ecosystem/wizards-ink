@@ -749,6 +749,22 @@ pub(super) fn finish_member_access<T>(
     finish_owned(budget, access, result, retire_member_access)
 }
 
+fn enclosed_by_closure(
+    meter: &CompilerControl,
+    module: &ast::Module,
+    tables: &crate::check::ModuleTables,
+    at: u32,
+) -> Result<bool, CompilerError> {
+    for closure in tables.closures.keys() {
+        meter.work(1)?;
+        let span = module.expr(*closure).span;
+        if span.start <= at && at <= span.end {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn charge_name_lookup(meter: &CompilerControl, name: &str) -> Result<(), CompilerError> {
     meter.lookup(u64_len(meter, name.len())?)
 }
@@ -882,22 +898,6 @@ fn widest_expr_ending_at(
         }
     }
     Ok(exact)
-}
-
-fn enclosed_by_closure(
-    meter: &CompilerControl,
-    module: &ast::Module,
-    tables: &crate::check::ModuleTables,
-    at: u32,
-) -> Result<bool, CompilerError> {
-    for closure in tables.closures.keys() {
-        meter.work(1)?;
-        let span = module.expr(*closure).span;
-        if span.start <= at && at <= span.end {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn member_operator_end(
