@@ -211,7 +211,7 @@ fn failure(failure: &Panic) -> Failure {
 }
 
 pub(super) fn sequential(source: &str, maximum: u32) -> Vec<Run> {
-    run(source, maximum, 41, ScheduleStrategy::Fifo, true)
+    run(source, maximum, 41, &ScheduleStrategy::Fifo, true)
 }
 
 pub(super) fn scheduled(
@@ -220,10 +220,10 @@ pub(super) fn scheduled(
     seed: u64,
     strategy: ScheduleStrategy,
 ) -> Vec<Run> {
-    run(source, maximum, seed, strategy, false)
+    run(source, maximum, seed, &strategy, false)
 }
 
-fn run(source: &str, maximum: u32, seed: u64, strategy: ScheduleStrategy, tree: bool) -> Vec<Run> {
+fn run(source: &str, maximum: u32, seed: u64, strategy: &ScheduleStrategy, tree: bool) -> Vec<Run> {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
     ])

@@ -205,7 +205,7 @@ fn structure(name: &str, fields: Vec<(String, Ty)>, resource: bool) -> StructInf
     }
 }
 
-fn assert_result<T>(result: Result<T, CompilerError>, stop: InjectedStop) {
+fn assert_result<T>(result: &Result<T, CompilerError>, stop: InjectedStop) {
     match stop {
         InjectedStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
         InjectedStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
@@ -231,7 +231,7 @@ fn assert_cleanup_query_admissions(ty: &Ty, params: &[u32], admissions: &[u64]) 
             let budget = AdmissionBudget::new(Some((target, stop)));
             match stop {
                 InjectedStop::Error | InjectedStop::Cancel => {
-                    assert_result(world.cleanup_params_in(&budget, ty), stop);
+                    assert_result(&world.cleanup_params_in(&budget, ty), stop);
                 }
                 InjectedStop::Panic => {
                     let result =
@@ -310,7 +310,7 @@ fn every_empty_fixpoint_owner_is_admitted_before_abnormal_exit() {
             let budget = AdmissionBudget::new(Some((target, stop)));
             match stop {
                 InjectedStop::Error | InjectedStop::Cancel => {
-                    assert_result(world.refresh_resource_shapes_in(&budget), stop);
+                    assert_result(&world.refresh_resource_shapes_in(&budget), stop);
                 }
                 InjectedStop::Panic => {
                     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -486,7 +486,7 @@ fn union_admits_all_entries_before_atomic_publication() {
             let budget = AdmissionBudget::new(Some((target, stop)));
             match stop {
                 InjectedStop::Error | InjectedStop::Cancel => {
-                    assert_result(left.union(right, &Controlled(&budget)), stop);
+                    assert_result(&left.union(right, &Controlled(&budget)), stop);
                 }
                 InjectedStop::Panic => {
                     let result =
@@ -518,7 +518,7 @@ fn union_commit_is_linear_and_its_final_poll_preserves_the_left_side() {
         let budget = PollBudget::new(Some((final_poll, stop)));
         match stop {
             InjectedStop::Error | InjectedStop::Cancel => {
-                assert_result(left.union(right, &Controlled(&budget)), stop);
+                assert_result(&left.union(right, &Controlled(&budget)), stop);
             }
             InjectedStop::Panic => {
                 assert!(
@@ -714,7 +714,7 @@ fn every_final_world_publication_stop_preserves_resource_and_trait_state() {
         match stop {
             InjectedStop::Error | InjectedStop::Cancel => {
                 assert_result(
-                    world.refresh_resource_shapes_with(&Controlled(&budget)),
+                    &world.refresh_resource_shapes_with(&Controlled(&budget)),
                     stop,
                 );
             }

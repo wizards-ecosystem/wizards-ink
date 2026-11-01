@@ -957,9 +957,9 @@ fn compared_identities(
             Ok((before_shapes, before_shape_measurement)),
             Ok((after_shapes, after_shape_measurement)),
         ) => {
-            let mut compared = identity_comparison(before, after);
+            let mut compared = identity_comparison(&before, &after);
             compared["phases"]["channel_shape"] =
-                shape_identity_comparison(before_shapes, after_shapes);
+                shape_identity_comparison(&before_shapes, &after_shapes);
             compared["before_measurement"] = before_measurement;
             compared["after_measurement"] = after_measurement;
             compared["before_shape_measurement"] = before_shape_measurement;
@@ -1117,15 +1117,15 @@ fn identity_rows<R>(
     ))
 }
 
-fn identity_comparison(before: Vec<InferenceResult>, after: Vec<InferenceResult>) -> Value {
-    let inference = phase_identity_comparison(&before, &after, |row| Some(&row.identity));
+fn identity_comparison(before: &[InferenceResult], after: &[InferenceResult]) -> Value {
+    let inference = phase_identity_comparison(before, after, |row| Some(&row.identity));
     let mut report = inference.clone();
     report["phases"] = json!({
         "inference":inference,
-        "linearity":phase_identity_comparison(&before, &after, |row| row.linearity_identity.as_ref()),
-        "effect":phase_identity_comparison(&before, &after, |row| row.effect_identity.as_ref()),
-        "reach":phase_identity_comparison(&before, &after, |row| row.reach_identity.as_ref()),
-        "determinism":phase_identity_comparison(&before, &after, |row| row.determinism_identity.as_ref())
+        "linearity":phase_identity_comparison(before, after, |row| row.linearity_identity.as_ref()),
+        "effect":phase_identity_comparison(before, after, |row| row.effect_identity.as_ref()),
+        "reach":phase_identity_comparison(before, after, |row| row.reach_identity.as_ref()),
+        "determinism":phase_identity_comparison(before, after, |row| row.determinism_identity.as_ref())
     });
     report["identity"] = json!(
         "actual opaque Arc-backed result equality; one-to-one within module/name/kind, including overloads; absent optional owners reported separately"
@@ -1136,10 +1136,10 @@ fn identity_comparison(before: Vec<InferenceResult>, after: Vec<InferenceResult>
     report
 }
 
-fn shape_identity_comparison(before: Vec<ShapeResult>, after: Vec<ShapeResult>) -> Value {
+fn shape_identity_comparison(before: &[ShapeResult], after: &[ShapeResult]) -> Value {
     owner_identity_comparison(
-        &before,
-        &after,
+        before,
+        after,
         |row| (&row.module, &row.name, format!("{:?}", row.kind)),
         |row| Some(&row.identity),
     )

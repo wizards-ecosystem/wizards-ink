@@ -9,8 +9,8 @@ use crate::check::world::World;
 
 use super::render::render_float;
 
-fn key(value: Value) -> MapKey {
-    MapKey::of(&value).expect("a hashable key")
+fn key(value: &Value) -> MapKey {
+    MapKey::of(value).expect("a hashable key")
 }
 
 fn spec() -> FormatSpec {
@@ -20,17 +20,17 @@ fn spec() -> FormatSpec {
 #[test]
 fn a_collection_key_is_canonical_regardless_of_how_it_was_built() {
     let mut forward = WzMap::default();
-    forward.insert(key(Value::Int(1)), Value::Int(10));
-    forward.insert(key(Value::Int(2)), Value::Int(20));
+    forward.insert(key(&Value::Int(1)), Value::Int(10));
+    forward.insert(key(&Value::Int(2)), Value::Int(20));
 
     let mut backward = WzMap::default();
-    backward.insert(key(Value::Int(2)), Value::Int(20));
-    backward.insert(key(Value::Int(9)), Value::Int(90));
-    backward.remove(&key(Value::Int(9)));
-    backward.insert(key(Value::Int(1)), Value::Int(10));
+    backward.insert(key(&Value::Int(2)), Value::Int(20));
+    backward.insert(key(&Value::Int(9)), Value::Int(90));
+    backward.remove(&key(&Value::Int(9)));
+    backward.insert(key(&Value::Int(1)), Value::Int(10));
 
-    let left = key(Value::Map(Heap::new(forward)));
-    let right = key(Value::Map(Heap::new(backward)));
+    let left = key(&Value::Map(Heap::new(forward)));
+    let right = key(&Value::Map(Heap::new(backward)));
     assert_eq!(left, right);
 
     let hash = |value: &MapKey| {
@@ -41,17 +41,17 @@ fn a_collection_key_is_canonical_regardless_of_how_it_was_built() {
     assert_eq!(hash(&left), hash(&right));
 
     let mut plain = WzSet::default();
-    plain.insert(key(Value::Int(1)));
-    plain.insert(key(Value::Int(2)));
+    plain.insert(key(&Value::Int(1)));
+    plain.insert(key(&Value::Int(2)));
 
     let mut churned = WzSet::default();
-    churned.insert(key(Value::Int(2)));
-    churned.insert(key(Value::Int(7)));
-    churned.remove(&key(Value::Int(7)));
-    churned.insert(key(Value::Int(1)));
+    churned.insert(key(&Value::Int(2)));
+    churned.insert(key(&Value::Int(7)));
+    churned.remove(&key(&Value::Int(7)));
+    churned.insert(key(&Value::Int(1)));
 
-    let left = key(Value::Set(Heap::new(plain)));
-    let right = key(Value::Set(Heap::new(churned)));
+    let left = key(&Value::Set(Heap::new(plain)));
+    let right = key(&Value::Set(Heap::new(churned)));
     assert_eq!(left, right);
     assert_eq!(hash(&left), hash(&right));
 }
@@ -120,14 +120,14 @@ fn a_map_compacts_once_the_dead_outnumber_the_live() {
     };
     let mut map = WzMap::default();
     for index in 0..64 {
-        let _ = map.insert(key(Value::Int(index)), Value::Int(index * 10));
+        let _ = map.insert(key(&Value::Int(index)), Value::Int(index * 10));
     }
     assert_eq!(map.physical_len(), 64);
 
     // 32 dead against 32 live do not outnumber them, so nothing has moved.
     for index in 0..32 {
         assert_eq!(
-            map.remove(&key(Value::Int(index))).as_ref().map(int),
+            map.remove(&key(&Value::Int(index))).as_ref().map(int),
             Some(index * 10)
         );
     }
@@ -135,7 +135,7 @@ fn a_map_compacts_once_the_dead_outnumber_the_live() {
     assert_eq!(map.physical_len(), 64);
 
     assert_eq!(
-        map.remove(&key(Value::Int(32))).as_ref().map(int),
+        map.remove(&key(&Value::Int(32))).as_ref().map(int),
         Some(320)
     );
     assert_eq!(map.len(), 31);
@@ -144,11 +144,11 @@ fn a_map_compacts_once_the_dead_outnumber_the_live() {
     let live: Vec<i64> = map.iter().map(|(k, _)| int(&k.to_value())).collect();
     assert_eq!(live, (33..64).collect::<Vec<i64>>());
     for index in 33..64 {
-        assert_eq!(map.get(&key(Value::Int(index))).map(int), Some(index * 10));
+        assert_eq!(map.get(&key(&Value::Int(index))).map(int), Some(index * 10));
     }
-    assert!(!map.contains(&key(Value::Int(32))));
+    assert!(!map.contains(&key(&Value::Int(32))));
 
-    let _ = map.insert(key(Value::Int(0)), Value::Int(7));
+    let _ = map.insert(key(&Value::Int(0)), Value::Int(7));
     let last = map.iter().next_back().expect("a live entry");
     assert_eq!(int(&last.1), 7);
     assert_eq!(int(&last.0.to_value()), 0);
@@ -159,7 +159,7 @@ fn a_map_compacts_once_the_dead_outnumber_the_live() {
 fn the_oldest_entry_costs_nothing_to_find() {
     let mut map = WzMap::default();
     for index in 0..64 {
-        let _ = map.insert(key(Value::Int(index)), Value::Int(index));
+        let _ = map.insert(key(&Value::Int(index)), Value::Int(index));
     }
 
     let int = |element: &MapKey| match element.to_value() {
@@ -172,14 +172,14 @@ fn the_oldest_entry_costs_nothing_to_find() {
         assert_eq!(int(oldest), index);
         assert_eq!(map.live_at_or_after(0), index as usize);
         assert_eq!(map.front, index as usize);
-        assert!(map.remove(&key(Value::Int(index))).is_some());
+        assert!(map.remove(&key(&Value::Int(index))).is_some());
     }
 
     assert_eq!(map.front, 32);
     assert_eq!(map.physical_len(), 64);
 
     // Compaction resets the cursor rather than stranding it past the live entries.
-    assert!(map.remove(&key(Value::Int(32))).is_some());
+    assert!(map.remove(&key(&Value::Int(32))).is_some());
     assert_eq!(map.front, 0);
     assert_eq!(map.physical_len(), 31);
     let (oldest, _) = map.iter().next().expect("a live entry");
@@ -194,20 +194,20 @@ fn a_set_compacts_once_the_dead_outnumber_the_live() {
     };
     let mut set = WzSet::default();
     for index in 0..64 {
-        assert!(set.insert(key(Value::Int(index))));
+        assert!(set.insert(key(&Value::Int(index))));
     }
-    assert!(!set.insert(key(Value::Int(0))));
+    assert!(!set.insert(key(&Value::Int(0))));
     assert_eq!(set.len(), 64);
     assert_eq!(set.physical_len(), 64);
 
     for index in 0..32 {
-        assert!(set.remove(&key(Value::Int(index))));
-        assert!(!set.remove(&key(Value::Int(index))));
+        assert!(set.remove(&key(&Value::Int(index))));
+        assert!(!set.remove(&key(&Value::Int(index))));
     }
     assert_eq!(set.len(), 32);
     assert_eq!(set.physical_len(), 64);
 
-    assert!(set.remove(&key(Value::Int(32))));
+    assert!(set.remove(&key(&Value::Int(32))));
     assert_eq!(set.len(), 31);
     assert_eq!(set.physical_len(), 31);
     assert_eq!(set.front, 0);
@@ -215,11 +215,11 @@ fn a_set_compacts_once_the_dead_outnumber_the_live() {
     let live: Vec<i64> = set.iter().map(int).collect();
     assert_eq!(live, (33..64).collect::<Vec<i64>>());
     for index in 33..64 {
-        assert!(set.contains(&key(Value::Int(index))));
+        assert!(set.contains(&key(&Value::Int(index))));
     }
-    assert!(!set.contains(&key(Value::Int(32))));
+    assert!(!set.contains(&key(&Value::Int(32))));
 
-    assert!(set.insert(key(Value::Int(0))));
+    assert!(set.insert(key(&Value::Int(0))));
     assert_eq!(int(set.iter().next_back().expect("a live element")), 0);
     let walked: Vec<i64> = (0..set.physical_len())
         .scan(0usize, |at, _| {
@@ -258,13 +258,13 @@ fn ordered_hash_containers_match_a_dense_model_under_mixed_operations() {
         let candidate = (next(&mut seed) % 127) as i64;
         match next(&mut seed) % 6 {
             0 | 1 => {
-                let _ = map.insert(key(Value::Int(candidate)), Value::Int(step));
+                let _ = map.insert(key(&Value::Int(candidate)), Value::Int(step));
                 if let Some((_, value)) = map_model.iter_mut().find(|(key, _)| *key == candidate) {
                     *value = step;
                 } else {
                     map_model.push((candidate, step));
                 }
-                let inserted = set.insert(key(Value::Int(candidate)));
+                let inserted = set.insert(key(&Value::Int(candidate)));
                 let model_inserted = !set_model.contains(&candidate);
                 if model_inserted {
                     set_model.push(candidate);
@@ -272,13 +272,13 @@ fn ordered_hash_containers_match_a_dense_model_under_mixed_operations() {
                 assert_eq!(inserted, model_inserted);
             }
             2 | 3 => {
-                let removed = map.remove(&key(Value::Int(candidate)));
+                let removed = map.remove(&key(&Value::Int(candidate)));
                 let expected = map_model
                     .iter()
                     .position(|(key, _)| *key == candidate)
                     .map(|at| map_model.remove(at).1);
                 assert_eq!(removed.as_ref().map(value_int), expected);
-                let removed = set.remove(&key(Value::Int(candidate)));
+                let removed = set.remove(&key(&Value::Int(candidate)));
                 let expected = set_model
                     .iter()
                     .position(|key| *key == candidate)
@@ -288,14 +288,14 @@ fn ordered_hash_containers_match_a_dense_model_under_mixed_operations() {
             }
             4 => {
                 assert_eq!(
-                    map.get(&key(Value::Int(candidate))).map(value_int),
+                    map.get(&key(&Value::Int(candidate))).map(value_int),
                     map_model
                         .iter()
                         .find(|(key, _)| *key == candidate)
                         .map(|(_, value)| *value)
                 );
                 assert_eq!(
-                    set.contains(&key(Value::Int(candidate))),
+                    set.contains(&key(&Value::Int(candidate))),
                     set_model.contains(&candidate)
                 );
             }
@@ -509,8 +509,8 @@ fn percent_formatting_stays_in_the_finite_domain() {
 #[test]
 fn a_map_iterates_in_insertion_order() {
     let mut m = WzMap::default();
-    let a = key(Value::str("a"));
-    let b = key(Value::str("b"));
+    let a = key(&Value::str("a"));
+    let b = key(&Value::str("b"));
     m.insert(a.clone(), Value::Int(1));
     m.insert(b.clone(), Value::Int(2));
     m.insert(a.clone(), Value::Int(9));
@@ -525,8 +525,8 @@ fn a_map_iterates_in_insertion_order() {
 #[test]
 fn set_insertion_order_and_equality_are_distinct() {
     let mut left = WzSet::default();
-    let one = key(Value::Int(1));
-    let two = key(Value::Int(2));
+    let one = key(&Value::Int(1));
+    let two = key(&Value::Int(2));
     left.insert(two.clone());
     left.insert(one.clone());
     left.insert(two.clone());
@@ -599,8 +599,8 @@ fn list_window_laws_ignore_hidden_storage_and_handle_aliasing() {
         Ordering::Equal
     );
     assert_eq!(render_debug(&window_value, &world), "[1, 2]");
-    let window_key = key(window_value);
-    assert_eq!(window_key, key(plain_value.clone()));
+    let window_key = key(&window_value);
+    assert_eq!(window_key, key(&plain_value.clone()));
     assert!(values_equal(&window_key.to_value(), &plain_value));
 
     let mut target = WzList::new((0..5).map(Value::Int).collect());
@@ -702,7 +702,7 @@ fn every_recursive_heap_payload_drops_iteratively_on_a_small_stack() {
         .spawn(|| {
             const DEPTH: usize = 120_000;
             super::super::heap::reset_counters();
-            let map_key = key(Value::Int(0));
+            let map_key = key(&Value::Int(0));
             let mut value = Value::str("reclaimed");
             for depth in 0..DEPTH {
                 value = match depth % 10 {

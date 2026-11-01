@@ -8,7 +8,7 @@ const PORTABLE_DEPTH: u32 = 65_536;
 const SOURCE: &str =
     include_str!("fixtures/embedded/programs/guest_depth_portable/positive-01.wzi");
 
-fn success(outcome: RunOutcome) {
+fn success(outcome: &RunOutcome) {
     assert_eq!(outcome.code, 0);
     assert!(outcome.entry_error.is_none());
     assert!(outcome.failure.is_none());
@@ -38,7 +38,7 @@ fn tree(
         }
         None => interp::run_main_with_driver(checked, units, &launch, &mut driver),
     };
-    success(outcome);
+    success(&outcome);
     drop(driver);
     assert_eq!(stdout, b"7\n");
     assert!(stderr.is_empty());

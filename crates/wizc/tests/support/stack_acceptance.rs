@@ -6,7 +6,7 @@ pub(super) fn exercise() -> Vec<Report> {
     inputs::cases()
         .into_iter()
         .map(|(label, source)| {
-            let ((), report) = measure(label, || exercise_case(label, source));
+            let ((), report) = measure(label, || exercise_case(label, &source));
             for phase in [
                 "syntax.parse",
                 "lower.walk",
@@ -32,14 +32,14 @@ pub(super) fn exercise() -> Vec<Report> {
         .collect()
 }
 
-fn exercise_case(label: &str, source: String) {
-    let formatted = fmt::format(&source)
+fn exercise_case(label: &str, source: &str) {
+    let formatted = fmt::format(source)
         .unwrap_or_else(|diagnostics| panic!("{label}: lawful nesting formats: {diagnostics:?}"));
     assert_eq!(
         fmt::format(&formatted).expect("canonical format"),
         formatted
     );
-    let module = project::analyze_source("main", "main.wzi", source.clone()).unwrap();
+    let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
     let mut session = Session::from_modules(vec![module], 0).unwrap();
     assert!(
         session.diagnostics().unwrap().is_empty(),

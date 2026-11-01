@@ -78,9 +78,9 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn same(budget: &dyn Budget, left: Formula, right: Formula) {
+fn same(budget: &dyn Budget, left: &Formula, right: &Formula) {
     assert!(
-        left.equal(budget, &right).unwrap(),
+        left.equal(budget, right).unwrap(),
         "{left:?} differs from {right:?}"
     );
 }
@@ -145,8 +145,8 @@ fn mixed_type_formulas_fit_an_ordinary_stack() {
         }
         same(
             &budget,
-            table.of(&budget, &ty).unwrap(),
-            Formula::param(&budget, 7).unwrap(),
+            &table.of(&budget, &ty).unwrap(),
+            &Formula::param(&budget, 7).unwrap(),
         );
     })
     .join()
@@ -167,34 +167,34 @@ fn argument_substitution_and_widening_keep_formula_semantics() {
     };
     same(
         &budget,
-        table.of(&budget, &Ty::Tuple(Vec::new())).unwrap(),
-        Formula::always(&budget).unwrap(),
+        &table.of(&budget, &Ty::Tuple(Vec::new())).unwrap(),
+        &Formula::always(&budget).unwrap(),
     );
     same(
         &budget,
-        table.of(&budget, &Ty::Enum(EnumId(0), Vec::new())).unwrap(),
-        Formula::always(&budget).unwrap(),
+        &table.of(&budget, &Ty::Enum(EnumId(0), Vec::new())).unwrap(),
+        &Formula::always(&budget).unwrap(),
     );
     same(
         &budget,
-        table
+        &table
             .of(&budget, &Ty::Enum(EnumId(0), vec![Ty::Never, Ty::Param(3)]))
             .unwrap(),
-        Formula::param(&budget, 3).unwrap(),
+        &Formula::param(&budget, 3).unwrap(),
     );
     same(
         &budget,
-        table
+        &table
             .of(
                 &budget,
                 &Ty::Struct(StructId(0), vec![Ty::Never, Ty::Param(2)]),
             )
             .unwrap(),
-        Formula::param(&budget, 2).unwrap(),
+        &Formula::param(&budget, 2).unwrap(),
     );
     same(
         &budget,
-        table
+        &table
             .of(
                 &budget,
                 &Ty::Fn(
@@ -204,7 +204,7 @@ fn argument_substitution_and_widening_keep_formula_semantics() {
                 ),
             )
             .unwrap(),
-        Formula::always(&budget).unwrap(),
+        &Formula::always(&budget).unwrap(),
     );
     let choices: Vec<Ty> = (0..6)
         .map(|index| {
@@ -224,15 +224,15 @@ fn argument_substitution_and_widening_keep_formula_semantics() {
     );
     same(
         &budget,
-        table.of(&budget, &Ty::Tuple(choices.clone())).unwrap(),
-        Formula::always(&budget).unwrap(),
+        &table.of(&budget, &Ty::Tuple(choices.clone())).unwrap(),
+        &Formula::always(&budget).unwrap(),
     );
     let mut impossible = choices;
     impossible.push(Ty::Never);
     same(
         &budget,
-        table.of(&budget, &Ty::Tuple(impossible)).unwrap(),
-        Formula::never(&budget).unwrap(),
+        &table.of(&budget, &Ty::Tuple(impossible)).unwrap(),
+        &Formula::never(&budget).unwrap(),
     );
 }
 
@@ -360,8 +360,8 @@ fn minimal_dnf_preserves_canonical_order_absorption_and_false_product() {
     );
     let product = a().and(&budget, b()).unwrap();
     assert_eq!(product.clauses[0].params, [0, 1]);
-    same(&budget, a().or(&budget, product).unwrap(), a());
-    same(&budget, a().or(&budget, a()).unwrap(), a());
+    same(&budget, &a().or(&budget, product).unwrap(), &a());
+    same(&budget, &a().or(&budget, a()).unwrap(), &a());
     for (work, storage) in [(26, 256), (25, 256), (26, 255)] {
         let control = limited(work, storage);
         let left = Formula::never(&control).unwrap();

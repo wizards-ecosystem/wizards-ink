@@ -51,7 +51,7 @@ fn request(work: u64, storage: u64) -> Request {
     )
 }
 
-fn assert_final_poll_stop(poll: InjectedFinalPoll, expected: Result<Arc<()>, CompilerError>) {
+fn assert_final_poll_stop(poll: InjectedFinalPoll, expected: &Result<Arc<()>, CompilerError>) {
     let request = Request::new(CompilerLimits::V1.validate().unwrap());
     let value = Arc::new(());
     let selected = Cell::new(false);
@@ -70,7 +70,7 @@ fn assert_final_poll_stop(poll: InjectedFinalPoll, expected: Result<Arc<()>, Com
             &owner.value
         },
     );
-    assert_eq!(result, expected);
+    assert_eq!(result, expected.clone());
     assert!(!selected.get());
     assert_eq!(Arc::strong_count(&value), 1);
 }
@@ -131,14 +131,14 @@ fn result_handoff_has_an_exact_boundary_and_admits_before_the_operation() {
 
 #[test]
 fn final_operation_poll_error_does_not_select_or_clone_the_payload() {
-    assert_final_poll_stop(InjectedFinalPoll::Error, Err(CompilerError::Invalidated));
+    assert_final_poll_stop(InjectedFinalPoll::Error, &Err(CompilerError::Invalidated));
 }
 
 #[test]
 fn final_operation_poll_cancellation_does_not_select_or_clone_the_payload() {
     assert_final_poll_stop(
         InjectedFinalPoll::Cancellation,
-        Err(CompilerError::Cancelled),
+        &Err(CompilerError::Cancelled),
     );
 }
 

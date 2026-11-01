@@ -166,7 +166,7 @@ fn clause_fixture(
     )
 }
 
-fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: InjectedStop) {
+fn assert_error_or_cancel<T>(result: &Result<T, CompilerError>, stop: InjectedStop) {
     match stop {
         InjectedStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
         InjectedStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
@@ -181,7 +181,7 @@ fn assert_stopped_call<T>(
 ) {
     match stop {
         InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(call)).is_err()),
-        _ => assert_error_or_cancel(call(), stop),
+        _ => assert_error_or_cancel(&call(), stop),
     }
     budget.assert_stopped();
 }

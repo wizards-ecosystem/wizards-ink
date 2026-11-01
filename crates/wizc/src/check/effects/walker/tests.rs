@@ -189,7 +189,7 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: InjectedStop) {
+fn assert_error_or_cancel<T>(result: &Result<T, CompilerError>, stop: InjectedStop) {
     match stop {
         InjectedStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
         InjectedStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
@@ -337,7 +337,7 @@ fn every_walker_owner_is_admitted_before_construction() {
     for target in 1..=WALKER_ADMISSIONS.len() {
         for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
-            assert_error_or_cancel(fixture.walker(&budget), stop);
+            assert_error_or_cancel(&fixture.walker(&budget), stop);
             budget.assert_stopped(target, WALKER_ADMISSIONS);
         }
 
@@ -376,7 +376,7 @@ fn every_scope_owner_is_admitted_before_the_stack_changes() {
             } else {
                 walker.push_scope(Some(ExprId(3)), &[], None)
             };
-            assert_error_or_cancel(result, stop);
+            assert_error_or_cancel(&result, stop);
             assert_eq!(walker.scopes.len(), before);
             drop(walker);
             budget.assert_stopped(target, &expected);
@@ -417,7 +417,7 @@ fn the_outcome_parent_is_admitted_before_finish_publishes_it() {
     for stop in [InjectedStop::Error, InjectedStop::Cancel] {
         let budget = AdmissionBudget::new(Some((target, stop)));
         let result = fixture.walker(&budget).and_then(Walker::finish);
-        assert_error_or_cancel(result, stop);
+        assert_error_or_cancel(&result, stop);
         budget.assert_stopped(target, &expected);
     }
 
@@ -450,7 +450,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
             InjectedStop::Panic => {
                 assert!(catch_unwind(AssertUnwindSafe(|| fixture.walker(&budget))).is_err());
             }
-            _ => assert_error_or_cancel(fixture.walker(&budget), stop),
+            _ => assert_error_or_cancel(&fixture.walker(&budget), stop),
         }
         budget.assert_stopped();
     }
@@ -472,7 +472,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
             InjectedStop::Panic => {
                 assert!(catch_unwind(AssertUnwindSafe(|| walker.enter_test())).is_err());
             }
-            _ => assert_error_or_cancel(walker.enter_test(), stop),
+            _ => assert_error_or_cancel(&walker.enter_test(), stop),
         }
         assert!(walker.scopes.is_empty());
         drop(walker);
@@ -498,7 +498,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
             InjectedStop::Panic => {
                 assert!(catch_unwind(AssertUnwindSafe(|| walker.pop_scope())).is_err());
             }
-            _ => assert_error_or_cancel(walker.pop_scope(), stop),
+            _ => assert_error_or_cancel(&walker.pop_scope(), stop),
         }
         assert_eq!(walker.scopes.len(), 1);
         drop(walker);
@@ -525,7 +525,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
             );
         } else {
             let result = fixture.walker(&budget).and_then(Walker::finish);
-            assert_error_or_cancel(result, stop);
+            assert_error_or_cancel(&result, stop);
         }
         budget.assert_stopped();
     }

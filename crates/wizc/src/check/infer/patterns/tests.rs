@@ -38,9 +38,9 @@ fn name(ast: &mut ast::Module, text: &str) -> PatId {
     )
 }
 
-fn with_pair(ast: ast::Module, test: impl FnOnce(&mut Checker<'_>, &mut Checker<'_>)) {
+fn with_pair(ast: &ast::Module, test: impl FnOnce(&mut Checker<'_>, &mut Checker<'_>)) {
     let mut world = World::new();
-    let module = world.register_module("main", &ast, &mut Vec::new());
+    let module = world.register_module("main", ast, &mut Vec::new());
     let control = crate::compiler_control::CompilerControl::new(
         crate::compiler_control::CompilerProfile::default(),
     );
@@ -50,7 +50,7 @@ fn with_pair(ast: ast::Module, test: impl FnOnce(&mut Checker<'_>, &mut Checker<
         budget: &control,
         world: &world,
         module_id: module,
-        ast: &ast,
+        ast,
         const_tys: &[],
         tables: ModuleTables::default(),
         table_storage: &left_storage,
@@ -62,7 +62,7 @@ fn with_pair(ast: ast::Module, test: impl FnOnce(&mut Checker<'_>, &mut Checker<
         budget: &control,
         world: &world,
         module_id: module,
-        ast: &ast,
+        ast,
         const_tys: &[],
         tables: ModuleTables::default(),
         table_storage: &right_storage,
@@ -85,7 +85,7 @@ fn destructuring_preserves_reserved_parameter_slots_and_binding_order() {
     let right = name(&mut ast, "right");
     let tuple = pattern(&mut ast, ast::PatKind::Tuple(vec![left, ignored, right]));
     let direct = name(&mut ast, "direct");
-    with_pair(ast, |checker, _| {
+    with_pair(&ast, |checker, _| {
         let ty = Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Str]);
         let tuple_slot = checker.reserve_param(false, ty.clone()).unwrap();
         let direct_slot = checker.reserve_param(true, Ty::Bool).unwrap();
@@ -129,7 +129,7 @@ fn binder_mode_is_local_to_each_pattern_operation() {
         &mut ast,
         ast::PatKind::LitInt(crate::numeric::Exact::from_i64(0)),
     );
-    with_pair(ast, |checker, _| {
+    with_pair(&ast, |checker, _| {
         checker
             .bind_binder_pattern(mutable, &Ty::Int, true, false, None)
             .unwrap();
@@ -153,7 +153,7 @@ fn alternatives_share_new_slots_and_preserve_outer_bindings() {
     let first = name(&mut ast, "value");
     let second = name(&mut ast, "value");
     let either = pattern(&mut ast, ast::PatKind::Or(vec![first, second]));
-    with_pair(ast, |checker, _| {
+    with_pair(&ast, |checker, _| {
         checker
             .declare("outer", false, false, Ty::Bool, Span::new(0, 1))
             .unwrap();
@@ -192,7 +192,7 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
         &mut ast,
         ast::PatKind::Tuple(vec![first, ignored, literal, last]),
     );
-    with_pair(ast, |checker, untouched| {
+    with_pair(&ast, |checker, untouched| {
         for unwind in [false, true] {
             for after in 1..=5 {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -260,7 +260,7 @@ fn each_alternative_has_exactly_the_same_name_set() {
                 alternatives.push(pattern(&mut ast, ast::PatKind::Tuple(parts)));
             }
             let either = pattern(&mut ast, ast::PatKind::Or(alternatives));
-            with_pair(ast, |checker, _| {
+            with_pair(&ast, |checker, _| {
                 checker
                     .bind_pattern(either, &Ty::Tuple(vec![Ty::Int; 3]), None)
                     .unwrap();
@@ -388,7 +388,7 @@ fn nested_alternative_progress_stays_inside_the_enclosing_transaction() {
     let inner_second = name(&mut ast, "value");
     let inner = pattern(&mut ast, ast::PatKind::Or(vec![inner_first, inner_second]));
     let outer = pattern(&mut ast, ast::PatKind::Or(vec![first, inner]));
-    with_pair(ast, |checker, untouched| {
+    with_pair(&ast, |checker, untouched| {
         for after in 1..=9 {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut transaction = InferenceTxn::new(checker, true).unwrap();
@@ -418,7 +418,7 @@ fn equal_name_sets_still_require_compatible_binding_types() {
     let right = name(&mut ast, "value");
     let second = pattern(&mut ast, ast::PatKind::Tuple(vec![right_ignored, right]));
     let either = pattern(&mut ast, ast::PatKind::Or(vec![first, second]));
-    with_pair(ast, |checker, _| {
+    with_pair(&ast, |checker, _| {
         checker
             .bind_pattern(either, &Ty::Tuple(vec![Ty::Int, Ty::Bool]), None)
             .unwrap();
@@ -464,7 +464,7 @@ fn deep_right_nested_alternatives_keep_inherited_slots_on_an_ordinary_thread() {
             let first = name(&mut ast, "value");
             root = pattern(&mut ast, ast::PatKind::Or(vec![first, root]));
         }
-        with_pair(ast, |checker, _| {
+        with_pair(&ast, |checker, _| {
             checker.bind_pattern(root, &Ty::Int, None).unwrap();
             assert_eq!(checker.body().locals.len(), 1);
             assert_eq!(checker.pat_tys.len(), 16_385);

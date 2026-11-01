@@ -783,7 +783,7 @@ fn prepared_and_discarded(project: &Project, cycles: usize) -> Measurement {
     )
 }
 
-fn edit_fits(session: &mut Session, file: &str, source: String, work: u64) -> bool {
+fn edit_fits(session: &mut Session, file: &str, source: &str, work: u64) -> bool {
     let profile = CompilerLimits {
         work,
         ..CompilerLimits::V1
@@ -792,7 +792,7 @@ fn edit_fits(session: &mut Session, file: &str, source: String, work: u64) -> bo
     .expect("a smaller profile is inside V1");
     let request = CompilerRequest::new(profile);
     session
-        .prepare_edit_with_request(&request, file, &source)
+        .prepare_edit_with_request(&request, file, source)
         .is_ok()
 }
 
@@ -803,7 +803,7 @@ fn refusal_work(project: &Project, session: &mut Session, file: &str) -> u64 {
     assert!(edit_fits(
         session,
         file,
-        project.variant(0, 9),
+        &project.variant(0, 9),
         CompilerLimits::V1.work
     ));
 

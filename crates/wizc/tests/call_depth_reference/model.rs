@@ -201,7 +201,7 @@ impl Model {
         });
     }
 
-    fn close(&mut self, task: usize, resource: Resource) {
+    fn close(&mut self, task: usize, resource: &Resource) {
         self.enter(task, "close", Kind::Cleanup, &[]);
         writeln!(self.stdout, "closed {}", resource.name).unwrap();
         if resource.helper {
@@ -246,7 +246,7 @@ impl Model {
                 .resources
                 .pop();
             let Some(resource) = resource else { break };
-            self.close(task, resource);
+            self.close(task, &resource);
         }
         let state = self.tasks.get_mut(&task).unwrap();
         let retired = state.frames.pop().unwrap();
@@ -406,7 +406,7 @@ impl Model {
                         frame.failure.unwrap(),
                     );
                     for resource in frame.resources.into_iter().rev() {
-                        self.close(*task, resource);
+                        self.close(*task, &resource);
                     }
                 } else {
                     self.end(*task);

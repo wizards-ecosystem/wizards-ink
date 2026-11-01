@@ -330,7 +330,7 @@ fn nominal_shape_queries_preserve_published_owners_and_measure_real_edits() {
     ));
     drop(rows);
     let (unchanged, _) = shape_identities(&session).unwrap();
-    let compared = shape_identity_comparison(original, unchanged);
+    let compared = shape_identity_comparison(&original, &unchanged);
     assert_eq!(compared["before"], compared["same_immutable_result"]);
     assert_eq!(compared["after"], compared["same_immutable_result"]);
 
@@ -381,7 +381,7 @@ fn phase_owner_matching_is_one_to_one_and_reports_absent_owners() {
     assert_eq!(picks.len(), 2);
     let before = vec![duplicate(picks[0]), duplicate(picks[1])];
     let after = vec![duplicate(picks[0]), duplicate(picks[0])];
-    let report = identity_comparison(before, after);
+    let report = identity_comparison(&before, &after);
     for phase in ["inference", "linearity", "effect", "reach", "determinism"] {
         assert_eq!(
             report["phases"][phase]["same_immutable_result"], 1,
@@ -391,7 +391,7 @@ fn phase_owner_matching_is_one_to_one_and_reports_absent_owners() {
         assert_eq!(report["phases"][phase]["unmatched_after"], 1);
     }
     let constant = rows.iter().find(|row| row.name == "number").unwrap();
-    let report = identity_comparison(vec![duplicate(constant)], vec![duplicate(constant)]);
+    let report = identity_comparison(&[duplicate(constant)], &[duplicate(constant)]);
     assert_eq!(report["phases"]["inference"]["same_immutable_result"], 1);
     assert_eq!(report["phases"]["reach"]["before"], 0);
     assert_eq!(report["phases"]["reach"]["absent_before"], 1);

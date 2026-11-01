@@ -225,7 +225,7 @@ fn analysis_meter(
 
 fn call_store(
     meter: PhaseMeter<'_>,
-    lower: Arc<CompletedPhase>,
+    lower: &Arc<CompletedPhase>,
     call: StoreCall,
 ) -> Result<(), CompilerError> {
     let PhaseKey::Analyze { module, source } = meter.key else {
@@ -263,7 +263,7 @@ fn call_store(
                 .finish(
                     PhaseValue::Analyze(Arc::new(value)),
                     PhaseDependencies::Analyze {
-                        lower: Arc::clone(&lower),
+                        lower: Arc::clone(lower),
                     },
                 )
                 .map(drop)
@@ -558,7 +558,7 @@ fn cancellation_delivered_while_the_store_lease_is_held_publishes_nothing() {
                 });
             });
             assert_eq!(
-                call_store(meter, lower, call),
+                call_store(meter, &lower, call),
                 Err(CompilerError::Cancelled),
                 "{call:?}"
             );
@@ -585,7 +585,7 @@ fn a_panic_while_the_store_lease_is_held_returns_the_store_and_publishes_nothing
                 let (meter, lower) = analysis_meter(&db, file)?;
                 before.set(Some(store.counts()));
                 store.inside_next_lease(|| panic!("a panic inside the lease"));
-                call_store(meter, lower, call)
+                call_store(meter, &lower, call)
             })
         }));
         assert!(unwound.is_err(), "{call:?}");

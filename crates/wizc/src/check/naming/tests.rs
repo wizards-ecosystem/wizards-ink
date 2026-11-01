@@ -182,10 +182,10 @@ fn finish_batch(
 
 fn assert_error(
     result: Result<TransferredVec<Diagnostic>, CompilerError>,
-    expected: CompilerError,
+    expected: &CompilerError,
 ) {
     match result {
-        Err(error) => assert_eq!(error, expected),
+        Err(error) => assert_eq!(error, expected.clone()),
         Ok(batch) => {
             drop(batch);
             panic!("expected {expected:?}")
@@ -586,7 +586,7 @@ fn cancellation_is_typed_at_entry_and_during_diagnostic_preparation() {
     assert!(budget.cancel_handle().cancel());
     assert_error(
         check_module(&budget, &ast::Module::default()),
-        CompilerError::Cancelled,
+        &CompilerError::Cancelled,
     );
     assert_eq!(budget.usage(), CompilerUsage::default());
 
@@ -623,8 +623,8 @@ fn module_name_outputs_admit_each_owner_before_every_abnormal_exit() {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = check_module(&budget, &module);
             match stop {
-                InjectedStop::Error => assert_error(result, CompilerError::Invalidated),
-                InjectedStop::Cancel => assert_error(result, CompilerError::Cancelled),
+                InjectedStop::Error => assert_error(result, &CompilerError::Invalidated),
+                InjectedStop::Cancel => assert_error(result, &CompilerError::Cancelled),
                 InjectedStop::Panic => unreachable!(),
             }
             budget.assert_no_cleanup_charge(target);
@@ -647,8 +647,8 @@ fn populated_diagnostic_append_stops_need_no_post_hoc_cleanup_work() {
         let budget = DiagnosticAppendStop::new(stop);
         let result = check_module(&budget, &module);
         match stop {
-            InjectedStop::Error => assert_error(result, CompilerError::Invalidated),
-            InjectedStop::Cancel => assert_error(result, CompilerError::Cancelled),
+            InjectedStop::Error => assert_error(result, &CompilerError::Invalidated),
+            InjectedStop::Cancel => assert_error(result, &CompilerError::Cancelled),
             InjectedStop::Panic => unreachable!(),
         }
         budget.assert_no_cleanup_charge();
