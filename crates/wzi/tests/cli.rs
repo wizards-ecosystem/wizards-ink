@@ -2003,3 +2003,31 @@ fn authority_transition_rows_share_one_indent() {
         );
     }
 }
+
+#[test]
+fn a_failed_test_run_prints_the_seed_that_replays_it() {
+    let root = project("test-seed");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "import std.random\n\nfn main() {}\n\ntest \"drawn\" {\n    let drawn = random.int(1, 1000000)\n    print(\"drew {drawn}\")\n    assert(drawn == 0)\n}\n",
+    )
+    .unwrap();
+    let output = wzi(&root, &["test"]);
+    assert!(!output.status.success(), "{}", combined_output(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let seed = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("seed: "))
+        .unwrap_or_else(|| panic!("no seed in {stdout}"));
+    let replay = wzi(&root, &["test", "--seed", seed]);
+    assert_eq!(String::from_utf8_lossy(&replay.stdout), stdout);
+
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() {}\n\ntest \"passes\" {\n    assert(true)\n}\n",
+    )
+    .unwrap();
+    let passed = wzi(&root, &["test"]);
+    assert!(passed.status.success(), "{}", combined_output(&passed));
+    assert!(!String::from_utf8_lossy(&passed.stdout).contains("seed:"));
+}

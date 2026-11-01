@@ -118,6 +118,8 @@ The static side of the same question is in hover and `wzi effects --json`: a fun
 with the `suspend` behavior fact may park, and every call entry and loop back-edge is a
 fuel check where the task may yield or receive a pending cancellation.
 
+A human `wzi test` run with a failure prints `seed: N`; `--seed N` replays that run.
+
 ## Coverage and deterministic faults
 
 Coverage is available on the VM test runner:

@@ -130,7 +130,13 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     if run.json {
         print_results_json(outcome, observations.as_ref(), seed, profile);
     } else {
-        print_results(outcome, run.nocapture, filter.map(|_| total - running));
+        let printed_later = observations.is_some();
+        print_results(
+            outcome,
+            run.nocapture,
+            filter.map(|_| total - running),
+            (!printed_later).then_some(seed),
+        );
         if let Some(observed) = &observations {
             print_observations(observed, &analyzed.checked, &units, seed);
         }
@@ -297,7 +303,12 @@ fn print_results_json(
     );
 }
 
-fn print_results(outcome: &TestOutcome, nocapture: bool, filtered_out: Option<usize>) {
+fn print_results(
+    outcome: &TestOutcome,
+    nocapture: bool,
+    filtered_out: Option<usize>,
+    seed: Option<u64>,
+) {
     for test in &outcome.tests {
         let verdict = if test.failure.is_none() {
             "ok"
@@ -333,6 +344,11 @@ fn print_results(outcome: &TestOutcome, nocapture: bool, filtered_out: Option<us
             None => String::new(),
         },
     );
+    if failed > 0
+        && let Some(seed) = seed
+    {
+        println!("seed: {seed}");
+    }
 }
 
 fn print_observations(
