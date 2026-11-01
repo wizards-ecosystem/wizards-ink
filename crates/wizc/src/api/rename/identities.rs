@@ -295,6 +295,17 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
+        Ok(self
+            .bound_import(budget, index, name)?
+            .map(|(_, binding)| Identity::ImportBinding(index, binding.span)))
+    }
+
+    fn bound_import(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        name: &str,
+    ) -> Result<Option<(&ast::Import, &ast::Name)>, CompilerError> {
         for item in self.modules[index].lowered.module.written_items() {
             budget.work(1)?;
             let ast::Item::Import(import) = item else {
@@ -304,7 +315,7 @@ impl Session {
                 continue;
             };
             if text_eq(budget, &binding.text, name)? {
-                return Ok(Some(Identity::ImportBinding(index, binding.span)));
+                return Ok(Some((import, binding)));
             }
         }
         budget.poll()?;
@@ -355,14 +366,10 @@ impl Session {
         let [module, name] = import.path.as_slice() else {
             return Ok(None);
         };
-        for (target, data) in self.modules.iter().enumerate() {
-            budget.work(1)?;
-            if !data.is_standard() && text_eq(budget, &data.name, &module.text)? {
-                return self.local_interface(budget, target, &name.text);
-            }
-        }
-        budget.poll()?;
-        Ok(None)
+        let Some(target) = self.project_module(budget, &module.text)? else {
+            return Ok(None);
+        };
+        self.local_interface(budget, target, &name.text)
     }
 
     /// The import binding a bound names when that import brings an interface in.
@@ -372,21 +379,11 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        for item in self.modules[index].lowered.module.written_items() {
-            budget.work(1)?;
-            let ast::Item::Import(import) = item else {
-                continue;
-            };
-            let Some(binding) = import.bound_name() else {
-                continue;
-            };
-            if text_eq(budget, &binding.text, name)? {
-                let imported = self.imported_interface(budget, import)?;
-                return Ok(imported.map(|_| Identity::ImportBinding(index, binding.span)));
-            }
-        }
-        budget.poll()?;
-        Ok(None)
+        let Some((import, binding)) = self.bound_import(budget, index, name)? else {
+            return Ok(None);
+        };
+        let imported = self.imported_interface(budget, import)?;
+        Ok(imported.map(|_| Identity::ImportBinding(index, binding.span)))
     }
 
     pub(super) fn imported_type_identity(

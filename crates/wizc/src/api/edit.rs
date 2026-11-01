@@ -362,31 +362,12 @@ fn session_retirement_work(
 ) -> Result<u64, CompilerError> {
     session.indices.prepare_retirement(request.control())?;
     request.work(1)?;
-    let mut work = 1;
-    work = add_work(
+    let work = add_work(
         request,
-        work,
+        1,
         module_vec_retirement_work(request, &session.modules)?,
     )?;
-    work = add_work(request, work, scalar_retirement_work(request)?)?;
-    work = add_work(request, work, scalar_retirement_work(request)?)?;
-    work = add_work(
-        request,
-        work,
-        scalar_vec_retirement_work(request, &session.module_files)?,
-    )?;
-    work = add_work(
-        request,
-        work,
-        active_and_spare_retirement_work(request, session.versions.has_spare())?,
-    )?;
-    work = add_work(
-        request,
-        work,
-        scalar_vec_retirement_work(request, &session.revisions)?,
-    )?;
-    work = add_work(request, work, scalar_retirement_work(request)?)?;
-    add_work(request, work, role_retirement_work(request)?)
+    session_fields_retirement_work(request, session, work)
 }
 
 fn session_without_modules_retirement_work(
@@ -395,7 +376,14 @@ fn session_without_modules_retirement_work(
 ) -> Result<u64, CompilerError> {
     session.indices.prepare_retirement(request.control())?;
     request.work(1)?;
-    let mut work = 1;
+    session_fields_retirement_work(request, session, 1)
+}
+
+fn session_fields_retirement_work(
+    request: &CompilerRequest,
+    session: &Session,
+    mut work: u64,
+) -> Result<u64, CompilerError> {
     work = add_work(request, work, scalar_retirement_work(request)?)?;
     work = add_work(request, work, scalar_retirement_work(request)?)?;
     work = add_work(

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::api::retirement::retire_symbol;
 use crate::api::{Symbol, SymbolKind, module_id};
-use crate::check::types::{EnumId, FnId, ModuleId, WithParams};
+use crate::check::types::{EnumId, FnId, ModuleId};
 use crate::check::world::{TypeDef, ValueDef};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
@@ -57,17 +57,9 @@ impl Projection<'_, '_> {
                 meter.work(1)?;
                 let id = functions[0];
                 let info = world.fn_info(id);
-                let names = WithParams {
-                    names: world,
-                    params: &info.generic_names,
-                };
                 (
                     SymbolKind::Function,
-                    Some(self.show_signature(
-                        info.params.iter().map(|parameter| &parameter.ty),
-                        &info.return_type,
-                        &names,
-                    )?),
+                    Some(self.show_fn_signature(info)?),
                     self.render_effects(&info.declared_effects)?,
                 )
             }
@@ -170,15 +162,7 @@ impl Projection<'_, '_> {
     pub(super) fn function_member(&mut self, id: FnId) -> Result<Symbol, CompilerError> {
         let meter = self.request.control();
         let info = self.session.checked.world.fn_info(id);
-        let names = WithParams {
-            names: &self.session.checked.world,
-            params: &info.generic_names,
-        };
-        let ty = self.show_signature(
-            info.params.iter().map(|parameter| &parameter.ty),
-            &info.return_type,
-            &names,
-        )?;
+        let ty = self.show_fn_signature(info)?;
         let effects = self.render_effects(&info.declared_effects)?;
         let callable = self.function_facts(id)?;
         let declared_at = self.openable(info.module, info.name_span)?;
@@ -407,15 +391,7 @@ impl Projection<'_, '_> {
         };
         let meter = self.request.control();
         let info = self.session.checked.world.fn_info(id);
-        let names = WithParams {
-            names: &self.session.checked.world,
-            params: &info.generic_names,
-        };
-        let ty = self.show_signature(
-            info.params.iter().map(|parameter| &parameter.ty),
-            &info.return_type,
-            &names,
-        )?;
+        let ty = self.show_fn_signature(info)?;
         let effects = self.render_effects(&info.declared_effects)?;
         let callable = if functions.len() == 1 {
             self.function_facts(id)?

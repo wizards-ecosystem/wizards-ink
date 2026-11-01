@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::hash::Hash;
 
 use crate::api::member_access::{MapPlaceProjection, MemberQualifier};
 use crate::api::retirement::retire_symbol;
@@ -25,6 +26,8 @@ use super::{
     finish_scalar_buffer, instantiate_owned_ty, pop_slot, push_slot, retire_scalar_collection,
     retire_ty,
 };
+
+type QualifierKey = (String, SymbolKind, Option<String>);
 
 type MemberKey = (
     String,
@@ -730,68 +733,21 @@ pub(in crate::api) fn finish_qualifier_members(
     request: &CompilerRequest,
     output: Vec<Symbol>,
 ) -> Result<Vec<Symbol>, CompilerError> {
-    let meter = request.control();
-    let filtered = prefer_variants(meter, output)?;
-    let filtered_owned = !filtered.is_empty();
-    let mut seen = HashSet::new();
-    let mut seen_capacity = 0;
-    let mut unique = Vec::new();
-    let mut unique_capacity = 0;
-    retire_collection(
-        meter,
-        filtered.into_iter(),
-        filtered_owned,
-        |meter, symbol| {
-            let ty = symbol
-                .ty
-                .as_deref()
-                .map(|value| copy_owned_text(meter, value))
-                .transpose()?;
-            let key = (copy_owned_text(meter, &symbol.name)?, symbol.kind, ty);
-            meter.lookup(symbol_hash_bytes(meter, &symbol)?)?;
-            if seen.contains(&key) {
-                retire_text(meter, &key.0)?;
-                if let Some(ty) = &key.2 {
-                    retire_text(meter, ty)?;
-                }
-                retire_symbol(meter, &symbol)?;
-                return Ok(());
-            }
-            let required = seen
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| meter.overflow_error())?;
-            admit_collection_growth(meter, seen_capacity, required)?;
-            meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-            reserve_set(meter, &mut seen, &mut seen_capacity, required)?;
-            meter.nodes(1)?;
-            meter.work(1)?;
-            seen.insert(key);
-            push_prepaid(meter, &mut unique, &mut unique_capacity, symbol)
-        },
-    )?;
-    let key_bytes = symbol_key_bytes(meter, &unique, true)?;
-    meter.sort(u64_len(meter, unique.len())?, key_bytes)?;
-    unique.sort_by(|left, right| left.name.cmp(&right.name).then(left.ty.cmp(&right.ty)));
-    retire_collection(
-        meter,
-        seen.iter(),
-        seen_capacity != 0,
-        |meter, (name, _, ty)| {
-            retire_text(meter, name)?;
-            if let Some(ty) = ty {
-                retire_text(meter, ty)?;
-            }
-            Ok(())
-        },
-    )?;
-    drop(seen);
-    Ok(unique)
+    unique_members(request, output, qualifier_key, retire_qualifier_key)
 }
 
 pub(in crate::api) fn finish_members(
     request: &CompilerRequest,
     output: Vec<Symbol>,
+) -> Result<Vec<Symbol>, CompilerError> {
+    unique_members(request, output, member_key, retire_member_key)
+}
+
+fn unique_members<K: Eq + Hash>(
+    request: &CompilerRequest,
+    output: Vec<Symbol>,
+    key_of: impl Fn(&dyn Budget, &Symbol) -> Result<K, CompilerError>,
+    retire_key: impl Fn(&dyn Budget, &K) -> Result<(), CompilerError>,
 ) -> Result<Vec<Symbol>, CompilerError> {
     let meter = request.control();
     let filtered = prefer_variants(meter, output)?;
@@ -805,30 +761,10 @@ pub(in crate::api) fn finish_members(
         filtered.into_iter(),
         filtered_owned,
         |meter, symbol| {
-            let declared_at = match symbol.declared_at.as_ref() {
-                Some(location) => Some((
-                    copy_owned_text(meter, &location.file)?,
-                    location.span.start,
-                    location.span.end,
-                )),
-                None => None,
-            };
-            let effects = copy_selected_texts(meter, symbol.required.iter().map(String::as_str))?;
-            let ty = symbol
-                .ty
-                .as_deref()
-                .map(|value| copy_owned_text(meter, value))
-                .transpose()?;
-            let key = (
-                copy_owned_text(meter, &symbol.name)?,
-                symbol.kind,
-                ty,
-                effects,
-                declared_at,
-            );
+            let key = key_of(meter, &symbol)?;
             meter.lookup(symbol_hash_bytes(meter, &symbol)?)?;
             if seen.contains(&key) {
-                retire_member_key(meter, &key)?;
+                retire_key(meter, &key)?;
                 retire_symbol(meter, &symbol)?;
                 return Ok(());
             }
@@ -853,10 +789,51 @@ pub(in crate::api) fn finish_members(
             .then_with(|| left.ty.cmp(&right.ty))
     });
     retire_collection(meter, seen.iter(), seen_capacity != 0, |meter, key| {
-        retire_member_key(meter, key)
+        retire_key(meter, key)
     })?;
     drop(seen);
     Ok(unique)
+}
+
+fn qualifier_key(budget: &dyn Budget, symbol: &Symbol) -> Result<QualifierKey, CompilerError> {
+    let ty = symbol
+        .ty
+        .as_deref()
+        .map(|value| copy_owned_text(budget, value))
+        .transpose()?;
+    Ok((copy_owned_text(budget, &symbol.name)?, symbol.kind, ty))
+}
+
+fn retire_qualifier_key(budget: &dyn Budget, key: &QualifierKey) -> Result<(), CompilerError> {
+    retire_text(budget, &key.0)?;
+    if let Some(ty) = &key.2 {
+        retire_text(budget, ty)?;
+    }
+    Ok(())
+}
+
+fn member_key(budget: &dyn Budget, symbol: &Symbol) -> Result<MemberKey, CompilerError> {
+    let declared_at = match symbol.declared_at.as_ref() {
+        Some(location) => Some((
+            copy_owned_text(budget, &location.file)?,
+            location.span.start,
+            location.span.end,
+        )),
+        None => None,
+    };
+    let effects = copy_selected_texts(budget, symbol.required.iter().map(String::as_str))?;
+    let ty = symbol
+        .ty
+        .as_deref()
+        .map(|value| copy_owned_text(budget, value))
+        .transpose()?;
+    Ok((
+        copy_owned_text(budget, &symbol.name)?,
+        symbol.kind,
+        ty,
+        effects,
+        declared_at,
+    ))
 }
 
 fn retire_member_key(budget: &dyn Budget, key: &MemberKey) -> Result<(), CompilerError> {

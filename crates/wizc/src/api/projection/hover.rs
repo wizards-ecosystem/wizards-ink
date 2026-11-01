@@ -4,7 +4,7 @@ use crate::check::effects::EffectSet;
 use crate::check::types::{
     EnumId, FnId, InterfaceId, ModuleId, StructId, Ty, TypeNames, WithParams,
 };
-use crate::check::world::{RequirementNames, TypeDef, ValueDef};
+use crate::check::world::{FnInfo, RequirementNames, TypeDef, ValueDef};
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
@@ -81,6 +81,18 @@ impl Projection<'_, '_> {
         )
     }
 
+    pub(super) fn show_fn_signature(&self, info: &FnInfo) -> Result<String, CompilerError> {
+        let names = WithParams {
+            names: &self.session.checked.world,
+            params: &info.generic_names,
+        };
+        self.show_signature(
+            info.params.iter().map(|parameter| &parameter.ty),
+            &info.return_type,
+            &names,
+        )
+    }
+
     pub(super) fn show_signature<'params>(
         &self,
         params: impl IntoIterator<Item = &'params Ty>,
@@ -113,18 +125,7 @@ impl Projection<'_, '_> {
     pub(super) fn show_target(&self, target: CallTarget) -> Result<Option<String>, CompilerError> {
         let world = &self.session.checked.world;
         let shown = match target {
-            CallTarget::Fn(id) => {
-                let info = world.fn_info(id);
-                let names = WithParams {
-                    names: world,
-                    params: &info.generic_names,
-                };
-                self.show_signature(
-                    info.params.iter().map(|param| &param.ty),
-                    &info.return_type,
-                    &names,
-                )?
-            }
+            CallTarget::Fn(id) => self.show_fn_signature(world.fn_info(id))?,
             CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
                 let info = world.struct_info(id);
                 admit_ty_container_owner(self.meter(), 1)?;
@@ -491,16 +492,8 @@ impl Projection<'_, '_> {
     fn hover_function_call(&mut self, id: FnId) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
         let info = self.session.checked.world.fn_info(id);
-        let names = WithParams {
-            names: &self.session.checked.world,
-            params: &info.generic_names,
-        };
         let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
-        let ty = Some(self.show_signature(
-            info.params.iter().map(|parameter| &parameter.ty),
-            &info.return_type,
-            &names,
-        )?);
+        let ty = Some(self.show_fn_signature(info)?);
         let callable = Some(self.function_facts(id)?);
         let docs = copy_owned_text(meter, &info.docs)?;
         let span = self.openable(info.module, info.span)?;

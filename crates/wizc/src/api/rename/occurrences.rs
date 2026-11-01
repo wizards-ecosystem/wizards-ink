@@ -1248,26 +1248,22 @@ fn collect_struct_declaration(
         return Ok(());
     };
     let id = StructId(id);
-    push(
+    push_declaration(
         budget,
         occurrences,
         Identity::Struct(id),
         index,
         def.name.span,
-        Role::Token,
-        true,
     )?;
     for (field, declared) in def.fields.iter().enumerate() {
         budget.work(1)?;
         let field = u32::try_from(field).map_err(|_| budget.overflow_error())?;
-        push(
+        push_declaration(
             budget,
             occurrences,
             Identity::Field(id, field),
             index,
             declared.name.span,
-            Role::Token,
-            true,
         )?;
     }
     Ok(())
@@ -1290,38 +1286,32 @@ fn collect_enum_declaration(
         return Ok(());
     };
     let id = EnumId(id);
-    push(
+    push_declaration(
         budget,
         occurrences,
         Identity::Enum(id),
         index,
         def.name.span,
-        Role::Token,
-        true,
     )?;
     for (variant, declared) in def.variants.iter().enumerate() {
         budget.work(1)?;
         let variant = u32::try_from(variant).map_err(|_| budget.overflow_error())?;
-        push(
+        push_declaration(
             budget,
             occurrences,
             Identity::Variant(id, variant),
             index,
             declared.name.span,
-            Role::Token,
-            true,
         )?;
         for (field, label) in declared.labels.iter().enumerate() {
             budget.work(1)?;
             let field = u32::try_from(field).map_err(|_| budget.overflow_error())?;
-            push(
+            push_declaration(
                 budget,
                 occurrences,
                 Identity::VariantField(id, variant, field),
                 index,
                 label.span,
-                Role::Token,
-                true,
             )?;
         }
     }

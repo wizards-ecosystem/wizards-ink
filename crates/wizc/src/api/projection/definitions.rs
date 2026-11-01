@@ -4,7 +4,7 @@ use crate::api::positions::{Columns, Index};
 use crate::api::retirement::retire_definition;
 use crate::api::{Definition, HoleContext, Location, module_id};
 use crate::ast;
-use crate::check::types::{FnId, ModuleId, StructId, Ty, WithParams};
+use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
@@ -522,16 +522,8 @@ impl Projection<'_, '_> {
     fn fn_definition(&mut self, id: FnId) -> Result<Definition, CompilerError> {
         let meter = self.request.control();
         let info = self.session.checked.world.fn_info(id);
-        let names = WithParams {
-            names: &self.session.checked.world,
-            params: &info.generic_names,
-        };
         let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
-        let signature = self.show_signature(
-            info.params.iter().map(|parameter| &parameter.ty),
-            &info.return_type,
-            &names,
-        )?;
+        let signature = self.show_fn_signature(info)?;
         let docs = copy_owned_text(meter, &info.docs)?;
         let at = self.openable(info.module, info.name_span)?;
         admit_aggregate_owner(meter)?;
