@@ -15,7 +15,7 @@ mod walker;
 pub(super) use registry::EffectDeclarations;
 pub use set::EffectSet;
 pub use slots::SlotEffects;
-pub(super) use solver::{check, components as recursive_components};
+pub(super) use solver::check;
 pub(super) use summary::OrderedSet;
 pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 

@@ -43,7 +43,7 @@ impl<T> OrderedSet<T> {
     pub fn iter(&self) -> slice::Iter<'_, T> {
         self.values.iter()
     }
-    pub(in crate::check::effects) fn as_slice(&self) -> &[T] {
+    pub(in crate::check) fn as_slice(&self) -> &[T] {
         &self.values
     }
 

@@ -174,7 +174,7 @@ fn recursive_component_lifecycle(budget: &dyn Budget) -> Result<(), CompilerErro
         }
         graph.push(row);
     }
-    let solved = components(budget, &graph, |id| id.0 as usize)?;
+    let solved = strongly_connected(budget, &graph, |id| id.0 as usize)?;
     assert_eq!(solved.members.len(), 4);
     assert_eq!(solved.owners[1], solved.owners[2]);
     assert!(solved.owners[0] < solved.owners[1]);
@@ -385,7 +385,7 @@ fn recursive_component_ownership_has_exact_and_every_abnormal_boundary() {
 #[test]
 fn component_discovery_handles_empty_and_deep_graphs_iteratively() {
     let budget = CompilerControl::new(CompilerProfile::default());
-    let empty = components::<FnId>(&budget, &[], |id| id.0 as usize).unwrap();
+    let empty = strongly_connected::<FnId>(&budget, &[], |id| id.0 as usize).unwrap();
     assert!(empty.members.is_empty());
     retire::finish(&budget, empty, Ok(())).unwrap();
     let count = 2048;
@@ -397,7 +397,7 @@ fn component_discovery_handles_empty_and_deep_graphs_iteratively() {
         }
         graph.push(row);
     }
-    let solved = components(&budget, &graph, |id| id.0 as usize).unwrap();
+    let solved = strongly_connected(&budget, &graph, |id| id.0 as usize).unwrap();
     assert_eq!(solved.members.len(), count);
     assert!(solved.owners.windows(2).all(|pair| pair[0] < pair[1]));
     retire::finish(&budget, solved, Ok(())).unwrap();

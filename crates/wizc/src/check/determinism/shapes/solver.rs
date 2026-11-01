@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+use crate::check::components::strongly_connected;
 use crate::check::definitions::globals::{AnalysisPass, ShapeFormula, StoredShape, share_handle};
-use crate::check::effects::{OrderedSet, recursive_components};
+use crate::check::effects::OrderedSet;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::Ty;
 use crate::check::world::World;
@@ -368,7 +369,7 @@ impl<'world> Solver<'world> {
                 u32::try_from(edge.dependency).map_err(|_| budget.overflow_error())?,
             )?;
         }
-        let components = recursive_components(budget, &graph, |id| id as usize)?;
+        let components = strongly_connected(budget, &graph, |id| id as usize)?;
         self.seed_candidates(budget, world, &candidates)?;
         for group in components.members.iter().rev() {
             let valid = self.group_valid(budget, pass.as_deref(), group, &candidates)?;
