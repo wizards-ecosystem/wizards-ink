@@ -1,0 +1,36 @@
+fn first(c: Channel<Int>, n: Int) {
+    let d: Channel<Int> = channel(1)
+    if n > 0 {
+        second(d, n - 1)
+        second(d, n - 1)
+        second(d, n - 1)
+    }
+    c.send(1)
+}
+
+fn second(c: Channel<Int>, n: Int) {
+    let d: Channel<Int> = channel(1)
+    if n > 0 {
+        third(d, n - 1)
+        third(d, n - 1)
+        third(d, n - 1)
+    }
+    c.send(1)
+}
+
+fn third(c: Channel<Int>, n: Int) {
+    let d: Channel<Int> = channel(1)
+    if n > 0 {
+        first(d, n - 1)
+        first(d, n - 1)
+        first(d, n - 1)
+    }
+    c.send(1)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        first(a, 3)
+    }
+}

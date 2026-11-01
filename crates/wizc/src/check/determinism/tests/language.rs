@@ -59,6 +59,19 @@ fn focused_language_rules_survive_the_flat_resource_control_port() {
 }
 
 #[test]
+fn recursive_walks_are_bounded_across_the_call_path() {
+    let source = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-01.wzi"
+    );
+    assert_eq!(codes(source), ["deterministic-channel-unknown"]);
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let mut fixture = Fixture::new(source);
+    fixture.run(&measured).unwrap();
+    let work = measured.usage().work;
+    assert!(work < 3_000_000, "{work}");
+}
+
+#[test]
 fn nested_map_entries_do_not_join_outer_duplicate_key_cleanup() {
     let source = r"
 resource Marker {

@@ -379,6 +379,7 @@ struct FnStackNode {
     activation: Activation,
     summary: CallSummary,
     reentered: bool,
+    repeat: bool,
     parent: FnStackId,
     members: TrieRoot<()>,
 }

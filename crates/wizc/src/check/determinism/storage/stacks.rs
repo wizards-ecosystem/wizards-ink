@@ -204,23 +204,24 @@ impl Workspace<'_> {
         stack: FnStackId,
         function: FnId,
         activation: Activation,
+        spent: bool,
     ) -> Result<Recursion, CompilerError> {
-        let mut walks = 0;
+        let mut repeats = 0;
         let mut next = stack;
         while let Some(id) = next {
             budget.work(1)?;
             let node = self.fn_stacks.values[id];
             next = node.parent;
+            repeats += u32::from(node.repeat);
             if node.function != function {
                 continue;
             }
-            walks += 1;
             if self.activation_covers(budget, node.activation, activation)? {
                 self.fn_stacks.values[id].reentered = true;
                 return Ok(Recursion::Covered(node.summary));
             }
         }
-        Ok(if walks < RECURSIVE_WALKS {
+        Ok(if !spent && repeats < RECURSIVE_WALKS {
             Recursion::New
         } else {
             Recursion::Exhausted
@@ -291,6 +292,10 @@ impl Workspace<'_> {
             }
             None => TrieRoot::EMPTY,
         };
+        let repeat = self
+            .memberships
+            .get(budget, parent_members, function.0)?
+            .is_some();
         let (index, capacity) = self.fn_stacks.reserve_tail(budget, 1)?;
         budget.nodes(1)?;
         let permit = RetirementPermit::new(budget, 1)?;
@@ -303,6 +308,7 @@ impl Workspace<'_> {
                 activation,
                 summary,
                 reentered: false,
+                repeat,
                 parent,
                 members,
             })

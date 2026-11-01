@@ -43,7 +43,8 @@ use storage::{
 /// Walks of one loop body before its channel facts are widened to unknown.
 const LOOP_TURNS: u32 = 8;
 
-/// Walks of one function on one call path before a call with new arguments is an unknown channel.
+/// Repeated functions on one call path before a recursive call with new arguments is an unknown
+/// channel. Only these bound the walk, so the count spans the path, not one function.
 const RECURSIVE_WALKS: u32 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -140,6 +141,8 @@ struct WalkState {
     loops: SiteStackId,
     suspensions: u64,
     spawns: u64,
+    /// A recursive call already gave up: the scope is rejected, so no later one walks further.
+    recursion_spent: bool,
     /// The recursive activation whose every call repeats the spawns under it.
     recursive: ContextId,
 }
@@ -156,6 +159,7 @@ impl WalkState {
             loops: None,
             suspensions: 0,
             spawns: 0,
+            recursion_spent: false,
             recursive: None,
         }
     }
@@ -171,6 +175,7 @@ impl WalkState {
             loops: None,
             suspensions: 0,
             spawns: 0,
+            recursion_spent: false,
             recursive: None,
         }
     }

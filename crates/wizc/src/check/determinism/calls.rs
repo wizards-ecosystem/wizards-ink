@@ -274,6 +274,7 @@ impl<'budget> Checker<'budget, '_> {
                 work.state.active_calls,
                 id,
                 activation,
+                work.state.recursion_spent,
             )? {
                 Recursion::Covered(summary) => {
                     work.actuals = self.recursive_post_actuals(id, actuals, Some(summary))?;
@@ -281,6 +282,7 @@ impl<'budget> Checker<'budget, '_> {
                     return Ok(());
                 }
                 Recursion::Exhausted => {
+                    work.state.recursion_spent = true;
                     self.note_unknown(UnknownKind::Channel, call_site, work)?;
                     work.actuals = self.recursive_post_actuals(id, actuals, None)?;
                     work.value = self.workspace.value_unknown(self.budget)?;
