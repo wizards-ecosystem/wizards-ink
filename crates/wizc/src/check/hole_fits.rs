@@ -298,9 +298,9 @@ impl<'expected> HoleFits<'expected> {
     pub(crate) fn consider_in(
         &mut self,
         budget: &dyn Budget,
-        candidate: Candidate<'_>,
+        candidate: &Candidate<'_>,
     ) -> Result<(), CompilerError> {
-        self.consider_for(&Controlled(budget), &candidate)
+        self.consider_for(&Controlled(budget), candidate)
     }
 
     #[cfg(test)]

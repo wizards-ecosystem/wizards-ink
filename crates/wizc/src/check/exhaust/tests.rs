@@ -75,7 +75,7 @@ fn empty_bool_match(
         ModuleId(0),
         &ast,
         &resolutions,
-        MatchInput {
+        &MatchInput {
             scrutinee: &Ty::Bool,
             arms: &[],
             span: Span::new(3, 7),
@@ -111,7 +111,7 @@ fn run_fixture(
         ModuleId(0),
         ast,
         &resolutions,
-        MatchInput {
+        &MatchInput {
             scrutinee: ty,
             arms,
             span: Span::new(20, 40),
@@ -205,7 +205,7 @@ fn option_fixture(
         ModuleId(0),
         &ast,
         &resolutions,
-        MatchInput {
+        &MatchInput {
             scrutinee: &ty,
             arms: &arms,
             span: Span::new(20, 40),

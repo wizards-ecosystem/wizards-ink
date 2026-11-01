@@ -295,7 +295,7 @@ fn a_second_applicable_conformance_competes_with_the_chosen_one() {
     assert_eq!(compete(generic, &list(Ty::Str), &[Ty::Str]), None);
     assert_eq!(compete(generic, &Ty::Int, &[Ty::Int]), None);
     assert_eq!(
-        world.head_arguments_in(&control, &list(Ty::Str)).unwrap(),
+        World::head_arguments_in(&control, &list(Ty::Str)).unwrap(),
         [Ty::Str]
     );
 }

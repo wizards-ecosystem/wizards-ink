@@ -28,7 +28,7 @@ use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
-use crate::diagnostics::{Applicability, Diagnostic, Severity};
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
 use publish::publish;
@@ -357,16 +357,7 @@ impl<'budget> Walk<'budget> {
     ) -> Result<()> {
         let mut diagnostic = retire::prepare_diagnostic(self.budget, Severity::Error, code, span)?
             .create(format_args!("{message}"))?;
-        let edits = crate::compiler_control::diagnostics::new_edits(self.budget)?;
-        let mut capacity = 0;
-        retire::push_diagnostic_fixit(
-            self.budget,
-            &mut diagnostic,
-            &mut capacity,
-            format_args!("{help}"),
-            edits,
-            Applicability::MaybeIncorrect,
-        )?;
+        retire::push_lone_fixit(self.budget, &mut diagnostic, format_args!("{help}"))?;
         self.diagnostics.push(self.budget, diagnostic)
     }
 
@@ -382,17 +373,12 @@ impl<'budget> Walk<'budget> {
             at,
             format_args!("moved here"),
         )?;
-        let edits = crate::compiler_control::diagnostics::new_edits(self.budget)?;
-        let mut fixit_capacity = 0;
-        retire::push_diagnostic_fixit(
+        retire::push_lone_fixit(
             self.budget,
             &mut diagnostic,
-            &mut fixit_capacity,
             format_args!(
                 "a linear value is not copyable: use it before the move, or have the callee give it back"
             ),
-            edits,
-            Applicability::MaybeIncorrect,
         )?;
         self.diagnostics.push(self.budget, diagnostic)
     }

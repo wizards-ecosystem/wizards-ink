@@ -1,4 +1,6 @@
+mod arena;
 mod assembly;
+mod bit_iter;
 mod const_graph;
 mod copy_variants;
 mod definitions;

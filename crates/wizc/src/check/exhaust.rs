@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use crate::ast::{self, PatId};
 use crate::check::PatRes;
+use crate::check::arena::{Arena, Segment};
 use crate::check::transaction::{TransferredVec, retire};
 use crate::check::types::{EnumId, ModuleId, Ty};
 use crate::check::world::World;
@@ -36,20 +37,6 @@ enum DCtor<'text> {
     Range(Exact, Exact),
     Str(&'text str),
     Product,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Segment {
-    start: usize,
-    len: usize,
-}
-
-impl Segment {
-    fn end(self, budget: &dyn Budget) -> Result<usize, CompilerError> {
-        self.start
-            .checked_add(self.len)
-            .ok_or_else(|| budget.overflow_error())
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,106 +68,6 @@ struct TypeSeq<'head> {
 struct Witness {
     text: usize,
     tail: WitnessId,
-}
-
-struct Arena<T> {
-    values: Vec<T>,
-    capacity: u64,
-}
-
-impl<T> Arena<T> {
-    fn new() -> Self {
-        Self {
-            values: Vec::new(),
-            capacity: 0,
-        }
-    }
-
-    fn prepare_slot(&mut self, budget: &dyn Budget) -> Result<usize, CompilerError> {
-        budget.work(1)?;
-        let index = self.values.len();
-        let required = index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        materialize::reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
-        Ok(index)
-    }
-
-    fn push_shallow(
-        &mut self,
-        budget: &dyn Budget,
-        make: impl FnOnce() -> T,
-    ) -> Result<usize, CompilerError> {
-        let index = self.prepare_slot(budget)?;
-        budget.nodes(1)?;
-        let value = retire::admit(budget, 1, make)?;
-        debug_assert_eq!(self.values.len(), index);
-        self.values.push(value);
-        Ok(index)
-    }
-
-    fn push_owned(
-        &mut self,
-        budget: &dyn Budget,
-        make: impl FnOnce() -> Result<T, CompilerError>,
-    ) -> Result<usize, CompilerError> {
-        let index = self.prepare_slot(budget)?;
-        let value = make()?;
-        debug_assert_eq!(self.values.len(), index);
-        self.values.push(value);
-        Ok(index)
-    }
-
-    fn pop_transferred(
-        &mut self,
-        budget: &dyn Budget,
-    ) -> Result<Option<retire::Transferred<T>>, CompilerError>
-    where
-        T: retire::Retirement,
-    {
-        budget.work(1)?;
-        if self.values.is_empty() {
-            budget.poll()?;
-            return Ok(None);
-        }
-        let producer = retire::prepare_transfer_with(budget, 1)?;
-        Ok(Some(producer.create(|| {
-            self.values.pop().expect("a prepared arena value")
-        })?))
-    }
-
-    fn clear_shallow(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        let count = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
-        budget.work(count)?;
-        budget.poll()?;
-        self.values.clear();
-        Ok(())
-    }
-
-    fn truncate_shallow(
-        &mut self,
-        budget: &dyn Budget,
-        length: usize,
-    ) -> Result<(), CompilerError> {
-        let count = self
-            .values
-            .len()
-            .checked_sub(length)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        budget.work(u64::try_from(count).map_err(|_| budget.overflow_error())?)?;
-        budget.poll()?;
-        self.values.truncate(length);
-        Ok(())
-    }
-
-    fn segment_from(&self, budget: &dyn Budget, start: usize) -> Result<Segment, CompilerError> {
-        let len = self
-            .values
-            .len()
-            .checked_sub(start)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        Ok(Segment { start, len })
-    }
 }
 
 #[derive(Debug)]
@@ -1177,7 +1064,7 @@ pub(super) fn check_match<'world>(
     module: ModuleId,
     ast: &'world ast::Module,
     pat_resolutions: &'world HashMap<PatId, PatRes>,
-    input: MatchInput<'world>,
+    input: &MatchInput<'world>,
     budget: &dyn Budget,
 ) -> Result<retire::Transferred<Vec<Diagnostic>>, CompilerError> {
     let mut diagnostics = TransferredVec::new(budget)?;
@@ -1191,7 +1078,7 @@ pub(super) fn check_match<'world>(
         ast,
         pat_resolutions,
     };
-    let result = check_match_in(&context, &input, budget, &mut workspace, &mut diagnostics);
+    let result = check_match_in(&context, input, budget, &mut workspace, &mut diagnostics);
     match retire::finish(budget, workspace, result) {
         Ok(()) => Ok(diagnostics.finish()),
         Err(error) => Err(reject_diagnostics(budget, diagnostics, error)),

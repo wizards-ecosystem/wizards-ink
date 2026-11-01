@@ -140,7 +140,7 @@ fn rank_in(
     for (index, entry) in entries.iter().enumerate() {
         fits.consider_in(
             budget,
-            Candidate {
+            &Candidate {
                 index,
                 name: &entry.name,
                 ty: entry.ty.clone(),
@@ -708,7 +708,7 @@ fn retained_choice_permits_cover_sticky_cancellation() {
     let mut fits = HoleFits::new_in(&budget, &expected, &allowed, None).unwrap();
     fits.consider_in(
         &budget,
-        Candidate {
+        &Candidate {
             index: 0,
             name: &candidate.name,
             ty: candidate.ty.clone(),

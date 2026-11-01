@@ -37,7 +37,7 @@ impl Projection<'_, '_> {
             let retirement = type_retirement_work(meter, &ty, None)?;
             ranked.consider_in(
                 meter,
-                Candidate {
+                &Candidate {
                     index: candidate,
                     name: &symbol.name,
                     ty,

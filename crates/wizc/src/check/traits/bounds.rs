@@ -1,11 +1,13 @@
 use std::fmt;
-use std::iter::FusedIterator;
 
+use crate::check::bit_iter::BitIter;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
 use super::{ALL, Trait};
+
+type Iter = BitIter<Trait>;
 
 #[derive(PartialEq, Eq, Hash, Default)]
 pub struct TraitSet {
@@ -34,7 +36,7 @@ impl TraitSet {
     }
 
     pub fn iter(&self) -> Iter {
-        Iter { bits: self.bits }
+        BitIter::new(self.bits, &ALL)
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&Trait) -> bool) {
@@ -186,48 +188,6 @@ impl IntoIterator for TraitSet {
         self.iter().copied()
     }
 }
-
-#[derive(Debug)]
-pub struct Iter {
-    bits: u8,
-}
-
-impl Iterator for Iter {
-    type Item = &'static Trait;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.bits == 0 {
-            return None;
-        }
-        let index = self.bits.trailing_zeros() as usize;
-        self.bits &= self.bits - 1;
-        Some(&ALL[index])
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.len();
-        (len, Some(len))
-    }
-}
-
-impl DoubleEndedIterator for Iter {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        if self.bits == 0 {
-            return None;
-        }
-        let index = 7 - self.bits.leading_zeros() as usize;
-        self.bits &= !(1 << index);
-        Some(&ALL[index])
-    }
-}
-
-impl ExactSizeIterator for Iter {
-    fn len(&self) -> usize {
-        self.bits.count_ones() as usize
-    }
-}
-
-impl FusedIterator for Iter {}
 
 impl<const N: usize> From<[Trait; N]> for TraitSet {
     fn from(values: [Trait; N]) -> Self {

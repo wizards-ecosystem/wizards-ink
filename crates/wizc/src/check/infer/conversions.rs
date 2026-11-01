@@ -6,7 +6,7 @@ use crate::check::transaction::copy::{BeforeImage, record};
 use crate::check::transaction::retire;
 use crate::check::types::materialize::Controlled;
 use crate::check::types::{ConformanceId, Ty};
-use crate::check::world::{BoundScope, Entailment, Evidence};
+use crate::check::world::{BoundScope, Entailment, Evidence, World};
 use crate::check::{ArgSource, CallRes, CallTarget};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
@@ -168,7 +168,7 @@ impl Checker<'_> {
                         }
                         self.insert_dictionaries(expr, nested)?;
                     }
-                    let type_args = world.head_arguments_in(self.budget, from)?;
+                    let type_args = World::head_arguments_in(self.budget, from)?;
                     self.push_call_type_args(expr, type_args)?;
                     CallTarget::Fn(function)
                 }

@@ -84,7 +84,7 @@ impl<'budget> Walk<'budget> {
                         checker.module_id,
                         checker.ast,
                         &checker.tables.pattern_resolutions,
-                        exhaust::MatchInput {
+                        &exhaust::MatchInput {
                             scrutinee: &resolved,
                             arms: &finished_arms,
                             span,

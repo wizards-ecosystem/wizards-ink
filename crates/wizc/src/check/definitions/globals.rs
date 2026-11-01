@@ -534,7 +534,6 @@ impl<'world> AnalysisPass<'world> {
     }
 
     pub(in crate::check) fn shape_formula(
-        &self,
         budget: &dyn Budget,
         always: bool,
         params: Vec<u32>,

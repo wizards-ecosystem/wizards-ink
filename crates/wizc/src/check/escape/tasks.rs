@@ -10,7 +10,7 @@ use crate::check::world::World;
 use crate::check::{ArgSource, CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-use crate::diagnostics::{Applicability, Diagnostic, Severity};
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
 use super::Pending;
@@ -761,15 +761,10 @@ impl<'budget> Walk<'budget, '_> {
         let mut diagnostic =
             retire::prepare_diagnostic(self.budget, Severity::Error, "task-escapes-scope", span)?
                 .create(message)?;
-        let edits = crate::compiler_control::diagnostics::new_edits(self.budget)?;
-        let mut capacity = 0;
-        retire::push_diagnostic_fixit(
+        retire::push_lone_fixit(
             self.budget,
             &mut diagnostic,
-            &mut capacity,
             format_args!("join the task inside the scope and keep its value instead"),
-            edits,
-            Applicability::MaybeIncorrect,
         )?;
         self.diagnostics.push(self.budget, diagnostic)
     }

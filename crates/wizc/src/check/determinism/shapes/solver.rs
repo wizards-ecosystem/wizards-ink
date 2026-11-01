@@ -383,7 +383,7 @@ impl<'world> Solver<'world> {
                             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
                         share_handle(budget, &candidate.formula)?
                     } else {
-                        self.solved_formula(budget, world, pass, shape)?
+                        self.solved_formula(budget, world, shape)?
                     };
                     formulas[shape] = Some(formula);
                 }
@@ -498,7 +498,6 @@ impl<'world> Solver<'world> {
         &self,
         budget: &dyn Budget,
         world: &World,
-        pass: &AnalysisPass<'_>,
         shape: usize,
     ) -> Result<Arc<ShapeFormula>, CompilerError> {
         let range = self.word_range(budget, shape)?;
@@ -509,7 +508,7 @@ impl<'world> Solver<'world> {
                 push_fixed(budget, &mut params, &mut capacity, || index as u32)?;
             }
         }
-        pass.shape_formula(budget, self.always[shape], params)
+        AnalysisPass::shape_formula(budget, self.always[shape], params)
     }
 
     fn evaluate(

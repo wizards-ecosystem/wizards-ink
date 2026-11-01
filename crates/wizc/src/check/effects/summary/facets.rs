@@ -1,6 +1,6 @@
 use std::fmt;
-use std::iter::FusedIterator;
 
+use crate::check::bit_iter::BitIter;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -14,6 +14,8 @@ const ALL: [BehaviorFacet; 5] = [
     BehaviorFacet::Terminate,
     BehaviorFacet::Nonportable,
 ];
+
+type Iter = BitIter<BehaviorFacet>;
 
 #[derive(PartialEq, Eq)]
 pub struct FacetSet {
@@ -31,7 +33,7 @@ impl FacetSet {
         self.bits == 0
     }
     pub fn iter(&self) -> Iter {
-        Iter { bits: self.bits }
+        BitIter::new(self.bits, &ALL)
     }
     pub fn contains(&self, value: &BehaviorFacet) -> bool {
         ordinary(self.contains_for(&Ordinary, *value))
@@ -195,46 +197,6 @@ impl IntoIterator for FacetSet {
         self.iter().copied()
     }
 }
-
-#[derive(Debug)]
-pub struct Iter {
-    bits: u8,
-}
-
-impl Iterator for Iter {
-    type Item = &'static BehaviorFacet;
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.bits == 0 {
-            return None;
-        }
-        let index = self.bits.trailing_zeros() as usize;
-        self.bits &= self.bits - 1;
-        Some(&ALL[index])
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.len();
-        (len, Some(len))
-    }
-}
-
-impl DoubleEndedIterator for Iter {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        if self.bits == 0 {
-            return None;
-        }
-        let index = 7 - self.bits.leading_zeros() as usize;
-        self.bits &= !(1 << index);
-        Some(&ALL[index])
-    }
-}
-
-impl ExactSizeIterator for Iter {
-    fn len(&self) -> usize {
-        self.bits.count_ones() as usize
-    }
-}
-
-impl FusedIterator for Iter {}
 
 impl<const N: usize> From<[BehaviorFacet; N]> for FacetSet {
     fn from(values: [BehaviorFacet; N]) -> Self {

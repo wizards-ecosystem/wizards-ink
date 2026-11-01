@@ -765,6 +765,23 @@ pub(in crate::check) fn diagnostic_with(
     prepare_diagnostic(budget, severity, code, span)?.try_create(message)
 }
 
+pub(in crate::check) fn push_lone_fixit(
+    budget: &dyn Budget,
+    diagnostic: &mut Transferred<Diagnostic>,
+    help: fmt::Arguments<'_>,
+) -> Result<(), CompilerError> {
+    let edits = crate::compiler_control::diagnostics::new_edits(budget)?;
+    let mut capacity = 0;
+    push_diagnostic_fixit(
+        budget,
+        diagnostic,
+        &mut capacity,
+        help,
+        edits,
+        Applicability::MaybeIncorrect,
+    )
+}
+
 pub(in crate::check) fn push_diagnostic_fixit(
     budget: &dyn Budget,
     diagnostic: &mut Transferred<Diagnostic>,

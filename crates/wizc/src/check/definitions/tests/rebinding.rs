@@ -870,9 +870,9 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         reserve_vec(budget, &mut params, &mut 0, 1)?;
         budget.nodes(1)?;
         params.push(retire::admit(budget, 1, || 0)?);
-        let formula = pass.shape_formula(budget, false, params)?;
+        let formula = globals::AnalysisPass::shape_formula(budget, false, params)?;
         let empty = retire::admit(budget, 1, Vec::new)?;
-        let dependency = pass.shape_formula(budget, false, empty)?;
+        let dependency = globals::AnalysisPass::shape_formula(budget, false, empty)?;
         let mut dependencies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut dependencies, &mut 0, 1)?;
         budget.nodes(2)?;

@@ -553,7 +553,6 @@ impl World {
 
     /// The type arguments a call of a conformance's function takes for `ty`'s head.
     pub(in crate::check) fn head_arguments_in(
-        &self,
         budget: &dyn Budget,
         ty: &Ty,
     ) -> Result<Vec<Ty>, CompilerError> {
