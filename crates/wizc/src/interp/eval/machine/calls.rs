@@ -1,16 +1,16 @@
-use crate::ast::{self, ExprId};
+use crate::ast::{self, ExprId, PatId};
 use crate::check::types::{BuiltinId, ConformanceId, ModuleId};
 use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallTarget, InoutMode};
-use crate::execution::{CallOwnership, CallableIdentity, FailureSite, TaskKey};
-use crate::interp::eval::Signal;
+use crate::execution::{CallOwnership, CallableIdentity, DepthRefusal, FailureSite, TaskKey};
+use crate::interp::eval::{Frame, Signal};
 use crate::interp::value::{ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
 use crate::interp::{CallAdmission, Panic, StackEntry};
 use crate::span::Span;
 
 use super::{
-    Abandon, Action, AfterCleanup, CallBoundary, Cont, Machine, NamedCall, OwnedDrop, ResolvedCall,
-    Resume, ValueCall,
+    Abandon, Action, AfterCleanup, Bound, CallBoundary, Cont, Machine, NamedCall, OwnedDrop,
+    ResolvedCall, Resume, ValueCall,
 };
 
 impl Machine<'_, '_> {
@@ -42,8 +42,8 @@ impl Machine<'_, '_> {
                 .is_some_and(|param| param.inout),
             _ => false,
         };
-        let borrowed = self
-            .param_of(&state, ArgSource::Receiver)
+        let borrowed = state
+            .param_of(ArgSource::Receiver)
             .is_some_and(|param| self.borrows_arg(&state, param, receiver));
         if first_inout {
             self.conts.push(Cont::ReceiverPlace(state));
@@ -64,8 +64,8 @@ impl Machine<'_, '_> {
         let next = state.next_arg;
         state.next_arg += 1;
         let arg = &state.args[next];
-        let borrowed = self
-            .param_of(&state, ArgSource::Given(next as u32))
+        let borrowed = state
+            .param_of(ArgSource::Given(next as u32))
             .is_some_and(|param| self.borrows_arg(&state, param, arg.value));
         if arg.by_ref {
             let expr = arg.value;
@@ -274,7 +274,7 @@ impl Machine<'_, '_> {
         frame.dictionaries = Some(patterns.len() as u32);
         frame.copy_variant = copy.then_some(id);
         for (index, value) in args.into_iter().enumerate() {
-            self.interp.write_slot(&mut frame, index as u32, value);
+            frame.write_slot(index as u32, value);
         }
         let mut bound = Vec::new();
         let (ownership, refusal) = match self.interp.depth.enter(admission) {
@@ -296,13 +296,7 @@ impl Machine<'_, '_> {
             frame.closing = false;
         } else {
             for (index, pattern) in patterns.into_iter().enumerate() {
-                let value = self.interp.read_slot(&frame, index as u32);
-                let span = self.interp.ast(frame.module).pat(pattern).span;
-                bound.push((
-                    self.interp.pattern_leaves(&mut frame, pattern, &value),
-                    span,
-                ));
-                self.interp.bind_irrefutable(&mut frame, pattern, value);
+                self.bind_parameter(&mut frame, index, pattern, &mut bound);
             }
         }
         self.frames.push(frame);
@@ -314,22 +308,7 @@ impl Machine<'_, '_> {
             ownership,
         }));
         if let Some(refusal) = refusal {
-            let mut panic = Panic::resource_limit(
-                refusal.at(
-                    TaskKey::ROOT,
-                    FailureSite::Source {
-                        module: caller_module,
-                        span,
-                    },
-                    callee,
-                ),
-                caller_module,
-                span,
-                self.interp.stack.clone(),
-            );
-            panic.unwind_module = module;
-            panic.unwind_span = self.interp.ast(module).expr(body).span;
-            return Action::Signal(Signal::Panic(panic));
+            return self.refused_entry(refusal, callee, caller_module, span, module, body);
         }
         self.after_bindings(bound, Resume::Scoped(body))
     }
@@ -339,7 +318,7 @@ impl Machine<'_, '_> {
             let frame = self.frames.last_mut().expect("callee frame");
             call.writebacks
                 .iter()
-                .map(|(param, place)| (place.clone(), self.interp.take_slot(frame, *param as u32)))
+                .map(|(param, place)| (place.clone(), frame.take_slot(*param as u32)))
                 .collect::<Vec<_>>()
         };
         self.frames.pop().expect("callee frame");
@@ -369,14 +348,6 @@ impl Machine<'_, '_> {
         Action::Value(value)
     }
 
-    fn param_of(&self, state: &ResolvedCall, wanted: ArgSource) -> Option<usize> {
-        state
-            .resolution
-            .args
-            .iter()
-            .position(|source| *source == wanted)
-    }
-
     /// Whether a call borrows the linear argument it gives `param`, so the caller keeps it.
     fn borrows_arg(&self, state: &ResolvedCall, param: usize, arg: ExprId) -> bool {
         self.interp
@@ -400,7 +371,7 @@ impl Machine<'_, '_> {
                     .name_resolutions
                     .contains_key(&expr) =>
                 {
-                    expr = *base
+                    expr = *base;
                 }
                 ast::ExprKind::Name(_) | ast::ExprKind::Field { .. } => {
                     return matches!(
@@ -470,15 +441,15 @@ impl Machine<'_, '_> {
     fn forget_consumed_args(&mut self, state: &ResolvedCall) {
         if state.receiver_evaluated
             && let Some(receiver) = state.receiver
-            && !self
-                .param_of(state, ArgSource::Receiver)
+            && !state
+                .param_of(ArgSource::Receiver)
                 .is_some_and(|param| self.borrows_arg(state, param, receiver))
         {
             self.forget_expr(receiver);
         }
         for (index, arg) in state.args.iter().enumerate() {
-            let borrowed = self
-                .param_of(state, ArgSource::Given(index as u32))
+            let borrowed = state
+                .param_of(ArgSource::Given(index as u32))
                 .is_some_and(|param| self.borrows_arg(state, param, arg.value));
             if !arg.by_ref && !borrowed {
                 self.forget_expr(arg.value);
@@ -651,6 +622,47 @@ impl Machine<'_, '_> {
         }
     }
 
+    #[inline(always)]
+    fn bind_parameter(
+        &mut self,
+        frame: &mut Frame,
+        index: usize,
+        pattern: PatId,
+        bound: &mut Vec<Bound>,
+    ) {
+        let value = frame.read_slot(index as u32);
+        let span = self.interp.ast(frame.module).pat(pattern).span;
+        bound.push((self.interp.pattern_leaves(frame, pattern, &value), span));
+        self.interp.bind_irrefutable(frame, pattern, value);
+    }
+
+    fn refused_entry(
+        &self,
+        refusal: DepthRefusal,
+        callee: CallableIdentity,
+        caller_module: ModuleId,
+        span: Span,
+        module: ModuleId,
+        body: ExprId,
+    ) -> Action {
+        let mut panic = Panic::resource_limit(
+            refusal.at(
+                TaskKey::ROOT,
+                FailureSite::Source {
+                    module: caller_module,
+                    span,
+                },
+                callee,
+            ),
+            caller_module,
+            span,
+            self.interp.stack.clone(),
+        );
+        panic.unwind_module = module;
+        panic.unwind_span = self.interp.ast(module).expr(body).span;
+        Action::Signal(Signal::Panic(panic))
+    }
+
     fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
         let drops = self
             .ownership()
@@ -670,7 +682,7 @@ impl Machine<'_, '_> {
     fn held_dictionary(&self, bound: u32) -> Value {
         let frame = self.frame();
         match frame.dictionaries {
-            Some(first) => self.interp.read_slot(frame, first + bound),
+            Some(first) => frame.read_slot(first + bound),
             None => frame.captures[bound as usize].read(),
         }
     }
@@ -721,8 +733,10 @@ impl Machine<'_, '_> {
             span,
         });
         let expr = self.interp.ast(closure.module).closure_expr(closure.site);
-        let mut frame = self.interp.new_frame(closure.module, expr);
-        frame.captures = closure.captures.clone();
+        let mut frame = Frame {
+            captures: closure.captures.clone(),
+            ..self.interp.new_frame(closure.module, expr)
+        };
         if closure.copy {
             frame.copy_variant = Some(
                 self.interp
@@ -733,7 +747,7 @@ impl Machine<'_, '_> {
         }
         let param_count = args.len() as u32;
         for (index, value) in args.into_iter().enumerate() {
-            self.interp.write_slot(&mut frame, index as u32, value);
+            frame.write_slot(index as u32, value);
         }
         let ast::ExprKind::Closure { params, body, .. } =
             self.interp.ast(closure.module).expr(expr).kind.clone()
@@ -749,15 +763,7 @@ impl Machine<'_, '_> {
             frame.entry_drops = Some(OwnedDrop::parameters(param_count));
         } else {
             for (index, param) in params.into_iter().enumerate() {
-                let value = self.interp.read_slot(&frame, index as u32);
-                let span = self.interp.ast(frame.module).pat(param.pattern).span;
-                bound.push((
-                    self.interp
-                        .pattern_leaves(&mut frame, param.pattern, &value),
-                    span,
-                ));
-                self.interp
-                    .bind_irrefutable(&mut frame, param.pattern, value);
+                self.bind_parameter(&mut frame, index, param.pattern, &mut bound);
             }
         }
         self.frames.push(frame);
@@ -769,26 +775,12 @@ impl Machine<'_, '_> {
             ownership,
         }));
         if let Some(refusal) = refusal {
-            let mut panic = Panic::resource_limit(
-                refusal.at(
-                    TaskKey::ROOT,
-                    FailureSite::Source {
-                        module: caller_module,
-                        span,
-                    },
-                    CallableIdentity {
-                        module: closure.module,
-                        span: self.interp.ast(closure.module).expr(expr).span,
-                        name: "fn(..)".to_string(),
-                    },
-                ),
-                caller_module,
-                span,
-                self.interp.stack.clone(),
-            );
-            panic.unwind_module = closure.module;
-            panic.unwind_span = self.interp.ast(closure.module).expr(body).span;
-            return Action::Signal(Signal::Panic(panic));
+            let callee = CallableIdentity {
+                module: closure.module,
+                span: self.interp.ast(closure.module).expr(expr).span,
+                name: "fn(..)".to_string(),
+            };
+            return self.refused_entry(refusal, callee, caller_module, span, closure.module, body);
         }
         self.after_bindings(bound, Resume::Scoped(body))
     }

@@ -142,7 +142,7 @@ impl Machine<'_, '_> {
         let abandoned = frame.temps.split_off(mark.min(frame.temps.len()));
         for slot in abandoned {
             if !matches!(frame.slots[slot as usize], Slot::Uninit) {
-                drop(self.interp.take_slot(frame, slot));
+                drop(frame.take_slot(slot));
             }
         }
     }

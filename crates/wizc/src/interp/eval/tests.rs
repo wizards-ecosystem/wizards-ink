@@ -264,7 +264,7 @@ fn exact_vacancy_removal_uses_direct_cell_and_capture_roots_without_copying() {
     let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
     for (root_kind, windowed) in (0..3).flat_map(|root| [false, true].map(|window| (root, window)))
     {
-        let mut frame = interp.const_frame(ModuleId(0));
+        let mut frame = Frame::for_constant(ModuleId(0));
         let value = Value::List(WzList::new(vec![Value::List(WzList::new(vec![
             Value::unit(),
             Value::unit(),
@@ -1264,7 +1264,7 @@ fn nominal_cleanup_owners_and_canonical_close_frames_prevent_copy_transfer() {
         crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
     let interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
     assert!(interp.new_frame(close.module, close.body).closing);
-    assert!(!interp.const_frame(main.module).closing);
+    assert!(!Frame::for_constant(main.module).closing);
     let mut frame = interp.new_frame(main.module, main.body);
     let slot = checked.module_tables()[0].pre_call_drops[&call][0].slot;
     frame.slots[slot as usize] = Slot::Direct(Value::unit());
@@ -1385,7 +1385,7 @@ fn replacement_requires_its_exact_body_and_direct_slot_at_execution() {
         let value = interp.eval_resolved_name(&mut frame, read).unwrap();
         assert_eq!(crate::interp::heap::counters().retains, retains + 1);
         assert!(matches!(value, Value::List(_)));
-        assert!(matches!(interp.read_slot(&frame, slot), Value::List(_)));
+        assert!(matches!(frame.read_slot(slot), Value::List(_)));
         drop(value);
         drop(frame);
         drop(interp);

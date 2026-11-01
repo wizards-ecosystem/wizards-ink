@@ -170,10 +170,7 @@ impl Machine<'_, '_> {
             state.next += 1;
             let (value, argument) = {
                 let frame = self.frames.last_mut().expect("owner frame");
-                (
-                    self.interp.take_slot(frame, drop.slot),
-                    frame.closing && drop.slot == 0,
-                )
+                (frame.take_slot(drop.slot), frame.closing && drop.slot == 0)
             };
             state.leaves = if argument {
                 argument_plan(value, self.interp.world())

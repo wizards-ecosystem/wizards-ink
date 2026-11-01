@@ -244,7 +244,7 @@ impl Machine<'_, '_> {
         }
         let len = iter_len(&value);
         let frame = self.frames.last_mut().expect("active frame");
-        self.interp.write_slot(frame, slot, value);
+        frame.write_slot(slot, value);
         self.next_loop(LoopState::Items {
             pat,
             body,
@@ -333,9 +333,9 @@ impl Machine<'_, '_> {
             .linear_temp(source)
             .expect("a moved tuple source has a temporary");
         let frame = self.frames.last_mut().expect("active frame");
-        let mut tuple = self.interp.take_slot(frame, slot);
+        let mut tuple = frame.take_slot(slot);
         let previous = Self::swap_tuple_path(&mut tuple, path, value);
-        self.interp.write_slot(frame, slot, tuple);
+        frame.write_slot(slot, tuple);
         previous
     }
 

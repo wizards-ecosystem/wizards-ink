@@ -98,17 +98,13 @@ let result = transfer(&first, &values[0], &third)
             let mut interp =
                 Interp::with_profile(&checked, &units, &mut driver, profile(limit)).unwrap();
             let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
-            interp.write_slot(&mut root, slot("first"), Value::unit());
-            interp.write_slot(
-                &mut root,
-                slot("values"),
-                Value::List(WzList::new(Vec::new())),
-            );
-            interp.write_slot(&mut root, slot("third"), Value::unit());
-            interp.write_slot(&mut root, slot("guard"), value("guard"));
+            root.write_slot(slot("first"), Value::unit());
+            root.write_slot(slot("values"), Value::List(WzList::new(Vec::new())));
+            root.write_slot(slot("third"), Value::unit());
+            root.write_slot(slot("guard"), value("guard"));
             let mut callee = interp.new_frame(module, checked.world.fn_info(transfer).body);
             for (param, name) in ["first", "second", "third"].into_iter().enumerate() {
-                interp.write_slot(&mut callee, param as u32, value(name));
+                callee.write_slot(param as u32, value(name));
             }
             interp.stack.push(StackEntry {
                 name: "transfer".into(),
@@ -245,9 +241,8 @@ take(&first, &values[0], Marker(name: "supplied"))
             let mut interp =
                 Interp::with_profile(&checked, &units, &mut driver, profile(4)).unwrap();
             let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
-            interp.write_slot(&mut root, slot("first"), value("first"));
-            interp.write_slot(
-                &mut root,
+            root.write_slot(slot("first"), value("first"));
+            root.write_slot(
                 slot("values"),
                 Value::List(WzList::new(if invalidated {
                     Vec::new()
@@ -255,9 +250,9 @@ take(&first, &values[0], Marker(name: "supplied"))
                     vec![Value::Int(1)]
                 })),
             );
-            interp.write_slot(&mut root, slot("guard"), value("guard"));
+            root.write_slot(slot("guard"), value("guard"));
             let supplied = tables.linear_temps[&args[2].value];
-            interp.write_slot(&mut root, supplied, value("supplied"));
+            root.write_slot(supplied, value("supplied"));
             let mut state = ResolvedCall::new(
                 call,
                 resolution.clone(),
@@ -385,12 +380,8 @@ push(&rows[0], Marker(name: "new"))
             crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut stderr);
         let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(4)).unwrap();
         let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
-        interp.write_slot(
-            &mut root,
-            slot("rows"),
-            Value::List(WzList::new(Vec::new())),
-        );
-        interp.write_slot(&mut root, slot("guard"), value("guard"));
+        root.write_slot(slot("rows"), Value::List(WzList::new(Vec::new())));
+        root.write_slot(slot("guard"), value("guard"));
         let mut state = ResolvedCall::new(
             call,
             resolution.clone(),

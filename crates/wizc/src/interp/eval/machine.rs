@@ -92,6 +92,13 @@ impl ResolvedCall {
             next_param: 0,
         }
     }
+
+    fn param_of(&self, wanted: ArgSource) -> Option<usize> {
+        self.resolution
+            .args
+            .iter()
+            .position(|source| *source == wanted)
+    }
 }
 
 struct NamedCall {
@@ -113,6 +120,27 @@ struct ValueCall {
     wrap: Option<(ModuleId, ExprId)>,
     module: ModuleId,
     span: Span,
+}
+
+impl ValueCall {
+    #[inline(always)]
+    fn new(
+        callee: Value,
+        args: Vec<ast::Arg>,
+        wrap: Option<(ModuleId, ExprId)>,
+        module: ModuleId,
+        span: Span,
+    ) -> Self {
+        Self {
+            callee,
+            values: Vec::with_capacity(args.len()),
+            args,
+            next: 0,
+            wrap,
+            module,
+            span,
+        }
+    }
 }
 
 /// The operand at `next` of an ordering chain is being evaluated, and `left` is the one before it.
@@ -492,13 +520,6 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         self.interp.ownership(self.frame())
     }
 
-    fn value(&self, result: Flow<Value>) -> Action {
-        match result {
-            Ok(value) => Action::Value(value),
-            Err(signal) => Action::Signal(*signal),
-        }
-    }
-
     fn begin_expr(&mut self, expr: ExprId, own: bool) -> Action {
         let mark = self.frame().temps.len();
         self.conts.push(Cont::FinishExpr { expr, mark, own });
@@ -621,7 +642,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     fn eval_name(&mut self, expr: ExprId) -> Action {
         let frame = self.frames.last_mut().expect("active frame");
         let result = self.interp.eval_resolved_name(frame, expr);
-        self.value(result)
+        flow_action(result)
     }
 
     fn start_chain(&mut self, operands: Vec<ExprId>, ops: Vec<BinOp>, span: Span) -> Action {
@@ -748,7 +769,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         match cont {
             Cont::FinishExpr { expr, mark, own } => self.finish_expr(expr, mark, own, value),
             Cont::OwnResult(expr) => self.own_result(expr, value),
-            Cont::String(state) => self.resume_string(state, value),
+            Cont::String(state) => self.resume_string(state, &value),
             Cont::Field { expr, optional } => self.resume_field(expr, optional, value),
             Cont::CallableField {
                 expr,
@@ -764,25 +785,17 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 let Value::Struct { fields, .. } = target else {
                     unreachable!("callable field on non-struct survived checking")
                 };
-                self.next_value_arg(ValueCall {
-                    callee: fields[index as usize].clone(),
-                    values: Vec::with_capacity(args.len()),
+                self.next_value_arg(ValueCall::new(
+                    fields[index as usize].clone(),
                     args,
-                    next: 0,
-                    wrap: optional.then_some((module, expr)),
+                    optional.then_some((module, expr)),
                     module,
                     span,
-                })
+                ))
             }
-            Cont::ValueCallee { args, module, span } => self.next_value_arg(ValueCall {
-                callee: value,
-                values: Vec::with_capacity(args.len()),
-                args,
-                next: 0,
-                wrap: None,
-                module,
-                span,
-            }),
+            Cont::ValueCallee { args, module, span } => {
+                self.next_value_arg(ValueCall::new(value, args, None, module, span))
+            }
             Cont::ValueArg(mut state) => {
                 state.values.push(value);
                 self.next_value_arg(state)
@@ -799,7 +812,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 lhs,
                 module,
                 span,
-            } => self.value(self.interp.apply_binop(op, lhs, value, module, span)),
+            } => flow_action(self.interp.apply_binop(op, lhs, value, module, span)),
             Cont::Chain(state) => self.resume_chain(state, value),
             Cont::If { yes, no } => {
                 if matches!(value, Value::Bool(true)) {
@@ -823,23 +836,13 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 arms,
                 next,
                 body,
-            } => self.resume_match_guard(matched, arms, next, body, value),
+            } => self.resume_match_guard(matched, arms, next, body, &value),
             Cont::IndexBase {
                 expr,
                 index,
                 module,
                 span,
-            } => {
-                let kind = self.interp.tables(module).index_kind[&expr];
-                self.conts.push(Cont::IndexValue {
-                    expr,
-                    kind,
-                    base: value,
-                    module,
-                    span,
-                });
-                Action::Eval(index)
-            }
+            } => self.resume_index_base(expr, index, value, module, span),
             Cont::IndexValue {
                 expr,
                 kind,
@@ -847,8 +850,8 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 module,
                 span,
             } => match kind {
-                IndexKind::ListIndex => self.index_list(base, value, module, span),
-                IndexKind::MapKey => self.index_map(base, value),
+                IndexKind::ListIndex => self.index_list(base, &value, module, span),
+                IndexKind::MapKey => self.index_map(base, &value),
                 IndexKind::ListSlice => self.index_slice(expr, base, value, module, span),
             },
             Cont::RangeStart { end, inclusive } => {
@@ -858,32 +861,14 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 self.conts.push(Cont::RangeEnd { start, inclusive });
                 Action::Eval(end)
             }
-            Cont::RangeEnd { start, inclusive } => {
-                let Value::Int(end) = value else {
-                    unreachable!("range end survived checking")
-                };
-                Action::Value(Value::Struct {
-                    id: self.interp.world().range,
-                    fields: Heap::new(vec![
-                        Value::Int(start),
-                        Value::Int(end),
-                        Value::Bool(inclusive),
-                    ]),
-                })
-            }
+            Cont::RangeEnd { start, inclusive } => self.resume_range_end(start, inclusive, &value),
             Cont::Block { block, next, span } => self.next_block(block, next, span),
             Cont::ScopeEnd(span) => self.start_cleanup(span, AfterCleanup::Value(value)),
             Cont::Let {
                 pattern,
                 value: initializer,
                 span,
-            } => {
-                let frame = self.frames.last_mut().expect("active frame");
-                let leaves = self.interp.pattern_leaves(frame, pattern, &value);
-                self.interp.bind_irrefutable(frame, pattern, value);
-                self.forget_expr(initializer);
-                self.after_bindings(vec![(leaves, span)], Resume::Unit)
-            }
+            } => self.resume_let(pattern, initializer, span, value),
             Cont::Discard(span) => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
             Cont::AssignValue {
                 place,
@@ -891,12 +876,12 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 held,
                 module,
                 span,
-            } => self.resume_assign(place, source, held, value, module, span),
+            } => self.resume_assign(&place, source, held, value, module, span),
             Cont::TupleAssignValue {
                 targets,
                 source,
                 span,
-            } => self.resume_tuple_assign(targets, source, span, value),
+            } => self.resume_tuple_assign(&targets, source, span, value),
             Cont::AssertLhs {
                 op,
                 rhs,
@@ -921,7 +906,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 message,
                 module,
                 span,
-            } => self.resume_assert_condition(message, value, module, span),
+            } => self.resume_assert_condition(message, &value, module, span),
             Cont::AssertMessage { module, span } => {
                 let Value::Str(message) = value else {
                     unreachable!("assert message type survived checking")
@@ -935,7 +920,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 slot,
                 linear,
             } => self.start_iter(value, pat, body, span, slot, linear),
-            Cont::WhileCond(state) => self.resume_while(state, value),
+            Cont::WhileCond(state) => self.resume_while(state, &value),
             Cont::LoopBody(state) => match self.commit_inout(&state) {
                 Ok(()) => self.next_loop(state),
                 Err(failure) => self.start_failed_write(failure),
@@ -952,14 +937,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 span,
                 operand,
             } => self.resume_try(expr, span, operand, value),
-            Cont::Converted { span } => {
-                let error = Value::Enum {
-                    id: self.interp.world().result,
-                    variant: 1,
-                    payload: Heap::new(vec![value]),
-                };
-                self.start_abandon(span, Signal::Return(error))
-            }
+            Cont::Converted { span } => self.resume_converted(span, value),
             Cont::Aggregate(mut state, kind) => {
                 state.values.push(value);
                 self.next_aggregate(state, kind)
@@ -970,17 +948,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 self.conts.push(Cont::MapValue(state));
                 Action::Eval(value_expr)
             }
-            Cont::MapValue(mut state) => {
-                let key = MapKey::of(&state.key.take().expect("map key evaluated"))
-                    .expect("map key type survived checking");
-                if let Some(previous) = state.map.insert(key, value)
-                    && state.cleanup_displaced
-                {
-                    state.displaced.push(previous);
-                }
-                state.next += 1;
-                self.next_map(state)
-            }
+            Cont::MapValue(state) => self.resume_map_value(state, value),
             Cont::PlaceStep(state, kind) => self.resume_place_step(state, kind, value),
             Cont::ReceiverValue(state) => self.resume_receiver(state, value),
             Cont::ArgValue(mut state) => {
@@ -988,16 +956,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 state.given_values[index] = Some(value);
                 self.next_arg(state)
             }
-            Cont::DefaultFrame(mut state) => {
-                let ArgSource::Default(default) = state.resolution.args[state.next_param - 1]
-                else {
-                    unreachable!("a default continuation belongs to a default parameter")
-                };
-                self.forget_expr(default);
-                self.frames.pop().expect("default frame");
-                state.params.push(value);
-                self.next_param(state)
-            }
+            Cont::DefaultFrame(state) => self.resume_default_frame(state, value),
             Cont::ReadDefaults(values, module, span) => {
                 self.resume_read_defaults(values, module, span, value)
             }
@@ -1021,6 +980,89 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         }
     }
 
+    #[inline]
+    fn resume_index_base(
+        &mut self,
+        expr: ExprId,
+        index: ExprId,
+        base: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Action {
+        let kind = self.interp.tables(module).index_kind[&expr];
+        self.conts.push(Cont::IndexValue {
+            expr,
+            kind,
+            base,
+            module,
+            span,
+        });
+        Action::Eval(index)
+    }
+
+    #[inline]
+    fn resume_range_end(&self, start: i64, inclusive: bool, value: &Value) -> Action {
+        let Value::Int(end) = *value else {
+            unreachable!("range end survived checking")
+        };
+        Action::Value(Value::Struct {
+            id: self.interp.world().range,
+            fields: Heap::new(vec![
+                Value::Int(start),
+                Value::Int(end),
+                Value::Bool(inclusive),
+            ]),
+        })
+    }
+
+    #[inline]
+    fn resume_let(
+        &mut self,
+        pattern: PatId,
+        initializer: ExprId,
+        span: Span,
+        value: Value,
+    ) -> Action {
+        let frame = self.frames.last_mut().expect("active frame");
+        let leaves = self.interp.pattern_leaves(frame, pattern, &value);
+        self.interp.bind_irrefutable(frame, pattern, value);
+        self.forget_expr(initializer);
+        self.after_bindings(vec![(leaves, span)], Resume::Unit)
+    }
+
+    fn resume_converted(&mut self, span: Span, value: Value) -> Action {
+        let error = Value::Enum {
+            id: self.interp.world().result,
+            variant: 1,
+            payload: Heap::new(vec![value]),
+        };
+        self.start_abandon(span, Signal::Return(error))
+    }
+
+    #[inline]
+    fn resume_map_value(&mut self, mut state: MapState, value: Value) -> Action {
+        let key = MapKey::of(&state.key.take().expect("map key evaluated"))
+            .expect("map key type survived checking");
+        if let Some(previous) = state.map.insert(key, value)
+            && state.cleanup_displaced
+        {
+            state.displaced.push(previous);
+        }
+        state.next += 1;
+        self.next_map(state)
+    }
+
+    #[inline]
+    fn resume_default_frame(&mut self, mut state: ResolvedCall, value: Value) -> Action {
+        let ArgSource::Default(default) = state.resolution.args[state.next_param - 1] else {
+            unreachable!("a default continuation belongs to a default parameter")
+        };
+        self.forget_expr(default);
+        self.frames.pop().expect("default frame");
+        state.params.push(value);
+        self.next_param(state)
+    }
+
     fn optional_target(&self, value: Value, optional: bool) -> Option<Value> {
         if optional {
             self.interp.expect_option(value)
@@ -1040,7 +1082,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         {
             let frame = self.frames.last_mut().expect("active frame");
             let result = self.interp.eval_resolved_name(frame, expr);
-            return self.value(result);
+            return flow_action(result);
         }
         self.conts.push(Cont::Field { expr, optional });
         Action::EvalBorrow(base)
@@ -1162,17 +1204,17 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
     }
 
-    fn resume_string(&mut self, mut state: StringState, value: Value) -> Action {
+    fn resume_string(&mut self, mut state: StringState, value: &Value) -> Action {
         let StrPart::Hole { format, .. } = &state.parts[state.next - 1] else {
             unreachable!("a string continuation follows a hole")
         };
         match format {
             Some(spec) => state
                 .text
-                .push_str(&format_value(&value, spec, self.interp.world())),
+                .push_str(&format_value(value, spec, self.interp.world())),
             None => state
                 .text
-                .push_str(&render_display(&value, self.interp.world())),
+                .push_str(&render_display(value, self.interp.world())),
         }
         self.next_string(state)
     }
@@ -1261,7 +1303,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 state.span,
             ) {
                 Ok(Value::Bool(true)) if state.next + 1 < state.operands.len() => {}
-                result => return self.value(result),
+                result => return flow_action(result),
             }
         }
         state.next += 1;
@@ -1294,7 +1336,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         arms: Vec<ast::MatchArm>,
         next: usize,
         body: ExprId,
-        value: Value,
+        value: &Value,
     ) -> Action {
         if matches!(value, Value::Bool(true)) {
             let pat = arms[next - 1].pat;
@@ -1309,35 +1351,24 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         }
     }
 
-    fn index_list(&mut self, base: Value, value: Value, module: ModuleId, span: Span) -> Action {
-        let Value::Int(index) = value else {
+    #[inline(always)]
+    fn index_list(&mut self, base: Value, value: &Value, module: ModuleId, span: Span) -> Action {
+        let Value::Int(index) = *value else {
             unreachable!("Int index survived checking")
         };
         if let Value::Bytes(bytes) = &base {
-            return match usize::try_from(index).ok().filter(|&at| at < bytes.len()) {
-                Some(at) => Action::Value(Value::byte(bytes.as_slice()[at])),
-                None => Action::Signal(*self.interp.panic_at(
-                    module,
-                    span,
-                    format!("index {index} is out of bounds (length {})", bytes.len()),
-                )),
-            };
+            let at = self.interp.checked_index(index, bytes.len(), module, span);
+            return flow_action(at.map(|at| Value::byte(bytes.as_slice()[at])));
         }
         let Value::List(items) = base else {
             unreachable!("list index base survived checking")
         };
-        match usize::try_from(index).ok().filter(|&at| at < items.len()) {
-            Some(at) => Action::Value(items[at].clone()),
-            None => Action::Signal(*self.interp.panic_at(
-                module,
-                span,
-                format!("index {index} is out of bounds (length {})", items.len()),
-            )),
-        }
+        let at = self.interp.checked_index(index, items.len(), module, span);
+        flow_action(at.map(|at| items[at].clone()))
     }
 
-    fn index_map(&mut self, base: Value, value: Value) -> Action {
-        let key = MapKey::of(&value).expect("map key type survived checking");
+    fn index_map(&mut self, base: Value, value: &Value) -> Action {
+        let key = MapKey::of(value).expect("map key type survived checking");
         let Value::Map(map) = base else {
             unreachable!("map index base survived checking")
         };
@@ -1375,12 +1406,12 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         } else {
             slice_list(&base, &value, self.interp.world().range)
         };
-        self.value(result.map_err(|message| self.interp.panic_at(module, span, message)))
+        flow_action(result.map_err(|message| self.interp.panic_at(module, span, message)))
     }
 
     fn resume_assign(
         &mut self,
-        place: Place,
+        place: &Place,
         source: ExprId,
         held: Option<(BinOp, Value)>,
         value: Value,
@@ -1395,7 +1426,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             None => value,
         };
         self.forget_expr(source);
-        match self.write_place(&place, value) {
+        match self.write_place(place, value) {
             Ok(()) => Action::Value(Value::unit()),
             Err((signal, value)) => {
                 self.start_failed_values(vec![value], None, module, span, *signal)
@@ -1405,7 +1436,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
 
     fn resume_tuple_assign(
         &mut self,
-        targets: Vec<ExprId>,
+        targets: &[ExprId],
         source: ExprId,
         span: Span,
         value: Value,
@@ -1413,13 +1444,13 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         let Value::Tuple(values) = value else {
             unreachable!("tuple assignment value survived checking")
         };
-        self.clear_tuple_target_aliases(&targets);
+        self.clear_tuple_target_aliases(targets);
         let value = if self.ownership().linear_temp(source).is_some() {
             None
         } else {
             Some(Value::Tuple(values))
         };
-        let targets = self.flatten_tuple_targets(&targets);
+        let targets = self.flatten_tuple_targets(targets);
         if targets.is_empty() {
             self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
         } else {
@@ -1469,7 +1500,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     fn resume_assert_condition(
         &mut self,
         message: Option<ExprId>,
-        value: Value,
+        value: &Value,
         module: ModuleId,
         span: Span,
     ) -> Action {
@@ -1483,7 +1514,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         }
     }
 
-    fn resume_while(&mut self, state: LoopState, value: Value) -> Action {
+    fn resume_while(&mut self, state: LoopState, value: &Value) -> Action {
         if matches!(value, Value::Bool(true)) {
             let LoopState::While { body, .. } = &state else {
                 unreachable!("a while condition belongs to a while loop")
@@ -1600,7 +1631,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             return;
         }
         let frame = self.frames.last_mut().expect("active frame");
-        drop(self.interp.take_slot(frame, slot));
+        drop(frame.take_slot(slot));
     }
 
     fn finish_expr(&mut self, expr: ExprId, mark: usize, own: bool, value: Value) -> Action {
@@ -1622,7 +1653,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 continue;
             }
             let frame = self.frames.last_mut().expect("active frame");
-            drop(self.interp.take_slot(frame, slot));
+            drop(frame.take_slot(slot));
         }
         if !own || self.ownership().linear_temp(expr).is_none() {
             if drops.is_empty() {
@@ -1643,14 +1674,14 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             return Action::Value(value);
         };
         let frame = self.frames.last_mut().expect("active frame");
-        self.interp.write_slot(frame, slot, value.clone());
+        frame.write_slot(slot, value.clone());
         frame.temps.push(slot);
         Action::Value(value)
     }
 }
 
 pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
-    let placeholder = interp.const_frame(frame.module);
+    let placeholder = Frame::for_constant(frame.module);
     let root = std::mem::replace(frame, placeholder);
     let (result, root) = Machine::new(interp, root).run(expr);
     *frame = root;
@@ -1664,7 +1695,7 @@ pub(super) fn evaluate_after(
     bound: Vec<Bound>,
     expr: ExprId,
 ) -> Flow<Value> {
-    let placeholder = interp.const_frame(frame.module);
+    let placeholder = Frame::for_constant(frame.module);
     let root = std::mem::replace(frame, placeholder);
     let mut machine = Machine::new(interp, root);
     let action = machine.after_bindings(bound, Resume::Scoped(expr));
@@ -1674,12 +1705,20 @@ pub(super) fn evaluate_after(
 }
 
 pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -> Flow<Value> {
-    let placeholder = interp.const_frame(frame.module);
+    let placeholder = Frame::for_constant(frame.module);
     let root = std::mem::replace(frame, placeholder);
     let (result, root) =
         Machine::new(interp, root).run_action(Action::Signal(Signal::Panic(panic)));
     *frame = root;
     result
+}
+
+#[inline]
+fn flow_action(result: Flow<Value>) -> Action {
+    match result {
+        Ok(value) => Action::Value(value),
+        Err(signal) => Action::Signal(*signal),
+    }
 }
 
 #[cfg(test)]

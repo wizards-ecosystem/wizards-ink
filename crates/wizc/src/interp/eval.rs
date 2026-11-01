@@ -23,6 +23,8 @@ pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;
 
 pub type Flow<T> = Result<T, Box<Signal>>;
 
+type CoveredParts = (Vec<(u32, PatId)>, Heap<Vec<Value>>);
+
 #[derive(Debug)]
 pub enum Signal {
     Return(Value),
@@ -115,7 +117,7 @@ impl<'checked> Interp<'checked> {
         let mut frame = self.new_frame(module, body);
         frame.dictionaries = Some(patterns.len() as u32);
         for (index, value) in args.into_iter().enumerate() {
-            self.write_slot(&mut frame, index as u32, value);
+            frame.write_slot(index as u32, value);
         }
         self.eval_entry(&mut frame, body, callee, &patterns)
     }
@@ -148,7 +150,9 @@ impl<'checked> Interp<'checked> {
         module: ModuleId,
         span: Span,
     ) -> Flow<Value> {
-        use BinOp::*;
+        use BinOp::{
+            Add, BitAnd, BitOr, BitXor, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Rem, Shl, Shr, Sub,
+        };
         Ok(match (op, &l, &r) {
             (Eq, ..) => Value::Bool(values_equal(&l, &r)),
             (Ne, ..) => Value::Bool(!values_equal(&l, &r)),
@@ -158,46 +162,7 @@ impl<'checked> Interp<'checked> {
                 numeric_binary(op, &l, &r)
                     .map_err(|message| self.panic_at(module, span, message))?
             }
-            (op, Value::Int(a), Value::Int(b)) => {
-                let (a, b) = (*a, *b);
-                match op {
-                    Add => Value::Int(
-                        a.checked_add(b)
-                            .ok_or_else(|| self.panic_at(module, span, "Int overflow in `+`"))?,
-                    ),
-                    Sub => Value::Int(
-                        a.checked_sub(b)
-                            .ok_or_else(|| self.panic_at(module, span, "Int overflow in `-`"))?,
-                    ),
-                    Mul => Value::Int(
-                        a.checked_mul(b)
-                            .ok_or_else(|| self.panic_at(module, span, "Int overflow in `*`"))?,
-                    ),
-                    Div => {
-                        if b == 0 {
-                            return Err(self.panic_at(module, span, "division by zero"));
-                        }
-                        Value::Int(
-                            a.checked_div(b).ok_or_else(|| {
-                                self.panic_at(module, span, "Int overflow in `/`")
-                            })?,
-                        )
-                    }
-                    Rem => {
-                        if b == 0 {
-                            return Err(self.panic_at(module, span, "modulo by zero"));
-                        }
-                        // `MIN % -1` is 0, which fits
-                        // ([ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)).
-                        Value::Int(a.wrapping_rem(b))
-                    }
-                    Lt => Value::Bool(a < b),
-                    Le => Value::Bool(a <= b),
-                    Gt => Value::Bool(a > b),
-                    Ge => Value::Bool(a >= b),
-                    _ => unreachable!("Int operator survived checking"),
-                }
-            }
+            (op, Value::Int(a), Value::Int(b)) => self.int_binary(op, *a, *b, module, span)?,
             // Comparison falls through to the derived numeric order.
             (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
                 let value = float_binary(op, *a, *b)
@@ -253,17 +218,6 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    fn write_slot(&self, frame: &mut Frame, slot: u32, value: Value) {
-        let entry = &mut frame.slots[slot as usize];
-        match entry {
-            Slot::Cell(cell) => *cell.borrow_mut() = value,
-            _ if frame.cells.contains(&slot) => {
-                *entry = Slot::Cell(Heap::new(RefCell::new(value)));
-            }
-            _ => *entry = Slot::Direct(value),
-        }
-    }
-
     fn eval_entry(
         &mut self,
         frame: &mut Frame,
@@ -281,7 +235,7 @@ impl<'checked> Interp<'checked> {
                 let mut bound = Vec::new();
                 let mut discards = false;
                 for (index, pattern) in patterns.iter().copied().enumerate() {
-                    let value = self.read_slot(frame, index as u32);
+                    let value = frame.read_slot(index as u32);
                     let span = self.ast(frame.module).pat(pattern).span;
                     let leaves = self.pattern_leaves(frame, pattern, &value);
                     discards |= !leaves.is_empty() || self.ownership(frame).drops(span).is_some();
@@ -319,17 +273,50 @@ impl<'checked> Interp<'checked> {
         }
     }
 
+    #[inline]
+    fn int_binary(&self, op: BinOp, a: i64, b: i64, module: ModuleId, span: Span) -> Flow<Value> {
+        use BinOp::{Add, Div, Ge, Gt, Le, Lt, Mul, Rem, Sub};
+        Ok(match op {
+            Add => Value::Int(
+                a.checked_add(b)
+                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `+`"))?,
+            ),
+            Sub => Value::Int(
+                a.checked_sub(b)
+                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `-`"))?,
+            ),
+            Mul => Value::Int(
+                a.checked_mul(b)
+                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `*`"))?,
+            ),
+            Div => {
+                if b == 0 {
+                    return Err(self.panic_at(module, span, "division by zero"));
+                }
+                Value::Int(
+                    a.checked_div(b)
+                        .ok_or_else(|| self.panic_at(module, span, "Int overflow in `/`"))?,
+                )
+            }
+            Rem => {
+                if b == 0 {
+                    return Err(self.panic_at(module, span, "modulo by zero"));
+                }
+                // `MIN % -1` is 0, which fits
+                // ([ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)).
+                Value::Int(a.wrapping_rem(b))
+            }
+            Lt => Value::Bool(a < b),
+            Le => Value::Bool(a <= b),
+            Gt => Value::Bool(a > b),
+            Ge => Value::Bool(a >= b),
+            _ => unreachable!("Int operator survived checking"),
+        })
+    }
+
     /// The ownership plan a frame runs.
     fn ownership(&self, frame: &Frame) -> crate::check::Ownership<'checked> {
         self.checked.ownership(frame.module, frame.copy_variant)
-    }
-
-    fn read_slot(&self, frame: &Frame, slot: u32) -> Value {
-        match &frame.slots[slot as usize] {
-            Slot::Direct(value) => value.clone(),
-            Slot::Cell(cell) => cell.borrow().clone(),
-            Slot::Uninit => unreachable!("checker guarantees definite assignment"),
-        }
     }
 
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
@@ -353,32 +340,26 @@ impl<'checked> Interp<'checked> {
             match self.ast(module).pat(pat).kind.clone() {
                 ast::PatKind::Tuple(elems) => {
                     if let Value::Tuple(values) = &value {
-                        for (sub, part) in elems.iter().zip(values.iter()) {
-                            pending.push((*sub, part.clone()));
-                        }
+                        pending.extend(
+                            elems
+                                .iter()
+                                .zip(values.iter())
+                                .map(|(sub, part)| (*sub, part.clone())),
+                        );
                     }
                 }
                 ast::PatKind::Or(alternatives) => {
-                    for alternative in alternatives {
-                        if self.match_pattern(frame, alternative, &value) {
-                            pending.push((alternative, value.clone()));
-                            break;
-                        }
+                    if let Some(alternative) = alternatives
+                        .into_iter()
+                        .find(|alternative| self.match_pattern(frame, *alternative, &value))
+                    {
+                        pending.push((alternative, value.clone()));
                     }
                 }
                 ast::PatKind::Path { .. } => {
-                    let (covered, parts) =
-                        match (self.tables(module).pattern_resolutions.get(&pat), &value) {
-                            (
-                                Some(PatRes::Struct { fields, .. }),
-                                Value::Struct { fields: parts, .. },
-                            )
-                            | (
-                                Some(PatRes::Variant { fields, .. }),
-                                Value::Enum { payload: parts, .. },
-                            ) => (fields.clone(), parts.clone()),
-                            _ => continue,
-                        };
+                    let Some((covered, parts)) = self.covered_parts(module, pat, &value) else {
+                        continue;
+                    };
                     for index in (0..parts.len()).rev() {
                         if !covered.iter().any(|(field, _)| *field as usize == index) {
                             leaves.extend(cleanup_plan(parts[index].clone(), self.world(), &[]));
@@ -397,13 +378,6 @@ impl<'checked> Interp<'checked> {
     fn bind_irrefutable(&mut self, frame: &mut Frame, pat: PatId, value: Value) {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Wildcard(_) => {
-                if let Some(PatRes::Binding(slot)) =
-                    self.tables(module).pattern_resolutions.get(&pat)
-                {
-                    self.write_slot(frame, *slot, value);
-                }
-            }
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             ast::PatKind::Tuple(elems) => match value {
                 Value::Unit => {}
@@ -416,7 +390,7 @@ impl<'checked> Interp<'checked> {
             },
             ast::PatKind::Path { .. } => {
                 match self.tables(module).pattern_resolutions.get(&pat).cloned() {
-                    Some(PatRes::Binding(slot)) => self.write_slot(frame, slot, value),
+                    Some(PatRes::Binding(slot)) => frame.write_slot(slot, value),
                     Some(PatRes::Struct { fields, .. }) => {
                         let Value::Struct { fields: values, .. } = value else {
                             unreachable!("struct binding type survived checking")
@@ -432,7 +406,7 @@ impl<'checked> Interp<'checked> {
                 if let Some(PatRes::Binding(slot)) =
                     self.tables(module).pattern_resolutions.get(&pat)
                 {
-                    self.write_slot(frame, *slot, value);
+                    frame.write_slot(*slot, value);
                 }
             }
         }
@@ -450,7 +424,7 @@ impl<'checked> Interp<'checked> {
                 if let Some(PatRes::Binding(slot)) =
                     self.tables(module).pattern_resolutions.get(&pat)
                 {
-                    self.write_slot(frame, *slot, value.clone());
+                    frame.write_slot(*slot, value.clone());
                 }
                 true
             }
@@ -477,39 +451,50 @@ impl<'checked> Interp<'checked> {
             ast::PatKind::Or(alts) => alts
                 .iter()
                 .any(|alternative| self.match_pattern(frame, *alternative, value)),
-            ast::PatKind::Path { .. } => {
-                match self.tables(module).pattern_resolutions.get(&pat).cloned() {
-                    Some(PatRes::Binding(slot)) => {
-                        self.write_slot(frame, slot, value.clone());
-                        true
-                    }
-                    Some(PatRes::Variant {
-                        enumeration,
-                        variant,
-                        fields,
-                    }) => match value {
-                        Value::Enum {
-                            id,
-                            variant: v,
-                            payload,
-                        } if *id == enumeration && *v == variant => {
-                            fields.iter().all(|(index, pattern)| {
-                                self.match_pattern(frame, *pattern, &payload[*index as usize])
-                            })
-                        }
-                        _ => false,
-                    },
-                    Some(PatRes::Struct { fields, .. }) => match value {
-                        Value::Struct { fields: values, .. } => {
-                            fields.iter().all(|(index, pattern)| {
-                                self.match_pattern(frame, *pattern, &values[*index as usize])
-                            })
-                        }
-                        _ => false,
-                    },
-                    None => true,
-                }
+            ast::PatKind::Path { .. } => self.match_path_pattern(frame, pat, value),
+        }
+    }
+
+    fn covered_parts(&self, module: ModuleId, pat: PatId, value: &Value) -> Option<CoveredParts> {
+        match (self.tables(module).pattern_resolutions.get(&pat), value) {
+            (Some(PatRes::Struct { fields, .. }), Value::Struct { fields: parts, .. })
+            | (Some(PatRes::Variant { fields, .. }), Value::Enum { payload: parts, .. }) => {
+                Some((fields.clone(), parts.clone()))
             }
+            _ => None,
+        }
+    }
+
+    fn match_path_pattern(&mut self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
+        let module = frame.module;
+        match self.tables(module).pattern_resolutions.get(&pat).cloned() {
+            Some(PatRes::Binding(slot)) => {
+                frame.write_slot(slot, value.clone());
+                true
+            }
+            Some(PatRes::Variant {
+                enumeration,
+                variant,
+                fields,
+            }) => match value {
+                Value::Enum {
+                    id,
+                    variant: v,
+                    payload,
+                } if *id == enumeration && *v == variant => {
+                    fields.iter().all(|(index, pattern)| {
+                        self.match_pattern(frame, *pattern, &payload[*index as usize])
+                    })
+                }
+                _ => false,
+            },
+            Some(PatRes::Struct { fields, .. }) => match value {
+                Value::Struct { fields: values, .. } => fields.iter().all(|(index, pattern)| {
+                    self.match_pattern(frame, *pattern, &values[*index as usize])
+                }),
+                _ => false,
+            },
+            None => true,
         }
     }
 
@@ -525,57 +510,17 @@ impl<'checked> Interp<'checked> {
         host.builtin(kind, args, retain, module, span)
     }
 
-    /// A frame for a compile-time expression, which [const_mode](crate::check::infer) keeps free of locals.
-    fn const_frame(&self, module: ModuleId) -> Frame {
-        Frame {
-            module,
-            bounds_key: None,
-            closing: false,
-            slots: Vec::new(),
-            temps: Vec::new(),
-            cells: HashSet::new(),
-            captures: Vec::new(),
-            dictionaries: None,
-            entry_drops: None,
-            copy_variant: None,
-        }
-    }
-
-    fn take_slot(&self, frame: &mut Frame, slot: u32) -> Value {
-        frame.temps.retain(|temp| *temp != slot);
-        match &frame.slots[slot as usize] {
-            Slot::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
-            Slot::Direct(_) => {
-                let Slot::Direct(value) =
-                    std::mem::replace(&mut frame.slots[slot as usize], Slot::Uninit)
-                else {
-                    unreachable!("just matched")
-                };
-                value
-            }
-            Slot::Uninit => unreachable!("checker cleanup plans name initialized owners"),
-        }
-    }
-
     fn const_value(&mut self, id: ConstId) -> Flow<Value> {
         if let Some(value) = &self.consts[id.0 as usize] {
             return Ok(value.clone());
         }
         if let Some(failure) = &self.const_failures[id.0 as usize] {
-            return Err(Box::new(Signal::Panic(Panic {
-                message: failure.message.clone(),
-                cause: FailureCause::Panic,
-                module: failure.module,
-                span: failure.span,
-                stack: if self.driving_const {
-                    Vec::new()
-                } else {
-                    self.stack.clone()
-                },
-                suppressed: Vec::new(),
-                unwind_module: failure.module,
-                unwind_span: failure.span,
-            })));
+            let stack = if self.driving_const {
+                Vec::new()
+            } else {
+                self.stack.clone()
+            };
+            return Err(Box::new(Signal::Panic(failure.panic(stack))));
         }
         if self.driving_const {
             unreachable!("the constant plan evaluates every dependency first");
@@ -595,38 +540,30 @@ impl<'checked> Interp<'checked> {
         for current in plan {
             let info = self.world().const_info(current);
             let (module, expr) = (info.module, info.value);
-            let mut frame = self.const_frame(module);
-            match self.eval_expr(&mut frame, expr) {
+            let mut frame = Frame::for_constant(module);
+            let signal = match self.eval_expr(&mut frame, expr) {
                 Ok(value) => {
                     self.consts[current.0 as usize] = Some(value);
+                    continue;
                 }
-                Err(signal) => match *signal {
-                    Signal::Panic(panic) if panic.cause == FailureCause::Panic => {
-                        // Cache the deterministic core; only a surfaced demand attaches its stack.
-                        let failure = ConstFailure {
-                            message: panic.message,
-                            module: panic.module,
-                            span: panic.span,
-                        };
-                        if current == id {
-                            let surfaced = Panic {
-                                message: failure.message.clone(),
-                                cause: FailureCause::Panic,
-                                module: failure.module,
-                                span: failure.span,
-                                stack: self.stack.clone(),
-                                suppressed: Vec::new(),
-                                unwind_module: failure.module,
-                                unwind_span: failure.span,
-                            };
-                            self.const_failures[current.0 as usize] = Some(failure);
-                            return Err(Box::new(Signal::Panic(surfaced)));
-                        }
-                        self.const_failures[current.0 as usize] = Some(failure);
-                    }
-                    other => return Err(Box::new(other)),
-                },
+                Err(signal) => signal,
+            };
+            let panic = match *signal {
+                Signal::Panic(panic) if panic.cause == FailureCause::Panic => panic,
+                other => return Err(Box::new(other)),
+            };
+            // Cache the deterministic core; only a surfaced demand attaches its stack.
+            let failure = ConstFailure {
+                message: panic.message,
+                module: panic.module,
+                span: panic.span,
+            };
+            if current == id {
+                let surfaced = failure.panic(self.stack.clone());
+                self.const_failures[current.0 as usize] = Some(failure);
+                return Err(Box::new(Signal::Panic(surfaced)));
             }
+            self.const_failures[current.0 as usize] = Some(failure);
         }
         Ok(self.consts[id.0 as usize]
             .as_ref()
@@ -653,7 +590,7 @@ impl<'checked> Interp<'checked> {
                     },
                 )
             }
-            NameRes::Local(slot) => Ok(self.read_slot(frame, slot)),
+            NameRes::Local(slot) => Ok(frame.read_slot(slot)),
             NameRes::Capture(index) => Ok(frame.captures[index as usize].read()),
             NameRes::Const(id) => self.const_value(id),
             NameRes::Fn(id) => {
@@ -693,39 +630,22 @@ impl<'checked> Interp<'checked> {
             .map(|(i, source)| {
                 let needs_cell = !info.escaping || info.capture_cells.contains(&(i as u32));
                 match source {
-                    CaptureSource::Local(slot) => {
-                        if !info.escaping {
-                            match &frame.slots[*slot as usize] {
-                                Slot::Cell(cell) => Capture::Cell(cell.clone()),
-                                _ => unreachable!("shared capture slots live in cells"),
-                            }
-                        } else {
-                            let value = self.read_slot(frame, *slot);
-                            if needs_cell {
-                                Capture::Cell(Heap::new(RefCell::new(value)))
-                            } else {
-                                Capture::Snapshot(value)
-                            }
-                        }
+                    CaptureSource::Local(slot) if info.escaping => {
+                        escaping_capture(frame.read_slot(*slot), needs_cell)
                     }
-                    CaptureSource::Capture(index) => {
-                        let parent = &frame.captures[*index as usize];
-                        if !info.escaping {
-                            match parent {
-                                Capture::Cell(cell) => Capture::Cell(cell.clone()),
-                                Capture::Snapshot(_) => {
-                                    unreachable!("shared capture sources live in cells")
-                                }
-                            }
-                        } else {
-                            let value = parent.read();
-                            if needs_cell {
-                                Capture::Cell(Heap::new(RefCell::new(value)))
-                            } else {
-                                Capture::Snapshot(value)
-                            }
-                        }
+                    CaptureSource::Local(slot) => match &frame.slots[*slot as usize] {
+                        Slot::Cell(cell) => Capture::Cell(cell.clone()),
+                        _ => unreachable!("shared capture slots live in cells"),
+                    },
+                    CaptureSource::Capture(index) if info.escaping => {
+                        escaping_capture(frame.captures[*index as usize].read(), needs_cell)
                     }
+                    CaptureSource::Capture(index) => match &frame.captures[*index as usize] {
+                        Capture::Cell(cell) => Capture::Cell(cell.clone()),
+                        Capture::Snapshot(_) => {
+                            unreachable!("shared capture sources live in cells")
+                        }
+                    },
                 }
             })
             .collect();
@@ -795,7 +715,7 @@ impl<'checked> Interp<'checked> {
                 if let Some(PatRes::Binding(slot)) =
                     self.tables(module).pattern_resolutions.get(&pat)
                 {
-                    self.write_slot(frame, *slot, Value::unit());
+                    frame.write_slot(*slot, Value::unit());
                 }
             }
             ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
@@ -914,6 +834,20 @@ impl<'checked> Interp<'checked> {
         Ok(value)
     }
 
+    #[inline(always)]
+    fn checked_index(&self, index: i64, len: usize, module: ModuleId, span: Span) -> Flow<usize> {
+        usize::try_from(index)
+            .ok()
+            .filter(|&at| at < len)
+            .ok_or_else(|| {
+                self.panic_at(
+                    module,
+                    span,
+                    format!("index {index} is out of bounds (length {len})"),
+                )
+            })
+    }
+
     fn project_list<'items>(
         &self,
         items: &'items WzList,
@@ -923,15 +857,8 @@ impl<'checked> Interp<'checked> {
         module: ModuleId,
         span: Span,
     ) -> Flow<PlaceValue<'items>> {
-        let len = end - start;
-        match usize::try_from(index).ok().filter(|&index| index < len) {
-            Some(index) => Ok(PlaceValue::Value(&items[start + index])),
-            None => Err(self.panic_at(
-                module,
-                span,
-                format!("index {index} is out of bounds (length {len})"),
-            )),
-        }
+        let at = self.checked_index(index, end - start, module, span)?;
+        Ok(PlaceValue::Value(&items[start + at]))
     }
 
     fn project_byte<'place>(
@@ -943,15 +870,8 @@ impl<'checked> Interp<'checked> {
         module: ModuleId,
         span: Span,
     ) -> Flow<PlaceValue<'place>> {
-        let len = end - start;
-        match usize::try_from(index).ok().filter(|&index| index < len) {
-            Some(index) => Ok(PlaceValue::Byte(bytes.as_slice()[start + index])),
-            None => Err(self.panic_at(
-                module,
-                span,
-                format!("index {index} is out of bounds (length {len})"),
-            )),
-        }
+        let at = self.checked_index(index, end - start, module, span)?;
+        Ok(PlaceValue::Byte(bytes.as_slice()[start + at]))
     }
 
     fn place_write(
@@ -1033,7 +953,7 @@ impl<'checked> Interp<'checked> {
                     };
                     let done = act(self, &mut value);
                     // Back even if it failed: a slot the program can still name holds what it held.
-                    self.write_slot(frame, slot, value);
+                    frame.write_slot(slot, value);
                     done
                 }
             },
@@ -1240,6 +1160,21 @@ struct ConstFailure {
     span: Span,
 }
 
+impl ConstFailure {
+    fn panic(&self, stack: Vec<StackEntry>) -> Panic {
+        Panic {
+            message: self.message.clone(),
+            cause: FailureCause::Panic,
+            module: self.module,
+            span: self.span,
+            stack,
+            suppressed: Vec::new(),
+            unwind_module: self.module,
+            unwind_span: self.span,
+        }
+    }
+}
+
 struct Frame {
     module: ModuleId,
     bounds_key: Option<ExprId>,
@@ -1254,6 +1189,59 @@ struct Frame {
     entry_drops: Option<Vec<machine::OwnedDrop>>,
     /// The function whose Copy plan this frame runs.
     copy_variant: Option<FnId>,
+}
+
+impl Frame {
+    /// A frame for a compile-time expression, which [`const_mode`](crate::check::infer) keeps free of locals.
+    fn for_constant(module: ModuleId) -> Self {
+        Self {
+            module,
+            bounds_key: None,
+            closing: false,
+            slots: Vec::new(),
+            temps: Vec::new(),
+            cells: HashSet::new(),
+            captures: Vec::new(),
+            dictionaries: None,
+            entry_drops: None,
+            copy_variant: None,
+        }
+    }
+
+    fn write_slot(&mut self, slot: u32, value: Value) {
+        let entry = &mut self.slots[slot as usize];
+        match entry {
+            Slot::Cell(cell) => *cell.borrow_mut() = value,
+            _ if self.cells.contains(&slot) => {
+                *entry = Slot::Cell(Heap::new(RefCell::new(value)));
+            }
+            _ => *entry = Slot::Direct(value),
+        }
+    }
+
+    fn read_slot(&self, slot: u32) -> Value {
+        match &self.slots[slot as usize] {
+            Slot::Direct(value) => value.clone(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::Uninit => unreachable!("checker guarantees definite assignment"),
+        }
+    }
+
+    fn take_slot(&mut self, slot: u32) -> Value {
+        self.temps.retain(|temp| *temp != slot);
+        match &self.slots[slot as usize] {
+            Slot::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+            Slot::Direct(_) => {
+                let Slot::Direct(value) =
+                    std::mem::replace(&mut self.slots[slot as usize], Slot::Uninit)
+                else {
+                    unreachable!("just matched")
+                };
+                value
+            }
+            Slot::Uninit => unreachable!("checker cleanup plans name initialized owners"),
+        }
+    }
 }
 
 enum Slot {
@@ -1299,7 +1287,7 @@ struct Place {
 pub fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0x9E3779B97F4A7C15, |elapsed| elapsed.as_nanos() as u64);
+        .map_or(0x9E37_79B9_7F4A_7C15, |elapsed| elapsed.as_nanos() as u64);
     nanos | 1
 }
 
@@ -1313,6 +1301,15 @@ pub fn hole_message(tables: &crate::check::ModuleTables, expr: ExprId) -> String
     match &hole.expected {
         Some(text) => format!("reached a hole: `???` here has to be {text}"),
         None => "reached a hole".to_string(),
+    }
+}
+
+#[inline]
+fn escaping_capture(value: Value, needs_cell: bool) -> Capture {
+    if needs_cell {
+        Capture::Cell(Heap::new(RefCell::new(value)))
+    } else {
+        Capture::Snapshot(value)
     }
 }
 
