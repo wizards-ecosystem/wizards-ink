@@ -231,7 +231,7 @@ fn legal_nesting_formats_on_an_ordinary_stack() {
 }
 
 #[test]
-fn canonical_spacing() {
+fn the_formatter_writes_canonical_spacing() {
     assert_eq!(
         idempotent("fn  main( ) {\nlet x=1+2\n}\n"),
         "fn main() {\n    let x = 1 + 2\n}\n"
@@ -336,7 +336,7 @@ fn structs_and_enums_use_newline_separated_members() {
 }
 
 #[test]
-fn match_always_breaks() {
+fn a_match_always_breaks_across_lines() {
     assert_eq!(
         idempotent("fn f(n: Int) -> String {\n    match n { 0 => \"z\", _ => \"o\" }\n}\n"),
         "fn f(n: Int) -> String {\n    match n {\n        0 => \"z\"\n        _ => \"o\"\n    }\n}\n"
@@ -398,7 +398,7 @@ fn explicit_type_application_formats_as_one_call_suffix() {
 }
 
 #[test]
-fn refuses_broken_input() {
+fn the_formatter_refuses_broken_input() {
     assert!(format("fn f( {\n").is_err());
 }
 

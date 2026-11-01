@@ -1095,20 +1095,20 @@ fn an_ordering_chain_evaluates_each_operand_once() {
 }
 
 #[test]
-fn bitwise_int_agrees() {
+fn bitwise_int_operators_agree() {
     let output = agree(
         "bitwise Int",
-        include_str!("fixtures/embedded/programs/vm/bitwise_int_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/bitwise_int_operators_agree-01.wzi"),
     );
     assert_eq!(output, "-1 1 7 6\n-9223372036854775808 0 -1\n");
 
     for (source, count) in [
         (
-            include_str!("fixtures/embedded/programs/vm/bitwise_int_agrees-02.wzi"),
+            include_str!("fixtures/embedded/programs/vm/bitwise_int_operators_agree-02.wzi"),
             -1,
         ),
         (
-            include_str!("fixtures/embedded/programs/vm/bitwise_int_agrees-03.wzi"),
+            include_str!("fixtures/embedded/programs/vm/bitwise_int_operators_agree-03.wzi"),
             64,
         ),
     ] {
@@ -1320,10 +1320,10 @@ fn value_semantics_agree() {
 }
 
 #[test]
-fn inout_paths_agree() {
+fn inout_place_paths_agree() {
     let out = agree_ok(
         "inout paths",
-        include_str!("fixtures/embedded/programs/vm/inout_paths_agree-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/inout_place_paths_agree-01.wzi"),
     );
     assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
 }
@@ -1477,10 +1477,10 @@ fn public_fs_error_variants_agree() {
 }
 
 #[test]
-fn slices_agree() {
+fn list_and_string_slices_agree() {
     let out = agree_ok(
         "slices",
-        include_str!("fixtures/embedded/programs/vm/slices_agree-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/list_and_string_slices_agree-01.wzi"),
     );
     assert_eq!(out, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
 }
@@ -1611,10 +1611,10 @@ fn a_drain_predicate_that_panics_agrees() {
 }
 
 #[test]
-fn raw_strings_agree() {
+fn raw_string_literals_agree() {
     let output = agree(
         "raw strings",
-        include_str!("fixtures/embedded/programs/vm/raw_strings_agree-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/raw_string_literals_agree-01.wzi"),
     );
     assert_eq!(
         output,
@@ -1677,10 +1677,10 @@ fn code_point_needs_exactly_one_character() {
 }
 
 #[test]
-fn checked_arithmetic_agrees() {
+fn checked_arithmetic_methods_agree() {
     let output = agree(
         "checked arithmetic",
-        include_str!("fixtures/embedded/programs/vm/checked_arithmetic_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/checked_arithmetic_methods_agree-01.wzi"),
     );
     assert_eq!(
         output,
@@ -1859,35 +1859,37 @@ fn string_range_failures_agree() {
 }
 
 #[test]
-fn closures_agree() {
+fn closures_and_their_captures_agree() {
     assert_eq!(
         agree_ok(
             "non-escaping closures share",
-            include_str!("fixtures/embedded/programs/vm/closures_agree-01.wzi"),
+            include_str!("fixtures/embedded/programs/vm/closures_and_their_captures_agree-01.wzi"),
         ),
         "[2, 4, 6] 6\n"
     );
     assert_eq!(
         agree_ok(
             "escaping closures snapshot",
-            include_str!("fixtures/embedded/programs/vm/closures_agree-02.wzi"),
+            include_str!("fixtures/embedded/programs/vm/closures_and_their_captures_agree-02.wzi"),
         ),
         "10\n"
     );
     assert_eq!(
         agree_ok(
             "nested closures",
-            include_str!("fixtures/embedded/programs/vm/closures_agree-03.wzi"),
+            include_str!("fixtures/embedded/programs/vm/closures_and_their_captures_agree-03.wzi"),
         ),
         "[[11, 21], [12, 22]] 90\n"
     );
 }
 
 #[test]
-fn optional_chains_agree() {
+fn optional_chains_agree_on_short_circuits() {
     let out = agree_ok(
         "optional chains short-circuit",
-        include_str!("fixtures/embedded/programs/vm/optional_chains_agree-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/vm/optional_chains_agree_on_short_circuits-01.wzi"
+        ),
     );
     assert_eq!(out, "true\n");
 }
@@ -1902,10 +1904,10 @@ fn optional_field_chains_agree() {
 }
 
 #[test]
-fn tuple_assignment_agrees() {
+fn tuple_assignment_swaps_agree() {
     let out = agree_ok(
         "tuple assignment",
-        include_str!("fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"),
     );
     assert_eq!(out, "2 1\n");
 }
@@ -1978,10 +1980,10 @@ fn defaults_labels_and_writebacks_agree() {
 }
 
 #[test]
-fn control_flow_agrees() {
+fn every_loop_form_agrees() {
     let out = agree(
         "every loop form, break, continue",
-        include_str!("fixtures/embedded/programs/vm/control_flow_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/every_loop_form_agrees-01.wzi"),
     );
     assert_eq!(
         out,
@@ -1990,10 +1992,10 @@ fn control_flow_agrees() {
 }
 
 #[test]
-fn patterns_agree() {
+fn every_pattern_form_agrees() {
     let out = agree(
         "every pattern form",
-        include_str!("fixtures/embedded/programs/vm/patterns_agree-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/every_pattern_form_agrees-01.wzi"),
     );
     assert_eq!(
         out,
@@ -2013,19 +2015,19 @@ fn bare_variants_and_struct_collisions_agree() {
 }
 
 #[test]
-fn try_propagation_agrees() {
+fn try_error_propagation_agrees() {
     let out = agree(
         "try",
-        include_str!("fixtures/embedded/programs/vm/try_propagation_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/try_error_propagation_agrees-01.wzi"),
     );
     assert_eq!(out, "Ok(3)\nErr(Bad(\"z\"))\n");
 }
 
 #[test]
-fn string_formatting_agrees() {
+fn string_format_specs_agree() {
     let out = agree(
         "format specs",
-        include_str!("fixtures/embedded/programs/vm/string_formatting_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/string_format_specs_agree-01.wzi"),
     );
     assert!(out.contains("Wizzy     |"), "{out}");
 }
@@ -2047,19 +2049,19 @@ fn finite_percent_formatting_agrees() {
 }
 
 #[test]
-fn recursion_agrees() {
+fn direct_and_mutual_recursion_agree() {
     let out = agree(
         "recursion and mutual recursion",
-        include_str!("fixtures/embedded/programs/vm/recursion_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/direct_and_mutual_recursion_agree-01.wzi"),
     );
     assert_eq!(out, "true true 6765\n");
 }
 
 #[test]
-fn constants_agree() {
+fn constants_agree_in_dependency_order() {
     let out = agree(
         "constants in dependency order",
-        include_str!("fixtures/embedded/programs/vm/constants_agree-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"),
     );
     assert_eq!(out, "base 10, doubled 20\n20\n");
 }
@@ -2080,10 +2082,10 @@ fn modules_agree() {
 }
 
 #[test]
-fn function_values_agree() {
+fn first_class_functions_agree() {
     let out = agree(
         "first-class functions",
-        include_str!("fixtures/embedded/programs/vm/function_values_agree-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/first_class_functions_agree-01.wzi"),
     );
     assert_eq!(
         out,
@@ -2186,12 +2188,12 @@ fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
 }
 
 #[test]
-fn accumulation_is_linear() {
+fn inout_accumulation_stays_linear() {
     // Quick when `inout` accumulation is linear and far too slow when each `push` copies the list.
     // VM only: ownership threading is an IR-level optimisation the tree walker lacks ([docs/design/memory.md]).
     let out = vm_output(
         "accumulation",
-        include_str!("fixtures/embedded/programs/vm/accumulation_is_linear-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/inout_accumulation_stays_linear-01.wzi"),
     );
     assert_eq!(out, "6000 6000\n");
 }

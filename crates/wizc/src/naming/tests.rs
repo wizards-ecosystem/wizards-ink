@@ -3,7 +3,7 @@ use super::*;
 mod metering;
 
 #[test]
-fn exact_name_classes() {
+fn each_name_class_accepts_exactly_its_spellings() {
     for name in ["a", "sha256", "http2_server", "parse_url"] {
         assert!(is_canonical(name, NameClass::Snake), "{name}");
     }

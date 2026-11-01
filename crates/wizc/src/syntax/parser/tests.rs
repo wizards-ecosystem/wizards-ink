@@ -313,7 +313,7 @@ fn grammar_continuations_preserve_mixed_contexts_and_following_items() {
 }
 
 #[test]
-fn items_parse() {
+fn item_forms_parse_cleanly() {
     let parsed = parse_ok("import std.fs as files\n");
     let import = parsed
         .tree
@@ -446,7 +446,7 @@ fn a_leading_operator_continues_its_line() {
 }
 
 #[test]
-fn fn_signature_forms() {
+fn function_signature_forms_parse_cleanly() {
     parse_ok("fn f(a: Int, b: inout List<Int>, c: Int = 3) -> Int {\n    a\n}\n");
     parse_ok("fn optional(a: Int?, b: List<String?>?) -> Int? {\n    a\n}\n");
     parse_ok(
@@ -509,7 +509,7 @@ fn an_unclosed_for_head_stops_at_eof() {
 }
 
 #[test]
-fn expressions() {
+fn expression_forms_parse_cleanly() {
     parse_ok(
         "fn f() {\n    let a = counts[w] ?? 0\n    let b = user?.nickname ?? \"anon\"\n    let c = (n % 3, n % 5)\n    (a, b) = (b, a)\n    xs[i] = xs[j - 1]\n    heal(&party.members[i])\n    reverse(&xs[2..8])\n}\n",
     );
@@ -544,7 +544,7 @@ fn type_application_is_a_call_suffix_and_not_a_spacing_rule() {
 }
 
 #[test]
-fn match_forms() {
+fn match_arm_forms_parse_cleanly() {
     parse_ok(
         "fn f(n: Int) -> String {\n    match (n % 3, n % 5) {\n        (0, 0) => \"FizzBuzz\"\n        (0, _) => \"Fizz\"\n        _ => \"{n}\"\n    }\n}\n",
     );
@@ -557,7 +557,7 @@ fn match_forms() {
 }
 
 #[test]
-fn strings_with_holes() {
+fn strings_with_holes_parse_cleanly() {
     parse_ok(
         "fn f() {\n    print(\"Hello {user.name}, {count + 1} items at {price:.2}\")\n    print(\"words: {text.split(\", \").len()}\")\n}\n",
     );
@@ -662,7 +662,7 @@ fn ordering_chains_run_in_one_direction() {
 }
 
 #[test]
-fn ambiguous_minus_rejected() {
+fn a_tight_minus_after_a_space_is_ambiguous() {
     assert!(parse_codes("fn f() {\n    let x = a -c\n}\n").contains(&"ambiguous-minus"));
     assert_eq!(
         parse_codes("fn f() {\n    let x = a - c\n}\n"),

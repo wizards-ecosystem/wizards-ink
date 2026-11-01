@@ -27,7 +27,8 @@ const RAW_PREFIX_GAP: &str =
 const RAW_TRIPLE_SHALLOW: &str = include_str!(
     "fixtures/embedded/syntax-errors/strings/a_raw_triple_string_keeps_layout_recovery-01.wzi"
 );
-const RAW_STRINGS: &str = include_str!("fixtures/embedded/programs/vm/raw_strings_agree-01.wzi");
+const RAW_STRINGS: &str =
+    include_str!("fixtures/embedded/programs/vm/raw_string_literals_agree-01.wzi");
 
 const LEADING_OPERATORS: &str = include_str!(
     "fixtures/embedded/layout-inputs/line-continuation/a_leading_operator_continues_its_line-01.wzi"

@@ -279,9 +279,9 @@ fn project_modules_run_qualified() {
 }
 
 #[test]
-fn int_overflow_traps() {
+fn an_int_overflow_traps_at_its_line() {
     let panic = panic_text(include_str!(
-        "fixtures/embedded/programs/run/int_overflow_traps-01.wzi"
+        "fixtures/embedded/programs/run/an_int_overflow_traps_at_its_line-01.wzi"
     ));
     assert!(panic.contains("Int overflow"), "{panic}");
     assert!(panic.contains("main.wzi:3"), "{panic}");
@@ -314,9 +314,9 @@ fn unwrap_none_traps_with_stack() {
 }
 
 #[test]
-fn assert_messages_interpolate() {
+fn an_assert_message_interpolates_its_values() {
     let panic = panic_text(include_str!(
-        "fixtures/embedded/programs/run/assert_messages_interpolate-01.wzi"
+        "fixtures/embedded/programs/run/an_assert_message_interpolates_its_values-01.wzi"
     ));
     assert!(panic.contains("got 90"), "{panic}");
 }

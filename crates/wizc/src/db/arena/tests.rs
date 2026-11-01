@@ -325,7 +325,7 @@ fn a_panic_after_a_charge_leaves_no_record() {
 }
 
 #[test]
-fn releases_charge_nothing() {
+fn a_release_charges_nothing() {
     let budget = generous();
     let mut arena = Arena::default();
     let handles: Vec<_> = (0..5)

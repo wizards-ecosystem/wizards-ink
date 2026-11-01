@@ -311,13 +311,13 @@ fn a_wrong_clause_names_both_directions() {
 }
 
 #[test]
-fn effects_are_transitive() {
+fn a_caller_declares_its_callees_effects() {
     clean(include_str!(
-        "fixtures/embedded/programs/effects/effects_are_transitive-01.wzi"
+        "fixtures/embedded/programs/effects/a_caller_declares_its_callees_effects-01.wzi"
     ));
     assert!(
         codes(include_str!(
-            "fixtures/embedded/programs/effects/effects_are_transitive-02.wzi"
+            "fixtures/embedded/programs/effects/a_caller_declares_its_callees_effects-02.wzi"
         ))
         .contains(&"missing-effect")
     );
@@ -860,9 +860,9 @@ fn a_top_level_let_cannot_reach_an_effect() {
 }
 
 #[test]
-fn test_blocks_need_no_clause() {
+fn a_test_block_needs_no_effect_clause() {
     clean(include_str!(
-        "fixtures/embedded/programs/effects/test_blocks_need_no_clause-01.wzi"
+        "fixtures/embedded/programs/effects/a_test_block_needs_no_effect_clause-01.wzi"
     ));
 }
 

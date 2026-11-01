@@ -617,8 +617,12 @@ fn existing_checked_programs_preserve_structural_contracts() {
         include_str!(
             "../../../tests/fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"
         ),
-        include_str!("../../../tests/fixtures/embedded/programs/vm/closures_agree-03.wzi"),
-        include_str!("../../../tests/fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/closures_and_their_captures_agree-03.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"
+        ),
         include_str!(
             "../../../tests/fixtures/embedded/programs/vm/computed_range_slices_agree-01.wzi"
         ),
@@ -626,9 +630,11 @@ fn existing_checked_programs_preserve_structural_contracts() {
             "../../../tests/fixtures/embedded/programs/vm/typed_empty_collection_constructors_agree-01.wzi"
         ),
         include_str!(
-            "../../../tests/fixtures/embedded/programs/vm/string_formatting_agrees-01.wzi"
+            "../../../tests/fixtures/embedded/programs/vm/string_format_specs_agree-01.wzi"
         ),
-        include_str!("../../../tests/fixtures/embedded/programs/vm/patterns_agree-01.wzi"),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/every_pattern_form_agrees-01.wzi"
+        ),
         include_str!(
             "../../../tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi"
         ),

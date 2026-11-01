@@ -297,7 +297,7 @@ fn a_struct_update_takes_the_constructor_layout() {
 }
 
 #[test]
-fn adversarial_layouts() {
+fn adversarial_layouts_format_safely() {
     let cases = [
         ("empty file", "\n"),
         ("only a comment", "// nothing here\n"),
@@ -387,7 +387,7 @@ fn output_respects_the_width() {
 
 /// Classes, worst first: a comment hoisted before `{`, duplicated or re-attached to the wrong member, and non-idempotent layout.
 #[test]
-fn audit_regressions() {
+fn audited_layouts_format_safely() {
     let cases = [
         (
             "struct field comment before a comma",

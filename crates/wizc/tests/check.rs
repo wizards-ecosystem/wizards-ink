@@ -348,17 +348,17 @@ fn labelled_first_arguments_resolve_only_plain_name_overloads() {
 }
 
 #[test]
-fn let_is_immutable() {
+fn a_let_binding_is_immutable() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/let_is_immutable-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/a_let_binding_is_immutable-01.wzi"),
         "immutable",
     );
     assert_code(
-        include_str!("fixtures/embedded/programs/check/let_is_immutable-02.wzi"),
+        include_str!("fixtures/embedded/programs/check/a_let_binding_is_immutable-02.wzi"),
         "immutable",
     );
     assert_clean(include_str!(
-        "fixtures/embedded/programs/check/let_is_immutable-03.wzi"
+        "fixtures/embedded/programs/check/a_let_binding_is_immutable-03.wzi"
     ));
 }
 
@@ -449,9 +449,11 @@ fn int_float_never_mix() {
 }
 
 #[test]
-fn no_string_plus() {
+fn strings_do_not_concatenate_with_plus() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/no_string_plus-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/check/strings_do_not_concatenate_with_plus-01.wzi"
+        ),
         "no-string-plus",
     );
 }
@@ -502,9 +504,9 @@ fn unused_results_are_errors() {
 }
 
 #[test]
-fn break_outside_loop() {
+fn a_break_outside_a_loop_is_refused() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/break_outside_loop-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/a_break_outside_a_loop_is_refused-01.wzi"),
         "outside-loop",
     );
 }
@@ -521,9 +523,9 @@ fn if_as_value_needs_else() {
 }
 
 #[test]
-fn wrong_label_rejected() {
+fn an_unknown_label_is_refused() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/wrong_label_rejected-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/an_unknown_label_is_refused-01.wzi"),
         "unknown-label",
     );
 }
@@ -591,14 +593,18 @@ fn ref_on_plain_param_rejected() {
 }
 
 #[test]
-fn exclusivity_enforced() {
-    let sw = include_str!("fixtures/embedded/programs/check/exclusivity_enforced-01.wzi");
+fn overlapping_inout_arguments_are_refused() {
+    let sw = include_str!(
+        "fixtures/embedded/programs/check/overlapping_inout_arguments_are_refused-01.wzi"
+    );
     assert_code(
         &format!("{sw}fn f() {{\n    var x = 1\n    swap2(&x, &x)\n}}\n"),
         "exclusivity",
     );
     assert_clean(&format!(
-        include_str!("fixtures/embedded/templates/check/exclusivity_enforced-02.wzi"),
+        include_str!(
+            "fixtures/embedded/templates/check/overlapping_inout_arguments_are_refused-02.wzi"
+        ),
         sw = sw
     ));
     assert_code(
@@ -1131,13 +1137,13 @@ fn guards_do_not_count_for_exhaustiveness() {
 }
 
 #[test]
-fn unreachable_arm_rejected() {
+fn an_unreachable_match_arm_is_refused() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/unreachable_arm_rejected-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/an_unreachable_match_arm_is_refused-01.wzi"),
         "unreachable-arm",
     );
     assert_code(
-        include_str!("fixtures/embedded/programs/check/unreachable_arm_rejected-02.wzi"),
+        include_str!("fixtures/embedded/programs/check/an_unreachable_match_arm_is_refused-02.wzi"),
         "unreachable-arm",
     );
 }
@@ -1255,8 +1261,10 @@ fn inout_first_param_dot_callable() {
 }
 
 #[test]
-fn optional_chaining_flattens() {
-    let s = include_str!("fixtures/embedded/programs/check/optional_chaining_flattens-01.wzi");
+fn an_optional_chain_flattens_its_options() {
+    let s = include_str!(
+        "fixtures/embedded/programs/check/an_optional_chain_flattens_its_options-01.wzi"
+    );
     assert_clean(&format!(
         "{s}fn f(u: Option<User>) -> String {{\n    u?.nickname ?? \"anon\"\n}}\n"
     ));
@@ -1264,7 +1272,9 @@ fn optional_chaining_flattens() {
         "{s}fn f(u: Option<User>) -> Int {{\n    u?.name?.chars()?.len() ?? 0\n}}\n"
     ));
     assert_code(
-        include_str!("fixtures/embedded/programs/check/optional_chaining_flattens-02.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/check/an_optional_chain_flattens_its_options-02.wzi"
+        ),
         "type-mismatch",
     );
 }
@@ -1375,9 +1385,9 @@ fn fn_params_do_not_escape() {
 }
 
 #[test]
-fn map_keys_restricted() {
+fn a_map_key_type_is_restricted() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/map_keys_restricted-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/a_map_key_type_is_restricted-01.wzi"),
         "map-key-type",
     );
 }
@@ -1451,9 +1461,9 @@ fn string_positions_are_not_assignable() {
 }
 
 #[test]
-fn const_cycle_rejected() {
+fn a_constant_cycle_is_refused() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/const_cycle_rejected-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/a_constant_cycle_is_refused-01.wzi"),
         "const-cycle",
     );
 }
@@ -1470,12 +1480,14 @@ fn const_must_be_compile_time() {
 }
 
 #[test]
-fn std_imports_resolve() {
+fn standard_library_imports_resolve_by_name() {
     assert_clean(include_str!(
-        "fixtures/embedded/programs/check/std_imports_resolve-01.wzi"
+        "fixtures/embedded/programs/check/standard_library_imports_resolve_by_name-01.wzi"
     ));
     assert_code(
-        include_str!("fixtures/embedded/programs/check/std_imports_resolve-02.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/check/standard_library_imports_resolve_by_name-02.wzi"
+        ),
         "unknown-module",
     );
 }
@@ -1648,9 +1660,9 @@ fn opaque_copy_contract_is_checked_at_the_declaration() {
 }
 
 #[test]
-fn main_signature_validated() {
+fn a_wrong_main_signature_is_refused() {
     assert_code(
-        include_str!("fixtures/embedded/programs/check/main_signature_validated-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/a_wrong_main_signature_is_refused-01.wzi"),
         "main-signature",
     );
 }

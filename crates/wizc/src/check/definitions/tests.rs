@@ -17,13 +17,17 @@ use crate::project;
 
 pub(super) const SOURCES: &[&str] = &[
     include_str!("../../../tests/fixtures/embedded/programs/incremental/session_edit-01.wzi"),
-    include_str!("../../../tests/fixtures/embedded/programs/vm/constants_agree-01.wzi"),
+    include_str!(
+        "../../../tests/fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"
+    ),
     include_str!(
         "../../../tests/fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"
     ),
-    include_str!("../../../tests/fixtures/embedded/programs/vm/closures_agree-01.wzi"),
     include_str!(
-        "../../../tests/fixtures/embedded/programs/effects/test_blocks_need_no_clause-01.wzi"
+        "../../../tests/fixtures/embedded/programs/vm/closures_and_their_captures_agree-01.wzi"
+    ),
+    include_str!(
+        "../../../tests/fixtures/embedded/programs/effects/a_test_block_needs_no_effect_clause-01.wzi"
     ),
     include_str!(
         "../../../tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"

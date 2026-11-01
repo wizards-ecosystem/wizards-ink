@@ -853,7 +853,7 @@ fn production_place_holes_are_refilled_before_they_are_read() {
             "../../../../tests/fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-01.wzi"
         ),
         include_str!(
-            "../../../../tests/fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"
+            "../../../../tests/fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"
         ),
     ];
     let mut takes = 0;

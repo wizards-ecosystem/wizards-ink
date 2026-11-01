@@ -223,7 +223,7 @@ fn unifier_transactions_dispose_replaced_deep_types_iteratively() {
 }
 
 #[test]
-fn unify_basics() {
+fn a_unified_variable_keeps_its_first_type() {
     let mut u = Unifier::default();
     let v = u.fresh();
     assert!(u.unify(&v, &Ty::Int).is_ok());
@@ -232,7 +232,7 @@ fn unify_basics() {
 }
 
 #[test]
-fn unify_generic_containers() {
+fn unifying_containers_binds_their_elements() {
     let mut u = Unifier::default();
     let element = u.fresh();
     let list = Ty::List(Box::new(element.clone()));
@@ -250,7 +250,7 @@ fn never_unifies_without_binding() {
 }
 
 #[test]
-fn occurs_check() {
+fn a_variable_cannot_unify_with_a_type_containing_it() {
     let mut u = Unifier::default();
     let v = u.fresh();
     let list = Ty::List(Box::new(v.clone()));

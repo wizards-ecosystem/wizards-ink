@@ -234,7 +234,7 @@ fn capabilities_reports_callable_declarations_without_widening_entry_authority()
 }
 
 #[test]
-fn every_command_works_inside_a_project() {
+fn every_command_succeeds_inside_a_project() {
     let root = project("inside");
     for args in EVERY_COMMAND {
         let output = wzi(&root, args);

@@ -186,7 +186,7 @@ fn assignment_paths_keep_diagnostic_order_on_an_ordinary_stack() {
 }
 
 #[test]
-fn items_lower() {
+fn each_item_kind_lowers_to_its_node() {
     let module = lower_ok(
         "import std.fs as files\n\nstruct Point {\n    x: Float\n    y: Float\n}\n\nenum Shape {\n    Circle(Float)\n    Empty\n}\n\nlet LIMIT = 100\n\nfn main() uses io {\n    print(\"hi\")\n}\n\ntest \"t\" {\n    assert true\n}\n",
     );
@@ -572,7 +572,7 @@ fn a_bare_import_binds_its_last_segment() {
 }
 
 #[test]
-fn method_call_shape() {
+fn a_dotted_call_lowers_to_a_method_call() {
     let module = lower_ok("fn f() {\n    let n = xs.map(double).len()\n}\n");
     let has_method_call = module
         .exprs
@@ -972,7 +972,7 @@ fn adjacent_comparisons_lower_to_one_chain() {
 }
 
 #[test]
-fn format_specs_parse() {
+fn format_specs_parse_into_their_fields() {
     assert_eq!(
         parse_format_spec("<10").unwrap(),
         FormatSpec {
@@ -1019,12 +1019,12 @@ fn format_specs_parse() {
 }
 
 #[test]
-fn bad_targets_rejected() {
+fn a_call_is_not_an_assignment_target() {
     assert!(lower_codes("fn f() {\n    f(x) = 3\n}\n").contains(&"invalid-assign-target"));
 }
 
 #[test]
-fn string_unescape() {
+fn unescape_decodes_escapes_and_doubled_braces() {
     assert_eq!(unescape("a\\nb"), "a\nb");
     assert_eq!(unescape("{{x}}"), "{x}");
     assert_eq!(unescape("\\u{41}"), "A");

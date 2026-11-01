@@ -340,7 +340,7 @@ fn ordered_hash_containers_match_a_dense_model_under_mixed_operations() {
 }
 
 #[test]
-fn formats() {
+fn format_specs_shape_rendered_values() {
     let world = World::new();
     let f = |v: &Value, s: FormatSpec| format_value(v, &s, &world);
 
@@ -507,7 +507,7 @@ fn percent_formatting_stays_in_the_finite_domain() {
 }
 
 #[test]
-fn map_insertion_order() {
+fn a_map_iterates_in_insertion_order() {
     let mut m = WzMap::default();
     let a = key(Value::str("a"));
     let b = key(Value::str("b"));
@@ -839,7 +839,7 @@ fn finite_float_order_agrees_with_equality_across_bit_classes() {
 }
 
 #[test]
-fn float_render() {
+fn floats_render_with_a_fraction_or_an_exponent() {
     assert_eq!(render_float(99.0), "99.0");
     assert_eq!(render_float(-0.0), "-0.0");
     assert_eq!(render_float(2.5), "2.5");

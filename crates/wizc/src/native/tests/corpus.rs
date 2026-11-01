@@ -260,7 +260,7 @@ fn native_enum_references_preserve_values_and_callable_constructors() {
         "",
     );
     assert_native_fixture(
-        "tests/fixtures/embedded/programs/vm/function_values_agree-01.wzi",
+        "tests/fixtures/embedded/programs/vm/first_class_functions_agree-01.wzi",
         "20\n14\n[Wrap(value: 1), Wrap(value: 2)]\n[Some(1), Some(2)]\n",
     );
     assert_native_fixture(

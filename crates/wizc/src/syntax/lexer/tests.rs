@@ -32,7 +32,7 @@ fn codes(source: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn keywords_and_idents() {
+fn keywords_and_identifiers_get_distinct_kinds() {
     assert_eq!(kinds("let count = fizzbuzz"), vec![Let, Ident, Eq, Ident]);
     assert_eq!(
         kinds("import std.fs as files"),
@@ -45,7 +45,7 @@ fn keywords_and_idents() {
 }
 
 #[test]
-fn numbers_and_dots() {
+fn a_number_takes_a_dot_only_before_a_digit() {
     assert_eq!(kinds("1_000 3.14"), vec![Int, Float]);
     assert_eq!(kinds("1..10"), vec![Int, DotDot, Int]);
     assert_eq!(kinds("1..=100"), vec![Int, DotDotEq, Int]);
@@ -70,7 +70,7 @@ fn exponents_are_floats_and_names_are_not() {
 }
 
 #[test]
-fn operators() {
+fn compound_operators_lex_as_one_token() {
     assert_eq!(
         kinds("a ?? b?.c T?"),
         vec![
@@ -92,7 +92,7 @@ fn operators() {
 }
 
 #[test]
-fn plain_string() {
+fn a_plain_string_lexes_as_open_text_close() {
     assert_eq!(
         kinds(r#""hello \n {{x}}""#),
         vec![StringOpen, StringText, StringClose]
@@ -139,7 +139,7 @@ fn a_raw_prefix_touches_its_quote() {
 }
 
 #[test]
-fn interpolation() {
+fn interpolation_holes_split_a_string_into_tokens() {
     assert_eq!(
         kinds(r#""hi {name}, {count + 1}!""#),
         vec![
@@ -161,7 +161,7 @@ fn interpolation() {
 }
 
 #[test]
-fn format_specs() {
+fn a_format_spec_is_its_own_token() {
     assert_eq!(
         kinds(r#""{price:.2}""#),
         vec![
@@ -202,7 +202,7 @@ fn nested_string_in_hole() {
 }
 
 #[test]
-fn braces_inside_hole() {
+fn braces_inside_a_hole_stay_code() {
     assert_eq!(
         kinds(r#""{if x { 1 } else { 2 }}""#),
         vec![
@@ -224,7 +224,7 @@ fn braces_inside_hole() {
 }
 
 #[test]
-fn reserved_tokens_diagnose() {
+fn closed_syntax_gets_its_teaching_diagnostic() {
     assert_eq!(codes("x++"), vec!["no-increment"]);
     assert_eq!(codes("x--"), vec!["no-decrement"]);
     assert_eq!(codes("let x = 1;"), vec!["no-semicolons"]);
@@ -354,14 +354,14 @@ fn bit_operators_and_radix_literals_lex() {
 }
 
 #[test]
-fn string_errors() {
+fn bad_strings_get_their_own_diagnostics() {
     assert_eq!(codes(r#""\q""#), vec!["invalid-escape"]);
     assert_eq!(codes("\"open\n"), vec!["unterminated-string"]);
     assert_eq!(codes(r#""a } b""#), vec!["stray-brace"]);
 }
 
 #[test]
-fn comments() {
+fn comments_lex_as_their_own_kinds() {
     let lexed = lex("// note\n/// doc\nfn");
     let kinds: Vec<_> = lexed.tokens.iter().map(|token| token.kind).collect();
     assert!(kinds.contains(&Comment));
