@@ -1953,3 +1953,28 @@ fn documentation_is_produced_for_a_program_with_only_warnings() {
     let refused = wzi(&root, &["doc"]);
     assert!(!refused.status.success(), "{}", combined_output(&refused));
 }
+
+#[test]
+fn authority_transition_refuses_a_directory_as_the_source_file() {
+    let root = project("transition-directory");
+    let output = wzi(
+        &root,
+        &[
+            "authority-transition",
+            ".",
+            "src/main.wzi",
+            "--before-line",
+            "1",
+            "--before-column",
+            "1",
+            "--after-line",
+            "1",
+            "--after-column",
+            "1",
+        ],
+    );
+    assert!(!output.status.success());
+    let text = combined_output(&output);
+    assert!(text.contains("is not a source file"), "{text}");
+    assert!(!text.contains("compiler-invalidated"), "{text}");
+}

@@ -10,8 +10,8 @@ use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, Com
 use wizc::project;
 
 use super::{
-    Format, compiler, exit_code, fail, fail_request, open_session, open_session_with_request,
-    queries, report_diagnostics,
+    Failure, Format, compiler, exit_code, fail, fail_request, open_session,
+    open_session_with_request, queries, report_diagnostics,
 };
 
 pub(super) fn authority_transition(
@@ -23,6 +23,15 @@ pub(super) fn authority_transition(
 ) -> ExitCode {
     let request = CompilerRequest::new(CompilerProfile::default());
     let format = Format::of(json);
+    if file.is_dir() {
+        return fail(
+            format,
+            Failure::Message {
+                code: "not-a-source-file",
+                message: format!("{} is not a source file", file.display()),
+            },
+        );
+    }
     let prepared = (|| {
         let mut session = open_session_with_request(&request, Some(file))?;
         let file = project::module_path_text_with_request(&request, file)?;
