@@ -1,8 +1,8 @@
 use super::*;
 
+use crate::api::retirement::{RetireWithRequest, retire_location};
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
-
-use super::super::retirement::retire_location;
+use crate::project;
 
 const QUERIES: &str = include_str!("../../../tests/fixtures/embedded/programs/queries/nth-01.wzi");
 const HOLES: &str = include_str!("../../../tests/fixtures/embedded/programs/holes/session-01.wzi");

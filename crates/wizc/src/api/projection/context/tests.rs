@@ -35,9 +35,7 @@ fn main() uses io {
 const TYPED_HOLE_SITE: &str =
     include_str!("../../../../../../examples/site/diagnostics/typed_hole.wzi");
 
-/// What `contextFor` must report at a position, written from the program text:
-/// each linear binding in scope with its ownership, and each cleanup obligation.
-/// `None` expects ownership left unknown by a mark the program has.
+/// Each linear binding and cleanup obligation at a position; `None` expects a mark leaves them unknown.
 type Expected<'text> = Option<(
     &'text [(&'text str, BindingOwnership)],
     &'text [(&'text str, CleanupKind)],
@@ -66,10 +64,7 @@ fn enclosing_function(session: &Session, index: usize, offset: u32) -> FnId {
     FnId(id as u32)
 }
 
-/// `contextFor` at `offset` against the program it describes, which has a
-/// `???` there (written, or inserted the way the query probes): authority from
-/// the enclosing function's row of the summary spine, and ownership and cleanup
-/// as `expected` states them.
+/// `contextFor` at a written or probed `???` against the enclosing row of the summary spine and `expected`.
 fn assert_context_agrees(
     session: &Session,
     file: &str,
@@ -345,8 +340,6 @@ fn context_agrees_with_the_summary_spine_and_the_linear_checker_on_the_typed_hol
     }
 }
 
-/// The rehearsal module whole, cut off where `prefixTypability` reads it,
-/// and completed by that query's witness.
 #[test]
 fn context_agrees_with_the_summary_spine_and_the_linear_checker_on_the_truncated_rehearsal_module()
 {

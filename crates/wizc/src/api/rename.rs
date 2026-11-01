@@ -787,22 +787,6 @@ fn failure(budget: &dyn Budget, code: &'static str, message: &str) -> RenameErro
     }
 }
 
-fn insert_canonical(
-    budget: &dyn Budget,
-    changes: &mut HashMap<Identity, String>,
-    capacity: &mut u64,
-    identity: Identity,
-    name: &str,
-    class: NameClass,
-) -> Result<(), CompilerError> {
-    if !is_canonical_in(budget, name, class)?
-        && let Some(canonical) = canonicalize_in(budget, name, class)?
-    {
-        insert_change(budget, changes, capacity, identity, canonical)?;
-    }
-    Ok(())
-}
-
 fn order_changes<'changes>(
     budget: &dyn Budget,
     changes: &'changes HashMap<Identity, String>,
@@ -819,6 +803,22 @@ fn order_changes<'changes>(
             .ok_or_else(|| budget.overflow_error())?,
     )?;
     ordered.sort_by_key(|(identity, _)| identity_key(**identity));
+    Ok(())
+}
+
+fn insert_canonical(
+    budget: &dyn Budget,
+    changes: &mut HashMap<Identity, String>,
+    capacity: &mut u64,
+    identity: Identity,
+    name: &str,
+    class: NameClass,
+) -> Result<(), CompilerError> {
+    if !is_canonical_in(budget, name, class)?
+        && let Some(canonical) = canonicalize_in(budget, name, class)?
+    {
+        insert_change(budget, changes, capacity, identity, canonical)?;
+    }
     Ok(())
 }
 

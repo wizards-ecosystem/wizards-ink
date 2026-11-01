@@ -1,13 +1,12 @@
 use std::collections::HashSet;
 
 use crate::api::retirement::retire_symbol;
-use crate::api::{
-    IndexKind, MapPlaceProjection, MemberQualifier, Symbol, SymbolKind, TraitSet, ValueDef,
-    index_projection_in, module_id,
-};
+use crate::api::{MapPlaceProjection, MemberQualifier, Symbol, SymbolKind, module_id};
 use crate::ast::{self, ExprId};
+use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, ModuleId, Row, StructId, Ty};
-use crate::check::world::{ReceiverUse, TypeDef};
+use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
+use crate::check::{IndexKind, index_projection_in};
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner,
     admit_collection_growth, copy_owned_text, finish_collection, push_prepaid, reserve_set,

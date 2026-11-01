@@ -11,14 +11,21 @@ mod texts;
 pub(super) use members::{finish_members, finish_qualifier_members, sort_member_names};
 pub(super) use symbols::append_symbol;
 
+use crate::api::positions::Index;
+use crate::api::{
+    FnEffects, HoleAt, HoleContext, Hover, Location, ProgramView, Session, StructId, Symbol,
+};
+use crate::ast::{self, ExprId};
+use crate::check::CallTarget;
+use crate::check::types::Ty;
 use crate::check::types::{TypeNames, display_for_parent_in as materialize_display};
+use crate::check::world::ReceiverUse;
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
     TEXT_RETIREMENT_WORK, finish_collection, push_prepaid, retire_collection,
 };
-
-use super::positions::Index;
-use super::*;
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::span::Span;
 
 pub(super) struct Projection<'session, 'request> {
     session: ProgramView<'session>,
@@ -29,26 +36,12 @@ pub(super) struct Projection<'session, 'request> {
 }
 
 impl<'session, 'request> Projection<'session, 'request> {
-    pub(super) fn new(session: &'session Session, request: &'request CompilerRequest) -> Self {
-        Self {
-            session: session.view(),
-            request,
-            positions: Vec::new(),
-            positions_capacity: 0,
-            admitted: std::cell::Cell::new(false),
-        }
-    }
-
     pub(super) fn run<T>(
         session: &'session Session,
         request: &'request CompilerRequest,
         work: impl FnOnce(&mut Self) -> Result<T, CompilerError>,
     ) -> Result<T, CompilerError> {
-        let mut projection = Self::new(session, request);
-        let result = projection
-            .admit_program()
-            .and_then(|()| work(&mut projection));
-        projection.finish(result)
+        Self::run_view(session.view(), request, work)
     }
 
     pub(super) fn run_view<T>(
@@ -56,13 +49,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         request: &'request CompilerRequest,
         work: impl FnOnce(&mut Self) -> Result<T, CompilerError>,
     ) -> Result<T, CompilerError> {
-        let mut projection = Self {
-            session: view,
-            request,
-            positions: Vec::new(),
-            positions_capacity: 0,
-            admitted: std::cell::Cell::new(false),
-        };
+        let mut projection = Self::new(view, request);
         let result = projection
             .admit_program()
             .and_then(|()| work(&mut projection));
@@ -118,21 +105,18 @@ impl<'session, 'request> Projection<'session, 'request> {
                 .at(meter, offset)
                 .map(|item| item.map(ExprId));
         }
-        let mut best: Option<(ExprId, u32)> = None;
-        for (item, expr) in module.exprs.iter().enumerate() {
-            meter.work(1)?;
-            let span = expr.span;
-            if span.start > offset || span.end < offset || span.end == span.start {
-                continue;
-            }
-            let width = span.end - span.start;
-            if best.is_none_or(|(_, best_width)| width <= best_width) {
-                let item = u32::try_from(item).map_err(|_| meter.overflow_error())?;
-                best = Some((ExprId(item), width));
-            }
+        let item = narrowest_at(meter, module.exprs.iter().map(|expr| expr.span), offset)?;
+        Ok(item.map(ExprId))
+    }
+
+    fn new(view: ProgramView<'session>, request: &'request CompilerRequest) -> Self {
+        Self {
+            session: view,
+            request,
+            positions: Vec::new(),
+            positions_capacity: 0,
+            admitted: std::cell::Cell::new(false),
         }
-        meter.poll()?;
-        Ok(best.map(|(id, _)| id))
     }
 
     fn admit_program(&self) -> Result<(), CompilerError> {
@@ -157,21 +141,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                 .at(meter, offset)
                 .map(|item| item.map(ast::PatId));
         }
-        let mut best: Option<(ast::PatId, u32)> = None;
-        for (item, pat) in module.pats.iter().enumerate() {
-            meter.work(1)?;
-            let span = pat.span;
-            if span.start > offset || span.end < offset || span.end == span.start {
-                continue;
-            }
-            let width = span.end - span.start;
-            if best.is_none_or(|(_, best_width)| width <= best_width) {
-                let item = u32::try_from(item).map_err(|_| meter.overflow_error())?;
-                best = Some((ast::PatId(item), width));
-            }
-        }
-        meter.poll()?;
-        Ok(best.map(|(id, _)| id))
+        let item = narrowest_at(meter, module.pats.iter().map(|pat| pat.span), offset)?;
+        Ok(item.map(ast::PatId))
     }
 
     fn callee_at(&self, index: usize, offset: u32) -> Result<Option<CallTarget>, CompilerError> {
@@ -521,6 +492,27 @@ pub(super) fn finish_scalar_buffer<T, U>(
     finish_collection(budget, values, capacity != 0, result, |_, _| Ok(()))
 }
 
+fn narrowest_at(
+    budget: &dyn Budget,
+    spans: impl Iterator<Item = Span>,
+    offset: u32,
+) -> Result<Option<u32>, CompilerError> {
+    let mut best: Option<(u32, u32)> = None;
+    for (item, span) in spans.enumerate() {
+        budget.work(1)?;
+        if span.start > offset || span.end < offset || span.end == span.start {
+            continue;
+        }
+        let width = span.end - span.start;
+        if best.is_none_or(|(_, best_width)| width <= best_width) {
+            let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
+            best = Some((item, width));
+        }
+    }
+    budget.poll()?;
+    Ok(best.map(|(item, _)| item))
+}
+
 fn instantiate_owned_ty(
     budget: &dyn Budget,
     ty: &Ty,
@@ -565,91 +557,11 @@ fn type_retirement_work(
                 }
             }
         }
-        let containers = match ty {
-            Ty::Tuple(_)
-            | Ty::Struct(_, _)
-            | Ty::Enum(_, _)
-            | Ty::List(_)
-            | Ty::Set(_)
-            | Ty::Deque(_)
-            | Ty::Heap(_)
-            | Ty::Task(_)
-            | Ty::Chan(_) => 1,
-            Ty::Map(_, _) => 2,
-            Ty::Fn(_, _, row) => 2 + row.retirement_work() as u64,
-            Ty::Error
-            | Ty::Never
-            | Ty::Int
-            | Ty::Float
-            | Ty::Fixed(_)
-            | Ty::Raw(_)
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Bytes
-            | Ty::Param(_)
-            | Ty::Var(_) => 0,
-        };
+        let containers = ty_containers(ty);
         retirement = retirement
             .checked_add(1 + containers)
             .ok_or_else(|| budget.overflow_error())?;
-        match ty {
-            Ty::Tuple(values) | Ty::Struct(_, values) | Ty::Enum(_, values) => {
-                for value in values.iter().rev() {
-                    budget.work(1)?;
-                    push_slot(budget, &mut pending, &mut capacity, (value, substitute))?;
-                }
-            }
-            Ty::List(value)
-            | Ty::Set(value)
-            | Ty::Deque(value)
-            | Ty::Heap(value)
-            | Ty::Task(value)
-            | Ty::Chan(value) => {
-                push_slot(
-                    budget,
-                    &mut pending,
-                    &mut capacity,
-                    (value.as_ref(), substitute),
-                )?;
-            }
-            Ty::Map(key, value) => {
-                push_slot(
-                    budget,
-                    &mut pending,
-                    &mut capacity,
-                    (value.as_ref(), substitute),
-                )?;
-                push_slot(
-                    budget,
-                    &mut pending,
-                    &mut capacity,
-                    (key.as_ref(), substitute),
-                )?;
-            }
-            Ty::Fn(parameters, result, _) => {
-                push_slot(
-                    budget,
-                    &mut pending,
-                    &mut capacity,
-                    (result.as_ref(), substitute),
-                )?;
-                for parameter in parameters.iter().rev() {
-                    budget.work(1)?;
-                    push_slot(budget, &mut pending, &mut capacity, (parameter, substitute))?;
-                }
-            }
-            Ty::Error
-            | Ty::Never
-            | Ty::Int
-            | Ty::Float
-            | Ty::Fixed(_)
-            | Ty::Raw(_)
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Bytes
-            | Ty::Param(_)
-            | Ty::Var(_) => {}
-        }
+        push_ty_children(budget, ty, substitute, &mut pending, &mut capacity)?;
     }
     retire_collection(budget, std::iter::empty::<()>(), capacity != 0, |_, _| {
         Ok(())
@@ -663,6 +575,81 @@ fn pop_slot<T>(budget: &dyn Budget, values: &mut Vec<T>) -> Result<Option<T>, Co
     }
     budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
     Ok(values.pop())
+}
+
+fn ty_containers(ty: &Ty) -> u64 {
+    match ty {
+        Ty::Tuple(_)
+        | Ty::Struct(_, _)
+        | Ty::Enum(_, _)
+        | Ty::List(_)
+        | Ty::Set(_)
+        | Ty::Deque(_)
+        | Ty::Heap(_)
+        | Ty::Task(_)
+        | Ty::Chan(_) => 1,
+        Ty::Map(_, _) => 2,
+        Ty::Fn(_, _, row) => 2 + row.retirement_work() as u64,
+        Ty::Error
+        | Ty::Never
+        | Ty::Int
+        | Ty::Float
+        | Ty::Fixed(_)
+        | Ty::Raw(_)
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes
+        | Ty::Param(_)
+        | Ty::Var(_) => 0,
+    }
+}
+
+fn push_ty_children<'ty>(
+    budget: &dyn Budget,
+    ty: &'ty Ty,
+    substitute: bool,
+    pending: &mut Vec<(&'ty Ty, bool)>,
+    capacity: &mut u64,
+) -> Result<(), CompilerError> {
+    match ty {
+        Ty::Tuple(values) | Ty::Struct(_, values) | Ty::Enum(_, values) => {
+            for value in values.iter().rev() {
+                budget.work(1)?;
+                push_slot(budget, pending, capacity, (value, substitute))?;
+            }
+        }
+        Ty::List(value)
+        | Ty::Set(value)
+        | Ty::Deque(value)
+        | Ty::Heap(value)
+        | Ty::Task(value)
+        | Ty::Chan(value) => {
+            push_slot(budget, pending, capacity, (value.as_ref(), substitute))?;
+        }
+        Ty::Map(key, value) => {
+            push_slot(budget, pending, capacity, (value.as_ref(), substitute))?;
+            push_slot(budget, pending, capacity, (key.as_ref(), substitute))?;
+        }
+        Ty::Fn(parameters, result, _) => {
+            push_slot(budget, pending, capacity, (result.as_ref(), substitute))?;
+            for parameter in parameters.iter().rev() {
+                budget.work(1)?;
+                push_slot(budget, pending, capacity, (parameter, substitute))?;
+            }
+        }
+        Ty::Error
+        | Ty::Never
+        | Ty::Int
+        | Ty::Float
+        | Ty::Fixed(_)
+        | Ty::Raw(_)
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes
+        | Ty::Param(_)
+        | Ty::Var(_) => {}
+    }
+    Ok(())
 }
 
 fn display_owned_type(

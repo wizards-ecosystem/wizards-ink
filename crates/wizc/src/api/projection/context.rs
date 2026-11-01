@@ -1,10 +1,19 @@
 //! The revision-bound position facts `contextFor` carries beside the hole.
 
 use crate::api::retirement::retire_callable;
+use crate::api::{
+    AuthorityInScope, BindingOwnership, CleanupInScope, CleanupKind, CleanupObligation, FactState,
+    OwnedBinding, OwnershipInScope, ProgramView, SuspensionAt, SuspensionState, module_id,
+};
+use crate::ast::{self, ExprId};
 use crate::check::linear::{self, ObservedOwnership};
+use crate::check::types::{FnId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, push_prepaid};
 use crate::compiler_control::materialize::{admit_aggregate_owner, copy_owned_text};
+use crate::span::Span;
 
-use super::*;
+use super::Projection;
 
 const OUTSIDE_BODY: &str = "the position is not inside a function or test body";
 const PROGRAM_ERRORS: &str = "a mark in the program leaves linear checking incomplete";
@@ -155,26 +164,8 @@ impl Projection<'_, '_> {
                     Some(id) => self.show_fn(id, &observed.ty)?,
                     None => self.show(&observed.ty)?,
                 };
-                let ownership = match observed.ownership {
-                    ObservedOwnership::Live => BindingOwnership::Live,
-                    ObservedOwnership::PartiallyMoved => BindingOwnership::PartiallyMoved,
-                    ObservedOwnership::Moved => BindingOwnership::Moved,
-                    ObservedOwnership::MaybeMoved => BindingOwnership::MaybeMoved,
-                    ObservedOwnership::Borrowed => BindingOwnership::Borrowed,
-                };
-                let cleanup = match observed.ownership {
-                    ObservedOwnership::Live => Some(match &observed.ty {
-                        Ty::Struct(id, _)
-                            if self.session.checked.world.struct_info(*id).resource =>
-                        {
-                            CleanupKind::Close
-                        }
-                        _ => CleanupKind::Structural,
-                    }),
-                    ObservedOwnership::PartiallyMoved => Some(CleanupKind::Structural),
-                    ObservedOwnership::MaybeMoved => Some(CleanupKind::Conditional),
-                    ObservedOwnership::Moved | ObservedOwnership::Borrowed => None,
-                };
+                let ownership = binding_ownership(observed.ownership);
+                let cleanup = self.cleanup_kind(observed);
                 if let Some(cleanup) = cleanup {
                     conditional |= cleanup == CleanupKind::Conditional;
                     admit_aggregate_owner(meter)?;
@@ -279,6 +270,20 @@ impl Projection<'_, '_> {
         })?;
         Ok(marked)
     }
+
+    fn cleanup_kind(&self, observed: &linear::ObservedBinding) -> Option<CleanupKind> {
+        match observed.ownership {
+            ObservedOwnership::Live => Some(match &observed.ty {
+                Ty::Struct(id, _) if self.session.checked.world.struct_info(*id).resource => {
+                    CleanupKind::Close
+                }
+                _ => CleanupKind::Structural,
+            }),
+            ObservedOwnership::PartiallyMoved => Some(CleanupKind::Structural),
+            ObservedOwnership::MaybeMoved => Some(CleanupKind::Conditional),
+            ObservedOwnership::Moved | ObservedOwnership::Borrowed => None,
+        }
+    }
 }
 
 /// The item and body spans of the function or test around `offset`.
@@ -342,6 +347,16 @@ fn body_owner(
     }
     budget.poll()?;
     Ok(best)
+}
+
+fn binding_ownership(observed: ObservedOwnership) -> BindingOwnership {
+    match observed {
+        ObservedOwnership::Live => BindingOwnership::Live,
+        ObservedOwnership::PartiallyMoved => BindingOwnership::PartiallyMoved,
+        ObservedOwnership::Moved => BindingOwnership::Moved,
+        ObservedOwnership::MaybeMoved => BindingOwnership::MaybeMoved,
+        ObservedOwnership::Borrowed => BindingOwnership::Borrowed,
+    }
 }
 
 #[cfg(test)]

@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use crate::api::positions::{Columns, Index};
 use crate::api::retirement::retire_definition;
-use crate::api::{Definition, HoleContext, Location, PatRes, module_id};
+use crate::api::{Definition, HoleContext, Location, module_id};
 use crate::ast;
 use crate::check::types::{FnId, ModuleId, StructId, Ty, WithParams};
-use crate::check::{CallTarget, NameRes};
+use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,

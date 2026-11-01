@@ -153,20 +153,20 @@ impl Projection<'_, '_> {
             add_len(meter, &mut bytes, 8)?;
         }
         meter.sort(u64_len(meter, declarations.len())?, bytes)?;
-        declarations.sort_by(|a, b| {
+        declarations.sort_by(|left, right| {
             (
-                &a.module,
-                &a.declared_at.file,
-                a.declared_at.span.start,
-                a.declared_at.span.end,
-                &a.name,
+                &left.module,
+                &left.declared_at.file,
+                left.declared_at.span.start,
+                left.declared_at.span.end,
+                &left.name,
             )
                 .cmp(&(
-                    &b.module,
-                    &b.declared_at.file,
-                    b.declared_at.span.start,
-                    b.declared_at.span.end,
-                    &b.name,
+                    &right.module,
+                    &right.declared_at.file,
+                    right.declared_at.span.start,
+                    right.declared_at.span.end,
+                    &right.name,
                 ))
         });
         admit_aggregate_owner(meter)?;
@@ -379,7 +379,7 @@ impl Projection<'_, '_> {
             add_len(meter, &mut bytes, row.effect.len())?;
         }
         meter.sort(u64_len(meter, rows.len())?, bytes)?;
-        rows.sort_by(|a, b| a.effect.cmp(&b.effect));
+        rows.sort_by(|left, right| left.effect.cmp(&right.effect));
         Ok(rows)
     }
 }

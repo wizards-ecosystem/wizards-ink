@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use crate::api::retirement::retire_symbol;
-use crate::api::{Symbol, SymbolKind, ValueDef, module_id};
-use crate::check::types::{EnumId, FnId, WithParams};
-use crate::check::world::TypeDef;
+use crate::api::{Symbol, SymbolKind, module_id};
+use crate::check::types::{EnumId, FnId, ModuleId, WithParams};
+use crate::check::world::{TypeDef, ValueDef};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
     copy_owned_text, push_prepaid, reserve_set, retire_collection, retire_text, text_eq, u64_len,
@@ -218,6 +218,68 @@ impl Projection<'_, '_> {
     ) -> Result<Vec<Symbol>, CompilerError> {
         let meter = self.request.control();
         let module = module_id(index);
+        let mut output = Vec::new();
+        let mut output_capacity = 0;
+        self.push_binding_symbols(index, offset, &mut output, &mut output_capacity)?;
+        let info = self.session.checked.world.module(module);
+        for (name, definition) in &info.values {
+            meter.work(1)?;
+            if crate::check::world::is_anonymous(name) {
+                continue;
+            }
+            let symbol = self.value_symbol(name, definition)?;
+            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+        }
+
+        self.push_variant_symbols(module, &mut output, &mut output_capacity)?;
+        for (name, definition) in &self.session.checked.world.prelude_values {
+            meter.work(1)?;
+            if matches!(definition, ValueDef::Variant(_, _)) {
+                continue;
+            }
+            let symbol = self.value_symbol(name, definition)?;
+            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+        }
+        for (name, functions) in &self.session.checked.world.prelude_fns {
+            meter.work(1)?;
+            let symbol = self.function_value_symbol(name, functions)?;
+            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+        }
+        for (name, definition) in &info.types {
+            meter.work(1)?;
+            if crate::check::world::is_anonymous(name) {
+                continue;
+            }
+            let symbol = self.type_symbol(name, *definition)?;
+            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+        }
+        for name in crate::check::world::RESERVED_TYPE_NAMES {
+            meter.work(1)?;
+            let kind = if matches!(*name, "Option" | "Result" | "ParseError" | "Desc") {
+                SymbolKind::Enum
+            } else {
+                SymbolKind::Struct
+            };
+            let symbol = named_symbol(meter, name, kind)?;
+            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+        }
+        for name in info.imports.keys() {
+            meter.work(1)?;
+            let symbol = named_symbol(meter, name, SymbolKind::Module)?;
+            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+        }
+        let output = dedup_symbols(meter, output)?;
+        sort_symbols(meter, output)
+    }
+
+    fn push_binding_symbols(
+        &mut self,
+        index: usize,
+        offset: u32,
+        output: &mut Vec<Symbol>,
+        output_capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        let meter = self.request.control();
         let tables = &self.session.checked.module_tables[index];
         let mut visible = Vec::new();
         let mut visible_capacity = 0;
@@ -239,8 +301,6 @@ impl Projection<'_, '_> {
         )?;
         visible.sort_by_key(|binding| binding.over.end - binding.over.start);
 
-        let mut output = Vec::new();
-        let mut output_capacity = 0;
         for binding in &visible {
             meter.work(1)?;
             let callable = self.type_callable(&binding.ty)?;
@@ -260,19 +320,19 @@ impl Projection<'_, '_> {
                 callable,
                 declared_at: Some(declared_at),
             };
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_prepaid(meter, output, output_capacity, symbol)?;
         }
-        retire_scalar_collection(meter, &visible)?;
-        let info = self.session.checked.world.module(module);
-        for (name, definition) in &info.values {
-            meter.work(1)?;
-            if crate::check::world::is_anonymous(name) {
-                continue;
-            }
-            let symbol = self.value_symbol(name, definition)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
-        }
+        retire_scalar_collection(meter, &visible)
+    }
 
+    fn push_variant_symbols(
+        &mut self,
+        module: ModuleId,
+        output: &mut Vec<Symbol>,
+        output_capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        let meter = self.request.control();
+        let info = self.session.checked.world.module(module);
         let mut variant_names = Vec::new();
         let mut variant_capacity = 0;
         let mut variant_key_bytes = 0u64;
@@ -315,77 +375,11 @@ impl Projection<'_, '_> {
             previous = Some(*name);
             let symbol = match self.bare_variant(module, name)? {
                 Some((id, variant)) => self.variant_symbol(name, id, variant)?,
-                None => {
-                    admit_aggregate_owner(meter)?;
-                    Symbol {
-                        name: copy_owned_text(meter, name)?,
-                        kind: SymbolKind::Variant,
-                        ty: None,
-                        assignable: false,
-                        required: Vec::new(),
-                        callable: None,
-                        declared_at: None,
-                    }
-                }
+                None => named_symbol(meter, name, SymbolKind::Variant)?,
             };
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
+            push_prepaid(meter, output, output_capacity, symbol)?;
         }
-        retire_scalar_collection(meter, &variant_names)?;
-        for (name, definition) in &self.session.checked.world.prelude_values {
-            meter.work(1)?;
-            if matches!(definition, ValueDef::Variant(_, _)) {
-                continue;
-            }
-            let symbol = self.value_symbol(name, definition)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
-        }
-        for (name, functions) in &self.session.checked.world.prelude_fns {
-            meter.work(1)?;
-            let symbol = self.function_value_symbol(name, functions)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
-        }
-        for (name, definition) in &info.types {
-            meter.work(1)?;
-            if crate::check::world::is_anonymous(name) {
-                continue;
-            }
-            let symbol = self.type_symbol(name, *definition)?;
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
-        }
-        for name in crate::check::world::RESERVED_TYPE_NAMES {
-            meter.work(1)?;
-            admit_aggregate_owner(meter)?;
-            let symbol = Symbol {
-                name: copy_owned_text(meter, name)?,
-                kind: if matches!(*name, "Option" | "Result" | "ParseError" | "Desc") {
-                    SymbolKind::Enum
-                } else {
-                    SymbolKind::Struct
-                },
-                ty: None,
-                assignable: false,
-                required: Vec::new(),
-                callable: None,
-                declared_at: None,
-            };
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
-        }
-        for name in info.imports.keys() {
-            meter.work(1)?;
-            admit_aggregate_owner(meter)?;
-            let symbol = Symbol {
-                name: copy_owned_text(meter, name)?,
-                kind: SymbolKind::Module,
-                ty: None,
-                assignable: false,
-                required: Vec::new(),
-                callable: None,
-                declared_at: None,
-            };
-            push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
-        }
-        let output = dedup_symbols(meter, output)?;
-        sort_symbols(meter, output)
+        retire_scalar_collection(meter, &variant_names)
     }
 
     fn function_value_symbol(
@@ -606,4 +600,21 @@ pub(super) fn symbol_hash_bytes(
             .ok_or_else(|| budget.overflow_error())?;
     }
     Ok(total)
+}
+
+fn named_symbol(
+    budget: &dyn Budget,
+    name: &str,
+    kind: SymbolKind,
+) -> Result<Symbol, CompilerError> {
+    admit_aggregate_owner(budget)?;
+    Ok(Symbol {
+        name: copy_owned_text(budget, name)?,
+        kind,
+        ty: None,
+        assignable: false,
+        required: Vec::new(),
+        callable: None,
+        declared_at: None,
+    })
 }

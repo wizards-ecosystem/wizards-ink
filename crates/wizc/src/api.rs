@@ -48,12 +48,9 @@ use std::sync::Arc;
 
 use crate::RootDatabase;
 use crate::ast::{self, ExprId};
-use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty};
-use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
-use crate::check::{
-    CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes, index_projection_in,
-};
+use crate::check::world::{ReceiverUse, TypeDef};
+use crate::check::{CaptureSource, Checked, NameRes};
 use crate::compiler_control::materialize::{
     Budget, OwnedText, admit_aggregate_owner, finish_owned, format_owned_text,
     retire_aggregate_owner, retire_owned_text, retire_text, text_eq, u64_len,

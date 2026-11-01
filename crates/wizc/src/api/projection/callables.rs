@@ -1,6 +1,7 @@
-use crate::api::{CallableFacts, CaptureOrigin, ValueDef, module_id};
+use crate::api::{CallableFacts, CaptureOrigin, module_id};
 use crate::ast;
 use crate::check::types::{FnId, Row, Ty};
+use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, copy_owned_text, format_owned_text, push_prepaid, text_eq,
@@ -74,9 +75,7 @@ impl Projection<'_, '_> {
         })
     }
 
-    /// What a value of function type is known to do: its type's row bounds a
-    /// call, and the value it holds is not known, so neither is what it
-    /// captured.
+    /// A function value's row bounds a call; what it holds and captured is unknown.
     pub(super) fn type_callable(&self, ty: &Ty) -> Result<Option<CallableFacts>, CompilerError> {
         let meter = self.meter();
         meter.work(1)?;

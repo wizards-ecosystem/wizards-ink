@@ -74,8 +74,8 @@ impl DeclarationBoundary {
     fn step(&self) -> Result<(), CompilerError> {
         let call = self.calls.get() + 1;
         self.calls.set(call);
-        if let Some((at, stop)) = self.stop
-            && call == at
+        if let Some((target, stop)) = self.stop
+            && call == target
         {
             match stop {
                 InsertionStop::Error => {
@@ -1049,17 +1049,17 @@ fn scalar_set_shell_and_members_have_exact_and_abnormal_boundaries() {
 fn nonempty_rename_replays_at_its_exact_measured_limits() {
     let session = complete_virtual_session();
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = session
+    let change = session
         .rename_with_request(&measured, "a.wzi", 3, "renamed")
         .unwrap();
     let usage = measured.usage();
     measured.try_publish().unwrap();
 
-    assert_eq!(expected.edits.len(), 1);
-    assert_eq!(expected.edits[0].file, "a.wzi");
-    assert_eq!(expected.edits[0].edits.len(), 1);
-    assert_eq!(expected.edits[0].edits[0].replacement, "renamed");
-    assert!(expected.renames.is_empty());
+    assert_eq!(change.edits.len(), 1);
+    assert_eq!(change.edits[0].file, "a.wzi");
+    assert_eq!(change.edits[0].edits.len(), 1);
+    assert_eq!(change.edits[0].edits[0].replacement, "renamed");
+    assert!(change.renames.is_empty());
 
     let session = complete_virtual_session();
     let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
@@ -1069,10 +1069,10 @@ fn nonempty_rename_replays_at_its_exact_measured_limits() {
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
 
-    assert_eq!(replayed.edits.len(), expected.edits.len());
-    assert_eq!(replayed.edits[0].file, expected.edits[0].file);
-    assert_eq!(replayed.edits[0].edits, expected.edits[0].edits);
-    assert_eq!(replayed.renames.len(), expected.renames.len());
+    assert_eq!(replayed.edits.len(), change.edits.len());
+    assert_eq!(replayed.edits[0].file, change.edits[0].file);
+    assert_eq!(replayed.edits[0].edits, change.edits[0].edits);
+    assert_eq!(replayed.renames.len(), change.renames.len());
 }
 
 #[test]
@@ -1304,7 +1304,7 @@ fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
         );
         assert_eq!(run(&meter).is_ok(), succeeds);
     }
-    for at in 1..=measured.calls.get() {
+    for target in 1..=measured.calls.get() {
         for stop in [
             InsertionStop::Error,
             InsertionStop::Cancel,
@@ -1313,13 +1313,13 @@ fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
             let meter = DeclarationBoundary {
                 control: CompilerControl::new(CompilerProfile::default()),
                 calls: Cell::new(0),
-                stop: Some((at, stop)),
+                stop: Some((target, stop)),
             };
             let result = catch_unwind(AssertUnwindSafe(|| run(&meter)));
             if matches!(stop, InsertionStop::Panic) {
-                assert!(result.is_err(), "at {at}");
+                assert!(result.is_err(), "target {target}");
             } else {
-                assert!(result.unwrap().is_err(), "at {at}");
+                assert!(result.unwrap().is_err(), "target {target}");
                 let usage = meter.control.usage();
                 assert!(meter.control.charge_work(1).is_err());
                 assert_eq!(meter.control.usage(), usage);
@@ -1412,8 +1412,8 @@ fn a_type_named_like_a_derived_trait_leaves_bounds_alone() {
 #[test]
 fn a_requirement_renames_with_its_implementations_and_their_calls() {
     let session = session_of(&[("main", REQUIREMENT)]);
-    let expected = REQUIREMENT.replace("describe(", "render(");
-    assert_eq!(expected.matches("render(").count(), 6);
+    let renamed_source = REQUIREMENT.replace("describe(", "render(");
+    assert_eq!(renamed_source.matches("render(").count(), 6);
     for needle in [
         "describe(value: Self",
         "describe(label: Label",
@@ -1421,7 +1421,7 @@ fn a_requirement_renames_with_its_implementations_and_their_calls() {
     ] {
         assert_eq!(
             renamed(&session, "main.wzi", needle, "render"),
-            std::slice::from_ref(&expected),
+            std::slice::from_ref(&renamed_source),
             "from {needle}"
         );
     }

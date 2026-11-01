@@ -1,8 +1,11 @@
-use crate::api::{CallableFacts, Hover, Location, PatRes, ValueDef, module_id, narrower};
+use crate::api::{CallableFacts, Hover, Location, module_id, narrower};
+use crate::ast::ExprId;
 use crate::check::effects::EffectSet;
-use crate::check::types::{EnumId, FnId, ModuleId, Ty, TypeNames, WithParams};
-use crate::check::world::{RequirementNames, TypeDef};
-use crate::check::{CallTarget, NameRes};
+use crate::check::types::{
+    EnumId, FnId, InterfaceId, ModuleId, StructId, Ty, TypeNames, WithParams,
+};
+use crate::check::world::{RequirementNames, TypeDef, ValueDef};
+use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, append_owned_text, copy_owned_text, format_owned_text, text_eq,
@@ -347,27 +350,37 @@ impl Projection<'_, '_> {
         let Some((_, payload)) = info.variants.get(variant as usize) else {
             return Err(meter.stop_error(CompilerError::Invalidated));
         };
-        let mut result = String::new();
-        let mut result_capacity = 0;
-        append_owned_text(meter, &mut result, &mut result_capacity, &info.name)?;
+        let mut result_type = String::new();
+        let mut result_type_capacity = 0;
+        append_owned_text(
+            meter,
+            &mut result_type,
+            &mut result_type_capacity,
+            &info.name,
+        )?;
         if generic_result && info.generics != 0 {
-            append_owned_text(meter, &mut result, &mut result_capacity, "<")?;
+            append_owned_text(meter, &mut result_type, &mut result_type_capacity, "<")?;
             for index in 0..info.generics {
                 meter.work(1)?;
                 if index != 0 {
-                    append_owned_text(meter, &mut result, &mut result_capacity, ", ")?;
+                    append_owned_text(meter, &mut result_type, &mut result_type_capacity, ", ")?;
                 }
                 if let Some(name) = ["T", "U", "V", "W", "X", "Y", "Z"].get(index as usize) {
-                    append_owned_text(meter, &mut result, &mut result_capacity, name)?;
+                    append_owned_text(meter, &mut result_type, &mut result_type_capacity, name)?;
                 } else {
                     let name = format_owned_text(meter, format_args!("T{index}"))?;
-                    append_temporary_text(meter, &mut result, &mut result_capacity, name)?;
+                    append_temporary_text(
+                        meter,
+                        &mut result_type,
+                        &mut result_type_capacity,
+                        name,
+                    )?;
                 }
             }
-            append_owned_text(meter, &mut result, &mut result_capacity, ">")?;
+            append_owned_text(meter, &mut result_type, &mut result_type_capacity, ">")?;
         }
         if payload.is_empty() {
-            return Ok(result);
+            return Ok(result_type);
         }
         let mut output = String::new();
         let mut capacity = 0;
@@ -381,7 +394,7 @@ impl Projection<'_, '_> {
             append_temporary_text(meter, &mut output, &mut capacity, shown)?;
         }
         append_owned_text(meter, &mut output, &mut capacity, ") -> ")?;
-        append_temporary_text(meter, &mut output, &mut capacity, result)?;
+        append_temporary_text(meter, &mut output, &mut capacity, result_type)?;
         meter.poll()?;
         Ok(output)
     }
@@ -411,115 +424,148 @@ impl Projection<'_, '_> {
     ) -> Result<Option<Hover>, CompilerError> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("query.hover");
-        let meter = self.request.control();
         if let Some((id, field, ty)) = self.callable_field_at(index, offset)? {
-            let info = self.session.checked.world.struct_info(id);
-            meter.work(1)?;
-            let Some((name, _)) = info.fields.get(field as usize) else {
-                return Err(meter.stop_error(CompilerError::Invalidated));
-            };
-            let what = format_owned_text(meter, format_args!("field {}.{name}", info.name))?;
-            let shown = self.show(&ty)?;
-            let callable = self.type_callable(&ty)?;
-            retire_ty(meter, &ty)?;
-            let ty = Some(shown);
-            let span = self.field_location(id, field)?;
-            return self
-                .hover_value(what, ty, callable, String::new(), span)
-                .map(Some);
+            return self.hover_callable_field(id, field, ty).map(Some);
         }
         let callee = self.callee_at(index, offset)?;
         match callee {
-            Some(CallTarget::Fn(id)) => {
-                let info = self.session.checked.world.fn_info(id);
-                let names = WithParams {
-                    names: &self.session.checked.world,
-                    params: &info.generic_names,
-                };
-                let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
-                let ty = Some(self.show_signature(
-                    info.params.iter().map(|parameter| &parameter.ty),
-                    &info.ret,
-                    &names,
-                )?);
-                let callable = Some(self.function_facts(id)?);
-                let docs = copy_owned_text(meter, &info.docs)?;
-                let span = self.openable(info.module, info.span)?;
-                return self.hover_value(what, ty, callable, docs, span).map(Some);
-            }
-            Some(CallTarget::StructCtor(id)) => {
-                let info = self.session.checked.world.struct_info(id);
-                admit_ty_container_owner(meter, 1)?;
-                let result = Ty::Struct(id, Vec::new());
-                let what = format_owned_text(meter, format_args!("struct {}", info.name))?;
-                let ty = Some(self.show_signature(
-                    info.fields.iter().map(|(_, ty)| ty),
-                    &result,
-                    &self.session.checked.world,
-                )?);
-                retire_ty(meter, &result)?;
-                let docs = copy_owned_text(meter, &info.docs)?;
-                let span = self.openable(info.module, info.span)?;
-                return self
-                    .hover_value(
-                        what,
-                        ty,
-                        Some(self.empty_callable(false, None)?),
-                        docs,
-                        span,
-                    )
-                    .map(Some);
-            }
+            Some(CallTarget::Fn(id)) => return self.hover_function_call(id).map(Some),
+            Some(CallTarget::StructCtor(id)) => return self.hover_struct_call(id).map(Some),
             Some(CallTarget::Variant(id, variant)) => {
-                let info = self.session.checked.world.enum_info(id);
-                let what = self.variant_heading(id, variant)?;
-                let ty = Some(self.show_variant(id, variant, false)?);
-                let docs = copy_owned_text(meter, &info.docs)?;
-                let span = self.openable(info.module, info.span)?;
-                return self
-                    .hover_value(
-                        what,
-                        ty,
-                        Some(self.empty_callable(false, None)?),
-                        docs,
-                        span,
-                    )
-                    .map(Some);
+                return self.hover_variant_call(id, variant).map(Some);
             }
             Some(CallTarget::Requirement {
                 interface,
                 requirement,
                 ..
             }) => {
-                let world = &self.session.checked.world;
-                let info = world.interface_info(interface);
-                let requirement = &info.requirements[requirement as usize];
-                let names = RequirementNames {
-                    world,
-                    interface: info,
-                };
-                let what = format_owned_text(
-                    meter,
-                    format_args!("fn {}.{}", info.name, requirement.name),
-                )?;
-                let ty = Some(self.show_signature(
-                    requirement.params.iter().map(|parameter| &parameter.ty),
-                    &requirement.ret,
-                    &names,
-                )?);
-                let declared = if requirement.uses_span.is_some() {
-                    Some(self.render_effects(&requirement.declared_effects)?)
-                } else {
-                    None
-                };
-                let callable = Some(self.empty_callable(true, declared)?);
-                let docs = copy_owned_text(meter, &requirement.docs)?;
-                let span = self.openable(info.module, requirement.span)?;
-                return self.hover_value(what, ty, callable, docs, span).map(Some);
+                return self
+                    .hover_requirement_call(interface, requirement)
+                    .map(Some);
             }
             _ => {}
         }
+        if let Some(hover) = self.hover_pattern(index, offset)? {
+            return Ok(Some(hover));
+        }
+        let Some(expression) = self.expr_at(index, offset)? else {
+            return Ok(None);
+        };
+        self.hover_expression(index, offset, expression, callee)
+            .map(Some)
+    }
 
+    fn hover_callable_field(
+        &mut self,
+        id: StructId,
+        field: u32,
+        ty: Ty,
+    ) -> Result<Hover, CompilerError> {
+        let meter = self.request.control();
+        let info = self.session.checked.world.struct_info(id);
+        meter.work(1)?;
+        let Some((name, _)) = info.fields.get(field as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        let what = format_owned_text(meter, format_args!("field {}.{name}", info.name))?;
+        let shown = self.show(&ty)?;
+        let callable = self.type_callable(&ty)?;
+        retire_ty(meter, &ty)?;
+        let ty = Some(shown);
+        let span = self.field_location(id, field)?;
+        self.hover_value(what, ty, callable, String::new(), span)
+    }
+
+    fn hover_function_call(&mut self, id: FnId) -> Result<Hover, CompilerError> {
+        let meter = self.request.control();
+        let info = self.session.checked.world.fn_info(id);
+        let names = WithParams {
+            names: &self.session.checked.world,
+            params: &info.generic_names,
+        };
+        let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
+        let ty = Some(self.show_signature(
+            info.params.iter().map(|parameter| &parameter.ty),
+            &info.ret,
+            &names,
+        )?);
+        let callable = Some(self.function_facts(id)?);
+        let docs = copy_owned_text(meter, &info.docs)?;
+        let span = self.openable(info.module, info.span)?;
+        self.hover_value(what, ty, callable, docs, span)
+    }
+
+    fn hover_struct_call(&mut self, id: StructId) -> Result<Hover, CompilerError> {
+        let meter = self.request.control();
+        let info = self.session.checked.world.struct_info(id);
+        admit_ty_container_owner(meter, 1)?;
+        let result = Ty::Struct(id, Vec::new());
+        let what = format_owned_text(meter, format_args!("struct {}", info.name))?;
+        let ty = Some(self.show_signature(
+            info.fields.iter().map(|(_, ty)| ty),
+            &result,
+            &self.session.checked.world,
+        )?);
+        retire_ty(meter, &result)?;
+        let docs = copy_owned_text(meter, &info.docs)?;
+        let span = self.openable(info.module, info.span)?;
+        self.hover_value(
+            what,
+            ty,
+            Some(self.empty_callable(false, None)?),
+            docs,
+            span,
+        )
+    }
+
+    fn hover_variant_call(&mut self, id: EnumId, variant: u32) -> Result<Hover, CompilerError> {
+        let meter = self.request.control();
+        let info = self.session.checked.world.enum_info(id);
+        let what = self.variant_heading(id, variant)?;
+        let ty = Some(self.show_variant(id, variant, false)?);
+        let docs = copy_owned_text(meter, &info.docs)?;
+        let span = self.openable(info.module, info.span)?;
+        self.hover_value(
+            what,
+            ty,
+            Some(self.empty_callable(false, None)?),
+            docs,
+            span,
+        )
+    }
+
+    fn hover_requirement_call(
+        &mut self,
+        interface: InterfaceId,
+        requirement: u32,
+    ) -> Result<Hover, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.session.checked.world;
+        let info = world.interface_info(interface);
+        let requirement = &info.requirements[requirement as usize];
+        let names = RequirementNames {
+            world,
+            interface: info,
+        };
+        let what = format_owned_text(meter, format_args!("fn {}.{}", info.name, requirement.name))?;
+        let ty = Some(self.show_signature(
+            requirement.params.iter().map(|parameter| &parameter.ty),
+            &requirement.ret,
+            &names,
+        )?);
+        let declared = if requirement.uses_span.is_some() {
+            Some(self.render_effects(&requirement.declared_effects)?)
+        } else {
+            None
+        };
+        let callable = Some(self.empty_callable(true, declared)?);
+        let docs = copy_owned_text(meter, &requirement.docs)?;
+        let span = self.openable(info.module, requirement.span)?;
+        self.hover_value(what, ty, callable, docs, span)
+    }
+
+    fn hover_pattern(&mut self, index: usize, offset: u32) -> Result<Option<Hover>, CompilerError> {
+        let meter = self.request.control();
         let tables = &self.session.checked.module_tables[index];
         let module = &self.session.modules[index].lowered.module;
         if let Some(pattern) = self.pat_at(index, offset)? {
@@ -560,9 +606,19 @@ impl Projection<'_, '_> {
                 return self.hover_value(what, ty, callable, docs, span).map(Some);
             }
         }
-        let Some(expression) = self.expr_at(index, offset)? else {
-            return Ok(None);
-        };
+        Ok(None)
+    }
+
+    fn hover_expression(
+        &mut self,
+        index: usize,
+        offset: u32,
+        expression: ExprId,
+        callee: Option<CallTarget>,
+    ) -> Result<Hover, CompilerError> {
+        let meter = self.request.control();
+        let tables = &self.session.checked.module_tables[index];
+        let module = &self.session.modules[index].lowered.module;
         meter.lookup(4)?;
         if let Some(marked) = tables.marked_names.get(&expression) {
             meter.lookup(4)?;
@@ -573,9 +629,7 @@ impl Projection<'_, '_> {
             )?;
             let what = copy_owned_text(meter, "marked name")?;
             let declaration = Some(self.locate(index, marked.declaration)?);
-            return self
-                .hover_value(what, Some(ty), None, String::new(), declaration)
-                .map(Some);
+            return self.hover_value(what, Some(ty), None, String::new(), declaration);
         }
         let mut ty = None;
         let widening = self.widening(index, offset)?;
@@ -590,7 +644,21 @@ impl Projection<'_, '_> {
         }
         retire_scalar_collection(meter, &widening)?;
         meter.lookup(4)?;
-        let (what, callable, docs) = match tables.name_res.get(&expression) {
+        let (what, callable, docs) = self.expression_summary(index, offset, expression, callee)?;
+        let span = Some(self.locate(index, module.expr(expression).span)?);
+        self.hover_value(what, ty, callable, docs, span)
+    }
+
+    fn expression_summary(
+        &mut self,
+        index: usize,
+        offset: u32,
+        expression: ExprId,
+        callee: Option<CallTarget>,
+    ) -> Result<(String, Option<CallableFacts>, String), CompilerError> {
+        let meter = self.request.control();
+        let tables = &self.session.checked.module_tables[index];
+        Ok(match tables.name_res.get(&expression) {
             Some(NameRes::Fn(id)) => {
                 let info = self.session.checked.world.fn_info(*id);
                 (
@@ -663,8 +731,6 @@ impl Projection<'_, '_> {
                 },
                 String::new(),
             ),
-        };
-        let span = Some(self.locate(index, module.expr(expression).span)?);
-        self.hover_value(what, ty, callable, docs, span).map(Some)
+        })
     }
 }
