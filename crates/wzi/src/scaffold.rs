@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use super::output::parent_directory;
 use super::{Failure, Format, fail, open_parent_directory};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,7 +91,7 @@ impl Scaffold {
         }
         let root = &self.root.as_ref().expect("a live scaffold has a root").path;
         sync_directory(root)?;
-        sync_directory(containing_directory(root))
+        sync_directory(parent_directory(root))
     }
 
     fn commit(&mut self) {
@@ -161,12 +162,6 @@ fn sync_directory(path: &Path) -> std::io::Result<()> {
         directory.sync_all()?;
     }
     Ok(())
-}
-
-fn containing_directory(path: &Path) -> &Path {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
 }
 
 fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io::Result<()> {

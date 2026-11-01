@@ -60,13 +60,13 @@ pub(crate) fn request_capacity(
         .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
 }
 
-pub(crate) fn request_size(request: &CompilerRequest, value: usize) -> Result<u64, CompilerError> {
-    u64::try_from(value).map_err(|_| request.fail(CompilerError::AllocationFailed))
-}
-
 pub(crate) fn charge_lookup(
     request: &CompilerRequest,
     key_bytes: usize,
 ) -> Result<(), CompilerError> {
     request.lookup(request_size(request, key_bytes)?)
+}
+
+pub(crate) fn request_size(request: &CompilerRequest, value: usize) -> Result<u64, CompilerError> {
+    u64::try_from(value).map_err(|_| request.fail(CompilerError::AllocationFailed))
 }

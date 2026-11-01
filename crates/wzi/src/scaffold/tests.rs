@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use super::{Point, containing_directory, project, project_with};
+use super::{Point, parent_directory, project, project_with};
 
 #[test]
 fn a_relative_project_is_synchronized_through_the_working_directory() {
     assert_eq!(
-        containing_directory(std::path::Path::new("relative_project")),
+        parent_directory(std::path::Path::new("relative_project")),
         std::path::Path::new(".")
     );
 }

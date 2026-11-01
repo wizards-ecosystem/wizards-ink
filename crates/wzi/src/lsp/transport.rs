@@ -715,6 +715,28 @@ pub(super) fn reply<T: serde::Serialize>(
     )
 }
 
+pub(super) fn publish_request_failed<E: LspFailure + ?Sized>(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    failure: &E,
+) -> std::io::Result<()> {
+    let Some(id) = id else { return Ok(()) };
+    let prepared = (|| -> Result<String, QueryError> {
+        request.poll()?;
+        let body = prepare_json(
+            request,
+            &error_reply(failure.response_code(REQUEST_FAILED), failure, &id),
+        )?;
+        request.try_publish()?;
+        Ok(body)
+    })();
+    match prepared {
+        Ok(body) => write_prepared_message(out, &body),
+        Err(error) => request_failed(out, Some(id), &error),
+    }
+}
+
 pub(super) fn request_failed<E: LspFailure + ?Sized>(
     out: &mut dyn Write,
     id: Option<Value>,
@@ -741,28 +763,6 @@ pub(super) fn error(
             jsonrpc: "2.0",
         },
     )
-}
-
-pub(super) fn publish_request_failed<E: LspFailure + ?Sized>(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: Option<Value>,
-    failure: &E,
-) -> std::io::Result<()> {
-    let Some(id) = id else { return Ok(()) };
-    let prepared = (|| -> Result<String, QueryError> {
-        request.poll()?;
-        let body = prepare_json(
-            request,
-            &error_reply(failure.response_code(REQUEST_FAILED), failure, &id),
-        )?;
-        request.try_publish()?;
-        Ok(body)
-    })();
-    match prepared {
-        Ok(body) => write_prepared_message(out, &body),
-        Err(error) => request_failed(out, Some(id), &error),
-    }
 }
 
 pub(super) fn publish_query_failed(
@@ -973,6 +973,14 @@ fn discard_malformed(input: &mut dyn BufRead, length: u64, why: String) -> Frame
     }
 }
 
+fn write_message<T: serde::Serialize + ?Sized>(
+    out: &mut dyn Write,
+    payload: &T,
+) -> std::io::Result<()> {
+    let body = serde_json::to_string(payload).map_err(std::io::Error::other)?;
+    write_prepared_message(out, &body)
+}
+
 fn error_reply<'error, E: LspFailure + ?Sized>(
     code: i32,
     failure: &'error E,
@@ -987,14 +995,6 @@ fn error_reply<'error, E: LspFailure + ?Sized>(
         id,
         jsonrpc: "2.0",
     }
-}
-
-fn write_message<T: serde::Serialize + ?Sized>(
-    out: &mut dyn Write,
-    payload: &T,
-) -> std::io::Result<()> {
-    let body = serde_json::to_string(payload).map_err(std::io::Error::other)?;
-    write_prepared_message(out, &body)
 }
 
 fn publish_owned_query_failure(

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::output::{exact_contents, parent_directory, regular_file_identity, reserve_sibling};
 use super::{Failure, same_path};
 
 pub(super) struct CommitChange {
@@ -86,12 +87,6 @@ struct VerificationFailure {
 
 pub(super) fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
     commit_changes_with(changes, |_| {})
-}
-
-fn parent_directory(path: &Path) -> &Path {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
 }
 
 fn commit_changes_with(
@@ -576,29 +571,7 @@ fn claim_source(
 }
 
 fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<(PathBuf, same_file::Handle)> {
-    let parent = parent_directory(path);
-    for _ in 0..64 {
-        let mut random = [0; 16];
-        getrandom::fill(&mut random).map_err(|error| std::io::Error::other(error.to_string()))?;
-        let candidate = parent.join(format!(
-            ".wzi-{purpose}-{:032x}",
-            u128::from_le_bytes(random)
-        ));
-        match std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => return same_file::Handle::from_file(file).map(|file| (candidate, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "cannot reserve a transaction filename",
-    ))
+    reserve_sibling(path, purpose, "cannot reserve a transaction filename")
 }
 
 fn write_stage(
@@ -813,15 +786,7 @@ fn verify_stage(item: &StagedChange<'_>) -> std::io::Result<()> {
 }
 
 fn verify_claim(path: &Path, identity: &same_file::Handle) -> std::io::Result<()> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("{} changed kind", path.display()),
-        ));
-    }
-    let current = same_file::Handle::from_path(path)?;
-    if current == *identity {
+    if regular_file_identity(path)? == *identity {
         Ok(())
     } else {
         Err(std::io::Error::new(
@@ -851,29 +816,6 @@ fn roll_back_refused(
 fn remove_verified(path: &Path, identity: &same_file::Handle) -> std::io::Result<()> {
     verify_claim(path, identity)?;
     std::fs::remove_file(path)
-}
-
-fn exact_contents(file: &std::fs::File, expected: &[u8]) -> std::io::Result<bool> {
-    use std::io::{Read, Seek};
-
-    let mut file = file;
-    file.seek(std::io::SeekFrom::Start(0))?;
-    let mut actual = [0; 64 * 1024];
-    let mut matches = true;
-    for expected in expected.chunks(actual.len()) {
-        match file.read_exact(&mut actual[..expected.len()]) {
-            Ok(()) => matches &= actual[..expected.len()] == *expected,
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-                matches = false;
-                break;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    let mut extra = [0];
-    let trailing = if matches { file.read(&mut extra)? } else { 0 };
-    file.seek(std::io::SeekFrom::Start(0))?;
-    Ok(matches && trailing == 0)
 }
 
 fn remove_claimed(path: &Path, identity: &same_file::Handle, failures: &mut Vec<String>) {
