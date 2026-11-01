@@ -17,6 +17,7 @@ use crate::check::types::{
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::Diagnostic;
+use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
 use super::builtins::STD_MODULES;
@@ -119,8 +120,9 @@ impl TypeNames for RequirementNames<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Head {
     Int,
-    Fixed(crate::numeric::IntKind),
+    Fixed(IntKind),
     Float,
+    Raw(FloatKind),
     Bool,
     Str,
     Bytes,
@@ -141,6 +143,7 @@ impl Head {
             Ty::Int => Self::Int,
             Ty::Fixed(kind) => Self::Fixed(*kind),
             Ty::Float => Self::Float,
+            Ty::Raw(kind) => Self::Raw(*kind),
             Ty::Bool => Self::Bool,
             Ty::Str => Self::Str,
             Ty::Bytes => Self::Bytes,
@@ -186,6 +189,7 @@ impl Head {
             Self::Int => Ty::Int,
             Self::Fixed(kind) => Ty::Fixed(kind),
             Self::Float => Ty::Float,
+            Self::Raw(kind) => Ty::Raw(kind),
             Self::Bool => Ty::Bool,
             Self::Str => Ty::Str,
             Self::Bytes => Ty::Bytes,

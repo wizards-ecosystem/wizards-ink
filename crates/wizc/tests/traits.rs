@@ -768,6 +768,19 @@ fn the_formatter_programs_check_and_run() {
     );
 }
 
+#[test]
+fn a_raw_float_conforms_like_any_built_in_type() {
+    assert_eq!(
+        agreed_output(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_raw_float_conforms_like_any_built_in_type-01.wzi"
+            ),
+            &[]
+        ),
+        "f32\nf64\nf32\nf64\nfloat\n"
+    );
+}
+
 /// A standard type conformed to the prelude's interface belongs to neither, and is refused.
 #[test]
 fn a_conformance_lives_with_the_type_or_the_interface() {

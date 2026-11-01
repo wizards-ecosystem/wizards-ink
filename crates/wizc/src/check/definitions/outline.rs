@@ -338,10 +338,12 @@ impl Outline {
             Some(Head::Enum(_)) => 13,
             Some(Head::Bytes) => 14,
             Some(Head::Fixed(_)) => 15,
+            Some(Head::Raw(_)) => 16,
         };
         output.scalar(budget, tag)?;
         match info.head {
             Some(Head::Fixed(kind)) => output.scalar(budget, kind as u64)?,
+            Some(Head::Raw(kind)) => output.scalar(budget, kind as u64)?,
             Some(Head::Struct(id)) => output.definition(budget, &keys.structs[id.0 as usize])?,
             Some(Head::Enum(id)) => output.definition(budget, &keys.enums[id.0 as usize])?,
             _ => {}
