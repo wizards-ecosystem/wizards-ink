@@ -139,26 +139,14 @@ pub(super) fn insert_text_entry(
     key: String,
     value: String,
 ) -> Result<(), QueryError> {
-    precharge_document_entry_retirement(request, 1)?;
-    request.lookup(request_size(request, key.len())?)?;
-    let next_entries = if staged.document_uris.contains_key(&key) {
-        None
-    } else {
-        let required = request_capacity(request, staged.document_uris.len(), 1)?;
-        request.reserve_map(
-            &mut staged.document_uris,
-            &mut staged.uri_capacity,
-            required,
-        )?;
-        request.nodes(1)?;
-        Some(request_capacity(request, staged.precharged_entries, 1)?)
-    };
-    request.work(1)?;
-    staged.document_uris.insert(key, value);
-    if let Some(next_entries) = next_entries {
-        staged.precharged_entries = next_entries;
-    }
-    Ok(())
+    insert_entry(
+        request,
+        &mut staged.document_uris,
+        &mut staged.uri_capacity,
+        &mut staged.precharged_entries,
+        key,
+        value,
+    )
 }
 
 pub(super) fn insert_version_entry(
@@ -167,22 +155,14 @@ pub(super) fn insert_version_entry(
     key: String,
     value: i64,
 ) -> Result<(), QueryError> {
-    precharge_document_entry_retirement(request, 1)?;
-    request.lookup(request_size(request, key.len())?)?;
-    let next_entries = if staged.versions.contains_key(&key) {
-        None
-    } else {
-        let required = request_capacity(request, staged.versions.len(), 1)?;
-        request.reserve_map(&mut staged.versions, &mut staged.version_capacity, required)?;
-        request.nodes(1)?;
-        Some(request_capacity(request, staged.precharged_entries, 1)?)
-    };
-    request.work(1)?;
-    staged.versions.insert(key, value);
-    if let Some(next_entries) = next_entries {
-        staged.precharged_entries = next_entries;
-    }
-    Ok(())
+    insert_entry(
+        request,
+        &mut staged.versions,
+        &mut staged.version_capacity,
+        &mut staged.precharged_entries,
+        key,
+        value,
+    )
 }
 
 pub(super) fn remove_entry<V>(
@@ -461,6 +441,32 @@ pub(super) fn diagnostic_publications<'diagnostics>(
     }
     request.work(1)?;
     Ok(publications)
+}
+
+fn insert_entry<V>(
+    request: &CompilerRequest,
+    map: &mut HashMap<String, V>,
+    capacity: &mut u64,
+    precharged_entries: &mut usize,
+    key: String,
+    value: V,
+) -> Result<(), QueryError> {
+    precharge_document_entry_retirement(request, 1)?;
+    request.lookup(request_size(request, key.len())?)?;
+    let next_entries = if map.contains_key(&key) {
+        None
+    } else {
+        let required = request_capacity(request, map.len(), 1)?;
+        request.reserve_map(map, capacity, required)?;
+        request.nodes(1)?;
+        Some(request_capacity(request, *precharged_entries, 1)?)
+    };
+    request.work(1)?;
+    map.insert(key, value);
+    if let Some(next_entries) = next_entries {
+        *precharged_entries = next_entries;
+    }
+    Ok(())
 }
 
 fn charge_diagnostic_publications_retirement_walk(
