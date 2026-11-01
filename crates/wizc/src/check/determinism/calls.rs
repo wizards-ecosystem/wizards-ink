@@ -665,15 +665,9 @@ impl<'budget> Checker<'budget, '_> {
         let mut head = turn.entry;
         let mut after = work.env;
         let mut wrote = false;
-        let callee = self.call_callee_and_receiver(module, args.call).callee;
-        let count = self.call_arg_count(module, args.call);
-        for position in 0..=count {
+        for index in 0..self.call_arg_count(module, args.call) {
             self.budget.work(1)?;
-            let closure = match position {
-                0 => callee,
-                _ => self.call_arg(module, args.call, position - 1),
-            };
-            let Some(closure) = closure else {
+            let Some(closure) = self.call_arg(module, args.call, index) else {
                 continue;
             };
             if !self.closure_may_write(module, closure)? {
@@ -704,11 +698,6 @@ impl<'budget> Checker<'budget, '_> {
         module: ModuleId,
         call: ExprId,
     ) -> Result<bool, CompilerError> {
-        if let Some(callee) = self.call_callee_and_receiver(module, call).callee
-            && self.closure_may_write(module, callee)?
-        {
-            return Ok(true);
-        }
         for index in 0..self.call_arg_count(module, call) {
             self.budget.work(1)?;
             if let Some(arg) = self.call_arg(module, call, index)

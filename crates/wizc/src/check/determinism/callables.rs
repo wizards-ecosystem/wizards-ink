@@ -116,7 +116,7 @@ impl<'budget> Checker<'budget, '_> {
     }
 
     /// Whether `expr` is a closure literal that may write what it captures. Spec 05 lets only a
-    /// non-escaping closure do that, and only a literal argument or callee is non-escaping.
+    /// non-escaping closure do that, and only a literal argument is non-escaping.
     pub(super) fn closure_may_write(
         &self,
         module: ModuleId,
