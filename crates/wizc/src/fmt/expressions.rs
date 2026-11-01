@@ -261,7 +261,7 @@ impl Builder<'_> {
             let indent = state
                 .links
                 .find_map(self.budget, |link| {
-                    (link.dot && self.arena.must_break(link.doc)).then_some(())
+                    (link.ended_line || (link.dot && self.arena.must_break(link.doc))).then_some(())
                 })?
                 .is_some();
             let docs =

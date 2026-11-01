@@ -610,7 +610,7 @@ fn nothing_is_written_after_a_line_comment() {
     );
     assert_eq!(
         idempotent("fn f(s: String) -> Bool {\n    parse(s)// c\n.is_ok()\n}\n"),
-        "fn f(s: String) -> Bool {\n    parse(s) // c\n    .is_ok()\n}\n"
+        "fn f(s: String) -> Bool {\n    parse(s) // c\n        .is_ok()\n}\n"
     );
 }
 
@@ -804,6 +804,10 @@ fn a_comment_ending_a_chain_link_adds_no_blank_line() {
     assert_eq!(idempotent(commented), commented);
     let blank = "fn f() {\n    let x = y\n        .first() // one\n\n        // two\n        .second()\n        .third()\n}\n";
     assert_eq!(idempotent(blank), blank);
+    assert_eq!(
+        idempotent("fn f() {\n    assert y[0]. // one\n    second()\n}\n"),
+        "fn f() {\n    assert y[0] // one\n        .second()\n}\n"
+    );
 }
 
 #[test]
