@@ -140,21 +140,17 @@ impl Builder<'_> {
             }
         }
         sort_paths(self.meter, &mut paths)?;
-        let row = self.effect_row(&paths, parenthesised)?;
-        parts.push(self.meter, row)?;
-        // A comment inside the row goes after it: in the middle it would swallow the clause.
-        for (index, comment) in stray.into_iter().enumerate() {
-            self.meter.work(1)?;
-            let lead = if index == 0 {
-                self.arena.soft_space()?
-            } else {
-                self.arena.hardline()?
-            };
-            let text = self.arena.text(comment)?;
-            parts.push(self.meter, lead)?;
-            parts.push(self.meter, text)?;
-            let line_break = self.arena.break_parent()?;
-            parts.push(self.meter, line_break)?;
+        let mut row = self.effect_row(&paths)?;
+        // A comment in the row goes last: among the paths it would swallow one, and past the `)`
+        // whatever follows the type, so only a bare row, which ends its line, puts it outside.
+        if parenthesised {
+            self.push_stray_comments(stray, &mut row)?;
+            let row = self.parenthesised_row(row)?;
+            parts.push(self.meter, row)?;
+        } else {
+            let row = self.bare_row(row)?;
+            parts.push(self.meter, row)?;
+            self.push_stray_comments(stray, &mut parts)?;
         }
         self.arena.concat(parts)
     }
@@ -448,11 +444,8 @@ impl Builder<'_> {
         Ok(text)
     }
 
-    fn effect_row(&mut self, paths: &[String], parenthesised: bool) -> FResult<DocId> {
-        if paths.is_empty() {
-            return self.arena.text(if parenthesised { " ()" } else { " " });
-        }
-        let mut row: Buffer<DocId> = Buffer::new();
+    fn effect_row(&mut self, paths: &[String]) -> FResult<Buffer<DocId>> {
+        let mut row = Buffer::new();
         for (index, path) in paths.iter().enumerate() {
             self.meter.work(1)?;
             let text = self.arena.text(path)?;
@@ -465,11 +458,28 @@ impl Builder<'_> {
                 row.push(self.meter, entry)?;
             }
         }
-        if parenthesised {
-            self.parenthesised_row(row)
-        } else {
-            self.bare_row(row)
+        Ok(row)
+    }
+
+    fn push_stray_comments(
+        &mut self,
+        stray: Buffer<String>,
+        parts: &mut Buffer<DocId>,
+    ) -> FResult<()> {
+        for (index, comment) in stray.into_iter().enumerate() {
+            self.meter.work(1)?;
+            let lead = if index == 0 {
+                self.arena.soft_space()?
+            } else {
+                self.arena.hardline()?
+            };
+            let text = self.arena.text(comment)?;
+            parts.push(self.meter, lead)?;
+            parts.push(self.meter, text)?;
+            let line_break = self.arena.break_parent()?;
+            parts.push(self.meter, line_break)?;
         }
+        Ok(())
     }
 
     fn generic_params(&mut self, node: NodeId) -> FResult<DocId> {
@@ -516,6 +526,9 @@ impl Builder<'_> {
     }
 
     fn parenthesised_row(&mut self, row: Buffer<DocId>) -> FResult<DocId> {
+        if row.is_empty() {
+            return self.arena.text(" ()");
+        }
         let row = self.arena.concat(row)?;
         let open = self.arena.text(" (")?;
         let softline = self.arena.softline()?;
@@ -529,6 +542,9 @@ impl Builder<'_> {
 
     // Spec 01: a line continues after a comma, not after `uses`, so the first path stays.
     fn bare_row(&mut self, mut row: Buffer<DocId>) -> FResult<DocId> {
+        if row.is_empty() {
+            return self.arena.text(" ");
+        }
         let space = self.arena.text(" ")?;
         let head = row.remove(self.meter, 0)?;
         let rest = self.arena.concat(row)?;

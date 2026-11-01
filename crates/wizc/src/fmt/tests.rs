@@ -765,3 +765,19 @@ fn a_commented_hole_writes_its_line_endings_as_lf() {
         assert_eq!(idempotent(&canonical.replace('\n', ending)), canonical);
     }
 }
+
+#[test]
+fn a_comment_in_a_type_row_stays_inside_its_parentheses() {
+    assert_eq!(
+        idempotent("fn main() {\n    let f: fn() uses (a, // c\n        b) = g\n}\n"),
+        "fn main() {\n    let f: fn() uses (\n        a,\n        b // c\n    ) = g\n}\n"
+    );
+    assert_eq!(
+        idempotent("fn main() {\n    let f: fn() uses ( // c\n    // d\n    ) = g\n}\n"),
+        "fn main() {\n    let f: fn() uses (\n        // c\n        // d\n    ) = g\n}\n"
+    );
+    assert_eq!(
+        idempotent("fn f(g: fn() uses (a, b // c\n), h: Int) {\n}\n"),
+        "fn f(\n    g: fn() uses (\n        a,\n        b // c\n    ),\n    h: Int,\n) {}\n"
+    );
+}
