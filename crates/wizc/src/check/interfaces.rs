@@ -1470,12 +1470,20 @@ fn assert_stops_cleanly(
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in targets {
-        for stop in [InjectedStop::Error, InjectedStop::Cancel, InjectedStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((admission, index, stop)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&budget)));
             match (stop, result) {
-                (InjectedStop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
-                (InjectedStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+                (InjectedStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Invalidated)
+                }
+                (InjectedStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
                 (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),
             }

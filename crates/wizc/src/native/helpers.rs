@@ -908,6 +908,7 @@ pub(super) unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src
     HELPER_SUCCESS
 }
 
+/// The tree field tag a guest value would be stored under.
 pub(super) fn guest_field_tag(value: &GuestValue) -> u8 {
     scalar_ref(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
 }
@@ -1049,7 +1050,6 @@ fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option
     Some(handle)
 }
 
-/// The tree field tag a guest value would be stored under.
 #[inline]
 fn construction_end(state: &NativeState, dst: u32, start: u32, count: u32) -> Option<u32> {
     let end = start.checked_add(count)?;

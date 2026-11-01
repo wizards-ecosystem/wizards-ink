@@ -2003,7 +2003,9 @@ fn loops_with_break_and_continue_agree() {
 fn variant_range_struct_and_tuple_patterns_agree() {
     let out = agree(
         "variant, range, struct and tuple patterns",
-        include_str!("fixtures/embedded/programs/vm/every_pattern_form_agrees-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/vm/variant_range_struct_and_tuple_patterns_agree-01.wzi"
+        ),
     );
     assert_eq!(
         out,
@@ -2069,7 +2071,9 @@ fn direct_and_mutual_recursion_agree() {
 fn constants_that_depend_on_each_other_agree() {
     let out = agree(
         "constants that depend on each other",
-        include_str!("fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/vm/constants_that_depend_on_each_other_agree-01.wzi"
+        ),
     );
     assert_eq!(out, "base 10, doubled 20\n20\n");
 }

@@ -245,10 +245,10 @@ pub(super) fn op_is_native(
     }
     match op {
         Op::Cleanup(dst, plan) => {
-            let plan = &program.cleanups[plan as usize];
-            local(dst)
-                && plan.vacancies.is_empty()
-                && plan.entries.iter().all(|drop| local(drop.slot))
+            local(dst) && {
+                let plan = &program.cleanups[plan as usize];
+                plan.vacancies.is_empty() && plan.entries.iter().all(|drop| local(drop.slot))
+            }
         }
         Op::Load(..) => load_is_native(op, body, kinds, program),
         Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))

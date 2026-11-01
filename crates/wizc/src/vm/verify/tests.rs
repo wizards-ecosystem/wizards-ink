@@ -633,7 +633,7 @@ fn existing_checked_programs_preserve_structural_contracts() {
             "../../../tests/fixtures/embedded/programs/vm/string_format_specs_agree-01.wzi"
         ),
         include_str!(
-            "../../../tests/fixtures/embedded/programs/vm/every_pattern_form_agrees-01.wzi"
+            "../../../tests/fixtures/embedded/programs/vm/variant_range_struct_and_tuple_patterns_agree-01.wzi"
         ),
         include_str!(
             "../../../tests/fixtures/embedded/programs/memory/compiled_defaults_use_the_callee_generic_owner-01.wzi"

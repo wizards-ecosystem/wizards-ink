@@ -1,7 +1,5 @@
 #[path = "../tests/support/stack_acceptance.rs"]
 mod acceptance;
-#[path = "../src/compiler/admission.rs"]
-mod compiler;
 #[path = "../src"]
 mod client {
     pub(super) mod lsp;
@@ -10,6 +8,8 @@ mod client {
     pub(super) mod serve;
     pub(super) mod wire;
 }
+#[path = "../src/compiler/admission.rs"]
+mod compiler;
 
 use client::{lsp, mcp, queries, serve, wire};
 use wizc::stack_profile::document;

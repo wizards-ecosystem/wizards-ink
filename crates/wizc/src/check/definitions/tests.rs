@@ -21,7 +21,7 @@ pub(super) const SOURCES: &[&str] = &[
         "../../../tests/fixtures/embedded/programs/incremental/a_session_routes_edits_through_the_query_spine-01.wzi"
     ),
     include_str!(
-        "../../../tests/fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"
+        "../../../tests/fixtures/embedded/programs/vm/constants_that_depend_on_each_other_agree-01.wzi"
     ),
     include_str!(
         "../../../tests/fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"

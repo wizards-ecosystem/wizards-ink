@@ -146,7 +146,7 @@ fn abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {
 fn frozen_body_bills_cover_full_fields_constants_and_expired_anchors() {
     for source in [
         include_str!(
-            "../../../../tests/fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"
+            "../../../../tests/fixtures/embedded/programs/vm/constants_that_depend_on_each_other_agree-01.wzi"
         ),
         include_str!(
             "../../../../tests/fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"
@@ -203,7 +203,7 @@ fn frozen_body_bills_cover_full_fields_constants_and_expired_anchors() {
 #[test]
 fn frozen_body_bill_capture_has_exact_limits_and_all_abnormal_boundaries() {
     let (_checked, archive) = archive(include_str!(
-        "../../../../tests/fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/vm/constants_that_depend_on_each_other_agree-01.wzi"
     ));
     let body = &archive
         .bodies
