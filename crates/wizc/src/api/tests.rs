@@ -516,3 +516,28 @@ fn deeply_nested_referenced_types_fit_a_small_host_stack() {
         .join()
         .expect("type reference discovery stays off the host stack");
 }
+
+#[test]
+fn a_module_qualifier_is_exactly_two_segments() {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    for (head, module) in [
+        ("fs.Error.", Some("fs")),
+        ("make().fs.Error.", None),
+        ("items[0].fs.Stat.", None),
+        ("maybe?.fs.Error.", None),
+        ("outer.fs.Error.", None),
+        ("outer\n    .fs\n    .Error.", None),
+    ] {
+        let lexed = crate::syntax::lex(head).unwrap();
+        let access = member_access_with_request(&request, head, &lexed)
+            .unwrap()
+            .unwrap();
+        let found = access
+            .qualifier
+            .as_ref()
+            .and_then(|qualifier| qualifier.module.as_ref())
+            .map(|(module, _)| module.as_str());
+        assert_eq!(found, module, "{head}");
+        finish_member_access(request.control(), access, Ok(())).unwrap();
+    }
+}

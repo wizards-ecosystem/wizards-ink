@@ -973,6 +973,10 @@ fn member_qualifier(
         if alias.kind != TokenKind::Ident {
             return Ok(None);
         }
+        let before_alias = skip_member_trivia(meter, lexed, alias_index)?;
+        if before_alias > 0 && is_member_operator(lexed.tokens[before_alias - 1].kind) {
+            return Ok(None);
+        }
         let Some(text) = head.get(alias.span.start as usize..alias.span.end as usize) else {
             return Ok(None);
         };
