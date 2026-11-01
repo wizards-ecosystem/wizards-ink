@@ -2,6 +2,7 @@ use super::*;
 
 use std::fmt;
 
+use wizc::api::RetireWithRequest;
 use wizc::compiler_control::CompilerUsage;
 
 fn one_code_answer(

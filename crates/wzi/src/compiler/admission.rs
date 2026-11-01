@@ -50,7 +50,7 @@ pub(crate) fn checked_sum(
         .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
 }
 
-pub(crate) fn request_capacity(
+pub(crate) fn checked_capacity(
     request: &CompilerRequest,
     current: usize,
     additional: usize,

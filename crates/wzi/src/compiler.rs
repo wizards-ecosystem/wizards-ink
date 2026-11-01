@@ -2,7 +2,7 @@ mod admission;
 
 pub(super) use admission::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
     retire_scalar_owner, scalar_retirement_work,
 };
 

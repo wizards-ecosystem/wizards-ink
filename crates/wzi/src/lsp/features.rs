@@ -13,7 +13,7 @@ use wizc::span::Span;
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
 };
 use crate::queries::{QueryError, Service, request_error};
 
@@ -21,7 +21,7 @@ use super::identity::{
     document_with_request, to_uri_with_request, uri_for_with_request, version_key_with_request,
 };
 use super::metering::{
-    admit_temporary_lsp_collection, admit_temporary_lsp_scalar, request_work_product,
+    admit_temporary_lsp_collection, admit_temporary_lsp_scalar, checked_product,
 };
 use super::protocol::{
     CallableDocumentation, CallableText, ClientCapabilities, CodeAction, CodeActionDiagnostic,
@@ -313,7 +313,7 @@ pub(super) fn code_actions(
                         continue;
                     }
                     let edits = fix_text_edits(request, &positions, fix)?;
-                    let required = request_capacity(request, actions.len(), 1)?;
+                    let required = checked_capacity(request, actions.len(), 1)?;
                     request.reserve_vec(&mut actions, &mut actions_capacity, required)?;
                     let action = fix_code_action(
                         request,
@@ -885,7 +885,7 @@ fn reserve_first_sighting(
     if seen.contains(key) {
         return Ok(false);
     }
-    let required = request_capacity(request, seen.len(), 1)?;
+    let required = checked_capacity(request, seen.len(), 1)?;
     request.reserve_set(seen, seen_capacity, required)?;
     admit_temporary_lsp_scalar(request)?;
     request.nodes(1)?;
@@ -976,7 +976,7 @@ fn refuse_overlapping_spans(
     mut spans: Vec<Span>,
 ) -> Result<(), QueryError> {
     let span_count = request_size(request, spans.len())?;
-    let span_key_bytes = request_work_product(request, span_count, 8)?;
+    let span_key_bytes = checked_product(request, span_count, 8)?;
     request.sort(span_count, span_key_bytes)?;
     spans.sort_by_key(|span| (span.start, span.end));
     for pair in spans.windows(2) {

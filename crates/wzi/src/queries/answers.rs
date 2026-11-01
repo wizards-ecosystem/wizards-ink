@@ -17,11 +17,8 @@ pub(crate) enum QueryError {
     Compiler(CompilerError),
 }
 
-impl QueryError {
-    pub(crate) fn retire_with_request(
-        self,
-        request: &CompilerRequest,
-    ) -> Result<(), CompilerError> {
+impl RetireWithRequest for QueryError {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         match self {
             Self::Request(message) => message.retire_with_request(request),
             Self::Compiler(CompilerError::Load(error)) => match request.poll() {

@@ -7,7 +7,7 @@ use wizc::diagnostics::Severity;
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
 };
 use crate::queries::{
     QueryError, Service, WorkspaceView, prepare_json, publish_when_prepared, request_error,
@@ -115,7 +115,7 @@ impl WorkspaceFiles {
                         admit_temporary_lsp_collection(request)?;
                         self.owners_admitted = true;
                     }
-                    let required = request_capacity(request, self.seen.len(), 1)?;
+                    let required = checked_capacity(request, self.seen.len(), 1)?;
                     request.reserve_set(&mut self.seen, &mut self.seen_capacity, required)?;
                     admit_temporary_lsp_scalar(request)?;
                     request.nodes(1)?;
@@ -310,7 +310,7 @@ pub(super) fn prepare_publications(
         admit_scalar_collection_owner(request)?;
         let mut bodies = Vec::new();
         let mut capacity = 0;
-        let body_count = request_capacity(request, stale_uris.len(), publications.len())?;
+        let body_count = checked_capacity(request, stale_uris.len(), publications.len())?;
         request.reserve_vec(&mut bodies, &mut capacity, body_count)?;
         for uri in stale_uris {
             push_diagnostics_notification(
@@ -347,8 +347,8 @@ pub(super) fn document_entry_count(
     versions: usize,
     published_uris: usize,
 ) -> Result<usize, CompilerError> {
-    let documents = request_capacity(request, document_uris, versions)?;
-    request_capacity(request, documents, published_uris)
+    let documents = checked_capacity(request, document_uris, versions)?;
+    checked_capacity(request, documents, published_uris)
 }
 
 pub(super) fn precharge_document_entry_retirement(
@@ -448,10 +448,10 @@ fn insert_entry<V>(
     let next_entries = if map.contains_key(&key) {
         None
     } else {
-        let required = request_capacity(request, map.len(), 1)?;
+        let required = checked_capacity(request, map.len(), 1)?;
         request.reserve_map(map, capacity, required)?;
         request.nodes(1)?;
-        Some(request_capacity(request, *precharged_entries, 1)?)
+        Some(checked_capacity(request, *precharged_entries, 1)?)
     };
     request.work(1)?;
     map.insert(key, value);
@@ -634,7 +634,7 @@ fn cached_positions<'positions, 'diagnostics, 'view>(
 ) -> Result<&'positions SourcePositions<'view>, QueryError> {
     charge_lookup(request, file.len())?;
     if !positions_by_spelling.contains_key(file) {
-        let required = request_capacity(request, positions_by_spelling.len(), 1)?;
+        let required = checked_capacity(request, positions_by_spelling.len(), 1)?;
         request.reserve_map(positions_by_spelling, positions_capacity, required)?;
         let positions = view.positions_with_request(request, file)?.ok_or_else(|| {
             request_error(
@@ -663,7 +663,7 @@ fn diagnostic_group<'groups, 'diagnostics>(
 ) -> Result<&'groups mut (Vec<LspDiagnostic<'diagnostics>>, u64), QueryError> {
     charge_lookup(request, key.len())?;
     if !by_file.contains_key(key) {
-        let required = request_capacity(request, by_file.len(), 1)?;
+        let required = checked_capacity(request, by_file.len(), 1)?;
         request.reserve_map(by_file, by_file_capacity, required)?;
         let owned_key = request.copy_temporary_text(key)?;
         charge_owned_text_retirement_walk(request, &owned_key)?;

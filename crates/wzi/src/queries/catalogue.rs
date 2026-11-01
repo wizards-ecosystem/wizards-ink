@@ -1,9 +1,9 @@
 use std::fmt;
 
 use serde_json::{Map, Value};
-use wizc::compiler_control::{CompilerError, CompilerRequest};
+use wizc::compiler_control::CompilerRequest;
 
-use crate::compiler::charge_lookup;
+use crate::compiler::{charge_lookup, checked_capacity};
 
 use super::answers::{QueryError, request_error};
 
@@ -46,8 +46,8 @@ pub(crate) const QUERIES: &[Query] = &[
         summary: "The type of the expression at a position.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -57,8 +57,8 @@ pub(crate) const QUERIES: &[Query] = &[
                   between tokens, where nothing is written yet.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -67,8 +67,8 @@ pub(crate) const QUERIES: &[Query] = &[
         summary: "What a function may do here: the enclosing `uses` clause.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -77,8 +77,8 @@ pub(crate) const QUERIES: &[Query] = &[
         summary: "Everything nameable at a position, with types.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -88,8 +88,8 @@ pub(crate) const QUERIES: &[Query] = &[
                   legal fields or variants, and receiver-callable functions.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -98,8 +98,8 @@ pub(crate) const QUERIES: &[Query] = &[
         summary: "What the compiler knows about the thing at a position.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -108,8 +108,8 @@ pub(crate) const QUERIES: &[Query] = &[
         summary: "Where the name at a position was written.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -118,8 +118,8 @@ pub(crate) const QUERIES: &[Query] = &[
         summary: "A revision-stamped semantic workspace rename, including file renames.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
             text(
                 "new_name",
                 ParamRule::Required,
@@ -141,8 +141,8 @@ pub(crate) const QUERIES: &[Query] = &[
                   is written there. A cursor is a hole.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -153,8 +153,8 @@ pub(crate) const QUERIES: &[Query] = &[
                   needs: the expected type's own, and every candidate's.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -165,9 +165,9 @@ pub(crate) const QUERIES: &[Query] = &[
                   argument, or unknown with its reason.",
         params: &[
             text("file", ParamRule::Required, "path"),
-            position("line", "zero-based line"),
-            position("column", "zero-based Unicode scalar column"),
-            position(
+            integer("line", "zero-based line"),
+            integer("column", "zero-based Unicode scalar column"),
+            integer(
                 "expectedRevision",
                 "the published source revision the answer must hold for",
             ),
@@ -206,11 +206,11 @@ pub(crate) const QUERIES: &[Query] = &[
                 ParamRule::Required,
                 "complete replacement source; never published",
             ),
-            position("expectedRevision", "actual published source revision"),
-            position("beforeLine", "zero-based declaration-name line"),
-            position("beforeColumn", "zero-based UTF-16 declaration-name column"),
-            position("afterLine", "zero-based candidate declaration-name line"),
-            position(
+            integer("expectedRevision", "actual published source revision"),
+            integer("beforeLine", "zero-based declaration-name line"),
+            integer("beforeColumn", "zero-based UTF-16 declaration-name column"),
+            integer("afterLine", "zero-based candidate declaration-name line"),
+            integer(
                 "afterColumn",
                 "zero-based UTF-16 candidate declaration-name column",
             ),
@@ -247,9 +247,9 @@ pub(crate) const QUERIES: &[Query] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParamType {
+pub(crate) enum ParamKind {
     String,
-    Position,
+    UnsignedInteger,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -260,7 +260,7 @@ pub(crate) enum ParamRule {
 
 pub(crate) struct Param {
     pub name: &'static str,
-    pub kind: ParamType,
+    pub kind: ParamKind,
     pub rule: ParamRule,
     pub about: &'static str,
 }
@@ -339,18 +339,6 @@ pub(super) fn validate_query(
     Ok(query.kind)
 }
 
-pub(super) fn required_text<'value>(
-    request: &CompilerRequest,
-    params: &'value Value,
-    name: &str,
-    missing: fmt::Arguments<'_>,
-) -> Result<&'value str, QueryError> {
-    let value = params
-        .get(name)
-        .ok_or_else(|| request_error(request, missing))?;
-    value_text(request, value, name)
-}
-
 pub(super) fn value_text<'value>(
     request: &CompilerRequest,
     value: &'value Value,
@@ -363,7 +351,7 @@ pub(super) fn value_text<'value>(
         .ok_or_else(|| request_error(request, format_args!("`{name}` must be a string")))
 }
 
-pub(super) fn number(
+pub(super) fn position_number(
     request: &CompilerRequest,
     value: &Value,
     name: &str,
@@ -385,16 +373,16 @@ pub(super) fn number(
 const fn text(name: &'static str, rule: ParamRule, about: &'static str) -> Param {
     Param {
         name,
-        kind: ParamType::String,
+        kind: ParamKind::String,
         rule,
         about,
     }
 }
 
-const fn position(name: &'static str, about: &'static str) -> Param {
+const fn integer(name: &'static str, about: &'static str) -> Param {
     Param {
         name,
-        kind: ParamType::Position,
+        kind: ParamKind::UnsignedInteger,
         rule: ParamRule::Required,
         about,
     }
@@ -489,13 +477,13 @@ fn check_param_types(
             continue;
         };
         let valid = match param.kind {
-            ParamType::String => value.is_string(),
-            ParamType::Position => value.as_u64().is_some(),
+            ParamKind::String => value.is_string(),
+            ParamKind::UnsignedInteger => value.as_u64().is_some(),
         };
         if !valid {
             let expected = match param.kind {
-                ParamType::String => "a string",
-                ParamType::Position => "a non-negative integer",
+                ParamKind::String => "a string",
+                ParamKind::UnsignedInteger => "a non-negative integer",
             };
             return Err(request_error(
                 request,
@@ -533,9 +521,11 @@ fn check_exclusive_groups(
             request.work(1)?;
             if member.rule == ParamRule::ExactlyOne(group) {
                 charge_lookup(request, member.name.len())?;
-                supplied = supplied
-                    .checked_add(usize::from(object.contains_key(member.name)))
-                    .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+                supplied = checked_capacity(
+                    request,
+                    supplied,
+                    usize::from(object.contains_key(member.name)),
+                )?;
             }
         }
         if supplied != 1 {

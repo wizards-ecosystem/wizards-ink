@@ -6,7 +6,7 @@ use wizc::compiler_control::CompilerRequest;
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
 };
 use crate::queries::{QueryError, request_error};
 
@@ -246,7 +246,7 @@ pub(super) fn from_uri_with_request(
                     format_args!("file URI needs an absolute path"),
                 ));
             };
-            request.work(request_size(request, request_capacity(request, slash, 1)?)?)?;
+            request.work(request_size(request, checked_capacity(request, slash, 1)?)?)?;
             let authority = percent_decode_with_request(request, &authority_and_path[..slash])?;
             charge_owned_text_retirement_walk(request, &authority)?;
             let path = percent_decode_path_with_request(request, &authority_and_path[slash..])?;

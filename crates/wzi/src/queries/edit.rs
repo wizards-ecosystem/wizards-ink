@@ -1,17 +1,21 @@
 use std::path::PathBuf;
 
 use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
+use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, checked_sum, request_capacity, request_size,
+    charge_lookup, checked_capacity, checked_sum, request_size,
 };
 
+use super::answers::{QueryError, request_error};
+use super::limits::resident_target_text_bytes;
+use super::retirement::{
+    dropped_programs_retirement_work, open_program_after_target_retirement_work,
+    program_target_retirement_work,
+};
 use super::{
-    CompilerError, CompilerRequest, OpenProgram, ProgramTarget, QueryError, Service,
-    WorkspacePrograms, WorkspaceView, dropped_programs_retirement_work,
-    open_program_after_target_retirement_work, path_text_with_request,
-    program_target_retirement_work, request_error, resident_target_text_bytes,
+    OpenProgram, ProgramTarget, Service, WorkspacePrograms, WorkspaceView, path_text_with_request,
 };
 
 #[derive(Clone, Copy)]
@@ -55,7 +59,7 @@ struct ChangePlan {
 
 enum Undo {
     Replaced(usize, (String, String)),
-    Inserted(Vec<(String, String)>),
+    Pending(Vec<(String, String)>),
     Removed(usize, (String, String)),
 }
 
@@ -72,10 +76,10 @@ impl<'buffers> BufferEdit<'buffers> {
         source: Option<&str>,
     ) -> Result<Self, CompilerError> {
         let mut index = None;
-        for (candidate, (open, _)) in buffers.iter().enumerate() {
+        for (position, (open, _)) in buffers.iter().enumerate() {
             request.work(1)?;
             if wizc::project::same_file_with_request(request, open, file)? {
-                index = Some(candidate);
+                index = Some(position);
                 break;
             }
         }
@@ -91,22 +95,22 @@ impl<'buffers> BufferEdit<'buffers> {
             }
             (None, Some(source)) => {
                 request.work(1)?;
-                let required = request_capacity(request, buffers.len(), 1)?;
+                let required = checked_capacity(request, buffers.len(), 1)?;
                 let retirement = buffers_retirement_work(request, required)?;
                 request.work(retirement)?;
                 let mut next = Vec::new();
                 let mut capacity = 0;
                 request.reserve_vec(&mut next, &mut capacity, required)?;
-                for (open, candidate) in buffers.iter() {
+                for (open, text) in buffers.iter() {
                     request.work(1)?;
                     let open = request.copy_text(open)?;
-                    let candidate = request.copy_text(candidate)?;
-                    request.push_vec(&mut next, &mut capacity, (open, candidate))?;
+                    let text = request.copy_text(text)?;
+                    request.push_vec(&mut next, &mut capacity, (open, text))?;
                 }
                 let file = request.copy_text(file)?;
                 let source = request.copy_text(source)?;
                 request.push_vec(&mut next, &mut capacity, (file, source))?;
-                Some(Undo::Inserted(next))
+                Some(Undo::Pending(next))
             }
             (Some(index), None) => {
                 let shifted = buffers
@@ -129,14 +133,14 @@ impl<'buffers> BufferEdit<'buffers> {
     }
 
     fn commit(mut self) {
-        if let Some(Undo::Inserted(next)) = self.undo.take() {
+        if let Some(Undo::Pending(next)) = self.undo.take() {
             *self.buffers = next;
         }
     }
 
     fn values(&self) -> &[(String, String)] {
         match &self.undo {
-            Some(Undo::Inserted(next)) => next,
+            Some(Undo::Pending(next)) => next,
             _ => self.buffers,
         }
     }
@@ -147,7 +151,7 @@ impl Drop for BufferEdit<'_> {
         match self.undo.take() {
             Some(Undo::Replaced(index, previous)) => self.buffers[index] = previous,
             Some(Undo::Removed(index, previous)) => self.buffers.insert(index, previous),
-            Some(Undo::Inserted(_)) | None => {}
+            Some(Undo::Pending(_)) | None => {}
         }
     }
 }
@@ -476,7 +480,7 @@ fn anchored_program_count(
     request: &CompilerRequest,
     programs_len: usize,
 ) -> Result<usize, CompilerError> {
-    request_capacity(request, programs_len, 1)
+    checked_capacity(request, programs_len, 1)
 }
 
 fn buffer_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
@@ -498,10 +502,10 @@ fn buffered_source<'buffers>(
     buffers: &'buffers [(String, String)],
     file: &str,
 ) -> Result<Option<&'buffers str>, CompilerError> {
-    for (open, candidate) in buffers {
+    for (open, source) in buffers {
         request.work(1)?;
         if wizc::project::same_file_with_request(request, open, file)? {
-            return Ok(Some(candidate.as_str()));
+            return Ok(Some(source.as_str()));
         }
     }
     Ok(None)
@@ -605,10 +609,8 @@ fn change_commit_work(
     closing: bool,
     anchored: bool,
 ) -> Result<u64, CompilerError> {
-    let mut commit_work = request_size(request, prepared_len)?
-        .checked_add(2)
-        .and_then(|work| work.checked_add(committed_retirement))
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+    let moved = checked_sum(request, request_size(request, prepared_len)?, 2)?;
+    let mut commit_work = checked_sum(request, moved, committed_retirement)?;
     if closing {
         commit_work = checked_sum(request, commit_work, request_size(request, programs_len)?)?;
     }
@@ -638,7 +640,7 @@ fn answer_prepared<R>(
 ) -> Result<R, QueryError> {
     let mut views = Vec::new();
     let mut capacity = 0;
-    let required = request_capacity(request, prepared.len(), usize::from(anchor.is_some()))?;
+    let required = checked_capacity(request, prepared.len(), usize::from(anchor.is_some()))?;
     request.reserve_vec(&mut views, &mut capacity, required)?;
     for program in prepared {
         request.push_vec(&mut views, &mut capacity, program.view())?;
@@ -666,14 +668,12 @@ fn count_retained(request: &CompilerRequest, retained: &[bool]) -> Result<usize,
     let mut count = 0usize;
     for keep in retained {
         request.work(1)?;
-        count = count
-            .checked_add(usize::from(*keep))
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        count = checked_capacity(request, count, usize::from(*keep))?;
     }
     Ok(count)
 }
 
-fn target_is_document_with_request(
+pub(super) fn target_is_document_with_request(
     request: &CompilerRequest,
     target: &ProgramTarget,
     file: &str,

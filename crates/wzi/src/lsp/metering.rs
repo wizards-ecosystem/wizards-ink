@@ -20,7 +20,7 @@ pub(super) fn retire_source_positions(
     Ok(())
 }
 
-pub(super) fn request_work_product(
+pub(super) fn checked_product(
     request: &CompilerRequest,
     left: u64,
     right: u64,

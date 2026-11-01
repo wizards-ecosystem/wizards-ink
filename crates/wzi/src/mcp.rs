@@ -12,11 +12,11 @@ use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
 use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, checked_sum, request_capacity, request_size,
+    admit_scalar_collection_owner, admit_scalar_owner, checked_capacity, checked_sum, request_size,
     scalar_retirement_work,
 };
 use crate::queries::{
-    ParamRule, ParamType, QUERIES, Query, QueryAnswer, QueryError, Service, prepare_query_answer,
+    ParamKind, ParamRule, QUERIES, Query, QueryAnswer, QueryError, Service, prepare_query_answer,
     request_error,
 };
 use crate::wire::{
@@ -226,7 +226,7 @@ impl Workspaces {
         request.work(checked_sum(request, moved_work, 2)?)?;
         let mut next_open = Vec::new();
         let mut capacity = 0;
-        let required = request_capacity(request, self.open.len(), 1)?;
+        let required = checked_capacity(request, self.open.len(), 1)?;
         request.reserve_vec(&mut next_open, &mut capacity, required)?;
         request.work(1)?;
         let response =
@@ -761,11 +761,11 @@ fn input_schema(query: &Query, modern: bool) -> Value {
     let mut exclusive: Vec<(&str, Vec<&str>)> = Vec::new();
     for param in query.params {
         let schema = match param.kind {
-            ParamType::String => json!({
+            ParamKind::String => json!({
                 "type": "string",
                 "description": param.about,
             }),
-            ParamType::Position => json!({
+            ParamKind::UnsignedInteger => json!({
                 "type": "integer",
                 "minimum": 0,
                 "description": param.about,

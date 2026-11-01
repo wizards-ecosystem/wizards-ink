@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
 use crate::queries::{
-    ParamRule, ParamType, QUERIES, Query, QueryError, Service, prepare_json, prepare_query_error,
+    ParamKind, ParamRule, QUERIES, Query, QueryError, Service, prepare_json, prepare_query_error,
     publish_when_prepared,
 };
 use crate::wire::{Line, MAX_MESSAGE_BYTES, write_line};
@@ -154,8 +154,8 @@ fn query_description(query: &Query) -> Value {
             .iter()
             .map(|param| {
                 let kind = match param.kind {
-                    ParamType::String => "string",
-                    ParamType::Position => "non-negative integer",
+                    ParamKind::String => "string",
+                    ParamKind::UnsignedInteger => "non-negative integer",
                 };
                 let exactly_one = match param.rule {
                     ParamRule::Required => None,
