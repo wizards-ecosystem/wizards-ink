@@ -9,9 +9,9 @@ import WizzyExample from "../../../components/WizzyExample.astro";
 
 A green task is a lightweight thread that Wizzy's runtime schedules itself. `spawn expr`
 starts `expr` on a new task and returns a `Task<T>`; `task.join()` waits for its value.
-`spawn` is legal only inside a `scope` block, and the scope is what makes the concurrency
-safe: leaving it, whether by falling off the end, returning, or failing, first waits for
-every task it started. A task cannot outlive the scope, so a program cannot leak one.
+`spawn` is legal only inside a `scope` block. Leaving the scope, whether by falling off the
+end, returning, or failing, first waits for every task it started. A task cannot outlive the
+scope, so a program cannot leak one; that is `tested` on the VM.
 
 <WizzyExample name="concurrency" />
 
@@ -40,9 +40,9 @@ different: its `Err` comes back through `join()` like any value and cancels nobo
 ## Where it runs
 
 Concurrency runs on the bytecode VM, which is the default for `wzi run` and `wzi test`.
-The scheduler uses one host thread and a first-in, first-out ready queue. Its scheduling
-is deterministic, but host effects can still change a program's output between runs.
-This scheduling policy is not a language guarantee; a future scheduler may run tasks in
+The scheduler uses one host thread and a first-in, first-out ready queue. Under controlled
+inputs a run is reproducible, but declared time, randomness, network and other host effects
+can still change a program's output between runs. This scheduling policy is not a language guarantee; a future scheduler may run tasks in
 parallel. Programs that need the same result under every schedule use
 `scope deterministic`, which the compiler checks
 ([specification chapter 11](../../reference/spec/11-concurrency/)).

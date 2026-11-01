@@ -16,7 +16,11 @@ If you have repository access, build the compiler from source:
    exact Rust version when you run Cargo inside the checkout. On Windows, choose a
    shallow checkout path; [contributor setup](../../project/contributing/#getting-set-up)
    explains Git's long-path option.
-2. Clone and build:
+2. Install a system linker, which rustup does not provide:
+   on Linux, `cc` from your distribution's `build-essential` or `gcc` package; on macOS,
+   `xcode-select --install`; on Windows, the MSVC build tools the rustup installer offers,
+   or MinGW with the `x86_64-pc-windows-gnu` host.
+3. Clone and build:
 
    ```sh
    git clone https://github.com/wizards-ecosystem/wizards-ink
@@ -27,6 +31,21 @@ If you have repository access, build the compiler from source:
 
    The last command prints the command list. The binary is at `target/debug/wzi`
    (`target\debug\wzi.exe` on Windows).
+
+4. Put `wzi` on your `PATH`, which the rest of this documentation assumes. From the
+   repository root:
+
+   ```sh
+   cargo install --path crates/wzi --locked
+   wzi --version
+   ```
+
+   The first command builds in release mode and copies `wzi` to `~/.cargo/bin`, which rustup
+   adds to `PATH`. The second prints `wzi 0.0.1`. Rerun the install after pulling a new
+   revision, because the installed binary does not follow the checkout.
+
+If `cargo build` stops with ``error: linker `cc` not found`` (`link.exe` on Windows), step 2
+is missing: install the linker and run the command again.
 
 The source-build contribution checks are in
 [Contributing](../../project/contributing/#getting-set-up). To write and run a program,

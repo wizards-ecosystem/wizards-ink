@@ -7,8 +7,9 @@ sidebar:
 
 Wizzy is an experimental language for backend and userland programs. Its compiler checks
 that values never alias, that failures are handled or propagated, that tasks stay inside
-the scope that started them, and that a program does not reach more of the host than it
-declares. The pages in this section teach the language in that order:
+the scope that started them, and that a launch grants all the authority the whole program
+needs. That last check runs before `main` starts and is not a sandbox: nothing narrows
+authority below the entry yet, so it is still ambient there. Read these pages in order:
 
 1. The [10-minute tour](./tour/) shows each of those checks on a short program.
 2. [Installation](./installation/) builds the `wzi` toolchain from a source checkout.

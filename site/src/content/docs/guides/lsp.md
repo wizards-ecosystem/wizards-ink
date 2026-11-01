@@ -19,9 +19,9 @@ representation the client advertises, and validates positions before querying. I
 honors `$/cancelRequest` for the request in flight or one still queued.
 
 What it does not promise: there is no marketplace installation, no compatibility promise
-across editors, and no latency guarantee on large projects. An edit currently re-checks
-the whole program, and finer invalidation is planned work
-([status](../../project/status/)). The protocol tests in the repository define the held
+across editors, and no latency guarantee on large projects. An edit reuses the results of
+definitions it did not affect, and the measured latency belongs to one named machine and
+workload ([status](../../project/status/)). The protocol tests in the repository define the held
 surface.
 
 To connect an editor, follow [Editor setup](../editor-setup/). The query model behind the

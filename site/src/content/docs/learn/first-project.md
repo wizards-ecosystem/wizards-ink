@@ -5,19 +5,22 @@ sidebar:
   order: 4
 ---
 
-This page assumes you have [built the toolchain](../installation/) and are in the
-repository root, so the binary is at `target/debug/wzi`. On Windows, write
-`target\debug\wzi.exe` and adjust the relative path after changing directories.
+This page assumes `wzi` is on your `PATH`. From a source checkout,
+`cargo install --path crates/wzi --locked` puts it there;
+[Installation](../installation/) (`site/src/content/docs/learn/installation.md` in the
+checkout) lists what that needs.
 
 ## Scaffold and run
 
+Run these from any directory outside the checkout:
+
 ```sh
-target/debug/wzi new hello_wizzy
+wzi new hello_wizzy
 cd hello_wizzy
-../target/debug/wzi fmt --check
-../target/debug/wzi check --deny-warnings
-../target/debug/wzi test
-../target/debug/wzi run
+wzi fmt --check
+wzi check --deny-warnings
+wzi test
+wzi run
 ```
 
 `wzi new` prints `created hello_wizzy/` and writes four files: `src/main.wzi`, which
@@ -48,8 +51,8 @@ If `fmt --check` fails, run `wzi fmt` to rewrite the files, then rerun the three
 Before running a program you did not write, ask the compiler what it can do:
 
 ```sh
-../target/debug/wzi capabilities
-../target/debug/wzi run --deny-all
+wzi capabilities
+wzi run --deny-all
 ```
 
 For the scaffolded project, `wzi capabilities` reports that running it can use `io` and
@@ -61,7 +64,7 @@ error: this program uses io, which you did not allow
   = help: add --allow io, or drop the flags to grant everything it declares
 ```
 
-`--allow` and `--deny-all` check the whole program's declared authority before `main`
+`--allow` and `--deny-all` check the whole program's inferred authority before `main`
 runs. They are not an operating-system sandbox; the boundary is described in
 [Capabilities and current enforcement](../../reference/capabilities/).
 

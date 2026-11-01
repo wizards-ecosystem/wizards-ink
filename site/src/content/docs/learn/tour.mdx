@@ -8,8 +8,9 @@ sidebar:
 import WizzyExample from "../../../components/WizzyExample.astro";
 
 Learn value semantics, errors, effects, tasks, resources, and compiler queries through
-short examples and their output. You do not need a toolchain to read the tour;
-[Installation](../installation/) comes next.
+short examples and their output. You do not need a toolchain to read the tour. To run the
+programs as you go, follow [Installation](../installation/) and run each command below from
+the repository root.
 
 ## Values copy; they never alias
 
@@ -19,10 +20,11 @@ visible through the other. When a function needs to update the caller's variable
 the parameter is declared `inout` and the caller writes `&place`, so both ends show the
 mutation.
 
-<WizzyExample name="intro" title="value_semantics.wzi" />
+<WizzyExample name="intro" />
 
 `exposed` copies `service` into `next`, pushes a port, and returns the new value. The
-original is untouched, so the program prints:
+original is untouched, so `wzi run examples/site/intro.wzi`
+([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/intro.wzi)) prints:
 
 ```text
 private: [7000]
@@ -57,12 +59,14 @@ nobody maintains them by hand.
 <WizzyExample name="authority" title="authority.wzi" />
 
 `cache_state` asks whether a file exists, so it declares `fs.read`; `main` also prints,
-so it declares `fs.read, io`. The cache file does not exist, and the program prints
-`cache: cold`.
+so it declares `fs.read, io`. The cache file does not exist, and
+`wzi run examples/site/authority.wzi` ([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/authority.wzi))
+prints `cache: cold`.
 
 Because the compiler knows every program's authority, it can report and check it before
-the program runs. `wzi capabilities` prints the report, and `wzi run --allow io` refuses
-this program because it also needs `fs.read`. A launch that is permitted hands
+the program runs. `wzi capabilities examples/site/authority.wzi` prints the report, and
+`wzi run examples/site/authority.wzi --allow io` refuses this program because it also needs
+`fs.read`. A launch that is permitted hands
 `fn main(caps: Caps)` a root capability that no expression can construct. Nothing
 narrows that root yet, and no standard-library operation takes one, so authority below
 the entry is still ambient. Read [Authority](../../concepts/authority/) before treating
@@ -78,8 +82,9 @@ suspend, and the compiler tracks that without a keyword.
 
 <WizzyExample name="concurrency" title="concurrency.wzi" />
 
-The two squares are computed on separate tasks, joined in order, and the program prints
-`[36, 49]`. If one child panics, the scope cancels its siblings and propagates the
+The two squares are computed on separate tasks and joined in order, and
+`wzi run examples/site/concurrency.wzi` ([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/concurrency.wzi))
+prints `[36, 49]`. If one child panics, the scope cancels its siblings and propagates the
 failure.
 
 Concurrency runs on the bytecode VM, which schedules tasks on one host thread. The
@@ -89,12 +94,16 @@ reference tree walker refuses it with a message that names `--tree-walk`.
 
 A `resource` is a struct for something the world holds uniquely: a file handle, a socket,
 a transaction. Passing it by value moves it, using it after the move is a compile error,
-and every exit from its scope, normal or failing, runs its `close` exactly once.
+and cleanup runs its `close` exactly once across normal return and handled failure in the
+supported runtime paths. That guarantee is `tested`, not proved, and it has a limit: a running
+program has no memory budget, so a `close` that creates a resource in its own cleanup grows
+memory until the host aborts the process.
 
 <WizzyExample name="resources" title="resources.wzi" />
 
-`record(&ledger, 42)` borrows the ledger with `inout`; `close(ledger)` consumes it. The
-program prints `closed audit with 1 entries`. The standard library ships no resource
+`record(&ledger, 42)` borrows the ledger with `inout`; `close(ledger)` consumes it.
+`wzi run examples/site/resources.wzi` ([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/resources.wzi))
+prints `closed audit with 1 entries`. The standard library ships no resource
 types yet, so `Ledger` stands in for the file handles and sockets that will use the same
 rule.
 
@@ -106,7 +115,9 @@ program instead of cascading errors.
 
 <WizzyExample name="typed_hole" title="typed_hole.wzi" />
 
-`wzi check` reports the hole as ``warning[hole]: `???` here is Int``. The `fits` query,
+`wzi check examples/site/diagnostics/typed_hole.wzi`
+([source](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/diagnostics/typed_hole.wzi)) reports the hole as
+``warning[hole]: `???` here is Int``. The `fits` query,
 available through `wzi serve`, `wzi lsp`, and `wzi mcp`, ranks expressions that could fill
 it, and a candidate whose effects the enclosing `uses` clause does not allow is not a fit.
 Editors and agents ask the compiler the same questions; none of them is needed to compile
