@@ -4,7 +4,7 @@ use std::io::Write;
 use serde_json::{Value, json};
 use wizc::compiler_control::CompilerRequest;
 
-use crate::queries::{QueryError, prepare_query_error};
+use crate::queries::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
 use crate::wire::write_line;
 
 const SERVER: ToolServerInfo = ToolServerInfo {
@@ -343,10 +343,7 @@ fn publish_tool_error(
     prepare: impl FnOnce(&QueryError) -> Result<String, QueryError>,
     reply: fn(&mut dyn Write, Option<Value>, Value) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let prepared = prepare_query_error(request, error, prepare).and_then(|payload| {
-        request.try_publish()?;
-        Ok(payload)
-    });
+    let prepared = publish_when_prepared(request, prepare_query_error(request, error, prepare));
     match prepared {
         Ok(payload) => write_line(out, &payload),
         Err(refusal) => reply(out, Some(id.clone()), tool_error(refusal)),
@@ -394,13 +391,14 @@ fn prepare_tool_reply<R: serde::Serialize>(
     id: &Value,
     result: R,
 ) -> Result<String, QueryError> {
-    let mut answer = request.answer()?;
-    answer.push_json(&ToolReply {
-        id,
-        jsonrpc: "2.0",
-        result,
-    })?;
-    Ok(answer.finish()?)
+    Ok(prepare_json(
+        request,
+        &ToolReply {
+            id,
+            jsonrpc: "2.0",
+            result,
+        },
+    )?)
 }
 
 fn text_content<T>(text: T) -> [TextContent<T>; 1] {

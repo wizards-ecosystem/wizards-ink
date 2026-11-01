@@ -24,7 +24,7 @@ use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
 use crate::compiler::request_size;
-use crate::queries::{QueryError, Service, prepare_query_error, request_error};
+use crate::queries::{QueryError, Service, prepare_json, prepare_query_error, request_error};
 use crate::wire::{
     BACKLOG_EXCEEDED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NOT_INITIALIZED,
     PARSE_ERROR, REQUEST_CANCELLED,
@@ -49,10 +49,9 @@ use protocol::{
 };
 use transport::{
     Cancellations, Frame, MessageParts, Notification, ShowMessage, error, message_parts,
-    notification_method, prepare_json, prepare_reply, publish_notification_failure,
-    publish_query_failed, publish_query_request_failed, publish_reply, publish_request_failed,
-    publish_temporary_reply, read_frames, reply, request_method, show_error,
-    write_prepared_message,
+    notification_method, prepare_reply, publish_notification_failure, publish_query_failed,
+    publish_query_request_failed, publish_reply, publish_request_failed, publish_temporary_reply,
+    read_frames, reply, request_method, show_error, write_prepared_message,
 };
 
 struct Server<'out> {

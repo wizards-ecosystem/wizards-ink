@@ -85,7 +85,7 @@ fn typed_diagnostic_batch_reaches_answer_admission_and_zero_bytes_stays_sticky()
     )
     .unwrap();
     assert_eq!(publications[0].1.diagnostics.len(), diagnostics.len());
-    let error = crate::lsp::transport::prepare_json(
+    let error = crate::queries::prepare_json(
         &request,
         &crate::lsp::transport::Notification {
             jsonrpc: "2.0",

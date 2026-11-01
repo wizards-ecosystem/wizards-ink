@@ -11,8 +11,8 @@ mod edit;
 mod limits;
 
 pub(crate) use answers::{
-    QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_query_answer, prepare_query_error,
-    rename_query_error, request_error,
+    QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_json, prepare_query_answer,
+    prepare_query_error, publish_when_prepared, rename_query_error, request_error,
 };
 pub(crate) use catalogue::{ParamRule, ParamType, QUERIES, Query};
 
@@ -275,9 +275,7 @@ impl Service {
             }
             kind => {
                 let value = self.read_query(request, kind, params)?;
-                let response = prepare_query_answer(request, value, prepare)?;
-                request.try_publish()?;
-                Ok(response)
+                publish_when_prepared(request, prepare_query_answer(request, value, prepare))
             }
         }
     }
@@ -479,10 +477,10 @@ impl Service {
             .authority_transition_utf16_with_request(
                 request, file, source, revision, before, after,
             )?;
-        let response =
-            prepare_query_answer(request, QueryAnswer::AuthorityTransition(answer), prepare)?;
-        request.try_publish()?;
-        Ok(response)
+        publish_when_prepared(
+            request,
+            prepare_query_answer(request, QueryAnswer::AuthorityTransition(answer), prepare),
+        )
     }
 
     fn read_query<'request>(

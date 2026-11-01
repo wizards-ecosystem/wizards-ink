@@ -62,7 +62,7 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
     let visited = Cell::new(0);
     let id = json!(7);
     let result = Counted(&visited);
-    let error = crate::lsp::transport::prepare_json(
+    let error = crate::queries::prepare_json(
         &request,
         &crate::lsp::transport::Reply {
             id: &id,

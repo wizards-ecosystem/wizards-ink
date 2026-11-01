@@ -9,16 +9,16 @@ use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
     charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
 };
-use crate::queries::{QueryError, Service, WorkspaceView, request_error};
+use crate::queries::{
+    QueryError, Service, WorkspaceView, prepare_json, publish_when_prepared, request_error,
+};
 
 use super::identity::{to_uri_with_request, version_key_with_request};
 use super::metering::{
     admit_temporary_lsp_collection, admit_temporary_lsp_scalar, retire_source_positions,
 };
 use super::protocol::{DiagnosticPublication, EmptyDiagnostics, LspDiagnostic, Range};
-use super::transport::{
-    Notification, prepare_json, publish_notification_failure, write_prepared_message,
-};
+use super::transport::{Notification, publish_notification_failure, write_prepared_message};
 
 type DiagnosticGroups<'diagnostics> = HashMap<String, (Vec<LspDiagnostic<'diagnostics>>, u64)>;
 
@@ -283,11 +283,7 @@ pub(super) fn prepare_documents(
         DocumentChange::Close { file } => {
             service.close_view_prepared_with_request(request, file, prepare)
         }
-        DocumentChange::Unchanged => {
-            let prepared = prepare(service.view())?;
-            request.try_publish()?;
-            Ok(prepared)
-        }
+        DocumentChange::Unchanged => publish_when_prepared(request, prepare(service.view())),
     }
 }
 

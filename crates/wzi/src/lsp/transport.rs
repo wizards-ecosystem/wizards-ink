@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerRequest};
 
-use crate::queries::{QueryError, prepare_query_error};
+use crate::queries::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
 use crate::wire::{
     DetailedLine, INVALID_PARAMS, INVALID_REQUEST, LineEnding, MAX_MESSAGE_BYTES,
     REQUEST_CANCELLED, REQUEST_FAILED,
@@ -648,10 +648,7 @@ pub(super) fn publish_reply<T: serde::Serialize>(
     id: Option<Value>,
     result: T,
 ) -> std::io::Result<()> {
-    let prepared = prepare_reply(request, id.as_ref(), &result).and_then(|body| {
-        request.try_publish()?;
-        Ok(body)
-    });
+    let prepared = publish_when_prepared(request, prepare_reply(request, id.as_ref(), &result));
     match prepared {
         Ok(Some(body)) => write_prepared_message(out, &body),
         Ok(None) => Ok(()),
@@ -686,14 +683,13 @@ pub(super) fn publish_temporary_reply<T: RetireWithRequest>(
     prepare: impl FnOnce(&T, Option<&Value>) -> Result<Option<String>, QueryError>,
 ) -> std::io::Result<()> {
     let response = prepare(&value, id.as_ref());
-    let prepared = value
-        .retire_with_request(request)
-        .map_err(QueryError::from)
-        .and(response)
-        .and_then(|body| {
-            request.try_publish()?;
-            Ok(body)
-        });
+    let prepared = publish_when_prepared(
+        request,
+        value
+            .retire_with_request(request)
+            .map_err(QueryError::from)
+            .and(response),
+    );
     match prepared {
         Ok(Some(body)) => write_prepared_message(out, &body),
         Ok(None) => Ok(()),
@@ -727,15 +723,7 @@ pub(super) fn request_failed<E: LspFailure + ?Sized>(
     let Some(id) = id else { return Ok(()) };
     write_message(
         out,
-        &ErrorReply {
-            error: PublishedError {
-                code: failure.response_code(REQUEST_FAILED),
-                data: failure.has_data().then_some(failure),
-                message: DisplayText(failure),
-            },
-            id: &id,
-            jsonrpc: "2.0",
-        },
+        &error_reply(failure.response_code(REQUEST_FAILED), failure, &id),
     )
 }
 
@@ -761,7 +749,20 @@ pub(super) fn publish_request_failed<E: LspFailure + ?Sized>(
     id: Option<Value>,
     failure: &E,
 ) -> std::io::Result<()> {
-    publish_failure(out, request, id, REQUEST_FAILED, failure)
+    let Some(id) = id else { return Ok(()) };
+    let prepared = (|| -> Result<String, QueryError> {
+        request.poll()?;
+        let body = prepare_json(
+            request,
+            &error_reply(failure.response_code(REQUEST_FAILED), failure, &id),
+        )?;
+        request.try_publish()?;
+        Ok(body)
+    })();
+    match prepared {
+        Ok(body) => write_prepared_message(out, &body),
+        Err(error) => request_failed(out, Some(id), &error),
+    }
 }
 
 pub(super) fn publish_query_failed(
@@ -823,15 +824,6 @@ pub(super) fn publish_notification_failure(
             )
         }
     }
-}
-
-pub(super) fn prepare_json<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    value: &T,
-) -> Result<String, CompilerError> {
-    let mut answer = request.answer()?;
-    answer.push_json(value)?;
-    answer.finish()
 }
 
 pub(super) fn write_prepared_message(out: &mut dyn Write, body: &str) -> std::io::Result<()> {
@@ -981,43 +973,28 @@ fn discard_malformed(input: &mut dyn BufRead, length: u64, why: String) -> Frame
     }
 }
 
+fn error_reply<'error, E: LspFailure + ?Sized>(
+    code: i32,
+    failure: &'error E,
+    id: &'error Value,
+) -> ErrorReply<'error, E> {
+    ErrorReply {
+        error: PublishedError {
+            code,
+            data: failure.has_data().then_some(failure),
+            message: DisplayText(failure),
+        },
+        id,
+        jsonrpc: "2.0",
+    }
+}
+
 fn write_message<T: serde::Serialize + ?Sized>(
     out: &mut dyn Write,
     payload: &T,
 ) -> std::io::Result<()> {
     let body = serde_json::to_string(payload).map_err(std::io::Error::other)?;
     write_prepared_message(out, &body)
-}
-
-fn publish_failure<E: LspFailure + ?Sized>(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: Option<Value>,
-    code: i32,
-    failure: &E,
-) -> std::io::Result<()> {
-    let Some(id) = id else { return Ok(()) };
-    let prepared = (|| -> Result<String, QueryError> {
-        request.poll()?;
-        let body = prepare_json(
-            request,
-            &ErrorReply {
-                error: PublishedError {
-                    code: failure.response_code(code),
-                    data: failure.has_data().then_some(failure),
-                    message: DisplayText(failure),
-                },
-                id: &id,
-                jsonrpc: "2.0",
-            },
-        )?;
-        request.try_publish()?;
-        Ok(body)
-    })();
-    match prepared {
-        Ok(body) => write_prepared_message(out, &body),
-        Err(error) => request_failed(out, Some(id), &error),
-    }
 }
 
 fn publish_owned_query_failure(
@@ -1033,28 +1010,16 @@ fn publish_owned_query_failure(
         }
         return Ok(());
     };
-    let prepared = prepare_query_error(request, failure, |failure| {
-        let code = match failure {
-            QueryError::Request(_) => request_code,
-            QueryError::Compiler(_) => failure.response_code(REQUEST_FAILED),
-        };
-        Ok(prepare_json(
-            request,
-            &ErrorReply {
-                error: PublishedError {
-                    code,
-                    data: failure.has_data().then_some(failure),
-                    message: DisplayText(failure),
-                },
-                id: &id,
-                jsonrpc: "2.0",
-            },
-        )?)
-    })
-    .and_then(|body| {
-        request.try_publish()?;
-        Ok(body)
-    });
+    let prepared = publish_when_prepared(
+        request,
+        prepare_query_error(request, failure, |failure| {
+            let code = match failure {
+                QueryError::Request(_) => request_code,
+                QueryError::Compiler(_) => failure.response_code(REQUEST_FAILED),
+            };
+            Ok(prepare_json(request, &error_reply(code, failure, &id))?)
+        }),
+    );
     match prepared {
         Ok(body) => write_prepared_message(out, &body),
         Err(error) => request_failed(out, Some(id), &error),

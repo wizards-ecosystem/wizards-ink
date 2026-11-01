@@ -258,6 +258,24 @@ pub(crate) fn prepare_query_error<R>(
     response
 }
 
+pub(crate) fn publish_when_prepared<R>(
+    request: &CompilerRequest,
+    prepared: Result<R, QueryError>,
+) -> Result<R, QueryError> {
+    let prepared = prepared?;
+    request.try_publish()?;
+    Ok(prepared)
+}
+
+pub(crate) fn prepare_json<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    value: &T,
+) -> Result<String, CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_json(value)?;
+    answer.finish()
+}
+
 pub(crate) fn rename_query_error(
     request: &CompilerRequest,
     error: wizc::api::RenameError,

@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
 use crate::queries::{
-    ParamRule, ParamType, QUERIES, Query, QueryError, Service, prepare_query_error,
+    ParamRule, ParamType, QUERIES, Query, QueryError, Service, prepare_json, prepare_query_error,
+    publish_when_prepared,
 };
 use crate::wire::{Line, MAX_MESSAGE_BYTES, write_line};
 
@@ -126,20 +127,19 @@ fn respond_with_request(
     id: &Value,
     error: QueryError,
 ) -> std::io::Result<()> {
-    let prepared = prepare_query_error(request, error, |error| {
-        Ok(prepare_json(
-            request,
-            &ErrorResponse {
-                id,
-                ok: false,
-                error,
-            },
-        )?)
-    })
-    .and_then(|payload| {
-        request.try_publish()?;
-        Ok(payload)
-    });
+    let prepared = publish_when_prepared(
+        request,
+        prepare_query_error(request, error, |error| {
+            Ok(prepare_json(
+                request,
+                &ErrorResponse {
+                    id,
+                    ok: false,
+                    error,
+                },
+            )?)
+        }),
+    );
     match prepared {
         Ok(payload) => write_line(out, &payload),
         Err(refusal) => respond_error(out, id, &refusal),
@@ -171,15 +171,6 @@ fn query_description(query: &Query) -> Value {
             })
             .collect::<Vec<_>>(),
     })
-}
-
-fn prepare_json<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    value: &T,
-) -> Result<String, wizc::compiler_control::CompilerError> {
-    let mut answer = request.answer()?;
-    answer.push_json(value)?;
-    answer.finish()
 }
 
 #[cfg(test)]
