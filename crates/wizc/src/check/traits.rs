@@ -157,16 +157,6 @@ pub(in crate::check) fn holds_from_ordinary(
     ordinary(holds_with(world, from, ty, wanted, bounds, &Ordinary))
 }
 
-pub(in crate::check) fn blame_from_ordinary(
-    world: &World,
-    from: ModuleId,
-    ty: &Ty,
-    wanted: Trait,
-    bounds: &[TraitSet],
-) -> Option<Ty> {
-    ordinary(blame_with(world, from, ty, wanted, bounds, &Ordinary))
-}
-
 fn holds_with<M: Policy>(
     world: &World,
     from: ModuleId,

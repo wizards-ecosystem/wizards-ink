@@ -5,7 +5,7 @@ use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
-use crate::check::types::{EffectRow, ModuleId, Row, Ty, WithParams, display};
+use crate::check::types::{EffectRow, ModuleId, Row, Ty, WithParams};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
@@ -274,81 +274,6 @@ impl TypeLoweringOutput<'_> {
 }
 
 impl World {
-    /// A map key must hash; ADR-0024 excludes `Float` and anything holding one.
-    pub fn require_hashable_key(
-        &self,
-        from: ModuleId,
-        key: &Ty,
-        bounds: &[TraitSet],
-        names: &[String],
-        span: Span,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        let missing = [Trait::Hash, Trait::Copy]
-            .into_iter()
-            .find(|wanted| !traits::holds_from_ordinary(self, from, key, *wanted, bounds));
-        let Some(missing) = missing else {
-            return;
-        };
-        let culprit = traits::blame_from_ordinary(self, from, key, missing, bounds)
-            .unwrap_or_else(|| key.clone());
-        let named = crate::check::types::WithParams {
-            names: self,
-            params: names,
-        };
-        let shown = display(key, &named);
-        let blamed = display(&culprit, &named);
-        let detail = if matches!(culprit, Ty::Param(_)) {
-            format!("`{blamed}` needs a `{}` bound", missing.name())
-        } else if matches!(culprit, Ty::Float) {
-            "`Float` is deliberately not hashable; choose an Int or String key".to_string()
-        } else {
-            format!("`{blamed}` has no hash")
-        };
-        diagnostics.push(Diagnostic::error(
-            "map-key-type",
-            span,
-            format!("`{shown}` cannot be a map key: {detail}"),
-        ));
-    }
-
-    pub fn require_hashable_set_element(
-        &self,
-        from: ModuleId,
-        element: &Ty,
-        bounds: &[TraitSet],
-        names: &[String],
-        span: Span,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        let missing = [Trait::Hash, Trait::Copy]
-            .into_iter()
-            .find(|wanted| !traits::holds_from_ordinary(self, from, element, *wanted, bounds));
-        let Some(missing) = missing else {
-            return;
-        };
-        let culprit = traits::blame_from_ordinary(self, from, element, missing, bounds)
-            .unwrap_or_else(|| element.clone());
-        let named = crate::check::types::WithParams {
-            names: self,
-            params: names,
-        };
-        let shown = display(element, &named);
-        let blamed = display(&culprit, &named);
-        let detail = if matches!(culprit, Ty::Param(_)) {
-            format!("`{blamed}` needs a `{}` bound", missing.name())
-        } else if matches!(culprit, Ty::Float) {
-            "`Float` is deliberately not hashable; choose an Int or String element".to_string()
-        } else {
-            format!("`{blamed}` has no hash")
-        };
-        diagnostics.push(Diagnostic::error(
-            "set-element-type",
-            span,
-            format!("`{shown}` cannot be a set element; {detail}"),
-        ));
-    }
-
     pub(in crate::check) fn require_hashable_key_in(
         &self,
         budget: &dyn Budget,

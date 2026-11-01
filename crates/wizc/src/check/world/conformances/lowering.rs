@@ -338,7 +338,6 @@ impl World {
         Ok(copied)
     }
 
-    /// The interface and its lowered arguments a bound names, when the bound is an interface bound that holds its place.
     fn written_interface_bound(
         &self,
         meter: &Controlled<'_>,

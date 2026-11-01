@@ -5,6 +5,16 @@ use crate::span::Span;
 
 use super::super::*;
 
+fn blame_from_ordinary(
+    world: &World,
+    from: ModuleId,
+    ty: &Ty,
+    wanted: Trait,
+    bounds: &[TraitSet],
+) -> Option<Ty> {
+    ordinary(blame_with(world, from, ty, wanted, bounds, &Ordinary))
+}
+
 fn profile(work: u64, storage: u64) -> CompilerProfile {
     CompilerLimits {
         work,
