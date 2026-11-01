@@ -151,6 +151,24 @@ impl ScriptedFault {
             ..Self::new(&target.operation, target.occurrence, kind, message)
         })
     }
+
+    fn targets(&self, actual: &HostOccurrence) -> bool {
+        match &self.exact {
+            Some((index, request)) => {
+                actual.index == *index
+                    && actual.request == *request
+                    && actual.operation == self.operation
+                    && actual.occurrence == self.occurrence
+            }
+            None => {
+                actual.operation == self.operation
+                    || actual
+                        .operation
+                        .strip_prefix(&self.operation)
+                        .is_some_and(|rest| rest.starts_with(':'))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -234,14 +252,6 @@ impl<'stdout> ProductionDriver<'stdout> {
             index: self.trace.len() as u64,
             operation: operation.into(),
         });
-    }
-
-    fn draw(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
     }
 }
 
@@ -353,7 +363,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn entropy(&mut self) -> u64 {
-        let value = self.draw();
+        let value = next_random(&mut self.rng);
         self.event(format!("random.draw=>{value}"));
         value
     }
@@ -363,14 +373,12 @@ impl RuntimeDriver for ProductionDriver<'_> {
         self.event(format!("proc.exit:{code}=>Ok"));
     }
 
-    fn choose_task(&mut self, runnable: &[usize], _event: u64) -> usize {
-        let _ = runnable;
+    fn choose_task(&mut self, _runnable: &[usize], _event: u64) -> usize {
         self.event("schedule");
         0
     }
 
-    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, _event: u64) -> usize {
-        let _ = runnable;
+    fn choose_queued_task(&mut self, _runnable: &VecDeque<usize>, _event: u64) -> usize {
         self.event("schedule");
         0
     }
@@ -536,28 +544,12 @@ impl SimulationDriver {
             injected: false,
             error: None,
         });
+        let actual = self.host_occurrences.last().expect("a host occurrence");
         let matching: Vec<usize> = self
             .faults
             .iter()
             .enumerate()
-            .filter(|(_, fault)| {
-                !fault.fired
-                    && match &fault.exact {
-                        Some((index, request)) => {
-                            let actual = self.host_occurrences.last().expect("a host occurrence");
-                            actual.index == *index
-                                && actual.request == *request
-                                && actual.operation == fault.operation
-                                && actual.occurrence == fault.occurrence
-                        }
-                        None => {
-                            operation == fault.operation
-                                || operation
-                                    .strip_prefix(&fault.operation)
-                                    .is_some_and(|rest| rest.starts_with(':'))
-                        }
-                    }
-            })
+            .filter(|(_, fault)| !fault.fired && fault.targets(actual))
             .map(|(index, _)| index)
             .collect();
         if matching.is_empty() {
@@ -572,25 +564,33 @@ impl SimulationDriver {
             let count = self.fault_counts.entry(key).or_default();
             *count += 1;
         }
-        for index in matching {
-            if self.faults[index].exact.is_some()
-                || self.fault_counts[&self.faults[index].operation] == self.faults[index].occurrence
-            {
-                self.faults[index].fired = true;
-                self.fault_files = Some(self.files.clone());
-                self.fault_stdin = Some(self.stdin.iter().cloned().collect());
-                self.fault_now_ms = Some(self.now_ms);
-                self.host_occurrences
-                    .last_mut()
-                    .expect("a host occurrence")
-                    .injected = true;
-                return Some(io::Error::new(
-                    self.faults[index].kind,
-                    self.faults[index].message.clone(),
-                ));
-            }
-        }
-        None
+        let due = matching.into_iter().find(|index| {
+            let fault = &self.faults[*index];
+            fault.exact.is_some() || self.fault_counts[&fault.operation] == fault.occurrence
+        })?;
+        Some(self.inject_fault(due))
+    }
+
+    fn inject_fault(&mut self, index: usize) -> io::Error {
+        self.faults[index].fired = true;
+        self.fault_files = Some(self.files.clone());
+        self.fault_stdin = Some(self.stdin.iter().cloned().collect());
+        self.fault_now_ms = Some(self.now_ms);
+        self.host_occurrences
+            .last_mut()
+            .expect("a host occurrence")
+            .injected = true;
+        io::Error::new(self.faults[index].kind, self.faults[index].message.clone())
+    }
+
+    fn finish_host<T: fmt::Debug>(
+        &mut self,
+        request: &str,
+        result: io::Result<T>,
+    ) -> io::Result<T> {
+        self.host_result(&result);
+        self.event(format!("{request}=>{}", io_result(&result)));
+        result
     }
 
     fn host_result<T>(&mut self, result: &io::Result<T>) {
@@ -638,20 +638,31 @@ impl SimulationDriver {
         self.event("schedule");
     }
 
-    fn draw_entropy(&mut self) -> u64 {
-        Self::draw(&mut self.entropy_rng)
-    }
-
-    fn draw_schedule(&mut self) -> u64 {
-        Self::draw(&mut self.schedule_rng)
-    }
-
-    fn draw(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+    fn seeded_index(&mut self, runnable: &[usize], event: u64) -> usize {
+        if self.pct_changes.is_empty() {
+            for _ in 0..2 {
+                let point = 1 + next_random(&mut self.schedule_rng) % 10_000;
+                self.pct_changes.insert(point);
+            }
+        }
+        for task in runnable {
+            if !self.task_priorities.contains_key(task) {
+                let priority = next_random(&mut self.schedule_rng);
+                self.lowest_priority = self.lowest_priority.min(priority);
+                self.task_priorities.insert(*task, priority);
+            }
+        }
+        if self.pct_changes.contains(&event)
+            && let Some(task) = self.last_task
+        {
+            self.lowest_priority = self.lowest_priority.saturating_sub(1);
+            self.task_priorities.insert(task, self.lowest_priority);
+        }
+        runnable
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, task)| (self.task_priorities[task], std::cmp::Reverse(**task)))
+            .map_or(0, |(index, _)| index)
     }
 
     fn is_directory(&self, path: &str) -> bool {
@@ -679,21 +690,25 @@ impl SimulationDriver {
         false
     }
 
-    fn read_file(&mut self, request: &str, host: HostRequest, path: String) -> io::Result<Vec<u8>> {
-        match self.fault(request, host) {
-            Some(error) => Err(error),
-            None if self.is_directory(&path) => {
-                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
-            }
-            None if self.file_ancestor(&path) => {
-                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
-            }
-            None => self
-                .files
-                .get(&path)
-                .cloned()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path)),
+    fn refuse_non_file(&self, path: &str) -> io::Result<()> {
+        if self.is_directory(path) {
+            return Err(io::Error::new(io::ErrorKind::IsADirectory, path));
         }
+        if self.file_ancestor(path) {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, path));
+        }
+        Ok(())
+    }
+
+    fn read_file(&mut self, request: &str, host: HostRequest, path: &str) -> io::Result<Vec<u8>> {
+        if let Some(error) = self.fault(request, host) {
+            return Err(error);
+        }
+        self.refuse_non_file(path)?;
+        self.files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path))
     }
 
     fn write_file(
@@ -703,28 +718,45 @@ impl SimulationDriver {
         path: String,
         bytes: &[u8],
     ) -> io::Result<()> {
-        match self.fault(request, host) {
-            Some(error) => Err(error),
-            None if self.is_directory(&path) => {
-                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
-            }
-            None if self.file_ancestor(&path) => {
-                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
-            }
-            None if path
-                .rsplit_once('/')
-                .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent)) =>
-            {
-                Err(io::Error::new(io::ErrorKind::NotFound, path))
-            }
-            None => {
-                self.files.insert(path, bytes.to_vec());
-                Ok(())
-            }
+        if let Some(error) = self.fault(request, host) {
+            return Err(error);
         }
+        self.refuse_non_file(&path)?;
+        let parent_missing = path
+            .rsplit_once('/')
+            .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent));
+        if parent_missing {
+            return Err(io::Error::new(io::ErrorKind::NotFound, path));
+        }
+        self.files.insert(path, bytes.to_vec());
+        Ok(())
     }
 
-    fn path(path: &str) -> String {
+    fn list_directory(&self, path: &str) -> io::Result<Vec<String>> {
+        if self.files.contains_key(path) || self.file_ancestor(path) {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, path));
+        }
+        if !self.is_directory(path) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, path));
+        }
+        let prefix = if path == "/" {
+            "/".to_string()
+        } else {
+            format!("{path}/")
+        };
+        let mut names = BTreeSet::new();
+        for candidate in self.files.keys().chain(self.directories.iter()) {
+            if let Some(rest) = candidate.strip_prefix(&prefix)
+                && let Some(name) = rest.split('/').next()
+                && !name.is_empty()
+            {
+                names.insert(name.to_string());
+            }
+        }
+        Ok(names.into_iter().collect())
+    }
+
+    fn normalized_path(path: &str) -> String {
         let normalized = path.replace('\\', "/");
         let trimmed = normalized.trim_end_matches('/');
         if trimmed.is_empty() {
@@ -768,9 +800,7 @@ impl RuntimeDriver for SimulationDriver {
                 Ok(())
             }
         };
-        self.host_result(&result);
-        self.event(format!("{request}=>{}", io_result(&result)));
-        result
+        self.finish_host(&request, result)
     }
 
     fn stderr(&mut self, text: &str) -> io::Result<()> {
@@ -785,9 +815,7 @@ impl RuntimeDriver for SimulationDriver {
                 Ok(())
             }
         };
-        self.host_result(&result);
-        self.event(format!("{request}=>{}", io_result(&result)));
-        result
+        self.finish_host(&request, result)
     }
 
     fn read_line(&mut self) -> io::Result<Option<String>> {
@@ -797,9 +825,7 @@ impl RuntimeDriver for SimulationDriver {
             Some(error) => Err(error),
             None => Ok(self.stdin.pop_front().map(trim_line_end)),
         };
-        self.host_result(&result);
-        self.event(format!("stdin.read_line=>{}", io_result(&result)));
-        result
+        self.finish_host(&request, result)
     }
 
     fn args(&mut self) -> &[String] {
@@ -814,10 +840,10 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
-        let path = Self::path(path);
+        let path = Self::normalized_path(path);
         let host = HostRequest::ReadText { path: path.clone() };
         let request = host.operation();
-        let result = self.read_file(&request, host, path).and_then(|bytes| {
+        let result = self.read_file(&request, host, &path).and_then(|bytes| {
             String::from_utf8(bytes).map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -825,87 +851,57 @@ impl RuntimeDriver for SimulationDriver {
                 )
             })
         });
-        self.host_result(&result);
-        self.event(format!("{request}=>{}", io_result(&result)));
-        result
+        self.finish_host(&request, result)
     }
 
     fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
-        let path = Self::path(path);
+        let path = Self::normalized_path(path);
         let host = HostRequest::WriteText {
             path: path.clone(),
             text: text.to_string(),
         };
         let request = host.operation();
         let result = self.write_file(&request, host, path, text.as_bytes());
-        self.host_result(&result);
-        self.event(format!("{request}=>{}", io_result(&result)));
-        result
+        self.finish_host(&request, result)
     }
 
     fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        let path = Self::path(path);
+        let path = Self::normalized_path(path);
         let host = HostRequest::ReadBytes { path: path.clone() };
         let request = host.operation();
-        let result = self.read_file(&request, host, path);
+        let result = self.read_file(&request, host, &path);
         self.host_result(&result);
         self.event(format!("{request}=>{}", bytes_result(&result)));
         result
     }
 
     fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
-        let path = Self::path(path);
+        let path = Self::normalized_path(path);
         let host = HostRequest::WriteBytes {
             path: path.clone(),
             bytes: bytes.to_vec(),
         };
         let request = host.operation();
         let result = self.write_file(&request, host, path, bytes);
-        self.host_result(&result);
-        self.event(format!("{request}=>{}", io_result(&result)));
-        result
+        self.finish_host(&request, result)
     }
 
     fn fs_exists(&mut self, path: &str) -> bool {
-        let path = Self::path(path);
+        let path = Self::normalized_path(path);
         let exists = self.files.contains_key(&path) || self.is_directory(&path);
         self.event(format!("fs.exists:{path:?}=>{exists}"));
         exists
     }
 
     fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
-        let path = Self::path(path);
+        let path = Self::normalized_path(path);
         let host = HostRequest::ListDirectory { path: path.clone() };
         let request = host.operation();
         let result = match self.fault(&request, host) {
             Some(error) => Err(error),
-            None => (|| {
-                if self.files.contains_key(&path) || self.file_ancestor(&path) {
-                    return Err(io::Error::new(io::ErrorKind::NotADirectory, path.clone()));
-                }
-                if !self.is_directory(&path) {
-                    return Err(io::Error::new(io::ErrorKind::NotFound, path.clone()));
-                }
-                let prefix = if path == "/" {
-                    "/".to_string()
-                } else {
-                    format!("{path}/")
-                };
-                let mut names = BTreeSet::new();
-                for candidate in self.files.keys().chain(self.directories.iter()) {
-                    if let Some(rest) = candidate.strip_prefix(&prefix)
-                        && let Some(name) = rest.split('/').next()
-                        && !name.is_empty()
-                    {
-                        names.insert(name.to_string());
-                    }
-                }
-                Ok(names.into_iter().collect())
-            })(),
+            None => self.list_directory(&path),
         };
-        self.host_result(&result);
-        self.event(format!("{request}=>{}", io_result(&result)));
-        result
+        self.finish_host(&request, result)
     }
 
     fn now_ms(&mut self) -> i64 {
@@ -920,7 +916,7 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn entropy(&mut self) -> u64 {
-        let value = self.draw_entropy();
+        let value = next_random(&mut self.entropy_rng);
         self.event(format!("random.draw=>{value}"));
         value
     }
@@ -933,32 +929,7 @@ impl RuntimeDriver for SimulationDriver {
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
         let index = match &self.strategy {
             ScheduleStrategy::Fifo => 0,
-            ScheduleStrategy::Seeded => {
-                if self.pct_changes.is_empty() {
-                    for _ in 0..2 {
-                        let point = 1 + self.draw_schedule() % 10_000;
-                        self.pct_changes.insert(point);
-                    }
-                }
-                for task in runnable {
-                    if !self.task_priorities.contains_key(task) {
-                        let priority = self.draw_schedule();
-                        self.lowest_priority = self.lowest_priority.min(priority);
-                        self.task_priorities.insert(*task, priority);
-                    }
-                }
-                if self.pct_changes.contains(&event)
-                    && let Some(task) = self.last_task
-                {
-                    self.lowest_priority = self.lowest_priority.saturating_sub(1);
-                    self.task_priorities.insert(task, self.lowest_priority);
-                }
-                runnable
-                    .iter()
-                    .enumerate()
-                    .max_by_key(|(_, task)| (self.task_priorities[task], std::cmp::Reverse(**task)))
-                    .map_or(0, |(index, _)| index)
-            }
+            ScheduleStrategy::Seeded => self.seeded_index(runnable, event),
             ScheduleStrategy::Replay(expected) => {
                 let Some(&task) = expected.get(self.replay_at) else {
                     self.divergence
@@ -968,17 +939,17 @@ impl RuntimeDriver for SimulationDriver {
                     self.event("schedule");
                     return 0;
                 };
-                match runnable.iter().position(|candidate| *candidate == task) {
-                    Some(index) => index,
-                    None => {
+                runnable
+                    .iter()
+                    .position(|candidate| *candidate == task)
+                    .unwrap_or_else(|| {
                         self.divergence.get_or_insert_with(|| {
                             format!(
                                 "replay diverged at decision {event}: task {task} is not runnable"
                             )
                         });
                         0
-                    }
-                }
+                    })
             }
         };
         self.record_choice(runnable[index]);
@@ -1008,10 +979,7 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn finish(&mut self) {
-        if self.admission_refused {
-            return;
-        }
-        if self.divergence.is_some() {
+        if self.admission_refused || self.divergence.is_some() {
             return;
         }
         if let Some(expected) = &self.expected_effects
@@ -1051,7 +1019,7 @@ fn hex(bytes: &[u8]) -> String {
     crate::interp::value::WzBytes::new(bytes.to_vec()).to_string()
 }
 
-fn io_result<T: std::fmt::Debug>(result: &io::Result<T>) -> String {
+fn io_result<T: fmt::Debug>(result: &io::Result<T>) -> String {
     match result {
         Ok(value) => format!("Ok({value:?})"),
         Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
@@ -1082,6 +1050,14 @@ fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
             format!("directory entry name is not valid Unicode: {name:?}"),
         )
     })
+}
+
+fn next_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut mixed = *state;
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
 }
 
 #[cfg(test)]

@@ -1,7 +1,6 @@
 use super::*;
 
-/// A full queue of at least `len` tasks whose ring buffer wraps, so it is
-/// not one contiguous slice.
+/// A full queue of at least `len` tasks whose ring buffer wraps, so not one contiguous slice.
 fn wrapped_queue(len: usize) -> VecDeque<usize> {
     let mut queue = VecDeque::with_capacity(len);
     queue.extend(0..queue.capacity());
@@ -56,9 +55,7 @@ fn a_queued_choice_equals_the_choice_over_the_same_tasks() {
     }
 }
 
-// Not every Unix lets a name be arbitrary bytes: Apple's filesystems reject
-// anything that is not valid UTF-8, so the entry this needs cannot be created
-// there and the case it covers cannot arise.
+// Apple's filesystems reject names that are not valid UTF-8, so the entry cannot exist there.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn production_directory_listing_rejects_a_non_unicode_name() {
