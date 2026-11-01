@@ -117,12 +117,31 @@ fn a_return_type_or_generics_do_not_confuse_the_clause() {
 }
 
 #[test]
-fn a_comment_before_the_clause_is_left_to_git() {
+fn a_comment_before_the_clause_stays_and_the_clause_merges() {
     for before in [
-        "fn f() -> Int // note\n   ",
-        "fn f() -> Int\n    // note\n   ",
+        "fn f() -> Int // note\n    ",
+        "fn f() -> Int\n    // note\n    ",
     ] {
-        let side = |row: &str| format!("{before} uses {row}\n{{\n    1\n}}\n");
-        conflicted(&side("io"), &side("a, io"), &side("b, io"));
+        let side = |row: &str| format!("{before}uses {row}\n{{\n    1\n}}\n");
+        assert_eq!(
+            merged(&side("io"), &side("a, io"), &side("b, io")),
+            side("a, b, io")
+        );
+        let header = before.trim_end();
+        let bare = format!("{header}\n{{\n    1\n}}\n");
+        let removed = merged(&side("a, b"), &side("a"), &side("b"));
+        assert_eq!(removed, bare);
+        assert!(
+            crate::syntax::parse(&removed)
+                .unwrap()
+                .diagnostics
+                .is_empty()
+        );
     }
+}
+
+#[test]
+fn a_comment_inside_the_clause_is_left_to_git() {
+    let side = |row: &str| format!("fn f() uses {row}, // note\n    z\n{{\n    1\n}}\n");
+    conflicted(&side("io"), &side("a, io"), &side("b, io"));
 }

@@ -19,6 +19,8 @@ struct Clause {
     public: bool,
     /// The whole ` uses a, b` run, so replacing it needs no re-lexing.
     span: Span,
+    /// What precedes `uses` in that run: a space, or a comment's line break and the indent.
+    lead: String,
     effects: Vec<String>,
 }
 
@@ -109,13 +111,14 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
         else {
             continue;
         };
-        let Some((span, effects)) = clause_site(source, lexed, tree, item) else {
+        let Some((span, lead, effects)) = clause_site(source, lexed, tree, item) else {
             return Vec::new();
         };
         clauses.push(Clause {
             name,
             public,
             span,
+            lead,
             effects,
         });
     }
@@ -157,7 +160,7 @@ fn with_merged_clauses(
         };
         merged.replace_range(
             our_clause.span.start as usize..our_clause.span.end as usize,
-            &clause_text(effects),
+            &clause_text(&our_clause.lead, effects),
         );
     }
     Ok(Outcome::Merged(merged))
@@ -169,21 +172,28 @@ fn clause_site(
     lexed: &Lexed,
     tree: &SyntaxTree,
     item: NodeId,
-) -> Option<(Span, Vec<String>)> {
+) -> Option<(Span, String, Vec<String>)> {
     let Some(clause) = tree.nodes_of(item, NodeKind::UsesClause).next() else {
         let at = signature_end(lexed, tree, item)?;
-        return Some((Span::new(at, at), Vec::new()));
+        return Some((Span::new(at, at), " ".to_string(), Vec::new()));
     };
     let span = tree.node(clause).span;
     // Take the space before `uses` too, so removing the clause leaves no trailing space.
     let start = source[..span.start as usize]
         .rfind(|character: char| !character.is_whitespace())
         .map_or(span.start as usize, |at| at + 1) as u32;
-    if run_touches_comment(lexed, start, span.end) {
+    if comment_overlaps(lexed, span.start, span.end) {
         return None;
     }
+    // A comment before `uses` ends its line, so the clause keeps that line break to stay out of it.
+    let lead = if comment_overlaps(lexed, start, span.start) {
+        source[start as usize..span.start as usize].to_string()
+    } else {
+        " ".to_string()
+    };
     Some((
         Span::new(start, span.end),
+        lead,
         effect_paths(source, tree, clause),
     ))
 }
@@ -220,12 +230,12 @@ fn merge_effects(
     Ok(merged)
 }
 
-fn clause_text(effects: BTreeSet<String>) -> String {
+fn clause_text(lead: &str, effects: BTreeSet<String>) -> String {
     if effects.is_empty() {
         String::new()
     } else {
         format!(
-            " uses {}",
+            "{lead}uses {}",
             effects.into_iter().collect::<Vec<_>>().join(", ")
         )
     }
@@ -260,8 +270,8 @@ fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> 
     end
 }
 
-/// Whether a comment lies in a clause's run or ends where it starts, so a rewrite would lose one.
-fn run_touches_comment(lexed: &Lexed, start: u32, end: u32) -> bool {
+/// Whether a comment touches `start..end`, counting one that ends exactly at `start`.
+fn comment_overlaps(lexed: &Lexed, start: u32, end: u32) -> bool {
     lexed.tokens.iter().any(|token| {
         matches!(token.kind, TokenKind::Comment | TokenKind::DocComment)
             && token.span.end >= start
