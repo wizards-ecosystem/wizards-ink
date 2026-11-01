@@ -2,6 +2,7 @@
 
 use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
+use crate::check::types::materialize::Controlled;
 use crate::check::types::{Ty, with_display_in};
 use crate::check::world::Builtin;
 use crate::check::{ArgSource, CallTarget};
@@ -30,15 +31,37 @@ impl Retirement for ScanFrame<'_> {
     }
 }
 
+/// A nominal instance already entered: its arguments and the frame they read in.
+#[derive(Clone, Copy)]
+struct SeenNominal<'budget> {
+    nominal: (bool, u32),
+    args: &'budget [Ty],
+    frame: usize,
+}
+
+impl FixedRetirement for SeenNominal<'_> {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for SeenNominal<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
 enum Nominal {
-    Recursive,
+    Unbounded,
     AlreadyScanned,
     Entered(usize),
 }
 
+// Distinct instances can double per declaration, so past this many the scan answers large and stays polynomial.
+const MAX_SCANNED_NOMINALS: usize = 1024;
+
 struct TypeScan<'budget> {
     budget: &'budget dyn Budget,
-    seen: Vec<(bool, u32)>,
+    seen: Vec<SeenNominal<'budget>>,
     seen_capacity: u64,
     pending: Vec<(&'budget Ty, usize)>,
     pending_capacity: u64,
@@ -61,20 +84,25 @@ impl<'budget> TypeScan<'budget> {
         while let Some(entry) = self.frames.get(enclosing) {
             self.budget.work(1)?;
             if entry.nominal == Some(key) {
-                return Ok(Nominal::Recursive);
+                return Ok(Nominal::Unbounded);
             }
             enclosing = entry.parent;
         }
-        // Without arguments a nominal reads the same on every path, and a cycle through it shows on the first.
-        if args.is_empty() {
-            for seen in &self.seen {
-                self.budget.work(1)?;
-                if *seen == key {
-                    return Ok(Nominal::AlreadyScanned);
-                }
-            }
-            push_scalar(self.budget, &mut self.seen, &mut self.seen_capacity, || key)?;
+        // An instance reads the same on every path to it, and a cycle through it shows on the first.
+        let seen = SeenNominal {
+            nominal: key,
+            args,
+            frame: if args.is_empty() { usize::MAX } else { frame },
+        };
+        if self.already_seen(&seen)? {
+            return Ok(Nominal::AlreadyScanned);
         }
+        if self.frames.len() >= MAX_SCANNED_NOMINALS {
+            return Ok(Nominal::Unbounded);
+        }
+        push_scalar(self.budget, &mut self.seen, &mut self.seen_capacity, || {
+            seen
+        })?;
         let inner = self.frames.len();
         push_scalar(
             self.budget,
@@ -87,6 +115,32 @@ impl<'budget> TypeScan<'budget> {
             },
         )?;
         Ok(Nominal::Entered(inner))
+    }
+}
+
+impl<'budget> TypeScan<'budget> {
+    fn already_seen(&self, candidate: &SeenNominal<'budget>) -> Result<bool> {
+        let meter = Controlled(self.budget);
+        for seen in &self.seen {
+            self.budget.work(1)?;
+            if seen.nominal != candidate.nominal
+                || seen.frame != candidate.frame
+                || seen.args.len() != candidate.args.len()
+            {
+                continue;
+            }
+            let mut equal = true;
+            for (left, right) in seen.args.iter().zip(candidate.args) {
+                equal = left.equal_for(right, &meter)?;
+                if !equal {
+                    break;
+                }
+            }
+            if equal {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -215,7 +269,7 @@ impl<'budget> Walk<'budget> {
                         continue;
                     }
                     match scan.enter((true, id.0), args, frame)? {
-                        Nominal::Recursive => return Ok(true),
+                        Nominal::Unbounded => return Ok(true),
                         Nominal::AlreadyScanned => {}
                         Nominal::Entered(inner) => {
                             for (_, field) in &info.fields {
@@ -230,7 +284,7 @@ impl<'budget> Walk<'budget> {
                         continue;
                     }
                     match scan.enter((false, id.0), args, frame)? {
-                        Nominal::Recursive => return Ok(true),
+                        Nominal::Unbounded => return Ok(true),
                         Nominal::AlreadyScanned => {}
                         Nominal::Entered(inner) => {
                             for part in info.variants.iter().flat_map(|(_, payload)| payload) {

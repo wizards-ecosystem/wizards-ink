@@ -151,7 +151,11 @@ impl Ty {
         walk::copy(self, meter)
     }
 
-    pub(super) fn equal_for<M: Producer>(&self, other: &Self, meter: &M) -> Result<bool, M::Error> {
+    pub(in crate::check) fn equal_for<M: Producer>(
+        &self,
+        other: &Self,
+        meter: &M,
+    ) -> Result<bool, M::Error> {
         walk::equal(self, other, meter)
     }
 

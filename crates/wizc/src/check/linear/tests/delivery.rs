@@ -365,3 +365,55 @@ fn only_a_collection_or_a_true_cycle_makes_a_send_large() {
         assert_eq!(warned, large, "{ty}");
     }
 }
+
+#[test]
+fn a_send_scan_of_a_deep_generic_type_stays_within_the_budget() {
+    let chain = |lets: &str, last: usize| {
+        format!(
+            "fn main() {{\nlet p0 = 1\n{lets}let sender = channel(1)\nsender.send(p{last})\nsender.send(p{last})\n}}\n"
+        )
+    };
+    let depth = 64;
+    let pair_lets = (1..=depth)
+        .map(|n| format!("let p{n} = Pair(a: p{}, b: p{})\n", n - 1, n - 1))
+        .collect::<String>();
+    let mut rejoining = String::from("struct Leaf<T> { value: T }\n");
+    let mut below = String::from("Leaf");
+    for level in 0..12 {
+        rejoining.push_str(&format!(
+            "struct Left{level}<T> {{ next: {below}<T> }}\nstruct Right{level}<T> {{ next: {below}<T> }}\nstruct Both{level}<T> {{ left: Left{level}<T>, right: Right{level}<T> }}\n"
+        ));
+        below = format!("Both{level}");
+    }
+    for (source, large) in [
+        (
+            format!(
+                "struct Pair<T> {{ a: T, b: T }}\n{}",
+                chain(&pair_lets, depth)
+            ),
+            false,
+        ),
+        (
+            format!(
+                "{rejoining}fn send_twice(sent: {below}<Int>, to: Channel<{below}<Int>>) {{\nto.send(sent)\nto.send(sent)\n}}\nfn main() {{}}\n"
+            ),
+            true,
+        ),
+    ] {
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let diagnostics = &checked.module_tables()[0].diagnostics;
+        let errors = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{errors:?}");
+        let warned = diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "large-send");
+        assert_eq!(warned, large);
+    }
+}
