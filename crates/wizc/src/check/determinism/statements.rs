@@ -442,7 +442,7 @@ impl<'budget> Checker<'budget, '_> {
     }
 
     /// Whether `head` adds nothing to the entry of `turn`; if it does, the turn is discarded.
-    fn loop_settled(
+    pub(super) fn loop_settled(
         &mut self,
         turn: LoopTurn,
         head: EnvId,

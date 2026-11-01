@@ -4,7 +4,7 @@ use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::{ArgSource, CallTarget, PatRes, world};
 use crate::compiler_control::CompilerError;
 
-use super::driver::{CallArgs, Caller, Frame, Traversal};
+use super::driver::{CallArgs, Caller, Frame, LoopTurn, Traversal};
 use super::storage::{
     AggregateKind, CallableListId, CallableValueId, EnvId, Projection, Segment, TypeStackId,
     UnknownKind, ValueId, ValueListId,
@@ -17,6 +17,13 @@ struct GivenArgs {
     receiver_callable: CallableValueId,
     values: ValueListId,
     callables: CallableListId,
+}
+
+#[derive(Clone, Copy)]
+struct GivenActuals {
+    actuals: ValueListId,
+    callable_actuals: CallableListId,
+    type_args: Segment,
 }
 
 impl<'budget> Checker<'budget, '_> {
@@ -118,7 +125,7 @@ impl<'budget> Checker<'budget, '_> {
             work.defer(self.budget, Frame::CallArgDone(CallArgs { index, ..args }))?;
             work.expr(self.budget, expr)
         } else {
-            self.resolve_call(args, work)
+            self.resolve_call(args, 0, work)
         }
     }
 
@@ -462,11 +469,17 @@ impl<'budget> Checker<'budget, '_> {
     fn resolve_call(
         &mut self,
         args: CallArgs,
+        turn: u32,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let expr = args.call;
         let (callee, receiver) = self.call_ends(module, expr);
+        let closure_writes = self.call_closure_may_write(module, expr)?;
+        if closure_writes {
+            let turn = self.flow_mark(turn, work);
+            work.defer(self.budget, Frame::CaptureWritesDone { args, turn })?;
+        }
         let given = GivenArgs {
             receiver_value: args.receiver_value,
             receiver_callable: match receiver {
@@ -501,9 +514,17 @@ impl<'budget> Checker<'budget, '_> {
                 )?;
                 self.enter_builtin(expr, id, actuals, type_args, work)
             }
-            Some(CallTarget::Fn(id)) => {
-                self.enter_named_call(expr, id, actuals, callable_actuals, type_args, work)
-            }
+            Some(CallTarget::Fn(id)) => self.enter_named_call(
+                expr,
+                id,
+                GivenActuals {
+                    actuals,
+                    callable_actuals,
+                    type_args,
+                },
+                closure_writes,
+                work,
+            ),
             Some(CallTarget::Value) => {
                 work.cross_suspension(self.budget)?;
                 let callable = match callee {
@@ -543,6 +564,72 @@ impl<'budget> Checker<'budget, '_> {
                 Ok(())
             }
         }
+    }
+
+    /// Each closure's walk starts from its captures, so a write repeats the call until they settle.
+    pub(super) fn finish_capture_writes(
+        &mut self,
+        args: CallArgs,
+        turn: LoopTurn,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let mut head = turn.entry;
+        let mut after = work.env;
+        let mut wrote = false;
+        let callee = self.call_ends(module, args.call).0;
+        let count = self.call_arg_count(module, args.call);
+        for position in 0..=count {
+            self.budget.work(1)?;
+            let closure = match position {
+                0 => callee,
+                _ => self.call_arg(module, args.call, position - 1),
+            };
+            let Some(closure) = closure else {
+                continue;
+            };
+            if !self.closure_may_write(module, closure)? {
+                continue;
+            }
+            let Some(written) = self
+                .workspace
+                .capture_write_take(self.budget, module, closure)?
+            else {
+                continue;
+            };
+            head = self.join_capture_writes(module, closure, written, head)?;
+            after = self.join_capture_writes(module, closure, written, after)?;
+            wrote = true;
+        }
+        if !wrote {
+            return Ok(());
+        }
+        if self.loop_settled(turn, head, work)? {
+            work.env = after;
+            return Ok(());
+        }
+        self.resolve_call(args, turn.number + 1, work)
+    }
+
+    fn call_closure_may_write(
+        &mut self,
+        module: ModuleId,
+        call: ExprId,
+    ) -> Result<bool, CompilerError> {
+        if let (Some(callee), _) = self.call_ends(module, call)
+            && self.closure_may_write(module, callee)?
+        {
+            return Ok(true);
+        }
+        for index in 0..self.call_arg_count(module, call) {
+            self.budget.work(1)?;
+            if let Some(arg) = self.call_arg(module, call, index)
+                && self.closure_may_write(module, arg)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn apply_named_mutations(
@@ -705,16 +792,21 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         call: ExprId,
         id: FnId,
-        actuals: ValueListId,
-        callable_actuals: CallableListId,
-        type_args: Segment,
+        given: GivenActuals,
+        closure_writes: bool,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
+        let GivenActuals {
+            actuals,
+            callable_actuals,
+            type_args,
+        } = given;
         self.note_call_crossing(id, work)?;
         self.check_root_call_aliasing(call, id, actuals, work)?;
         let mutates_channels = self.mutates_channels(id)?;
         if work.state.facts.is_some()
+            || closure_writes
             || self.expr_may_hold_channel(module, call)?
             || mutates_channels
         {

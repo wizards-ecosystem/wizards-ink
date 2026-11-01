@@ -1,10 +1,12 @@
+use crate::ast::ExprId;
 use crate::check::transaction::retire::{self, Retirement};
+use crate::check::types::ModuleId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    Binding, BindingBatch, CallableValueId, CaptureSnapshot, EnvId, EnvMergeBuild, EnvRecord,
-    LocalUpdates, PreparedEnv, Stack, TrieRoot, ValueId, Workspace,
+    Binding, BindingBatch, CallableValueId, CaptureSnapshot, CaptureWrite, EnvId, EnvMergeBuild,
+    EnvRecord, LocalUpdates, PreparedEnv, Stack, TrieRoot, ValueId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -292,6 +294,56 @@ impl Workspace<'_> {
     }
 
     /// Whether `wide` holds every binding of `narrow` it has; one it lacks is rebound each turn.
+    pub(in crate::check::determinism) fn env_captures_changed(
+        &self,
+        env: EnvId,
+        captures: CaptureSnapshot,
+    ) -> bool {
+        self.env_record(env).captures != captures
+    }
+
+    pub(in crate::check::determinism) fn capture_write_add(
+        &mut self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        closure: ExprId,
+        env: EnvId,
+    ) -> Result<(), CompilerError> {
+        for index in 0..self.capture_writes.values.len() {
+            budget.work(1)?;
+            let held = self.capture_writes.values[index];
+            if held.module == module && held.closure == closure {
+                let merged = self.env_merge(budget, held.env, env)?;
+                self.capture_writes.values[index].env = merged;
+                return Ok(());
+            }
+        }
+        self.capture_writes
+            .push_shallow(budget, || CaptureWrite {
+                module,
+                closure,
+                env,
+            })
+            .map(|_| ())
+    }
+
+    pub(in crate::check::determinism) fn capture_write_take(
+        &mut self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        closure: ExprId,
+    ) -> Result<Option<EnvId>, CompilerError> {
+        for index in 0..self.capture_writes.values.len() {
+            budget.work(1)?;
+            let held = self.capture_writes.values[index];
+            if held.module == module && held.closure == closure {
+                self.capture_writes.values.swap_remove(index);
+                return Ok(Some(held.env));
+            }
+        }
+        Ok(None)
+    }
+
     pub(in crate::check::determinism) fn env_covers(
         &self,
         budget: &dyn Budget,

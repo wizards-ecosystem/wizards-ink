@@ -1,10 +1,11 @@
 use crate::ast::{ExprId, ExprKind};
+use crate::check::CaptureSource;
 use crate::check::types::ModuleId;
 use crate::compiler_control::CompilerError;
 
 use super::driver::{CallableState, Caller, Frame, Traversal};
 use super::storage::{
-    CallableListId, CallableTarget, CallableValueId, CaptureSnapshot, Segment, UnknownKind,
+    CallableListId, CallableTarget, CallableValueId, CaptureSnapshot, EnvId, Segment, UnknownKind,
     ValueListId,
 };
 use super::{Checker, Site};
@@ -99,12 +100,93 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn finish_closure_call(
         &mut self,
         caller: Caller,
+        module: ModuleId,
+        closure: ExprId,
+        captures: CaptureSnapshot,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.state.call_context = self.workspace.context_parent(work.state.call_context);
         self.merge_returned(work)?;
+        if self.workspace.env_captures_changed(work.env, captures) {
+            self.workspace
+                .capture_write_add(self.budget, module, closure, work.env)?;
+        }
         work.restore(caller);
         Ok(())
+    }
+
+    /// Whether `expr` is a closure literal that may write what it captures. Spec 05 lets only a
+    /// non-escaping closure do that, and only a literal argument or callee is non-escaping.
+    pub(super) fn closure_may_write(
+        &self,
+        module: ModuleId,
+        expr: ExprId,
+    ) -> Result<bool, CompilerError> {
+        if !matches!(self.ast(module).expr(expr).kind, ExprKind::Closure { .. }) {
+            return Ok(false);
+        }
+        self.budget.lookup(4)?;
+        Ok(self
+            .tables(module)
+            .closures
+            .get(&expr)
+            .is_some_and(|info| !info.escaping && !info.captures.is_empty()))
+    }
+
+    /// The closure may run any number of times, so what it wrote joins `env` and no write is strong.
+    pub(super) fn join_capture_writes(
+        &mut self,
+        module: ModuleId,
+        closure: ExprId,
+        written: EnvId,
+        mut env: EnvId,
+    ) -> Result<EnvId, CompilerError> {
+        self.budget.lookup(4)?;
+        let Some(info) = self.tables(module).closures.get(&closure) else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        for (index, source) in info.captures.iter().enumerate() {
+            self.budget.work(1)?;
+            let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+            let Some((value, callable)) =
+                self.workspace
+                    .env_capture_parts(self.budget, written, index)?
+            else {
+                continue;
+            };
+            let (held_value, held_callable) = match source {
+                CaptureSource::Local(slot) => {
+                    self.workspace.env_local_parts(self.budget, env, *slot)?
+                }
+                CaptureSource::Capture(index) => self
+                    .workspace
+                    .env_capture_parts(self.budget, env, *index)?
+                    .unwrap_or((None, None)),
+            };
+            let value = self.workspace.value_merge(self.budget, held_value, value)?;
+            let callable = self
+                .workspace
+                .callable_merge(self.budget, held_callable, callable)?;
+            env = match source {
+                CaptureSource::Local(slot) => self.workspace.env_set_local_value_and_callable(
+                    self.budget,
+                    env,
+                    *slot,
+                    value,
+                    Some(callable),
+                )?,
+                CaptureSource::Capture(index) => {
+                    self.workspace.env_set_capture_value_and_callable(
+                        self.budget,
+                        env,
+                        *index,
+                        value,
+                        Some(callable),
+                    )?
+                }
+            };
+        }
+        Ok(env)
     }
 
     fn enter_closure_call(
@@ -138,7 +220,15 @@ impl<'budget> Checker<'budget, '_> {
         work.state.call_context =
             self.workspace
                 .context_push(self.budget, work.state.call_context, site)?;
-        work.defer(self.budget, Frame::ClosureCallDone { caller })?;
+        work.defer(
+            self.budget,
+            Frame::ClosureCallDone {
+                caller,
+                module,
+                closure: expr,
+                captures,
+            },
+        )?;
         work.expr(self.budget, body)?;
         let patterns = params.iter().rev().map(|param| param.pattern);
         self.defer_param_cleanups(module, patterns, work)

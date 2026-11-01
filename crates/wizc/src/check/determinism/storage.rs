@@ -21,7 +21,7 @@ use super::{Owner, Site};
 use canonical::CanonicalCandidates;
 use trie::{Trie, TrieRoot};
 
-const WORKSPACE_ARENAS: u64 = 28;
+const WORKSPACE_ARENAS: u64 = 29;
 const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
 const TRIE_CARRIERS: u64 = 8;
 pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
@@ -350,6 +350,14 @@ struct ReturnFrame {
     parent: ReturnStackId,
 }
 
+/// The state a non-escaping closure left its captures in, waiting for the call that was given it.
+#[derive(Clone, Copy)]
+struct CaptureWrite {
+    module: ModuleId,
+    closure: ExprId,
+    env: EnvId,
+}
+
 #[derive(Clone, Copy)]
 struct SiteStackNode {
     site: Site,
@@ -478,6 +486,7 @@ pub(super) struct Workspace<'paths> {
     envs: Arena<EnvRecord>,
     value_lists: Trie<ValueListEntry>,
     return_frames: Arena<ReturnFrame>,
+    capture_writes: Arena<CaptureWrite>,
     callable_lists: Trie<CallableListEntry>,
     site_stacks: Arena<SiteStackNode>,
     fn_stacks: Arena<FnStackNode>,
@@ -540,6 +549,7 @@ impl Workspace<'_> {
             envs: Arena::new(),
             value_lists: Trie::new(),
             return_frames: Arena::new(),
+            capture_writes: Arena::new(),
             callable_lists: Trie::new(),
             site_stacks: Arena::new(),
             fn_stacks: Arena::new(),
@@ -590,6 +600,7 @@ impl retire::Retirement for Workspace<'_> {
             self.callables.values.len(),
             self.envs.values.len(),
             self.return_frames.values.len(),
+            self.capture_writes.values.len(),
             self.site_stacks.values.len(),
             self.fn_stacks.values.len(),
             self.type_stacks.values.len(),

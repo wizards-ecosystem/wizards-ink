@@ -6,8 +6,8 @@ use crate::compiler_control::materialize::Budget;
 use crate::span::Span;
 
 use super::storage::{
-    AggregateKind, CallableListId, CallableValueId, EnvId, IndexKey, MapListId, Segment, Stack,
-    ValueId, ValueListId,
+    AggregateKind, CallableListId, CallableValueId, CaptureSnapshot, EnvId, IndexKey, MapListId,
+    Segment, Stack, ValueId, ValueListId,
 };
 use super::{Checker, Owner, ScopeFacts, Site, WalkState};
 
@@ -203,6 +203,13 @@ pub(super) enum Frame<'key> {
     CallableDone(CallableState),
     ClosureCallDone {
         caller: Caller,
+        module: ModuleId,
+        closure: ExprId,
+        captures: CaptureSnapshot,
+    },
+    CaptureWritesDone {
+        args: CallArgs,
+        turn: LoopTurn,
     },
     CallReceiverDone {
         call: ExprId,
@@ -438,7 +445,13 @@ impl<'budget> Checker<'budget, '_> {
             Frame::LoopBodyDone { body, turn } => self.finish_loop_body(body, turn, work),
             Frame::CallableNext(state) => self.next_callable(state, work),
             Frame::CallableDone(state) => self.finish_callable(state, work),
-            Frame::ClosureCallDone { caller } => self.finish_closure_call(caller, work),
+            Frame::ClosureCallDone {
+                caller,
+                module,
+                closure,
+                captures,
+            } => self.finish_closure_call(caller, module, closure, captures, work),
+            Frame::CaptureWritesDone { args, turn } => self.finish_capture_writes(args, turn, work),
             Frame::CallReceiverDone { call } => self.finish_call_receiver(call, work),
             Frame::OptionalCall { call } => self.enter_optional_call(call, work),
             Frame::CallNextArg(args) => self.next_call_arg(args, work),
