@@ -1988,10 +1988,10 @@ fn defaults_labels_and_writebacks_agree() {
 }
 
 #[test]
-fn every_loop_form_agrees() {
+fn loops_with_break_and_continue_agree() {
     let out = agree(
-        "every loop form, break, continue",
-        include_str!("fixtures/embedded/programs/vm/every_loop_form_agrees-01.wzi"),
+        "loops with break and continue",
+        include_str!("fixtures/embedded/programs/vm/loops_with_break_and_continue_agree-01.wzi"),
     );
     assert_eq!(
         out,
@@ -2000,9 +2000,9 @@ fn every_loop_form_agrees() {
 }
 
 #[test]
-fn every_pattern_form_agrees() {
+fn variant_range_struct_and_tuple_patterns_agree() {
     let out = agree(
-        "every pattern form",
+        "variant, range, struct and tuple patterns",
         include_str!("fixtures/embedded/programs/vm/every_pattern_form_agrees-01.wzi"),
     );
     assert_eq!(
@@ -2066,9 +2066,9 @@ fn direct_and_mutual_recursion_agree() {
 }
 
 #[test]
-fn constants_agree_in_dependency_order() {
+fn constants_that_depend_on_each_other_agree() {
     let out = agree(
-        "constants in dependency order",
+        "constants that depend on each other",
         include_str!("fixtures/embedded/programs/vm/constants_agree_in_dependency_order-01.wzi"),
     );
     assert_eq!(out, "base 10, doubled 20\n20\n");
@@ -2196,12 +2196,14 @@ fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
 }
 
 #[test]
-fn inout_accumulation_stays_linear() {
+fn a_list_built_by_thousands_of_pushes_accepts_index_writes() {
     // Quick when `inout` accumulation is linear and far too slow when each `push` copies the list.
     // VM only: ownership threading is an IR-level optimisation the tree walker lacks ([docs/design/memory.md]).
     let out = vm_output(
         "accumulation",
-        include_str!("fixtures/embedded/programs/vm/inout_accumulation_stays_linear-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/vm/a_list_built_by_thousands_of_pushes_accepts_index_writes-01.wzi"
+        ),
     );
     assert_eq!(out, "6000 6000\n");
 }

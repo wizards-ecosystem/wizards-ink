@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const EVERY_COMMAND: &[&[&str]] = &[
+const PROJECT_COMMANDS: &[&[&str]] = &[
     &["check"],
     &["check", "--json"],
     &["check", "--format", "sarif"],
     &["run"],
+    &["build", "--output", "program.wzb"],
     &["test"],
     &["test", "--json"],
     &["effects"],
@@ -242,9 +243,9 @@ fn capabilities_reports_callable_declarations_without_widening_entry_authority()
 }
 
 #[test]
-fn every_command_succeeds_inside_a_project() {
+fn every_project_command_succeeds_inside_a_project() {
     let root = project("inside");
-    for args in EVERY_COMMAND {
+    for args in PROJECT_COMMANDS {
         let output = wzi(&root, args);
         assert!(
             output.status.success(),
@@ -257,10 +258,10 @@ fn every_command_succeeds_inside_a_project() {
 }
 
 #[test]
-fn every_command_takes_the_project_as_an_argument() {
+fn every_project_command_takes_the_project_as_an_argument() {
     let root = project("argument");
     let here = root.parent().expect("parent").to_path_buf();
-    for args in EVERY_COMMAND {
+    for args in PROJECT_COMMANDS {
         let mut with_path: Vec<&str> = args.to_vec();
         with_path.push("app");
         let output = wzi(&here, &with_path);

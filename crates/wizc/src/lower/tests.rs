@@ -186,7 +186,7 @@ fn assignment_paths_keep_diagnostic_order_on_an_ordinary_stack() {
 }
 
 #[test]
-fn each_item_kind_lowers_to_its_node() {
+fn struct_enum_and_test_items_lower_to_their_nodes() {
     let module = lower_ok(
         "import std.fs as files\n\nstruct Point {\n    x: Float\n    y: Float\n}\n\nenum Shape {\n    Circle(Float)\n    Empty\n}\n\nlet LIMIT = 100\n\nfn main() uses io {\n    print(\"hi\")\n}\n\ntest \"t\" {\n    assert true\n}\n",
     );
