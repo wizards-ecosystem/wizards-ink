@@ -1,0 +1,9 @@
+import std.fs
+
+pub effect fs.read
+
+fn load() uses fs.read {}
+
+fn probe(path: String) -> Bool uses fs {
+    fs.exists(path)
+}

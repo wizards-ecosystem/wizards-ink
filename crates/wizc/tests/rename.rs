@@ -863,3 +863,29 @@ fn a_rename_reloads_the_entry_in_the_order_the_project_loads() {
     let changed = changed_source(&session, &change, &path);
     assert!(changed.contains("amount: Int"), "{changed}");
 }
+
+#[test]
+fn a_local_effect_wins_over_an_import_of_the_same_name() {
+    let root = scratch(
+        "shadowed-effect",
+        &[(
+            "main.wzi",
+            include_str!("fixtures/embedded/projects/rename/shadowed_effect/main.wzi"),
+        )],
+    );
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let found = session.diagnostics().unwrap();
+    assert!(
+        found
+            .iter()
+            .all(|entry| entry.diagnostic.code != "unknown-effect"),
+        "{found:?}"
+    );
+    let at = offset(&session, &path, "read\n");
+    let change = renamed(&session, &path, at, "scan");
+    let changed = changed_source(&session, &change, &path);
+    assert!(changed.contains("effect fs.scan"), "{changed}");
+    assert!(changed.contains("uses fs.scan"), "{changed}");
+    assert!(changed.contains("fs.exists"), "{changed}");
+}

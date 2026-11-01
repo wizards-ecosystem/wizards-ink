@@ -8,11 +8,14 @@ use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, append_owned_text, copy_owned_text, finish_owned,
-    format_owned_text, retire_text, u64_len,
+    retire_text, u64_len,
 };
 use crate::span::Span;
 
-use super::identities::{effect_lookup, identity_key, map_get, resolve_effect, type_identity};
+use super::identities::{
+    dotted_path, effect_lookup, identity_key, imported_effect, map_get, resolve_effect,
+    type_identity,
+};
 use super::retirement::{charge_collection_retirement_walk, push_node, push_slot, retire_role};
 use super::{
     Bucket, DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES,
@@ -321,11 +324,11 @@ impl Session {
         if !declaration
             && let Some(first) = segments.first()
             && let Some(target) = self.import_target(budget, index, &first.text)?
+            && self.effect_path_uses_import(budget, module, target, segments)?
         {
             if let Some(identity) = self.import_identity(budget, index, &first.text)? {
                 push_reference(budget, occurrences, identity, index, first.span)?;
             }
-            let standard = target.0 < crate::check::world::STD_MODULES as u32;
             let mut relative = String::new();
             let mut relative_capacity = 0;
             let collected = (|| {
@@ -340,18 +343,7 @@ impl Session {
                         &mut relative_capacity,
                         &segments[end - 1].text,
                     )?;
-                    let id = if standard {
-                        let path = format_owned_text(
-                            budget,
-                            format_args!("{}.{}", self.checked.world.module(target).name, relative),
-                        )?;
-                        let found = effect_lookup(budget, &self.checked.world.effects, None, &path);
-                        finish_owned(budget, path, found, |budget, path| {
-                            retire_text(budget, path)
-                        })?
-                    } else {
-                        effect_lookup(budget, &self.checked.world.effects, Some(target), &relative)?
-                    };
+                    let id = imported_effect(budget, &self.checked.world, target, &relative)?;
                     if let Some(id) = id {
                         push_reference(
                             budget,
@@ -404,6 +396,37 @@ impl Session {
             budget.poll()
         })();
         finish_owned(budget, path, collected, |budget, path| {
+            retire_text(budget, path)
+        })
+    }
+
+    fn effect_path_uses_import(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        target: ModuleId,
+        segments: &[ast::Name],
+    ) -> Result<bool, CompilerError> {
+        let world = &self.checked.world;
+        let Some((_, rest)) = segments.split_first() else {
+            return Ok(false);
+        };
+        if rest.is_empty() {
+            return Ok(false);
+        }
+        let path = dotted_path(budget, segments)?;
+        let uses_import = (|| {
+            if effect_lookup(budget, &world.effects, Some(module), &path)?.is_some() {
+                return Ok(false);
+            }
+            let relative = dotted_path(budget, rest)?;
+            let imported = imported_effect(budget, world, target, &relative);
+            let imported = finish_owned(budget, relative, imported, |budget, relative| {
+                retire_text(budget, relative)
+            })?;
+            Ok(imported.is_some() || effect_lookup(budget, &world.effects, None, &path)?.is_none())
+        })();
+        finish_owned(budget, path, uses_import, |budget, path| {
             retire_text(budget, path)
         })
     }

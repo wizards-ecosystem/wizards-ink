@@ -614,29 +614,8 @@ pub(super) fn resolve_effect(
         && !rest.is_empty()
         && let Some(target) = map_get(budget, &world.module(module).imports, &binding.text)?
     {
-        let mut relative = String::new();
-        let mut capacity = 0;
-        let resolved = (|| {
-            for segment in rest {
-                budget.work(1)?;
-                if !relative.is_empty() {
-                    append_owned_text(budget, &mut relative, &mut capacity, ".")?;
-                }
-                append_owned_text(budget, &mut relative, &mut capacity, &segment.text)?;
-            }
-            if target.0 < crate::check::world::STD_MODULES as u32 {
-                let standard = format_owned_text(
-                    budget,
-                    format_args!("{}.{}", world.module(*target).name, relative),
-                )?;
-                let found = effect_lookup(budget, &world.effects, None, &standard);
-                finish_owned(budget, standard, found, |budget, standard| {
-                    retire_text(budget, standard)
-                })
-            } else {
-                effect_lookup(budget, &world.effects, Some(*target), &relative)
-            }
-        })();
+        let relative = dotted_path(budget, rest)?;
+        let resolved = imported_effect(budget, world, *target, &relative);
         let resolved = finish_owned(budget, relative, resolved, |budget, relative| {
             retire_text(budget, relative)
         })?;
@@ -645,6 +624,42 @@ pub(super) fn resolve_effect(
         }
     }
     effect_lookup(budget, &world.effects, None, path)
+}
+
+pub(super) fn imported_effect(
+    budget: &dyn Budget,
+    world: &crate::check::world::World,
+    target: ModuleId,
+    relative: &str,
+) -> Result<Option<EffectId>, CompilerError> {
+    if target.0 < crate::check::world::STD_MODULES as u32 {
+        let standard = format_owned_text(
+            budget,
+            format_args!("{}.{}", world.module(target).name, relative),
+        )?;
+        let found = effect_lookup(budget, &world.effects, None, &standard);
+        finish_owned(budget, standard, found, |budget, standard| {
+            retire_text(budget, standard)
+        })
+    } else {
+        effect_lookup(budget, &world.effects, Some(target), relative)
+    }
+}
+
+pub(super) fn dotted_path(
+    budget: &dyn Budget,
+    segments: &[ast::Name],
+) -> Result<String, CompilerError> {
+    let mut path = String::new();
+    let mut capacity = 0;
+    for segment in segments {
+        budget.work(1)?;
+        if !path.is_empty() {
+            append_owned_text(budget, &mut path, &mut capacity, ".")?;
+        }
+        append_owned_text(budget, &mut path, &mut capacity, &segment.text)?;
+    }
+    Ok(path)
 }
 
 pub(super) fn effect_lookup(
