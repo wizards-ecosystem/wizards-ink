@@ -4,8 +4,8 @@ Sequencing rule: **design from programs inward.** Each milestone ships the spec 
 examples first, implementation second, and no later milestone is declared held until its
 gate is met. Nothing on this roadmap silently overrides an accepted decision: records live
 in [docs/decisions/](docs/decisions/), revisiting one requires new evidence and a
-superseding record. The closure of the Godfile source program is indexed by the
-[reconciliation record](docs/research/godfile-reconciliation-2026-09-04.md).
+superseding record. The [reconciliation record](docs/research/godfile-reconciliation-2026-09-04.md)
+accounts for the planning document this program absorbed.
 [STATUS.md](STATUS.md) states what is true of the tree today; this file owns future work.
 
 Start with the [program map](#program-map), then the
@@ -17,9 +17,12 @@ Start with the [program map](#program-map), then the
 The program is dependency-ordered. Later work may prototype early, but no milestone is
 declared held out of order. Versions name gates, not maturity: `v0.3` is the version whose
 exit is the Foundation and Bootstrap Baseline, not a promise about what a `v0.3` compiler
-is fit for. The source program was the
-[godfile of 2026-09-03](docs/research/archive/godfile-2026-09-03.md); it is now a retired research
-record. Every one of its ledger items has exactly one row in the milestone tables below,
+is fit for. The program began as one planning document, the
+[godfile of 2026-09-03](docs/research/archive/godfile-2026-09-03.md), now a retired research
+record. It numbered its work items in a ledger from G-001 and its owner decisions D01 to D18;
+D17 is the six ergonomic forms of
+[ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md). Every one
+of its ledger items has exactly one row in the milestone tables below,
 and the [reconciliation](docs/research/godfile-reconciliation-2026-09-04.md) accounts for
 its remaining sections. [GOVERNANCE.md](GOVERNANCE.md) says how a row is added, moved, or
 removed.
@@ -59,8 +62,7 @@ and [docs/lanes.md](docs/lanes.md) assigns those rows to lanes owning disjoint p
 v0.3 is the version whose exit is the Foundation and Bootstrap Baseline. It is four
 milestones, dependency-ordered: the law is reconciled (M0), the compiler is repaired and
 the final pre-baseline surface lands (M1), the authority, package, and interop vertical
-slice is built (M2), and the baseline is declared (M3). The former "everything interesting
-at once" v0.3 bucket is gone: what is not in a table below is in
+slice is built (M2), and the baseline is declared (M3). What is not in a table below is in
 [Roadmap subtraction](#roadmap-subtraction).
 
 ### M0: Law reconciliation
@@ -75,7 +77,7 @@ and the outer library ring begin.
 **The M0 package**: the twelve records
 [ADR-0125](docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)
 to [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) carry
-the eighteen owner decisions of the godfile into law; the decision index and the
+the planning document's owner decisions, D01 to D18, into law; the decision index and the
 [foundation law matrix](docs/research/foundation-law-matrix.md) are updated; the thesis
 and the status block are staged rather than restated; [GOVERNANCE.md](GOVERNANCE.md), the
 [interaction matrix](docs/design/interactions.md), and the
@@ -104,7 +106,7 @@ were added first, in `4ca7d58`.
 
 ### M1: Foundation repair and the final pre-baseline surface
 
-M1 opens with the two compiler repairs the godfile names as the first code-facing batch:
+M1 opens with the two compiler repairs the planning document names as the first code-facing batch:
 G-020 removes the 256 MiB compiler stack contract, and G-021 makes speculative inference
 one transaction. The opening repairs do not by themselves open the surface batch.
 [ADR-0133's migration sequence](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md#migration-status)
@@ -130,25 +132,26 @@ After interfaces, the remaining accepted surface comprises D17's six forms
 systems numerics and `Bytes` ([ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)),
 stored-function effect rows, and `Transfer`
 ([ADR-0132](docs/decisions/0132-a-resource-may-move-between-tasks-atomically.md)). Their rows
-carry the remaining dependencies. D17 lands as one package, and the syntax faucet closes
-under G-055 before the baseline; no additional surface is admitted by this sequencing.
+carry the remaining dependencies. D17 lands as one package, and under G-055 no further
+syntax enters before the baseline, which ADR-0136 calls closing the syntax faucet; no
+additional surface is admitted by this sequencing.
 
-**AI compiler API (the queries below ship; partial-program execution is deferred)**
+**Compiler query API (the queries below ship; partial-program execution is deferred)**
 ([spec/04](docs/spec/04-expressions-and-control-flow.md),
 [design/compiler-architecture.md](docs/design/compiler-architecture.md)): typed holes
 (`???`) check as the type that belongs there, warn rather than error, never cascade,
 exempt their function's `uses` clause from checking, and trap identically on both
 backends when reached; `holes` and `fits` rank what would fill one (what already has
 the type, then what would after a call) and drop any candidate whose effects the
-enclosing clause does not allow. `expected_type(position)` and
-`allowed_effects(position)` shipped with the query API, and `context_for(hole)` joins
+enclosing clause does not allow. `expectedType` and `allowedEffects`, which answer for a
+position, shipped with the query API, and `contextFor`, which answers for a hole, joins
 them ([ADR-0029](docs/decisions/0029-marked-core.md)). Partial-program execution
 (running *around* a hole rather than trapping at it, the marked calculus taken all the
 way to execution) is deferred from active scope under
 [Roadmap subtraction](#roadmap-subtraction); M1 ships the queries and the M1 checker
 repairs keep the hole machinery inside the G-021 transaction. The other half of
 [ADR-0023](docs/decisions/0023-theory-first.md) decision 5, a prefix-typability query,
-is built in M1 as G-031 (decided 2026-09-06).
+was built in M1 as G-031 (decided 2026-09-06).
 
 **Effect rows in function types** (`fn() -> T uses net`), so an effectful function
 value can be stored or returned, the rank-1 boundary v0.2 draws. Rows are ordered by
@@ -159,8 +162,8 @@ types an `inout` parameter
 ([ADR-0169](docs/decisions/0169-an-inout-function-parameter-has-a-fixed-row.md)), stays
 authority-free unless a row is written or inferred, and tools label that position-dependent
 rule where the function type is shown (G-047). `Json` as an additional derived trait
-([ADR-0027](docs/decisions/0027-serialization.md)) lands in M1 after interfaces qualify.
-G-046's serializer and decoder crucible uses explicit ordinary interface codecs to
+([ADR-0027](docs/decisions/0027-serialization.md)) landed in M1 after interfaces qualified.
+G-046's serializer and decoder crucible, one of its eight demanding test programs, uses explicit ordinary interface codecs to
 qualify dispatch; it does not require derived JSON. M1-S3 extends that program with
 derived codecs and ordinary `std.json`, including wide numerics and bytes from M1-S2.
 
@@ -512,7 +515,7 @@ fixtures do not create an earlier compatibility epoch
 
 ## v0.5: First public preview (M5)
 
-The first public preview is a concentrated proof, not a launch of a finished language:
+The first public preview ships as one package, and it is not a finished language:
 installable signed and checksummed artifacts, the self-hosted compiler, the package,
 authority, and interop demonstration, the backend crucible, the algorithm corpus, an
 editor path, concise docs, governance, a security contact, and scoped contributor tasks.
@@ -568,7 +571,7 @@ named in Gate 2 pulls an item earlier, and nothing else does.
 
 ## 1.0 (M7)
 
-Wizzy 1.0 is not "the compiler compiled itself." It is the point where the language has
+A self-hosted compiler does not establish 1.0. Wizzy 1.0 is the point where the language has
 survived multiple substantial backend systems and long-running operations, package
 compromise and build-system threat modeling, native and component ecosystems, multicore
 tasks with actors, supervision, backpressure, and graceful shutdown, graph-heavy
@@ -591,7 +594,7 @@ inheritance.
 
 ## Theory track (parallel to all milestones, ADR-0023 as amended by ADR-0125, sequenced by ADR-0042)
 
-**The calculus is the gate; no theorem is** ([ADR-0042](docs/decisions/0042-theory-sequencing.md),
+**Wizzy Core's executable relation gates M2, and no theorem gates a milestone** ([ADR-0042](docs/decisions/0042-theory-sequencing.md),
 [ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md),
 [docs/design/formal.md](docs/design/formal.md)). The old rule (each theorem lands before
 or with its feature) is superseded, because it was unmeetable as written: a theorem is
@@ -637,9 +640,8 @@ an unqualified first carries the search that justifies it, and G-123 keeps the p
 conservative.
 
 A second pass on 2026-09-03 found treatment for two of them and narrowed both rows to what
-is actually open ([alignment-2026-09-03.md](docs/research/alignment-2026-09-03.md)). That
-is the mechanism working, not a failure of it: an absence claim decays, and this table is
-where the decay has to be recorded.
+is actually open ([alignment-2026-09-03.md](docs/research/alignment-2026-09-03.md)). An
+absence claim can stop being true, and this table records each time one does.
 
 | Theorem | Why it is open | Decided in |
 | --- | --- | --- |
@@ -672,7 +674,7 @@ decided early, and nothing below it stays open.
 ## Roadmap subtraction
 
 The subtraction rubric in [docs/vision.md](docs/vision.md#feature-subtraction-rubric),
-derived from the Godfile, replaces the old non-goals list: a feature is active, committed,
+derived from the planning document, replaces the old non-goals list: a feature is active, committed,
 deferred, or refused, and every proposal is scored before it enters a table above
 ([CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md)). A deferred
 item is not refused: it re-enters through a record and an accepted program. A refused

@@ -81,7 +81,7 @@ level, publishes an artifact, changes repository visibility, or makes a release 
 The declaration binds one source revision to the required tests, retained evidence,
 limitations, compatibility promise, artifacts, and public wording. Planned behavior is
 never published as shipped behavior. The owner declares roadmap rows at a weekly sitting,
-and for M1 the integrator also declares them as the release delegate
+and for M1 the integrator also declared them as the release delegate
 [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
 names: one record may declare every row whose acceptance holds at the declared revision, each row
 with its own evidence, and that evidence may be the merge and nightly runs already retained

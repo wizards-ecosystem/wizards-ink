@@ -1,7 +1,8 @@
 # The generated corpus
 
-Evidence, per [ADR-0041](../docs/decisions/0041-evidence-source.md). Agents write Wizzy
-programs against the specification and the compiler; the harness
+This directory holds the generated evidence of
+[ADR-0041](../docs/decisions/0041-evidence-source.md). Language models write Wizzy programs
+against the specification and the compiler; the harness
 ([crates/wizc/tests/generated.rs](../crates/wizc/tests/generated.rs)) runs everything they
 write through `check`, `fmt`, `run` and `test` on both backends and sorts what fails.
 
@@ -18,9 +19,9 @@ and the restriction is the experiment:
 
 - **Allowed**: [docs/spec/](../docs/spec/), `wzi explain <code>`, the compiler's own
   diagnostics, and the query API (`wzi serve`: `typeAt`, `expectedType`, `members`,
-  `fits`, `holes`). Iterating against the compiler is not cheating; it is the thesis
-  ([vision.md](../docs/vision.md)) that a compiler which can answer *what can legally
-  appear here* replaces a training corpus.
+  `fits`, `holes`). Iterating against the compiler is allowed: ADR-0041 tests whether a
+  compiler that can answer *what can legally appear here*
+  ([vision.md](../docs/vision.md)) can stand in for a training corpus.
 - **Not allowed**: [examples/](../examples/), `crates/wizc/tests/`, the prelude source,
   and this repository's git history. A generator that has read the examples is measuring
   its memory, not the language.
@@ -74,8 +75,8 @@ graduates individually, rewritten to the corpus's standard, with a human reason 
 ## The self-hosting rehearsal
 
 [`selfhost/`](selfhost/) is a compiler for a small language, written in Wizzy: lexer,
-parser, resolver and type checker, evaluator, and structured diagnostics, over nine
-modules. It tests whether Wizzy can express a program shaped like a compiler; it does
+parser, resolver and type checker, evaluator, and structured diagnostics, over ten
+source modules. It tests whether Wizzy can express a program shaped like a compiler; it does
 not compile Wizzy or establish self-hosting. [STATUS.md](../STATUS.md) owns current
 limitations; [compiler architecture](../docs/design/compiler-architecture.md#stage-0-and-self-hosting)
 and [ROADMAP.md](../ROADMAP.md#program-map) own the bootstrap contract and acceptance.
@@ -94,8 +95,8 @@ accepted repairs. Its `Map.remove` complexity finding and measured timings remai
 scheduler fan-out measurements remain in
 [benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md).
 
-The 2026-09-01 follow-up started from Batch 1 commit `0b8b7ed` and reported a Batch 2
-rehearsal of 2,360 lines and 47 passing tests on both backends. The final Batch 2 source
+The 2026-09-01 follow-up started from commit `0b8b7ed` and reported a second rehearsal of
+2,360 lines and 47 passing tests on both backends. That rehearsal's final source
 manifest is not retained with those counts; they are historical reported evidence, not
 qualification of the current tree. The recorded modernization removed the evaluator's
 45-line checked-arithmetic helpers and associated sentinels and special cases, 55 net
@@ -117,7 +118,8 @@ fixed guest-depth limit or bootstrap declaration.
 
 The current source is [`selfhost/`](selfhost/), and
 [`crates/wizc/tests/selfhost.rs`](../crates/wizc/tests/selfhost.rs) owns its checks.
-Ordinary tests check canonical source and two folding transformations on both backends.
+Ordinary tests check that the source is clean and canonical, and run the folding
+transformation's tests on both backends.
 Running all of the rehearsal's own tests on both backends is an explicitly ignored nightly
 check; a passing ordinary test run does not establish that full rehearsal result.
 
