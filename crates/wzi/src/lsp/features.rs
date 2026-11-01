@@ -687,7 +687,13 @@ fn clamped_offset(
     character: u32,
 ) -> Result<Option<u32>, QueryError> {
     if let Some(offset) = positions.utf16_offset(line, character)? {
-        return Ok(Some(offset));
+        // An unmetered read: a position this does not move keeps its exact bill.
+        let inside_terminator = session.source(path)?.is_some_and(|source| {
+            let bytes = source.as_bytes();
+            let at = offset as usize;
+            at > 0 && bytes.get(at) == Some(&b'\n') && bytes[at - 1] == b'\r'
+        });
+        return Ok(Some(offset - u32::from(inside_terminator)));
     }
     let Some(start) = positions.utf16_offset(line, 0)? else {
         return Ok(None);

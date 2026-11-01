@@ -1983,12 +1983,14 @@ fn a_position_past_a_line_end_defaults_to_the_line_length() {
             &[
                 completion_at(2, &path, 6, 21),
                 completion_at(3, &path, 6, 999),
+                completion_at(4, &path, 6, 22),
             ],
             &bye(),
         ]));
         let exact = reply(&out, 2);
         assert!(exact.get("error").is_none(), "{exact}");
         assert_eq!(exact["result"], reply(&out, 3)["result"], "{name}");
+        assert_eq!(exact["result"], reply(&out, 4)["result"], "{name}");
     }
 }
 
@@ -2071,4 +2073,30 @@ fn a_code_action_range_may_end_on_the_line_after_an_unterminated_last_line() {
             "range.end is outside the document"
         );
     }
+}
+
+#[test]
+fn a_position_inside_a_crlf_terminator_is_the_line_end() {
+    let source = "fn main() {\r\n\r\n}\r\n";
+    let path = scratch("lsp_inside_crlf.wzi", source);
+    let action = |id: i64, line: u32, start: u32, end: u32| {
+        json!({
+            "jsonrpc": "2.0", "id": id, "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": { "uri": to_uri(&path) },
+                "range": {
+                    "start": { "line": line, "character": start },
+                    "end": { "line": line, "character": end },
+                },
+                "context": { "diagnostics": [] },
+            },
+        })
+    };
+    let out = talk(&script(&[
+        &opened(&path, source),
+        &[action(2, 0, 12, 13), action(3, 1, 1, 2)],
+        &bye(),
+    ]));
+    assert_eq!(reply(&out, 2)["result"], json!([]));
+    assert_eq!(reply(&out, 3)["result"], json!([]));
 }
