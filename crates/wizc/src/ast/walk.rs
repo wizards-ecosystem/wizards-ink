@@ -63,10 +63,10 @@ impl Stmt {
     }
 
     fn children<S: Sink>(&self, sink: &mut S) -> Result<(), S::Error> {
-        use super::{LoopKind as L, StmtKind as T};
+        use super::{LoopKind as L, StmtKind as S};
         sink.inspect()?;
         match &self.kind {
-            T::RejectedFunction(function) => {
+            S::RejectedFunction(function) => {
                 for param in &function.params {
                     sink.inspect()?;
                     if let Some(default) = param.default {
@@ -75,18 +75,18 @@ impl Stmt {
                 }
                 sink.push(function.body)?;
             }
-            T::Expr(expr) | T::Let { value: expr, .. } => sink.push(*expr)?,
-            T::Assert { condition, message } => {
+            S::Expr(expr) | S::Let { value: expr, .. } => sink.push(*expr)?,
+            S::Assert { condition, message } => {
                 sink.push(*condition)?;
                 if let Some(message) = message {
                     sink.push(*message)?;
                 }
             }
-            T::Assign { target, value, .. } => {
+            S::Assign { target, value, .. } => {
                 sink.push(*target)?;
                 sink.push(*value)?;
             }
-            T::Loop(loop_) => match loop_ {
+            S::Loop(loop_) => match loop_ {
                 L::Iter { iterable, body, .. } => {
                     sink.push(*iterable)?;
                     sink.push(*body)?;

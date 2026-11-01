@@ -8,8 +8,8 @@ use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
-use super::build::push;
-use super::{Lowerer, build, is_type_kind};
+use super::build::{push, split};
+use super::{Lowerer, is_type_kind};
 
 impl Lowerer<'_, '_, '_> {
     pub(super) fn lower_type_opt(
@@ -64,7 +64,7 @@ impl Lowerer<'_, '_, '_> {
                 }
                 Step::Finish(node, start) => {
                     let span = self.span(node)?;
-                    let children = build::split(self.meter, &mut values, start)?;
+                    let children = split(self.meter, &mut values, start)?;
                     let kind = self.kind(node)?;
                     let ty = if kind == N::TupleType
                         && let [element] = children[..]

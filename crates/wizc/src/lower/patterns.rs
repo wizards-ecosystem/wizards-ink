@@ -1,83 +1,19 @@
 use NodeKind as N;
 use TokenKind as T;
 
-use crate::ast::{ExprId, ExprKind, FloatLit, PatArg, PatArgs, PatId, PatKind};
+use crate::ast::{PatArg, PatArgs, PatId, PatKind};
 use crate::compiler_control::CompilerError;
-use crate::numeric::{Exact, LiteralFault};
+use crate::numeric::Exact;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
-use crate::syntax::token::Token;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
+use super::Lowerer;
 use super::build::{collect, push};
-use super::{Lowerer, text};
 
 impl Lowerer<'_, '_, '_> {
-    pub(super) fn require_assign_target(
-        &mut self,
-        target: ExprId,
-        compound: bool,
-    ) -> Result<(), CompilerError> {
-        let mut pending = Vec::new();
-        let mut capacity = 0;
-        self.meter.nodes(1)?;
-        push(self.meter, &mut pending, &mut capacity, (target, compound))?;
-        while !pending.is_empty() {
-            self.meter.work(1)?;
-            let (target, compound) = pending.pop().expect("an assignment target");
-            self.meter.work(1)?;
-            let expr = self.module.expr(target);
-            match &expr.kind {
-                ExprKind::Name(_) | ExprKind::Missing(_) => {}
-                ExprKind::Field {base, optional: false, ..} | ExprKind::Index {base, ..} => {
-                    self.meter.nodes(1)?;
-                    push(self.meter, &mut pending, &mut capacity, (*base, false))?;
-                }
-                ExprKind::Tuple(elements) if !compound && !elements.is_empty() => {
-                    for &element in elements.iter().rev() {
-                        self.meter.work(1)?;
-                        self.meter.nodes(1)?;
-                        push(self.meter, &mut pending, &mut capacity, (element, false))?;
-                    }
-                }
-                _ => self.error("invalid-assign-target", expr.span,
-                    format_args!("only a variable, a field path, an index, or a tuple of those can be assigned"))?,
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn negated_int(&mut self, node: NodeId) -> Result<Option<ExprKind>, CompilerError> {
-        let Some(token) = self.find_token(node, |_| true)? else {
-            return Ok(None);
-        };
-        if token.kind != T::Int {
-            return Ok(None);
-        }
-        Ok(Some(match self.exact_int(token)? {
-            Some(value) => ExprKind::Int(value.negated()),
-            None => ExprKind::Missing(Vec::new()),
-        }))
-    }
-
-    pub(super) fn literal(&mut self, node: NodeId) -> Result<ExprKind, CompilerError> {
-        let Some(token) = self.find_token(node, |_| true)? else {
-            return Ok(ExprKind::Missing(Vec::new()));
-        };
-        Ok(match token.kind {
-            T::Int => match self.exact_int(token)? {
-                Some(value) => ExprKind::Int(value),
-                None => ExprKind::Missing(Vec::new()),
-            },
-            T::Float => self.float_literal(token)?,
-            T::True => ExprKind::Bool(true),
-            T::False => ExprKind::Bool(false),
-            _ => ExprKind::Missing(Vec::new()),
-        })
-    }
-
-    pub(super) fn finish_pat(
+    pub(super) fn pattern_kind(
         &mut self,
         node: NodeId,
         children: Vec<PatId>,
@@ -98,53 +34,6 @@ impl Lowerer<'_, '_, '_> {
             },
             N::OrPat => PatKind::Or(children),
             _ => PatKind::Missing(Vec::new()),
-        })
-    }
-
-    /// An integer token's exact magnitude: the checker decides whether its domain holds it; only a magnitude past every domain stops here.
-    fn exact_int(&mut self, token: Token) -> Result<Option<Exact>, CompilerError> {
-        let source = token.span.text(self.source);
-        self.meter.work(source.len() as u64)?;
-        self.meter.work(1)?;
-        match Exact::parse(source) {
-            Ok(value) => return Ok(Some(value)),
-            Err(LiteralFault::Malformed) => {}
-            Err(LiteralFault::TooLarge) => self.error(
-                "int-literal-range",
-                token.span,
-                format_args!(
-                    "this integer literal is larger than every integer type: the widest, Uint128, holds at most 340282366920938463463374607431768211455"
-                ),
-            )?,
-        }
-        Ok(None)
-    }
-
-    fn float_literal(&mut self, token: Token) -> Result<ExprKind, CompilerError> {
-        let source = token.span.text(self.source);
-        let digits = text::digits(self.meter, source)?;
-        self.meter.work(digits.len() as u64)?;
-        self.meter.work(1)?;
-        let nonzero = text::nonzero_mantissa(self.meter, &digits)?;
-        Ok(match digits.parse::<f64>() {
-            Ok(value) if value.is_finite() && !(value == 0.0 && nonzero) => {
-                let single = digits
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|single| single.is_finite() && !(*single == 0.0 && nonzero));
-                ExprKind::Float(FloatLit {
-                    double: value,
-                    single,
-                })
-            }
-            _ => {
-                self.error(
-                    "float-literal-range",
-                    token.span,
-                    format_args!("this literal is outside what Float can hold (64-bit IEEE 754)"),
-                )?;
-                ExprKind::Missing(Vec::new())
-            }
         })
     }
 
@@ -198,7 +87,7 @@ impl Lowerer<'_, '_, '_> {
             self.meter.nodes(1)?;
             push(self.meter, &mut tokens, &mut token_capacity, token)?;
         }
-        let mut output = Vec::new();
+        let mut ints = Vec::new();
         let mut capacity = 0;
         let mut negative = false;
         let mut whole = true;
@@ -210,7 +99,7 @@ impl Lowerer<'_, '_, '_> {
                     match self.exact_int(token)? {
                         Some(value) => {
                             let value = if negative { value.negated() } else { value };
-                            push(self.meter, &mut output, &mut capacity, value)?;
+                            push(self.meter, &mut ints, &mut capacity, value)?;
                         }
                         None => whole = false,
                     }
@@ -219,7 +108,7 @@ impl Lowerer<'_, '_, '_> {
                 _ => {}
             }
         }
-        Ok(whole.then_some(output))
+        Ok(whole.then_some(ints))
     }
 
     fn pat_args(

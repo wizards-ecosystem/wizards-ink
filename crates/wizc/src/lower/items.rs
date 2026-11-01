@@ -40,12 +40,12 @@ impl Lowerer<'_, '_, '_> {
             ) {
                 continue;
             }
-            let is_main = if kind == N::FnItem && !saw_main {
+            let main = if kind == N::FnItem && !saw_main {
                 self.spelled(&self.item_name(child)?.text, "main")?
             } else {
                 false
             };
-            self.closure_owner = if is_main {
+            self.closure_owner = if main {
                 saw_main = true;
                 ItemId::Main
             } else {
@@ -153,7 +153,7 @@ impl Lowerer<'_, '_, '_> {
         }
         let span = self.span(node)?;
         self.meter.nodes(1)?;
-        self.item(Item::Import(Import {
+        self.push_item(Item::Import(Import {
             path,
             binding,
             span,
@@ -189,7 +189,7 @@ impl Lowerer<'_, '_, '_> {
             .is_some_and(|token| token.kind == T::Resource);
         let opaque = self.item_has_prefix(node, T::Opaque)?;
         self.meter.nodes(1)?;
-        self.item(Item::Struct(StructDef {
+        self.push_item(Item::Struct(StructDef {
             docs,
             resource,
             opaque,
@@ -219,7 +219,7 @@ impl Lowerer<'_, '_, '_> {
         let docs = self.docs(node)?;
         let opaque = self.item_has_prefix(node, T::Opaque)?;
         self.meter.nodes(1)?;
-        self.item(Item::Enum(EnumDef {
+        self.push_item(Item::Enum(EnumDef {
             docs,
             opaque,
             name,
@@ -243,7 +243,7 @@ impl Lowerer<'_, '_, '_> {
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;
-        self.item(Item::Fn(FnDef {
+        self.push_item(Item::Fn(FnDef {
             site: self.closure_owner,
             docs,
             name,
@@ -270,7 +270,7 @@ impl Lowerer<'_, '_, '_> {
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;
-        self.item(Item::Const(ConstDef {
+        self.push_item(Item::Const(ConstDef {
             docs,
             name,
             ty,
@@ -301,7 +301,7 @@ impl Lowerer<'_, '_, '_> {
         }
         let body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
         self.meter.nodes(1)?;
-        self.item(Item::Test(TestDef { name, body, span }))
+        self.push_item(Item::Test(TestDef { name, body, span }))
     }
 
     fn effect_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
@@ -312,7 +312,7 @@ impl Lowerer<'_, '_, '_> {
         let span = self.span(node)?;
         let path = self.idents(path)?;
         self.meter.nodes(1)?;
-        self.item(Item::Effect(EffectDef { path, public, span }))
+        self.push_item(Item::Effect(EffectDef { path, public, span }))
     }
 
     fn interface_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
@@ -329,7 +329,7 @@ impl Lowerer<'_, '_, '_> {
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;
-        self.item(Item::Interface(InterfaceDef {
+        self.push_item(Item::Interface(InterfaceDef {
             docs,
             name,
             generics,
@@ -350,7 +350,7 @@ impl Lowerer<'_, '_, '_> {
         let conformance =
             u32::try_from(self.module.items.len()).map_err(|_| self.meter.overflow_error())?;
         self.meter.nodes(1)?;
-        self.item(Item::Conform(ConformDef {
+        self.push_item(Item::Conform(ConformDef {
             target,
             generics,
             interface,

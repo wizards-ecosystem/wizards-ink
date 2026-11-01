@@ -59,13 +59,13 @@ impl Lowerer<'_, '_, '_> {
             Role::Args => Built::Args(collect(self.meter, children.map(Built::arg))?),
             Role::Arg => Built::Arg(self.finish_arg(node, children)?),
             Role::ClosureParams => {
-                Built::Params(collect(self.meter, children.map(Built::closure_param))?)
+                Built::ClosureParams(collect(self.meter, children.map(Built::closure_param))?)
             }
             Role::ClosureParam => {
                 let pattern = children.next().expect("the parameter pattern").pat();
                 let ty = children.next().map(Built::ty);
                 self.meter.nodes(1)?;
-                Built::Param(ClosureParam { pattern, ty })
+                Built::ClosureParam(ClosureParam { pattern, ty })
             }
             Role::FunctionParams => {
                 Built::FunctionParams(collect(self.meter, children.map(Built::function_param))?)
@@ -112,16 +112,16 @@ impl Lowerer<'_, '_, '_> {
                     .expr());
             }
             N::TupleExpr => {
-                let elems = collect(self.meter, children.map(Built::expr))?;
-                if elems.len() == 1 {
+                let elements = collect(self.meter, children.map(Built::expr))?;
+                if elements.len() == 1 {
                     self.error(
                         "one-tuple",
                         span,
                         format_args!("a one-element tuple does not exist: remove the comma"),
                     )?;
-                    return Ok(elems[0]);
+                    return Ok(elements[0]);
                 }
-                ExprKind::Tuple(elems)
+                ExprKind::Tuple(elements)
             }
             N::ListExpr => ExprKind::List(collect(self.meter, children.map(Built::expr))?),
             N::MapExpr => ExprKind::MapLit(self.map_entries(children)?),
@@ -212,7 +212,7 @@ impl Lowerer<'_, '_, '_> {
                 }
                 return Ok(element);
             }
-            self.finish_pat(node, children)?
+            self.pattern_kind(node, children)?
         };
         self.alloc_pat(kind, span)
     }
@@ -278,7 +278,7 @@ impl Lowerer<'_, '_, '_> {
                 let expr = children.next().expect("an expression statement").expr();
                 if cut_short {
                     self.module
-                        .reserve_cut_short_metadata(self.meter, &mut self.capacity.truncated)?;
+                        .reserve_cut_short_metadata(self.meter, &mut self.capacity.cut_short)?;
                     self.meter.work(1)?;
                     self.meter.nodes(1)?;
                     self.module.mark_cut_short(expr);
@@ -548,7 +548,7 @@ impl Lowerer<'_, '_, '_> {
             }
         };
         let target = children.next().expect("the callee or its receiver").expr();
-        self.update_base_first(&mut args)?;
+        self.move_update_base_first(&mut args)?;
         let callee_node = self.expr_children(node)?.first().copied();
         Ok(match callee_node {
             Some(callee) if self.kind(callee)? == N::FieldExpr => {
@@ -766,7 +766,7 @@ impl Lowerer<'_, '_, '_> {
     fn string_text(&self, content: &str, form: &mut StringForm) -> Result<String, CompilerError> {
         if form.multiline {
             let content = if form.first_text {
-                text::first_line_ending(self.meter, content)?
+                text::without_first_line_ending(self.meter, content)?
             } else {
                 content
             };
@@ -800,7 +800,54 @@ impl Lowerer<'_, '_, '_> {
         })
     }
 
-    fn update_base_first(&mut self, args: &mut Vec<Arg>) -> Result<(), CompilerError> {
+    pub(super) fn require_assign_target(
+        &mut self,
+        target: ExprId,
+        compound: bool,
+    ) -> Result<(), CompilerError> {
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        self.meter.nodes(1)?;
+        push(self.meter, &mut pending, &mut capacity, target)?;
+        let mut tuple_allowed = !compound;
+        while !pending.is_empty() {
+            self.meter.work(1)?;
+            let target = pending.pop().expect("an assignment target");
+            self.meter.work(1)?;
+            let expr = self.module.expr(target);
+            match &expr.kind {
+                ExprKind::Name(_) | ExprKind::Missing(_) => {}
+                ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ExprKind::Index { base, .. } => {
+                    self.meter.nodes(1)?;
+                    push(self.meter, &mut pending, &mut capacity, *base)?;
+                }
+                ExprKind::Tuple(elements) if tuple_allowed && !elements.is_empty() => {
+                    for &element in elements.iter().rev() {
+                        self.meter.work(1)?;
+                        self.meter.nodes(1)?;
+                        push(self.meter, &mut pending, &mut capacity, element)?;
+                    }
+                }
+                _ => self.error(
+                    "invalid-assign-target",
+                    expr.span,
+                    format_args!(
+                        "only a variable, a field path, an index, or a tuple of those can be \
+                         assigned"
+                    ),
+                )?,
+            }
+            tuple_allowed = true;
+        }
+        Ok(())
+    }
+
+    fn move_update_base_first(&mut self, args: &mut Vec<Arg>) -> Result<(), CompilerError> {
         let mut misplaced = None;
         for (index, arg) in args.iter_mut().enumerate() {
             self.meter.work(1)?;
@@ -808,12 +855,13 @@ impl Lowerer<'_, '_, '_> {
                 misplaced.get_or_insert(index);
                 let span = self.module.expr(arg.value).span;
                 self.error(
-                            "update-base",
-                            span,
-                            format_args!(
-                                "the base of a struct update comes first, once: `Type(..base, field: value)`"
-                            ),
-                        )?;
+                    "update-base",
+                    span,
+                    format_args!(
+                        "the base of a struct update comes first, once: \
+                         `Type(..base, field: value)`"
+                    ),
+                )?;
                 arg.base = false;
             }
         }

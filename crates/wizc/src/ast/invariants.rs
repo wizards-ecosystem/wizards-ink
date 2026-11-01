@@ -7,13 +7,13 @@ use super::{
     Pat, PatId, PatKind, StmtKind, TypeId, TypeRef, TypeRefKind, UsesClause,
 };
 
-struct Arena<'source> {
+struct ArenaCheck<'source> {
     source: &'source str,
     module: &'source Module,
     budget: &'source dyn Budget,
 }
 
-impl Arena<'_> {
+impl ArenaCheck<'_> {
     fn span(&self, span: Span) -> Result<bool, CompilerError> {
         self.budget.work(1)?;
         // Derived source follows the module's text and is checked against its own text where it is lowered.
@@ -42,24 +42,24 @@ impl Arena<'_> {
         Ok(true)
     }
 
-    fn expr(&self, id: ExprId) -> Result<bool, CompilerError> {
+    fn expr_in_bounds(&self, id: ExprId) -> Result<bool, CompilerError> {
         self.budget.work(1)?;
         Ok((id.0 as usize) < self.module.exprs.len())
     }
 
-    fn pat(&self, id: PatId) -> Result<bool, CompilerError> {
+    fn pat_in_bounds(&self, id: PatId) -> Result<bool, CompilerError> {
         self.budget.work(1)?;
         Ok((id.0 as usize) < self.module.pats.len())
     }
 
-    fn ty(&self, id: TypeId) -> Result<bool, CompilerError> {
+    fn type_in_bounds(&self, id: TypeId) -> Result<bool, CompilerError> {
         self.budget.work(1)?;
         Ok((id.0 as usize) < self.module.types.len())
     }
 
     fn types(&self, types: &[TypeId]) -> Result<bool, CompilerError> {
         for ty in types {
-            if !self.ty(*ty)? {
+            if !self.type_in_bounds(*ty)? {
                 return Ok(false);
             }
         }
@@ -91,11 +91,11 @@ impl Arena<'_> {
 
     fn params(&self, params: &[Param]) -> Result<bool, CompilerError> {
         for param in params {
-            if !self.pat(param.pattern)? || !self.ty(param.ty)? {
+            if !self.pat_in_bounds(param.pattern)? || !self.type_in_bounds(param.ty)? {
                 return Ok(false);
             }
             if let Some(default) = param.default
-                && !self.expr(default)?
+                && !self.expr_in_bounds(default)?
             {
                 return Ok(false);
             }
@@ -105,7 +105,7 @@ impl Arena<'_> {
 
     fn optional_type(&self, ty: Option<TypeId>) -> Result<bool, CompilerError> {
         match ty {
-            Some(ty) => self.ty(ty),
+            Some(ty) => self.type_in_bounds(ty),
             None => Ok(true),
         }
     }
@@ -130,7 +130,7 @@ impl Arena<'_> {
                 }
                 for field in &item.fields {
                     if !self.name(&field.name)?
-                        || !self.ty(field.ty)?
+                        || !self.type_in_bounds(field.ty)?
                         || !self.external(field.external.as_ref())?
                     {
                         return Ok(false);
@@ -170,7 +170,7 @@ impl Arena<'_> {
                     && self.params(&item.params)?
                     && self.optional_type(item.return_type)?
                     && self.uses(item.uses.as_ref())?
-                    && self.expr(item.body)?
+                    && self.expr_in_bounds(item.body)?
                     && self.span(Span::new(item.sig_end, item.sig_end))?
                     && item.conformance.is_none_or(|index| {
                         matches!(
@@ -183,15 +183,15 @@ impl Arena<'_> {
                 self.span(item.span)?
                     && self.name(&item.name)?
                     && self.optional_type(item.ty)?
-                    && self.expr(item.value)?
+                    && self.expr_in_bounds(item.value)?
             }
-            Item::Test(item) => self.span(item.span)? && self.expr(item.body)?,
+            Item::Test(item) => self.span(item.span)? && self.expr_in_bounds(item.body)?,
             Item::Effect(item) => self.span(item.span)? && self.names(&item.path)?,
             Item::Conform(item) => {
                 self.span(item.span)?
                     && self.names(&item.target)?
                     && self.generics(&item.generics)?
-                    && self.ty(item.interface)?
+                    && self.type_in_bounds(item.interface)?
             }
             Item::Interface(item) => {
                 if !self.span(item.span)?
@@ -434,7 +434,7 @@ impl Arena<'_> {
         match &pat.kind {
             PatKind::Wildcard(children) | PatKind::Tuple(children) | PatKind::Or(children) => {
                 for child in children {
-                    if !self.pat(*child)? || child.0 as usize >= index {
+                    if !self.pat_in_bounds(*child)? || child.0 as usize >= index {
                         return Ok(false);
                     }
                 }
@@ -445,7 +445,7 @@ impl Arena<'_> {
                 }
                 if let Some(args) = args {
                     for arg in &args.args {
-                        if !self.pat(arg.pat)? || arg.pat.0 as usize >= index {
+                        if !self.pat_in_bounds(arg.pat)? || arg.pat.0 as usize >= index {
                             return Ok(false);
                         }
                         if let Some(label) = &arg.label
@@ -458,7 +458,7 @@ impl Arena<'_> {
             }
             PatKind::Missing(children) => {
                 for child in children {
-                    if !self.expr(*child)? {
+                    if !self.expr_in_bounds(*child)? {
                         return Ok(false);
                     }
                 }
@@ -494,7 +494,7 @@ impl Arena<'_> {
                     return Ok(false);
                 }
                 if let Some(return_type) = return_type
-                    && (!self.ty(*return_type)? || return_type.0 as usize >= index)
+                    && (!self.type_in_bounds(*return_type)? || return_type.0 as usize >= index)
                 {
                     return Ok(false);
                 }
@@ -502,7 +502,7 @@ impl Arena<'_> {
             }
         };
         for child in children {
-            if !self.ty(*child)? || child.0 as usize >= index {
+            if !self.type_in_bounds(*child)? || child.0 as usize >= index {
                 return Ok(false);
             }
         }
@@ -516,7 +516,7 @@ pub(crate) fn check(
     budget: &dyn Budget,
 ) -> Result<bool, CompilerError> {
     budget.work(1)?;
-    let arena = Arena {
+    let arena = ArenaCheck {
         source,
         module,
         budget,
@@ -548,7 +548,7 @@ pub(crate) fn check(
     for (&expr, &id) in &module.closure_ids {
         budget.lookup(4)?;
         budget.lookup(9)?;
-        if !arena.expr(expr)?
+        if !arena.expr_in_bounds(expr)?
             || !matches!(module.exprs[expr.0 as usize].kind, ExprKind::Closure { .. })
             || module.closure_exprs.get(&id) != Some(&expr)
             || matches!(id.owner, ItemId::Item(index) if index as usize >= module.items.len())
@@ -556,8 +556,8 @@ pub(crate) fn check(
             return Ok(false);
         }
     }
-    for truncated in &module.truncated {
-        if !arena.expr(*truncated)? {
+    for marked in &module.cut_short {
+        if !arena.expr_in_bounds(*marked)? {
             return Ok(false);
         }
     }

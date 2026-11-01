@@ -8,54 +8,54 @@ struct Cursor<'text, 'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
 }
 
-impl Cursor<'_, '_, '_> {
+impl<'text, 'meter, 'db> Cursor<'text, 'meter, 'db> {
+    fn new(text: &'text str, meter: &'meter PhaseMeter<'db>) -> Self {
+        Self {
+            text,
+            offset: 0,
+            meter,
+        }
+    }
+
     fn peek(&self) -> Result<Option<char>, CompilerError> {
         scan::character(self.meter, self.text, self.offset)
     }
 
     fn next(&mut self) -> Result<Option<char>, CompilerError> {
         let value = self.peek()?;
-        if let Some(c) = value {
-            self.offset += c.len_utf8();
+        if let Some(character) = value {
+            self.offset += character.len_utf8();
         }
         Ok(value)
     }
 }
 
 pub(super) fn digits(meter: &PhaseMeter<'_>, text: &str) -> Result<String, CompilerError> {
-    let mut output = String::new();
+    let mut digits = String::new();
     let mut capacity = 0;
-    let mut chars = Cursor {
-        text,
-        offset: 0,
-        meter,
-    };
-    while let Some(c) = chars.next()? {
-        if c != '_' {
-            append_char(meter, &mut output, &mut capacity, c)?;
+    let mut chars = Cursor::new(text, meter);
+    while let Some(character) = chars.next()? {
+        if character != '_' {
+            append_char(meter, &mut digits, &mut capacity, character)?;
         }
     }
-    Ok(output)
+    Ok(digits)
 }
 
 pub(super) fn nonzero_mantissa(meter: &PhaseMeter<'_>, text: &str) -> Result<bool, CompilerError> {
-    let mut chars = Cursor {
-        text,
-        offset: 0,
-        meter,
-    };
-    while let Some(c) = chars.next()? {
-        if matches!(c, 'e' | 'E') {
+    let mut chars = Cursor::new(text, meter);
+    while let Some(character) = chars.next()? {
+        if matches!(character, 'e' | 'E') {
             break;
         }
-        if ('1'..='9').contains(&c) {
+        if ('1'..='9').contains(&character) {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-pub(super) fn first_line_ending<'text>(
+pub(super) fn without_first_line_ending<'text>(
     meter: &PhaseMeter<'_>,
     text: &'text str,
 ) -> Result<&'text str, CompilerError> {
@@ -74,7 +74,7 @@ pub(super) fn strip_multiline_indent(
     indent: &str,
     at_line_start: &mut bool,
 ) -> Result<String, CompilerError> {
-    let mut output = String::new();
+    let mut stripped = String::new();
     let mut capacity = 0;
     let mut offset = 0;
     while offset < text.len() {
@@ -96,32 +96,28 @@ pub(super) fn strip_multiline_indent(
         }
         let rest = &text[offset..];
         if scan::starts_with(meter, rest, "\r\n")? {
-            meter.append_text(&mut output, &mut capacity, "\n")?;
+            meter.append_text(&mut stripped, &mut capacity, "\n")?;
             offset += 2;
             *at_line_start = true;
         } else if matches!(scan::character(meter, rest, 0)?, Some('\r' | '\n')) {
-            meter.append_text(&mut output, &mut capacity, "\n")?;
+            meter.append_text(&mut stripped, &mut capacity, "\n")?;
             offset += 1;
             *at_line_start = true;
         } else {
-            let c = scan::character(meter, rest, 0)?.expect("text remains");
-            append_char(meter, &mut output, &mut capacity, c)?;
-            offset += c.len_utf8();
+            let character = scan::character(meter, rest, 0)?.expect("text remains");
+            append_char(meter, &mut stripped, &mut capacity, character)?;
+            offset += character.len_utf8();
         }
     }
-    Ok(output)
+    Ok(stripped)
 }
 
 pub(super) fn unescape(meter: &PhaseMeter<'_>, text: &str) -> Result<String, CompilerError> {
-    let mut output = String::new();
+    let mut unescaped = String::new();
     let mut capacity = 0;
-    let mut chars = Cursor {
-        text,
-        offset: 0,
-        meter,
-    };
-    while let Some(c) = chars.next()? {
-        let value = match c {
+    let mut chars = Cursor::new(text, meter);
+    while let Some(character) = chars.next()? {
+        let value = match character {
             '\\' => escaped_char(meter, &mut chars)?,
             '{' if chars.peek()? == Some('{') => {
                 chars.next()?;
@@ -134,10 +130,10 @@ pub(super) fn unescape(meter: &PhaseMeter<'_>, text: &str) -> Result<String, Com
             other => Some(other),
         };
         if let Some(value) = value {
-            append_char(meter, &mut output, &mut capacity, value)?;
+            append_char(meter, &mut unescaped, &mut capacity, value)?;
         }
     }
-    Ok(output)
+    Ok(unescaped)
 }
 
 pub(super) fn parse_format_spec(
@@ -145,27 +141,23 @@ pub(super) fn parse_format_spec(
     spec: &str,
 ) -> Result<Result<FormatSpec, String>, CompilerError> {
     meter.nodes(1)?;
-    let mut output = FormatSpec::default();
-    let mut chars = Cursor {
-        text: spec,
-        offset: 0,
-        meter,
-    };
-    output.align = match chars.peek()? {
+    let mut format = FormatSpec::default();
+    let mut chars = Cursor::new(spec, meter);
+    format.align = match chars.peek()? {
         Some('<') => Some(Align::Left),
         Some('>') => Some(Align::Right),
         Some('^') => Some(Align::Center),
         _ => None,
     };
-    if output.align.is_some() {
+    if format.align.is_some() {
         chars.next()?;
     }
     if chars.peek()? == Some('+') {
-        output.plus = true;
+        format.plus = true;
         chars.next()?;
     }
     if chars.peek()? == Some('0') {
-        output.zero = true;
+        format.zero = true;
         chars.next()?;
     }
     let width = count(&mut chars)?;
@@ -176,18 +168,18 @@ pub(super) fn parse_format_spec(
             format_args!("width is too large"),
             format_args!("width exceeds the maximum of {MAX_FORMAT_COUNT}"),
         )?;
-        output.width = match parsed {
+        format.width = match parsed {
             Ok(value) => Some(value),
             Err(message) => return Ok(Err(message)),
         };
-    } else if output.zero {
+    } else if format.zero {
         return bad_format(
             meter,
             format_args!("`0` must be followed by a width, e.g. `{{n:08}}`"),
         );
     }
     if chars.peek()? == Some(',') {
-        output.comma = true;
+        format.comma = true;
         chars.next()?;
     }
     if chars.peek()? == Some('.') {
@@ -205,12 +197,12 @@ pub(super) fn parse_format_spec(
             format_args!("precision is too large"),
             format_args!("precision exceeds the maximum of {MAX_FORMAT_COUNT}"),
         )?;
-        output.precision = match parsed {
+        format.precision = match parsed {
             Ok(value) => Some(value),
             Err(message) => return Ok(Err(message)),
         };
     }
-    output.kind = match chars.next()? {
+    format.kind = match chars.next()? {
         None => None,
         Some('x') => Some(FmtKind::HexLower),
         Some('X') => Some(FmtKind::HexUpper),
@@ -234,17 +226,17 @@ pub(super) fn parse_format_spec(
             format_args!("unexpected `{rest}` after the format type letter"),
         );
     }
-    Ok(Ok(output))
+    Ok(Ok(format))
 }
 
 fn append_char(
     meter: &PhaseMeter<'_>,
-    output: &mut String,
+    text: &mut String,
     capacity: &mut u64,
-    c: char,
+    character: char,
 ) -> Result<(), CompilerError> {
     meter.work(1)?;
-    meter.append_text(output, capacity, c.encode_utf8(&mut [0; 4]))
+    meter.append_text(text, capacity, character.encode_utf8(&mut [0; 4]))
 }
 
 fn escaped_char(
@@ -262,13 +254,13 @@ fn escaped_char(
 }
 
 fn count(chars: &mut Cursor<'_, '_, '_>) -> Result<String, CompilerError> {
-    let mut output = String::new();
+    let mut digits = String::new();
     let mut capacity = 0;
     while chars.peek()?.is_some_and(|digit| digit.is_ascii_digit()) {
-        let c = chars.next()?.expect("a format count digit");
-        append_char(chars.meter, &mut output, &mut capacity, c)?;
+        let digit = chars.next()?.expect("a format count digit");
+        append_char(chars.meter, &mut digits, &mut capacity, digit)?;
     }
-    Ok(output)
+    Ok(digits)
 }
 
 fn bounded_count(
@@ -306,12 +298,12 @@ fn unicode_escape(
     chars.next()?;
     let mut hex = String::new();
     let mut hex_capacity = 0;
-    while let Some(d) = chars.peek()? {
-        if d == '}' {
+    while let Some(digit) = chars.peek()? {
+        if digit == '}' {
             chars.next()?;
             break;
         }
-        append_char(meter, &mut hex, &mut hex_capacity, d)?;
+        append_char(meter, &mut hex, &mut hex_capacity, digit)?;
         chars.next()?;
     }
     meter.work(hex.len() as u64)?;

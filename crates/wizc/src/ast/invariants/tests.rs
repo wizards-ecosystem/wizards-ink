@@ -80,7 +80,7 @@ fn invalid_spans_item_roots_and_expression_pattern_type_cycles_are_refused() {
                     .unwrap();
                 function.body = ExprId(u32::MAX);
             }
-            _ => module.truncated.push(ExprId(u32::MAX)),
+            _ => module.cut_short.push(ExprId(u32::MAX)),
         }
         assert!(!valid(VALID, &module), "corruption {corruption}");
     }

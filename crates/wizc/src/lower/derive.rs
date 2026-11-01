@@ -79,7 +79,7 @@ impl Writer<'_, '_> {
     }
 
     // Bodies reach `std.json` only through dot calls on its own types, so they need no import.
-    fn header(&mut self, applied: &str) -> Result<(), CompilerError> {
+    fn open_encode(&mut self, applied: &str) -> Result<(), CompilerError> {
         self.format_line(0, format_args!("conform {applied} to json.Json {{"))?;
         self.format_line(
             1,
@@ -87,7 +87,7 @@ impl Writer<'_, '_> {
         )
     }
 
-    fn middle(&mut self, applied: &str) -> Result<(), CompilerError> {
+    fn open_decode(&mut self, applied: &str) -> Result<(), CompilerError> {
         self.line(1, "}")?;
         self.put("\n")?;
         self.format_line(
@@ -98,7 +98,7 @@ impl Writer<'_, '_> {
         )
     }
 
-    fn footer(&mut self, applied: &str) -> Result<(), CompilerError> {
+    fn finish_codec(&mut self, applied: &str) -> Result<(), CompilerError> {
         self.line(1, "}")?;
         self.put("\n")?;
         self.format_line(
@@ -117,7 +117,7 @@ impl Writer<'_, '_> {
 
     fn struct_codec(&mut self, def: &StructDef) -> Result<(), CompilerError> {
         let applied = self.applied(&def.name, &def.generics)?;
-        self.header(&applied)?;
+        self.open_encode(&applied)?;
         self.line(2, "out.open_object()")?;
         for field in &def.fields {
             self.meter.work(1)?;
@@ -128,7 +128,7 @@ impl Writer<'_, '_> {
             )?;
         }
         self.line(2, "out.close_object()")?;
-        self.middle(&applied)?;
+        self.open_decode(&applied)?;
         let wanted = self.quoted(&def.name.text)?;
         self.format_line(
             2,
@@ -140,13 +140,13 @@ impl Writer<'_, '_> {
                 .map(|field| (&field.name, field.external.as_ref())),
         )?;
         self.format_line(2, format_args!("fields.done({}({reads}))", def.name.text))?;
-        self.footer(&applied)
+        self.finish_codec(&applied)
     }
 
     fn enum_codec(&mut self, def: &EnumDef) -> Result<(), CompilerError> {
         let applied = self.applied(&def.name, &def.generics)?;
         let enum_name = &def.name.text;
-        self.header(&applied)?;
+        self.open_encode(&applied)?;
         if !def.variants.is_empty() {
             self.line(2, "match value {")?;
             for variant in &def.variants {
@@ -162,7 +162,7 @@ impl Writer<'_, '_> {
             }
             self.line(2, "}")?;
         }
-        self.middle(&applied)?;
+        self.open_decode(&applied)?;
         let wanted = self.quoted(enum_name)?;
         self.format_line(
             2,
@@ -179,7 +179,7 @@ impl Writer<'_, '_> {
         }
         self.line(3, "_ => tagged.refuse()")?;
         self.line(2, "}")?;
-        self.footer(&applied)
+        self.finish_codec(&applied)
     }
 
     /// `(p0, p1)` or `(label: p0)`, empty for a variant with no payload.
@@ -274,10 +274,10 @@ impl Writer<'_, '_> {
         let mut quoted = String::new();
         let mut capacity = 0;
         self.meter.append_text(&mut quoted, &mut capacity, "\"")?;
-        let mut one = [0; 4];
-        for c in text.chars() {
+        let mut encoded = [0; 4];
+        for character in text.chars() {
             self.meter.work(1)?;
-            let escaped = match c {
+            let escaped = match character {
                 '"' => "\\\"",
                 '\\' => "\\\\",
                 '{' => "{{",
@@ -285,12 +285,12 @@ impl Writer<'_, '_> {
                 '\n' => "\\n",
                 '\r' => "\\r",
                 '\t' => "\\t",
-                c if c.is_control() || hidden(c).is_some() => {
-                    let code = self.format(format_args!("\\u{{{:x}}}", u32::from(c)))?;
+                character if character.is_control() || hidden(character).is_some() => {
+                    let code = self.format(format_args!("\\u{{{:x}}}", u32::from(character)))?;
                     self.meter.append_text(&mut quoted, &mut capacity, &code)?;
                     continue;
                 }
-                c => c.encode_utf8(&mut one),
+                character => character.encode_utf8(&mut encoded),
             };
             self.meter
                 .append_text(&mut quoted, &mut capacity, escaped)?;
@@ -372,15 +372,18 @@ fn codec_source(meter: &PhaseMeter<'_>, module: &Module) -> Result<String, Compi
                 if !def.resource
                     && !def.opaque
                     && declared_plainly(meter, &def.name, &def.generics)?
-                    && distinct(meter, &def.fields.iter().map(|field| &field.name))? =>
+                    && plain_and_distinct(meter, &def.fields.iter().map(|field| &field.name))? =>
             {
                 writer.struct_codec(def)?;
             }
             Item::Enum(def)
                 if !def.opaque
                     && declared_plainly(meter, &def.name, &def.generics)?
-                    && distinct(meter, &def.variants.iter().map(|variant| &variant.name))?
-                    && every_variant_plain(meter, &def.variants)? =>
+                    && plain_and_distinct(
+                        meter,
+                        &def.variants.iter().map(|variant| &variant.name),
+                    )?
+                    && labels_plain_and_distinct(meter, &def.variants)? =>
             {
                 writer.enum_codec(def)?;
             }
@@ -412,11 +415,11 @@ fn declared_plainly(
             return Ok(false);
         }
     }
-    distinct(meter, &generics.iter().map(|generic| &generic.name))
+    plain_and_distinct(meter, &generics.iter().map(|generic| &generic.name))
 }
 
 /// Whether every name is plain and none repeats another.
-fn distinct<'names>(
+fn plain_and_distinct<'names>(
     meter: &PhaseMeter<'_>,
     names: &(impl Iterator<Item = &'names Name> + Clone),
 ) -> Result<bool, CompilerError> {
@@ -434,12 +437,12 @@ fn distinct<'names>(
     Ok(true)
 }
 
-fn every_variant_plain(
+fn labels_plain_and_distinct(
     meter: &PhaseMeter<'_>,
     variants: &[Variant],
 ) -> Result<bool, CompilerError> {
     for variant in variants {
-        if !distinct(meter, &variant.labels.iter())? {
+        if !plain_and_distinct(meter, &variant.labels.iter())? {
             return Ok(false);
         }
     }

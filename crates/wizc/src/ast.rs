@@ -54,7 +54,7 @@ pub struct Module {
     closure_ids: HashMap<ExprId, ClosureId>,
     closure_exprs: HashMap<ClosureId, ExprId>,
     /// The value of every expression statement the parser had to cut short.
-    truncated: Vec<ExprId>,
+    cut_short: Vec<ExprId>,
 }
 
 impl Module {
@@ -130,7 +130,7 @@ impl Module {
     }
 
     pub fn mark_cut_short(&mut self, id: ExprId) {
-        self.truncated.push(id);
+        self.cut_short.push(id);
     }
 
     pub fn closure_id(&self, expr: ExprId) -> ClosureId {
@@ -172,11 +172,11 @@ impl Module {
         capacity: &mut u64,
     ) -> Result<(), crate::compiler_control::CompilerError> {
         let required = self
-            .truncated
+            .cut_short
             .len()
             .checked_add(1)
             .ok_or_else(|| meter.overflow_error())?;
-        meter.reserve_vec(&mut self.truncated, capacity, required)
+        meter.reserve_vec(&mut self.cut_short, capacity, required)
     }
 
     pub fn pat(&self, id: PatId) -> &Pat {
@@ -192,9 +192,9 @@ impl Module {
         id: ExprId,
         mut visit: impl FnMut() -> Result<(), E>,
     ) -> Result<bool, E> {
-        for truncated in &self.truncated {
+        for marked in &self.cut_short {
             visit()?;
-            if *truncated == id {
+            if *marked == id {
                 return Ok(true);
             }
         }
@@ -416,16 +416,16 @@ pub struct Expr {
     pub span: Span,
 }
 
+/// `return`, `break` and `continue` have type `Never` ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)), so they unify with whatever the position wants.
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Missing(Vec<ExprId>),
-    /// `???`, a typed hole ([docs/design/compiler-architecture.md]).
+    /// `???`, a typed hole ([compiler architecture](../../../docs/design/compiler-architecture.md)).
     Hole,
-    /// `return`, `break` and `continue` have type `Never` ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)), so they unify with whatever the position wants.
     Break,
     Continue,
     Return(Option<ExprId>),
-    /// An exact integer; its domain comes from context ([ADR-0157]). A `-` written flush against the digits is part of the literal.
+    /// An exact integer; its domain comes from context ([ADR-0157](../../../docs/decisions/0157-numeric-domains-preserve-their-values.md)). A `-` written flush against the digits is part of the literal.
     Int(Exact),
     Float(FloatLit),
     Bool(bool),

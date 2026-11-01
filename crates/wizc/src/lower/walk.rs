@@ -13,7 +13,7 @@ use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
 use super::build::push;
-use super::{Lowerer, binop, is_expr_kind, is_pat_kind, is_type_kind};
+use super::{Lowerer, is_expr_kind, is_pat_kind, is_type_kind, token_binop};
 
 #[derive(Clone, Copy)]
 pub(super) enum Role {
@@ -70,8 +70,8 @@ pub(super) enum Built {
     Stmt(Option<Stmt>),
     Args(Vec<Arg>),
     Arg(Arg),
-    Params(Vec<ClosureParam>),
-    Param(ClosureParam),
+    ClosureParams(Vec<ClosureParam>),
+    ClosureParam(ClosureParam),
     FunctionParams(Vec<Param>),
     FunctionParam(Param),
     Parts(Vec<StrPart>),
@@ -111,13 +111,13 @@ impl Built {
         value
     }
     pub(super) fn closure_params(self) -> Vec<ClosureParam> {
-        let Self::Params(value) = self else {
+        let Self::ClosureParams(value) = self else {
             unreachable!("closure parameters")
         };
         value
     }
     pub(super) fn closure_param(self) -> ClosureParam {
-        let Self::Param(value) = self else {
+        let Self::ClosureParam(value) = self else {
             unreachable!("a closure parameter")
         };
         value
@@ -244,9 +244,9 @@ impl Lowerer<'_, '_, '_> {
         self.meter.poll()?;
         self.meter.work(count as u64)?;
         let mut completed = std::mem::take(&mut self.completed);
-        let result = self.finish(input, completed.drain(start..));
+        let finished = self.finish(input, completed.drain(start..));
         self.completed = completed;
-        result
+        finished
     }
 
     /// The comparisons chained at `node`, left to right, when it joins three or more operands; the parser has refused every chain that does not run one way.
@@ -262,8 +262,8 @@ impl Lowerer<'_, '_, '_> {
         while self.kind(link)? == N::BinaryExpr {
             self.meter.work(1)?;
             let Some(op) = self
-                .find_token(link, |token| binop(token.kind).is_some())?
-                .and_then(|token| binop(token.kind))
+                .find_token(link, |token| token_binop(token.kind).is_some())?
+                .and_then(|token| token_binop(token.kind))
                 .filter(|op| op.is_comparison())
             else {
                 break;
@@ -307,7 +307,7 @@ impl Lowerer<'_, '_, '_> {
                 Role::Pat => Built::Pat(self.alloc_pat(PatKind::Missing(Vec::new()), input.span)?),
                 Role::Type => Built::Type(self.alloc_type(TypeRefKind::Missing, input.span)?),
                 Role::Args => Built::Args(Vec::new()),
-                Role::ClosureParams => Built::Params(Vec::new()),
+                Role::ClosureParams => Built::ClosureParams(Vec::new()),
                 Role::FunctionParams => Built::FunctionParams(Vec::new()),
                 _ => unreachable!("only optional children may be absent"),
             };

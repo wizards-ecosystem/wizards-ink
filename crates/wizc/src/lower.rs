@@ -2,6 +2,7 @@ mod build;
 mod derive;
 mod finish;
 mod items;
+mod literals;
 mod patterns;
 mod public;
 mod text;
@@ -139,18 +140,18 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
                 _ => break,
             }
         }
-        let mut output = String::new();
-        let mut output_capacity = 0;
+        let mut doc_text = String::new();
+        let mut doc_text_capacity = 0;
         for (index, line) in lines.into_iter().rev().enumerate() {
             self.meter.work(1)?;
             if index != 0 {
                 self.meter
-                    .append_text(&mut output, &mut output_capacity, "\n")?;
+                    .append_text(&mut doc_text, &mut doc_text_capacity, "\n")?;
             }
             self.meter
-                .append_text(&mut output, &mut output_capacity, line)?;
+                .append_text(&mut doc_text, &mut doc_text_capacity, line)?;
         }
-        Ok(output)
+        Ok(doc_text)
     }
 
     fn first_token_at(&self, start: u32) -> Result<usize, CompilerError> {
@@ -403,7 +404,7 @@ fn is_pat_kind(kind: NodeKind) -> bool {
     )
 }
 
-fn binop(kind: TokenKind) -> Option<BinOp> {
+fn token_binop(kind: TokenKind) -> Option<BinOp> {
     Some(match kind {
         T::Plus => BinOp::Add,
         T::Minus => BinOp::Sub,

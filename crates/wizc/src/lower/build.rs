@@ -13,7 +13,7 @@ use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::is_trivia;
 use crate::syntax::tree::{Child, NodeId};
 
-use super::{Lowerer, binop};
+use super::{Lowerer, token_binop};
 
 #[derive(Default)]
 pub(super) struct Capacities {
@@ -25,7 +25,7 @@ pub(super) struct Capacities {
     pub(super) pending: u64,
     pub(super) completed: u64,
     pub(super) closures: [u64; 2],
-    pub(super) truncated: u64,
+    pub(super) cut_short: u64,
 }
 
 pub(super) struct Children<'lexed, 'meter, 'db> {
@@ -144,7 +144,7 @@ impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
     pub(super) fn binary_op(&self, node: NodeId) -> Result<Option<BinOp>, CompilerError> {
         let mut children = self.children(node)?;
         while let Some(token) = children.next_token()? {
-            let Some(op) = binop(token.kind) else {
+            let Some(op) = token_binop(token.kind) else {
                 continue;
             };
             if matches!(op, BinOp::BitAnd | BinOp::BitOr)
@@ -251,7 +251,7 @@ impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
         Ok(TypeId(index))
     }
 
-    pub(super) fn item(&mut self, item: Item) -> Result<(), CompilerError> {
+    pub(super) fn push_item(&mut self, item: Item) -> Result<(), CompilerError> {
         push(
             self.meter,
             &mut self.module.items,
