@@ -7,8 +7,8 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
 use super::{
-    CanonicalCandidates, ChannelFact, ChannelId, ChannelRole, ContextId, DriverFact,
-    RetirementFact, Segment, UnknownFact, UnknownKind, ValueId, Workspace,
+    CanonicalCandidates, CarriedFact, ChannelFact, ChannelId, ChannelRole, ContextId, DriverFact,
+    EnvId, RetirementFact, Segment, Stack, UnknownFact, UnknownKind, ValueId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -40,6 +40,11 @@ impl Workspace<'_> {
                 mark.unknown,
                 self.unknown_facts.values.len(),
             ),
+            (
+                &mut facts.carried,
+                mark.carried,
+                self.carried_facts.values.len(),
+            ),
         ] {
             budget.work(1)?;
             if segment.start != kept.start || segment.end(budget)? != len || kept.len > segment.len
@@ -60,6 +65,9 @@ impl Workspace<'_> {
         self.unknown_facts
             .values
             .truncate(facts.unknown.end(budget)?);
+        self.carried_facts
+            .values
+            .truncate(facts.carried.end(budget)?);
         budget.poll()
     }
 
@@ -85,7 +93,7 @@ impl Workspace<'_> {
     }
 
     /// Whether a channel is allocated inside the loop: directly, or by a call the loop makes.
-    fn loop_fresh(
+    pub(super) fn loop_fresh(
         &self,
         budget: &dyn Budget,
         channel: ChannelId,
@@ -102,10 +110,38 @@ impl Workspace<'_> {
         Ok(anchor.module == body.module && body.start <= anchor.start && anchor.end <= body.end)
     }
 
+    pub(in crate::check::determinism) fn fact_carried(
+        &mut self,
+        budget: &dyn Budget,
+        facts: &mut ScopeFacts,
+        entry: EnvId,
+        head: EnvId,
+        of: LoopAt,
+    ) -> Result<(), CompilerError> {
+        let mut held = Stack::new(budget)?;
+        let collected = self.collect_carried(budget, entry, head, of, &mut held);
+        let result = collected.and_then(|()| {
+            while let Some(channel) = held.pop(budget)? {
+                let end = facts.carried.end(budget)?;
+                if end != self.carried_facts.values.len() {
+                    return Err(budget.stop_error(CompilerError::Invalidated));
+                }
+                self.carried_facts
+                    .push_tail_segment(budget, &mut facts.carried, || CarriedFact {
+                        channel,
+                        body: of.body,
+                    })?;
+            }
+            Ok(())
+        });
+        held.finish(budget, result)
+    }
+
     /// Whether each repeat of the plural `owner` gets its own `channel`.
     pub(in crate::check::determinism) fn fresh_per_task(
         &self,
         budget: &dyn Budget,
+        facts: ScopeFacts,
         channel: ChannelId,
         owner: TaskOwner,
     ) -> Result<bool, CompilerError> {
@@ -113,7 +149,8 @@ impl Workspace<'_> {
             return Ok(true);
         };
         if let Some(of) = of
-            && !self.loop_fresh(budget, channel, of)?
+            && (!self.loop_fresh(budget, channel, of)?
+                || self.carried(budget, facts, channel, of)?)
         {
             return Ok(false);
         }
@@ -124,6 +161,25 @@ impl Workspace<'_> {
             return Ok(false);
         };
         self.context_extends(budget, context, activation)
+    }
+
+    fn carried(
+        &self,
+        budget: &dyn Budget,
+        facts: ScopeFacts,
+        channel: ChannelId,
+        of: LoopAt,
+    ) -> Result<bool, CompilerError> {
+        for index in 0..facts.carried.len {
+            budget.work(1)?;
+            let fact = self.carried_facts.values[facts.carried.start + index];
+            if fact.body == of.body
+                && self.channel_cmp(budget, fact.channel, channel)? == Ordering::Equal
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(in crate::check::determinism) fn facts_start(
@@ -150,6 +206,10 @@ impl Workspace<'_> {
             },
             unknown: Segment {
                 start: self.unknown_facts.values.len(),
+                len: 0,
+            },
+            carried: Segment {
+                start: self.carried_facts.values.len(),
                 len: 0,
             },
         }

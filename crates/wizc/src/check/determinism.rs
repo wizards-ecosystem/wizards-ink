@@ -129,6 +129,7 @@ struct ScopeFacts {
     channels: Segment,
     retirements: Segment,
     unknown: Segment,
+    carried: Segment,
 }
 
 #[derive(Clone, Copy)]

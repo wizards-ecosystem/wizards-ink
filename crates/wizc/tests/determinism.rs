@@ -843,6 +843,18 @@ fn a_loop_spawn_is_fresh_only_for_what_each_turn_allocates() {
 }
 
 #[test]
+fn a_channel_kept_across_turns_is_not_fresh() {
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_channel_kept_across_turns_is_not_fresh-01.wzi"
+    );
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_channel_kept_across_turns_is_not_fresh-02.wzi"
+    );
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

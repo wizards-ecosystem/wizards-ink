@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use crate::check::determinism::Site;
+use crate::check::determinism::{LoopAt, Site};
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use super::paths::{index_cmp, projection_cmp};
 use super::{
     CanonicalCandidates, ChannelId, ContextId, IndexKey, KnownChannel, PathId, Projection, Segment,
-    ValueBuild, ValueId, ValueListId, ValueRecord, Workspace,
+    Stack, ValueBuild, ValueId, ValueListId, ValueRecord, Workspace,
 };
 
 impl<'paths> Workspace<'paths> {
@@ -493,6 +493,25 @@ impl<'paths> Workspace<'paths> {
             return Ok(());
         }
         self.append_built_known(budget, value, channel)
+    }
+
+    pub(super) fn push_loop_channels(
+        &self,
+        budget: &dyn Budget,
+        value: ValueId,
+        of: LoopAt,
+        held: &mut Stack<ChannelId>,
+    ) -> Result<(), CompilerError> {
+        let Some(record) = self.value_record(value) else {
+            return Ok(());
+        };
+        for known in self.known_slice(record.known) {
+            budget.work(1)?;
+            if self.loop_fresh(budget, known.id, of)? {
+                held.push(budget, known.id)?;
+            }
+        }
+        Ok(())
     }
 
     fn known_slice(&self, segment: Segment) -> &[KnownChannel] {

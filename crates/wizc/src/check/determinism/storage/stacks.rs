@@ -92,11 +92,13 @@ impl Workspace<'_> {
         parent: SiteStackId,
         site: Site,
         context: ContextId,
+        entry: EnvId,
     ) -> Result<SiteStackId, CompilerError> {
         self.site_stacks
             .push_shallow(budget, || SiteStackNode {
                 site,
                 context,
+                entry,
                 in_header: false,
                 broke: false,
                 breaks: None,
@@ -108,6 +110,10 @@ impl Workspace<'_> {
 
     pub(in crate::check::determinism) fn site_stack_top(&self, stack: SiteStackId) -> Option<Site> {
         stack.map(|id| self.site_stacks.values[id].site)
+    }
+
+    pub(in crate::check::determinism) fn loop_entry(&self, stack: SiteStackId) -> EnvId {
+        stack.and_then(|id| self.site_stacks.values[id].entry)
     }
 
     pub(in crate::check::determinism) fn loop_at(&self, stack: SiteStackId) -> Option<LoopAt> {

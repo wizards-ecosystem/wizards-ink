@@ -26,7 +26,7 @@ use super::{Site, TaskOwner};
 use canonical::CanonicalCandidates;
 use trie::{Trie, TrieRoot};
 
-const WORKSPACE_ARENAS: u64 = 29;
+const WORKSPACE_ARENAS: u64 = 30;
 const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
 const TRIE_CARRIERS: u64 = 8;
 pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
@@ -366,6 +366,7 @@ struct CaptureWrite {
 struct SiteStackNode {
     site: Site,
     context: ContextId,
+    entry: EnvId,
     in_header: bool,
     broke: bool,
     breaks: EnvId,
@@ -505,6 +506,13 @@ pub(super) enum UnknownKind {
     Cleanup,
 }
 
+/// A channel a binding from outside the loop still holds at the end of a turn.
+#[derive(Clone, Copy)]
+pub(super) struct CarriedFact {
+    pub(super) channel: ChannelId,
+    pub(super) body: Site,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct UnknownFact {
     pub(super) kind: UnknownKind,
@@ -550,6 +558,7 @@ pub(super) struct Workspace<'paths> {
     channel_facts: Arena<ChannelFact>,
     retirement_facts: Arena<RetirementFact>,
     unknown_facts: Arena<UnknownFact>,
+    carried_facts: Arena<CarriedFact>,
     diagnostic_log: Arena<ModuleId>,
     unknown_value: ValueId,
     unknown_callable: CallableValueId,
@@ -618,6 +627,7 @@ impl Workspace<'_> {
             channel_facts: Arena::new(),
             retirement_facts: Arena::new(),
             unknown_facts: Arena::new(),
+            carried_facts: Arena::new(),
             diagnostic_log: Arena::new(),
             unknown_value: None,
             unknown_callable: None,
@@ -666,6 +676,7 @@ impl retire::Retirement for Workspace<'_> {
             self.channel_facts.values.len(),
             self.retirement_facts.values.len(),
             self.unknown_facts.values.len(),
+            self.carried_facts.values.len(),
             self.diagnostic_log.values.len(),
         ]
         .into_iter()

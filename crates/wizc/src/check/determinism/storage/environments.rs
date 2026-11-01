@@ -1,12 +1,13 @@
 use crate::ast::ExprId;
+use crate::check::determinism::LoopAt;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::ModuleId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    Binding, BindingBatch, CallableValueId, CaptureSnapshot, CaptureWrite, EnvId, EnvMergeBuild,
-    EnvRecord, LocalUpdates, PreparedEnv, Stack, TrieRoot, ValueId, Workspace,
+    Binding, BindingBatch, CallableValueId, CaptureSnapshot, CaptureWrite, ChannelId, EnvId,
+    EnvMergeBuild, EnvRecord, LocalUpdates, PreparedEnv, Stack, TrieRoot, ValueId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -678,6 +679,30 @@ impl Workspace<'_> {
                 },
             },
         )))
+    }
+
+    /// The channels allocated in the loop `of` that a binding present at `entry` holds at `head`.
+    pub(super) fn collect_carried(
+        &self,
+        budget: &dyn Budget,
+        entry: EnvId,
+        head: EnvId,
+        of: LoopAt,
+        held: &mut Stack<ChannelId>,
+    ) -> Result<(), CompilerError> {
+        let (entry, head) = (self.env_record(entry), self.env_record(head));
+        for (entry_root, head_root) in [
+            (entry.locals, head.locals),
+            (entry.captures.root, head.captures.root),
+        ] {
+            self.bindings.for_each(budget, entry_root, |key, _| {
+                let Some(binding) = self.bindings.get(budget, head_root, key)? else {
+                    return Ok(());
+                };
+                self.push_loop_channels(budget, binding.value, of, held)
+            })?;
+        }
+        Ok(())
     }
 
     pub(super) fn captures_cover(

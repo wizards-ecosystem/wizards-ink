@@ -372,7 +372,7 @@ impl<'budget> Checker<'budget, '_> {
             let fact = self.workspace.channel_fact(facts, index);
             if !self
                 .workspace
-                .fresh_per_task(self.budget, channel, fact.owner)?
+                .fresh_per_task(self.budget, facts, channel, fact.owner)?
             {
                 plural = Some(fact);
                 break;

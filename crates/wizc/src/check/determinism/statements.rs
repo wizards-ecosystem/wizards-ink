@@ -166,6 +166,7 @@ impl<'budget> Checker<'budget, '_> {
             .workspace
             .env_merge(self.budget, work.env, turn.entry)?;
         if self.loop_settled(turn, work.env, work)? {
+            self.note_carried(work.env, work)?;
             return self.join_breaks(breaks, work);
         }
         let number = turn.number + 1;
@@ -205,6 +206,7 @@ impl<'budget> Checker<'budget, '_> {
         let reached = !std::mem::replace(&mut work.diverged, turn.entry_diverged);
         let head = self.loop_head(reached, turn, work)?;
         if self.loop_settled(turn, head, work)? {
+            self.note_carried(head, work)?;
             work.env = if reached {
                 self.workspace
                     .env_merge(self.budget, work.env, after_condition)?
@@ -226,6 +228,7 @@ impl<'budget> Checker<'budget, '_> {
         let reached = !std::mem::replace(&mut work.diverged, turn.entry_diverged);
         let head = self.loop_head(reached, turn, work)?;
         if self.loop_settled(turn, head, work)? {
+            self.note_carried(head, work)?;
             if self.workspace.loop_broke(work.state.loops) {
                 work.env = breaks;
             } else {
@@ -289,6 +292,7 @@ impl<'budget> Checker<'budget, '_> {
             work.state.loops,
             site,
             work.state.call_context,
+            work.env,
         )?;
         work.defer(self.budget, Frame::LoopPop)
     }
@@ -311,6 +315,24 @@ impl<'budget> Checker<'budget, '_> {
             },
         )?;
         work.expr(self.budget, condition)
+    }
+
+    /// A channel still held from outside the loop at its head lives on into the next turn.
+    fn note_carried(
+        &mut self,
+        head: EnvId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let (Some(mut facts), Some(of)) =
+            (work.state.facts, self.workspace.loop_at(work.state.loops))
+        else {
+            return Ok(());
+        };
+        let entry = self.workspace.loop_entry(work.state.loops);
+        self.workspace
+            .fact_carried(self.budget, &mut facts, entry, head, of)?;
+        work.state.facts = Some(facts);
+        Ok(())
     }
 
     fn loop_head(
