@@ -7,8 +7,11 @@ use crate::check::types::Ty;
 use crate::check::world::Builtin as CompilerBuiltin;
 use crate::check::{Checked, MainAbi};
 use crate::interp::{ExecutionError, ModuleUnit};
-use crate::vm::code::{BodyId, Callee as CompilerCallee, Op, Root, ScalarType};
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use crate::vm::Program;
+use crate::vm::code::{
+    Body as CompilerBody, BodyId, Callee as CompilerCallee, Mode as OperandMode, Op, Operand,
+    Place, Root, ScalarType,
+};
 
 struct PortableSignature {
     parameters: Vec<ValueType>,
@@ -122,18 +125,14 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
     encode_program(&program, entry, reachable, signatures)
 }
 
-fn reachable_bodies(program: &crate::vm::Program, entry: BodyId) -> Result<Vec<usize>, BuildError> {
+fn reachable_bodies(program: &Program, entry: BodyId) -> Result<Vec<usize>, BuildError> {
     let entry = entry.0 as usize;
     if program.bodies.get(entry).is_none() {
         return Err(BuildError::InvalidCompilerProgram(
             "main body is out of bounds",
         ));
     }
-    let mut discovered = Vec::new();
-    discovered
-        .try_reserve_exact(program.bodies.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    discovered.resize(program.bodies.len(), false);
+    let mut discovered = filled(program.bodies.len(), false)?;
     discovered[entry] = true;
 
     let mut pending = VecDeque::new();
@@ -141,10 +140,7 @@ fn reachable_bodies(program: &crate::vm::Program, entry: BodyId) -> Result<Vec<u
         .try_reserve(1)
         .map_err(|_| BuildError::AllocationFailed)?;
     pending.push_back(entry);
-    let mut reached = Vec::new();
-    reached
-        .try_reserve_exact(program.bodies.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
+    let mut reached = reserved(program.bodies.len())?;
     while let Some(body_index) = pending.pop_front() {
         reached.push(body_index);
         let body = program
@@ -154,41 +150,38 @@ fn reachable_bodies(program: &crate::vm::Program, entry: BodyId) -> Result<Vec<u
                 "called body is out of bounds",
             ))?;
         for instruction in &body.code {
-            let called = match instruction {
-                Op::Call(_, CompilerCallee::Fn(function), _, _, _) => {
-                    let body = program.fns.get(function.0 as usize).ok_or(
-                        BuildError::InvalidCompilerProgram("called function is out of bounds"),
-                    )?;
-                    Some(body.0 as usize)
-                }
-                _ => None,
+            let Op::Call(_, CompilerCallee::Fn(function), _, _, _) = instruction else {
+                continue;
             };
-            if let Some(called) = called {
-                if program.bodies.get(called).is_none() {
-                    return Err(BuildError::InvalidCompilerProgram(
-                        "called body is out of bounds",
-                    ));
-                }
-                if !discovered[called] {
-                    discovered[called] = true;
-                    pending
-                        .try_reserve(1)
-                        .map_err(|_| BuildError::AllocationFailed)?;
-                    pending.push_back(called);
-                }
+            let called = program
+                .fns
+                .get(function.0 as usize)
+                .ok_or(BuildError::InvalidCompilerProgram(
+                    "called function is out of bounds",
+                ))?
+                .0 as usize;
+            if program.bodies.get(called).is_none() {
+                return Err(BuildError::InvalidCompilerProgram(
+                    "called body is out of bounds",
+                ));
+            }
+            if !discovered[called] {
+                discovered[called] = true;
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| BuildError::AllocationFailed)?;
+                pending.push_back(called);
             }
         }
     }
     Ok(reached)
 }
 
-/// Portable v1 carries `Int`, `Bool`, `String` and unit only. A function that
-/// computes in a fixed-width integer, raw float or `Bytes` domain is refused
-/// by name, before any instruction could be narrowed into one v1 does carry.
+/// Refuses by name a function computing outside portable v1's domains, before lowering narrows it.
 fn refuse_domains(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
-    program: &crate::vm::Program,
+    program: &Program,
     reachable: &[usize],
 ) -> Result<(), BuildError> {
     for (function, body) in program.fns.iter().enumerate() {
@@ -228,75 +221,24 @@ fn refuse_domains(
 
 fn portable_signatures(
     checked: &Checked,
-    program: &crate::vm::Program,
+    program: &Program,
     reachable: &[usize],
 ) -> Result<Vec<Option<PortableSignature>>, BuildError> {
-    let mut functions = Vec::new();
-    functions
-        .try_reserve_exact(program.bodies.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    functions.resize(program.bodies.len(), None);
-    for (function, body) in program.fns.iter().copied().enumerate() {
-        let slot = functions
-            .get_mut(body.0 as usize)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "function body is out of bounds",
-            ))?;
-        if slot.replace(function).is_some() {
-            return Err(BuildError::InvalidCompilerProgram(
-                "multiple functions share one body",
-            ));
-        }
-    }
-
-    let mut signatures = Vec::new();
-    signatures
-        .try_reserve_exact(program.bodies.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
+    let functions = functions_by_body(program)?;
+    let mut signatures = reserved(program.bodies.len())?;
     signatures.resize_with(program.bodies.len(), || None);
     for body in reachable {
-        let source = program
-            .bodies
-            .get(*body)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "reachable body is out of bounds",
-            ))?;
+        let source = reachable_body(program, *body)?;
         let Some(function) = functions[*body] else {
-            return Err(BuildError::UnsupportedSignature {
-                body: owned(&source.name)?,
-            });
+            return unsupported_signature(source);
         };
-        let info = checked
-            .world()
-            .fns
-            .get(function)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "function signature is out of bounds",
-            ))?;
-        let mut parameters = Vec::new();
-        parameters
-            .try_reserve_exact(info.params.len())
-            .map_err(|_| BuildError::AllocationFailed)?;
-        for parameter in &info.params {
-            let Some(parameter) = portable_value_type(&parameter.ty) else {
-                return Err(BuildError::UnsupportedSignature {
-                    body: owned(&source.name)?,
-                });
-            };
-            parameters.push(parameter);
-        }
-        let Some(result) = portable_value_type(&info.ret) else {
-            return Err(BuildError::UnsupportedSignature {
-                body: owned(&source.name)?,
-            });
-        };
-        signatures[*body] = Some(PortableSignature { parameters, result });
+        signatures[*body] = Some(portable_signature(checked, source, function)?);
     }
     Ok(signatures)
 }
 
 fn encode_program(
-    program: &crate::vm::Program,
+    program: &Program,
     entry: BodyId,
     reachable: Vec<usize>,
     mut signatures: Vec<Option<PortableSignature>>,
@@ -304,35 +246,15 @@ fn encode_program(
     let body_map = dense_body_map(program.bodies.len(), &reachable)?;
     let (strings, string_map) = canonical_strings(program, &reachable)?;
 
-    let mut bodies = Vec::new();
-    bodies
-        .try_reserve_exact(reachable.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
+    let mut bodies = reserved(reachable.len())?;
     for old in &reachable {
-        let source = program
-            .bodies
-            .get(*old)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "reachable body is out of bounds",
-            ))?;
+        let source = reachable_body(program, *old)?;
         if !source.cells.is_empty() || source.has_linear() {
             return Err(BuildError::UnsupportedBodyState {
                 body: owned(&source.name)?,
             });
         }
-        let mut code = Vec::new();
-        code.try_reserve_exact(source.code.len())
-            .map_err(|_| BuildError::AllocationFailed)?;
-        for (pc, instruction) in source.code.iter().copied().enumerate() {
-            code.push(lower_instruction(
-                program,
-                &body_map,
-                &string_map,
-                &source.name,
-                pc,
-                instruction,
-            )?);
-        }
+        let code = lower_body(program, &body_map, &string_map, source)?;
         let signature = signatures.get_mut(*old).and_then(Option::take).ok_or(
             BuildError::InvalidCompilerProgram("reachable body has no portable signature"),
         )?;
@@ -349,6 +271,20 @@ fn encode_program(
     let entry = mapped_body(&body_map, entry)?;
     let image = Image::new(entry, strings, bodies).map_err(BuildError::InvalidPortableImage)?;
     wizrt::encode(&image).map_err(BuildError::Encoding)
+}
+
+fn filled<T: Clone>(length: usize, value: T) -> Result<Vec<T>, BuildError> {
+    let mut items = reserved(length)?;
+    items.resize(length, value);
+    Ok(items)
+}
+
+fn reserved<T>(capacity: usize) -> Result<Vec<T>, BuildError> {
+    let mut items = Vec::new();
+    items
+        .try_reserve_exact(capacity)
+        .map_err(|_| BuildError::AllocationFailed)?;
+    Ok(items)
 }
 
 fn uncarried_domain(ty: &Ty) -> Option<&'static str> {
@@ -373,21 +309,65 @@ fn owned(source: &str) -> Result<String, BuildError> {
     Ok(value)
 }
 
-fn portable_value_type(ty: &Ty) -> Option<ValueType> {
-    match ty {
-        Ty::Int => Some(ValueType::Int),
-        Ty::Bool => Some(ValueType::Bool),
-        Ty::Str => Some(ValueType::String),
-        ty if ty.is_unit() => Some(ValueType::Unit),
-        _ => None,
+fn functions_by_body(program: &Program) -> Result<Vec<Option<usize>>, BuildError> {
+    let mut functions = filled(program.bodies.len(), None)?;
+    for (function, body) in program.fns.iter().copied().enumerate() {
+        let slot = functions
+            .get_mut(body.0 as usize)
+            .ok_or(BuildError::InvalidCompilerProgram(
+                "function body is out of bounds",
+            ))?;
+        if slot.replace(function).is_some() {
+            return Err(BuildError::InvalidCompilerProgram(
+                "multiple functions share one body",
+            ));
+        }
     }
+    Ok(functions)
+}
+
+fn reachable_body(program: &Program, body: usize) -> Result<&CompilerBody, BuildError> {
+    program
+        .bodies
+        .get(body)
+        .ok_or(BuildError::InvalidCompilerProgram(
+            "reachable body is out of bounds",
+        ))
+}
+
+fn unsupported_signature<T>(source: &CompilerBody) -> Result<T, BuildError> {
+    Err(BuildError::UnsupportedSignature {
+        body: owned(&source.name)?,
+    })
+}
+
+fn portable_signature(
+    checked: &Checked,
+    source: &CompilerBody,
+    function: usize,
+) -> Result<PortableSignature, BuildError> {
+    let info = checked
+        .world()
+        .fns
+        .get(function)
+        .ok_or(BuildError::InvalidCompilerProgram(
+            "function signature is out of bounds",
+        ))?;
+    let mut parameters = reserved(info.params.len())?;
+    for parameter in &info.params {
+        let Some(parameter) = portable_value_type(&parameter.ty) else {
+            return unsupported_signature(source);
+        };
+        parameters.push(parameter);
+    }
+    let Some(result) = portable_value_type(&info.ret) else {
+        return unsupported_signature(source);
+    };
+    Ok(PortableSignature { parameters, result })
 }
 
 fn dense_body_map(length: usize, bodies: &[usize]) -> Result<Vec<Option<u32>>, BuildError> {
-    let mut map = Vec::new();
-    map.try_reserve_exact(length)
-        .map_err(|_| BuildError::AllocationFailed)?;
-    map.resize(length, None);
+    let mut map = filled(length, None)?;
     for (dense, old) in bodies.iter().copied().enumerate() {
         let dense = u32::try_from(dense)
             .map_err(|_| BuildError::InvalidCompilerProgram("too many reachable bodies"))?;
@@ -400,20 +380,12 @@ fn dense_body_map(length: usize, bodies: &[usize]) -> Result<Vec<Option<u32>>, B
 }
 
 fn canonical_strings(
-    program: &crate::vm::Program,
+    program: &Program,
     bodies: &[usize],
 ) -> Result<(Vec<String>, Vec<Option<u32>>), BuildError> {
-    let mut used = Vec::new();
-    used.try_reserve_exact(program.strings.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    used.resize(program.strings.len(), false);
+    let mut used = filled(program.strings.len(), false)?;
     for body in bodies {
-        let body = program
-            .bodies
-            .get(*body)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "reachable body is out of bounds",
-            ))?;
+        let body = reachable_body(program, *body)?;
         for instruction in &body.code {
             if let Op::Str(_, string) = instruction {
                 let index = *string as usize;
@@ -428,10 +400,7 @@ fn canonical_strings(
     }
 
     let used_count = used.iter().filter(|used| **used).count();
-    let mut indices = Vec::new();
-    indices
-        .try_reserve_exact(used_count)
-        .map_err(|_| BuildError::AllocationFailed)?;
+    let mut indices = reserved(used_count)?;
     indices.extend(
         used.iter()
             .enumerate()
@@ -439,14 +408,8 @@ fn canonical_strings(
     );
     indices.sort_unstable_by(|lhs, rhs| program.strings[*lhs].cmp(&program.strings[*rhs]));
 
-    let mut strings = Vec::new();
-    strings
-        .try_reserve_exact(indices.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    let mut map = Vec::new();
-    map.try_reserve_exact(program.strings.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    map.resize(program.strings.len(), None);
+    let mut strings = reserved(indices.len())?;
+    let mut map = filled(program.strings.len(), None)?;
     for old in indices {
         let source = &program.strings[old];
         let dense = if strings.last() == Some(source) {
@@ -463,8 +426,47 @@ fn canonical_strings(
     Ok((strings, map))
 }
 
+fn lower_body(
+    program: &Program,
+    body_map: &[Option<u32>],
+    string_map: &[Option<u32>],
+    source: &CompilerBody,
+) -> Result<Vec<Instruction>, BuildError> {
+    let mut code = reserved(source.code.len())?;
+    for (pc, instruction) in source.code.iter().copied().enumerate() {
+        code.push(lower_instruction(
+            program,
+            body_map,
+            string_map,
+            &source.name,
+            pc,
+            instruction,
+        )?);
+    }
+    Ok(code)
+}
+
+fn mapped_body(map: &[Option<u32>], body: BodyId) -> Result<u32, BuildError> {
+    map.get(body.0 as usize)
+        .copied()
+        .flatten()
+        .ok_or(BuildError::InvalidCompilerProgram(
+            "called body has no portable index",
+        ))
+}
+
+fn portable_value_type(ty: &Ty) -> Option<ValueType> {
+    match ty {
+        Ty::Int => Some(ValueType::Int),
+        Ty::Bool => Some(ValueType::Bool),
+        Ty::Str => Some(ValueType::String),
+        ty if ty.is_unit() => Some(ValueType::Unit),
+        _ => None,
+    }
+}
+
 fn lower_instruction(
-    program: &crate::vm::Program,
+    program: &Program,
     body_map: &[Option<u32>],
     string_map: &[Option<u32>],
     body: &str,
@@ -472,6 +474,9 @@ fn lower_instruction(
     instruction: Op,
 ) -> Result<Instruction, BuildError> {
     use Instruction as I;
+    if let Some(transfer) = lower_local_transfer(instruction) {
+        return Ok(transfer);
+    }
     Ok(match instruction {
         Op::Int(dst, value) => I::Int { dst, value },
         Op::Bool(dst, value) => I::Bool { dst, value },
@@ -482,79 +487,7 @@ fn lower_instruction(
             )?,
         },
         Op::Unit(dst) => I::Unit { dst },
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => I::Copy { dst, src },
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => I::Move { dst, src },
         Op::Release(register) => I::Release { register },
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Borrow,
-            },
-        ) => I::Copy { dst, src },
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => I::Move { dst, src },
-        Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => I::Copy { dst, src },
-        Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => I::Move { dst, src },
         Op::AddInt(dst, lhs, rhs) => I::AddInt { dst, lhs, rhs },
         Op::SubInt(dst, lhs, rhs) => I::SubInt { dst, lhs, rhs },
         Op::MulInt(dst, lhs, rhs) => I::MulInt { dst, lhs, rhs },
@@ -615,13 +548,32 @@ fn lower_instruction(
     })
 }
 
-fn mapped_body(map: &[Option<u32>], body: BodyId) -> Result<u32, BuildError> {
-    map.get(body.0 as usize)
-        .copied()
-        .flatten()
-        .ok_or(BuildError::InvalidCompilerProgram(
-            "called body has no portable index",
-        ))
+fn lower_local_transfer(instruction: Op) -> Option<Instruction> {
+    let (dst, operand, borrow_copies) = match instruction {
+        Op::Assign(dst, operand) => (dst, operand, false),
+        Op::Load(dst, operand) => (dst, operand, true),
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            operand,
+        ) => (dst, operand, false),
+        _ => return None,
+    };
+    let Place {
+        root: Root::Local(src),
+        path: 0,
+    } = operand.place
+    else {
+        return None;
+    };
+    match operand.mode {
+        OperandMode::Copy => Some(Instruction::Copy { dst, src }),
+        OperandMode::Borrow if borrow_copies => Some(Instruction::Copy { dst, src }),
+        OperandMode::Move => Some(Instruction::Move { dst, src }),
+        OperandMode::Borrow => None,
+    }
 }
 
 fn unsupported<T>(body: &str, pc: usize, instruction: &'static str) -> Result<T, BuildError> {
@@ -633,7 +585,7 @@ fn unsupported<T>(body: &str, pc: usize, instruction: &'static str) -> Result<T,
 }
 
 fn lower_callee(
-    program: &crate::vm::Program,
+    program: &Program,
     body_map: &[Option<u32>],
     body: &str,
     pc: usize,
@@ -668,6 +620,16 @@ fn lower_callee(
 
 fn instruction_name(instruction: Op) -> &'static str {
     match instruction {
+        Op::Assign(_, operand)
+        | Op::Store(_, operand)
+        | Op::ReadPath(_, operand)
+        | Op::WritePath(_, operand)
+        | Op::Some(_, operand)
+        | Op::IterElem(_, operand, _)
+            if operand.mode == OperandMode::Borrow =>
+        {
+            "invalid operand domain"
+        }
         Op::Decompose(..) => "Decompose",
         Op::Float(..) => "floating-point literal",
         Op::Number(..) => "fixed-width integer or raw float literal",
@@ -683,7 +645,7 @@ fn instruction_name(instruction: Op) -> &'static str {
                         root: Root::Capture(_),
                         path: 0,
                     },
-                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                ..
             },
         )
         | Op::Store(
@@ -697,7 +659,7 @@ fn instruction_name(instruction: Op) -> &'static str {
                         root: Root::Local(_),
                         path: 0,
                     },
-                mode: OperandMode::Copy | OperandMode::Move,
+                ..
             },
         ) => "captured binding",
         Op::AddFloat(..)
@@ -713,70 +675,22 @@ fn instruction_name(instruction: Op) -> &'static str {
             "aggregate construction"
         }
         Op::Closure(..) => "closure construction",
-        Op::ReadPath(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-        )
-        | Op::WritePath(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-        )
-        | Op::TupleWrite(..)
-        | Op::CheckPlace(..) => "aggregate projection",
+        Op::ReadPath(..) | Op::WritePath(..) | Op::TupleWrite(..) | Op::CheckPlace(..) => {
+            "aggregate projection"
+        }
         Op::Concat(..) | Op::Format(..) => "string formatting",
-        Op::IsVariant(..)
-        | Op::Some(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-        )
-        | Op::None(..) => "enum operation",
-        Op::IterLen(..)
-        | Op::IterAdvance(..)
-        | Op::IterElem(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-            _,
-        ) => "aggregate iteration",
+        Op::IsVariant(..) | Op::Some(..) | Op::None(..) => "enum operation",
+        Op::IterLen(..) | Op::IterAdvance(..) | Op::IterElem(..) => "aggregate iteration",
         Op::Spawn(..) | Op::ScopeEnter | Op::ScopeExit => "structured concurrency",
         Op::Call(..) | Op::CallDefault(..) => "unsupported call",
         Op::Int(..)
         | Op::Bool(..)
         | Op::Str(..)
         | Op::Unit(..)
-        | Op::Assign(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-        )
+        | Op::Assign(..)
         | Op::Release(..)
-        | Op::Load(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-                ..
-            },
-        )
-        | Op::Store(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-        )
+        | Op::Load(..)
+        | Op::Store(..)
         | Op::AddInt(..)
         | Op::SubInt(..)
         | Op::MulInt(..)
@@ -801,12 +715,6 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::Return(..)
         | Op::Panic(..)
         | Op::Unreachable => "portable instruction",
-        Op::Assign(..)
-        | Op::Store(..)
-        | Op::ReadPath(..)
-        | Op::WritePath(..)
-        | Op::Some(..)
-        | Op::IterElem(..) => "invalid operand domain",
     }
 }
 
