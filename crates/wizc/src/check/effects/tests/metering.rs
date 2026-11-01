@@ -1,4 +1,3 @@
-use super::limited;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -8,6 +7,7 @@ use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 
 use super::super::*;
+use super::limited;
 
 type Meaning = (
     String,

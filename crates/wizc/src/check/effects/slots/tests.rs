@@ -1,13 +1,13 @@
 use super::*;
-use crate::check::effects::tests::limited;
-use crate::compiler_control::CompilerProfile;
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::effects::EffectId;
+use crate::check::effects::tests::limited;
 use crate::check::effects::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 use crate::check::types::materialize::Ordinary;
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::materialize::doubles::AdmissionBudget;
 use crate::compiler_control::materialize::doubles::InjectedStop;

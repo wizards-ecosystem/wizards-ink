@@ -2,6 +2,7 @@
 mod backends;
 
 use std::fmt::Write as _;
+
 use wizc::interp;
 use wizc::project;
 use wizc::vm;

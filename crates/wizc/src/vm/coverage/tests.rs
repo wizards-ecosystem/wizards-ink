@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::execution::ExecutionProfile;
 
 fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {

@@ -1,7 +1,7 @@
 use super::*;
-use crate::compiler_control::CompilerUsage;
 
 use crate::api::RetireWithRequest;
+use crate::compiler_control::CompilerUsage;
 use crate::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 use crate::diagnostics::Diagnostic;
 

@@ -1,9 +1,9 @@
 use super::*;
-use crate::QueryCounts;
-use crate::compiler_control::CompilerProfile;
 
+use crate::QueryCounts;
 use crate::RootDatabase;
 use crate::api::Session;
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerRequest, CompilerUsage};
 use crate::project;
 

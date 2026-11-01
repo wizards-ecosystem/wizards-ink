@@ -3,8 +3,8 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use wizc::execution::ExecutionProfile;
 
+use wizc::execution::ExecutionProfile;
 use wizc::interp::value::Value;
 use wizc::runtime::observations::{
     Backend, Collector, Kind, Limits, ObservedDriver, Refusal, Timing,

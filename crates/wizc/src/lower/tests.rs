@@ -1,7 +1,6 @@
 mod metering;
 
 use super::*;
-use crate::compiler_control::CompilerLimits;
 
 use std::collections::HashSet;
 
@@ -9,6 +8,7 @@ use crate::ast::{
     Align, Block, ClosureId, FmtKind, FormatSpec, Item, LoopKind, MAX_FORMAT_COUNT, MatchSource,
     PatKind, StmtKind, TypeRefKind,
 };
+use crate::compiler_control::CompilerLimits;
 use crate::syntax::tree::{Child, Node};
 
 fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {

@@ -2,6 +2,7 @@
 //! A generic parameter can carry the recursion, so the answer is a function of the parameters ([`wizc::check::inhabited`]).
 
 use std::fmt::Write as _;
+
 use wizc::api::Session;
 use wizc::project;
 

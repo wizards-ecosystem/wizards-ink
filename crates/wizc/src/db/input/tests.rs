@@ -1,8 +1,8 @@
 use super::*;
-use crate::compiler_control::CompilerProfile;
 
 use std::sync::Arc;
 
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 use crate::db::{ArenaCounts, Database};
 use crate::project;

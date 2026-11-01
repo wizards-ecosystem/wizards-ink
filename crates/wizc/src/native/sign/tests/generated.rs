@@ -1,4 +1,5 @@
 use super::*;
+
 use std::fmt::Write as _;
 
 const VALUES: [i64; 7] = [i64::MIN, -1, 0, 1, 7, i64::MAX - 1, i64::MAX];

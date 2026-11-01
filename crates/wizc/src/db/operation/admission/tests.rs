@@ -1,8 +1,8 @@
 use super::*;
-use crate::QueryCounts;
 
 use std::sync::Arc;
 
+use crate::QueryCounts;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::Database;
 use crate::db::operation::source::AdmittedSource;

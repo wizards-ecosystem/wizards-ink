@@ -13,6 +13,50 @@ use crate::diagnostics::Diagnostic;
 
 use super::overlap::overlaps;
 
+const LATE_SIGNATURES: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Record {
+    value: Int
+    value: Int
+}
+
+conform Record to Describe {
+    fn describe(record: Record) -> String {
+        \"record\"
+    }
+}
+";
+
+const LATE_CONFORMANCES: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {}
+
+conform Point to Describe {
+    fn describe(point: Point) -> Int {
+        0
+    }
+}
+";
+
+const REFUSED_BOUNDS: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {}
+
+fn show<T: Ord<Int>>(value: T) {}
+
+conform Point to Ord {
+    fn describe(point: Point) -> String {
+        \"point\"
+    }
+}
+";
+
 pub(super) struct AdmissionBudget {
     pub(super) control: CompilerControl,
     target: Option<(usize, InjectedStop)>,
@@ -81,50 +125,6 @@ impl Budget for AdmissionBudget {
         }
     }
 }
-
-const LATE_SIGNATURES: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Record {
-    value: Int
-    value: Int
-}
-
-conform Record to Describe {
-    fn describe(record: Record) -> String {
-        \"record\"
-    }
-}
-";
-
-const LATE_CONFORMANCES: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Point {}
-
-conform Point to Describe {
-    fn describe(point: Point) -> Int {
-        0
-    }
-}
-";
-
-const REFUSED_BOUNDS: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Point {}
-
-fn show<T: Ord<Int>>(value: T) {}
-
-conform Point to Ord {
-    fn describe(point: Point) -> String {
-        \"point\"
-    }
-}
-";
 
 #[derive(Clone, Copy)]
 enum PreludeSortStop {

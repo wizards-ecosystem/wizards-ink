@@ -1,7 +1,7 @@
 use super::*;
-use crate::compiler_control::CompilerProfile;
 
 use crate::ast;
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
 fn control(work: u64, storage: u64) -> CompilerControl {

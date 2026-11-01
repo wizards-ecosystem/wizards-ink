@@ -1,9 +1,9 @@
 mod metering;
 
 use super::*;
-use crate::compiler_control::CompilerProfile;
 
 use crate::compiler_control::CompilerControl;
+use crate::compiler_control::CompilerProfile;
 use crate::span::Span;
 
 fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {

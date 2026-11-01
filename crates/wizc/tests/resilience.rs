@@ -1,6 +1,7 @@
 //! A broken file is still a file the compiler has answers about ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
 
 use std::fmt::Write as _;
+
 use wizc::api::Session;
 use wizc::syntax;
 use wizc::{check, lower, project};

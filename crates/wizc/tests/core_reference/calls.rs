@@ -1,8 +1,9 @@
 //! Direct calls between generated functions, one `[R-CONTEXT]`, `[R-CALL]` or `[R-CONTROL]` a step.
 //! The machine holds plain integers and names and shares nothing with the compiler.
 
-use super::loops::{self, Begin, Loop, Pass};
 use std::fmt::Write as _;
+
+use super::loops::{self, Begin, Loop, Pass};
 
 pub(crate) const PROGRAMS: u64 = 96;
 

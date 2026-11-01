@@ -1,7 +1,7 @@
 use super::*;
-use std::fmt::Write as _;
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 use wizc::api::RetireWithRequest;

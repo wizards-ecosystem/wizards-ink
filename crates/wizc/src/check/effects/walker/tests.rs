@@ -1,12 +1,12 @@
 use super::*;
-use crate::check::effects::tests::limited;
-use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::ast::ExprKind;
+use crate::check::effects::tests::limited;
 use crate::check::types::BuiltinId;
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};

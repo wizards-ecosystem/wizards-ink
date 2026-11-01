@@ -1,11 +1,11 @@
 use super::*;
-use crate::check::world::tests::AdmissionBudget;
-use crate::compiler_control::CompilerProfile;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::{ConstId, EnumId};
 use crate::check::world::ValueDef;
+use crate::check::world::tests::AdmissionBudget;
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::doubles::CancelAtBudget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};

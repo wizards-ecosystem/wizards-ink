@@ -2,6 +2,7 @@
 //! [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md).
 
 use std::fmt::Write as _;
+
 use wizc::authority::Launch;
 use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile, FailureCause};
 use wizc::interp::{self, ModuleUnit};

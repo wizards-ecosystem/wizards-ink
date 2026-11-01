@@ -1,12 +1,12 @@
 use super::*;
-use crate::compiler_control::CompilerProfile;
-use crate::compiler_control::materialize::doubles::StopAtPollBudget;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire::{prepare_diagnostic, prepare_optional_diagnostic};
+use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::StopAtPollBudget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 use crate::diagnostics::Severity;
 use crate::span::Span;

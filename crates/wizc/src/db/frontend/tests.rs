@@ -1,12 +1,12 @@
 mod analyze;
 
 use super::*;
-use crate::db::ArenaCounts;
 
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest, CompilerUsage,
     LOGICAL_NODE_BYTES,
 };
+use crate::db::ArenaCounts;
 use crate::db::Database;
 use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 use crate::db::{AnalysisPurpose, AnalysisRole};

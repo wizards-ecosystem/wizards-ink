@@ -1,7 +1,7 @@
 use super::*;
+
 use crate::check::BodyInfo;
 use crate::compiler_control::CompilerProfile;
-
 use crate::compiler_control::{CompilerControl, CompilerLimits};
 
 fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {
