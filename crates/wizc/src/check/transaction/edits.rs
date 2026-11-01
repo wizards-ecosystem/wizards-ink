@@ -279,8 +279,8 @@ impl<T: 'static> Journal<T> {
 
     pub(in crate::check) fn prepare_push_in<'journal, U: Retirement + 'static, F>(
         &'journal mut self,
-        at: F,
         budget: &'journal dyn Budget,
+        at: F,
         storage: &mut JournalStorage,
         capacity: &mut u64,
     ) -> Result<PreparedJournalPush<'journal, T, U, F>, CompilerError>
@@ -329,9 +329,9 @@ impl<T: 'static> Journal<T> {
 
     pub(in crate::check) fn prepare_extend_in<'journal, U: Retirement + 'static, F>(
         &'journal mut self,
+        budget: &'journal dyn Budget,
         at: F,
         count: usize,
-        budget: &'journal dyn Budget,
         storage: &mut JournalStorage,
         capacity: &mut u64,
     ) -> Result<PreparedJournalExtend<'journal, T, U, F>, CompilerError>

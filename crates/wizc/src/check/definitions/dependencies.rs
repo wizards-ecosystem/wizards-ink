@@ -485,16 +485,16 @@ impl StableLookup {
         };
         match self {
             Self::Value { name, .. } => Self::value_namespace(
-                &mut output,
                 budget,
+                &mut output,
                 world,
                 keys,
                 module.expect("value module"),
                 name,
             )?,
             Self::PatternName { name, .. } => Self::pattern_name(
-                &mut output,
                 budget,
+                &mut output,
                 world,
                 keys,
                 module.expect("pattern module"),
@@ -502,12 +502,12 @@ impl StableLookup {
             )?,
             Self::Qualifier { name, member, .. } => {
                 let module = module.expect("qualifier module");
-                Self::value_namespace(&mut output, budget, world, keys, module, name)?;
+                Self::value_namespace(budget, &mut output, world, keys, module, name)?;
                 output.text(budget, member)?;
                 budget.lookup(name.len() as u64)?;
                 Self::type_fact(
-                    &mut output,
                     budget,
+                    &mut output,
                     keys,
                     world.module(module).types.get(name),
                 )?;
@@ -515,8 +515,8 @@ impl StableLookup {
             Self::Receiver {
                 name, receiver_use, ..
             } => Self::receiver_candidates(
-                &mut output,
                 budget,
+                &mut output,
                 world,
                 keys,
                 module.expect("receiver module"),
@@ -524,7 +524,7 @@ impl StableLookup {
                 *receiver_use,
             )?,
             Self::Interface(key) => {
-                Self::interface_conformances(&mut output, budget, world, catalog, key)?;
+                Self::interface_conformances(budget, &mut output, world, catalog, key)?;
             }
             Self::ConstantSignature(key) => {
                 let Some(version) = catalog.find(budget, key)? else {
@@ -538,8 +538,8 @@ impl StableLookup {
             }
             Self::Type { path, .. } => {
                 Self::type_path(
-                    &mut output,
                     budget,
+                    &mut output,
                     world,
                     keys,
                     module.expect("type module"),
@@ -547,11 +547,11 @@ impl StableLookup {
                 )?;
             }
             Self::Effect { path, .. } => {
-                Self::effect_path(&mut output, budget, world, module, path)?;
+                Self::effect_path(budget, &mut output, world, module, path)?;
             }
             Self::Suggestions { .. } => Self::suggestions(
-                &mut output,
                 budget,
+                &mut output,
                 world,
                 keys,
                 module.expect("suggestion module"),
@@ -578,8 +578,8 @@ impl StableLookup {
     }
 
     fn value_namespace(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -588,7 +588,7 @@ impl StableLookup {
         let info = world.module(module);
         budget.lookup(name.len() as u64)?;
         let own = info.values.get(name);
-        Self::value_fact(output, budget, keys, own)?;
+        Self::value_fact(budget, output, keys, own)?;
         budget.lookup(name.len() as u64)?;
         match world.prelude_fns.get(name) {
             Some(functions) => {
@@ -604,7 +604,7 @@ impl StableLookup {
             None => output.scalar(budget, 0)?,
         }
         budget.lookup(name.len() as u64)?;
-        Self::value_fact(output, budget, keys, world.prelude_values.get(name))?;
+        Self::value_fact(budget, output, keys, world.prelude_values.get(name))?;
         if own.is_some() {
             return Ok(());
         }
@@ -652,7 +652,7 @@ impl StableLookup {
         })();
         retire::finish(budget, types, outcome)?;
         budget.lookup(name.len() as u64)?;
-        Self::type_fact(output, budget, keys, info.types.get(name))?;
+        Self::type_fact(budget, output, keys, info.types.get(name))?;
         budget.work(1)?;
         match world.prelude_enum(name) {
             Some(id) => {
@@ -665,8 +665,8 @@ impl StableLookup {
     }
 
     fn pattern_name(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -682,12 +682,12 @@ impl StableLookup {
             output.scalar(budget, u64::from(*index))?;
         }
         budget.lookup(name.len() as u64)?;
-        Self::type_fact(output, budget, keys, world.module(module).types.get(name))
+        Self::type_fact(budget, output, keys, world.module(module).types.get(name))
     }
 
     fn type_fact(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         keys: &DefinitionKeys,
         definition: Option<&crate::check::world::TypeDef>,
     ) -> Result<(), CompilerError> {
@@ -706,8 +706,8 @@ impl StableLookup {
     }
 
     fn receiver_candidates(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -744,8 +744,8 @@ impl StableLookup {
     }
 
     fn interface_conformances(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
         key: &Arc<Identity>,
@@ -768,8 +768,8 @@ impl StableLookup {
     }
 
     fn type_path(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -780,7 +780,7 @@ impl StableLookup {
             budget.lookup(segment.len() as u64)?;
             let info = world.module(current);
             if index + 1 == path.len() {
-                Self::type_fact(output, budget, keys, info.types.get(segment))?;
+                Self::type_fact(budget, output, keys, info.types.get(segment))?;
                 budget.lookup(segment.len() as u64)?;
                 match info.interfaces.get(segment) {
                     Some(id) => output.definition(budget, &keys.interfaces[id.0 as usize])?,
@@ -803,8 +803,8 @@ impl StableLookup {
     }
 
     fn effect_path(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         world: &crate::check::world::World,
         module: Option<ModuleId>,
         path: &[String],
@@ -837,8 +837,8 @@ impl StableLookup {
     }
 
     fn suggestions(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -852,7 +852,7 @@ impl StableLookup {
                 )?;
                 for (name, definition) in entries {
                     output.text(budget, name)?;
-                    Self::value_fact(output, budget, keys, Some(definition))?;
+                    Self::value_fact(budget, output, keys, Some(definition))?;
                 }
                 Ok(())
             })?;
@@ -864,7 +864,7 @@ impl StableLookup {
             )?;
             for (name, definition) in entries {
                 output.text(budget, name)?;
-                Self::type_fact(output, budget, keys, Some(definition))?;
+                Self::type_fact(budget, output, keys, Some(definition))?;
             }
             Ok(())
         })?;
@@ -890,8 +890,8 @@ impl StableLookup {
     }
 
     fn value_fact(
-        output: &mut super::outline::Outline,
         budget: &dyn Budget,
+        output: &mut super::outline::Outline,
         keys: &DefinitionKeys,
         definition: Option<&crate::check::world::ValueDef>,
     ) -> Result<(), CompilerError> {

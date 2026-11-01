@@ -527,18 +527,18 @@ fn settlement_counts_only_retired_probe_tails() {
     let saved = Probed::save(&mut probes.inner);
     let meter = control();
     assert_eq!(
-        Probed::settlement_work(&probes, &saved, true, &meter).unwrap(),
+        Probed::settlement_work(&meter, &probes, &saved, true).unwrap(),
         9
     );
     probes.candidate.as_mut().unwrap().tainted_audit.push(0);
     probes.candidate.as_mut().unwrap().tainted_expr_tys.push(0);
     probes.observed_uses.push((0, 0));
     assert_eq!(
-        Probed::settlement_work(&probes, &saved, true, &meter).unwrap(),
+        Probed::settlement_work(&meter, &probes, &saved, true).unwrap(),
         14
     );
     assert_eq!(
-        Probed::settlement_work(&probes, &saved, false, &meter).unwrap(),
+        Probed::settlement_work(&meter, &probes, &saved, false).unwrap(),
         9
     );
     assert_eq!(probes.committed_work(false, &meter).unwrap(), 5);

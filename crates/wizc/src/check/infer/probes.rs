@@ -587,25 +587,25 @@ impl Probed {
             work,
             value
                 .recovered_inputs
-                .settlement_work(&saved.recovered_inputs, rollback, budget)?,
+                .settlement_work(budget, &saved.recovered_inputs, rollback)?,
         )?;
         work = add(
             budget,
             work,
             value.recovered_binding_uses.settlement_work(
+                budget,
                 &saved.recovered_binding_uses,
                 rollback,
-                budget,
             )?,
         )?;
         add(
             budget,
             work,
             Appended::settlement_work(
+                budget,
                 &value.observed_uses,
                 &saved.observed_uses,
                 rollback,
-                budget,
             )?,
         )
     }
@@ -673,7 +673,7 @@ impl Snapshot<Probes> for Probed {
 }
 
 impl ControlledSnapshot<Probes> for Probed {
-    fn prepare_in(value: &Probes, budget: &dyn Budget) -> Result<Self::Prepared, CompilerError> {
+    fn prepare_in(budget: &dyn Budget, value: &Probes) -> Result<Self::Prepared, CompilerError> {
         crate::check::transaction::copy::record(budget)?;
         let candidate = if let Some(candidate) = &value.candidate {
             crate::check::transaction::copy::record(budget)?;
@@ -685,15 +685,15 @@ impl ControlledSnapshot<Probes> for Probed {
             candidate,
             recovered_inputs: value.recovered_inputs.prepare_in(budget)?,
             recovered_binding_uses: value.recovered_binding_uses.prepare_in(budget)?,
-            observed_uses: Appended::prepare_in(&value.observed_uses, budget)?,
+            observed_uses: Appended::prepare_in(budget, &value.observed_uses)?,
         })
     }
 
     fn settlement_work(
+        budget: &dyn Budget,
         value: &Probes,
         saved: &ProbeCheckpoint,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> Result<u64, CompilerError> {
         Self::settlement_work_with_candidate(value, saved, rollback, budget, None)
     }

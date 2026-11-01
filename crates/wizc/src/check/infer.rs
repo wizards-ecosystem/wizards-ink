@@ -54,7 +54,7 @@ macro_rules! settlement_field {
         )
     };
     ($field:ident, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
-        <$policy as ControlledSnapshot<_>>::settlement_work($value, $saved, $rollback, $budget)
+        <$policy as ControlledSnapshot<_>>::settlement_work($budget, $value, $saved, $rollback)
     };
 }
 
@@ -88,7 +88,7 @@ macro_rules! inference_checker {
                 budget.work(1)?;
                 budget.nodes(1)?;
                 Ok(PreparedCheckpoint {
-                    $( $field: <$policy as ControlledSnapshot<$ty>>::prepare_in(&self.$field, budget)?, )*
+                    $( $field: <$policy as ControlledSnapshot<$ty>>::prepare_in(budget, &self.$field)?, )*
                     lifetime: std::marker::PhantomData,
                 })
             }
@@ -276,14 +276,14 @@ impl Snapshot<Unifier> for Unified {
 }
 
 impl ControlledSnapshot<Unifier> for Unified {
-    fn prepare_in(value: &Unifier, budget: &dyn Budget) -> Result<Self::Prepared, CompilerError> {
+    fn prepare_in(budget: &dyn Budget, value: &Unifier) -> Result<Self::Prepared, CompilerError> {
         value.prepare_checkpoint_in(budget)
     }
     fn settlement_work(
+        budget: &dyn Budget,
         value: &Unifier,
         saved: &Self::Saved,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> CheckResult<u64> {
         value.settlement_work_in(saved, rollback, budget)
     }

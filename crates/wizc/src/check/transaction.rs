@@ -20,12 +20,12 @@ use retire::{
 };
 
 pub(super) trait ControlledSnapshot<T>: Snapshot<T> {
-    fn prepare_in(value: &T, budget: &dyn Budget) -> Result<Self::Prepared, CompilerError>;
+    fn prepare_in(budget: &dyn Budget, value: &T) -> Result<Self::Prepared, CompilerError>;
     fn settlement_work(
+        budget: &dyn Budget,
         value: &T,
         saved: &Self::Saved,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> Result<u64, CompilerError>;
 }
 
@@ -66,14 +66,14 @@ impl<T: Clone> Snapshot<T> for Cloned {
 }
 
 impl<T: BeforeImage + Retirement> ControlledSnapshot<T> for Cloned {
-    fn prepare_in(value: &T, budget: &dyn Budget) -> Result<T, CompilerError> {
+    fn prepare_in(budget: &dyn Budget, value: &T) -> Result<T, CompilerError> {
         value.copy_in(budget)
     }
     fn settlement_work(
+        budget: &dyn Budget,
         value: &T,
         saved: &T,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> Result<u64, CompilerError> {
         budget.work(1)?;
         let discarded = if rollback { value } else { saved };
@@ -107,15 +107,15 @@ impl<T> Snapshot<Append<T>> for Appended {
 }
 
 impl<T: Retirement> ControlledSnapshot<Append<T>> for Appended {
-    fn prepare_in(value: &Append<T>, budget: &dyn Budget) -> Result<usize, CompilerError> {
+    fn prepare_in(budget: &dyn Budget, value: &Append<T>) -> Result<usize, CompilerError> {
         copy::record(budget)?;
         Ok(Self::prepare(value))
     }
     fn settlement_work(
+        budget: &dyn Budget,
         value: &Append<T>,
         saved: &usize,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> Result<u64, CompilerError> {
         budget.work(1)?;
         if value.len() < *saved {
@@ -427,9 +427,9 @@ impl<T> Journal<T> {
 
     pub(super) fn settlement_work(
         &self,
+        budget: &dyn Budget,
         saved: &JournalCheckpoint,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> Result<u64, CompilerError> {
         budget.work(1)?;
         if saved.depth == 0 || self.depth != saved.depth || saved.entries > self.undo.len() {
@@ -533,18 +533,18 @@ impl<T> Snapshot<Journal<T>> for Journaled {
 
 impl<T> ControlledSnapshot<Journal<T>> for Journaled {
     fn prepare_in(
-        value: &Journal<T>,
         budget: &dyn Budget,
+        value: &Journal<T>,
     ) -> Result<Self::Prepared, CompilerError> {
         value.prepare_in(budget)
     }
     fn settlement_work(
+        budget: &dyn Budget,
         value: &Journal<T>,
         saved: &Self::Saved,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> Result<u64, CompilerError> {
-        value.settlement_work(saved, rollback, budget)
+        value.settlement_work(budget, saved, rollback)
     }
 }
 

@@ -237,8 +237,8 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                 checker
                     .tables
                     .prepare_push_in(
-                        |tables| &mut tables.holes,
                         budget,
+                        |tables| &mut tables.holes,
                         &mut checker.resources.tables,
                         capacity,
                     )?

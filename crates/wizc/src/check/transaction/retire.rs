@@ -84,7 +84,7 @@ impl<T: Retirement> Retirement for Vec<T> {
 
 impl<T: Retirement> Retirement for Option<T> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        optional_retirement_work(self.as_ref(), budget)
+        optional_retirement_work(budget, self.as_ref())
     }
 }
 
@@ -935,8 +935,8 @@ pub(in crate::check) fn frozen_work(budget: &dyn Budget, work: u64) -> Result<u6
 }
 
 pub(in crate::check) fn optional_retirement_work<T: Retirement + ?Sized>(
-    value: Option<&T>,
     budget: &dyn Budget,
+    value: Option<&T>,
 ) -> Result<u64, CompilerError> {
     budget.work(1)?;
     match value {

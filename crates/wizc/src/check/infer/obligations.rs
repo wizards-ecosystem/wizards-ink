@@ -1067,19 +1067,19 @@ impl Snapshot<Obligations> for Appended {
 
 impl ControlledSnapshot<Obligations> for Appended {
     fn prepare_in(
-        value: &Obligations,
         budget: &dyn Budget,
+        value: &Obligations,
     ) -> Result<Self::Prepared, CompilerError> {
-        Self::prepare_in(&value.0, budget)
+        Self::prepare_in(budget, &value.0)
     }
 
     fn settlement_work(
+        budget: &dyn Budget,
         value: &Obligations,
         saved: &usize,
         rollback: bool,
-        budget: &dyn Budget,
     ) -> Result<u64, CompilerError> {
-        Self::settlement_work(&value.0, saved, rollback, budget)
+        Self::settlement_work(budget, &value.0, saved, rollback)
     }
 }
 

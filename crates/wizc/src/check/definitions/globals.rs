@@ -203,8 +203,8 @@ impl StoredEffects {
     }
 
     fn reuse_copy(
-        stored: &Arc<Self>,
         budget: &dyn Budget,
+        stored: &Arc<Self>,
         context: BindingContext<'_>,
     ) -> Result<Option<EffectReuse>, CompilerError> {
         context.rebound(budget, &stored.projection, stored.module, |rebinding| {
@@ -412,7 +412,7 @@ impl<'world> AnalysisPass<'world> {
         let Some(stored) = &previous.effects else {
             return Ok(None);
         };
-        StoredEffects::reuse_copy(stored, budget, self.context)
+        StoredEffects::reuse_copy(budget, stored, self.context)
     }
 
     pub(in crate::check) fn effects_reuse(

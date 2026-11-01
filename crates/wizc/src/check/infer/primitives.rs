@@ -447,8 +447,8 @@ impl Checker<'_> {
         resources::capacity(&self.table_storage.diagnostics, |capacity| {
             self.tables
                 .prepare_push_in(
-                    |tables| &mut tables.diagnostics,
                     self.budget,
+                    |tables| &mut tables.diagnostics,
                     &mut self.resources.tables,
                     capacity,
                 )?
@@ -463,8 +463,8 @@ impl Checker<'_> {
         resources::capacity(&self.table_storage.diagnostics, |capacity| {
             self.tables
                 .prepare_push_in(
-                    |tables| &mut tables.diagnostics,
                     self.budget,
+                    |tables| &mut tables.diagnostics,
                     &mut self.resources.tables,
                     capacity,
                 )?
@@ -481,9 +481,9 @@ impl Checker<'_> {
         resources::capacity(&self.table_storage.diagnostics, |capacity| {
             self.tables
                 .prepare_extend_in(
+                    self.budget,
                     |tables| &mut tables.diagnostics,
                     count,
-                    self.budget,
                     &mut self.resources.tables,
                     capacity,
                 )?

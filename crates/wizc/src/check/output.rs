@@ -523,22 +523,22 @@ impl CheckedOwners<'_> {
         work = add(budget, work, self.const_tys.retirement_work_in(budget)?)?;
         work = add(budget, work, self.effects.retirement_work_in(budget)?)?;
         work = add(budget, work, self.entry.retirement_work_in(budget)?)?;
-        work = add(budget, work, optional_retirement_work(self.main, budget)?)?;
+        work = add(budget, work, optional_retirement_work(budget, self.main)?)?;
         work = add(budget, work, self.const_graph.retirement_work_in(budget)?)?;
         work = add(
             budget,
             work,
-            optional_retirement_work(self.execution_modules, budget)?,
+            optional_retirement_work(budget, self.execution_modules)?,
         )?;
         work = add(
             budget,
             work,
-            optional_retirement_work(self.replacement_plan, budget)?,
+            optional_retirement_work(budget, self.replacement_plan)?,
         )?;
         work = add(
             budget,
             work,
-            optional_retirement_work(self.copy_plan, budget)?,
+            optional_retirement_work(budget, self.copy_plan)?,
         )?;
         work = add(
             budget,

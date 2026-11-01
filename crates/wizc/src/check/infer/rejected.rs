@@ -59,18 +59,18 @@ impl Checker<'_> {
             self.extend_diagnostics(diagnostics)?;
         }
         let work = <Appended as ControlledSnapshot<Obligations>>::settlement_work(
+            self.budget,
             &self.obligations,
             &frame.obligations,
             true,
-            self.budget,
         )?;
         self.budget.work(work)?;
         Appended::restore(&mut self.obligations, frame.obligations);
         let work = <Appended as ControlledSnapshot<Append<(Span, Ty)>>>::settlement_work(
+            self.budget,
             &self.audit,
             &frame.audit,
             true,
-            self.budget,
         )?;
         self.budget.work(work)?;
         Appended::restore(&mut self.audit, frame.audit);

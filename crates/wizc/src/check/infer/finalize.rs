@@ -639,8 +639,8 @@ impl Checker<'_> {
             let budget = self.budget;
             resources::capacity(&self.table_storage.holes, |capacity| {
                 let prepared = match self.tables.prepare_push_in(
-                    |tables| &mut tables.holes,
                     budget,
+                    |tables| &mut tables.holes,
                     &mut self.resources.tables,
                     capacity,
                 ) {

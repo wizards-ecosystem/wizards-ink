@@ -369,7 +369,7 @@ fn journal_push_final_poll_retires_the_owner_without_mutation() {
         let mut capacity = 0;
         let saved = journal.open(journal.prepare_in(&budget).unwrap());
         let prepared = journal
-            .prepare_push_in(|values| values, &budget, &mut storage, &mut capacity)
+            .prepare_push_in(&budget, |values| values, &mut storage, &mut capacity)
             .unwrap();
         budget.armed.set(true);
         let result = catch_unwind(AssertUnwindSafe(|| prepared.publish_transferred(value)));
@@ -451,7 +451,7 @@ fn journal_transferred_builder_error_cancel_or_panic_is_atomic() {
         let mut capacity = 0;
         let marker = journal.open(journal.prepare_in(&budget).unwrap());
         let prepared = journal
-            .prepare_push_in(|values| values, &budget, &mut storage, &mut capacity)
+            .prepare_push_in(&budget, |values| values, &mut storage, &mut capacity)
             .unwrap();
         let dropped_in_builder = Rc::clone(&dropped);
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -502,7 +502,7 @@ fn rollback_measurement_error_is_atomic_and_keeps_a_sticky_cancellation() {
         let mut capacity = 0;
         let marker = journal.open(journal.prepare_in(&budget).unwrap());
         let prepared = journal
-            .prepare_push_in(|values| values, &budget, &mut storage, &mut capacity)
+            .prepare_push_in(&budget, |values| values, &mut storage, &mut capacity)
             .unwrap();
         if cancel {
             budget.cancel_handle().cancel();
@@ -528,14 +528,14 @@ fn cloned_snapshot_copies_each_owned_text_and_container_before_opening() {
     let value = vec!["ab".to_owned(), "c".to_owned()];
     for (work, storage) in [(8, 232), (9, 233)] {
         let budget = limited(work, storage);
-        let prepared = Cloned::prepare_in(&value, &budget).unwrap();
+        let prepared = Cloned::prepare_in(&budget, &value).unwrap();
         assert_eq!(prepared, value);
         assert_eq!(budget.usage(), usage(8, 232));
     }
     for (work, storage) in [(7, 232), (8, 231)] {
         let budget = limited(work, storage);
         assert!(matches!(
-            Cloned::prepare_in(&value, &budget),
+            Cloned::prepare_in(&budget, &value),
             Err(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(value, ["ab", "c"]);
@@ -553,7 +553,7 @@ fn journal_marker_and_append_have_exact_pre_mutation_bills() {
         assert!(journal.settled());
         let marker = journal.open(marker);
         let result = journal
-            .prepare_push_in(|values| values, &budget, &mut retained, &mut capacity)
+            .prepare_push_in(&budget, |values| values, &mut retained, &mut capacity)
             .and_then(|prepared| prepared.producer())
             .and_then(|producer| producer.publish(|| 7));
         if work >= 4 && storage >= 264 {
@@ -589,9 +589,9 @@ fn journal_extend_has_exact_pre_mutation_bills() {
         let marker = journal.open(journal.prepare_in(&budget).unwrap());
         let result = journal
             .prepare_extend_in(
+                &budget,
                 |values| values,
                 values.as_ref().len(),
-                &budget,
                 &mut retained,
                 &mut capacity,
             )
@@ -642,9 +642,9 @@ fn journal_extend_source_retirement_is_atomic_on_error_cancellation_and_panic() 
         let marker = journal.open(journal.prepare_in(&budget).unwrap());
         let prepared = journal
             .prepare_extend_in(
+                &budget,
                 |values| values,
                 values.as_ref().len(),
-                &budget,
                 &mut retained,
                 &mut capacity,
             )
@@ -740,7 +740,7 @@ fn post_reservation_cancellation_keeps_capacities_without_publishing_a_mutation(
     let marker = journal.open(journal.prepare_in(&budget).unwrap());
     assert_eq!(
         journal
-            .prepare_push_in(|values| values, &budget, &mut retained, &mut capacity,)
+            .prepare_push_in(&budget, |values| values, &mut retained, &mut capacity,)
             .and_then(|prepared| prepared.producer())
             .and_then(|producer| producer.publish(|| 7)),
         Err(CompilerError::Cancelled)
@@ -761,7 +761,7 @@ fn nested_prepared_edits_restore_in_reverse_without_refunding_storage() {
     let mut capacity = 0;
     let outer = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .prepare_push_in(|value| value, &budget, &mut retained, &mut capacity)
+        .prepare_push_in(&budget, |value| value, &mut retained, &mut capacity)
         .unwrap()
         .producer()
         .unwrap()
@@ -771,9 +771,9 @@ fn nested_prepared_edits_restore_in_reverse_without_refunding_storage() {
     let values = transferred_values(&budget, [2, 3]);
     journal
         .prepare_extend_in(
+            &budget,
             |value| value,
             values.as_ref().len(),
-            &budget,
             &mut retained,
             &mut capacity,
         )
@@ -872,8 +872,8 @@ fn selected_metadata_does_not_dereference_targets_removed_by_later_inverses() {
     let removed = journal.pop_in(|rows| rows, &budget, &mut storage).unwrap();
     assert_eq!(removed, Some(vec!["new".to_owned()]));
     assert!(journal.is_empty());
-    assert_eq!(journal.settlement_work(&saved, true, &budget).unwrap(), 7);
-    assert_eq!(journal.settlement_work(&saved, false, &budget).unwrap(), 9);
+    assert_eq!(journal.settlement_work(&budget, &saved, true).unwrap(), 7);
+    assert_eq!(journal.settlement_work(&budget, &saved, false).unwrap(), 9);
     budget.work(7).unwrap();
     journal.restore(saved);
     assert_eq!(*journal, [vec!["old".to_owned()]]);
@@ -888,7 +888,7 @@ fn nested_commit_keeps_inverse_debt_for_its_parent() {
     let mut capacity = 0;
     let outer = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .prepare_push_in(|value| value, &budget, &mut storage, &mut capacity)
+        .prepare_push_in(&budget, |value| value, &mut storage, &mut capacity)
         .unwrap()
         .producer()
         .unwrap()
@@ -898,9 +898,9 @@ fn nested_commit_keeps_inverse_debt_for_its_parent() {
     let values = transferred_values(&budget, [2, 3]);
     journal
         .prepare_extend_in(
+            &budget,
             |value| value,
             values.as_ref().len(),
-            &budget,
             &mut storage,
             &mut capacity,
         )
@@ -914,11 +914,11 @@ fn nested_commit_keeps_inverse_debt_for_its_parent() {
         Some(3)
     );
     assert!(journal.nested_after_commit());
-    assert_eq!(journal.settlement_work(&inner, false, &budget).unwrap(), 2);
+    assert_eq!(journal.settlement_work(&budget, &inner, false).unwrap(), 2);
     budget.work(2).unwrap();
     journal.commit(inner);
     assert!(!journal.nested_after_commit());
-    assert_eq!(journal.settlement_work(&outer, true, &budget).unwrap(), 13);
+    assert_eq!(journal.settlement_work(&budget, &outer, true).unwrap(), 13);
     budget.work(13).unwrap();
     journal.restore(outer);
     assert!(journal.is_empty());
@@ -943,7 +943,7 @@ fn selected_disposal_refusal_keeps_the_live_inverse_available_for_cleanup() {
             &mut storage,
         )
         .unwrap();
-    let future = journal.settlement_work(&saved, true, &budget).unwrap();
+    let future = journal.settlement_work(&budget, &saved, true).unwrap();
     assert_eq!(future, 5);
     assert_eq!(budget.usage(), usage(8, 296));
     assert!(matches!(
@@ -964,7 +964,7 @@ fn ordinary_inverse_metadata_cannot_be_used_as_controlled_zero_debt() {
     journal.push(|values| values, 7);
     let budget = CompilerControl::new(CompilerProfile::default());
     assert_eq!(
-        journal.settlement_work(&saved, true, &budget),
+        journal.settlement_work(&budget, &saved, true),
         Err(CompilerError::Invalidated)
     );
     assert_eq!(*journal, [7]);
@@ -996,11 +996,11 @@ fn snapshots_count_only_the_selected_discarded_payload_and_retained_tail() {
     let saved = vec!["old".to_owned()];
     let current = vec!["new".to_owned(), "second".to_owned()];
     assert_eq!(
-        Cloned::settlement_work(&current, &saved, true, &budget).unwrap(),
+        Cloned::settlement_work(&budget, &current, &saved, true).unwrap(),
         4
     );
     assert_eq!(
-        Cloned::settlement_work(&current, &saved, false, &budget).unwrap(),
+        Cloned::settlement_work(&budget, &current, &saved, false).unwrap(),
         3
     );
     let mut appended = Append::default();
@@ -1008,11 +1008,11 @@ fn snapshots_count_only_the_selected_discarded_payload_and_retained_tail() {
     let saved = Appended::save(&mut appended);
     appended.push(Ty::List(Box::new(Ty::Bool)));
     assert_eq!(
-        Appended::settlement_work(&appended, &saved, false, &budget).unwrap(),
+        Appended::settlement_work(&budget, &appended, &saved, false).unwrap(),
         2
     );
     assert_eq!(
-        Appended::settlement_work(&appended, &saved, true, &budget).unwrap(),
+        Appended::settlement_work(&budget, &appended, &saved, true).unwrap(),
         5
     );
     Appended::restore(&mut appended, saved);
@@ -1038,13 +1038,13 @@ fn map_and_set_debt_tracks_moved_and_discarded_keys_on_each_selected_branch() {
         &capacity,
     )
     .unwrap();
-    assert_eq!(map.settlement_work(&saved, true, &budget).unwrap(), 15);
-    assert_eq!(map.settlement_work(&saved, false, &budget).unwrap(), 10);
+    assert_eq!(map.settlement_work(&budget, &saved, true).unwrap(), 15);
+    assert_eq!(map.settlement_work(&budget, &saved, false).unwrap(), 10);
     map.remove_in(|m| m, "key".to_owned(), &budget, &mut storage, &capacity)
         .unwrap();
     assert!(map.is_empty());
-    assert_eq!(map.settlement_work(&saved, true, &budget).unwrap(), 26);
-    assert_eq!(map.settlement_work(&saved, false, &budget).unwrap(), 22);
+    assert_eq!(map.settlement_work(&budget, &saved, true).unwrap(), 26);
+    assert_eq!(map.settlement_work(&budget, &saved, false).unwrap(), 22);
     budget.work(26).unwrap();
     map.restore(saved);
     assert_eq!(map.get("key"), Some(&Ty::List(Box::new(Ty::Int))));
@@ -1062,8 +1062,8 @@ fn map_and_set_debt_tracks_moved_and_discarded_keys_on_each_selected_branch() {
             &capacity,
         )
         .unwrap();
-    assert_eq!(empty.settlement_work(&saved, true, &budget).unwrap(), 14);
-    assert_eq!(empty.settlement_work(&saved, false, &budget).unwrap(), 7);
+    assert_eq!(empty.settlement_work(&budget, &saved, true).unwrap(), 14);
+    assert_eq!(empty.settlement_work(&budget, &saved, false).unwrap(), 7);
     budget.work(14).unwrap();
     empty.restore(saved);
     assert!(empty.is_empty());
@@ -1079,8 +1079,8 @@ fn map_and_set_debt_tracks_moved_and_discarded_keys_on_each_selected_branch() {
         &mut capacity,
     )
     .unwrap();
-    assert_eq!(set.settlement_work(&saved, true, &budget).unwrap(), 11);
-    assert_eq!(set.settlement_work(&saved, false, &budget).unwrap(), 5);
+    assert_eq!(set.settlement_work(&budget, &saved, true).unwrap(), 11);
+    assert_eq!(set.settlement_work(&budget, &saved, false).unwrap(), 5);
     budget.work(11).unwrap();
     set.restore(saved);
     assert!(set.is_empty());

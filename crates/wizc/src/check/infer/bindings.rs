@@ -324,8 +324,8 @@ impl Checker<'_> {
             Err(error) => return reject_body_shell(self.budget, scopes, return_type, error),
         };
         let prepared = match self.bodies.prepare_push_in(
-            |bodies| bodies,
             self.budget,
+            |bodies| bodies,
             &mut self.resources.bodies,
             &mut self.resources.body_slots,
         ) {
@@ -441,8 +441,8 @@ impl Checker<'_> {
         let storage = self.body().storage;
         self.push_scope_span(over)?;
         let prepared = self.bodies.prepare_push_in(
-            |bodies| &mut bodies.last_mut().expect("body").scopes,
             self.budget,
+            |bodies| &mut bodies.last_mut().expect("body").scopes,
             &mut self.resources.bodies,
             &mut self.resources.body[storage].scopes,
         )?;
@@ -485,6 +485,7 @@ impl Checker<'_> {
         let storage = self.body().scopes.last().expect("scope").storage;
         let budget = self.budget;
         let prepared = self.bodies.prepare_push_in(
+            budget,
             |bodies| {
                 &mut bodies
                     .last_mut()
@@ -494,7 +495,6 @@ impl Checker<'_> {
                     .expect("scope")
                     .entries
             },
-            budget,
             &mut self.resources.bodies,
             &mut self.resources.scopes[storage],
         )?;
@@ -656,8 +656,8 @@ impl Checker<'_> {
             self.budget.nodes(1)?;
             let storage = self.bodies[top].storage;
             let prepared = match self.bodies.prepare_push_in(
-                move |bodies| &mut bodies[top].captures,
                 self.budget,
+                move |bodies| &mut bodies[top].captures,
                 &mut self.resources.bodies,
                 &mut self.resources.body[storage].captures,
             ) {
@@ -752,8 +752,8 @@ impl Checker<'_> {
                     .map_err(|_| self.budget.overflow_error())?;
                 let budget = self.budget;
                 let prepared = self.bodies.prepare_push_in(
-                    move |bodies| &mut bodies[body].captures,
                     budget,
+                    move |bodies| &mut bodies[body].captures,
                     &mut self.resources.bodies,
                     &mut self.resources.body[storage].captures,
                 )?;
@@ -902,8 +902,8 @@ impl Checker<'_> {
         let budget = self.budget;
         resources::capacity(&self.table_storage.bindings, |capacity| {
             let prepared = match self.tables.prepare_push_in(
-                |tables| &mut tables.bindings,
                 budget,
+                |tables| &mut tables.bindings,
                 &mut self.resources.tables,
                 capacity,
             ) {
@@ -945,8 +945,8 @@ impl Checker<'_> {
             u32::try_from(self.body().locals.len()).map_err(|_| self.budget.overflow_error())?;
         let storage = self.body().storage;
         let prepared = match self.bodies.prepare_push_in(
-            |bodies| &mut bodies.last_mut().expect("body").locals,
             self.budget,
+            |bodies| &mut bodies.last_mut().expect("body").locals,
             &mut self.resources.bodies,
             &mut self.resources.body[storage].locals,
         ) {

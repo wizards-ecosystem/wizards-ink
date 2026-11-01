@@ -267,11 +267,11 @@ fn obligation_settlement_retires_only_the_owned_suffix() {
         )
         .unwrap();
     assert_eq!(
-        Appended::settlement_work(&value, &saved, true, &meter).unwrap(),
+        Appended::settlement_work(&meter, &value, &saved, true).unwrap(),
         9
     );
     assert_eq!(
-        Appended::settlement_work(&value, &saved, false, &meter).unwrap(),
+        Appended::settlement_work(&meter, &value, &saved, false).unwrap(),
         2
     );
     assert_eq!(value.len(), 3);

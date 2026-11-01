@@ -134,7 +134,7 @@ pub(super) fn work(
                 };
                 // Pop the trail record, assign its old value, and dispose the overwritten Option.
                 future = add(budget, future, 2)?;
-                future = add(budget, future, optional_retirement_work(current, budget)?)?;
+                future = add(budget, future, optional_retirement_work(budget, current)?)?;
                 restored.remember(*var, old.as_ref(), seen, budget)?;
             }
             for _ in checkpoint.row_trail..unifier.row_trail.len() {
@@ -161,7 +161,7 @@ pub(super) fn work(
                     Some(binding) => binding,
                     None => unifier.bindings[index].variable(),
                 };
-                future = add(budget, future, optional_retirement_work(binding, budget)?)?;
+                future = add(budget, future, optional_retirement_work(budget, binding)?)?;
             }
             Ok(())
         })();
@@ -174,7 +174,7 @@ pub(super) fn work(
             future = add(
                 budget,
                 future,
-                optional_retirement_work(binding.as_ref(), budget)?,
+                optional_retirement_work(budget, binding.as_ref())?,
             )?;
         }
         for _ in 0..unifier.row_trail.len() {
