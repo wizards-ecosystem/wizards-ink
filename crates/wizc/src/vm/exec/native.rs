@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::execution::{FailureCause, FailureSite};
-use crate::interp::heap::TaskContext;
+use crate::interp::heap::{TaskActivation, TaskContext};
 use crate::interp::value::{Capture, Value};
 use crate::interp::{StackEntry, heap};
 use crate::runtime::RuntimeDriver;
@@ -332,7 +332,7 @@ impl Vm<'_> {
         // A drop in the first chunk defers to the child's own queue under the turn budget.
         match &self.task(id).heap {
             Some(heap) => heap.activate(),
-            None => self.task_mut(id).heap = Some(TaskContext::new(true)),
+            None => self.task_mut(id).heap = Some(TaskContext::new(TaskActivation::Active)),
         }
         self.stack = pending.stack;
         self.fuel = FUEL;

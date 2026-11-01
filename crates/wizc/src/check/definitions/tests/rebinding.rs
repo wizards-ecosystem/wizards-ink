@@ -1387,7 +1387,7 @@ fn independent_inference_results_equal_cumulative_tables() {
                 )
             })
             .unwrap();
-            assert_eq!(expected.transfer(), actual.transfer());
+            assert_eq!(actual.transfer(), expected.transfer());
             body.assemble(&budget, &mut assembled, &assembled_storage)
                 .unwrap();
         }

@@ -108,7 +108,7 @@ impl Session {
             );
         }
         if self.era == WireEra::Modern || modern_attempt {
-            return self.handle_modern(out, incoming);
+            return self.admit_modern(out, incoming);
         }
         dispatch_legacy(
             self.profile,
@@ -119,11 +119,7 @@ impl Session {
         )
     }
 
-    fn handle_modern(
-        &mut self,
-        out: &mut dyn Write,
-        incoming: Incoming<'_>,
-    ) -> std::io::Result<()> {
+    fn admit_modern(&mut self, out: &mut dyn Write, incoming: Incoming<'_>) -> std::io::Result<()> {
         let Some(id) = incoming.id.clone() else {
             return Ok(());
         };

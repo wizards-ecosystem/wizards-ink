@@ -181,7 +181,7 @@ fn reused_value_vectors_keep_their_payload_storage() {
 
 #[test]
 fn deferred_work_is_budgeted_and_task_local() {
-    let mut first = TaskContext::new(true);
+    let mut first = TaskContext::new(TaskActivation::Active);
     reset_counters();
     let children = (0..2048)
         .map(|_| Value::Tuple(Heap::new(Vec::new())))
@@ -193,7 +193,7 @@ fn deferred_work_is_budgeted_and_task_local() {
     ));
     assert_eq!(counters().deferred, 1024);
 
-    let mut second = TaskContext::new(true);
+    let mut second = TaskContext::new(TaskActivation::Active);
     super::super::value::drain_deferred(256);
     assert_eq!(counters().deferred, 1024);
     second.finish();
@@ -220,7 +220,7 @@ fn deferred_work_is_budgeted_and_task_local() {
 
 #[test]
 fn a_departing_machine_leaves_orphans_to_whoever_is_still_running() {
-    let mut leaving = TaskContext::new(true);
+    let mut leaving = TaskContext::new(TaskActivation::Active);
     reset_counters();
     let children = (0..2048)
         .map(|_| Value::Tuple(Heap::new(Vec::new())))
@@ -232,7 +232,7 @@ fn a_departing_machine_leaves_orphans_to_whoever_is_still_running() {
     ));
     assert_eq!(counters().deferred, 1024);
 
-    let mut still_running = TaskContext::new(false);
+    let mut still_running = TaskContext::new(TaskActivation::Inactive);
     leaving.finish();
     assert!(!orphaned_deferred_remains());
     assert_eq!(
@@ -252,7 +252,7 @@ fn a_departing_machine_leaves_orphans_to_whoever_is_still_running() {
 
 #[test]
 fn orphaned_deferred_work_outlives_its_task_and_is_retired_at_teardown() {
-    let mut task = TaskContext::new(true);
+    let mut task = TaskContext::new(TaskActivation::Active);
     reset_counters();
     let children = (0..2048)
         .map(|_| Value::Tuple(Heap::new(Vec::new())))

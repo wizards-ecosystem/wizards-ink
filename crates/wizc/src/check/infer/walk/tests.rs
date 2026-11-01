@@ -591,11 +591,11 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
         let receiver_ty = checker.expr_tys.last().unwrap().1.clone();
         let mut order = targets.clone();
         let mut random = seed;
-        for i in (1..order.len()).rev() {
+        for index in (1..order.len()).rev() {
             random ^= random << 13;
             random ^= random >> 7;
             random ^= random << 17;
-            order.swap(i, random as usize % (i + 1));
+            order.swap(index, random as usize % (index + 1));
         }
         let mut viable = Vec::new();
         for target in order.iter().copied() {

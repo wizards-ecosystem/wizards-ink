@@ -555,11 +555,11 @@ fn every_union_admission_preserves_callable_storage_on_abnormal_exit() {
     success_workspace
         .callable_merge(&success, success_left, success_right)
         .unwrap();
-    let expected = success.admitted.borrow().clone();
-    assert_eq!(expected, [3, 1, 1, 1, 1, 3]);
+    let recorded = success.admitted.borrow().clone();
+    assert_eq!(recorded, [3, 1, 1, 1, 1, 3]);
     retire::finish(&unlimited(), success_workspace, Ok(())).unwrap();
 
-    for target in 1..=expected.len() {
+    for target in 1..=recorded.len() {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -570,7 +570,7 @@ fn every_union_admission_preserves_callable_storage_on_abnormal_exit() {
             let budget = AdmissionBudget::new(Some((target, stop)));
             assert_stopped(stop, || workspace.callable_merge(&budget, left, right));
             assert_eq!(budget.seen.get(), target);
-            assert_eq!(budget.admitted.borrow().as_slice(), &expected[..target]);
+            assert_eq!(budget.admitted.borrow().as_slice(), &recorded[..target]);
             assert_eq!(callable_storage_state(&workspace), before);
             retire::finish(&unlimited(), workspace, Ok(())).unwrap();
         }
@@ -586,13 +586,13 @@ fn every_closure_admission_preserves_callable_and_capture_storage_on_abnormal_ex
     let callable = success_workspace
         .callable_closure(&success, ModuleId(7), ExprId(11), success_captures)
         .unwrap();
-    let expected = success.admitted.borrow().clone();
-    assert!(expected.len() > 32);
-    assert_eq!(expected[0], 2);
+    let recorded = success.admitted.borrow().clone();
+    assert!(recorded.len() > 32);
+    assert_eq!(recorded[0], 2);
     assert_single_closure(&success_workspace, &seed, callable);
     retire::finish(&seed, success_workspace, Ok(())).unwrap();
 
-    for target in 1..=expected.len() {
+    for target in 1..=recorded.len() {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -607,7 +607,7 @@ fn every_closure_admission_preserves_callable_and_capture_storage_on_abnormal_ex
                 workspace.callable_closure(&budget, ModuleId(7), ExprId(11), captures)
             });
             assert_eq!(budget.seen.get(), target);
-            assert_eq!(budget.admitted.borrow().as_slice(), &expected[..target]);
+            assert_eq!(budget.admitted.borrow().as_slice(), &recorded[..target]);
             assert_eq!(closure_storage_state(&workspace), before);
 
             let captures = capture_batch(&workspace, &seed);

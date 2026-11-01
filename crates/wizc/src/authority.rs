@@ -136,7 +136,7 @@ impl Launch {
     pub fn authorize(checked: &Checked, allowance: &Allowance) -> Result<Self, LaunchRefusal> {
         let missing = allowance.missing(checked.world(), &required(checked));
         if !missing.is_empty() {
-            return Err(LaunchRefusal::Withheld(missing));
+            return Err(LaunchRefusal { withheld: missing });
         }
         Ok(Self::unflagged(checked))
     }
@@ -157,9 +157,9 @@ impl Launch {
 
 /// Why a launch was refused, before anything ran.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum LaunchRefusal {
+pub struct LaunchRefusal {
     /// Effects the entry needs that the allowance withheld, sorted.
-    Withheld(Vec<String>),
+    pub withheld: Vec<String>,
 }
 
 pub(crate) fn leaves_inference_complete(code: &str) -> bool {

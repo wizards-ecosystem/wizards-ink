@@ -477,13 +477,19 @@ impl Drop for FrameContext {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TaskActivation {
+    Active,
+    Inactive,
+}
+
 pub(crate) struct TaskContext {
     id: Option<u64>,
     _confined: PhantomData<Rc<()>>,
 }
 
 impl TaskContext {
-    pub(crate) fn new(active: bool) -> Self {
+    pub(crate) fn new(activation: TaskActivation) -> Self {
         let id = engine(|engine| {
             let id = engine.next_task;
             engine.next_task = engine.next_task.wrapping_add(1);
@@ -491,7 +497,7 @@ impl TaskContext {
                 engine.tasks.insert(id, DeferredQueue::default()).is_none(),
                 "live heap task ids are unique"
             );
-            if active {
+            if matches!(activation, TaskActivation::Active) {
                 engine.active_task = Some(id);
             }
             id

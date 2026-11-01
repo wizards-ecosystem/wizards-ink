@@ -88,7 +88,7 @@ fn granted(source: &str, allow: &[&str], deny_all: bool) -> Result<Vec<String>, 
         Allowance::parse(checked.world(), &flags, deny_all).expect("the flags are effect names");
     match Launch::authorize(&checked, &allowance) {
         Ok(launch) => Ok(launch.root().effects().to_vec()),
-        Err(wizc::authority::LaunchRefusal::Withheld(missing)) => Err(missing),
+        Err(wizc::authority::LaunchRefusal { withheld: missing }) => Err(missing),
     }
 }
 

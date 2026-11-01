@@ -187,7 +187,7 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<La
         .map_err(|error| allowance_error(&error))?;
     match Launch::authorize(&analyzed.checked, &allowance) {
         Ok(launch) => Ok(launch),
-        Err(LaunchRefusal::Withheld(missing)) => Err(format!(
+        Err(LaunchRefusal { withheld: missing }) => Err(format!(
             "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
             missing.join(", "),
             allow_flags(&missing)

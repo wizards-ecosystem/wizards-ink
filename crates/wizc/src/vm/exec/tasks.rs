@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::execution::{CallDepth, CallOwnership};
-use crate::interp::heap::TaskContext;
+use crate::interp::heap::{TaskActivation, TaskContext};
 use crate::interp::value::{Capture, ChanState, Heap, TaskKey, TaskResult, Value, drain_deferred};
 use crate::interp::{Panic, StackEntry, heap};
 use crate::runtime::observations::CrossingSite;
@@ -401,7 +401,7 @@ impl Vm<'_> {
             key,
             depth,
             entry: Some(ownership),
-            heap: heap.then(|| TaskContext::new(false)),
+            heap: heap.then(|| TaskContext::new(TaskActivation::Inactive)),
             state,
             scope: Some(scope),
             open: Vec::new(),

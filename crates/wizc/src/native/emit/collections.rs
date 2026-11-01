@@ -72,7 +72,7 @@ pub(super) fn borrow_reg(
     let unsupported = builder.ins().bor(uninitialized, opaque);
     fallback_if(builder, regs, unsupported, exit, pc);
 
-    let classes = classify_borrow_source(builder, tag);
+    let classes = emit_borrow_source_classes(builder, tag);
     let objects = builder.create_block();
     let scalars = builder.create_block();
     let joined = builder.create_block();
@@ -679,7 +679,7 @@ fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<
     affected
 }
 
-fn classify_borrow_source(builder: &mut FunctionBuilder<'_>, tag: Value) -> BorrowClasses {
+fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> BorrowClasses {
     let object = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OBJECT);
     let borrowed = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_BORROWED);
     let int_object = builder

@@ -467,7 +467,7 @@ impl Session {
                 &mut ordered_changes_capacity,
             )?;
             self.require_valid_new_names(meter, &ordered_changes)?;
-            self.build_change(request, role, occurrences, &changes, &ordered_changes)
+            self.prepare_change(request, role, occurrences, &changes, &ordered_changes)
         })();
         let built = finish_owned(meter, ordered_changes, built, |meter, ordered_changes| {
             retire_collection(
@@ -569,7 +569,7 @@ impl Session {
         Ok(())
     }
 
-    fn build_change(
+    fn prepare_change(
         &self,
         request: &CompilerRequest,
         role: &AnalysisRole,

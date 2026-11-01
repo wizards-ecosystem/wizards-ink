@@ -550,7 +550,7 @@ impl Service {
             }
             QueryKind::Rename => self.rename_query(request, params),
             QueryKind::Holes => Ok(QueryAnswer::Holes(
-                self.gather_from_sessions(request, |session| session.holes_with_request(request))?,
+                self.collect_from_sessions(request, |session| session.holes_with_request(request))?,
             )),
             QueryKind::Fits => {
                 let at = self.session_at(request, params)?;
@@ -567,7 +567,7 @@ impl Service {
             }
             QueryKind::PrefixTypability => self.prefix_typability_query(request, params),
             QueryKind::Effects => Ok(QueryAnswer::Effects(
-                self.gather_from_sessions(request, |session| {
+                self.collect_from_sessions(request, |session| {
                     session.effects_with_request(request)
                 })?,
             )),
@@ -687,17 +687,17 @@ impl Service {
             .map_err(|failure| rename_query_error(request, failure))
     }
 
-    fn gather_from_sessions<T>(
+    fn collect_from_sessions<T>(
         &self,
         request: &CompilerRequest,
-        mut gather: impl FnMut(&Session) -> Result<Vec<T>, CompilerError>,
+        mut collect: impl FnMut(&Session) -> Result<Vec<T>, CompilerError>,
     ) -> Result<Vec<T>, QueryError> {
         self.any_open_with_request(request)?;
         let mut all = Vec::new();
         let mut capacity = 0;
         for session in self.sessions() {
             request.work(1)?;
-            let values = gather(session)?;
+            let values = collect(session)?;
             append_transferred_values(request, &mut all, &mut capacity, values)?;
         }
         Ok(all)

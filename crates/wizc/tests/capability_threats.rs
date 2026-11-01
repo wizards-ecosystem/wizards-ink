@@ -54,7 +54,9 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
         let denied = Allowance::parse(checked.world(), &[], true).unwrap();
         assert_eq!(
             Launch::authorize(&checked, &denied),
-            Err(LaunchRefusal::Withheld(vec!["io".to_string()]))
+            Err(LaunchRefusal {
+                withheld: vec!["io".to_string()]
+            })
         );
         for flags in [
             vec!["io".to_string()],
@@ -155,7 +157,9 @@ fn cleanup_runs_once_on_success_and_panic() {
         let denied = Allowance::parse(checked.world(), &[], true).unwrap();
         assert_eq!(
             Launch::authorize(&checked, &denied),
-            Err(LaunchRefusal::Withheld(vec!["io".to_string()]))
+            Err(LaunchRefusal {
+                withheld: vec!["io".to_string()]
+            })
         );
         let allowance = Allowance::parse(checked.world(), &["io".to_string()], false).unwrap();
         let launch = Launch::authorize(&checked, &allowance).unwrap();

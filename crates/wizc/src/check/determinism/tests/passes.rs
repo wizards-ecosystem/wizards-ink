@@ -197,7 +197,7 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(143_426, 1_418_844, 1));
+    assert_eq!(usage.total(), determinism_usage(143_426, 1_418_844, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"

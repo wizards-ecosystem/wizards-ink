@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::check::Checked;
 use crate::check::types::FnId;
 use crate::execution::{CallDepth, ExecutionProfile, FailureSite};
-use crate::interp::heap::{self, FrameContext, TaskContext};
+use crate::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
 use crate::interp::value::{Heap, TaskKey, TaskResult, Value};
 use crate::interp::{CallAdmission, StackEntry};
 use crate::vm::code::{BodyId, Program};
@@ -321,7 +321,7 @@ impl<'program> Vm<'program> {
         driver: &'program mut dyn crate::runtime::RuntimeDriver,
         profile: ExecutionProfile,
     ) -> Self {
-        let root_heap = TaskContext::new(true);
+        let root_heap = TaskContext::new(TaskActivation::Active);
         let observing = driver.observing();
         Self {
             _running: heap::RunningMachine::new(),
@@ -391,7 +391,7 @@ impl<'program> Vm<'program> {
             global_suppressed: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             native: None,
-            teardown: Teardown(TaskContext::new(false)),
+            teardown: Teardown(TaskContext::new(TaskActivation::Inactive)),
         }
     }
 }

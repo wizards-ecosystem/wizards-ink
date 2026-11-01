@@ -426,7 +426,7 @@ fn emit_function(
     field_paths: &HashMap<u32, (GlobalValue, u32)>,
 ) -> Result<Vec<usize>, String> {
     let entry = builder.create_block();
-    let body_blocks = create_body_blocks(&mut builder, plan, &analysis);
+    let body_blocks = emit_body_blocks(&mut builder, plan, &analysis);
     let BodyCompile {
         id: body_id,
         direct_entry,
@@ -696,7 +696,7 @@ fn published_registers(
         .collect()
 }
 
-fn create_body_blocks(
+fn emit_body_blocks(
     builder: &mut FunctionBuilder<'_>,
     plan: &BodyCompile<'_>,
     analysis: &BodyAnalysis,
