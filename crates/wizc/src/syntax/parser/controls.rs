@@ -154,7 +154,6 @@ impl Parser<'_, '_, '_> {
                 work.push(Step::Parse(Rule::Block))?;
             }
         }
-
         Ok(())
     }
 
@@ -169,7 +168,6 @@ impl Parser<'_, '_, '_> {
                 work.push(Step::Parse(Rule::Block))?;
             }
         }
-
         Ok(())
     }
 
@@ -193,7 +191,6 @@ impl Parser<'_, '_, '_> {
                 Step::Control(Frame::MatchAfter { delimited, before }),
             ])?;
         }
-
         Ok(())
     }
 
@@ -216,9 +213,7 @@ impl Parser<'_, '_, '_> {
         } else {
             Rule::Expression(0)
         };
-        work.schedule([Step::Parse(rule), Step::Close(mark, MatchArm)])?;
-
-        Ok(())
+        work.schedule([Step::Parse(rule), Step::Close(mark, MatchArm)])
     }
 
     fn match_after(
@@ -243,9 +238,7 @@ impl Parser<'_, '_, '_> {
         if self.position == before && !self.at_rejected()? {
             self.advance()?;
         }
-        work.push(Step::Control(Frame::MatchNext(delimited)))?;
-
-        Ok(())
+        work.push(Step::Control(Frame::MatchNext(delimited)))
     }
 
     fn closure(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
@@ -258,9 +251,7 @@ impl Parser<'_, '_, '_> {
             mark,
             params,
             saved_newlines,
-        })))?;
-
-        Ok(())
+        })))
     }
 
     fn closure_next(
@@ -280,7 +271,6 @@ impl Parser<'_, '_, '_> {
                 Step::Control(Frame::ClosureAfter(closure)),
             ])?;
         }
-
         Ok(())
     }
 
@@ -299,7 +289,6 @@ impl Parser<'_, '_, '_> {
         if self.eat(T::Arrow)? {
             work.push(Step::Parse(Rule::Type))?;
         }
-
         Ok(())
     }
 

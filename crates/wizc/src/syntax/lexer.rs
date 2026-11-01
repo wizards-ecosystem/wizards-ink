@@ -286,7 +286,6 @@ impl<'source> Lexer<'source, '_, '_> {
             {
                 self.escaped_string_open(start)?;
             }
-
             '^' => self.emit(TokenKind::Caret, start)?,
             '~' => self.emit(TokenKind::Tilde, start)?,
             '\'' if self.quoted_label(start)? => {}
@@ -491,8 +490,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 TokenKind::Comment
             },
             start,
-        )?;
-        Ok(())
+        )
     }
 
     /// `/* ... */`, taken as a comment: it is trivia, so one mistake stays one diagnostic.
@@ -549,7 +547,11 @@ impl<'source> Lexer<'source, '_, '_> {
             } else {
                 self.error_span(
                     "multiline-string-opener",
-                    Span::new(start, self.position), format_args!("a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
+                    Span::new(start, self.position),
+                    format_args!(
+                        "a triple-quoted string starts its content on the next line: \
+                         put a newline after `\"\"\"`"
+                    ),
                 )?;
                 (self.position, false)
             }
@@ -633,8 +635,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 TokenKind::Int
             },
             start,
-        )?;
-        Ok(())
+        )
     }
 
     fn open_bracket(&mut self, kind: TokenKind, start: u32) -> Result<(), CompilerError> {
@@ -682,7 +683,6 @@ impl<'source> Lexer<'source, '_, '_> {
         } else {
             self.emit(TokenKind::Colon, start)?;
         }
-
         Ok(())
     }
 
@@ -724,9 +724,7 @@ impl<'source> Lexer<'source, '_, '_> {
             Span::new(start, self.position),
             format_args!("Wizzy has no block comments: remove this `*/`; comments use `//`"),
         )?;
-        self.emit(TokenKind::Error, start)?;
-
-        Ok(())
+        self.emit(TokenKind::Error, start)
     }
 
     fn one_or_two(
@@ -785,7 +783,6 @@ impl<'source> Lexer<'source, '_, '_> {
         } else {
             self.emit(TokenKind::Dot, start)?;
         }
-
         Ok(())
     }
 
@@ -797,9 +794,7 @@ impl<'source> Lexer<'source, '_, '_> {
             format_args!("remove it: statements end at newlines"),
         )?;
 
-        self.emit(TokenKind::Error, start)?;
-
-        Ok(())
+        self.emit(TokenKind::Error, start)
     }
 
     fn escaped_string_open(&mut self, start: u32) -> Result<(), CompilerError> {
@@ -816,7 +811,6 @@ impl<'source> Lexer<'source, '_, '_> {
             line_starts: Vec::new(),
             line_capacity: 0,
         });
-
         Ok(())
     }
 
@@ -868,7 +862,8 @@ impl<'source> Lexer<'source, '_, '_> {
             "closed-punctuation",
             Span::new(start, self.position),
             format_args!(
-                "Wizzy has no attributes: diagnostics are answered in code, not suppressed with {shape}"
+                "Wizzy has no attributes: diagnostics are answered in code, \
+                 not suppressed with {shape}"
             ),
         )?;
         self.emit(TokenKind::Error, start)?;
@@ -894,9 +889,7 @@ impl<'source> Lexer<'source, '_, '_> {
             Span::new(start, self.position),
             format_args!("{message}"),
         )?;
-        self.emit(TokenKind::Error, start)?;
-
-        Ok(())
+        self.emit(TokenKind::Error, start)
     }
 
     fn invalid_character(&mut self, start: u32, character: char) -> Result<(), CompilerError> {
@@ -917,9 +910,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 format_args!("`{character}` is not part of Wizzy's syntax"),
             )?;
         }
-        self.emit(TokenKind::Error, start)?;
-
-        Ok(())
+        self.emit(TokenKind::Error, start)
     }
 
     fn error_span(
@@ -965,8 +956,14 @@ impl<'source> Lexer<'source, '_, '_> {
                 continue;
             }
             let leading = scan::indentation(self.meter, line)? as u32;
-            self.error_span("multiline-string-indent", Span::new(start, start + leading.max(1)),
-                format_args!("every nonblank line in a triple-quoted string must begin with the closing delimiter's indentation"))?;
+            self.error_span(
+                "multiline-string-indent",
+                Span::new(start, start + leading.max(1)),
+                format_args!(
+                    "every nonblank line in a triple-quoted string must begin with \
+                     the closing delimiter's indentation"
+                ),
+            )?;
         }
         Ok(())
     }
@@ -1043,11 +1040,10 @@ impl<'source> Lexer<'source, '_, '_> {
                 Span::new(start, self.position),
                 format_args!(
                     "U+{uppercase} is not a character: the largest is U+10FFFF, and \
-                             U+D800 to U+DFFF are halves of a surrogate pair"
+                     U+D800 to U+DFFF are halves of a surrogate pair"
                 ),
             )?;
         }
-
         Ok(())
     }
 
@@ -1134,15 +1130,23 @@ impl<'source> Lexer<'source, '_, '_> {
                 "no-loop-labels",
                 span,
                 format_args!(
-                    "`{}` takes no label: it applies to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops",
-                    if kind == TokenKind::Break { "break" } else { "continue" }
+                    "`{}` takes no label: it applies to the nearest loop, and \
+                     leaving an outer loop is a `return` from a function that \
+                     holds the loops",
+                    if kind == TokenKind::Break {
+                        "break"
+                    } else {
+                        "continue"
+                    }
                 ),
             )?,
             None => self.error_span(
                 "no-loop-labels",
                 span,
                 format_args!(
-                    "Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops"
+                    "Wizzy has no loop labels: `break` and `continue` apply to the \
+                     nearest loop, and leaving an outer loop is a `return` from a \
+                     function that holds the loops"
                 ),
             )?,
         }
@@ -1182,8 +1186,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 format_args!("`0{prefix}` needs at least one {what} digit after it"),
             )?;
         }
-        self.emit(TokenKind::Int, start)?;
-        Ok(())
+        self.emit(TokenKind::Int, start)
     }
 
     fn digits(&mut self) -> Result<(), CompilerError> {

@@ -48,7 +48,10 @@ impl Parser<'_, '_, '_> {
         if self.at(T::Pub)? {
             self.error_here(
                 "pub-conformance",
-                format_args!("a conformance has no visibility: it holds wherever its type and interface can be named"),
+                format_args!(
+                    "a conformance has no visibility: it holds wherever its type \
+                     and interface can be named"
+                ),
             )?;
             self.advance()?;
         }
@@ -78,7 +81,10 @@ impl Parser<'_, '_, '_> {
             } else {
                 self.error_here(
                     "expected-implementation",
-                    format_args!("a `conform` block holds the functions that implement its interface's requirements"),
+                    format_args!(
+                        "a `conform` block holds the functions that implement its \
+                         interface's requirements"
+                    ),
                 )?;
                 self.sync_to_member()?;
             }
@@ -221,7 +227,10 @@ impl Parser<'_, '_, '_> {
             _ => {
                 self.error_here(
                     "expected-item",
-                    format_args!("expected an item: `import`, `struct`, `enum`, `interface`, `conform`, `fn`, `let`, or `test`"),
+                    format_args!(
+                        "expected an item: `import`, `struct`, `enum`, `interface`, \
+                         `conform`, `fn`, `let`, or `test`"
+                    ),
                 )?;
                 self.sync_to_newline()?;
             }
@@ -375,7 +384,8 @@ impl Parser<'_, '_, '_> {
                 "no-glob-imports",
                 span,
                 format_args!(
-                    "Wizzy has no glob imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+                    "Wizzy has no glob imports: import the module and qualify what \
+                     it declares, `import std.fs` and then `fs.read_text(path)`"
                 ),
             )?
         } else {
@@ -383,7 +393,9 @@ impl Parser<'_, '_, '_> {
                 "no-glob-imports",
                 span,
                 format_args!(
-                    "Wizzy has no selective imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+                    "Wizzy has no selective imports: import the module and qualify \
+                     what it declares, `import std.fs` and then \
+                     `fs.read_text(path)`"
                 ),
             )?
         };

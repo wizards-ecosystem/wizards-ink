@@ -145,8 +145,7 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         self.expect(closer)?;
         self.restore_newlines(delimited.saved_newlines)?;
-        work.emit(self.close(delimited.mark, kind)?)?;
-        Ok(())
+        work.emit(self.close(delimited.mark, kind)?)
     }
 
     fn start_rule(&mut self, rule: Rule, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {

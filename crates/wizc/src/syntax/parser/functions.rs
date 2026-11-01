@@ -137,10 +137,13 @@ impl Parser<'_, '_, '_> {
             let name = self.current_span()?;
             self.expect(T::Ident)?;
             let diagnostic = self.meter.diagnostic(
-                        "local-named-function",
-                        Span::new(start.start, name.end),
-                        format_args!("named functions are declared at module scope; a local function value uses `let name = fn(...) {{ ... }}`"),
-                    )?;
+                "local-named-function",
+                Span::new(start.start, name.end),
+                format_args!(
+                    "named functions are declared at module scope; a local \
+                     function value uses `let name = fn(...) {{ ... }}`"
+                ),
+            )?;
             self.push_diagnostic(diagnostic)?;
         } else if !self.operator_name()? {
             self.expect(T::Ident)?;
@@ -152,9 +155,7 @@ impl Parser<'_, '_, '_> {
             Step::Function(Frame::Body),
             Step::Parse(Rule::Block),
             Step::Close(mark, if rejected { RejectedFunction } else { FnItem }),
-        ])?;
-
-        Ok(())
+        ])
     }
 
     fn at_read_mode(&self) -> Result<bool, CompilerError> {
@@ -216,7 +217,9 @@ impl Parser<'_, '_, '_> {
             "no-operator-overloading",
             Span::new(start, self.previous_token_end()?),
             format_args!(
-                "Wizzy has no operator overloading: operators are built in and never run user code, so name the function, `fn plus(a: Vector, b: Vector)`, and call it as `a.plus(b)`"
+                "Wizzy has no operator overloading: operators are built in and \
+                 never run user code, so name the function, `fn plus(a: \
+                 Vector, b: Vector)`, and call it as `a.plus(b)`"
             ),
         )?;
         self.push_diagnostic(diagnostic)?;

@@ -147,8 +147,7 @@ impl Parser<'_, '_, '_> {
 
     fn signed_int(&mut self) -> Result<(), CompilerError> {
         self.eat(T::Minus)?;
-        self.expect(T::Int)?;
-        Ok(())
+        self.expect(T::Int)
     }
 
     fn open_pattern_list(

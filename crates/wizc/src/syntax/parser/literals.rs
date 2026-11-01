@@ -51,7 +51,6 @@ impl Parser<'_, '_, '_> {
             Frame::ParenthesizedNext { delimited, tuple } => {
                 self.parenthesized_next(delimited, tuple, work)?;
             }
-
             Frame::Collection => self.collection(work)?,
             Frame::CollectionFirst(delimited) => self.collection_first(delimited, work)?,
             Frame::ListNext(delimited) => self.list_next(delimited, work)?,
@@ -91,7 +90,6 @@ impl Parser<'_, '_, '_> {
             Frame::StringAfterHole { mark, rejected } => {
                 self.string_after_hole(mark, rejected, work)?;
             }
-
             Frame::Hole {
                 mark,
                 brace,
@@ -142,7 +140,6 @@ impl Parser<'_, '_, '_> {
                 }),
             ])?;
         }
-
         Ok(())
     }
 
@@ -169,9 +166,7 @@ impl Parser<'_, '_, '_> {
             T::RParen,
             if tuple { TupleExpr } else { ParenExpr },
             work,
-        )?;
-
-        Ok(())
+        )
     }
 
     fn collection(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
@@ -193,7 +188,6 @@ impl Parser<'_, '_, '_> {
                 Step::Literal(Frame::CollectionFirst(delimited)),
             ])?;
         }
-
         Ok(())
     }
 
@@ -215,7 +209,6 @@ impl Parser<'_, '_, '_> {
         } else {
             work.push(Step::Literal(Frame::ListNext(delimited)))?;
         }
-
         Ok(())
     }
 
@@ -235,9 +228,7 @@ impl Parser<'_, '_, '_> {
                 return Ok(());
             }
         }
-        self.end_delimited(delimited, T::RBracket, ListExpr, work)?;
-
-        Ok(())
+        self.end_delimited(delimited, T::RBracket, ListExpr, work)
     }
 
     fn map_next(
@@ -258,9 +249,7 @@ impl Parser<'_, '_, '_> {
                 return Ok(());
             }
         }
-        self.end_delimited(delimited, T::RBracket, MapExpr, work)?;
-
-        Ok(())
+        self.end_delimited(delimited, T::RBracket, MapExpr, work)
     }
 
     fn argument_next(
@@ -303,7 +292,6 @@ impl Parser<'_, '_, '_> {
         } else {
             work.push(Step::Parse(Rule::Expression(0)))?;
         }
-
         Ok(())
     }
 
@@ -372,9 +360,7 @@ impl Parser<'_, '_, '_> {
                     ..
                 }
             );
-        work.push(Step::Literal(Frame::StringNext { mark, rejected }))?;
-
-        Ok(())
+        work.push(Step::Literal(Frame::StringNext { mark, rejected }))
     }
 
     fn hole_end(
@@ -406,9 +392,7 @@ impl Parser<'_, '_, '_> {
             } else {
                 StringHole
             },
-        )?)?;
-
-        Ok(())
+        )?)
     }
 
     fn skip_keyless_map(

@@ -48,7 +48,11 @@ impl Parser<'_, '_, '_> {
                 }
                 if self.at(T::QuestionQuestion)? {
                     self.error_here(
-                        "optional-type-nesting",format_args!("`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`"),
+                        "optional-type-nesting",
+                        format_args!(
+                            "`??` is the or-else operator, not two optional-type suffixes: \
+                             write the outer layer as `Option<T?>`"
+                        ),
                     )?;
                     self.advance()?;
                 }
@@ -162,14 +166,22 @@ impl Parser<'_, '_, '_> {
         let mark = self.open()?;
         if self.at(T::Star)? {
             self.error_here(
-                            "no-pointers",
-                            format_args!("Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)"),
-                        )?;
+                "no-pointers",
+                format_args!(
+                    "Wizzy has no pointer types: a parameter the function changes \
+                     is written `name: inout T`, and foreign memory stays behind a \
+                     component boundary or a generated native binding (ADR-0128)"
+                ),
+            )?;
         } else {
             self.error_here(
-                            "no-pointers",
-                            format_args!("Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself"),
-                        )?;
+                "no-pointers",
+                format_args!(
+                    "Wizzy has no reference types: a parameter the function \
+                     changes is written `name: inout T`, and every other value is \
+                     passed as itself"
+                ),
+            )?;
         }
         self.advance()?;
         while matches!(self.nth(0)?, T::Star | T::Amp)
@@ -183,8 +195,6 @@ impl Parser<'_, '_, '_> {
         {
             self.advance()?;
         }
-        work.schedule([Step::Parse(Rule::Type), Step::Close(mark, ErrorTree)])?;
-
-        Ok(())
+        work.schedule([Step::Parse(Rule::Type), Step::Close(mark, ErrorTree)])
     }
 }

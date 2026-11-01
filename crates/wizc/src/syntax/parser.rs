@@ -267,8 +267,7 @@ impl<'source> Parser<'source, '_, '_> {
         if self.reported_too_deep {
             return Ok(());
         }
-        self.error_here("expected", format_args!("expected {}", token_name(kind)))?;
-        Ok(())
+        self.error_here("expected", format_args!("expected {}", token_name(kind)))
     }
 
     fn skip_newlines(&mut self) -> Result<(), CompilerError> {
@@ -409,7 +408,8 @@ impl<'source> Parser<'source, '_, '_> {
                 "keyword-name",
                 self.current_span()?,
                 format_args!(
-                    "`{text}` is a keyword and cannot be used as a name: ADR-0133 took it for interfaces at M1"
+                    "`{text}` is a keyword and cannot be used as a name: ADR-0133 \
+                     took it for interfaces at M1"
                 ),
             );
         }

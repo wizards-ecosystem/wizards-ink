@@ -112,7 +112,6 @@ impl Parser<'_, '_, '_> {
             {
                 self.not_word(work)?;
             }
-
             T::Amp if self.raw_pointer_ahead()? => self.raw_pointer_expression(work)?,
             T::Star => self.dereference(work)?,
             T::Loop | T::While | T::For => self.loop_as_value(work)?,
@@ -152,7 +151,6 @@ impl Parser<'_, '_, '_> {
             T::Reserved | T::Opaque | T::Interface | T::Conform => {
                 self.reserved_expression(work)?;
             }
-
             T::Return | T::Break | T::Continue => {
                 work.push(Step::Statement(statements::Frame::Jump))?;
             }
@@ -222,46 +220,49 @@ impl Parser<'_, '_, '_> {
         self.advance()?;
         let operand = self.current_span()?;
         self.word_operator(span, "!", Span::new(span.start, operand.start))?;
-        Self::unary_operand(mark, work)?;
-
-        Ok(())
+        Self::unary_operand(mark, work)
     }
 
     fn raw_pointer_expression(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.error_here(
-                    "no-pointers",
-                    format_args!("Wizzy has no raw pointer expressions: pass a value itself, or pass `&name` to a parameter declared `inout`"),
-                )?;
+            "no-pointers",
+            format_args!(
+                "Wizzy has no raw pointer expressions: pass a value itself, or \
+                 pass `&name` to a parameter declared `inout`"
+            ),
+        )?;
         self.advance()?;
         self.advance()?;
         self.advance()?;
-        Self::unary_operand(mark, work)?;
-
-        Ok(())
+        Self::unary_operand(mark, work)
     }
 
     fn dereference(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.error_here(
-                    "no-pointers",
-                    format_args!("Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`"),
-                )?;
+            "no-pointers",
+            format_args!(
+                "Wizzy has no pointers to dereference: a name holds its value, \
+                 and a function that changes its caller's value takes it \
+                 `inout`"
+            ),
+        )?;
         self.advance()?;
-        Self::unary_operand(mark, work)?;
-
-        Ok(())
+        Self::unary_operand(mark, work)
     }
 
     fn loop_as_value(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.error_here(
-                    "no-loop-values",
-                    format_args!("a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop"),
-                )?;
-        work.schedule([Step::Parse(Rule::Statement), Step::Close(mark, ErrorTree)])?;
-
-        Ok(())
+            "no-loop-values",
+            format_args!(
+                "a loop is a statement and has no value: assign a `var` \
+                 declared before the loop, or `return` the value from a \
+                 function that holds the loop"
+            ),
+        )?;
+        work.schedule([Step::Parse(Rule::Statement), Step::Close(mark, ErrorTree)])
     }
 
     fn try_or_spawn(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
@@ -288,7 +289,6 @@ impl Parser<'_, '_, '_> {
                 0
             })))?;
         }
-
         Ok(())
     }
 
@@ -302,9 +302,7 @@ impl Parser<'_, '_, '_> {
             )?;
         }
         self.advance()?;
-        Self::unary_operand(mark, work)?;
-
-        Ok(())
+        Self::unary_operand(mark, work)
     }
 
     fn reserved_expression(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
@@ -332,7 +330,6 @@ impl Parser<'_, '_, '_> {
                 },
             )?)?;
         }
-
         Ok(())
     }
 
@@ -357,8 +354,7 @@ impl Parser<'_, '_, '_> {
         work.emit(match chain.refused {
             Some(mark) => self.close(mark, ErrorTree)?,
             None => chain.left,
-        })?;
-        Ok(())
+        })
     }
 
     fn chain_mark(
@@ -393,9 +389,7 @@ impl Parser<'_, '_, '_> {
             Step::Expect(T::RBracket),
             Step::RestoreNewlines(saved),
             after_suffix(chain, mark, IndexExpr),
-        ])?;
-
-        Ok(())
+        ])
     }
 
     fn question_suffix(
@@ -415,7 +409,6 @@ impl Parser<'_, '_, '_> {
         if !self.at_eof()? && !is_closer(self.nth(0)?) {
             work.push(Step::Parse(Rule::Expression(0)))?;
         }
-
         Ok(())
     }
 
@@ -463,9 +456,7 @@ impl Parser<'_, '_, '_> {
                 kind,
                 comparison: is_comparison(token).then_some(token),
             }),
-        ])?;
-
-        Ok(())
+        ])
     }
 
     /// `and`, `or` or `not`, names everywhere else, refused only where they read as the operator.
@@ -480,7 +471,8 @@ impl Parser<'_, '_, '_> {
             "no-word-operators",
             word,
             format_args!(
-                "Wizzy writes `{text}` as `{canonical}`: the boolean operators are `&&`, `||` and `!`"
+                "Wizzy writes `{text}` as `{canonical}`: the boolean operators \
+                 are `&&`, `||` and `!`"
             ),
         )?;
         let replacement = self.meter.copy_text(canonical)?;

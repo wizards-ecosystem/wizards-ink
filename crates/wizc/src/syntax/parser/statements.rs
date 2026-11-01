@@ -119,7 +119,6 @@ impl Parser<'_, '_, '_> {
                 }),
             ])?;
         }
-
         Ok(())
     }
 
@@ -142,9 +141,7 @@ impl Parser<'_, '_, '_> {
                 self.advance()?;
             }
         }
-        work.push(Step::Statement(Frame::BlockNext(delimited)))?;
-
-        Ok(())
+        work.push(Step::Statement(Frame::BlockNext(delimited)))
     }
 
     fn statement_start(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
@@ -192,7 +189,6 @@ impl Parser<'_, '_, '_> {
                 ])?;
             }
         }
-
         Ok(())
     }
 
@@ -223,9 +219,7 @@ impl Parser<'_, '_, '_> {
             Step::Parse(Rule::Expression(0)),
             Step::Parse(Rule::Block),
             Step::Close(mark, ForStmt),
-        ])?;
-
-        Ok(())
+        ])
     }
 
     fn jump(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
@@ -254,9 +248,13 @@ impl Parser<'_, '_, '_> {
                 )?;
             } else {
                 self.error_here(
-                            "no-loop-values",
-                            format_args!("`break` carries no value: a loop is a statement, so assign a `var` declared before the loop, or `return` the value from a function that holds the loop"),
-                        )?;
+                    "no-loop-values",
+                    format_args!(
+                        "`break` carries no value: a loop is a statement, so assign a \
+                         `var` declared before the loop, or `return` the value from a \
+                         function that holds the loop"
+                    ),
+                )?;
             }
             let value = self.open()?;
             work.schedule([
@@ -264,7 +262,6 @@ impl Parser<'_, '_, '_> {
                 Step::Close(value, ErrorTree),
             ])?;
         }
-
         Ok(())
     }
 
@@ -282,7 +279,6 @@ impl Parser<'_, '_, '_> {
         } else {
             work.push(Step::Parse(Rule::Condition))?;
         }
-
         Ok(())
     }
 
@@ -301,7 +297,6 @@ impl Parser<'_, '_, '_> {
                 work.push(Step::Parse(Rule::Expression(0)))?;
             }
         }
-
         Ok(())
     }
 }
