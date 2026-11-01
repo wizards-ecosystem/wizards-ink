@@ -5,7 +5,7 @@ use crate::compiler_control::materialize::{append_text, copy_text};
 
 use super::{Budget, Buffer, FResult};
 
-pub(super) const INDENT: usize = 4;
+const INDENT: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct DocId(u32);
@@ -55,10 +55,8 @@ impl<'meter> Arena<'meter> {
     }
 
     pub(super) fn text(&mut self, text: impl AsRef<str>) -> FResult<DocId> {
-        Ok({
-            let text = copy_text(self.meter, text.as_ref())?;
-            self.push(Node::Text(text), false)?
-        })
+        let text = copy_text(self.meter, text.as_ref())?;
+        self.push(Node::Text(text), false)
     }
 
     pub(super) fn verbatim_block(&mut self, text: String) -> FResult<DocId> {
@@ -98,196 +96,137 @@ impl<'meter> Arena<'meter> {
     }
 
     pub(super) fn concat(&mut self, parts: Buffer<DocId>) -> FResult<DocId> {
-        Ok({
-            if parts.len() == 1 {
-                return Ok(parts[0]);
+        if parts.len() == 1 {
+            return Ok(parts[0]);
+        }
+        let mut must_break = false;
+        for part in parts.iter() {
+            self.meter.work(1)?;
+            if self.must_break(*part) {
+                must_break = true;
+                break;
             }
-            let mut must_break = false;
-            for part in parts.iter() {
-                self.meter.work(1)?;
-                if self.must_break(*part) {
-                    must_break = true;
-                    break;
-                }
-            }
-            self.push(Node::Concat(parts), must_break)?
-        })
+        }
+        self.push(Node::Concat(parts), must_break)
     }
 
     pub(super) fn indent(&mut self, inner: DocId) -> FResult<DocId> {
-        Ok({
-            let must_break = self.must_break(inner);
-            self.push(Node::Indent(inner), must_break)?
-        })
+        let must_break = self.must_break(inner);
+        self.push(Node::Indent(inner), must_break)
     }
 
     pub(super) fn group(&mut self, inner: DocId) -> FResult<DocId> {
-        Ok({
-            let must_break = self.must_break(inner);
-            self.push(Node::Group(inner), must_break)?
-        })
+        let must_break = self.must_break(inner);
+        self.push(Node::Group(inner), must_break)
     }
 
     pub(super) fn render(&self, root: DocId, width: usize) -> FResult<String> {
-        Ok({
-            #[cfg(feature = "stack-profile")]
-            crate::stack_profile::sample("fmt.render");
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("fmt.render");
+        self.meter.work(1)?;
+        let mut output = Output {
+            meter: self.meter,
+            text: String::new(),
+            capacity: 0,
+            column: 0,
+        };
+        self.meter.nodes(1)?;
+        let mut stack: Buffer<Frame> = Buffer::from_iter(
+            self.meter,
+            [Frame {
+                indent: 0,
+                mode: Mode::Break,
+                doc: root,
+            }],
+        )?;
+        while !stack.is_empty() {
             self.meter.work(1)?;
-            let mut rendered = String::new();
-            let mut capacity = 0;
-            let mut column = 0usize;
-            self.meter.nodes(1)?;
-            let mut stack: Buffer<(usize, Mode, DocId)> =
-                Buffer::from_iter(self.meter, [(0, Mode::Break, root)])?;
-            while !stack.is_empty() {
-                self.meter.work(1)?;
-                let (indent, mode, id) = stack.pop().expect("a render frame");
-                match &self.nodes[id.0 as usize] {
-                    Node::Text(text) => {
-                        append_text(self.meter, &mut rendered, &mut capacity, text)?;
-                        column += width_of(self.meter, text)?;
-                    }
-                    Node::VerbatimBlock(text) => {
-                        append_text(self.meter, &mut rendered, &mut capacity, text)?;
-                        column = last_width(self.meter, text)?;
-                    }
-                    Node::Line => {
-                        if mode == Mode::Flat {
-                            append_text(self.meter, &mut rendered, &mut capacity, " ")?;
-                            column += 1;
-                        } else {
-                            // The indent is this node's: a `}` sits a level out from a comment that ended the line.
-                            trim_spaces(self.meter, &mut rendered)?;
-                            if rendered.is_empty() || ends_with(self.meter, &rendered, b'\n')? {
-                                for _ in 0..indent {
-                                    self.meter.work(1)?;
-                                    append_text(self.meter, &mut rendered, &mut capacity, " ")?;
-                                }
-                                column = indent;
-                            } else {
-                                newline(
-                                    self.meter,
-                                    &mut rendered,
-                                    &mut capacity,
-                                    indent,
-                                    &mut column,
-                                )?;
-                            }
-                        }
-                    }
-                    Node::SoftLine => {
-                        if mode == Mode::Break {
-                            newline(
-                                self.meter,
-                                &mut rendered,
-                                &mut capacity,
-                                indent,
-                                &mut column,
-                            )?;
-                        }
-                    }
-                    Node::HardLine => {
-                        trim_spaces(self.meter, &mut rendered)?;
-                        if rendered.is_empty() || ends_with(self.meter, &rendered, b'\n')? {
-                            for _ in 0..indent {
-                                self.meter.work(1)?;
-                                append_text(self.meter, &mut rendered, &mut capacity, " ")?;
-                            }
-                            column = indent;
-                        } else {
-                            newline(
-                                self.meter,
-                                &mut rendered,
-                                &mut capacity,
-                                indent,
-                                &mut column,
-                            )?;
-                        }
-                    }
-                    Node::BreakParent => {}
-                    Node::SoftSpace => {
-                        if column > indent && !ends_with(self.meter, &rendered, b' ')? {
-                            append_text(self.meter, &mut rendered, &mut capacity, " ")?;
-                            column += 1;
-                        }
-                    }
-                    Node::Blank => {
-                        trim_spaces(self.meter, &mut rendered)?;
-                        if !rendered.is_empty() && !ends_with(self.meter, &rendered, b'\n')? {
-                            append_text(self.meter, &mut rendered, &mut capacity, "\n")?;
-                        }
-                        append_text(self.meter, &mut rendered, &mut capacity, "\n")?;
-                        for _ in 0..indent {
-                            self.meter.work(1)?;
-                            append_text(self.meter, &mut rendered, &mut capacity, " ")?;
-                        }
-                        column = indent;
-                    }
-                    Node::IfBreak(broken, flat) => {
-                        let text = if mode == Mode::Break { broken } else { flat };
-                        append_text(self.meter, &mut rendered, &mut capacity, text)?;
-                        column += width_of(self.meter, text)?;
-                    }
-                    Node::Concat(ids) => {
-                        for id in ids.iter().rev() {
-                            self.meter.work(1)?;
-                            stack.push_record(self.meter, (indent, mode, *id))?;
-                        }
-                    }
-                    Node::Indent(inner) => {
-                        stack.push_record(self.meter, (indent + INDENT, mode, *inner))?
-                    }
-                    Node::Group(inner) => {
-                        let mode = if self.must_break(id) {
-                            Mode::Break
-                        } else if self.fits(
-                            width as i64 - column as i64,
-                            (indent, Mode::Flat, *inner),
-                            &stack,
-                        )? {
-                            Mode::Flat
-                        } else {
-                            Mode::Break
-                        };
-                        stack.push_record(self.meter, (indent, mode, *inner))?;
+            let Frame { indent, mode, doc } = stack.pop().expect("a render frame");
+            match &self.nodes[doc.0 as usize] {
+                Node::Text(text) => {
+                    output.append(text)?;
+                    output.column += width_of(self.meter, text)?;
+                }
+                Node::VerbatimBlock(text) => {
+                    output.append(text)?;
+                    output.column = last_width(self.meter, text)?;
+                }
+                Node::Line if mode == Mode::Flat => {
+                    output.append(" ")?;
+                    output.column += 1;
+                }
+                Node::Line | Node::HardLine => output.end_line(indent)?,
+                Node::SoftLine => {
+                    if mode == Mode::Break {
+                        output.newline(indent)?;
                     }
                 }
+                Node::Blank => output.blank_line(indent)?,
+                Node::BreakParent => {}
+                Node::SoftSpace => output.soft_space(indent)?,
+                Node::IfBreak(broken, flat) => {
+                    let text = if mode == Mode::Break { broken } else { flat };
+                    output.append(text)?;
+                    output.column += width_of(self.meter, text)?;
+                }
+                Node::Concat(parts) => {
+                    for part in parts.iter().rev() {
+                        self.meter.work(1)?;
+                        stack.push_record(
+                            self.meter,
+                            Frame {
+                                indent,
+                                mode,
+                                doc: *part,
+                            },
+                        )?;
+                    }
+                }
+                Node::Indent(inner) => stack.push_record(
+                    self.meter,
+                    Frame {
+                        indent: indent + INDENT,
+                        mode,
+                        doc: *inner,
+                    },
+                )?,
+                Node::Group(inner) => {
+                    let flat = Frame {
+                        indent,
+                        mode: Mode::Flat,
+                        doc: *inner,
+                    };
+                    let mode = if self.must_break(doc) {
+                        Mode::Break
+                    } else if self.fits(width as i64 - output.column as i64, flat, &stack)? {
+                        Mode::Flat
+                    } else {
+                        Mode::Break
+                    };
+                    stack.push_record(self.meter, Frame { mode, ..flat })?;
+                }
             }
-            trim_spaces(self.meter, &mut rendered)?;
-            while ends_with(self.meter, &rendered, b'\n')? {
-                self.meter.work(1)?;
-                rendered.pop();
-            }
-            append_text(self.meter, &mut rendered, &mut capacity, "\n")?;
-            rendered
-        })
+        }
+        output.finish()
     }
 
     fn push(&mut self, node: Node, must_break: bool) -> FResult<DocId> {
-        Ok({
-            self.meter.nodes(1)?;
-            let index = u32::try_from(self.nodes.len()).map_err(|_| self.meter.overflow_error())?;
-            let required = self
-                .nodes
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| self.meter.overflow_error())?;
-            self.nodes.reserve(self.meter, required)?;
-            self.must_break.reserve(self.meter, required)?;
-            self.nodes.push(self.meter, node)?;
-            self.must_break.push(self.meter, must_break)?;
-            DocId(index)
-        })
+        self.meter.nodes(1)?;
+        let index = u32::try_from(self.nodes.len()).map_err(|_| self.meter.overflow_error())?;
+        let required = self
+            .nodes
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.nodes.reserve(self.meter, required)?;
+        self.must_break.reserve(self.meter, required)?;
+        self.nodes.push(self.meter, node)?;
+        self.must_break.push(self.meter, must_break)?;
+        Ok(DocId(index))
     }
 
-    /// Whether `start` (and everything after it up to the next real break)
-    /// fits in `remaining` columns.
-    fn fits(
-        &self,
-        mut remaining: i64,
-        start: (usize, Mode, DocId),
-        rest: &[(usize, Mode, DocId)],
-    ) -> FResult<bool> {
+    /// Whether `start`, and everything up to the next real break, fits in `remaining` columns.
+    fn fits(&self, mut remaining: i64, start: Frame, rest: &[Frame]) -> FResult<bool> {
         self.meter.nodes(1)?;
         let mut work = Buffer::from_iter(self.meter, [start])?;
         let mut rest_left = rest.len();
@@ -296,8 +235,8 @@ impl<'meter> Arena<'meter> {
             if remaining < 0 {
                 return Ok(false);
             }
-            let (indent, mode, id) = match work.pop() {
-                Some(item) => item,
+            let Frame { indent, mode, doc } = match work.pop() {
+                Some(frame) => frame,
                 None => {
                     if rest_left == 0 {
                         return Ok(true);
@@ -306,54 +245,136 @@ impl<'meter> Arena<'meter> {
                     rest[rest_left]
                 }
             };
-            match &self.nodes[id.0 as usize] {
+            match &self.nodes[doc.0 as usize] {
                 Node::Text(text) => remaining -= width_of(self.meter, text)? as i64,
                 Node::VerbatimBlock(_) => return Ok(true),
-                Node::Line => {
-                    if mode == Mode::Break {
-                        return Ok(true);
-                    }
-                    remaining -= 1;
-                }
-                Node::SoftLine => {
-                    if mode == Mode::Break {
-                        return Ok(true);
-                    }
-                }
+                Node::Line | Node::SoftLine if mode == Mode::Break => return Ok(true),
+                Node::Line => remaining -= 1,
+                Node::SoftLine => {}
                 Node::HardLine | Node::Blank => return Ok(true),
                 Node::BreakParent => {}
                 Node::SoftSpace => remaining -= 1,
-
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
                     remaining -= width_of(self.meter, text)? as i64;
                 }
-                Node::Concat(ids) => {
-                    for id in ids.iter().rev() {
+                Node::Concat(parts) => {
+                    for part in parts.iter().rev() {
                         self.meter.work(1)?;
-                        work.push_record(self.meter, (indent, mode, *id))?;
+                        work.push_record(
+                            self.meter,
+                            Frame {
+                                indent,
+                                mode,
+                                doc: *part,
+                            },
+                        )?;
                     }
                 }
-                Node::Indent(inner) => {
-                    work.push_record(self.meter, (indent + INDENT, mode, *inner))?
-                }
+                Node::Indent(inner) => work.push_record(
+                    self.meter,
+                    Frame {
+                        indent: indent + INDENT,
+                        mode,
+                        doc: *inner,
+                    },
+                )?,
                 Node::Group(inner) => {
-                    let mode = if self.must_break(id) {
+                    let mode = if self.must_break(doc) {
                         Mode::Break
                     } else {
                         mode
                     };
-                    work.push_record(self.meter, (indent, mode, *inner))?;
+                    work.push_record(
+                        self.meter,
+                        Frame {
+                            indent,
+                            mode,
+                            doc: *inner,
+                        },
+                    )?;
                 }
             }
         }
     }
 }
 
+#[derive(Clone, Copy)]
+struct Frame {
+    indent: usize,
+    mode: Mode,
+    doc: DocId,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
     Flat,
     Break,
+}
+
+struct Output<'meter> {
+    meter: &'meter dyn Budget,
+    text: String,
+    capacity: u64,
+    column: usize,
+}
+
+impl Output<'_> {
+    fn append(&mut self, text: &str) -> FResult<()> {
+        append_text(self.meter, &mut self.text, &mut self.capacity, text)
+    }
+
+    fn indent_to(&mut self, indent: usize) -> FResult<()> {
+        for _ in 0..indent {
+            self.meter.work(1)?;
+            self.append(" ")?;
+        }
+        self.column = indent;
+        Ok(())
+    }
+
+    fn newline(&mut self, indent: usize) -> FResult<()> {
+        trim_spaces(self.meter, &mut self.text)?;
+        self.append("\n")?;
+        self.indent_to(indent)
+    }
+
+    // The indent is this node's: a `}` sits a level out from a comment that ended the line.
+    fn end_line(&mut self, indent: usize) -> FResult<()> {
+        trim_spaces(self.meter, &mut self.text)?;
+        if self.text.is_empty() || ends_with(self.meter, &self.text, b'\n')? {
+            self.indent_to(indent)
+        } else {
+            self.newline(indent)
+        }
+    }
+
+    fn blank_line(&mut self, indent: usize) -> FResult<()> {
+        trim_spaces(self.meter, &mut self.text)?;
+        if !self.text.is_empty() && !ends_with(self.meter, &self.text, b'\n')? {
+            self.append("\n")?;
+        }
+        self.append("\n")?;
+        self.indent_to(indent)
+    }
+
+    fn soft_space(&mut self, indent: usize) -> FResult<()> {
+        if self.column > indent && !ends_with(self.meter, &self.text, b' ')? {
+            self.append(" ")?;
+            self.column += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> FResult<String> {
+        trim_spaces(self.meter, &mut self.text)?;
+        while ends_with(self.meter, &self.text, b'\n')? {
+            self.meter.work(1)?;
+            self.text.pop();
+        }
+        self.append("\n")?;
+        Ok(self.text)
+    }
 }
 
 /// The terminal columns of `text` (UAX #11): a CJK ideograph takes two and a combining mark none.
@@ -376,10 +397,10 @@ fn last_width(budget: &dyn Budget, text: &str) -> FResult<usize> {
     width_of(budget, &text[start..])
 }
 
-fn trim_spaces(budget: &dyn Budget, rendered: &mut String) -> FResult<()> {
-    while ends_with(budget, rendered, b' ')? {
+fn trim_spaces(budget: &dyn Budget, text: &mut String) -> FResult<()> {
+    while ends_with(budget, text, b' ')? {
         budget.work(1)?;
-        rendered.pop();
+        text.pop();
     }
     Ok(())
 }
@@ -391,23 +412,6 @@ fn ends_with(budget: &dyn Budget, text: &str, byte: u8) -> FResult<bool> {
     }
     budget.work(1)?;
     Ok(text.as_bytes()[text.len() - 1] == byte)
-}
-
-fn newline(
-    budget: &dyn Budget,
-    rendered: &mut String,
-    capacity: &mut u64,
-    indent: usize,
-    column: &mut usize,
-) -> FResult<()> {
-    trim_spaces(budget, rendered)?;
-    append_text(budget, rendered, capacity, "\n")?;
-    for _ in 0..indent {
-        budget.work(1)?;
-        append_text(budget, rendered, capacity, " ")?;
-    }
-    *column = indent;
-    Ok(())
 }
 
 #[cfg(test)]

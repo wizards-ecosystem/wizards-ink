@@ -1,4 +1,8 @@
-use super::*;
+use crate::compiler_control::materialize::{Budget, append_text, text_eq};
+use crate::db::phase::scan;
+
+use super::FResult;
+use super::buffer::Buffer;
 
 pub(super) fn normalize_line_endings(budget: &dyn Budget, text: &str) -> FResult<String> {
     let mut output = String::new();

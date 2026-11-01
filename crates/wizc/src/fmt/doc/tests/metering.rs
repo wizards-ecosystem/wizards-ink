@@ -1,8 +1,7 @@
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerUsage,
 };
-
-use super::super::*;
+use crate::fmt::doc::*;
 
 fn empty(budget: &dyn Budget) -> FResult<String> {
     let mut arena = Arena::new(budget);

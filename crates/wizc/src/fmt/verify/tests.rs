@@ -1,7 +1,8 @@
 use super::*;
 
 use crate::api::RetireWithRequest;
-use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
+use crate::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
+use crate::diagnostics::Diagnostic;
 
 fn unstable(request: &CompilerRequest) -> Result<Vec<Diagnostic>, FormatError> {
     let source = "fn main() {}\n";
@@ -12,12 +13,16 @@ fn unstable(request: &CompilerRequest) -> Result<Vec<Diagnostic>, FormatError> {
     let output_parsed = crate::syntax::parse(output).unwrap();
     match verify(
         request.control(),
-        source,
-        &source_lexed,
-        &source_parsed,
-        output,
-        &output_lexed,
-        &output_parsed,
+        &ParsedText {
+            source,
+            lexed: &source_lexed,
+            parsed: &source_parsed,
+        },
+        &ParsedText {
+            source: output,
+            lexed: &output_lexed,
+            parsed: &output_parsed,
+        },
     ) {
         Err(FormatError::Diagnostics(diagnostics)) => Ok(diagnostics),
         Err(error) => Err(error),
