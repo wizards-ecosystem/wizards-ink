@@ -431,7 +431,7 @@ pub(super) fn diagnostic_publications<'diagnostics>(
     if !by_file.is_empty() {
         charge_diagnostic_publications_retirement_walk(request, &publications)?;
         request.work(1)?;
-        let unowned = by_file.keys().next().ok_or_else(|| {
+        let unowned = by_file.keys().min().ok_or_else(|| {
             request_error(request, format_args!("diagnostic file group is missing"))
         })?;
         return Err(request_error(
