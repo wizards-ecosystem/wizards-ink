@@ -258,7 +258,7 @@ impl World {
             self.storage
                 .fn_sites
                 .prepare(meter, &mut self.fn_sites, &staged.fn_sites)?;
-        staged.effects.prepare(&mut self.effects, meter)?;
+        staged.effects.prepare(meter, &mut self.effects)?;
         prepare_staged_retirement(meter, &staged)?;
         meter.work(1)?;
         let prepared_trait_tables = self.prepare_unsettle_trait_tables_with(meter)?;
@@ -666,7 +666,7 @@ fn declare_effect<M: Policy>(
         }
         meter.append(&mut path, &mut capacity, &name.text)?;
     }
-    let outcome = effects.declare_for(base, meter, &path, (module, def.public))?;
+    let outcome = effects.declare_for(meter, base, &path, (module, def.public))?;
     meter.work(1)?;
     if outcome.is_none() {
         meter.staged_diagnostic(

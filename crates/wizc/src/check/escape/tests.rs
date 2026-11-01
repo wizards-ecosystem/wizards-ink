@@ -50,7 +50,7 @@ fn deep_direct_calls_escape_only_across_a_closure_or_task_boundary() {
         for (expr, expected) in [(body, false), (closure, true), (spawn, true)] {
             let mut walk = Walk {
                 budget: &budget,
-                module: &module,
+                ast: &module,
                 name: "callback",
                 escapes: false,
             };
@@ -88,7 +88,7 @@ fn deep_shadowing_patterns_still_make_a_parameter_escape() {
         }
         let walk = Walk {
             budget: &budget,
-            module: &module,
+            ast: &module,
             name: "callback",
             escapes: false,
         };

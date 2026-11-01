@@ -181,7 +181,7 @@ fn expr(module: &mut ast::Module, kind: ExprKind) -> ExprId {
 fn walk(budget: &dyn Budget, module: &ast::Module, body: ExprId) -> Result<bool, CompilerError> {
     let mut walk = Walk {
         budget,
-        module,
+        ast: module,
         name: "x",
         escapes: false,
     };
@@ -319,7 +319,7 @@ fn early_shadowing_retires_pending_patterns_and_growth_retains_capacity() {
     let exact = control(27, 224);
     let walker = Walk {
         budget: &exact,
-        module: &module,
+        ast: &module,
         name: "x",
         escapes: false,
     };

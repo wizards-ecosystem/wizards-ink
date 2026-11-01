@@ -15,7 +15,7 @@ use crate::compiler_control::{CompilerError, logical_capacity_growth};
 use crate::diagnostics::Diagnostic;
 
 use super::summary::OrderedSet;
-use super::walker::{Outcome, Position, WalkInputs, Walker};
+use super::walker::{Outcome, Position, Walk, WalkInputs};
 use super::{
     BodyEffects, EffectAnalysis, FnEffects, SlotEffects, module_ast, tables_mut, tables_of, verify,
 };
@@ -89,12 +89,12 @@ impl<'input> Inputs<'input> {
         analysis: &'input EffectAnalysis,
         report: bool,
         slots: SlotEffects,
-    ) -> Result<Walker<'input>, CompilerError> {
-        Walker::new(
+    ) -> Result<Walk<'input>, CompilerError> {
+        Walk::new(
             WalkInputs {
                 budget: self.budget,
                 world: self.world,
-                module: module_ast(self.modules, module),
+                ast: module_ast(self.modules, module),
                 analysis,
                 tables: tables_of(tables, module),
                 program: tables,
@@ -1102,7 +1102,7 @@ fn copy_dependencies(
     Ok(output)
 }
 
-fn retire_effects(budget: &dyn Budget, effects: FnEffects) -> Result<(), CompilerError> {
+pub(super) fn retire_effects(budget: &dyn Budget, effects: FnEffects) -> Result<(), CompilerError> {
     budget.work(effects.retirement_work_in(budget)?)?;
     Ok(())
 }

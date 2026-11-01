@@ -14,7 +14,7 @@ use super::transaction::retire::{Publication, Transferred, prepare_transfer, sca
 
 struct Walk<'budget> {
     budget: &'budget dyn Budget,
-    module: &'budget ast::Module,
+    ast: &'budget ast::Module,
     name: &'budget str,
     escapes: bool,
 }
@@ -25,7 +25,7 @@ impl Walk<'_> {
         pending.push(|| pat)?;
         while let Some(pat) = pending.pop()? {
             self.budget.work(1)?;
-            match &self.module.pat(pat).kind {
+            match &self.ast.pat(pat).kind {
                 PatKind::Path { segments, args } => {
                     if segments.len() == 1
                         && args.is_none()
@@ -129,7 +129,7 @@ impl Walk<'_> {
         pending: &mut Pending<'_, Step>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
-        match &self.module.expr(expr).kind {
+        match &self.ast.expr(expr).kind {
             ExprKind::Name(name) => self.escapes = text_eq(self.budget, name, self.name)?,
             ExprKind::Call { callee, args, .. } => self.call(*callee, args, boundary, pending)?,
             ExprKind::MethodCall { base, args, .. } => {
@@ -223,7 +223,7 @@ impl Walk<'_> {
     ) -> Result<(), CompilerError> {
         pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
         self.budget.work(1)?;
-        let direct = matches!(&self.module.expr(callee).kind,
+        let direct = matches!(&self.ast.expr(callee).kind,
             ExprKind::Name(name) if text_eq(self.budget, name, self.name)?);
         if direct {
             self.escapes = boundary;
@@ -342,7 +342,7 @@ pub(super) fn nonescaping_params_in(
                 Some(name) => {
                     let mut walk = Walk {
                         budget,
-                        module,
+                        ast: module,
                         name,
                         escapes: false,
                     };

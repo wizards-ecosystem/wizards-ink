@@ -33,13 +33,13 @@ impl Fixture {
     fn walker<'fixture>(
         &'fixture self,
         budget: &'fixture dyn Budget,
-    ) -> Result<Walker<'fixture>, CompilerError> {
+    ) -> Result<Walk<'fixture>, CompilerError> {
         let slots = SlotEffects::new_in(budget)?;
-        Walker::new(
+        Walk::new(
             WalkInputs {
                 budget,
                 world: &self.world,
-                module: &self.module,
+                ast: &self.module,
                 analysis: &self.analysis,
                 tables: &self.tables,
                 program: std::slice::from_ref(&self.tables),
@@ -229,7 +229,7 @@ fn walker_construction_scope_retirement_and_outcome_have_exact_bills() {
 
     for (work, storage) in [(32, 768), (33, 767)] {
         let budget = limited(work, storage);
-        let result = fixture.walker(&budget).and_then(Walker::finish);
+        let result = fixture.walker(&budget).and_then(Walk::finish);
         assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
     }
 
@@ -405,7 +405,7 @@ fn the_outcome_parent_is_admitted_before_finish_publishes_it() {
 
     for stop in [InjectedStop::Error, InjectedStop::Cancel] {
         let budget = AdmissionBudget::new(Some((target, stop)));
-        let result = fixture.walker(&budget).and_then(Walker::finish);
+        let result = fixture.walker(&budget).and_then(Walk::finish);
         assert_error_or_cancel(&result, stop);
         budget.assert_stopped(target, &expected);
     }
@@ -513,7 +513,7 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
                 .is_err()
             );
         } else {
-            let result = fixture.walker(&budget).and_then(Walker::finish);
+            let result = fixture.walker(&budget).and_then(Walk::finish);
             assert_error_or_cancel(&result, stop);
         }
         budget.assert_stopped();
@@ -554,11 +554,11 @@ fn silent_and_reporting_walks_preserve_erasure_and_unknown_semantics() {
             .validate()
             .unwrap(),
         );
-        let mut walker = Walker::new(
+        let mut walker = Walk::new(
             WalkInputs {
                 budget: &budget,
                 world: &world,
-                module: &module,
+                ast: &module,
                 analysis: &analysis,
                 tables: &tables,
                 program: std::slice::from_ref(&tables),
@@ -597,11 +597,11 @@ fn capture_chains_borrow_original_frames_and_stop_without_consuming_them() {
     let analysis = EffectAnalysis::default();
     let locals = [CaptureSource::Local(7)];
     let captures = [CaptureSource::Capture(0)];
-    let mut walker = Walker::new(
+    let mut walker = Walk::new(
         WalkInputs {
             budget: &budget,
             world: &world,
-            module: &module,
+            ast: &module,
             analysis: &analysis,
             tables: &tables,
             program: std::slice::from_ref(&tables),

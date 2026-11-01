@@ -698,12 +698,8 @@ fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
         session.checked.effects().fns[leaf].ground
     );
     let suspend = wizc::check::effects::BehaviorFacet::Suspend;
-    assert!(previous.effects().fns[leaf].facets.contains(&suspend));
-    assert!(
-        !session.checked.effects().fns[leaf]
-            .facets
-            .contains(&suspend)
-    );
+    assert!(previous.effects().fns[leaf].facets.contains(suspend));
+    assert!(!session.checked.effects().fns[leaf].facets.contains(suspend));
     let after = session.semantic_query_counts();
     assert_eq!(after.effect_executions - before.effect_executions, 3);
     assert_eq!(

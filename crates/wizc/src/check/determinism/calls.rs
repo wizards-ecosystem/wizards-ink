@@ -131,11 +131,11 @@ impl<'budget> Checker<'budget, '_> {
             return Ok(true);
         }
         self.budget.lookup(1)?;
-        if found.facets.contains(&BehaviorFacet::Suspend) {
+        if found.facets.contains(BehaviorFacet::Suspend) {
             return Ok(true);
         }
         self.budget.lookup(1)?;
-        Ok(found.facets.contains(&BehaviorFacet::Terminate))
+        Ok(found.facets.contains(BehaviorFacet::Terminate))
     }
 
     pub(super) fn finish_optional_call(

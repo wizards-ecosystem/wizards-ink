@@ -39,12 +39,12 @@ impl Fixture {
     fn walker<'fixture>(
         &'fixture self,
         budget: &'fixture dyn Budget,
-    ) -> Result<Walker<'fixture>, CompilerError> {
-        Walker::new(
+    ) -> Result<Walk<'fixture>, CompilerError> {
+        Walk::new(
             WalkInputs {
                 budget,
                 world: &self.world,
-                module: &self.module,
+                ast: &self.module,
                 analysis: &self.analysis,
                 tables: &self.tables,
                 program: std::slice::from_ref(&self.tables),

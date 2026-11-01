@@ -11,6 +11,7 @@ use crate::compiler_control::{
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
+use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
     BehaviorFacet, CaptureOrigin, CaptureProvenance, EffectAnalysis, EffectId, EffectSet,
@@ -52,17 +53,17 @@ pub(super) struct Outcome {
 pub(super) struct WalkInputs<'budget> {
     pub(super) budget: &'budget dyn Budget,
     pub(super) world: &'budget World,
-    pub(super) module: &'budget ast::Module,
+    pub(super) ast: &'budget ast::Module,
     pub(super) analysis: &'budget EffectAnalysis,
     pub(super) tables: &'budget ModuleTables,
     pub(super) program: &'budget [ModuleTables],
 }
 
-pub(super) struct Walker<'budget> {
+pub(super) struct Walk<'budget> {
     pub(super) budget: &'budget dyn Budget,
     pub(super) report: bool,
     pub(super) world: &'budget World,
-    pub(super) module: &'budget ast::Module,
+    pub(super) ast: &'budget ast::Module,
     pub(super) analysis: &'budget EffectAnalysis,
     pub(super) tables: &'budget ModuleTables,
     program: &'budget [ModuleTables],
@@ -76,7 +77,7 @@ pub(super) struct Walker<'budget> {
     pub(super) erased: bool,
 }
 
-impl<'budget> Walker<'budget> {
+impl<'budget> Walk<'budget> {
     pub(super) fn new(
         inputs: WalkInputs<'budget>,
         report: bool,
@@ -85,7 +86,7 @@ impl<'budget> Walker<'budget> {
         let WalkInputs {
             budget,
             world,
-            module,
+            ast,
             analysis,
             tables,
             program,
@@ -101,7 +102,7 @@ impl<'budget> Walker<'budget> {
             budget,
             report,
             world,
-            module,
+            ast,
             analysis,
             tables,
             program,
@@ -120,7 +121,7 @@ impl<'budget> Walker<'budget> {
         self.push_scope(None, &[], Some(id))?;
         for param in &self.world.fn_info(id).params {
             self.budget.work(1)?;
-            self.abandon(self.ast().pat(param.pattern).span)?;
+            self.abandon(self.ast.pat(param.pattern).span)?;
         }
         Ok(())
     }
@@ -194,10 +195,6 @@ impl<'budget> Walker<'budget> {
         })
     }
 
-    pub(super) fn ast(&self) -> &'budget ast::Module {
-        self.module
-    }
-
     pub(super) fn retire_sequence(&self, length: usize) -> Result<(), CompilerError> {
         let count = u64::try_from(length).map_err(|_| self.budget.overflow_error())?;
         let count = count
@@ -209,11 +206,6 @@ impl<'budget> Walker<'budget> {
 
     pub(super) fn retire_ty(&self, ty: Ty) -> Result<(), CompilerError> {
         self.budget.work(ty.retirement_work_in(self.budget)?)?;
-        Ok(())
-    }
-
-    pub(super) fn retire_effects(&self, effects: FnEffects) -> Result<(), CompilerError> {
-        self.budget.work(effects.retirement_work_in(self.budget)?)?;
         Ok(())
     }
 
@@ -445,7 +437,7 @@ impl<'budget> Walker<'budget> {
         if !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
             self.flow_fn_value(expr, position, &found)?;
         }
-        self.retire_effects(found)
+        retire_effects(self.budget, found)
     }
 
     /// A local lent to an `inout` parameter may hold whatever the callee writes back: it fits the row the two share.
@@ -470,7 +462,7 @@ impl<'budget> Walker<'budget> {
         self.budget.work(1)?;
         let key = (self.scopes[scope].body, slot);
         self.slots_grew |= self.slots.absorb_in(self.budget, key, &written)?;
-        self.retire_effects(written)
+        retire_effects(self.budget, written)
     }
 
     pub(super) fn place_structural_fn(
@@ -552,7 +544,7 @@ impl<'budget> Walker<'budget> {
                 };
                 if captured {
                     let captured = found.captured_in(self.budget);
-                    self.retire_effects(found)?;
+                    retire_effects(self.budget, found)?;
                     captured
                 } else {
                     Ok(found)

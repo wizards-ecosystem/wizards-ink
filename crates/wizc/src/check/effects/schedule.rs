@@ -8,7 +8,8 @@ use crate::compiler_control::{
 };
 use crate::span::Span;
 
-use super::walker::{Position, Walker};
+use super::solver::retire_effects;
+use super::walker::{Position, Walk};
 use super::{BehaviorFacet, FnEffects};
 
 enum Step<'statement> {
@@ -90,7 +91,7 @@ impl<'budget> Pending<'budget> {
         self.budget.poll()
     }
 
-    fn next(&mut self) -> Result<Option<Step<'budget>>, CompilerError> {
+    fn pop(&mut self) -> Result<Option<Step<'budget>>, CompilerError> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
         Controlled(self.budget).prepay_retirement(1)?;
@@ -110,12 +111,12 @@ impl<'budget> Pending<'budget> {
     }
 }
 
-impl<'budget> Walker<'budget> {
+impl<'budget> Walk<'budget> {
     pub(super) fn expr(&mut self, expr: ExprId, position: Position) -> Result<(), CompilerError> {
         let mut pending = Pending::new(self.budget)?;
         pending.push(|| Step::Expr(expr, position))?;
         loop {
-            let step = pending.next()?;
+            let step = pending.pop()?;
             self.budget.work(1)?;
             self.budget.poll()?;
             let Some(step) = step else { break };
@@ -129,7 +130,7 @@ impl<'budget> Walker<'budget> {
                 Step::Default(callee, default) => {
                     let found = self.default_effects(callee, default)?;
                     self.effects.absorb_in(self.budget, &found)?;
-                    self.retire_effects(found)?;
+                    retire_effects(self.budget, found)?;
                 }
                 Step::CallTarget(expr, callee, target) => {
                     self.call_target(expr, callee, target, &mut pending)?;
@@ -145,14 +146,14 @@ impl<'budget> Walker<'budget> {
                         self.place_fn_value(expr, position, found)?;
                     } else {
                         self.effects.absorb_in(self.budget, &found)?;
-                        self.retire_effects(found)?;
+                        retire_effects(self.budget, found)?;
                     }
                 }
                 Step::Deterministic { expr, outer } => {
                     let found = std::mem::replace(&mut self.effects, outer);
                     self.check_deterministic_scope(expr, &found)?;
                     self.effects.absorb_in(self.budget, &found)?;
-                    self.retire_effects(found)?;
+                    retire_effects(self.budget, found)?;
                 }
             }
         }
@@ -167,7 +168,7 @@ impl<'budget> Walker<'budget> {
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
-        let expression = self.ast().expr(expr);
+        let expression = self.ast.expr(expr);
         pending.push(|| Step::Abandon(expression.span))?;
         match &expression.kind {
             ExprKind::Closure { body, .. } => {
@@ -289,7 +290,7 @@ impl<'budget> Walker<'budget> {
                 } => {
                     pending.push(|| Step::Pattern(*pat))?;
                     pending.push_value(*body)?;
-                    let span = self.ast().pat(*pat).span;
+                    let span = self.ast.pat(*pat).span;
                     pending.push(|| Step::Abandon(span))?;
                     pending.push_value(*iterable)?;
                 }
@@ -315,7 +316,7 @@ impl<'budget> Walker<'budget> {
         value: Option<ExprId>,
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
-        let expression = self.ast().expr(target);
+        let expression = self.ast.expr(target);
         match &expression.kind {
             ExprKind::Name(_) => return self.schedule_assign_name(target, value, pending),
             ExprKind::Field { base, .. } => {
@@ -334,7 +335,7 @@ impl<'budget> Walker<'budget> {
                 pending.push_value(*base)?;
             }
             ExprKind::Tuple(targets) => {
-                let values = value.and_then(|value| match &self.ast().expr(value).kind {
+                let values = value.and_then(|value| match &self.ast.expr(value).kind {
                     ExprKind::Tuple(values) if values.len() == targets.len() => {
                         Some((value, values.as_slice()))
                     }
@@ -342,7 +343,7 @@ impl<'budget> Walker<'budget> {
                 });
                 pending.push(|| Step::Abandon(expression.span))?;
                 if let Some((value, values)) = values {
-                    let span = self.ast().expr(value).span;
+                    let span = self.ast.expr(value).span;
                     pending.push(|| Step::Abandon(span))?;
                     pending.extend(
                         targets
@@ -402,7 +403,7 @@ impl<'budget> Walker<'budget> {
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
-        match &self.ast().pat(pat).kind {
+        match &self.ast.pat(pat).kind {
             ast::PatKind::Missing(_) => self.effects.unknown = true,
             ast::PatKind::Path {
                 args: Some(args), ..
@@ -436,7 +437,7 @@ impl<'budget> Walker<'budget> {
                 self.budget.work(1)?;
                 let found = self.primitive_summary(self.world.builtin(id).kind)?;
                 self.apply_call_summary(expr, &found)?;
-                self.retire_effects(found)?;
+                retire_effects(self.budget, found)?;
             }
             Some(CallTarget::Requirement {
                 interface,
@@ -446,7 +447,7 @@ impl<'budget> Walker<'budget> {
                 self.budget.work(1)?;
                 let found = self.requirement_summary(interface, requirement)?;
                 self.apply_call_summary(expr, &found)?;
-                self.retire_effects(found)?;
+                retire_effects(self.budget, found)?;
             }
             Some(CallTarget::Value) | None => {
                 if let Some(callee) = callee {
@@ -454,7 +455,7 @@ impl<'budget> Walker<'budget> {
                 } else if let Some(row) = self.method_field_row(expr, target)? {
                     let found = self.row_summary(&row)?;
                     self.effects.absorb_in(self.budget, &found)?;
-                    self.retire_effects(found)?;
+                    retire_effects(self.budget, found)?;
                 } else {
                     self.effects.unknown = true;
                 }
@@ -465,7 +466,7 @@ impl<'budget> Walker<'budget> {
             && let Some(callee) = callee
         {
             self.budget.work(1)?;
-            if let ExprKind::Field { base, .. } = self.ast().expr(callee).kind {
+            if let ExprKind::Field { base, .. } = self.ast.expr(callee).kind {
                 pending.push_value(base)?;
             }
         }
@@ -494,10 +495,10 @@ impl<'budget> Walker<'budget> {
             outer,
         })?;
         pending.push_value(body)?;
-        if let ExprKind::Closure { params, .. } = &self.ast().expr(expr).kind {
+        if let ExprKind::Closure { params, .. } = &self.ast.expr(expr).kind {
             for param in params {
                 self.budget.work(1)?;
-                let span = self.ast().pat(param.pattern).span;
+                let span = self.ast.pat(param.pattern).span;
                 pending.push(|| Step::Abandon(span))?;
             }
         }
@@ -627,7 +628,7 @@ impl<'budget> Walker<'budget> {
             self.budget.work(1)?;
             pending.push(|| Step::Pattern(arm.pat))?;
             pending.push(|| Step::Expr(arm.body, position))?;
-            let span = self.ast().pat(arm.pat).span;
+            let span = self.ast.pat(arm.pat).span;
             pending.push(|| Step::Abandon(span))?;
             if let Some(guard) = arm.guard {
                 pending.push_value(guard)?;
@@ -700,7 +701,7 @@ impl<'budget> Walker<'budget> {
         self.effects
             .facets
             .insert_in(self.budget, BehaviorFacet::Suspend)?;
-        let ExprKind::Closure { body, .. } = self.ast().expr(thunk).kind else {
+        let ExprKind::Closure { body, .. } = self.ast.expr(thunk).kind else {
             unreachable!("a spawn thunk is a closure")
         };
         self.schedule_closure(thunk, body, None, pending)
@@ -792,7 +793,7 @@ impl<'budget> Walker<'budget> {
         if target != Some(CallTarget::Value) {
             return Ok(None);
         }
-        let ExprKind::MethodCall { base, .. } = self.ast().expr(expr).kind else {
+        let ExprKind::MethodCall { base, .. } = self.ast.expr(expr).kind else {
             return Ok(None);
         };
         self.budget.lookup(8)?;

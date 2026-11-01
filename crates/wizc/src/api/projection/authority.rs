@@ -326,7 +326,7 @@ impl Projection<'_, '_> {
                 let mut reached = false;
                 for effect in found.ground.iter() {
                     meter.work(1)?;
-                    if world.effects.covers_with_budget(meter, id, effect)? {
+                    if world.effects.covers_in(meter, id, effect)? {
                         reached = true;
                         break;
                     }

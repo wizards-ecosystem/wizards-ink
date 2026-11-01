@@ -32,8 +32,8 @@ impl EffectDeclarations {
 
     pub(in crate::check) fn declare_for<M: Producer>(
         &mut self,
-        base: &Effects,
         meter: &M,
+        base: &Effects,
         path: &str,
         owner: (ModuleId, bool),
     ) -> Result<Option<EffectId>, M::Error> {
@@ -50,8 +50,8 @@ impl EffectDeclarations {
 
     pub(in crate::check) fn prepare<M: Producer>(
         &mut self,
-        base: &mut Effects,
         meter: &M,
+        base: &mut Effects,
     ) -> Result<(), M::Error> {
         assert!(!self.prepared, "unprepared effect declarations");
         if self.staged.infos.is_empty() {
@@ -360,7 +360,7 @@ impl Effects {
         ordinary(self.covers_for(&Ordinary, outer, inner))
     }
 
-    pub(crate) fn covers_with_budget(
+    pub(crate) fn covers_in(
         &self,
         budget: &dyn Budget,
         outer: EffectId,

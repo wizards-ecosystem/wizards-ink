@@ -430,7 +430,7 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
     }
     for work in [2, 3] {
         let budget = limited(work, 0);
-        let result = effects.covers_with_budget(&budget, root, child);
+        let result = effects.covers_in(&budget, root, child);
         if work == 3 {
             assert_eq!(result, Ok(true));
             assert_eq!(budget.usage().work, 3);

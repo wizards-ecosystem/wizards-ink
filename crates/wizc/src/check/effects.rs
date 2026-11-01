@@ -4,12 +4,12 @@
 mod canonical;
 mod registry;
 mod report;
+mod schedule;
 mod set;
 mod slots;
 mod solver;
 mod summary;
 mod verify;
-mod walk;
 mod walker;
 
 pub(super) use registry::EffectDeclarations;

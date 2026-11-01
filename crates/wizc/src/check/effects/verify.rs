@@ -21,7 +21,7 @@ struct Clause<'clause> {
     world: &'clause World,
     info: &'clause world::FnInfo,
     actual: &'clause EffectSet,
-    declared: &'clause EffectSet,
+    canonical_declared: &'clause EffectSet,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,7 +59,7 @@ pub(super) fn clauses(
                 world,
                 info,
                 actual: &actual,
-                declared: &declared_set,
+                canonical_declared: &declared_set,
             },
             ground,
             &carriable,
@@ -166,7 +166,7 @@ pub(super) fn outside_ceiling(
             let Some(ceiling) = ceilings.next() else {
                 break;
             };
-            if world.effects.covers_with_budget(budget, ceiling, actual)? {
+            if world.effects.covers_in(budget, ceiling, actual)? {
                 covered = true;
                 break;
             }
@@ -189,7 +189,7 @@ fn verify_function(
         world,
         info,
         actual,
-        declared: declared_set,
+        canonical_declared: declared_set,
     } = clause;
     let producer = prepare_optional_diagnostic(budget)?;
     let declared = &info.declared_effects;
@@ -365,7 +365,7 @@ fn private_clause(
         budget,
         world,
         actual,
-        declared,
+        canonical_declared: declared,
         ..
     } = clause;
     let missing = difference(budget, world, actual, declared)?;

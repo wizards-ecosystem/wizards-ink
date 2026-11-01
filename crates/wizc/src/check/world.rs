@@ -408,7 +408,7 @@ impl World {
         effect: effects::EffectId,
     ) -> Result<bool, CompilerError> {
         for &allowed in row.effects() {
-            if self.effects.covers_with_budget(budget, allowed, effect)? {
+            if self.effects.covers_in(budget, allowed, effect)? {
                 return Ok(true);
             }
         }

@@ -59,9 +59,9 @@ pub struct CaptureOrigin {
     pub provenance: CaptureProvenance,
 }
 
-/// `ground` is the authority projection retained for source clauses.
 #[derive(Debug)]
 pub struct FnEffects {
+    /// The authority projection retained for source clauses.
     pub ground: EffectSet,
     pub origins: OrderedSet<CaptureOrigin>,
     pub params: OrderedSet<u32>,

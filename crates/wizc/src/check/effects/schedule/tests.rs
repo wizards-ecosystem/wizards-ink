@@ -210,12 +210,12 @@ fn pending_lifecycle(budget: &dyn Budget, count: u32, extend: bool) -> Result<()
         }
     }
     for value in (0..count).rev() {
-        let step = pending.next()?;
+        let step = pending.pop()?;
         budget.work(1)?;
         budget.poll()?;
         assert!(matches!(step, Some(Step::Expr(ExprId(found), Position::Value)) if found == value));
     }
-    let step = pending.next()?;
+    let step = pending.pop()?;
     budget.work(1)?;
     budget.poll()?;
     assert!(step.is_none());
@@ -260,7 +260,7 @@ fn drained_of_one_step(budget: &dyn Budget) -> Pending<'_> {
     pending
         .push(|| Step::Expr(ExprId(0), Position::Value))
         .unwrap();
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
     assert!(step.is_some());
@@ -352,11 +352,11 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
             tests: Vec::new(),
         };
         let budget = CompilerControl::new(CompilerProfile::default());
-        let mut walker = Walker::new(
+        let mut walker = Walk::new(
             WalkInputs {
                 budget: &budget,
                 world: &world,
-                module: &module,
+                ast: &module,
                 analysis: &analysis,
                 tables: &tables,
                 program: std::slice::from_ref(&tables),
@@ -442,11 +442,11 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
         tests: Vec::new(),
     };
     let budget = CompilerControl::new(CompilerProfile::default());
-    let mut walker = Walker::new(
+    let mut walker = Walk::new(
         WalkInputs {
             budget: &budget,
             world: &world,
-            module: &module,
+            ast: &module,
             analysis: &analysis,
             tables: &tables,
             program: std::slice::from_ref(&tables),
@@ -521,7 +521,7 @@ fn push_admits_the_step_before_construction_and_preserves_existing_capacity() {
         .push(|| Step::Expr(ExprId(0), Position::Value))
         .unwrap();
     assert_eq!(success.admitted.borrow().as_slice(), &[2, 1]);
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     success.work(1).unwrap();
     success.poll().unwrap();
     assert!(step.is_some());
@@ -558,11 +558,11 @@ fn extend_admits_each_step_before_advancing_its_iterator() {
         .extend((0..2).map(|value| Step::Expr(ExprId(value), Position::Value)))
         .unwrap();
     assert_eq!(success.admitted.borrow().as_slice(), &[2, 1, 1]);
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     success.work(1).unwrap();
     success.poll().unwrap();
     assert!(step.is_some());
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     success.work(1).unwrap();
     success.poll().unwrap();
     assert!(step.is_some());
@@ -616,7 +616,7 @@ fn closure_and_deterministic_steps_transfer_existing_effect_owners() {
                 .unwrap();
         }
         assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
-        let transferred = pending.next().unwrap();
+        let transferred = pending.pop().unwrap();
         budget.work(1).unwrap();
         budget.poll().unwrap();
         let transferred = transferred.expect("an effect step");
@@ -636,7 +636,7 @@ fn next_admits_one_output_wrapper_before_empty_and_populated_results() {
     let empty_budget = AdmissionBudget::new();
     let mut empty = Pending::new(&empty_budget).unwrap();
     empty_budget.reset();
-    let output = empty.next().unwrap();
+    let output = empty.pop().unwrap();
     assert_eq!(empty_budget.admitted.borrow().as_slice(), &[1]);
     empty_budget.work(1).unwrap();
     empty_budget.poll().unwrap();
@@ -647,7 +647,7 @@ fn next_admits_one_output_wrapper_before_empty_and_populated_results() {
         let budget = AdmissionBudget::new();
         let mut pending = holding_a_region(&budget, deterministic);
         budget.reset();
-        let output = pending.next().unwrap();
+        let output = pending.pop().unwrap();
         assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
         budget.work(1).unwrap();
         budget.poll().unwrap();
@@ -671,7 +671,7 @@ fn next_output_admission_stops_without_popping_or_cleanup_work() {
         let budget = AdmissionBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         budget.arm(1, stop);
-        expect_stop(stop, || pending.next().map(drop));
+        expect_stop(stop, || pending.pop().map(drop));
         assert!(pending.steps.is_empty());
         drop(pending);
         budget.assert_stopped(1, &[1]);
@@ -686,7 +686,7 @@ fn next_output_admission_stops_without_popping_or_cleanup_work() {
             let budget = AdmissionBudget::new();
             let mut pending = holding_a_region(&budget, deterministic);
             budget.arm(1, stop);
-            expect_stop(stop, || pending.next().map(drop));
+            expect_stop(stop, || pending.pop().map(drop));
             assert_eq!(pending.steps.len(), 1);
             match pending.steps.last().expect("the unpopped effect step") {
                 Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
@@ -709,7 +709,7 @@ fn next_output_consumption_stops_while_the_wrapper_is_intact() {
     ] {
         let budget = PollBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
-        let output = pending.next().unwrap();
+        let output = pending.pop().unwrap();
         budget.arm(1, stop);
         expect_stop(stop, || {
             budget.work(1)?;
@@ -730,7 +730,7 @@ fn next_output_consumption_stops_while_the_wrapper_is_intact() {
         ] {
             let budget = PollBudget::new();
             let mut pending = holding_a_region(&budget, deterministic);
-            let output = pending.next().unwrap();
+            let output = pending.pop().unwrap();
             assert!(pending.steps.is_empty());
             budget.arm(1, stop);
             expect_stop(stop, || {
@@ -892,7 +892,7 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
                 .unwrap();
             let before = (pending.steps.len(), pending.capacity);
             budget.arm(target, stop);
-            expect_stop(stop, || pending.next().map(drop));
+            expect_stop(stop, || pending.pop().map(drop));
             assert_eq!((pending.steps.len(), pending.capacity), before);
             drop(pending);
             budget.assert_stopped(target);
@@ -909,7 +909,7 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
             let mut pending = drained_of_one_step(&budget);
             let before = (pending.steps.len(), pending.capacity);
             budget.arm(target, stop);
-            expect_stop(stop, || pending.next().map(drop));
+            expect_stop(stop, || pending.pop().map(drop));
             assert_eq!((pending.steps.len(), pending.capacity), before);
             drop(pending);
             budget.assert_stopped(target);
@@ -1040,11 +1040,11 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
             base: false,
         },
     ];
-    let mut walker = Walker::new(
+    let mut walker = Walk::new(
         WalkInputs {
             budget: &budget,
             world: &world,
-            module: &module,
+            ast: &module,
             analysis: &analysis,
             tables: &tables,
             program: std::slice::from_ref(&tables),
@@ -1057,29 +1057,29 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
     walker
         .schedule_call(ExprId(9), None, &args, Some(ExprId(0)), &mut pending)
         .unwrap();
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
     assert!(matches!(
         step,
         Some(Step::Expr(ExprId(0), Position::PolyArg))
     ));
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
     assert!(matches!(
         step,
         Some(Step::Expr(ExprId(1), Position::PolyArg))
     ));
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
     assert!(matches!(step, Some(Step::Expr(ExprId(2), Position::Value))));
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
     assert!(matches!(step, Some(Step::Default(FnId(0), ExprId(3)))));
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
     assert!(matches!(
@@ -1090,7 +1090,7 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
             Some(CallTarget::Fn(FnId(0)))
         ))
     ));
-    let step = pending.next().unwrap();
+    let step = pending.pop().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
     assert!(step.is_none());

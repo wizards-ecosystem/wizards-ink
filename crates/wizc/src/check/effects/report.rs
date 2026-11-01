@@ -13,10 +13,10 @@ use crate::compiler_control::{CompilerError, materialize};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
-use super::walker::Walker;
+use super::walker::Walk;
 use super::{BehaviorFacet, EffectSet, FnEffects};
 
-impl Walker<'_> {
+impl Walk<'_> {
     pub(super) fn report_polymorphic(
         &mut self,
         expr: ExprId,
@@ -118,7 +118,7 @@ impl Walker<'_> {
         allowed: &EffectRow,
     ) -> Result<(), CompilerError> {
         self.emit_at(expr, "unknown-authority", || {
-            let source = unknown_authority_source(&self.module.expr(expr).kind);
+            let source = unknown_authority_source(&self.ast.expr(expr).kind);
             let required = if allowed.is_free() {
                 copy_prepaid_text(self.budget, "an authority-free function")?
             } else {
@@ -153,7 +153,7 @@ impl Walker<'_> {
             return self.budget.poll();
         }
         self.budget.work(2)?;
-        let span = self.ast().expr(expr).span;
+        let span = self.ast.expr(expr).span;
         if found.unknown {
             self.emit_text(
                 "deterministic-unknown",
@@ -246,7 +246,7 @@ impl Walker<'_> {
             return Ok(None);
         }
         self.budget.work(1)?;
-        Ok(Some(self.ast().expr(expr).span))
+        Ok(Some(self.ast.expr(expr).span))
     }
 }
 
@@ -272,16 +272,16 @@ pub(super) fn join_names(
     separator: &str,
 ) -> Result<String, CompilerError> {
     budget.work(1)?;
-    let mut result = PrepaidTextBuffer::default();
+    let mut joined = PrepaidTextBuffer::default();
     for (index, name) in names.iter().enumerate() {
         budget.work(2)?;
         if index != 0 {
-            result.append(budget, separator)?;
+            joined.append(budget, separator)?;
         }
-        result.append(budget, name)?;
+        joined.append(budget, name)?;
     }
     budget.poll()?;
-    Ok(result.into_inner())
+    Ok(joined.into_inner())
 }
 
 pub(super) fn retire_names(budget: &dyn Budget, values: Vec<&str>) -> Result<(), CompilerError> {

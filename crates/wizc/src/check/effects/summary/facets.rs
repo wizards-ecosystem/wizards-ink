@@ -35,8 +35,8 @@ impl FacetSet {
     pub fn iter(&self) -> Iter {
         BitIter::new(self.bits, &ALL)
     }
-    pub fn contains(&self, value: &BehaviorFacet) -> bool {
-        ordinary(self.contains_for(&Ordinary, *value))
+    pub fn contains(&self, value: BehaviorFacet) -> bool {
+        ordinary(self.contains_for(&Ordinary, value))
     }
     pub fn insert(&mut self, value: BehaviorFacet) -> bool {
         ordinary(self.insert_for(&Ordinary, value))
