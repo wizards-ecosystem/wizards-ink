@@ -16,6 +16,8 @@ enum Node {
     Text(String),
     /// Source text whose internal line breaks and indentation are semantic.
     VerbatimBlock(String),
+    /// Source text holding a line break that leaves enclosing groups free to stay flat.
+    MultilineText(String),
     /// A space when flat, a newline when broken.
     Line,
     /// Nothing when flat, a newline when broken.
@@ -62,6 +64,10 @@ impl<'budget> Arena<'budget> {
 
     pub(super) fn verbatim_block(&mut self, text: String) -> Result<DocId, CompilerError> {
         self.push(Node::VerbatimBlock(text), true)
+    }
+
+    pub(super) fn multiline_text(&mut self, text: String) -> Result<DocId, CompilerError> {
+        self.push(Node::MultilineText(text), false)
     }
 
     pub(super) fn line(&mut self) -> Result<DocId, CompilerError> {
@@ -153,7 +159,7 @@ impl<'budget> Arena<'budget> {
                     output.append(text)?;
                     output.column += width_of(self.budget, text)?;
                 }
-                Node::VerbatimBlock(text) => {
+                Node::VerbatimBlock(text) | Node::MultilineText(text) => {
                     output.append(text)?;
                     output.column = last_width(self.budget, text)?;
                     output.line_indent = 0;
@@ -268,6 +274,9 @@ impl<'budget> Arena<'budget> {
             match &self.nodes[doc.0 as usize] {
                 Node::Text(text) => remaining -= width_of(self.budget, text)? as i64,
                 Node::VerbatimBlock(_) | Node::HardLine | Node::Blank => return Ok(true),
+                Node::MultilineText(text) => {
+                    return Ok(remaining >= first_width(self.budget, text)? as i64);
+                }
                 Node::Line | Node::SoftLine if mode == Mode::Break => return Ok(true),
                 Node::Line | Node::SoftSpace => remaining -= 1,
                 Node::SoftLine | Node::BreakParent => {}
@@ -390,6 +399,18 @@ fn width_of(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
     let width = unicode_width::UnicodeWidthStr::width(text);
     budget.poll()?;
     Ok(width)
+}
+
+fn first_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
+    let mut end = 0;
+    while end < text.len() {
+        budget.work(1)?;
+        if text.as_bytes()[end] == b'\n' {
+            break;
+        }
+        end += 1;
+    }
+    width_of(budget, &text[..end])
 }
 
 fn last_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {

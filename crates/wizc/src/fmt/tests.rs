@@ -817,3 +817,24 @@ fn a_comment_on_a_short_receiver_keeps_its_space() {
         assert_eq!(idempotent(&source), source);
     }
 }
+
+#[test]
+fn a_commented_hole_is_measured_line_by_line() {
+    let fits = format!(
+        "fn main() {{\n    g(\"{}{{ // c\n    1}}\", {})\n}}\n",
+        "a".repeat(40),
+        "b".repeat(60)
+    );
+    assert_eq!(idempotent(&fits), fits);
+    let first_line_too_wide = format!(
+        "fn main() {{\n    g(\"{}{{ // c\n    1}}\", b)\n}}\n",
+        "a".repeat(90)
+    );
+    assert_eq!(
+        idempotent(&first_line_too_wide),
+        format!(
+            "fn main() {{\n    g(\n        \"{}{{ // c\n    1}}\",\n        b,\n    )\n}}\n",
+            "a".repeat(90)
+        )
+    );
+}

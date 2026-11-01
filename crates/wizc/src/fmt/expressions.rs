@@ -83,7 +83,7 @@ impl Builder<'_> {
                 let doc = if multiline {
                     self.arena.verbatim_block(text)?
                 } else {
-                    self.arena.text(text)?
+                    self.arena.multiline_text(text)?
                 };
                 return self.complete_concat([leading, doc]);
             }
