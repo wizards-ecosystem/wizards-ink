@@ -305,6 +305,10 @@ Fixed-size anonymous products: `(1, "a")`, type `(Int, String)`, accessed by
 destructuring only (`let (n, s) = pair`); there is no `.0`/`.1` field syntax in v0.1. Tuples exist
 mainly to serve multiple returns and map iteration.
 
+A tuple has two or more elements. In an expression, parentheses group, so `(x)` is `x`, and
+`(x,)` is `one-tuple`. A type or a pattern has no grouping parentheses: `(T)`, `(T,)`, `(x)`,
+and `(x,)` there are `one-tuple`.
+
 Destructuring also works on **assignment** to existing `var`s
 ([ADR-0022](../decisions/0022-shortcuts.md)): the right side is evaluated fully first,
 then targets are assigned left-to-right.

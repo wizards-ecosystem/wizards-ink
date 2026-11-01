@@ -550,8 +550,8 @@ A type leads back to itself with no way out, so it holds no values.
 
 Building a `Node` needs a `Node`. The type has a name and can never have a
 value, and every function that claims to return one is a promise nothing can
-keep. This is not about size (every aggregate is behind one pointer already);
-it is about whether the recursion ever bottoms out.
+keep. Every aggregate is behind one pointer already, so the type has a size. Its
+recursion never bottoms out.
 
 Put something that can be empty in the way:
 
@@ -1317,8 +1317,7 @@ See docs/spec/07-errors.md.",
 A `match` does not cover every case.
 
 Exhaustiveness is checked structurally, and the error names a value that would
-reach no arm. That witness is the point: it tells you which case you forgot
-rather than only that you forgot one.
+reach no arm. Add an arm that covers that value.
 
     match result {
         Ok(v) => v
@@ -1549,9 +1548,9 @@ See docs/spec/02-bindings-and-mutation.md.",
         "\
 This type cannot be a map key.
 
-A key needs `Hash` and `Copy`, which are derived structurally: a type has one
-exactly when everything it is built from has it. That rules out `Float` and
-anything containing one. Float's no-`Hash` boundary is deliberate: choose and normalize
+A key needs `Hash` and `Copy`, which are derived structurally: a type has either
+trait exactly when everything it is built from has that trait. `Float` has no
+`Hash`, so neither it nor anything containing one can be a key. Float's no-`Hash` boundary is deliberate: choose and normalize
 an `Int` or `String` key that represents identity in this program.
 
 Function types, tasks and channels have no `Hash`.
@@ -1583,8 +1582,8 @@ See docs/spec/10-traits.md and docs/spec/11-concurrency.md.",
 This type cannot be stored in a Set.
 
 A set element needs `Hash`, which includes `Eq`, and `Copy`, both derived
-structurally. That rules out `Float`, functions, tasks, channels, and anything
-containing one of them. Add `Hash + Copy` bounds to a type parameter, or store a
+structurally. `Float`, functions, tasks and channels have no `Hash`, so neither they
+nor anything containing one can be a set element. Add `Hash + Copy` bounds to a type parameter, or store a
 stable Int or String identity instead.
 
 See docs/spec/03-types.md and docs/spec/10-traits.md.",
@@ -1595,8 +1594,7 @@ See docs/spec/03-types.md and docs/spec/10-traits.md.",
 This value has no text form, so it cannot go in a `{}` hole.
 
 Interpolation is checked against `Show`, derived structurally. Function values,
-tasks and channels have no `Show`: there is nothing honest to print for a running
-thread.
+tasks and channels have no `Show`.
 
 See docs/spec/08-strings.md and docs/spec/10-traits.md.",
     ),
@@ -2336,15 +2334,16 @@ See docs/spec/03-types.md.",
     (
         "one-tuple",
         "\
-`(x,)` is not a one-element tuple; it is `x` with a stray comma. A type or a
-pattern has no grouping parentheses either, so `(Int)` and `let (x) = 1` are the
-same mistake.
+A tuple has two or more elements. In an expression, parentheses group, so `(x)` is
+`x`, and `(x,)` is this error. A type or a pattern has no grouping parentheses, so
+`(Int)`, `(Int,)`, `let (x) = 1` and `let (x,) = 1` are this error too. Remove the
+parentheses.
 
 A one-element tuple would be a wrapper indistinguishable from what it wraps
 everywhere except its type, and the trailing comma that spells it in some
 languages is allowed everywhere in Wizzy, so it could not spell anything.
 
-See docs/spec/03-types.md.",
+See docs/spec/04-expressions-and-control-flow.md.",
     ),
     (
         "noncanonical-name",
