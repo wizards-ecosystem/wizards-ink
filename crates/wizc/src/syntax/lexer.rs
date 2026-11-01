@@ -1430,7 +1430,7 @@ pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lex
 }
 
 /// What a hidden character is and does; zero-width joiners stay out, since emoji and Persian need them.
-fn hidden(character: char) -> Option<(&'static str, &'static str)> {
+pub(crate) fn hidden(character: char) -> Option<(&'static str, &'static str)> {
     const NOTHING: &str = "renders as nothing";
     match character {
         '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => Some((

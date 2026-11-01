@@ -1,4 +1,4 @@
-use crate::ast::{ExprKind, Item, Module};
+use crate::ast::{ExprKind, Item, Module, StrPart};
 use crate::span::Span;
 
 fn lowered(source: &str) -> Module {
@@ -113,5 +113,26 @@ fn an_empty_enum_derives_a_codec_with_no_match_on_its_value() {
         .filter(|expr| module.is_derived_span(expr.span))
         .count();
     assert_eq!(matches, 1);
+    assert_eq!(checked_codes(source), [] as [&str; 0]);
+}
+
+#[test]
+fn a_hidden_character_in_an_external_name_reaches_the_codec_as_an_escape() {
+    let source = "import std.json\n\nstruct Spaced {\n    joined: Int as \"a\u{200B}b\"\n}\n\nenum Tagged {\n    Marked(mark: Int as \"c\u{2028}d\")\n}\n\nfn main() {}\n";
+    let module = lowered(source);
+    for key in ["a\u{200B}b", "c\u{2028}d"] {
+        let keys = module
+            .exprs
+            .iter()
+            .filter(|expr| module.is_derived_span(expr.span))
+            .filter(|expr| match &expr.kind {
+                ExprKind::Str(parts) => {
+                    matches!(parts.as_slice(), [StrPart::Text(text)] if text == key)
+                }
+                _ => false,
+            })
+            .count();
+        assert_eq!(keys, 2, "{key:?}");
+    }
     assert_eq!(checked_codes(source), [] as [&str; 0]);
 }

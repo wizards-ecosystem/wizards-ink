@@ -6,6 +6,7 @@ use crate::compiler_control::CompilerError;
 use crate::db::phase::PhaseMeter;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
+use crate::syntax::lexer::hidden;
 
 use super::Lowerer;
 
@@ -284,7 +285,7 @@ impl Writer<'_, '_> {
                 '\n' => "\\n",
                 '\r' => "\\r",
                 '\t' => "\\t",
-                c if c.is_control() => {
+                c if c.is_control() || hidden(c).is_some() => {
                     let code = self.format(format_args!("\\u{{{:x}}}", u32::from(c)))?;
                     self.meter.append_text(&mut quoted, &mut capacity, &code)?;
                     continue;
