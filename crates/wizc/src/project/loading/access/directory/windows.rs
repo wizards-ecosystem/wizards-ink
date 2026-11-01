@@ -21,6 +21,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
 use crate::project::loading::LoadFailureMode;
 use crate::project::loading::access::InvalidSource;
+use crate::project::paths::overflow;
 use crate::project::{LoadError, join_path_with_request};
 
 use super::{DiscoveryEntry, EntryError, PathKind};
@@ -383,7 +384,7 @@ pub(in crate::project::loading::access) fn for_each_path(
     directory: &cap_std::fs::Dir,
     base: &Path,
     failure: LoadFailureMode,
-    invalid: InvalidSource,
+    invalid_source: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
     for_each_batch(
@@ -392,7 +393,14 @@ pub(in crate::project::loading::access) fn for_each_path(
         base,
         failure,
         |bytes, invalid_candidates| {
-            parse_batch(request, bytes, base, invalid, invalid_candidates, visit)
+            parse_batch(
+                request,
+                bytes,
+                base,
+                invalid_source,
+                invalid_candidates,
+                visit,
+            )
         },
     )
 }
@@ -413,10 +421,6 @@ pub(in crate::project) fn for_each_discovery_entry(
             parse_discovery_batch(request, bytes, base, invalid_candidates, visit)
         },
     )
-}
-
-fn overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
 }
 
 fn copy_invalid_candidate(
@@ -640,7 +644,7 @@ fn parse_batch(
     request: &CompilerRequest,
     bytes: &[u8],
     base: &Path,
-    invalid: InvalidSource,
+    invalid_source: InvalidSource,
     invalid_candidates: &mut InvalidCandidates,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
@@ -650,7 +654,7 @@ fn parse_batch(
             if decoded.valid {
                 let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
                 visit(path)?;
-            } else if matches!(invalid, InvalidSource::Reject) {
+            } else if matches!(invalid_source, InvalidSource::Reject) {
                 invalid_candidates.push(request, name, decoded.utf8_bytes)?;
             }
         }
@@ -718,7 +722,7 @@ fn reject_invalid_candidates(
     let decoded = decoded_name(request, &candidate.name)?;
     let path = materialize_path(request, base, &candidate.name, decoded.utf8_bytes)?;
     Err(EntryError::Compiler(failure.resolve(
-        request,
+        request.control(),
         LoadError::invalid_module_path_with_control(request.control(), &path),
     )))
 }

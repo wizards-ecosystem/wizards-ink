@@ -69,9 +69,9 @@ impl Versions {
         candidate: ProgramVersion,
     ) -> Result<(), CompilerError> {
         if let Some(spare) = &self.spare {
-            let output = ResultHandleProducer::prepare(budget)?;
+            let handle = ResultHandleProducer::prepare(budget)?;
             if let Some(published) = spare.store().published_root_check(budget, spare.root())? {
-                let published = output.create(&published);
+                let published = handle.create(&published);
                 if let Some(inference) = &published.inference {
                     inference.prepare_retirement(budget)?;
                 }
@@ -123,9 +123,9 @@ pub(super) fn checked_recording(
     let active = operation::context(db);
     let control = active.request.control();
     let store = active.bound.store();
-    let output = ResultHandleProducer::prepare(control)?;
+    let handle = ResultHandleProducer::prepare(control)?;
     if let Some(published) = store.published_check(control, version)? {
-        return Ok(output.create(&published));
+        return Ok(handle.create(&published));
     }
     if !active.speculative {
         db.query_counters().check.fetch_add(1, Ordering::Relaxed);
@@ -133,7 +133,7 @@ pub(super) fn checked_recording(
     let producer = CheckedProgramProducer::prepare(control)?;
     control.charge_work(CHECK_PUBLICATION_WORK)?;
     let checked = producer.publish_recording(work()?);
-    let result = output.create(&checked);
+    let result = handle.create(&checked);
     store.prepare_check(control, version)?.publish(checked);
     Ok(result)
 }
@@ -142,12 +142,12 @@ fn published_by(
     budget: &dyn Budget,
     root: &ScopedRoot,
 ) -> Result<Arc<CheckedProgram>, CompilerError> {
-    let output = ResultHandleProducer::prepare(budget)?;
+    let handle = ResultHandleProducer::prepare(budget)?;
     let published = root
         .store()
         .published_root_check(budget, root.root())?
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-    Ok(output.create(&published))
+    Ok(handle.create(&published))
 }
 
 fn own(

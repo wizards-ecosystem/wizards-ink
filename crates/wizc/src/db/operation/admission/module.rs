@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
 use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::db::intern::{BucketSlot, Buckets, fingerprint};
-use crate::db::operation::source::{AdmittedSource, find_file, record, retain_text};
+use crate::db::operation::source::{AdmittedSource, charge_record, find_file, retain_text};
 
 /// One admitted module: its name, the spelling it was named by, and its source.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -40,7 +40,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
                 ..CompilerUsage::default()
             })?;
         }
-        record(budget, 2)?;
+        charge_record(budget, 2)?;
         let (name_text, path_text) = self.retained_texts(budget, &found, path, name)?;
         let admitted = AdmittedModule {
             name: name_text,
@@ -52,7 +52,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             budget.poll()?;
             return Ok(admitted);
         }
-        record(budget, 2)?;
+        charge_record(budget, 2)?;
         let version = Version {
             original_path: Arc::clone(&admitted.original_path),
             text: Arc::clone(&admitted.source.text),
@@ -161,7 +161,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         file: &str,
     ) -> Result<FilePlan, CompilerError> {
         let Some(known_file) = found.file else {
-            record(budget, 2)?;
+            charge_record(budget, 2)?;
             let required = next_len(budget, self.files.len())?;
             u32::try_from(required).map_err(|_| budget.overflow_error())?;
             reserve_vec(budget, &mut self.files, &mut self.files_capacity, required)?;
@@ -302,7 +302,7 @@ fn fresh_identity(
     if found.identity.is_some() {
         return Ok(None);
     }
-    record(budget, 2)?;
+    charge_record(budget, 2)?;
     let mut identity = Identity {
         name: Arc::clone(name),
         standard,

@@ -88,8 +88,8 @@ fn analyze(
         let file = SourceFile::new(
             request,
             db,
-            request.control().copy_text("<merge>")?,
-            request.control().copy_text(source)?,
+            &request.control().copy_text("<merge>")?,
+            &request.control().copy_text(source)?,
         )?;
         Ok((request.lex(db, file)?, request.parse(db, file)?))
     })

@@ -67,7 +67,7 @@ fn request() -> CompilerRequest {
 }
 
 fn source(request: &CompilerRequest, db: &Database, path: &str, text: &str) -> SourceFile {
-    SourceFile::new(request, db, path.into(), text.into()).unwrap()
+    SourceFile::new(request, db, path, text).unwrap()
 }
 
 fn limited_request(usage: CompilerUsage, work_under: u64, storage_under: u64) -> CompilerRequest {
@@ -418,7 +418,7 @@ fn lexed_results_outlive_their_records_a_changed_input_and_the_database() {
         let request = request();
         let lexed = root
             .with_database(|db| {
-                let file = SourceFile::new(&request, db, "main.wzi".into(), text.into())?;
+                let file = SourceFile::new(&request, db, "main.wzi", text)?;
                 request.lex(db, file)
             })
             .unwrap();

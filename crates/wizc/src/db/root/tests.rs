@@ -740,20 +740,20 @@ fn a_use_inside_another_joins_it_until_the_outer_use_ends() {
         (counts.roots, counts.sources)
     };
     db.with_database(|outer| {
-        let first = SourceFile::new(&request, outer, "outer.wzi".into(), String::new()).unwrap();
+        let first = SourceFile::new(&request, outer, "outer.wzi", "").unwrap();
         assert_eq!(held(), (1, 1));
         for panics in [false, true] {
             let inner = catch_unwind(AssertUnwindSafe(|| {
                 db.with_database(|inner| {
                     let path = format!("inner{}.wzi", u8::from(panics));
-                    SourceFile::new(&request, inner, path, String::new()).unwrap();
+                    SourceFile::new(&request, inner, &path, "").unwrap();
                     assert!(!panics, "the inner use panics");
                 });
             }));
             assert_eq!(inner.is_err(), panics);
         }
         assert_eq!(held(), (1, 3));
-        let again = SourceFile::new(&request, outer, "outer.wzi".into(), String::new()).unwrap();
+        let again = SourceFile::new(&request, outer, "outer.wzi", "").unwrap();
         assert_eq!(again, first);
     });
     assert_eq!(live(store.counts()), [0; 7]);

@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 
 use crate::compiler_control::materialize::Budget;
-use crate::compiler_control::{CompilerLimits, CompilerUsage, LOGICAL_SLOT_BYTES};
+use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
 
 struct ResultOwner<T> {
     value: Arc<T>,

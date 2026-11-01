@@ -11,6 +11,7 @@ use cap_std::fs::Dir;
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
 use crate::project::loading::LoadFailureMode;
 use crate::project::loading::access::InvalidSource;
+use crate::project::paths::overflow;
 use crate::project::{join_path_with_request, path_extension_is_with_request};
 
 use super::{DiscoveryEntry, EntryError, PathKind};
@@ -81,9 +82,7 @@ impl Scratch {
         let additional = byte_len
             .checked_sub(self.admitted_native_bytes)
             .ok_or_else(|| overflow(request))?;
-        request
-            .control()
-            .charge_work(u64::try_from(additional).map_err(|_| overflow(request))?)?;
+        request.work(u64::try_from(additional).map_err(|_| overflow(request))?)?;
         self.admitted_native_bytes = byte_len;
         Ok(())
     }
@@ -441,10 +440,6 @@ pub(in crate::project) fn for_each_discovery_entry(
     })
 }
 
-fn overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
-}
-
 fn invalid_directory_data() -> EntryError {
     EntryError::Io(std::io::ErrorKind::InvalidData.into())
 }
@@ -483,7 +478,7 @@ fn retried_stat(
     request: &CompilerRequest,
     mut query: impl FnMut(&mut libc::stat) -> libc::c_int,
 ) -> Result<libc::stat, EntryError> {
-    let mut metadata = uninitialized_stat();
+    let mut metadata = zeroed_stat();
     loop {
         request.control().charge_work(1)?;
         let result = query(&mut metadata);
@@ -781,8 +776,8 @@ fn entry_kind_at(
     Ok(kind_from_mode(metadata.st_mode))
 }
 
-fn uninitialized_stat() -> libc::stat {
-    // SAFETY: all bytes are initialized before any field is read.
+fn zeroed_stat() -> libc::stat {
+    // SAFETY: all-zero bytes are a valid `stat`, a plain C struct.
     unsafe { std::mem::zeroed() }
 }
 

@@ -56,7 +56,7 @@ fn limited(usage: CompilerUsage) -> Request {
 }
 
 fn input_source(owner: &Request, db: &Database, path: &str, text: &str) -> SourceFile {
-    SourceFile::new(owner, db, path.into(), text.into()).unwrap()
+    SourceFile::new(owner, db, path, text).unwrap()
 }
 
 fn role(purpose: AnalysisPurpose) -> AnalysisRole {

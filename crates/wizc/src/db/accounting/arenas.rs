@@ -387,13 +387,13 @@ impl Arenas {
             AnalysisPurpose::Check | AnalysisPurpose::ImportDiscovery => None,
         };
         budget.work(1)?;
-        let known_purpose = match (&role.purpose, selection) {
-            (AnalysisPurpose::Check, _) => Some(RolePurpose::Check),
-            (AnalysisPurpose::ImportDiscovery, _) => Some(RolePurpose::ImportDiscovery),
-            (AnalysisPurpose::Speculation { .. }, Some((_, probe))) => {
-                probe.found.map(RolePurpose::Speculation)
-            }
-            (AnalysisPurpose::Speculation { .. }, None) => None,
+        let known_purpose = match &role.purpose {
+            AnalysisPurpose::Check => Some(RolePurpose::Check),
+            AnalysisPurpose::ImportDiscovery => Some(RolePurpose::ImportDiscovery),
+            AnalysisPurpose::Speculation { .. } => selection
+                .as_ref()
+                .and_then(|(_, probe)| probe.found)
+                .map(RolePurpose::Speculation),
         };
         if let (Some(root), Some(purpose)) = (root_probe.found, known_purpose)
             && let Some(handle) = self.roles.find(budget, RoleRecord { root, purpose })?

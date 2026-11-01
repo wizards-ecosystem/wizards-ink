@@ -182,7 +182,7 @@ impl Request {
     }
 
     pub(crate) fn copy_shared_text(&self, text: &str) -> Result<Arc<str>, CompilerError> {
-        source::record(&self.control, 0)?;
+        source::charge_record(&self.control, 0)?;
         source::retain_text(&self.control, text)
     }
 
@@ -217,21 +217,13 @@ impl Request {
 
     #[doc(hidden)]
     pub fn fail(&self, error: CompilerError) -> CompilerError {
-        self.stop(error)
-    }
-
-    pub(crate) fn admit_source(&self, path: &str, text: &str) -> Result<(), CompilerError> {
-        self.source_admission(path, text).map(|_| ())
-    }
-
-    fn stop(&self, error: CompilerError) -> CompilerError {
         self.control.stop_error(error)
     }
 
     /// Claims the request for one operation; a second, overlapping one stops it.
     fn claim(&self) -> Result<Claimed<'_>, CompilerError> {
         if self.operating.swap(true, Ordering::AcqRel) {
-            return Err(self.stop(CompilerError::Invalidated));
+            return Err(self.control.stop_error(CompilerError::Invalidated));
         }
         Ok(Claimed(&self.operating))
     }
@@ -546,10 +538,10 @@ pub(crate) fn require_detached(request: &Request) -> Result<(), CompilerError> {
 }
 
 pub(super) fn finish_success<T>(
-    budget: &(impl Budget + ?Sized),
+    meter: &(impl Budget + ?Sized),
     value: T,
 ) -> Result<T, CompilerError> {
-    budget.poll()?;
+    meter.poll()?;
     Ok(value)
 }
 
@@ -614,7 +606,6 @@ pub(super) fn seed_module(
         sources_capacity,
         modules,
         modules_capacity,
-        ..
     } = &mut *inputs;
     remember(&control, modules, modules_capacity, module, source)?;
     remember_source(&control, sources, sources_capacity, source)

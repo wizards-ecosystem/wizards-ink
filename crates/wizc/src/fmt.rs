@@ -389,8 +389,8 @@ fn admitted_parse(
     let file = SourceFile::new(
         request,
         db,
-        request.control().copy_text(path)?,
-        request.control().copy_text(text)?,
+        &request.control().copy_text(path)?,
+        &request.control().copy_text(text)?,
     )?;
     let lexed = request.lex(db, file)?;
     let parsed = request.parse(db, file)?;

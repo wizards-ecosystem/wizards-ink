@@ -7,9 +7,12 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::intern::Buckets;
-use crate::db::operation::source::{AdmittedSource, record};
+use crate::db::operation::source::{AdmittedSource, charge_record};
 
 use super::module::AdmittedModule;
+
+const MODULE_DISCARD_WORK: u64 = 6;
+const TARGET_DISCARD_WORK: u64 = 3;
 
 /// One admitted program: its modules in order, its entry and its fallback prelude.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -51,7 +54,7 @@ impl<S: BuildHasher> TargetRegistry<S> {
             program_targets: 1,
             ..CompilerUsage::default()
         })?;
-        record(budget, 0)?;
+        charge_record(budget, 0)?;
         let retained = copy_program(budget, &key)?;
         let required = next_len(budget, self.values.len())?;
         u32::try_from(required).map_err(|_| budget.overflow_error())?;
@@ -147,7 +150,7 @@ impl<S: BuildHasher> TargetRegistry<S> {
         let fingerprint = state.finish();
         let required = next_len(budget, self.texts.len())?;
         reserve_map(budget, &mut self.texts, &mut self.texts_capacity, required)?;
-        record(budget, 1)?;
+        charge_record(budget, 1)?;
         budget.poll()?;
         self.texts.insert(identity, (Arc::clone(text), fingerprint));
         Ok(fingerprint)
@@ -160,7 +163,7 @@ pub(super) fn prepare(
     entry: usize,
     implicit_prelude: Option<AdmittedModule>,
 ) -> Result<AdmittedProgram, CompilerError> {
-    record(budget, 0)?;
+    charge_record(budget, 0)?;
     let mut ordered = Vec::new();
     let mut capacity = 0;
     let mut modules = modules.into_iter();
@@ -173,7 +176,7 @@ pub(super) fn prepare(
         budget.work(1)?;
         ordered.push(module);
     }
-    record(budget, 1)?;
+    charge_record(budget, 1)?;
     let count = u64::try_from(ordered.len()).map_err(|_| budget.overflow_error())?;
     budget.charge(CompilerUsage {
         work: count
@@ -223,7 +226,7 @@ fn copy_program(
     budget: &dyn Budget,
     key: &AdmittedProgram,
 ) -> Result<AdmittedProgram, CompilerError> {
-    record(budget, 1)?;
+    charge_record(budget, 1)?;
     let implicit_prelude = key
         .implicit_prelude
         .as_ref()
@@ -240,13 +243,17 @@ fn prepare_discard(budget: &dyn Budget, key: &AdmittedProgram) -> Result<(), Com
     budget.work(1)?;
     let modules = u64::try_from(key.modules.len()).map_err(|_| budget.overflow_error())?;
     let modules = modules
-        .checked_mul(6)
+        .checked_mul(MODULE_DISCARD_WORK)
         .ok_or_else(|| budget.overflow_error())?;
     let work = modules
-        .checked_add(3)
+        .checked_add(TARGET_DISCARD_WORK)
         .ok_or_else(|| budget.overflow_error())?;
     let work = work
-        .checked_add(if key.implicit_prelude.is_some() { 6 } else { 0 })
+        .checked_add(if key.implicit_prelude.is_some() {
+            MODULE_DISCARD_WORK
+        } else {
+            0
+        })
         .ok_or_else(|| budget.overflow_error())?;
     budget.work(work)
 }
@@ -271,17 +278,20 @@ fn module_eq(
     Ok(left.standard == right.standard)
 }
 
-fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModule, CompilerError> {
-    record(budget, 2)?;
-    record(budget, 2)?;
+fn copy_module(
+    budget: &dyn Budget,
+    module: &AdmittedModule,
+) -> Result<AdmittedModule, CompilerError> {
+    charge_record(budget, 2)?;
+    charge_record(budget, 2)?;
     Ok(AdmittedModule {
-        name: Arc::clone(&key.name),
-        original_path: Arc::clone(&key.original_path),
+        name: Arc::clone(&module.name),
+        original_path: Arc::clone(&module.original_path),
         source: AdmittedSource {
-            file: Arc::clone(&key.source.file),
-            text: Arc::clone(&key.source.text),
+            file: Arc::clone(&module.source.file),
+            text: Arc::clone(&module.source.text),
         },
-        standard: key.standard,
+        standard: module.standard,
     })
 }
 

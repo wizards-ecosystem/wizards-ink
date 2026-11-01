@@ -7,6 +7,7 @@ use super::{
     CompilerControl, CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
     logical_capacity_growth, materialize,
 };
+use materialize::Budget;
 
 enum Step<'value> {
     Value(&'value Value),
@@ -19,7 +20,7 @@ pub struct CompilerAnswer<'control> {
     control: &'control CompilerControl,
     output: Vec<u8>,
     output_capacity: u64,
-    refusal: Option<CompilerError>,
+    error: Option<CompilerError>,
 }
 
 impl<'control> CompilerAnswer<'control> {
@@ -29,7 +30,7 @@ impl<'control> CompilerAnswer<'control> {
             control,
             output: Vec::new(),
             output_capacity: 0,
-            refusal: None,
+            error: None,
         })
     }
 
@@ -48,7 +49,7 @@ impl<'control> CompilerAnswer<'control> {
         self.control.poll()?;
         let control = self.control.clone();
         let rendered = materialize::run_external_callback(&control, || render(self));
-        materialize::finish_format(self.control, rendered, self.refusal.as_ref())
+        materialize::finish_format(self.control, rendered, self.error.as_ref())
     }
 
     pub fn push_json_pretty<T: serde::Serialize + ?Sized>(
@@ -67,12 +68,11 @@ impl<'control> CompilerAnswer<'control> {
 
     pub fn finish(self) -> Result<String, CompilerError> {
         self.control.charge(CompilerUsage::default())?;
-        Ok(String::from_utf8(self.output).expect("compiler answer was not UTF-8"))
+        Ok(String::from_utf8(self.output).expect("a UTF-8 compiler answer"))
     }
 
     fn push_bytes(&mut self, bytes: &[u8]) -> Result<(), CompilerError> {
-        let answer_bytes = u64::try_from(bytes.len())
-            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
+        let answer_bytes = u64::try_from(bytes.len()).map_err(|_| self.control.overflow_error())?;
         let first_output_allocation = self.output_capacity == 0 && !bytes.is_empty();
         materialize::append_bytes_with_charge(
             self.control,
@@ -96,13 +96,13 @@ impl<'control> CompilerAnswer<'control> {
         let control = self.control.clone();
         let mut writer = JsonWriter {
             answer: self,
-            refusal: None,
+            error: None,
         };
         let serialized = materialize::run_external_callback(&control, || {
             let mut serializer = serde_json::Serializer::with_formatter(&mut writer, formatter);
             value.serialize(&mut serializer)
         });
-        if let Some(error) = writer.refusal {
+        if let Some(error) = writer.error {
             return Err(error);
         }
         match serialized {
@@ -122,13 +122,13 @@ impl fmt::Debug for CompilerAnswer<'_> {
 
 impl fmt::Write for CompilerAnswer<'_> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        if self.refusal.is_some() {
+        if self.error.is_some() {
             return Err(fmt::Error);
         }
         match self.push_str(text) {
             Ok(()) => Ok(()),
             Err(error) => {
-                self.refusal.get_or_insert(error);
+                self.error.get_or_insert(error);
                 Err(fmt::Error)
             }
         }
@@ -136,7 +136,6 @@ impl fmt::Write for CompilerAnswer<'_> {
 }
 
 struct CompactAnswer<'pending, 'control> {
-    control: &'control CompilerControl,
     output: CompilerAnswer<'control>,
     pending: Vec<Step<'pending>>,
     pending_capacity: u64,
@@ -148,40 +147,39 @@ impl<'pending> CompactAnswer<'pending, '_> {
             .pending
             .len()
             .checked_add(1)
-            .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
-        let required = u64::try_from(required)
-            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
+            .ok_or_else(|| self.output.control.overflow_error())?;
+        let required = u64::try_from(required).map_err(|_| self.output.control.overflow_error())?;
         let next = logical_capacity_growth(self.pending_capacity, required)
-            .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
+            .ok_or_else(|| self.output.control.overflow_error())?;
         let storage = (next - self.pending_capacity)
             .checked_mul(LOGICAL_SLOT_BYTES)
             .and_then(|slots| slots.checked_add(LOGICAL_NODE_BYTES))
-            .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
+            .ok_or_else(|| self.output.control.overflow_error())?;
         let copied = if next > self.pending_capacity {
-            u64::try_from(self.pending.len())
-                .map_err(|_| self.control.stop_error(self.control.budget_error()))?
+            u64::try_from(self.pending.len()).map_err(|_| self.output.control.overflow_error())?
         } else {
             0
         };
         let work = copied
             .checked_add(1)
             .and_then(|work| work.checked_add(u64::from(self.pending_capacity == 0)))
-            .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
-        let capacity = usize::try_from(next)
-            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
+            .ok_or_else(|| self.output.control.overflow_error())?;
+        let capacity = usize::try_from(next).map_err(|_| self.output.control.overflow_error())?;
         let additional = capacity
             .checked_sub(self.pending.len())
-            .ok_or_else(|| self.control.stop_error(CompilerError::Invalidated))?;
-        self.control.charge(CompilerUsage {
+            .ok_or_else(|| self.output.control.stop_error(CompilerError::Invalidated))?;
+        self.output.control.charge(CompilerUsage {
             work,
             storage,
             ..CompilerUsage::default()
         })?;
-        self.pending
-            .try_reserve_exact(additional)
-            .map_err(|_| self.control.stop_error(CompilerError::AllocationFailed))?;
+        self.pending.try_reserve_exact(additional).map_err(|_| {
+            self.output
+                .control
+                .stop_error(CompilerError::AllocationFailed)
+        })?;
         self.pending_capacity = next;
-        self.control.poll()?;
+        self.output.control.poll()?;
         self.pending.push(step);
         Ok(())
     }
@@ -200,7 +198,7 @@ impl<'pending> CompactAnswer<'pending, '_> {
         self.append("\"")?;
         let mut start = 0;
         for index in 0..text.len() {
-            self.control.charge_work(1)?;
+            self.output.control.charge_work(1)?;
             let byte = text.as_bytes()[index];
             let escape = match byte {
                 b'"' => "\\\"",
@@ -208,7 +206,7 @@ impl<'pending> CompactAnswer<'pending, '_> {
                 0..=31 => CONTROLS[byte as usize],
                 _ => continue,
             };
-            self.control.charge_work(1)?;
+            self.output.control.charge_work(1)?;
             if start != index {
                 self.append(&text[start..index])?;
             }
@@ -224,19 +222,19 @@ impl<'pending> CompactAnswer<'pending, '_> {
 
 struct JsonWriter<'answer, 'control> {
     answer: &'answer mut CompilerAnswer<'control>,
-    refusal: Option<CompilerError>,
+    error: Option<CompilerError>,
 }
 
 impl JsonWriter<'_, '_> {
     fn refused(&mut self, error: CompilerError) -> io::Error {
-        self.refusal.get_or_insert(error);
+        self.error.get_or_insert(error);
         io::Error::other("compiler answer refused")
     }
 }
 
 impl io::Write for JsonWriter<'_, '_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.refusal.is_some() {
+        if self.error.is_some() {
             return Err(io::Error::other("compiler answer refused"));
         }
         match self.answer.push_bytes(bytes) {
@@ -255,14 +253,13 @@ impl io::Write for JsonWriter<'_, '_> {
 
 pub(crate) fn prepare(control: &CompilerControl, value: &Value) -> Result<String, CompilerError> {
     let mut answer = CompactAnswer {
-        control,
         output: CompilerAnswer::new(control)?,
         pending: Vec::new(),
         pending_capacity: 0,
     };
     answer.push(Step::Value(value))?;
-    while !answer.pending.is_empty() {
-        match answer.pending.pop().expect("a pending JSON step") {
+    while let Some(step) = answer.pending.pop() {
+        match step {
             Step::Value(value) => {
                 control.charge_work(1)?;
                 match value {

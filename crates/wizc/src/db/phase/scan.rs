@@ -8,13 +8,13 @@ pub(crate) fn nth(
 ) -> Result<Option<char>, CompilerError> {
     let mut offset = 0;
     for position in 0..=index {
-        let Some(c) = character(meter, text, offset)? else {
+        let Some(character) = character(meter, text, offset)? else {
             return Ok(None);
         };
         if position == index {
-            return Ok(Some(c));
+            return Ok(Some(character));
         }
-        offset += c.len_utf8();
+        offset += character.len_utf8();
     }
     unreachable!("the walk returns at its last position")
 }
@@ -42,11 +42,11 @@ pub(crate) fn indentation(
     text: &str,
 ) -> Result<usize, CompilerError> {
     let mut offset = 0;
-    while let Some(c) = character(meter, text, offset)? {
-        if !matches!(c, ' ' | '\t') {
+    while let Some(character) = character(meter, text, offset)? {
+        if !matches!(character, ' ' | '\t') {
             break;
         }
-        offset += c.len_utf8();
+        offset += character.len_utf8();
     }
     Ok(offset)
 }
@@ -86,11 +86,11 @@ pub(crate) fn trim<'text>(
     text: &'text str,
 ) -> Result<&'text str, CompilerError> {
     let mut start = 0;
-    while let Some(c) = character(meter, text, start)? {
-        if !c.is_whitespace() {
+    while let Some(character) = character(meter, text, start)? {
+        if !character.is_whitespace() {
             break;
         }
-        start += c.len_utf8();
+        start += character.len_utf8();
     }
     trim_end(meter, &text[start..])
 }
@@ -130,11 +130,11 @@ pub(crate) fn trim_end<'text>(
                 break;
             }
         }
-        let c = text[offset..end]
+        let character = text[offset..end]
             .chars()
             .next()
             .expect("complete UTF-8 scalar");
-        if !c.is_whitespace() {
+        if !character.is_whitespace() {
             break;
         }
         end = offset;

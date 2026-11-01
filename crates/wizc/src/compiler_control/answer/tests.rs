@@ -261,7 +261,6 @@ fn compact_pending_prepays_its_shell_and_each_step_retirement() {
     };
     let operation = control(exact);
     let mut answer = CompactAnswer {
-        control: &operation,
         output: CompilerAnswer::new(&operation).unwrap(),
         pending: Vec::new(),
         pending_capacity: 0,
@@ -281,7 +280,6 @@ fn compact_pending_prepays_its_shell_and_each_step_retirement() {
     let one_under = CompilerLimits { work: 2, ..exact };
     let operation = control(one_under);
     let mut answer = CompactAnswer {
-        control: &operation,
         output: CompilerAnswer::new(&operation).unwrap(),
         pending: Vec::new(),
         pending_capacity: 0,
@@ -477,7 +475,7 @@ fn the_json_writer_accepts_a_utf8_scalar_split_across_writes() {
     {
         let mut writer = JsonWriter {
             answer: &mut answer,
-            refusal: None,
+            error: None,
         };
         writer.write_all(&[0xc3]).unwrap();
         writer.write_all(&[0xa9]).unwrap();

@@ -11,7 +11,7 @@ use crate::db::root::{Owned, RootHandle};
 use super::arenas::release_with;
 use super::{
     AnalysisRole, ArenaCounts, Arenas, CompletedPhase, ModuleHandle, ModuleTexts, PhaseKey,
-    ProgramHandle, ProgramParts, RoleHandle, SourceHandle,
+    ProgramHandle, ProgramParts, RoleHandle, SourceHandle, invalid,
 };
 
 pub(in crate::db) const RELEASE_ON_LEASING_THREAD: &str =
@@ -221,7 +221,7 @@ impl ArenaStore {
         let arenas = self.lease(budget)?;
         budget.work(1)?;
         let Some(cell) = arenas.cell(key) else {
-            return Err(budget.stop_error(CompilerError::Invalidated));
+            return invalid(budget);
         };
         let Some(node) = cell else {
             budget.poll()?;
@@ -240,7 +240,7 @@ impl ArenaStore {
         let mut lease = self.lease(budget)?;
         let empty = matches!(lease.cell_mut(key), Some(None));
         if !empty {
-            return Err(budget.stop_error(CompilerError::Invalidated));
+            return invalid(budget);
         }
         budget.poll()?;
         Ok(PreparedCell { lease, key })
@@ -290,7 +290,7 @@ impl ArenaStore {
             Some(record) if record.check.is_none()
         );
         if !empty {
-            return Err(budget.stop_error(CompilerError::Invalidated));
+            return invalid(budget);
         }
         budget.poll()?;
         Ok(PreparedCheck { lease, program })
@@ -332,7 +332,7 @@ impl ArenaStore {
             holder @ StoreArenas::Leased(_) => {
                 state.arenas = holder;
                 drop(state);
-                return Err(budget.stop_error(CompilerError::Invalidated));
+                return invalid(budget);
             }
         };
         drop(state);

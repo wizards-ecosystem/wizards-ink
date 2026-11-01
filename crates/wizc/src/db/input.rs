@@ -19,11 +19,11 @@ impl SourceFile {
     pub(crate) fn new(
         request: &CompilerRequest,
         db: &dyn Db,
-        path: String,
-        text: String,
+        path: &str,
+        text: &str,
     ) -> Result<Self, CompilerError> {
         request.poll()?;
-        request.retain_source_input(db, &path, &text).map(Self)
+        request.retain_source_input(db, path, text).map(Self)
     }
 }
 

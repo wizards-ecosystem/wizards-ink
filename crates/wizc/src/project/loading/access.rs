@@ -86,7 +86,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         read::precharge_file_open_and_retirement(request)?;
         let file = self.directory.open(relative).map_err(|error| {
             failure.resolve(
-                request,
+                request.control(),
                 LoadError::unreadable_with_control(request.control(), path, &error),
             )
         })?;
@@ -175,7 +175,7 @@ fn entry_error(
     error: &std::io::Error,
 ) -> CompilerError {
     failure.resolve(
-        request,
+        request.control(),
         LoadError::unreadable_with_control(request.control(), directory, error),
     )
 }

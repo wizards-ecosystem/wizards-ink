@@ -354,9 +354,9 @@ fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
 
 fn stop_load_error(
     request: &CompilerRequest,
-    error: Result<LoadError, CompilerError>,
+    outcome: Result<LoadError, CompilerError>,
 ) -> CompilerError {
-    match error {
+    match outcome {
         Ok(error) => request.fail(CompilerError::Load(error)),
         Err(error) => request.fail(error),
     }

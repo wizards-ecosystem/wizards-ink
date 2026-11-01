@@ -249,7 +249,7 @@ fn check_modules_in_database(
         )?;
         request.analyze_in(db, input, role)?;
     }
-    let fallback = if has_prelude_with_request(request, modules)? {
+    let fallback = if prelude_position(request.control(), modules)?.is_some() {
         None
     } else {
         Some(prelude(request, db, role)?)
@@ -327,20 +327,6 @@ fn prelude_position(
         }
     }
     Ok(None)
-}
-
-fn has_prelude_with_request(
-    request: &CompilerRequest,
-    modules: &[ModuleData],
-) -> Result<bool, CompilerError> {
-    for module in modules {
-        request.control().charge_work(1)?;
-        if module.is_prelude() {
-            return Ok(true);
-        }
-    }
-    request.poll()?;
-    Ok(false)
 }
 
 fn standard_position(

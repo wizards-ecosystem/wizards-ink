@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, finish_owned, retire_aggregate_owner, retire_collection,
-    retire_collection_element_owner, retire_collection_shell_owner, retire_text,
+    retire_collection_element_owner, retire_collection_shell_owner, retire_owned_text,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::loading::{LoadFailureMode, access};
-use crate::project::paths::charge_path_retirement_walk;
+use crate::project::paths::{charge_path_retirement_walk, overflow};
 use crate::project::{
     LoadError, copy_path_with_request, file_key_with_request, format_owned_text,
     module_path_text_with_request, path_display_with_request, path_extension_is_with_request, read,
@@ -42,7 +42,7 @@ impl Candidates {
         spelling: PathBuf,
         explicit: bool,
     ) -> Result<(), CompilerError> {
-        module_path_text_with_request(request, &spelling)?;
+        require_module_path_text(request, &spelling)?;
         let display = path_display_with_request(request, &spelling)?;
         let key = file_key_with_request(request, &display)?;
         let bytes = key
@@ -153,7 +153,7 @@ impl MaterializedSources {
             explicit,
         } = candidate;
         retire_aggregate_owner(request.control())?;
-        retire_text_owner(request, key)?;
+        retire_owned_text(request.control(), key)?;
         let result = self.read_candidate(request, &spelling, display, explicit);
         finish_owned(request.control(), spelling, result, |_, _| {
             charge_path_retirement_walk(request)
@@ -204,7 +204,7 @@ impl MaterializedSources {
         };
         if !self.claim_target(request, target_key(request, &target)?)? {
             retire_path_owner(request, target)?;
-            return retire_text_owner(request, display);
+            return retire_owned_text(request.control(), display);
         }
 
         let text = match read::source(request.control(), file, spelling, LoadFailureMode::Recover) {
@@ -313,8 +313,8 @@ pub(super) fn path_is_directory(
     }
 }
 
-fn overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
+fn require_module_path_text(request: &CompilerRequest, path: &Path) -> Result<(), CompilerError> {
+    module_path_text_with_request(request, path).map(|_| ())
 }
 
 fn push_owned_value<T>(
@@ -325,12 +325,6 @@ fn push_owned_value<T>(
 ) -> Result<(), CompilerError> {
     request.work(u64::from(*capacity == 0))?;
     request.push_vec(values, capacity, value)
-}
-
-fn retire_text_owner(request: &CompilerRequest, text: String) -> Result<(), CompilerError> {
-    let retirement = retire_text(request.control(), &text);
-    drop(text);
-    retirement
 }
 
 fn recover_entry<T>(
@@ -357,8 +351,7 @@ fn not_regular(request: &CompilerRequest, path: &Path) -> CompilerError {
 fn target_key(request: &CompilerRequest, target: &Path) -> Result<TargetKey, CompilerError> {
     let display = path_display_with_request(request, target)?;
     let key = file_key_with_request(request, &display)?;
-    retire_text(request.control(), &display)?;
-    drop(display);
+    retire_owned_text(request.control(), display)?;
     Ok(key)
 }
 
@@ -411,7 +404,7 @@ fn target_key_bytes(request: &CompilerRequest, target: &TargetKey) -> Result<u64
 
 #[cfg(windows)]
 fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
-    retire_text_owner(request, target)
+    retire_owned_text(request.control(), target)
 }
 
 #[cfg(unix)]

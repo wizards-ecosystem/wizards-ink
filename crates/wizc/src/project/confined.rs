@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 #[cfg(windows)]
-use super::paths::{charge_path_allocation, path_overflow};
+use super::paths::{charge_path_allocation, overflow};
 use super::paths::{
     charge_path_retirement_walk, copy_path_with_request, join_path_with_request, scan_bytes,
     scan_pair,
@@ -294,11 +294,11 @@ fn path_from_components_with_request(
     for component in components.clone() {
         scan_bytes(request.control(), component.as_os_str().len())?;
         if bytes != 0 {
-            bytes = bytes.checked_add(1).ok_or_else(|| path_overflow(request))?;
+            bytes = bytes.checked_add(1).ok_or_else(|| overflow(request))?;
         }
         bytes = bytes
             .checked_add(component.as_os_str().len())
-            .ok_or_else(|| path_overflow(request))?;
+            .ok_or_else(|| overflow(request))?;
     }
     let capacity = charge_path_allocation(request, bytes)?;
     let mut output = PathBuf::new();

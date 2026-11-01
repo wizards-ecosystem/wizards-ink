@@ -108,16 +108,10 @@ fn unreadable(
     error: &io::Error,
     failure: LoadFailureMode,
 ) -> CompilerError {
-    match LoadError::unreadable_with_control(control, path, error) {
-        Ok(error) => {
-            let error = CompilerError::Load(error);
-            match failure {
-                LoadFailureMode::Stop => control.stop_error(error),
-                LoadFailureMode::Recover => error,
-            }
-        }
-        Err(error) => control.stop_error(error),
-    }
+    failure.resolve(
+        control,
+        LoadError::unreadable_with_control(control, path, error),
+    )
 }
 
 fn fill(

@@ -55,7 +55,7 @@ fn live(db: &Database) -> [usize; 5] {
 fn input_constructors_have_exact_bills_and_leave_nothing_behind_their_requests() {
     let constructors: [(&str, Make); 4] = [
         ("source", |request, db| {
-            SourceFile::new(request, db, "main.wzi".into(), "fn main() {}".into()).map(drop)
+            SourceFile::new(request, db, "main.wzi", "fn main() {}").map(drop)
         }),
         ("module", |request, db| {
             ModuleFile::new(request, db, "main.wzi", "fn main() {}", "main").map(drop)
@@ -122,10 +122,10 @@ fn equal_inputs_are_one_record_owned_by_every_request_that_made_it() {
     let db = Database::default();
     let first = request();
     let second = request();
-    let source = SourceFile::new(&first, &db, "main.wzi".into(), String::new()).unwrap();
-    let alias = SourceFile::new(&second, &db, "./main.wzi".into(), String::new()).unwrap();
+    let source = SourceFile::new(&first, &db, "main.wzi", "").unwrap();
+    let alias = SourceFile::new(&second, &db, "./main.wzi", "").unwrap();
     assert_eq!(source, alias);
-    let changed = SourceFile::new(&second, &db, "main.wzi".into(), "\n".into()).unwrap();
+    let changed = SourceFile::new(&second, &db, "main.wzi", "\n").unwrap();
     assert_ne!(changed, source);
     let module = ModuleFile::new(&first, &db, "main.wzi", "", "main").unwrap();
     assert_eq!(

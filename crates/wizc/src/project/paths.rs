@@ -167,12 +167,12 @@ pub(super) fn charge_path_allocation(
     bytes: usize,
 ) -> Result<usize, CompilerError> {
     let capacity = bytes.max(4);
-    let work = u64::try_from(bytes).map_err(|_| path_overflow(request))?;
-    let work = work.checked_add(1).ok_or_else(|| path_overflow(request))?;
-    let storage = u64::try_from(capacity).map_err(|_| path_overflow(request))?;
+    let work = u64::try_from(bytes).map_err(|_| overflow(request))?;
+    let work = work.checked_add(1).ok_or_else(|| overflow(request))?;
+    let storage = u64::try_from(capacity).map_err(|_| overflow(request))?;
     let storage = storage
         .checked_add(LOGICAL_NODE_BYTES)
-        .ok_or_else(|| path_overflow(request))?;
+        .ok_or_else(|| overflow(request))?;
     request.control().charge(CompilerUsage {
         work,
         storage,
@@ -181,8 +181,8 @@ pub(super) fn charge_path_allocation(
     Ok(capacity)
 }
 
-pub(super) fn path_overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
+pub(in crate::project) fn overflow(request: &CompilerRequest) -> CompilerError {
+    request.control().overflow_error()
 }
 
 fn path_part_is(
@@ -220,7 +220,7 @@ fn joined_bytes(
     left.len()
         .checked_add(right.len())
         .and_then(|bytes| bytes.checked_add(1))
-        .ok_or_else(|| path_overflow(request))
+        .ok_or_else(|| overflow(request))
 }
 
 fn prepare_path(request: &CompilerRequest, capacity: usize) -> Result<PathBuf, CompilerError> {

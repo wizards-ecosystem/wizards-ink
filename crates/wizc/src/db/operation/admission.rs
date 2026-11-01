@@ -17,7 +17,7 @@ use super::{Request, RequestLease};
 /// What admitting a program hands its operation: its files' modules, then its implicit prelude.
 pub(in crate::db) struct ProgramInputs {
     pub(in crate::db) modules: Vec<(ModuleFile, SourceFile)>,
-    pub(in crate::db) files: usize,
+    pub(in crate::db) program_len: usize,
     pub(in crate::db) entry: usize,
 }
 
@@ -59,7 +59,7 @@ impl Request {
         }
         Ok(ProgramInputs {
             modules,
-            files: parts.modules.len(),
+            program_len: parts.modules.len(),
             entry: parts.entry,
         })
     }
@@ -161,7 +161,7 @@ impl Request {
         name: &str,
         standard: bool,
     ) -> Result<AdmittedModule, CompilerError> {
-        let source = self.source_admission(path, text)?;
+        let source = self.admit_source(path, text)?;
         self.module_registry()?
             .admit(self.control(), source, path, name, standard)
     }

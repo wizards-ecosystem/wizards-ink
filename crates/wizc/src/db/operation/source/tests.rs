@@ -35,7 +35,7 @@ fn two_files<S: BuildHasher + Default>() -> (SourceRegistry<S>, CompilerUsage) {
 fn empty_admission_has_an_exact_bill_and_stops_before_insertion() {
     let admission = empty_admission();
     let exact = request(admission.work, admission.storage);
-    let admitted = exact.source_admission("", "").unwrap();
+    let admitted = exact.admit_source("", "").unwrap();
     assert_eq!(admitted.file.as_ref(), "p\0");
     assert_eq!(admitted.text.as_ref(), "");
     assert_eq!(exact.control.usage(), admission);
@@ -46,14 +46,14 @@ fn empty_admission_has_an_exact_bill_and_stops_before_insertion() {
         (admission.work, admission.storage - 1),
     ] {
         let stopped = request(work, storage);
-        let error = stopped.source_admission("", "").unwrap_err();
+        let error = stopped.admit_source("", "").unwrap_err();
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         let state = stopped.source_registry().unwrap();
         assert_eq!(state.counts().0, 0);
         drop(state);
         assert_eq!(stopped.try_publish(), Err(error));
         let next = request(admission.work, admission.storage);
-        next.source_admission("", "").unwrap();
+        next.admit_source("", "").unwrap();
         assert_eq!(next.control.usage(), admission);
     }
 }
@@ -83,7 +83,7 @@ fn reentrant_and_concurrent_source_registry_leases_invalidate_the_request() {
     let reentrant = Request::new(CompilerProfile::default());
     let lease = reentrant.source_registry().unwrap();
     assert_eq!(
-        reentrant.source_admission("main.wzi", "").unwrap_err(),
+        reentrant.admit_source("main.wzi", "").unwrap_err(),
         CompilerError::Invalidated
     );
     drop(lease);
@@ -101,7 +101,7 @@ fn reentrant_and_concurrent_source_registry_leases_invalidate_the_request() {
     });
     entered_rx.recv().unwrap();
     assert_eq!(
-        concurrent.source_admission("main.wzi", "").unwrap_err(),
+        concurrent.admit_source("main.wzi", "").unwrap_err(),
         CompilerError::Invalidated
     );
     release_tx.send(()).unwrap();
@@ -112,17 +112,17 @@ fn reentrant_and_concurrent_source_registry_leases_invalidate_the_request() {
 #[test]
 fn repeated_admission_and_versions_share_request_storage_without_refunding() {
     let request = Request::new(CompilerProfile::default());
-    let first = request.source_admission("", "x").unwrap();
+    let first = request.admit_source("", "x").unwrap();
     let mut expected = empty_admission().checked_add(copied(1)).unwrap();
     assert_eq!(request.control.usage(), expected);
-    let repeated = request.clone().source_admission("", "x").unwrap();
+    let repeated = request.clone().admit_source("", "x").unwrap();
     assert!(Arc::ptr_eq(&first.text, &repeated.text));
     // The known version is found, so nothing is copied or charged as source.
     expected = expected
         .checked_add(known_empty_spelling(ONE_BYTE_VERSION))
         .unwrap();
     assert_eq!(request.control.usage(), expected);
-    let changed = request.source_admission("", "y").unwrap();
+    let changed = request.admit_source("", "y").unwrap();
     assert!(Arc::ptr_eq(&first.file, &changed.file));
     assert!(!Arc::ptr_eq(&first.text, &changed.text));
     // "x" differs at its byte, and "y" is copied into the versions' free slots.
@@ -137,7 +137,7 @@ fn repeated_admission_and_versions_share_request_storage_without_refunding() {
     drop(sources);
     assert!(request.cancel_handle().cancel());
     assert_eq!(
-        request.clone().source_admission("", "x"),
+        request.clone().admit_source("", "x"),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(request.control.usage(), expected);
@@ -146,8 +146,8 @@ fn repeated_admission_and_versions_share_request_storage_without_refunding() {
 #[test]
 fn canonical_spellings_share_one_file_and_its_versions() {
     let request = Request::new(CompilerProfile::default());
-    let first = request.source_admission("empty.wzi", "").unwrap();
-    let alias = request.source_admission("./empty.wzi", "").unwrap();
+    let first = request.admit_source("empty.wzi", "").unwrap();
+    let alias = request.admit_source("./empty.wzi", "").unwrap();
     assert_eq!(first, alias);
     assert!(Arc::ptr_eq(&first.file, &alias.file));
     assert!(Arc::ptr_eq(&first.text, &alias.text));
@@ -185,7 +185,7 @@ fn one_source_utf8_limit_precedes_normalization_and_owned_registry_copies() {
         .unwrap(),
     );
     assert!(matches!(
-        request.source_admission("ordinary.wzi", "\u{e9}"),
+        request.admit_source("ordinary.wzi", "\u{e9}"),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(request.control.usage(), CompilerUsage::default());
@@ -197,7 +197,7 @@ fn one_source_utf8_limit_precedes_normalization_and_owned_registry_copies() {
 fn retained_versions_and_files_grow_in_metered_steps_without_partial_membership() {
     let versions = Request::new(CompilerProfile::default());
     for text in ["a", "b", "c", "d", "e"] {
-        versions.source_admission("", text).unwrap();
+        versions.admit_source("", text).unwrap();
     }
     // Each later version walks those before it and is copied; the fifth moves four to eight.
     let mut expected = empty_admission().checked_add(copied(1)).unwrap();
@@ -216,10 +216,10 @@ fn retained_versions_and_files_grow_in_metered_steps_without_partial_membership(
 
     let stopped = request(expected.work - 1, expected.storage);
     for text in ["a", "b", "c", "d"] {
-        stopped.source_admission("", text).unwrap();
+        stopped.admit_source("", text).unwrap();
     }
     assert!(matches!(
-        stopped.source_admission("", "e"),
+        stopped.admit_source("", "e"),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     let state = stopped.source_registry().unwrap();
@@ -230,7 +230,7 @@ fn retained_versions_and_files_grow_in_metered_steps_without_partial_membership(
 
     let files = Request::new(CompilerProfile::default());
     for path in ["aa", "bb", "cc", "dd", "ee"] {
-        files.source_admission(path, "").unwrap();
+        files.admit_source(path, "").unwrap();
     }
     assert_eq!(files.control.usage(), five_files());
     let state = files.source_registry().unwrap();
@@ -286,10 +286,10 @@ fn immutable_sources_reuse_owned_identity_but_public_text_is_validated() {
     assert!(Arc::ptr_eq(&first.text, &second.text));
     assert_eq!(after.work - before.work, 18 + 1);
     assert_eq!(after.operation_source_bytes, before.operation_source_bytes);
-    let changed = request.source_admission(&path, "different").unwrap();
+    let changed = request.admit_source(&path, "different").unwrap();
     assert_eq!(&*changed.text, "different");
     assert!(!Arc::ptr_eq(&first.text, &changed.text));
-    let original = request.source_admission(&path, &text).unwrap();
+    let original = request.admit_source(&path, &text).unwrap();
     assert!(Arc::ptr_eq(&first.text, &original.text));
     assert!(request.control.usage().work - after.work > text.len() as u64);
 }

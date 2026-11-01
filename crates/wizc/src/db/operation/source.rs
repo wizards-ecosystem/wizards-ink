@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, next_len, reserve_map, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, next_len, reserve_map, reserve_vec, text_eq, u64_len,
+};
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::accounting::SourceHandle;
 use crate::db::intern::{BucketSlot, Buckets, fingerprint};
@@ -13,7 +15,7 @@ use super::{Request, RequestLease};
 
 /// One admitted source: the canonical file it belongs to and its exact text.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(in crate::db) struct AdmittedSource {
+pub(crate) struct AdmittedSource {
     pub(in crate::db) file: Arc<str>,
     pub(super) text: Arc<str>,
 }
@@ -61,7 +63,7 @@ impl<S: BuildHasher> SourceRegistry<S> {
             if !Arc::ptr_eq(&existing.path, &path) || !Arc::ptr_eq(&existing.text, &text) {
                 return Err(budget.stop_error(CompilerError::Invalidated));
             }
-            record(budget, 2)?;
+            charge_record(budget, 2)?;
             budget.poll()?;
             return Ok(existing.admitted.clone());
         }
@@ -78,8 +80,8 @@ impl<S: BuildHasher> SourceRegistry<S> {
             &mut self.immutable_capacity,
             required,
         )?;
-        record(budget, 4)?;
-        record(budget, 2)?;
+        charge_record(budget, 4)?;
+        charge_record(budget, 2)?;
         budget.poll()?;
         self.immutable.insert(
             key,
@@ -137,15 +139,15 @@ impl<S: BuildHasher> SourceRegistry<S> {
         };
         if existing_version.is_none() {
             budget.charge(CompilerUsage {
-                operation_source_bytes: bytes(budget, text)?,
+                operation_source_bytes: u64_len(budget, text.len())?,
                 ..CompilerUsage::default()
             })?;
         }
-        record(budget, 2)?;
+        charge_record(budget, 2)?;
         let file_text = if let Some(file) = existing_file {
             Arc::clone(&self.files[file as usize].file)
         } else {
-            record(budget, 2)?;
+            charge_record(budget, 2)?;
             retain_text(budget, key)?
         };
         let version_text = match (existing_file, existing_version) {
@@ -255,7 +257,7 @@ enum FilePlan {
 }
 
 impl Request {
-    pub(super) fn source_admission(
+    pub(crate) fn admit_source(
         &self,
         path: &str,
         text: &str,
@@ -296,7 +298,7 @@ impl Request {
         path: &str,
         text: &str,
     ) -> Result<SourceHandle, CompilerError> {
-        let admitted = self.source_admission(path, text)?;
+        let admitted = self.admit_source(path, text)?;
         let bound = self.bind(db)?;
         bound
             .store()
@@ -307,7 +309,7 @@ impl Request {
     fn admitting(&self, text: &str) -> Result<RequestLease<'_, SourceRegistry>, CompilerError> {
         self.poll()?;
         self.control
-            .check_source_bytes(bytes(&self.control, text)?)?;
+            .check_source_bytes(u64_len(&self.control, text.len())?)?;
         self.source_registry()
     }
 
@@ -332,7 +334,7 @@ pub(super) fn find_file<'files>(
     Ok(None)
 }
 
-pub(super) fn record(budget: &dyn Budget, references: u64) -> Result<(), CompilerError> {
+pub(super) fn charge_record(budget: &dyn Budget, references: u64) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     budget.storage(
@@ -343,7 +345,7 @@ pub(super) fn record(budget: &dyn Budget, references: u64) -> Result<(), Compile
 }
 
 pub(super) fn retain_text(budget: &dyn Budget, text: &str) -> Result<Arc<str>, CompilerError> {
-    let bytes = bytes(budget, text)?;
+    let bytes = u64_len(budget, text.len())?;
     budget.charge(CompilerUsage {
         work: bytes,
         storage: bytes,
@@ -351,10 +353,6 @@ pub(super) fn retain_text(budget: &dyn Budget, text: &str) -> Result<Arc<str>, C
     })?;
     budget.poll()?;
     Ok(Arc::from(text))
-}
-
-pub(super) fn bytes(budget: &dyn Budget, text: &str) -> Result<u64, CompilerError> {
-    u64::try_from(text.len()).map_err(|_| budget.overflow_error())
 }
 
 #[cfg(test)]

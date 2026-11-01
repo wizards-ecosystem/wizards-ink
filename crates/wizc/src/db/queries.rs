@@ -3,7 +3,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use crate::check::ReadyChecked;
 use crate::check::{Checked, InferenceArchive};
-use crate::compiler_control::{CompilerError, CompilerProfile};
+use crate::compiler_control::{CompilerError, publish_default};
 use crate::lower::Lowered;
 use crate::project::{self, ModuleData};
 use crate::syntax::lexer::Lexed;
@@ -160,7 +160,7 @@ pub(crate) fn single_source<T>(
     source: &str,
     work: impl FnOnce(&Request, &super::Database, SourceFile) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
-    single(|request| single_source_with_request(request, source, work))
+    publish_default(|request| single_source_with_request(request, source, work))
 }
 
 /// `work` over `source`, as one use of a database of its own.
@@ -176,8 +176,8 @@ pub(crate) fn single_source_with_request<T>(
         let file = SourceFile::new(
             request,
             db,
-            request.copy_text("<source>")?,
-            request.copy_text(source)?,
+            &request.copy_text("<source>")?,
+            &request.copy_text(source)?,
         )?;
         work(request, db, file)
     })
@@ -208,9 +208,9 @@ fn with_result_handle<S, T>(
     operation: impl FnOnce() -> Result<S, CompilerError>,
     select: impl FnOnce(&S) -> &Arc<T>,
 ) -> Result<Arc<T>, CompilerError> {
-    let output = ResultHandleProducer::prepare(request.control())?;
-    let source = operation()?;
-    Ok(output.create(select(&source)))
+    let handle = ResultHandleProducer::prepare(request.control())?;
+    let produced = operation()?;
+    Ok(handle.create(select(&produced)))
 }
 
 /// A source phase in an operation over an input its request admitted.
@@ -244,8 +244,8 @@ fn check_work_recording(
 ) -> Result<CheckOutput, CompilerError> {
     let request = operation::context(db).request;
     let control = request.control();
-    let has_prelude = inputs.modules.len() > inputs.files;
-    let mut sources = ModuleSources::prepare(control, inputs.files, has_prelude)?;
+    let has_implicit_prelude = inputs.modules.len() > inputs.program_len;
+    let mut sources = ModuleSources::prepare(control, inputs.program_len, has_implicit_prelude)?;
     for &(module, _) in &inputs.modules {
         let analyzed = analyze_attached(db, module)?;
         sources.push(control, || analyzed)?;
@@ -271,13 +271,6 @@ fn check_work_recording(
         ready,
         inference,
     })
-}
-
-fn single<T>(work: impl FnOnce(&Request) -> Result<T, CompilerError>) -> Result<T, CompilerError> {
-    let request = Request::new(CompilerProfile::default());
-    let value = work(&request)?;
-    request.try_publish()?;
-    Ok(value)
 }
 
 #[cfg(test)]

@@ -3,7 +3,9 @@ use std::fmt;
 use crate::diagnostics::{Applicability, Diagnostic, FixIt, Label, Severity, TextEdit};
 use crate::span::Span;
 
-use super::materialize::{Budget, Prepaid, RetirementPermit, copy_text, format_text, reserve_vec};
+use super::materialize::{
+    Budget, Prepaid, RetirementPermit, copy_text, format_text, next_len, reserve_vec,
+};
 use super::{CompilerError, CompilerUsage, LOGICAL_NODE_BYTES};
 
 pub(crate) const EMPTY_DIAGNOSTIC_RETIREMENT: u64 = 4;
@@ -85,19 +87,12 @@ pub(crate) fn push_edit(
     let mut next_capacity = *capacity;
     reserve_vec(meter, edits.as_mut(), &mut next_capacity, required)?;
     record(meter)?;
-    let edit = match RetirementPermit::new(meter, TEXT_EDIT_RETIREMENT)?.try_create(|| {
-        Ok::<_, CompilerError>(TextEdit {
+    let edit = prepaid_then_poll(meter, TEXT_EDIT_RETIREMENT, || {
+        Ok(TextEdit {
             span,
             replacement: format_text(meter, replacement)?,
         })
-    }) {
-        Ok(edit) => edit,
-        Err(error) => {
-            meter.poll()?;
-            return Err(error);
-        }
-    };
-    meter.poll()?;
+    })?;
     edits.as_mut().push(edit.into_inner());
     *capacity = next_capacity;
     Ok(())
@@ -110,27 +105,16 @@ pub(crate) fn push_label(
     span: Span,
     message: fmt::Arguments<'_>,
 ) -> Result<(), CompilerError> {
-    let required = diagnostic
-        .labels
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| meter.overflow_error())?;
+    let required = next_len(meter, diagnostic.labels.len())?;
     let mut next_capacity = *capacity;
     reserve_vec(meter, &mut diagnostic.labels, &mut next_capacity, required)?;
     record(meter)?;
-    let label = match RetirementPermit::new(meter, LABEL_RETIREMENT)?.try_create(|| {
-        Ok::<_, CompilerError>(Label {
+    let label = prepaid_then_poll(meter, LABEL_RETIREMENT, || {
+        Ok(Label {
             span,
             message: format_text(meter, message)?,
         })
-    }) {
-        Ok(label) => label,
-        Err(error) => {
-            meter.poll()?;
-            return Err(error);
-        }
-    };
-    meter.poll()?;
+    })?;
     diagnostic.labels.push(label.into_inner());
     *capacity = next_capacity;
     Ok(())
@@ -144,29 +128,17 @@ pub(crate) fn push_fixit(
     edits: Prepaid<Vec<TextEdit>>,
     applicability: Applicability,
 ) -> Result<(), CompilerError> {
-    let required = diagnostic
-        .fixits
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| meter.overflow_error())?;
+    let required = next_len(meter, diagnostic.fixits.len())?;
     let mut next_capacity = *capacity;
     reserve_vec(meter, &mut diagnostic.fixits, &mut next_capacity, required)?;
     record(meter)?;
-    let fixit =
-        match RetirementPermit::new(meter, FIXIT_RECORD_AND_MESSAGE_RETIREMENT)?.try_create(|| {
-            Ok::<_, CompilerError>(FixIt {
-                message: format_text(meter, message)?,
-                edits: edits.into_inner(),
-                applicability,
-            })
-        }) {
-            Ok(fixit) => fixit,
-            Err(error) => {
-                meter.poll()?;
-                return Err(error);
-            }
-        };
-    meter.poll()?;
+    let fixit = prepaid_then_poll(meter, FIXIT_RECORD_AND_MESSAGE_RETIREMENT, || {
+        Ok(FixIt {
+            message: format_text(meter, message)?,
+            edits: edits.into_inner(),
+            applicability,
+        })
+    })?;
     diagnostic.fixits.push(fixit.into_inner());
     *capacity = next_capacity;
     Ok(())
@@ -195,25 +167,27 @@ pub(super) fn new_with(
         diagnostics: 1,
         ..CompilerUsage::default()
     })?;
-    let diagnostic =
-        match RetirementPermit::new(meter, EMPTY_DIAGNOSTIC_RETIREMENT)?.try_create(|| {
-            Ok::<_, CompilerError>(Diagnostic {
-                code,
-                severity,
-                span,
-                message: message()?,
-                labels: Vec::new(),
-                fixits: Vec::new(),
-            })
-        }) {
-            Ok(diagnostic) => diagnostic,
-            Err(error) => {
-                meter.poll()?;
-                return Err(error);
-            }
-        };
-    meter.poll()?;
+    let diagnostic = prepaid_then_poll(meter, EMPTY_DIAGNOSTIC_RETIREMENT, || {
+        Ok(Diagnostic {
+            code,
+            severity,
+            span,
+            message: message()?,
+            labels: Vec::new(),
+            fixits: Vec::new(),
+        })
+    })?;
     Ok(diagnostic.into_inner())
+}
+
+fn prepaid_then_poll<T>(
+    meter: &(impl Budget + ?Sized),
+    work: u64,
+    make: impl FnOnce() -> Result<T, CompilerError>,
+) -> Result<Prepaid<T>, CompilerError> {
+    let created = RetirementPermit::new(meter, work)?.try_create(make);
+    meter.poll()?;
+    created
 }
 
 fn record(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {

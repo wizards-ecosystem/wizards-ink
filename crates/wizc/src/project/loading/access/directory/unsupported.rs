@@ -80,7 +80,7 @@ pub(in crate::project::loading::access) fn for_each_path(
     _invalid_source: InvalidSource,
     _visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
-    request.poll().map_err(EntryError::Compiler)?;
+    request.poll()?;
     Err(EntryError::Io(std::io::ErrorKind::Unsupported.into()))
 }
 

@@ -836,8 +836,7 @@ fn an_operation_forgets_the_inputs_it_was_seeded_with_however_it_ends() {
     for exit in [Exit::Success, Exit::Error, Exit::Cancellation, Exit::Panic] {
         let db = Database::default();
         let setup = Request::new(CompilerProfile::default());
-        let file =
-            crate::db::SourceFile::new(&setup, &db, "main.wzi".into(), String::new()).unwrap();
+        let file = crate::db::SourceFile::new(&setup, &db, "main.wzi", "").unwrap();
         let first = Request::new(CompilerProfile::default());
         first.admit_source_input(&db, file).unwrap();
         let ended = std::panic::catch_unwind(AssertUnwindSafe(|| {

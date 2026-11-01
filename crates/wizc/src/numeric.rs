@@ -296,7 +296,7 @@ impl IntOp {
         matches!(self, Self::Neg | Self::Abs)
     }
 
-    /// The operation's answer, or `Ok(None)` when it has none; `Err` is a failure every family shares.
+    /// The operation's answer, or `Ok(None)` when it has none; `Err` is a wrapping or saturating division by zero.
     pub fn apply(
         self,
         family: Family,
@@ -362,11 +362,11 @@ impl Exact {
         };
         let mut magnitude: Option<u128> = Some(0);
         let mut any = false;
-        for c in digits.chars() {
-            if c == '_' {
+        for character in digits.chars() {
+            if character == '_' {
                 continue;
             }
-            let digit = c.to_digit(radix).ok_or(LiteralFault::Malformed)?;
+            let digit = character.to_digit(radix).ok_or(LiteralFault::Malformed)?;
             magnitude = magnitude
                 .and_then(|value| value.checked_mul(u128::from(radix)))
                 .and_then(|value| value.checked_add(u128::from(digit)));

@@ -19,8 +19,10 @@ use super::{
     charge_path_retirement_walk, copy_path_with_request, file_key_with_request,
     is_virtual_uri_with_request, join_path_with_request, module_stem_text_with_request,
     path_extension_is_with_request, path_file_name_is_with_request, path_file_stem_is_with_request,
-    path_text_with_request, publish_default, same_file_with_request, stop_load_error,
+    path_text_with_request, publish_default, same_file_with_request,
 };
+use crate::compiler_control::CompilerControl;
+use crate::compiler_control::materialize::next_len;
 use access::{AmbientSourceAccess, InvalidSource, SourceAccess};
 
 type ModuleAnalyzer<'load> =
@@ -41,12 +43,13 @@ pub(super) enum LoadFailureMode {
 impl LoadFailureMode {
     pub(super) fn resolve(
         self,
-        request: &CompilerRequest,
-        error: Result<LoadError, CompilerError>,
+        meter: &CompilerControl,
+        outcome: Result<LoadError, CompilerError>,
     ) -> CompilerError {
-        match error {
+        match outcome {
             Ok(error) if self == Self::Recover => CompilerError::Load(error),
-            error => stop_load_error(request, error),
+            Ok(error) => meter.stop_error(CompilerError::Load(error)),
+            Err(error) => meter.stop_error(error),
         }
     }
 }
@@ -246,7 +249,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     ) -> Result<(), CompilerError> {
         if matches.len() > 1 {
             return Err(self.failure.resolve(
-                self.request,
+                self.request.control(),
                 LoadError::duplicate_module_with_control(
                     self.request.control(),
                     name,
@@ -376,7 +379,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         }
         if project.modules.is_empty() {
             return Err(self.failure.resolve(
-                request,
+                request.control(),
                 LoadError::no_sources_with_control(request.control(), root),
             ));
         }
@@ -503,7 +506,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
                 request.control().charge_work(1 + name.len() as u64)?;
                 if known.name == name {
                     return Err(self.failure.resolve(
-                        request,
+                        request.control(),
                         LoadError::duplicate_module_with_control(
                             request.control(),
                             &name,
@@ -653,10 +656,7 @@ pub(crate) fn local_imports(
         };
         control.charge_storage(LOGICAL_NODE_BYTES)?;
         let name = copy_owned_text(control, &name.text)?;
-        let required = imports
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| control.overflow_error())?;
+        let required = next_len(control, imports.len())?;
         control.reserve_vec(&mut imports, &mut capacity, required)?;
         imports.push(name);
     }
@@ -672,7 +672,7 @@ pub(super) fn module_name_with_request(
     let stem = module_stem_text_with_request(request, path)?;
     let Some(stem) = stem else {
         return Err(failure.resolve(
-            request,
+            request.control(),
             LoadError::invalid_module_path_with_control(request.control(), path),
         ));
     };
@@ -747,10 +747,7 @@ fn push<T>(
     value: T,
 ) -> Result<(), CompilerError> {
     request.control().charge_work(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| request.control().overflow_error())?;
+    let required = next_len(request.control(), values.len())?;
     request.control().reserve_vec(values, capacity, required)?;
     values.push(value);
     Ok(())
@@ -792,10 +789,7 @@ fn standard_imports(
         let Some(source) = crate::standard::imported(control, &name.text)? else {
             continue;
         };
-        let required = found
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| control.overflow_error())?;
+        let required = next_len(control, found.len())?;
         control.reserve_vec(&mut found, &mut capacity, required)?;
         found.push(source);
     }
@@ -851,10 +845,7 @@ fn insert_loaded(
 ) -> Result<(), CompilerError> {
     request.control().charge_work(1 + name.len() as u64)?;
     request.control().charge_storage(LOGICAL_NODE_BYTES)?;
-    let required = loaded
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| request.control().overflow_error())?;
+    let required = next_len(request.control(), loaded.len())?;
     request.reserve_set(loaded, capacity, required)?;
     loaded.insert(name);
     request.control().poll()

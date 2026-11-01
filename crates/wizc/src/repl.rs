@@ -1190,8 +1190,8 @@ fn lex(
         let file = SourceFile::new(
             request,
             db,
-            request.control().copy_text("repl.wzi")?,
-            request.control().copy_text(source)?,
+            &request.control().copy_text("repl.wzi")?,
+            &request.control().copy_text(source)?,
         )?;
         request.lex(db, file)
     })

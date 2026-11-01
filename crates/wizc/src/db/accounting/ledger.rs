@@ -104,8 +104,7 @@ impl Ledger {
         role: RoleHandle,
         key: PhaseKey,
     ) -> Result<Option<Arc<CompletedPhase>>, CompilerError> {
-        let control = self.control.clone();
-        self.lookup_with(&control, role, key)
+        self.lookup_with(&self.control, role, key)
     }
 
     pub(in crate::db) fn begin(
@@ -131,60 +130,60 @@ impl Ledger {
     #[inline]
     pub(in crate::db) fn precharge_with(
         &mut self,
-        budget: &impl Budget,
+        meter: &impl Budget,
         account: &PhaseAccount,
         usage: CompilerUsage,
     ) -> Result<(), CompilerError> {
         self.precharge_update_with(
-            budget,
+            meter,
             account,
             |current| current.checked_add(usage),
-            || budget.charge(usage),
+            || meter.charge(usage),
         )
     }
 
     pub(in crate::db) fn precharge_work_with(
         &mut self,
-        budget: &impl Budget,
+        meter: &impl Budget,
         account: &PhaseAccount,
         work: u64,
     ) -> Result<(), CompilerError> {
         self.precharge_update_with(
-            budget,
+            meter,
             account,
             |mut current| {
                 current.work = current.work.checked_add(work)?;
                 Some(current)
             },
-            || budget.work(work),
+            || meter.work(work),
         )
     }
 
     pub(in crate::db) fn precharge_storage_with(
         &mut self,
-        budget: &impl Budget,
+        meter: &impl Budget,
         account: &PhaseAccount,
         storage: u64,
     ) -> Result<(), CompilerError> {
         self.precharge_update_with(
-            budget,
+            meter,
             account,
             |mut current| {
                 current.storage = current.storage.checked_add(storage)?;
                 Some(current)
             },
-            || budget.storage(storage),
+            || meter.storage(storage),
         )
     }
 
     pub(in crate::db) fn charged_with(
         &self,
-        budget: &impl Budget,
+        meter: &impl Budget,
         account: &PhaseAccount,
     ) -> Result<CompilerUsage, CompilerError> {
-        budget.poll()?;
+        meter.poll()?;
         if !self.owns_open_entry(account) {
-            return invalid(budget);
+            return invalid(meter);
         }
         Ok(self.entries[account.index].charged)
     }
@@ -320,18 +319,18 @@ impl Ledger {
 
     fn precharge_update_with(
         &mut self,
-        budget: &impl Budget,
+        meter: &impl Budget,
         account: &PhaseAccount,
         update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
         admit: impl FnOnce() -> Result<(), CompilerError>,
     ) -> Result<(), CompilerError> {
-        budget.poll()?;
+        meter.poll()?;
         if !self.owns_open_entry(account) {
-            return invalid(budget);
+            return invalid(meter);
         }
         let entry = &mut self.entries[account.index];
         let Some(next) = update(entry.charged) else {
-            return Err(budget.overflow_error());
+            return Err(meter.overflow_error());
         };
         admit()?;
         entry.charged = next;

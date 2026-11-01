@@ -124,7 +124,10 @@ fn prelude_search_has_an_exact_sticky_work_boundary() {
         .validate()
         .unwrap(),
     );
-    assert_eq!(has_prelude_with_request(&exact, &modules), Ok(true));
+    assert_eq!(
+        prelude_position(exact.control(), &modules).map(|position| position.is_some()),
+        Ok(true)
+    );
     assert_eq!(
         exact.usage(),
         CompilerUsage {
@@ -143,11 +146,13 @@ fn prelude_search_has_an_exact_sticky_work_boundary() {
         .validate()
         .unwrap(),
     );
-    let error = has_prelude_with_request(&limited, &modules).unwrap_err();
+    let error = prelude_position(limited.control(), &modules)
+        .map(|position| position.is_some())
+        .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(limited.usage().work, 1);
     assert_eq!(
-        has_prelude_with_request(&limited, &modules),
+        prelude_position(limited.control(), &modules).map(|position| position.is_some()),
         Err(error.clone())
     );
     assert_eq!(limited.try_publish(), Err(error));
@@ -155,7 +160,7 @@ fn prelude_search_has_an_exact_sticky_work_boundary() {
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        has_prelude_with_request(&cancelled, &modules),
+        prelude_position(cancelled.control(), &modules).map(|position| position.is_some()),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage(), CompilerUsage::default());
