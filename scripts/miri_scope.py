@@ -34,8 +34,6 @@ ROOT = Path(__file__).resolve().parent.parent
 TESTS = (
     "interp::heap::",
     "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
-    "check::types::unifier::tests::"
-    "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
     "native::continuation::",
     "native::helpers::tests::",
     "native::tests::",
@@ -44,7 +42,6 @@ FILES = (
     "crates/wizc/src/interp/heap.rs",
     "crates/wizc/src/interp/value.rs",
     "crates/wizc/src/compiler_control/allocation.rs",
-    "crates/wizc/src/check/types/unify.rs",
     "crates/wizc/src/native.rs",
     "crates/wizc/src/native/aggregates.rs",
     "crates/wizc/src/native/continuation.rs",

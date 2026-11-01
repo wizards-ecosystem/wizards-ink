@@ -1,4 +1,3 @@
-use std::mem::ManuallyDrop;
 use std::ptr;
 
 use super::materialize::{Materializer, PrepaidWorkspace, Producer};
@@ -75,68 +74,6 @@ impl PrepaidMismatch {
 pub(super) struct OwnedPair {
     left: Ty,
     right: Ty,
-}
-
-enum TyParts {
-    Int,
-    Float,
-    Fixed,
-    Raw,
-    Bool,
-    Str,
-    Bytes,
-    Never,
-    Error,
-    Tuple(Vec<Ty>),
-    List(Box<Ty>),
-    Map(Box<Ty>, Box<Ty>),
-    Set(Box<Ty>),
-    Deque(Box<Ty>),
-    Heap(Box<Ty>),
-    Fn(Vec<Ty>, Box<Ty>),
-    Task(Box<Ty>),
-    Chan(Box<Ty>),
-    Struct(Vec<Ty>),
-    Enum(Vec<Ty>),
-    Param,
-    Var,
-}
-
-impl TyParts {
-    fn take(ty: Ty) -> Self {
-        let ty = ManuallyDrop::new(ty);
-        // SAFETY: ManuallyDrop suppresses Ty::drop; the selected owning fields
-        // are read exactly once and every other field in that variant is Copy.
-        unsafe {
-            match &*ty {
-                Ty::Int => Self::Int,
-                Ty::Float => Self::Float,
-                Ty::Fixed(_) => Self::Fixed,
-                Ty::Raw(_) => Self::Raw,
-                Ty::Bool => Self::Bool,
-                Ty::Str => Self::Str,
-                Ty::Bytes => Self::Bytes,
-                Ty::Never => Self::Never,
-                Ty::Error => Self::Error,
-                Ty::Tuple(items) => Self::Tuple(ptr::read(items)),
-                Ty::List(inner) => Self::List(ptr::read(inner)),
-                Ty::Map(key, value) => Self::Map(ptr::read(key), ptr::read(value)),
-                Ty::Set(inner) => Self::Set(ptr::read(inner)),
-                Ty::Deque(inner) => Self::Deque(ptr::read(inner)),
-                Ty::Heap(inner) => Self::Heap(ptr::read(inner)),
-                Ty::Fn(params, result, row) => {
-                    drop(ptr::read(row));
-                    Self::Fn(ptr::read(params), ptr::read(result))
-                }
-                Ty::Task(result) => Self::Task(ptr::read(result)),
-                Ty::Chan(inner) => Self::Chan(ptr::read(inner)),
-                Ty::Struct(_, args) => Self::Struct(ptr::read(args)),
-                Ty::Enum(_, args) => Self::Enum(ptr::read(args)),
-                Ty::Param(_) => Self::Param,
-                Ty::Var(_) => Self::Var,
-            }
-        }
-    }
 }
 
 impl Unifier {
@@ -251,8 +188,8 @@ impl Unifier {
 
     fn unify_step<M: Producer>(
         &mut self,
-        left: Ty,
-        right: Ty,
+        mut left: Ty,
+        mut right: Ty,
         pending: &mut PrepaidWorkspace<OwnedPair>,
         meter: &M,
         storage: &UnifierStorage,
@@ -307,18 +244,21 @@ impl Unifier {
                     return Ok(false);
                 }
                 retire_shells(meter, 6)?;
-                let (
-                    TyParts::Fn(left_params, left_result),
-                    TyParts::Fn(right_params, right_result),
-                ) = (TyParts::take(left), TyParts::take(right))
+                let (Ty::Fn(left_params, left_result, _), Ty::Fn(right_params, right_result, _)) =
+                    (&mut left, &mut right)
                 else {
                     unreachable!("matched function types")
                 };
                 pending.frame(meter, || OwnedPair {
-                    left: *left_result,
-                    right: *right_result,
+                    left: left_result.take(),
+                    right: right_result.take(),
                 })?;
-                schedule_pairs(meter, pending, left_params, right_params)?;
+                schedule_pairs(
+                    meter,
+                    pending,
+                    std::mem::take(left_params),
+                    std::mem::take(right_params),
+                )?;
             }
             (Ty::Struct(left_id, left_args), Ty::Struct(right_id, right_args))
                 if left_id == right_id && left_args.len() == right_args.len() =>
@@ -411,61 +351,66 @@ fn drain_pending<M: Producer>(
 fn schedule_item_pairs<M: Producer>(
     meter: &M,
     pending: &mut PrepaidWorkspace<OwnedPair>,
-    left: Ty,
-    right: Ty,
+    mut left: Ty,
+    mut right: Ty,
 ) -> Result<(), M::Error> {
     retire_shells(meter, 4)?;
-    let ((TyParts::Tuple(left), TyParts::Tuple(right))
-    | (TyParts::Struct(left), TyParts::Struct(right))
-    | (TyParts::Enum(left), TyParts::Enum(right))) = (TyParts::take(left), TyParts::take(right))
-    else {
+    let (left, right) = (take_items(&mut left), take_items(&mut right));
+    schedule_pairs(meter, pending, left, right)
+}
+
+fn take_items(ty: &mut Ty) -> Vec<Ty> {
+    let (Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items)) = ty else {
         unreachable!("matched types with item lists")
     };
-    schedule_pairs(meter, pending, left, right)
+    std::mem::take(items)
 }
 
 fn schedule_unary_pair<M: Producer>(
     meter: &M,
     pending: &mut PrepaidWorkspace<OwnedPair>,
-    left: Ty,
-    right: Ty,
+    mut left: Ty,
+    mut right: Ty,
 ) -> Result<(), M::Error> {
     retire_shells(meter, 4)?;
-    let ((TyParts::List(left), TyParts::List(right))
-    | (TyParts::Set(left), TyParts::Set(right))
-    | (TyParts::Deque(left), TyParts::Deque(right))
-    | (TyParts::Heap(left), TyParts::Heap(right))
-    | (TyParts::Task(left), TyParts::Task(right))
-    | (TyParts::Chan(left), TyParts::Chan(right))) = (TyParts::take(left), TyParts::take(right))
+    pending.frame(meter, || OwnedPair {
+        left: take_inner(&mut left),
+        right: take_inner(&mut right),
+    })?;
+    Ok(())
+}
+
+fn take_inner(ty: &mut Ty) -> Ty {
+    let (Ty::List(inner)
+    | Ty::Set(inner)
+    | Ty::Deque(inner)
+    | Ty::Heap(inner)
+    | Ty::Task(inner)
+    | Ty::Chan(inner)) = ty
     else {
         unreachable!("matched unary types")
     };
-    pending.frame(meter, || OwnedPair {
-        left: *left,
-        right: *right,
-    })?;
-    Ok(())
+    inner.take()
 }
 
 fn schedule_map_pairs<M: Producer>(
     meter: &M,
     pending: &mut PrepaidWorkspace<OwnedPair>,
-    left: Ty,
-    right: Ty,
+    mut left: Ty,
+    mut right: Ty,
 ) -> Result<(), M::Error> {
     retire_shells(meter, 6)?;
-    let (TyParts::Map(left_key, left_value), TyParts::Map(right_key, right_value)) =
-        (TyParts::take(left), TyParts::take(right))
+    let (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) = (&mut left, &mut right)
     else {
         unreachable!("matched map types")
     };
     pending.frame(meter, || OwnedPair {
-        left: *left_value,
-        right: *right_value,
+        left: left_value.take(),
+        right: right_value.take(),
     })?;
     pending.frame(meter, || OwnedPair {
-        left: *left_key,
-        right: *right_key,
+        left: left_key.take(),
+        right: right_key.take(),
     })?;
     Ok(())
 }
