@@ -344,7 +344,7 @@ fn recover_entry<T>(
 }
 
 fn not_regular(request: &CompilerRequest, path: &Path) -> CompilerError {
-    stop_load_error(request, not_regular_error(request, path))
+    stop_load_error(request, LoadError::not_regular(request, path))
 }
 
 #[cfg(windows)]
@@ -503,14 +503,6 @@ fn materialize_candidates(
         |_, target| retire_target_key(request, target),
     )?;
     Ok(materialized.sources)
-}
-
-fn not_regular_error(request: &CompilerRequest, path: &Path) -> Result<LoadError, CompilerError> {
-    let meter = request.control();
-    LoadError::admit(meter)?;
-    let path = path_display_with_request(request, path)?;
-    let message = format_prepaid_text(meter, format_args!("{path} is not a regular source file"))?;
-    LoadError::finish(meter, "not-regular-file", path, message)
 }
 
 fn operation_entry(

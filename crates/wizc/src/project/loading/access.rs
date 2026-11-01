@@ -84,12 +84,25 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         request.control().poll()?;
         let relative = self.relative_with_request(request, path)?;
         read::precharge_file_open_and_retirement(request)?;
-        let file = self.directory.open(relative).map_err(|error| {
+        let unreadable = |error: std::io::Error| {
             failure.resolve(
                 request.control(),
                 LoadError::unreadable_in(request.control(), path, &error),
             )
-        })?;
+        };
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.read(true);
+        // A FIFO in the root would otherwise block the open where no poll can reach it.
+        #[cfg(unix)]
+        cap_std::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+        let file = self
+            .directory
+            .open_with(relative, &options)
+            .map_err(unreadable)?;
+        let metadata = file.metadata().map_err(unreadable)?;
+        if !metadata.is_file() && !metadata.is_dir() {
+            return Err(failure.resolve(request.control(), LoadError::not_regular(request, path)));
+        }
         request.control().poll()?;
         read::read_stream(request.control(), file, path, failure)
     }

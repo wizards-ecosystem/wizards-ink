@@ -192,6 +192,15 @@ impl LoadError {
         Self::finish(control, "invalid-module-path", path, message)
     }
 
+    fn not_regular(request: &CompilerRequest, path: &Path) -> Result<Self, CompilerError> {
+        let control = request.control();
+        Self::admit(control)?;
+        let path = path_display_with_request(request, path)?;
+        let message =
+            format_prepaid_text(control, format_args!("{path} is not a regular source file"))?;
+        Self::finish(control, "not-regular-file", path, message)
+    }
+
     fn duplicate_module_in(
         control: &CompilerControl,
         name: &str,

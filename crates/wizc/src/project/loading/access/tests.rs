@@ -80,3 +80,37 @@ fn a_confined_read_opens_the_normalized_path_through_the_capability() {
     drop(confined);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_a_confined_root_is_refused_without_waiting_for_a_writer() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = std::env::temp_dir().join(format!("wizzy-confined-fifo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("a.wzi");
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is retained and NUL terminated for the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let confined = crate::project::ConfinedSourceRoot::open(&root).unwrap();
+
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let error = confined
+            .read_source(&request, &path, LoadFailureMode::Stop)
+            .unwrap_err();
+        let polled = request.poll();
+        done.send((error, polled)).unwrap();
+    });
+    let (error, polled) = finished
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("opening a FIFO waited for a writer");
+    let CompilerError::Load(load) = &error else {
+        panic!("a FIFO is a load error: {error:?}")
+    };
+    assert_eq!(load.code, "not-regular-file");
+    assert_eq!(polled, Err(error));
+    std::fs::remove_dir_all(root).unwrap();
+}
