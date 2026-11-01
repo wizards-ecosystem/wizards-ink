@@ -209,33 +209,8 @@ impl Machine {
                 self.clear(register)?;
                 self.releases.push((pc, register));
             }
-            Instruction::Borrow(dst, owner) => {
-                self.copy(owner)?;
-                if dst == owner || !matches!(self.slots[owner], Slot::Owned(_)) {
-                    return Err("borrow requires a distinct owned root".into());
-                }
-                self.clear(dst)?;
-                self.slots[dst] = Slot::Borrow {
-                    owner,
-                    generation: self.generations[owner],
-                };
-                self.borrowed.push((pc, dst, owner));
-            }
-            Instruction::Pack(dst, start, count, kind) => {
-                if (start..start + count).contains(&dst) {
-                    return Err("overlapping constructor window outside selected subset".into());
-                }
-                let mut items = Vec::new();
-                for register in start..start + count {
-                    let value = self.take(register)?;
-                    items.push(self.retire(value, false)?);
-                }
-                let value = match kind {
-                    Aggregate::List => Datum::List(items),
-                    Aggregate::Tuple => Datum::Tuple(items),
-                };
-                self.put_value(dst, value)?;
-            }
+            Instruction::Borrow(dst, owner) => self.borrow(dst, owner, pc)?,
+            Instruction::Pack(dst, start, count, kind) => self.pack(dst, start, count, kind)?,
             Instruction::Some(dst, src, take) => {
                 let value = if take {
                     let owned = self.take(src)?;
@@ -247,23 +222,7 @@ impl Machine {
             }
             Instruction::Project(dst, src, selector, take) => {
                 let value = if take {
-                    if matches!(self.slots[src], Slot::Borrow { .. }) {
-                        let value = self.copy(src)?;
-                        self.put_value(src, value)?;
-                    }
-                    let index = self.selector(selector)?;
-                    let Slot::Owned(owner) = &mut self.slots[src] else {
-                        return Err("moved projection root".into());
-                    };
-                    let ((Datum::List(items), Selector::Index(_))
-                    | (Datum::Tuple(items), Selector::Field(_))) = (&mut owner.value, selector)
-                    else {
-                        return Err("projection shape outside selected subset".into());
-                    };
-                    let selected = items.get_mut(index).ok_or("projection outside aggregate")?;
-                    let value = std::mem::replace(selected, Datum::Unit);
-                    self.generations[src] += 1;
-                    value
+                    self.take_projection(src, selector)?
                 } else {
                     self.project(src, selector)?
                 };
@@ -290,25 +249,84 @@ impl Machine {
                 Datum::Bool(_) => {}
                 _ => return Err("branch condition is not a Bool".into()),
             },
-            Instruction::Cleanup(scratch, ref owners) => {
-                for &register in owners {
-                    if register == scratch {
-                        return Err("cleanup scratch aliases an owner".into());
-                    }
-                    let owned = self.take(register)?;
-                    let Datum::Resource(id) = self.retire(owned, true)? else {
-                        return Err("cleanup requires a whole opaque resource".into());
-                    };
-                    if self.closed.contains(&id) {
-                        return Err("resource closed twice".into());
-                    }
-                    self.closed.push(id);
-                    self.put_value(scratch, Datum::Unit)?;
-                }
-            }
+            Instruction::Cleanup(scratch, ref owners) => self.cleanup(scratch, owners)?,
             Instruction::Return(register) => return Ok(Step::Return(self.take(register)?)),
         }
         Ok(Step::Next)
+    }
+
+    fn borrow(&mut self, dst: usize, owner: usize, pc: usize) -> Result<(), String> {
+        self.copy(owner)?;
+        if dst == owner || !matches!(self.slots[owner], Slot::Owned(_)) {
+            return Err("borrow requires a distinct owned root".into());
+        }
+        self.clear(dst)?;
+        self.slots[dst] = Slot::Borrow {
+            owner,
+            generation: self.generations[owner],
+        };
+        self.borrowed.push((pc, dst, owner));
+        Ok(())
+    }
+
+    fn pack(
+        &mut self,
+        dst: usize,
+        start: usize,
+        count: usize,
+        kind: Aggregate,
+    ) -> Result<(), String> {
+        if (start..start + count).contains(&dst) {
+            return Err("overlapping constructor window outside selected subset".into());
+        }
+        let mut items = Vec::new();
+        for register in start..start + count {
+            let value = self.take(register)?;
+            items.push(self.retire(value, false)?);
+        }
+        let value = match kind {
+            Aggregate::List => Datum::List(items),
+            Aggregate::Tuple => Datum::Tuple(items),
+        };
+        self.put_value(dst, value)
+    }
+
+    fn take_projection(&mut self, src: usize, selector: Selector) -> Result<Datum, String> {
+        if matches!(self.slots[src], Slot::Borrow { .. }) {
+            let value = self.copy(src)?;
+            self.put_value(src, value)?;
+        }
+        let index = self.selector(selector)?;
+        let Slot::Owned(owner) = &mut self.slots[src] else {
+            return Err("moved projection root".into());
+        };
+        let ((Datum::List(items), Selector::Index(_)) | (Datum::Tuple(items), Selector::Field(_))) =
+            (&mut owner.value, selector)
+        else {
+            return Err("projection shape outside selected subset".into());
+        };
+        let selected = items.get_mut(index).ok_or("projection outside aggregate")?;
+        let value = std::mem::replace(selected, Datum::Unit);
+        self.generations[src] += 1;
+        Ok(value)
+    }
+
+    fn cleanup(&mut self, scratch: usize, owners: &[usize]) -> Result<(), String> {
+        for &register in owners {
+            if register == scratch {
+                return Err("cleanup scratch aliases an owner".into());
+            }
+            let owned = self.take(register)?;
+            let Datum::Resource(id) = self.retire(owned, true)? else {
+                return Err("cleanup requires a whole opaque resource".into());
+            };
+            if self.closed.contains(&id) {
+                return Err("resource closed twice".into());
+            }
+            self.closed.push(id);
+            self.put_value(scratch, Datum::Unit)?;
+        }
+        Ok(())
     }
 
     fn check_ownership(&self) -> Result<(), String> {

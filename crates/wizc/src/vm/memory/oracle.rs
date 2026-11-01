@@ -41,34 +41,8 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
             registers,
             scalar: vec![false; registers as usize],
             scalar_types: vec![None; registers as usize],
-            scalar_results: code
-                .iter()
-                .map(|op| match op {
-                    Op::Int(..) => Some(crate::vm::code::ScalarType::Int),
-                    Op::Bool(..) => Some(crate::vm::code::ScalarType::Bool),
-                    Op::Unit(..) | Op::Cleanup(..) => Some(crate::vm::code::ScalarType::Unit),
-                    _ => None,
-                })
-                .collect(),
-            result_ownership: code
-                .iter()
-                .map(|op| {
-                    if op.assigned_reg().is_some()
-                        && !matches!(
-                            op,
-                            Op::Store(..)
-                                | Op::Int(..)
-                                | Op::Bool(..)
-                                | Op::Unit(..)
-                                | Op::Cleanup(..)
-                        )
-                    {
-                        crate::vm::code::OwnershipClass::Counted
-                    } else {
-                        crate::vm::code::OwnershipClass::None
-                    }
-                })
-                .collect(),
+            scalar_results: code.iter().map(scalar_result).collect(),
+            result_ownership: code.iter().map(result_ownership).collect(),
             result_scalar: None,
 
             unwind: vec![0; length],
@@ -86,6 +60,28 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
     };
     program.finish_places();
     program
+}
+
+fn scalar_result(op: &Op) -> Option<crate::vm::code::ScalarType> {
+    match op {
+        Op::Int(..) => Some(crate::vm::code::ScalarType::Int),
+        Op::Bool(..) => Some(crate::vm::code::ScalarType::Bool),
+        Op::Unit(..) | Op::Cleanup(..) => Some(crate::vm::code::ScalarType::Unit),
+        _ => None,
+    }
+}
+
+fn result_ownership(op: &Op) -> crate::vm::code::OwnershipClass {
+    if op.assigned_reg().is_some()
+        && !matches!(
+            op,
+            Op::Store(..) | Op::Int(..) | Op::Bool(..) | Op::Unit(..) | Op::Cleanup(..)
+        )
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    }
 }
 
 fn list(values: &[i64]) -> Datum {
@@ -396,150 +392,111 @@ fn cases() -> Vec<Case> {
 }
 
 fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
+    program.bodies[0]
+        .code
+        .iter()
+        .map(|&op| decode_op(program, op))
+        .collect()
+}
+
+fn decode_op(program: &Program, op: Op) -> Result<Instruction, String> {
     let selector = |path: u32| match program.paths[path as usize].as_slice() {
         [Proj::Field(field)] => Ok(Selector::Field(*field as usize)),
         [Proj::Index(register)] => Ok(Selector::Index(*register as usize)),
         _ => Err("path outside selected oracle subset".to_string()),
     };
-    program.bodies[0]
-        .code
-        .iter()
-        .map(|op| {
-            Ok(match *op {
-                Op::Int(dst, value) => Instruction::Literal(dst as usize, Datum::Int(value)),
-                Op::Bool(dst, value) => Instruction::Literal(dst as usize, Datum::Bool(value)),
-                Op::Unit(dst) => Instruction::Literal(dst as usize, Datum::Unit),
-                Op::Assign(dst, local_operand!(src, OperandMode::Copy))
-                | Op::Load(dst, local_operand!(src, OperandMode::Copy))
-                | Op::Store(
-                    Place {
-                        root: Root::Local(dst),
-                        path: 0,
-                    },
-                    local_operand!(src, OperandMode::Copy),
-                ) => Instruction::Copy(dst as usize, src as usize),
-                Op::Assign(dst, local_operand!(src, OperandMode::Move))
-                | Op::Load(dst, local_operand!(src, OperandMode::Move))
-                | Op::Store(
-                    Place {
-                        root: Root::Local(dst),
-                        path: 0,
-                    },
-                    local_operand!(src, OperandMode::Move),
-                ) => Instruction::Move(dst as usize, src as usize),
-                Op::Release(register) => Instruction::Release(register as usize),
-                Op::Load(dst, local_operand!(owner, OperandMode::Borrow)) => {
-                    Instruction::Borrow(dst as usize, owner as usize)
-                }
-                Op::List(dst, start, count) => Instruction::Pack(
-                    dst as usize,
-                    start as usize,
-                    count as usize,
-                    Aggregate::List,
-                ),
-                Op::Tuple(dst, start, count) => Instruction::Pack(
-                    dst as usize,
-                    start as usize,
-                    count as usize,
-                    Aggregate::Tuple,
-                ),
-                Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
-                    Instruction::Some(
-                        dst as usize,
-                        src as usize,
-                        matches!(
-                            op,
-                            Op::Some(
-                                _,
-                                Operand {
-                                    mode: OperandMode::Move,
-                                    ..
-                                }
-                            )
-                        ),
-                    )
-                }
-                Op::Load(dst, local_operand!(src, path, OperandMode::Copy | OperandMode::Move))
-                    if path != 0 =>
-                {
-                    Instruction::Project(
-                        dst as usize,
-                        src as usize,
-                        selector(path)?,
-                        matches!(
-                            op,
-                            Op::Load(
-                                _,
-                                Operand {
-                                    mode: OperandMode::Move,
-                                    ..
-                                }
-                            )
-                        ),
-                    )
-                }
-                Op::ReadPath(
-                    dst,
-                    local_operand!(src, path, OperandMode::Copy | OperandMode::Move),
-                ) => Instruction::Project(
-                    dst as usize,
-                    src as usize,
-                    selector(path)?,
-                    matches!(
-                        op,
-                        Op::ReadPath(
-                            _,
-                            Operand {
-                                mode: OperandMode::Move,
-                                ..
-                            }
-                        )
-                    ),
-                ),
-                Op::WritePath(
-                    Place {
-                        root: Root::Local(root),
-                        path,
-                    },
-                    local_operand!(src, OperandMode::Copy | OperandMode::Move),
-                ) => Instruction::Write(
-                    root as usize,
-                    selector(path)?,
-                    src as usize,
-                    matches!(
-                        op,
-                        Op::WritePath(
-                            _,
-                            Operand {
-                                mode: OperandMode::Move,
-                                ..
-                            }
-                        )
-                    ),
-                ),
-                Op::Jump(target) => Instruction::Jump(target as usize),
-                Op::JumpIfFalse(register, target) | Op::JumpIfTrue(register, target) => {
-                    Instruction::Branch(
-                        register as usize,
-                        matches!(op, Op::JumpIfTrue(..)),
-                        target as usize,
-                    )
-                }
-                Op::Cleanup(scratch, plan) => {
-                    let owners = &program.cleanups[plan as usize].entries;
-                    if owners.iter().any(|owner| !owner.moved.is_empty()) {
-                        return Err("partial cleanup outside selected oracle subset".into());
-                    }
-                    Instruction::Cleanup(
-                        scratch as usize,
-                        owners.iter().map(|owner| owner.slot as usize).collect(),
-                    )
-                }
-                Op::Return(register) => Instruction::Return(register as usize),
-                _ => return Err(format!("opcode outside selected oracle subset: {op:?}")),
-            })
-        })
-        .collect()
+    Ok(match op {
+        Op::Int(dst, value) => Instruction::Literal(dst as usize, Datum::Int(value)),
+        Op::Bool(dst, value) => Instruction::Literal(dst as usize, Datum::Bool(value)),
+        Op::Unit(dst) => Instruction::Literal(dst as usize, Datum::Unit),
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy))
+        | Op::Load(dst, local_operand!(src, OperandMode::Copy))
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            local_operand!(src, OperandMode::Copy),
+        ) => Instruction::Copy(dst as usize, src as usize),
+        Op::Assign(dst, local_operand!(src, OperandMode::Move))
+        | Op::Load(dst, local_operand!(src, OperandMode::Move))
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            local_operand!(src, OperandMode::Move),
+        ) => Instruction::Move(dst as usize, src as usize),
+        Op::Release(register) => Instruction::Release(register as usize),
+        Op::Load(dst, local_operand!(owner, OperandMode::Borrow)) => {
+            Instruction::Borrow(dst as usize, owner as usize)
+        }
+        Op::List(dst, start, count) => Instruction::Pack(
+            dst as usize,
+            start as usize,
+            count as usize,
+            Aggregate::List,
+        ),
+        Op::Tuple(dst, start, count) => Instruction::Pack(
+            dst as usize,
+            start as usize,
+            count as usize,
+            Aggregate::Tuple,
+        ),
+        Op::Some(dst, local_operand!(src, mode @ (OperandMode::Copy | OperandMode::Move))) => {
+            Instruction::Some(dst as usize, src as usize, mode == OperandMode::Move)
+        }
+        Op::Load(
+            dst,
+            local_operand!(src, path, mode @ (OperandMode::Copy | OperandMode::Move)),
+        ) if path != 0 => Instruction::Project(
+            dst as usize,
+            src as usize,
+            selector(path)?,
+            mode == OperandMode::Move,
+        ),
+        Op::ReadPath(
+            dst,
+            local_operand!(src, path, mode @ (OperandMode::Copy | OperandMode::Move)),
+        ) => Instruction::Project(
+            dst as usize,
+            src as usize,
+            selector(path)?,
+            mode == OperandMode::Move,
+        ),
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            local_operand!(src, mode @ (OperandMode::Copy | OperandMode::Move)),
+        ) => Instruction::Write(
+            root as usize,
+            selector(path)?,
+            src as usize,
+            mode == OperandMode::Move,
+        ),
+        Op::Jump(target) => Instruction::Jump(target as usize),
+        Op::JumpIfFalse(register, target) | Op::JumpIfTrue(register, target) => {
+            Instruction::Branch(
+                register as usize,
+                matches!(op, Op::JumpIfTrue(..)),
+                target as usize,
+            )
+        }
+        Op::Cleanup(scratch, plan) => {
+            let owners = &program.cleanups[plan as usize].entries;
+            if owners.iter().any(|owner| !owner.moved.is_empty()) {
+                return Err("partial cleanup outside selected oracle subset".into());
+            }
+            Instruction::Cleanup(
+                scratch as usize,
+                owners.iter().map(|owner| owner.slot as usize).collect(),
+            )
+        }
+        Op::Return(register) => Instruction::Return(register as usize),
+        _ => return Err(format!("opcode outside selected oracle subset: {op:?}")),
+    })
 }
 
 fn datum_json(value: &Datum) -> Json {
@@ -573,6 +530,41 @@ fn retain(name: &str, value: &Json) {
         let mut bytes = serde_json::to_vec_pretty(value).expect("serialize oracle record");
         bytes.push(b'\n');
         std::fs::write(directory.join(name), bytes).expect("write oracle record");
+    }
+}
+
+fn transfer_family(op: Op) -> Option<&'static str> {
+    let (mode, path) = match op {
+        Op::Assign(_, operand)
+        | Op::Load(_, operand)
+        | Op::Store(_, operand)
+        | Op::ReadPath(_, operand)
+        | Op::WritePath(_, operand)
+        | Op::Some(_, operand) => (operand.mode, operand.place.path),
+        _ => return None,
+    };
+    match (op, mode) {
+        (Op::Assign(..), OperandMode::Move) => Some("Move"),
+        (Op::Load(..), OperandMode::Move) if path != 0 => Some("MoveField"),
+        (Op::Load(..), OperandMode::Move) => Some("TakeLoad"),
+        (Op::Store(..), OperandMode::Move) => Some("TakeStore"),
+        (Op::ReadPath(..), OperandMode::Copy) => Some("ReadPath"),
+        (Op::WritePath(..), OperandMode::Move) => Some("TakeWritePath"),
+        (Op::Some(..), OperandMode::Move) => Some("TakeSome"),
+        _ => None,
+    }
+}
+
+fn release_edges(code: &[Op], visited: &[usize], directions: &mut BTreeSet<&'static str>) {
+    for (pc, op) in code.iter().enumerate() {
+        if let Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) = *op {
+            for (direction, successor) in [("fallthrough", pc + 1), ("target", target as usize)] {
+                assert!(matches!(code[successor], Op::Release(_)));
+                if visited.contains(&successor) {
+                    directions.insert(direction);
+                }
+            }
+        }
     }
 }
 
@@ -614,60 +606,8 @@ fn ownership_pass_preserves_independent_values_and_cleanup() {
         retain("observations.json", &json!(records));
         assert_eq!(after.observation, case.expected, "{} optimized", case.name);
         for &pc in &after.visited {
-            let family = match after_code[pc] {
-                Op::Assign(
-                    _,
-                    Operand {
-                        mode: OperandMode::Move,
-                        ..
-                    },
-                ) => Some("Move"),
-                Op::Load(
-                    _,
-                    Operand {
-                        place: Place { path, .. },
-                        mode: OperandMode::Move,
-                    },
-                ) if path != 0 => Some("MoveField"),
-                Op::Load(
-                    _,
-                    Operand {
-                        mode: OperandMode::Move,
-                        ..
-                    },
-                ) => Some("TakeLoad"),
-                Op::Store(
-                    _,
-                    Operand {
-                        mode: OperandMode::Move,
-                        ..
-                    },
-                ) => Some("TakeStore"),
-                Op::ReadPath(
-                    _,
-                    Operand {
-                        mode: OperandMode::Copy,
-                        ..
-                    },
-                ) => Some("ReadPath"),
-                Op::WritePath(
-                    _,
-                    Operand {
-                        mode: OperandMode::Move,
-                        ..
-                    },
-                ) => Some("TakeWritePath"),
-                Op::Some(
-                    _,
-                    Operand {
-                        mode: OperandMode::Move,
-                        ..
-                    },
-                ) => Some("TakeSome"),
-                _ => None,
-            };
             if case.family == "transfers" {
-                transfers.extend(family);
+                transfers.extend(transfer_family(after_code[pc]));
             }
         }
         if case.family == "stable" {
@@ -675,18 +615,7 @@ fn ownership_pass_preserves_independent_values_and_cleanup() {
         } else if case.family == "replaced" {
             assert!(after.borrowed.is_empty());
         } else if case.family == "diamond" {
-            for (pc, op) in after_code.iter().enumerate() {
-                if let Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) = *op {
-                    for (direction, successor) in
-                        [("fallthrough", pc + 1), ("target", target as usize)]
-                    {
-                        assert!(matches!(after_code[successor], Op::Release(_)));
-                        if after.visited.contains(&successor) {
-                            edge_directions.insert(direction);
-                        }
-                    }
-                }
-            }
+            release_edges(after_code, &after.visited, &mut edge_directions);
         }
     }
     assert_eq!(records.len(), 24);

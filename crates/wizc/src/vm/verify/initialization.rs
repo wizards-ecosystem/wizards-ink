@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::vm::code::{Mode, Operand, Place, binary, constant, local_operand, operand, unary};
+use crate::vm::code::{
+    Mode, Operand, Place, Writeback, binary, constant, local_operand, operand, unary,
+};
 
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
@@ -420,25 +422,8 @@ impl State {
             }
             Op::Call(dst, callee, start, count, writebacks) => {
                 let writebacks = &program.writebacks[writebacks as usize];
-                for writeback in writebacks {
-                    self.place(context, writeback.source.place, site)?;
-                    self.write(start + writeback.param);
-                }
-                if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
-                    self.invalidate_cells();
-                }
-                if let Callee::Value(reg) = callee {
-                    self.read(reg, site)?;
-                }
-                let mut returned =
-                    self.call_arguments(context, callee, start, count, site, summary)?;
-                for writeback in writebacks {
-                    self.place(context, writeback.source.place, site)?;
-                    if let Root::Local(reg) = writeback.source.place.root {
-                        returned.invalidate(reg);
-                    }
-                }
-                returned.read(site)?;
+                let returned =
+                    self.call(context, callee, (start, count), writebacks, site, summary)?;
                 self.assign(dst, false, returned, site)?;
             }
             Op::ScopeExit => self.invalidate_cells(),
@@ -457,6 +442,36 @@ impl State {
             | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
         places
+    }
+
+    fn call(
+        &mut self,
+        context: &Context<'_>,
+        callee: Callee,
+        (start, count): (Reg, u32),
+        writebacks: &[Writeback],
+        site: Site,
+        summary: &mut Summary,
+    ) -> Result<Provenance, ExecutionError> {
+        for writeback in writebacks {
+            self.place(context, writeback.source.place, site)?;
+            self.write(start + writeback.param);
+        }
+        if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
+            self.invalidate_cells();
+        }
+        if let Callee::Value(reg) = callee {
+            self.read(reg, site)?;
+        }
+        let mut returned = self.call_arguments(context, callee, start, count, site, summary)?;
+        for writeback in writebacks {
+            self.place(context, writeback.source.place, site)?;
+            if let Root::Local(reg) = writeback.source.place.root {
+                returned.invalidate(reg);
+            }
+        }
+        returned.read(site)?;
+        Ok(returned)
     }
 
     fn load_part(

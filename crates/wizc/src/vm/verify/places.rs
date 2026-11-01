@@ -311,26 +311,14 @@ impl Places {
                 if mode == Mode::Move {
                     self.consume(src, slots);
                 }
-                self.write(
-                    root.into(),
-                    &steps(&program.paths[path as usize]),
-                    holes,
-                    site,
-                )?;
-                self.root_changed(root);
+                self.write_root(root, &program.paths[path as usize], holes, site)?;
             }
             Op::TupleWrite(root, path, src, source_path, _) => {
                 self.operands(program, path, site)?;
                 let source = steps(&program.paths[source_path as usize]);
                 let holes = self.take(Owner::Local(src), source, site)?;
                 self.changed(src);
-                self.write(
-                    root.into(),
-                    &steps(&program.paths[path as usize]),
-                    holes,
-                    site,
-                )?;
-                self.root_changed(root);
+                self.write_root(root, &program.paths[path as usize], holes, site)?;
             }
             Op::CheckPlace(root, path) => {
                 if !program.paths[path as usize].is_empty() {
@@ -357,6 +345,18 @@ impl Places {
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
+        Ok(())
+    }
+
+    fn write_root(
+        &mut self,
+        root: Root,
+        path: &[Proj],
+        holes: Holes,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        self.write(root.into(), &steps(path), holes, site)?;
+        self.root_changed(root);
         Ok(())
     }
 

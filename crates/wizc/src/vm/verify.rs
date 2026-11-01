@@ -564,38 +564,30 @@ impl BodyVerifier<'_> {
             | Op::Release(dst)
             | Op::Return(dst)
             | Op::Panic(dst) => self.reg(dst)?,
-            Op::Str(dst, string) => {
-                self.reg(dst)?;
-                self.site.get(
-                    &self.program.strings,
-                    string,
-                    "a string index names an existing string",
-                )?;
-            }
-            Op::FnRef(dst, id) => {
-                self.reg(dst)?;
-                self.site.get(
-                    &self.program.fns,
-                    id.0,
-                    "a function index names an existing function",
-                )?;
-            }
-            Op::BuiltinRef(dst, id) => {
-                self.reg(dst)?;
-                self.site.get(
-                    &self.program.builtins,
-                    id.0,
-                    "a builtin index names an existing builtin",
-                )?;
-            }
-            Op::ConstRef(dst, id) => {
-                self.reg(dst)?;
-                self.site.get(
-                    &self.program.consts,
-                    id.0,
-                    "a constant index names an existing constant",
-                )?;
-            }
+            Op::Str(dst, string) => self.reg_and_entry(
+                dst,
+                &self.program.strings,
+                string,
+                "a string index names an existing string",
+            )?,
+            Op::FnRef(dst, id) => self.reg_and_entry(
+                dst,
+                &self.program.fns,
+                id.0,
+                "a function index names an existing function",
+            )?,
+            Op::BuiltinRef(dst, id) => self.reg_and_entry(
+                dst,
+                &self.program.builtins,
+                id.0,
+                "a builtin index names an existing builtin",
+            )?,
+            Op::ConstRef(dst, id) => self.reg_and_entry(
+                dst,
+                &self.program.consts,
+                id.0,
+                "a constant index names an existing constant",
+            )?,
             Op::Decompose(dst, operand!(root, 0, Mode::Move), declaration) => {
                 self.reg(dst)?;
                 self.root(root)?;
@@ -731,6 +723,18 @@ impl BodyVerifier<'_> {
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
+        Ok(())
+    }
+
+    fn reg_and_entry<T>(
+        &self,
+        reg: Reg,
+        entries: &[T],
+        index: u32,
+        invariant: &'static str,
+    ) -> Result<(), ExecutionError> {
+        self.reg(reg)?;
+        self.site.get(entries, index, invariant)?;
         Ok(())
     }
 
