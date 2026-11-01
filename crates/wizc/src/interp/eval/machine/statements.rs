@@ -1,11 +1,8 @@
 use crate::ast::{self, ExprId, PatId};
 use crate::check::types::ModuleId;
 use crate::check::{NameRes, PatRes};
-use crate::interp::eval::{
-    Flow, Place, PlaceValue, Proj, Signal, Slot, iter_advance, iter_element, iter_len,
-    take_iter_element,
-};
-use crate::interp::value::Value;
+use crate::interp::eval::{Flow, Place, PlaceValue, Proj, Signal, Slot};
+use crate::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
 use crate::span::Span;
 
 use super::{
@@ -120,14 +117,14 @@ impl Machine<'_, '_> {
             machine: &Machine<'_, '_>,
             targets: &[ExprId],
             path: &mut Vec<u32>,
-            out: &mut Vec<TupleTarget>,
+            flattened: &mut Vec<TupleTarget>,
         ) {
             let module = machine.module();
             for (index, target) in targets.iter().enumerate() {
                 path.push(index as u32);
                 match machine.interp.ast(module).expr(*target).kind.clone() {
-                    ast::ExprKind::Tuple(nested) => collect(machine, &nested, path, out),
-                    _ => out.push(TupleTarget {
+                    ast::ExprKind::Tuple(nested) => collect(machine, &nested, path, flattened),
+                    _ => flattened.push(TupleTarget {
                         expr: *target,
                         path: path.clone(),
                     }),
@@ -136,9 +133,9 @@ impl Machine<'_, '_> {
             }
         }
 
-        let mut out = Vec::new();
-        collect(self, targets, &mut Vec::new(), &mut out);
-        out
+        let mut flattened = Vec::new();
+        collect(self, targets, &mut Vec::new(), &mut flattened);
+        flattened
     }
 
     pub(super) fn clear_tuple_target_aliases(&mut self, targets: &[ExprId]) {
@@ -379,13 +376,13 @@ impl Machine<'_, '_> {
 impl Machine<'_, '_> {
     pub(super) fn next_block(&mut self, block: ast::Block, next: usize, span: Span) -> Action {
         if next < block.stmts.len() {
-            let stmt = block.stmts[next].clone();
+            let statement = block.stmts[next].clone();
             self.conts.push(Cont::Block {
                 block,
                 next: next + 1,
                 span,
             });
-            return self.start_stmt(stmt);
+            return self.start_stmt(statement);
         }
         match block.tail {
             Some(tail) => {
@@ -437,8 +434,7 @@ impl Machine<'_, '_> {
                     return self.start_cleanup(*span, AfterCleanup::Value(Value::unit()));
                 }
                 let frame = self.frames.last_mut().expect("active frame");
-                // A map's positions are physical, so the cursor steps past the
-                // tombstones a removal left ([ADR-0095]).
+                // A map's positions are physical, so the cursor steps past tombstones ([ADR-0095]).
                 let at = match &frame.slots[*slot as usize] {
                     Slot::Direct(value) => iter_advance(value, *next),
                     Slot::Cell(cell) => iter_advance(&cell.borrow(), *next),
@@ -470,23 +466,11 @@ impl Machine<'_, '_> {
                 end,
                 inclusive,
             } => {
-                let runs = if *inclusive {
-                    *next <= *end
-                } else {
-                    *next < *end
-                };
-                if !runs {
+                let Some(value) = advance_range(next, end, inclusive) else {
                     return Action::Value(Value::unit());
-                }
-                let (pat, body, value) = (*pat, *body, *next);
-                *next = match next.checked_add(1) {
-                    Some(value) => value,
-                    None => *end,
                 };
-                if value == i64::MAX {
-                    *inclusive = false;
-                    *end = i64::MAX;
-                }
+                let (pat, body) = (*pat, *body);
+
                 let frame = self.frames.last_mut().expect("active frame");
                 self.interp.bind_irrefutable(frame, pat, Value::Int(value));
                 self.conts.push(Cont::LoopBody(state));
@@ -587,9 +571,9 @@ impl Machine<'_, '_> {
         self.interp.place_take(frame, place)
     }
 
-    fn start_stmt(&mut self, stmt: ast::Stmt) -> Action {
+    fn start_stmt(&mut self, statement: ast::Stmt) -> Action {
         let module = self.module();
-        match stmt.kind {
+        match statement.kind {
             ast::StmtKind::RejectedFunction(_) => {
                 unreachable!("rejected declaration survived checking")
             }
@@ -597,7 +581,7 @@ impl Machine<'_, '_> {
                 self.conts.push(Cont::Let {
                     pattern: target,
                     value,
-                    span: stmt.span,
+                    span: statement.span,
                 });
                 Action::Eval(value)
             }
@@ -608,7 +592,7 @@ impl Machine<'_, '_> {
                     self.conts.push(Cont::TupleAssignValue {
                         targets,
                         source: value,
-                        span: stmt.span,
+                        span: statement.span,
                     });
                     Action::Eval(value)
                 } else {
@@ -616,13 +600,13 @@ impl Machine<'_, '_> {
                         op,
                         value,
                         module,
-                        span: stmt.span,
+                        span: statement.span,
                     });
                     Action::EvalPlace(target)
                 }
             }
             ast::StmtKind::Expr(expr) => {
-                self.conts.push(Cont::Discard(stmt.span));
+                self.conts.push(Cont::Discard(statement.span));
                 Action::Eval(expr)
             }
             ast::StmtKind::Loop(loop_) => match loop_ {
@@ -641,7 +625,7 @@ impl Machine<'_, '_> {
                     self.conts.push(Cont::IterStart {
                         pat,
                         body,
-                        span: stmt.span,
+                        span: statement.span,
                         slot,
                         linear,
                     });
@@ -667,18 +651,39 @@ impl Machine<'_, '_> {
                         op,
                         rhs,
                         module,
-                        span: stmt.span,
+                        span: statement.span,
                     });
                     Action::Eval(lhs)
                 } else {
                     self.conts.push(Cont::AssertCond {
                         message,
                         module,
-                        span: stmt.span,
+                        span: statement.span,
                     });
                     Action::Eval(cond)
                 }
             }
         }
     }
+}
+
+fn advance_range(next: &mut i64, end: &mut i64, inclusive: &mut bool) -> Option<i64> {
+    let runs = if *inclusive {
+        *next <= *end
+    } else {
+        *next < *end
+    };
+    if !runs {
+        return None;
+    }
+    let value = *next;
+    *next = match next.checked_add(1) {
+        Some(value) => value,
+        None => *end,
+    };
+    if value == i64::MAX {
+        *inclusive = false;
+        *end = i64::MAX;
+    }
+    Some(value)
 }

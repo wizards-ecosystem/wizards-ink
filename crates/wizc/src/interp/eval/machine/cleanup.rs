@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 
-use crate::check::types::ModuleId;
+use crate::check::types::{FnId, ModuleId};
 use crate::interp::CallAdmission;
-use crate::interp::eval::{Signal, argument_plan};
-use crate::interp::value::{Value, cleanup_plan, cleanup_values};
+use crate::interp::eval::Signal;
+use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values};
 use crate::span::Span;
 
-use super::{Abandon, Action, AfterCleanup, Cont, LoopState, Machine, OwnedDrop};
+use super::{Abandon, Action, AfterCleanup, Cont, LoopState, Machine, NamedCall, OwnedDrop};
 
 impl Machine<'_, '_> {
     pub(super) fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
@@ -14,7 +14,7 @@ impl Machine<'_, '_> {
             && let Err((failure, borrowed)) = self.commit_return_inouts()
         {
             let Signal::Return(returned) = signal else {
-                unreachable!()
+                unreachable!("a returning signal")
             };
             let Signal::Panic(panic) = &*failure else {
                 unreachable!("a place write can only panic")
@@ -152,33 +152,11 @@ impl Machine<'_, '_> {
     pub(super) fn next_abandon(&mut self, mut state: Abandon) -> Action {
         loop {
             if let Some((close, value)) = state.leaves.pop_front() {
-                let module = state.module;
-                let span = state.span;
-                self.conts.push(Cont::Abandon(state));
-                return self.enter_named(
-                    close,
-                    vec![value],
-                    (Vec::new(), None),
-                    module,
-                    span,
-                    CallAdmission::Cleanup,
-                    false,
-                );
+                return self.close_value(state, close, value);
             }
             if state.next == state.drops.len() {
                 if let Some((close, value)) = state.tail.pop_front() {
-                    let module = state.module;
-                    let span = state.span;
-                    self.conts.push(Cont::Abandon(state));
-                    return self.enter_named(
-                        close,
-                        vec![value],
-                        (Vec::new(), None),
-                        module,
-                        span,
-                        CallAdmission::Cleanup,
-                        false,
-                    );
+                    return self.close_value(state, close, value);
                 }
                 if let Some(ownership) = state.retire {
                     ownership.retire(&mut self.interp.depth);
@@ -222,10 +200,26 @@ impl Machine<'_, '_> {
             .collect();
         for index in commits {
             let Cont::LoopBody(state) = self.conts.remove(index) else {
-                unreachable!()
+                unreachable!("a committed loop body continuation")
             };
             self.commit_inout(&state)?;
         }
         Ok(())
+    }
+
+    fn close_value(&mut self, state: Abandon, close: FnId, value: Value) -> Action {
+        let caller_module = state.module;
+        let span = state.span;
+        self.conts.push(Cont::Abandon(state));
+        self.enter_named(NamedCall {
+            id: close,
+            args: vec![value],
+            writebacks: Vec::new(),
+            expr: None,
+            caller_module,
+            span,
+            admission: CallAdmission::Cleanup,
+            copy: false,
+        })
     }
 }

@@ -5,10 +5,23 @@ mod cleanup;
 mod statements;
 mod unwind;
 
-use super::*;
+use std::collections::{HashSet, VecDeque};
 
-/// What one pattern binding discards: the resources in fields a terminal `..`
-/// omits, and, through the drop plan at the pattern's span, its `_` parts.
+use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
+use crate::check::linear::Drop;
+use crate::check::types::{FnId, ModuleId};
+use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes};
+use crate::execution::CallOwnership;
+use crate::interp::eval::{Flow, Frame, Interp, Place, Proj, Signal, Slot, hole_message};
+use crate::interp::value::{
+    Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_values, format_value, numeric_unary,
+    render_display, slice_list, take_list_slice,
+};
+use crate::interp::{CallAdmission, Panic};
+use crate::numeric::NumOp;
+use crate::span::Span;
+
+/// What one pattern binding discards: fields a terminal `..` omits and, through its drop plan, its `_` parts.
 pub(super) type Bound = (VecDeque<(FnId, Value)>, Span);
 
 enum Action {
@@ -35,7 +48,7 @@ struct PlaceState {
 
 struct ResolvedCall {
     expr: ExprId,
-    res: CallRes,
+    resolution: CallRes,
     receiver: Option<ExprId>,
     args: Vec<ast::Arg>,
     optional: bool,
@@ -54,7 +67,7 @@ struct ResolvedCall {
 impl ResolvedCall {
     fn new(
         expr: ExprId,
-        res: CallRes,
+        resolution: CallRes,
         receiver: Option<ExprId>,
         args: Vec<ast::Arg>,
         optional: bool,
@@ -63,7 +76,7 @@ impl ResolvedCall {
         let len = args.len();
         Self {
             expr,
-            res,
+            resolution,
             receiver,
             args,
             optional,
@@ -81,12 +94,33 @@ impl ResolvedCall {
     }
 }
 
+struct NamedCall {
+    id: FnId,
+    args: Vec<Value>,
+    writebacks: Vec<(usize, Place)>,
+    expr: Option<ExprId>,
+    caller_module: ModuleId,
+    span: Span,
+    admission: CallAdmission,
+    copy: bool,
+}
+
 struct ValueCall {
     callee: Value,
     args: Vec<ast::Arg>,
     next: usize,
     values: Vec<Value>,
     wrap: Option<(ModuleId, ExprId)>,
+    module: ModuleId,
+    span: Span,
+}
+
+/// The operand at `next` of an ordering chain is being evaluated, and `left` is the one before it.
+struct ChainState {
+    operands: Vec<ExprId>,
+    ops: Vec<BinOp>,
+    next: usize,
+    left: Option<Value>,
     module: ModuleId,
     span: Span,
 }
@@ -258,16 +292,7 @@ enum Cont {
         module: ModuleId,
         span: Span,
     },
-    /// The operand at `next` of an ordering chain is being evaluated, and
-    /// `left` is the one before it.
-    Chain {
-        operands: Vec<ExprId>,
-        ops: Vec<BinOp>,
-        next: usize,
-        left: Option<Value>,
-        module: ModuleId,
-        span: Span,
-    },
+    Chain(ChainState),
     If {
         yes: ExprId,
         no: Option<ExprId>,
@@ -463,7 +488,6 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         self.frame().module
     }
 
-    /// The ownership plan of the current frame.
     fn ownership(&self) -> crate::check::Ownership<'checked> {
         self.interp.ownership(self.frame())
     }
@@ -496,9 +520,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             _ => false,
         }
     }
-}
 
-impl Machine<'_, '_> {
     fn eval(&mut self, expr: ExprId) -> Action {
         let module = self.module();
         let node = self.interp.ast(module).expr(expr).clone();
@@ -519,88 +541,16 @@ impl Machine<'_, '_> {
                 next: 0,
                 text: String::new(),
             }),
-            ast::ExprKind::Name(_) => {
-                let frame = self.frames.last_mut().expect("active frame");
-                let result = self.interp.eval_resolved_name(frame, expr);
-                self.value(result)
-            }
-            ast::ExprKind::Field { base, optional, .. } => {
-                if self.interp.tables(module).name_res.contains_key(&expr) {
-                    let frame = self.frames.last_mut().expect("active frame");
-                    let result = self.interp.eval_resolved_name(frame, expr);
-                    return self.value(result);
-                }
-                self.conts.push(Cont::Field { expr, optional });
-                Action::EvalBorrow(base)
-            }
+            ast::ExprKind::Name(_) => self.eval_name(expr),
+            ast::ExprKind::Field { base, optional, .. } => self.start_field(expr, base, optional),
             ast::ExprKind::MethodCall {
                 base,
                 args,
                 optional,
                 ..
-            } => {
-                if !self.interp.tables(module).call_res.contains_key(&expr) {
-                    return self.unresolved_call(expr);
-                }
-                let field_call = self
-                    .interp
-                    .tables(module)
-                    .call_res
-                    .get(&expr)
-                    .is_some_and(|res| matches!(res.target, CallTarget::Value));
-                if field_call {
-                    let index = self.interp.tables(module).field_res[&expr];
-                    self.conts.push(Cont::CallableField {
-                        expr,
-                        index,
-                        args,
-                        optional,
-                        module,
-                        span,
-                    });
-                    Action::EvalBorrow(base)
-                } else {
-                    let res = self.interp.tables(module).call_res[&expr].clone();
-                    self.start_resolved(ResolvedCall::new(
-                        expr,
-                        res,
-                        Some(base),
-                        args,
-                        optional,
-                        span,
-                    ))
-                }
-            }
-            ast::ExprKind::Call { callee, args, .. } => {
-                let res = self.interp.tables(module).call_res.get(&expr).cloned();
-                if res.is_none() && !self.interp.tables(module).name_res.contains_key(&callee) {
-                    return self.unresolved_call(expr);
-                }
-                if let Some(res) = res
-                    && !matches!(res.target, CallTarget::Value)
-                {
-                    self.start_resolved(ResolvedCall::new(expr, res, None, args, false, span))
-                } else {
-                    self.conts.push(Cont::ValueCallee { args, module, span });
-                    Action::EvalBorrow(callee)
-                }
-            }
-            ast::ExprKind::Index { base, index } => {
-                self.conts.push(Cont::IndexBase {
-                    expr,
-                    index,
-                    module,
-                    span,
-                });
-                if matches!(
-                    self.interp.tables(module).index_kind.get(&expr),
-                    Some(IndexKind::ListSlice)
-                ) {
-                    Action::Eval(base)
-                } else {
-                    Action::EvalBorrow(base)
-                }
-            }
+            } => self.start_method_call(expr, base, args, optional, span),
+            ast::ExprKind::Call { callee, args, .. } => self.start_call(expr, callee, args, span),
+            ast::ExprKind::Index { base, index } => self.start_index(expr, base, index, span),
             ast::ExprKind::Range {
                 start,
                 end,
@@ -622,18 +572,7 @@ impl Machine<'_, '_> {
                 });
                 Action::Eval(lhs)
             }
-            ast::ExprKind::Chain { operands, ops } => {
-                let first = operands[0];
-                self.conts.push(Cont::Chain {
-                    operands,
-                    ops,
-                    next: 0,
-                    left: None,
-                    module,
-                    span,
-                });
-                Action::Eval(first)
-            }
+            ast::ExprKind::Chain { operands, ops } => self.start_chain(operands, ops, span),
             ast::ExprKind::If {
                 cond,
                 then_branch,
@@ -656,35 +595,14 @@ impl Machine<'_, '_> {
                 let frame = self.frames.last().expect("active frame");
                 Action::Value(self.interp.materialize_closure(frame, expr))
             }
-            ast::ExprKind::Hole => Action::Signal(*self.interp.panic_at(
-                module,
-                span,
-                hole_message(self.interp.tables(module), expr),
-            )),
-            ast::ExprKind::Scope { .. } => {
-                let drops = self
-                    .ownership()
-                    .pre_call_drops(expr)
-                    .expect("a checked scope has its entry ownership")
-                    .iter()
-                    .cloned()
-                    .map(OwnedDrop::from)
-                    .collect();
-                self.frames.last_mut().expect("active frame").entry_drops = Some(drops);
-                Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
-            }
+            ast::ExprKind::Hole => self.refuse_hole(expr, span),
+            ast::ExprKind::Scope { .. } => self.refuse_scope(expr, span),
             ast::ExprKind::Spawn(_) => {
                 Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
             }
             ast::ExprKind::Break => self.start_abandon(span, Signal::Break),
             ast::ExprKind::Continue => self.start_abandon(span, Signal::Continue),
-            ast::ExprKind::Return(value) => match value {
-                Some(value) => {
-                    self.conts.push(Cont::Return { span, value });
-                    Action::Eval(value)
-                }
-                None => self.start_abandon(span, Signal::Return(Value::unit())),
-            },
+            ast::ExprKind::Return(value) => self.start_return(value, span),
             ast::ExprKind::Try(operand) => {
                 self.conts.push(Cont::Try {
                     expr,
@@ -694,18 +612,62 @@ impl Machine<'_, '_> {
                 Action::Eval(operand)
             }
             ast::ExprKind::List(elems) => self.start_aggregate(elems, AggregateKind::List),
-            ast::ExprKind::MapLit(entries) => self.next_map(MapState {
-                map: WzMap::default(),
-                entries,
-                next: 0,
-                key: None,
-                displaced: Vec::new(),
-                cleanup_displaced: self.ownership().linear_expr(expr),
-                span,
-            }),
+            ast::ExprKind::MapLit(entries) => self.start_map(expr, entries, span),
             ast::ExprKind::Tuple(elems) if elems.is_empty() => Action::Value(Value::unit()),
             ast::ExprKind::Tuple(elems) => self.start_aggregate(elems, AggregateKind::Tuple),
         }
+    }
+
+    fn eval_name(&mut self, expr: ExprId) -> Action {
+        let frame = self.frames.last_mut().expect("active frame");
+        let result = self.interp.eval_resolved_name(frame, expr);
+        self.value(result)
+    }
+
+    fn start_chain(&mut self, operands: Vec<ExprId>, ops: Vec<BinOp>, span: Span) -> Action {
+        let module = self.module();
+
+        let first = operands[0];
+        self.conts.push(Cont::Chain(ChainState {
+            operands,
+            ops,
+            next: 0,
+            left: None,
+            module,
+            span,
+        }));
+        Action::Eval(first)
+    }
+
+    fn refuse_hole(&mut self, expr: ExprId, span: Span) -> Action {
+        let module = self.module();
+        Action::Signal(*self.interp.panic_at(
+            module,
+            span,
+            hole_message(self.interp.tables(module), expr),
+        ))
+    }
+
+    fn start_return(&mut self, value: Option<ExprId>, span: Span) -> Action {
+        match value {
+            Some(value) => {
+                self.conts.push(Cont::Return { span, value });
+                Action::Eval(value)
+            }
+            None => self.start_abandon(span, Signal::Return(Value::unit())),
+        }
+    }
+
+    fn start_map(&mut self, expr: ExprId, entries: Vec<(ExprId, ExprId)>, span: Span) -> Action {
+        self.next_map(MapState {
+            map: WzMap::default(),
+            entries,
+            next: 0,
+            key: None,
+            displaced: Vec::new(),
+            cleanup_displaced: self.ownership().linear_expr(expr),
+            span,
+        })
     }
 
     fn next_string(&mut self, mut state: StringState) -> Action {
@@ -781,50 +743,13 @@ impl Machine<'_, '_> {
         self.conts.push(Cont::Aggregate(state, kind));
         Action::Eval(expr)
     }
-}
 
-impl Machine<'_, '_> {
     fn resume(&mut self, cont: Cont, value: Value) -> Action {
         match cont {
             Cont::FinishExpr { expr, mark, own } => self.finish_expr(expr, mark, own, value),
             Cont::OwnResult(expr) => self.own_result(expr, value),
-            Cont::String(mut state) => {
-                let StrPart::Hole { format, .. } = &state.parts[state.next - 1] else {
-                    unreachable!("a string continuation follows a hole")
-                };
-                match format {
-                    Some(spec) => {
-                        state
-                            .text
-                            .push_str(&format_value(&value, spec, self.interp.world()))
-                    }
-                    None => state
-                        .text
-                        .push_str(&render_display(&value, self.interp.world())),
-                }
-                self.next_string(state)
-            }
-            Cont::Field { expr, optional } => {
-                let module = self.module();
-                let target = if optional {
-                    match self.interp.expect_option(value) {
-                        Some(value) => value,
-                        None => return Action::Value(self.interp.none_value()),
-                    }
-                } else {
-                    value
-                };
-                let index = self.interp.tables(module).field_res[&expr];
-                let Value::Struct { fields, .. } = target else {
-                    unreachable!("field access on non-struct survived checking")
-                };
-                let value = fields[index as usize].clone();
-                Action::Value(if optional {
-                    self.interp.rewrap_optional(module, expr, value)
-                } else {
-                    value
-                })
-            }
+            Cont::String(state) => self.resume_string(state, value),
+            Cont::Field { expr, optional } => self.resume_field(expr, optional, value),
             Cont::CallableField {
                 expr,
                 index,
@@ -833,13 +758,8 @@ impl Machine<'_, '_> {
                 module,
                 span,
             } => {
-                let target = if optional {
-                    match self.interp.expect_option(value) {
-                        Some(value) => value,
-                        None => return Action::Value(self.interp.none_value()),
-                    }
-                } else {
-                    value
+                let Some(target) = self.optional_target(value, optional) else {
+                    return Action::Value(self.interp.none_value());
                 };
                 let Value::Struct { fields, .. } = target else {
                     unreachable!("callable field on non-struct survived checking")
@@ -867,93 +787,20 @@ impl Machine<'_, '_> {
                 state.values.push(value);
                 self.next_value_arg(state)
             }
-            Cont::Unary { op, module, span } => match (op, value) {
-                (UnOp::Not, Value::Bool(value)) => Action::Value(Value::Bool(!value)),
-                (UnOp::Neg, Value::Int(value)) => match value.checked_neg() {
-                    Some(value) => Action::Value(Value::Int(value)),
-                    None => Action::Signal(*self.interp.panic_at(
-                        module,
-                        span,
-                        "Int overflow in negation",
-                    )),
-                },
-                (UnOp::Neg, Value::Float(value)) => Action::Value(Value::Float(
-                    checked_float(-value).expect("negation stays finite"),
-                )),
-                (UnOp::Neg | UnOp::BitNot, value) => {
-                    let op = if op == UnOp::Neg {
-                        NumOp::Neg
-                    } else {
-                        NumOp::BitNot
-                    };
-                    match numeric_unary(op, &value) {
-                        Ok(value) => Action::Value(value),
-                        Err(message) => {
-                            Action::Signal(*self.interp.panic_at(module, span, message))
-                        }
-                    }
-                }
-                _ => unreachable!("unary operand type survived checking"),
-            },
+            Cont::Unary { op, module, span } => self.resume_unary(op, value, module, span),
             Cont::BinaryLhs {
                 op,
                 rhs,
                 module,
                 span,
-            } => match op {
-                BinOp::And if matches!(value, Value::Bool(false)) => {
-                    Action::Value(Value::Bool(false))
-                }
-                BinOp::Or if matches!(value, Value::Bool(true)) => Action::Value(Value::Bool(true)),
-                BinOp::And | BinOp::Or => Action::Eval(rhs),
-                BinOp::OrElse => match self.interp.expect_option(value) {
-                    Some(value) => Action::Value(value),
-                    None => Action::Eval(rhs),
-                },
-                _ => {
-                    self.conts.push(Cont::BinaryRhs {
-                        op,
-                        lhs: value,
-                        module,
-                        span,
-                    });
-                    Action::Eval(rhs)
-                }
-            },
+            } => self.resume_binary_left(op, rhs, value, module, span),
             Cont::BinaryRhs {
                 op,
                 lhs,
                 module,
                 span,
             } => self.value(self.interp.apply_binop(op, lhs, value, module, span)),
-            Cont::Chain {
-                operands,
-                ops,
-                next,
-                left,
-                module,
-                span,
-            } => {
-                if let Some(left) = left {
-                    match self
-                        .interp
-                        .apply_binop(ops[next - 1], left, value.clone(), module, span)
-                    {
-                        Ok(Value::Bool(true)) if next + 1 < operands.len() => {}
-                        result => return self.value(result),
-                    }
-                }
-                let operand = operands[next + 1];
-                self.conts.push(Cont::Chain {
-                    operands,
-                    ops,
-                    next: next + 1,
-                    left: Some(value),
-                    module,
-                    span,
-                });
-                Action::Eval(operand)
-            }
+            Cont::Chain(state) => self.resume_chain(state, value),
             Cont::If { yes, no } => {
                 if matches!(value, Value::Bool(true)) {
                     Action::Eval(yes)
@@ -965,22 +812,7 @@ impl Machine<'_, '_> {
                 }
             }
             Cont::Match(arms) => self.next_match(value, arms, 0),
-            Cont::Resume(Resume::Leaves(leaves, span)) => {
-                if leaves.is_empty() {
-                    return Action::Value(Value::unit());
-                }
-                let module = self.module();
-                self.next_abandon(Abandon {
-                    drops: Vec::new(),
-                    next: 0,
-                    leaves,
-                    tail: VecDeque::new(),
-                    module,
-                    span,
-                    after: AfterCleanup::Value(Value::unit()),
-                    retire: None,
-                })
-            }
+            Cont::Resume(Resume::Leaves(leaves, span)) => self.resume_leaves(leaves, span),
             Cont::Resume(Resume::Cleanup(span)) => {
                 self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
             }
@@ -991,19 +823,7 @@ impl Machine<'_, '_> {
                 arms,
                 next,
                 body,
-            } => {
-                if matches!(value, Value::Bool(true)) {
-                    let pat = arms[next - 1].pat;
-                    let span = self.interp.ast(self.module()).pat(pat).span;
-                    let leaves = {
-                        let frame = self.frames.last_mut().expect("active frame");
-                        self.interp.pattern_leaves(frame, pat, &matched)
-                    };
-                    self.after_bindings(vec![(leaves, span)], Resume::Scoped(body))
-                } else {
-                    self.next_match(matched, arms, next)
-                }
-            }
+            } => self.resume_match_guard(matched, arms, next, body, value),
             Cont::IndexBase {
                 expr,
                 index,
@@ -1027,70 +847,9 @@ impl Machine<'_, '_> {
                 module,
                 span,
             } => match kind {
-                IndexKind::ListIndex => {
-                    let Value::Int(index) = value else {
-                        unreachable!("Int index survived checking")
-                    };
-                    if let Value::Bytes(bytes) = &base {
-                        return match usize::try_from(index).ok().filter(|&at| at < bytes.len()) {
-                            Some(at) => Action::Value(Value::byte(bytes.as_slice()[at])),
-                            None => Action::Signal(*self.interp.panic_at(
-                                module,
-                                span,
-                                format!("index {index} is out of bounds (length {})", bytes.len()),
-                            )),
-                        };
-                    }
-                    let Value::List(items) = base else {
-                        unreachable!("list index base survived checking")
-                    };
-                    match usize::try_from(index).ok().filter(|&at| at < items.len()) {
-                        Some(at) => Action::Value(items[at].clone()),
-                        None => Action::Signal(*self.interp.panic_at(
-                            module,
-                            span,
-                            format!("index {index} is out of bounds (length {})", items.len()),
-                        )),
-                    }
-                }
-                IndexKind::MapKey => {
-                    let key = MapKey::of(&value).expect("map key type survived checking");
-                    let Value::Map(map) = base else {
-                        unreachable!("map index base survived checking")
-                    };
-                    Action::Value(match map.get(&key) {
-                        Some(value) => self.interp.some_value(value.clone()),
-                        None => self.interp.none_value(),
-                    })
-                }
-                IndexKind::ListSlice => {
-                    let result = if self.ownership().linear_temp(expr).is_some() {
-                        let ast::ExprKind::Index { base: source, .. } =
-                            self.interp.ast(module).expr(expr).kind
-                        else {
-                            unreachable!("slice continuation belongs to index expression")
-                        };
-                        let slot = self
-                            .ownership()
-                            .linear_temp(source)
-                            .expect("a moved slice source has a temporary");
-                        drop(base);
-                        let frame = self.frames.last_mut().expect("slice owner frame");
-                        let range = self.interp.world().range;
-                        match &mut frame.slots[slot as usize] {
-                            Slot::Direct(source) => take_list_slice(source, &value, range),
-                            Slot::Cell(cell) => {
-                                take_list_slice(&mut cell.borrow_mut(), &value, range)
-                            }
-                            Slot::Uninit => unreachable!("slice base temporary is initialized"),
-                        }
-                    } else {
-                        slice_list(&base, &value, self.interp.world().range)
-                    };
-                    self.value(
-                        result.map_err(|message| self.interp.panic_at(module, span, message)),
-                    )
-                }
+                IndexKind::ListIndex => self.index_list(base, value, module, span),
+                IndexKind::MapKey => self.index_map(base, value),
+                IndexKind::ListSlice => self.index_slice(expr, base, value, module, span),
             },
             Cont::RangeStart { end, inclusive } => {
                 let Value::Int(start) = value else {
@@ -1132,53 +891,12 @@ impl Machine<'_, '_> {
                 held,
                 module,
                 span,
-            } => {
-                let value = match held {
-                    Some((op, lhs)) => {
-                        match self.interp.apply_binop(op, lhs, value, module, span) {
-                            Ok(value) => value,
-                            Err(signal) => return Action::Signal(*signal),
-                        }
-                    }
-                    None => value,
-                };
-                self.forget_expr(source);
-                match self.write_place(&place, value) {
-                    Ok(()) => Action::Value(Value::unit()),
-                    Err((signal, value)) => {
-                        self.start_failed_values(vec![value], None, module, span, *signal)
-                    }
-                }
-            }
+            } => self.resume_assign(place, source, held, value, module, span),
             Cont::TupleAssignValue {
                 targets,
                 source,
                 span,
-            } => {
-                let Value::Tuple(values) = value else {
-                    unreachable!("tuple assignment value survived checking")
-                };
-                self.clear_tuple_target_aliases(&targets);
-                let value = if self.ownership().linear_temp(source).is_some() {
-                    None
-                } else {
-                    Some(Value::Tuple(values))
-                };
-                let targets = self.flatten_tuple_targets(&targets);
-                if targets.is_empty() {
-                    self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
-                } else {
-                    let first = targets[0].expr;
-                    self.conts.push(Cont::TupleAssignPlace {
-                        targets,
-                        value,
-                        next: 0,
-                        source,
-                        span,
-                    });
-                    Action::EvalPlace(first)
-                }
-            }
+            } => self.resume_tuple_assign(targets, source, span, value),
             Cont::AssertLhs {
                 op,
                 rhs,
@@ -1198,44 +916,12 @@ impl Machine<'_, '_> {
                 lhs,
                 module,
                 span,
-            } => {
-                let outcome =
-                    match self
-                        .interp
-                        .apply_binop(op, lhs.clone(), value.clone(), module, span)
-                    {
-                        Ok(value) => value,
-                        Err(signal) => return Action::Signal(*signal),
-                    };
-                if matches!(outcome, Value::Bool(true)) {
-                    Action::Value(Value::unit())
-                } else {
-                    self.assertion_failed(
-                        module,
-                        span,
-                        format!(
-                            "assertion failed: {} {} {}",
-                            render_display(&lhs, self.interp.world()),
-                            op.spelling(),
-                            render_display(&value, self.interp.world())
-                        ),
-                    )
-                }
-            }
+            } => self.resume_assert_right(op, lhs, value, module, span),
             Cont::AssertCond {
                 message,
                 module,
                 span,
-            } => {
-                if matches!(value, Value::Bool(true)) {
-                    Action::Value(Value::unit())
-                } else if let Some(message) = message {
-                    self.conts.push(Cont::AssertMessage { module, span });
-                    Action::Eval(message)
-                } else {
-                    self.assertion_failed(module, span, "assertion failed")
-                }
-            }
+            } => self.resume_assert_condition(message, value, module, span),
             Cont::AssertMessage { module, span } => {
                 let Value::Str(message) = value else {
                     unreachable!("assert message type survived checking")
@@ -1249,18 +935,7 @@ impl Machine<'_, '_> {
                 slot,
                 linear,
             } => self.start_iter(value, pat, body, span, slot, linear),
-            Cont::WhileCond(state) => {
-                if matches!(value, Value::Bool(true)) {
-                    let LoopState::While { body, .. } = &state else {
-                        unreachable!()
-                    };
-                    let body = *body;
-                    self.conts.push(Cont::LoopBody(state));
-                    self.scoped_expr(body)
-                } else {
-                    Action::Value(Value::unit())
-                }
-            }
+            Cont::WhileCond(state) => self.resume_while(state, value),
             Cont::LoopBody(state) => match self.commit_inout(&state) {
                 Ok(()) => self.next_loop(state),
                 Err(failure) => self.start_failed_write(failure),
@@ -1276,36 +951,7 @@ impl Machine<'_, '_> {
                 expr,
                 span,
                 operand,
-            } => match value {
-                Value::Enum {
-                    id,
-                    variant,
-                    payload,
-                } if id == self.interp.world().result => {
-                    self.forget_expr(operand);
-                    let module = self.module();
-                    if variant == 0 {
-                        Action::Value(payload[0].clone())
-                    } else if let Some(res) =
-                        self.interp.tables(module).call_res.get(&expr).cloned()
-                    {
-                        self.conts.push(Cont::Converted { span });
-                        let mut call = ResolvedCall::new(expr, res, None, Vec::new(), false, span);
-                        call.params.push(payload[0].clone());
-                        self.dispatch_resolved(call)
-                    } else {
-                        self.start_abandon(
-                            span,
-                            Signal::Return(Value::Enum {
-                                id,
-                                variant,
-                                payload,
-                            }),
-                        )
-                    }
-                }
-                _ => unreachable!("try operand type survived checking"),
-            },
+            } => self.resume_try(expr, span, operand, value),
             Cont::Converted { span } => {
                 let error = Value::Enum {
                     id: self.interp.world().result,
@@ -1335,40 +981,16 @@ impl Machine<'_, '_> {
                 state.next += 1;
                 self.next_map(state)
             }
-            Cont::PlaceStep(mut state, kind) => {
-                state.projs.push(match kind {
-                    IndexKind::ListIndex => {
-                        let Value::Int(value) = value else {
-                            unreachable!("Int index survived checking")
-                        };
-                        Proj::ListIdx(value)
-                    }
-                    IndexKind::MapKey => {
-                        Proj::Key(MapKey::of(&value).expect("map key type survived checking"))
-                    }
-                    IndexKind::ListSlice => Proj::Slice(value),
-                });
-                self.next_place(state)
-            }
-            Cont::ReceiverValue(mut state) => {
-                state.receiver_evaluated = true;
-                state.receiver_value = Some(if state.optional {
-                    match self.interp.expect_option(value) {
-                        Some(value) => value,
-                        None => return Action::Value(self.interp.none_value()),
-                    }
-                } else {
-                    value
-                });
-                self.next_arg(state)
-            }
+            Cont::PlaceStep(state, kind) => self.resume_place_step(state, kind, value),
+            Cont::ReceiverValue(state) => self.resume_receiver(state, value),
             Cont::ArgValue(mut state) => {
                 let index = state.next_arg - 1;
                 state.given_values[index] = Some(value);
                 self.next_arg(state)
             }
             Cont::DefaultFrame(mut state) => {
-                let ArgSource::Default(default) = state.res.args[state.next_param - 1] else {
+                let ArgSource::Default(default) = state.resolution.args[state.next_param - 1]
+                else {
                     unreachable!("a default continuation belongs to a default parameter")
                 };
                 self.forget_expr(default);
@@ -1377,25 +999,7 @@ impl Machine<'_, '_> {
                 self.next_param(state)
             }
             Cont::ReadDefaults(values, module, span) => {
-                let drops = self
-                    .ownership()
-                    .drops(span)
-                    .into_iter()
-                    .flatten()
-                    .filter(|drop| self.frame().temps.contains(&drop.slot))
-                    .cloned()
-                    .map(OwnedDrop::from)
-                    .collect();
-                self.next_abandon(Abandon {
-                    drops,
-                    next: 0,
-                    leaves: cleanup_values(values, self.interp.world()),
-                    tail: VecDeque::new(),
-                    module,
-                    span,
-                    after: AfterCleanup::Value(value),
-                    retire: None,
-                })
+                self.resume_read_defaults(values, module, span, value)
             }
             Cont::Wrap { module, expr } => {
                 Action::Value(self.interp.rewrap_optional(module, expr, value))
@@ -1416,9 +1020,553 @@ impl Machine<'_, '_> {
             }
         }
     }
-}
 
-impl Machine<'_, '_> {
+    fn optional_target(&self, value: Value, optional: bool) -> Option<Value> {
+        if optional {
+            self.interp.expect_option(value)
+        } else {
+            Some(value)
+        }
+    }
+
+    fn start_field(&mut self, expr: ExprId, base: ExprId, optional: bool) -> Action {
+        let module = self.module();
+
+        if self.interp.tables(module).name_res.contains_key(&expr) {
+            let frame = self.frames.last_mut().expect("active frame");
+            let result = self.interp.eval_resolved_name(frame, expr);
+            return self.value(result);
+        }
+        self.conts.push(Cont::Field { expr, optional });
+        Action::EvalBorrow(base)
+    }
+
+    fn start_method_call(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        args: Vec<ast::Arg>,
+        optional: bool,
+        span: Span,
+    ) -> Action {
+        let module = self.module();
+
+        if !self.interp.tables(module).call_res.contains_key(&expr) {
+            return self.unresolved_call(expr);
+        }
+        let field_call = self
+            .interp
+            .tables(module)
+            .call_res
+            .get(&expr)
+            .is_some_and(|resolution| matches!(resolution.target, CallTarget::Value));
+        if field_call {
+            let index = self.interp.tables(module).field_res[&expr];
+            self.conts.push(Cont::CallableField {
+                expr,
+                index,
+                args,
+                optional,
+                module,
+                span,
+            });
+            Action::EvalBorrow(base)
+        } else {
+            let resolution = self.interp.tables(module).call_res[&expr].clone();
+            self.start_resolved(ResolvedCall::new(
+                expr,
+                resolution,
+                Some(base),
+                args,
+                optional,
+                span,
+            ))
+        }
+    }
+
+    fn start_call(
+        &mut self,
+        expr: ExprId,
+        callee: ExprId,
+        args: Vec<ast::Arg>,
+        span: Span,
+    ) -> Action {
+        let module = self.module();
+
+        let resolution = self.interp.tables(module).call_res.get(&expr).cloned();
+        if resolution.is_none() && !self.interp.tables(module).name_res.contains_key(&callee) {
+            return self.unresolved_call(expr);
+        }
+        if let Some(resolution) = resolution
+            && !matches!(resolution.target, CallTarget::Value)
+        {
+            self.start_resolved(ResolvedCall::new(expr, resolution, None, args, false, span))
+        } else {
+            self.conts.push(Cont::ValueCallee { args, module, span });
+            Action::EvalBorrow(callee)
+        }
+    }
+
+    fn start_index(&mut self, expr: ExprId, base: ExprId, index: ExprId, span: Span) -> Action {
+        let module = self.module();
+
+        self.conts.push(Cont::IndexBase {
+            expr,
+            index,
+            module,
+            span,
+        });
+        if matches!(
+            self.interp.tables(module).index_kind.get(&expr),
+            Some(IndexKind::ListSlice)
+        ) {
+            Action::Eval(base)
+        } else {
+            Action::EvalBorrow(base)
+        }
+    }
+
+    fn refuse_scope(&mut self, expr: ExprId, span: Span) -> Action {
+        let module = self.module();
+
+        let drops = self
+            .ownership()
+            .pre_call_drops(expr)
+            .expect("a checked scope has its entry ownership")
+            .iter()
+            .cloned()
+            .map(OwnedDrop::from)
+            .collect();
+        self.frames.last_mut().expect("active frame").entry_drops = Some(drops);
+        Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
+    }
+
+    fn resume_string(&mut self, mut state: StringState, value: Value) -> Action {
+        let StrPart::Hole { format, .. } = &state.parts[state.next - 1] else {
+            unreachable!("a string continuation follows a hole")
+        };
+        match format {
+            Some(spec) => state
+                .text
+                .push_str(&format_value(&value, spec, self.interp.world())),
+            None => state
+                .text
+                .push_str(&render_display(&value, self.interp.world())),
+        }
+        self.next_string(state)
+    }
+
+    fn resume_field(&mut self, expr: ExprId, optional: bool, value: Value) -> Action {
+        let module = self.module();
+        let Some(target) = self.optional_target(value, optional) else {
+            return Action::Value(self.interp.none_value());
+        };
+        let index = self.interp.tables(module).field_res[&expr];
+        let Value::Struct { fields, .. } = target else {
+            unreachable!("field access on non-struct survived checking")
+        };
+        let value = fields[index as usize].clone();
+        Action::Value(if optional {
+            self.interp.rewrap_optional(module, expr, value)
+        } else {
+            value
+        })
+    }
+
+    fn resume_unary(&mut self, op: UnOp, value: Value, module: ModuleId, span: Span) -> Action {
+        match (op, value) {
+            (UnOp::Not, Value::Bool(value)) => Action::Value(Value::Bool(!value)),
+            (UnOp::Neg, Value::Int(value)) => match value.checked_neg() {
+                Some(value) => Action::Value(Value::Int(value)),
+                None => Action::Signal(*self.interp.panic_at(
+                    module,
+                    span,
+                    "Int overflow in negation",
+                )),
+            },
+            (UnOp::Neg, Value::Float(value)) => Action::Value(Value::Float(
+                checked_float(-value).expect("negation stays finite"),
+            )),
+            (UnOp::Neg | UnOp::BitNot, value) => {
+                let op = if op == UnOp::Neg {
+                    NumOp::Neg
+                } else {
+                    NumOp::BitNot
+                };
+                match numeric_unary(op, &value) {
+                    Ok(value) => Action::Value(value),
+                    Err(message) => Action::Signal(*self.interp.panic_at(module, span, message)),
+                }
+            }
+            _ => unreachable!("unary operand type survived checking"),
+        }
+    }
+
+    fn resume_binary_left(
+        &mut self,
+        op: BinOp,
+        rhs: ExprId,
+        value: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Action {
+        match op {
+            BinOp::And if matches!(value, Value::Bool(false)) => Action::Value(Value::Bool(false)),
+            BinOp::Or if matches!(value, Value::Bool(true)) => Action::Value(Value::Bool(true)),
+            BinOp::And | BinOp::Or => Action::Eval(rhs),
+            BinOp::OrElse => match self.interp.expect_option(value) {
+                Some(value) => Action::Value(value),
+                None => Action::Eval(rhs),
+            },
+            _ => {
+                self.conts.push(Cont::BinaryRhs {
+                    op,
+                    lhs: value,
+                    module,
+                    span,
+                });
+                Action::Eval(rhs)
+            }
+        }
+    }
+
+    fn resume_chain(&mut self, mut state: ChainState, value: Value) -> Action {
+        if let Some(left) = state.left.take() {
+            match self.interp.apply_binop(
+                state.ops[state.next - 1],
+                left,
+                value.clone(),
+                state.module,
+                state.span,
+            ) {
+                Ok(Value::Bool(true)) if state.next + 1 < state.operands.len() => {}
+                result => return self.value(result),
+            }
+        }
+        state.next += 1;
+        state.left = Some(value);
+        let operand = state.operands[state.next];
+        self.conts.push(Cont::Chain(state));
+        Action::Eval(operand)
+    }
+
+    fn resume_leaves(&mut self, leaves: VecDeque<(FnId, Value)>, span: Span) -> Action {
+        if leaves.is_empty() {
+            return Action::Value(Value::unit());
+        }
+        let module = self.module();
+        self.next_abandon(Abandon {
+            drops: Vec::new(),
+            next: 0,
+            leaves,
+            tail: VecDeque::new(),
+            module,
+            span,
+            after: AfterCleanup::Value(Value::unit()),
+            retire: None,
+        })
+    }
+
+    fn resume_match_guard(
+        &mut self,
+        matched: Value,
+        arms: Vec<ast::MatchArm>,
+        next: usize,
+        body: ExprId,
+        value: Value,
+    ) -> Action {
+        if matches!(value, Value::Bool(true)) {
+            let pat = arms[next - 1].pat;
+            let span = self.interp.ast(self.module()).pat(pat).span;
+            let leaves = {
+                let frame = self.frames.last_mut().expect("active frame");
+                self.interp.pattern_leaves(frame, pat, &matched)
+            };
+            self.after_bindings(vec![(leaves, span)], Resume::Scoped(body))
+        } else {
+            self.next_match(matched, arms, next)
+        }
+    }
+
+    fn index_list(&mut self, base: Value, value: Value, module: ModuleId, span: Span) -> Action {
+        let Value::Int(index) = value else {
+            unreachable!("Int index survived checking")
+        };
+        if let Value::Bytes(bytes) = &base {
+            return match usize::try_from(index).ok().filter(|&at| at < bytes.len()) {
+                Some(at) => Action::Value(Value::byte(bytes.as_slice()[at])),
+                None => Action::Signal(*self.interp.panic_at(
+                    module,
+                    span,
+                    format!("index {index} is out of bounds (length {})", bytes.len()),
+                )),
+            };
+        }
+        let Value::List(items) = base else {
+            unreachable!("list index base survived checking")
+        };
+        match usize::try_from(index).ok().filter(|&at| at < items.len()) {
+            Some(at) => Action::Value(items[at].clone()),
+            None => Action::Signal(*self.interp.panic_at(
+                module,
+                span,
+                format!("index {index} is out of bounds (length {})", items.len()),
+            )),
+        }
+    }
+
+    fn index_map(&mut self, base: Value, value: Value) -> Action {
+        let key = MapKey::of(&value).expect("map key type survived checking");
+        let Value::Map(map) = base else {
+            unreachable!("map index base survived checking")
+        };
+        Action::Value(match map.get(&key) {
+            Some(value) => self.interp.some_value(value.clone()),
+            None => self.interp.none_value(),
+        })
+    }
+
+    fn index_slice(
+        &mut self,
+        expr: ExprId,
+        base: Value,
+        value: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Action {
+        let result = if self.ownership().linear_temp(expr).is_some() {
+            let ast::ExprKind::Index { base: source, .. } = self.interp.ast(module).expr(expr).kind
+            else {
+                unreachable!("slice continuation belongs to index expression")
+            };
+            let slot = self
+                .ownership()
+                .linear_temp(source)
+                .expect("a moved slice source has a temporary");
+            drop(base);
+            let frame = self.frames.last_mut().expect("slice owner frame");
+            let range = self.interp.world().range;
+            match &mut frame.slots[slot as usize] {
+                Slot::Direct(source) => take_list_slice(source, &value, range),
+                Slot::Cell(cell) => take_list_slice(&mut cell.borrow_mut(), &value, range),
+                Slot::Uninit => unreachable!("slice base temporary is initialized"),
+            }
+        } else {
+            slice_list(&base, &value, self.interp.world().range)
+        };
+        self.value(result.map_err(|message| self.interp.panic_at(module, span, message)))
+    }
+
+    fn resume_assign(
+        &mut self,
+        place: Place,
+        source: ExprId,
+        held: Option<(BinOp, Value)>,
+        value: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Action {
+        let value = match held {
+            Some((op, lhs)) => match self.interp.apply_binop(op, lhs, value, module, span) {
+                Ok(value) => value,
+                Err(signal) => return Action::Signal(*signal),
+            },
+            None => value,
+        };
+        self.forget_expr(source);
+        match self.write_place(&place, value) {
+            Ok(()) => Action::Value(Value::unit()),
+            Err((signal, value)) => {
+                self.start_failed_values(vec![value], None, module, span, *signal)
+            }
+        }
+    }
+
+    fn resume_tuple_assign(
+        &mut self,
+        targets: Vec<ExprId>,
+        source: ExprId,
+        span: Span,
+        value: Value,
+    ) -> Action {
+        let Value::Tuple(values) = value else {
+            unreachable!("tuple assignment value survived checking")
+        };
+        self.clear_tuple_target_aliases(&targets);
+        let value = if self.ownership().linear_temp(source).is_some() {
+            None
+        } else {
+            Some(Value::Tuple(values))
+        };
+        let targets = self.flatten_tuple_targets(&targets);
+        if targets.is_empty() {
+            self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
+        } else {
+            let first = targets[0].expr;
+            self.conts.push(Cont::TupleAssignPlace {
+                targets,
+                value,
+                next: 0,
+                source,
+                span,
+            });
+            Action::EvalPlace(first)
+        }
+    }
+
+    fn resume_assert_right(
+        &mut self,
+        op: BinOp,
+        lhs: Value,
+        value: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Action {
+        let outcome = match self
+            .interp
+            .apply_binop(op, lhs.clone(), value.clone(), module, span)
+        {
+            Ok(value) => value,
+            Err(signal) => return Action::Signal(*signal),
+        };
+        if matches!(outcome, Value::Bool(true)) {
+            Action::Value(Value::unit())
+        } else {
+            self.assertion_failed(
+                module,
+                span,
+                format!(
+                    "assertion failed: {} {} {}",
+                    render_display(&lhs, self.interp.world()),
+                    op.spelling(),
+                    render_display(&value, self.interp.world())
+                ),
+            )
+        }
+    }
+
+    fn resume_assert_condition(
+        &mut self,
+        message: Option<ExprId>,
+        value: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Action {
+        if matches!(value, Value::Bool(true)) {
+            Action::Value(Value::unit())
+        } else if let Some(message) = message {
+            self.conts.push(Cont::AssertMessage { module, span });
+            Action::Eval(message)
+        } else {
+            self.assertion_failed(module, span, "assertion failed")
+        }
+    }
+
+    fn resume_while(&mut self, state: LoopState, value: Value) -> Action {
+        if matches!(value, Value::Bool(true)) {
+            let LoopState::While { body, .. } = &state else {
+                unreachable!("a while condition belongs to a while loop")
+            };
+            let body = *body;
+            self.conts.push(Cont::LoopBody(state));
+            self.scoped_expr(body)
+        } else {
+            Action::Value(Value::unit())
+        }
+    }
+
+    fn resume_try(&mut self, expr: ExprId, span: Span, operand: ExprId, value: Value) -> Action {
+        match value {
+            Value::Enum {
+                id,
+                variant,
+                payload,
+            } if id == self.interp.world().result => {
+                self.forget_expr(operand);
+                let module = self.module();
+                if variant == 0 {
+                    Action::Value(payload[0].clone())
+                } else if let Some(resolution) =
+                    self.interp.tables(module).call_res.get(&expr).cloned()
+                {
+                    self.conts.push(Cont::Converted { span });
+                    let mut call =
+                        ResolvedCall::new(expr, resolution, None, Vec::new(), false, span);
+                    call.params.push(payload[0].clone());
+                    self.dispatch_resolved(call)
+                } else {
+                    self.start_abandon(
+                        span,
+                        Signal::Return(Value::Enum {
+                            id,
+                            variant,
+                            payload,
+                        }),
+                    )
+                }
+            }
+            _ => unreachable!("try operand type survived checking"),
+        }
+    }
+
+    fn resume_place_step(
+        &mut self,
+        mut state: PlaceState,
+        kind: IndexKind,
+        value: Value,
+    ) -> Action {
+        state.projs.push(match kind {
+            IndexKind::ListIndex => {
+                let Value::Int(value) = value else {
+                    unreachable!("Int index survived checking")
+                };
+                Proj::ListIdx(value)
+            }
+            IndexKind::MapKey => {
+                Proj::Key(MapKey::of(&value).expect("map key type survived checking"))
+            }
+            IndexKind::ListSlice => Proj::Slice(value),
+        });
+        self.next_place(state)
+    }
+
+    fn resume_receiver(&mut self, mut state: ResolvedCall, value: Value) -> Action {
+        state.receiver_evaluated = true;
+        let Some(target) = self.optional_target(value, state.optional) else {
+            return Action::Value(self.interp.none_value());
+        };
+        state.receiver_value = Some(target);
+        self.next_arg(state)
+    }
+
+    fn resume_read_defaults(
+        &mut self,
+        values: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+        value: Value,
+    ) -> Action {
+        let drops = self
+            .ownership()
+            .drops(span)
+            .into_iter()
+            .flatten()
+            .filter(|drop| self.frame().temps.contains(&drop.slot))
+            .cloned()
+            .map(OwnedDrop::from)
+            .collect();
+        self.next_abandon(Abandon {
+            drops,
+            next: 0,
+            leaves: cleanup_values(values, self.interp.world()),
+            tail: VecDeque::new(),
+            module,
+            span,
+            after: AfterCleanup::Value(value),
+            retire: None,
+        })
+    }
+
     fn forget_expr(&mut self, expr: ExprId) {
         let Some(slot) = self.ownership().linear_temp(expr) else {
             return;
@@ -1510,422 +1658,4 @@ pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -
 }
 
 #[cfg(test)]
-mod delivery_tests {
-    use super::super::tests::{failure, load, named, profile};
-    use super::*;
-    use crate::project::ModuleData;
-
-    #[test]
-    fn failed_delivery_cleans_remaining_finals_result_and_restored_caller_in_order() {
-        let source = r#"
-resource Marker { name: String }
-fn helper() uses io { print("helper") }
-fn close(value: Marker) uses io {
-    match value { Marker(name: name) => {
-        print("closed {name}")
-        if name == "third" { helper() }
-    } }
-}
-fn transfer(first: inout Marker, second: inout Marker, third: inout Marker) -> Marker uses io {
-    Marker(name: "result")
-}
-fn main() uses io {
-    var first = Marker(name: "first")
-    var values = [Marker(name: "second")]
-    var third = Marker(name: "third")
-    let guard = Marker(name: "guard")
-    let result = transfer(&first, &values[0], &third)
-}
-"#;
-        let (modules, checked) = load(source);
-        let module = checked.entry;
-        let main = named(&checked, "main");
-        let transfer = named(&checked, "transfer");
-        let tables = checked.tables(module);
-        let ast = modules[0].ast();
-        let call = *tables
-            .call_res
-            .iter()
-            .find(|(_, res)| res.target == CallTarget::Fn(transfer))
-            .unwrap()
-            .0;
-        let slot = |name: &str| {
-            tables
-                .name_res
-                .iter()
-                .find_map(|(expr, res)| {
-                    let span = ast.expr(*expr).span;
-                    match res {
-                        NameRes::Local(slot)
-                            if &source[span.start as usize..span.end as usize] == name =>
-                        {
-                            Some(*slot)
-                        }
-                        _ => None,
-                    }
-                })
-                .or_else(|| {
-                    tables.pat_res.iter().find_map(|(pat, res)| {
-                        let span = ast.pat(*pat).span;
-                        match res {
-                            PatRes::Binding(slot)
-                                if &source[span.start as usize..span.end as usize] == name =>
-                            {
-                                Some(*slot)
-                            }
-                            _ => None,
-                        }
-                    })
-                })
-                .unwrap()
-        };
-        let marker = checked
-            .world
-            .structs
-            .iter()
-            .position(|info| info.name == "Marker")
-            .unwrap();
-        let value = |name: &str| Value::Struct {
-            id: crate::check::types::StructId(marker as u32),
-            fields: Heap::new(vec![Value::str(name)]),
-        };
-        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-        for limit in [1, 4] {
-            let mut output = Vec::new();
-            let mut stderr = Vec::new();
-            let result = {
-                let mut driver = crate::runtime::ProductionDriver::new(
-                    Vec::new(),
-                    TEST_SEED,
-                    &mut output,
-                    &mut stderr,
-                );
-                let mut interp =
-                    Interp::with_profile(&checked, &units, &mut driver, profile(limit)).unwrap();
-                let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
-                interp.write_slot(&mut root, slot("first"), Value::unit());
-                interp.write_slot(
-                    &mut root,
-                    slot("values"),
-                    Value::List(WzList::new(Vec::new())),
-                );
-                interp.write_slot(&mut root, slot("third"), Value::unit());
-                interp.write_slot(&mut root, slot("guard"), value("guard"));
-                let mut callee = interp.new_frame(module, checked.world.fn_info(transfer).body);
-                for (param, name) in ["first", "second", "third"].into_iter().enumerate() {
-                    interp.write_slot(&mut callee, param as u32, value(name));
-                }
-                interp.stack.push(StackEntry {
-                    name: "transfer".into(),
-                    module,
-                    span: ast.expr(call).span,
-                });
-                let ownership = interp.depth.enter(CallAdmission::Guest).unwrap();
-                let mut machine = Machine::new(&mut interp, root);
-                machine.frames.push(callee);
-                let writebacks = ["first", "values", "third"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(param, name)| {
-                        (
-                            param,
-                            Place {
-                                root: NameRes::Local(slot(name)),
-                                projs: if param == 1 {
-                                    vec![Proj::ListIdx(0)]
-                                } else {
-                                    Vec::new()
-                                },
-                                span: ast.expr(call).span,
-                            },
-                        )
-                    })
-                    .collect();
-                let action = machine.finish_call(
-                    CallBoundary {
-                        expr: Some(call),
-                        writebacks,
-                        module,
-                        span: ast.expr(call).span,
-                        ownership,
-                    },
-                    value("result"),
-                );
-                let (result, _) = machine.run_action(action);
-                assert_eq!(interp.depth.active(), 0);
-                assert!(interp.stack.is_empty());
-                result
-            };
-            let panic = failure(result);
-            assert!(panic.message.contains("out of bounds"));
-            assert_eq!(panic.suppressed.len(), usize::from(limit == 1));
-            if limit == 1 {
-                assert!(matches!(
-                    panic.suppressed[0].cause,
-                    FailureCause::ResourceLimit(_)
-                ));
-            }
-            assert_eq!(
-                String::from_utf8(output).unwrap(),
-                if limit == 1 {
-                    "closed third\nclosed second\nclosed result\nclosed guard\nclosed first\n"
-                } else {
-                    "closed third\nhelper\nclosed second\nclosed result\nclosed guard\nclosed first\n"
-                }
-            );
-            assert!(stderr.is_empty());
-        }
-    }
-
-    #[test]
-    fn preflight_failure_keeps_move_sources_and_retires_completed_defaults() {
-        let source = r#"
-resource Marker { name: String }
-fn close(value: Marker) uses io {
-    match value { Marker(name: name) => print("closed {name}") }
-}
-fn take(first: inout Marker, number: inout Int, supplied: Marker, made: Marker = Marker(name: "default")) uses io {
-    number += 1
-}
-fn main() uses io {
-    var first = Marker(name: "first")
-    var values = [1]
-    let guard = Marker(name: "guard")
-    take(&first, &values[0], Marker(name: "supplied"))
-}
-"#;
-        let (modules, checked) = load(source);
-        let module = checked.entry;
-        let main = named(&checked, "main");
-        let take = named(&checked, "take");
-        let tables = checked.tables(module);
-        let ast = modules[0].ast();
-        let (call, res) = tables
-            .call_res
-            .iter()
-            .find(|(_, res)| res.target == CallTarget::Fn(take))
-            .unwrap();
-        let call = *call;
-        let ast::ExprKind::Call { args, .. } = ast.expr(call).kind.clone() else {
-            panic!("named fixture call")
-        };
-        let slot = |name: &str| {
-            tables
-                .pat_res
-                .iter()
-                .find_map(|(pat, res)| {
-                    let span = ast.pat(*pat).span;
-                    match res {
-                        PatRes::Binding(slot)
-                            if &source[span.start as usize..span.end as usize] == name =>
-                        {
-                            Some(*slot)
-                        }
-                        _ => None,
-                    }
-                })
-                .unwrap()
-        };
-        let marker = checked
-            .world
-            .structs
-            .iter()
-            .position(|info| info.name == "Marker")
-            .unwrap();
-        let value = |name: &str| Value::Struct {
-            id: crate::check::types::StructId(marker as u32),
-            fields: Heap::new(vec![Value::str(name)]),
-        };
-        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-        for invalidated in [false, true] {
-            let mut output = Vec::new();
-            let mut stderr = Vec::new();
-            let result = {
-                let mut driver = crate::runtime::ProductionDriver::new(
-                    Vec::new(),
-                    TEST_SEED,
-                    &mut output,
-                    &mut stderr,
-                );
-                let mut interp =
-                    Interp::with_profile(&checked, &units, &mut driver, profile(4)).unwrap();
-                let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
-                interp.write_slot(&mut root, slot("first"), value("first"));
-                interp.write_slot(
-                    &mut root,
-                    slot("values"),
-                    Value::List(WzList::new(if invalidated {
-                        Vec::new()
-                    } else {
-                        vec![Value::Int(1)]
-                    })),
-                );
-                interp.write_slot(&mut root, slot("guard"), value("guard"));
-                let supplied = tables.linear_temps[&args[2].value];
-                interp.write_slot(&mut root, supplied, value("supplied"));
-                let mut state = ResolvedCall::new(
-                    call,
-                    res.clone(),
-                    None,
-                    args.clone(),
-                    false,
-                    ast.expr(call).span,
-                );
-                state.next_param = res.args.len();
-                state.params = vec![
-                    Value::unit(),
-                    Value::unit(),
-                    value("supplied"),
-                    value("default"),
-                ];
-                state.writebacks = vec![
-                    (
-                        0,
-                        Place {
-                            root: NameRes::Local(slot("first")),
-                            projs: Vec::new(),
-                            span: ast.expr(args[0].value).span,
-                        },
-                    ),
-                    (
-                        1,
-                        Place {
-                            root: NameRes::Local(slot("values")),
-                            projs: vec![Proj::ListIdx(0)],
-                            span: ast.expr(args[1].value).span,
-                        },
-                    ),
-                ];
-                let mut machine = Machine::new(&mut interp, root);
-                let action = machine.next_param(state);
-                let (result, _) = machine.run_action(action);
-                assert_eq!(interp.depth.active(), 0);
-                assert!(interp.stack.is_empty());
-                result
-            };
-            if invalidated {
-                let panic = failure(result);
-                assert!(panic.message.contains("out of bounds"));
-                assert_eq!(panic.span, ast.expr(args[1].value).span);
-                assert_eq!(
-                    String::from_utf8(output).unwrap(),
-                    "closed default\nclosed supplied\nclosed guard\nclosed first\n"
-                );
-            } else {
-                assert!(result.is_ok());
-                assert_eq!(
-                    String::from_utf8(output).unwrap(),
-                    "closed default\nclosed supplied\n"
-                );
-            }
-            assert!(stderr.is_empty());
-        }
-    }
-
-    #[test]
-    fn failed_builtin_delivery_uses_its_canonical_caller_plan() {
-        let source = r#"
-resource Marker { name: String }
-fn close(value: Marker) uses io {
-    match value { Marker(name: name) => print("closed {name}") }
-}
-fn main() uses io {
-    var rows = [[Marker(name: "first")]]
-    let guard = Marker(name: "guard")
-    push(&rows[0], Marker(name: "new"))
-}
-"#;
-        let (modules, checked) = load(source);
-        let module = checked.entry;
-        let main = named(&checked, "main");
-        let tables = checked.tables(module);
-        let ast = modules[0].ast();
-        let (call, res) = tables
-            .call_res
-            .iter()
-            .find(|(_, res)| match res.target {
-                CallTarget::Builtin(id) => {
-                    checked.world.builtin(id).kind == crate::check::world::Builtin::ListPush
-                }
-                _ => false,
-            })
-            .unwrap();
-        let call = *call;
-        let ast::ExprKind::Call { args, .. } = ast.expr(call).kind.clone() else {
-            panic!("builtin fixture call")
-        };
-        let receiver = args[0].value;
-        let slot = |name: &str| {
-            tables
-                .pat_res
-                .iter()
-                .find_map(|(pat, res)| {
-                    let span = ast.pat(*pat).span;
-                    match res {
-                        PatRes::Binding(slot)
-                            if &source[span.start as usize..span.end as usize] == name =>
-                        {
-                            Some(*slot)
-                        }
-                        _ => None,
-                    }
-                })
-                .unwrap()
-        };
-        let marker = checked
-            .world
-            .structs
-            .iter()
-            .position(|info| info.name == "Marker")
-            .unwrap();
-        let value = |name: &str| Value::Struct {
-            id: crate::check::types::StructId(marker as u32),
-            fields: Heap::new(vec![Value::str(name)]),
-        };
-        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-        let mut output = Vec::new();
-        let mut stderr = Vec::new();
-        let result = {
-            let mut driver = crate::runtime::ProductionDriver::new(
-                Vec::new(),
-                TEST_SEED,
-                &mut output,
-                &mut stderr,
-            );
-            let mut interp =
-                Interp::with_profile(&checked, &units, &mut driver, profile(4)).unwrap();
-            let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
-            interp.write_slot(
-                &mut root,
-                slot("rows"),
-                Value::List(WzList::new(Vec::new())),
-            );
-            interp.write_slot(&mut root, slot("guard"), value("guard"));
-            let mut state =
-                ResolvedCall::new(call, res.clone(), None, args, false, ast.expr(call).span);
-            state.params = vec![Value::List(WzList::new(vec![value("first")])), value("new")];
-            state.writebacks = vec![(
-                0,
-                Place {
-                    root: NameRes::Local(slot("rows")),
-                    projs: vec![Proj::ListIdx(0)],
-                    span: ast.expr(receiver).span,
-                },
-            )];
-            let mut machine = Machine::new(&mut interp, root);
-            let action = machine.dispatch_resolved(state);
-            let (result, _) = machine.run_action(action);
-            assert_eq!(interp.depth.active(), 0);
-            assert!(interp.stack.is_empty());
-            result
-        };
-        let panic = failure(result);
-        assert!(panic.message.contains("out of bounds"));
-        assert_eq!(panic.span, ast.expr(receiver).span);
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "closed new\nclosed first\nclosed guard\n"
-        );
-        assert!(stderr.is_empty());
-    }
-}
+mod delivery_tests;

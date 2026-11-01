@@ -1,28 +1,29 @@
 use crate::ast::{self, ExprId};
-use crate::check::types::{FnId, ModuleId};
-use crate::check::{ArgSource, CallTarget};
+use crate::check::types::{BuiltinId, ConformanceId, ModuleId};
+use crate::check::world::Evidence;
+use crate::check::{ArgSource, CallTarget, InoutMode};
 use crate::execution::{CallOwnership, CallableIdentity, FailureSite, TaskKey};
-use crate::interp::eval::{BuiltinId, ConformanceId, Evidence, InoutMode, Place, Signal};
+use crate::interp::eval::Signal;
 use crate::interp::value::{ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
 use crate::interp::{CallAdmission, Panic, StackEntry};
 use crate::span::Span;
 
 use super::{
-    Abandon, Action, AfterCleanup, CallBoundary, Cont, Machine, OwnedDrop, ResolvedCall, Resume,
-    ValueCall,
+    Abandon, Action, AfterCleanup, CallBoundary, Cont, Machine, NamedCall, OwnedDrop, ResolvedCall,
+    Resume, ValueCall,
 };
 
 impl Machine<'_, '_> {
     pub(super) fn start_resolved(&mut self, state: ResolvedCall) -> Action {
         let takes_receiver = state
-            .res
+            .resolution
             .args
             .iter()
             .any(|source| matches!(source, ArgSource::Receiver));
         let Some(receiver) = state.receiver.filter(|_| takes_receiver) else {
             return self.next_arg(state);
         };
-        let first_inout = match state.res.target {
+        let first_inout = match state.resolution.target {
             CallTarget::Fn(id) => self
                 .interp
                 .world()
@@ -83,77 +84,11 @@ impl Machine<'_, '_> {
 
     pub(super) fn next_param(&mut self, mut state: ResolvedCall) -> Action {
         loop {
-            if state.next_param == state.res.args.len() {
-                assert_eq!(
-                    state.res.inout_sources.len(),
-                    state.writebacks.len(),
-                    "checked inout source facts match resolved destinations"
-                );
-                for (source, (param, _)) in state.res.inout_sources.iter().zip(&state.writebacks) {
-                    assert_eq!(
-                        source.param as usize, *param,
-                        "checked inout source facts follow resolved parameter order"
-                    );
-                }
-                for (_, place) in &state.writebacks {
-                    if let Err(signal) = self.interp.with_place(self.frame(), place, |_| ()) {
-                        let module = self.module();
-                        let drops = self
-                            .ownership()
-                            .pre_call_drops(state.expr)
-                            .expect("checked call has a pending caller plan")
-                            .iter()
-                            .cloned()
-                            .map(OwnedDrop::from)
-                            .collect();
-                        self.frames.last_mut().expect("caller frame").entry_drops = Some(drops);
-                        let defaults = state
-                            .params
-                            .iter_mut()
-                            .zip(&state.res.args)
-                            .filter(|(_, source)| matches!(source, ArgSource::Default(_)))
-                            .map(|(value, _)| std::mem::replace(value, Value::unit()))
-                            .collect();
-                        return self.start_owned_values(
-                            defaults,
-                            module,
-                            state.span,
-                            AfterCleanup::Signal(*signal),
-                        );
-                    }
-                }
-                for (source, (param, place)) in
-                    state.res.inout_sources.iter().zip(&state.writebacks)
-                {
-                    let value = match source.mode {
-                        InoutMode::Copy
-                            if !self.interp.can_move_copy_inout(
-                                self.frame(),
-                                state.expr,
-                                place,
-                            ) =>
-                        {
-                            self.read_place(place)
-                        }
-                        InoutMode::Copy | InoutMode::Move => self.take_place(place),
-                    };
-                    match value {
-                        Ok(value) => state.params[*param] = value,
-                        Err(_) => {
-                            unreachable!("validated exclusive places cannot change during seating")
-                        }
-                    }
-                }
-                if state.optional {
-                    self.conts.push(Cont::Wrap {
-                        module: self.module(),
-                        expr: state.expr,
-                    });
-                }
-                return self.dispatch_resolved(state);
+            if state.next_param == state.resolution.args.len() {
+                return self.seat_params(state);
             }
             let param = state.next_param;
-            let source = state.res.args[param];
+            let source = state.resolution.args[param];
             state.next_param += 1;
             match source {
                 ArgSource::Receiver => match state.receiver_place.take() {
@@ -165,7 +100,9 @@ impl Machine<'_, '_> {
                         .params
                         .push(state.receiver_value.take().expect("receiver evaluated")),
                 },
-                ArgSource::Given(0) if matches!(state.res.target, CallTarget::StructUpdate(_)) => {
+                ArgSource::Given(0)
+                    if matches!(state.resolution.target, CallTarget::StructUpdate(_)) =>
+                {
                     state.params.push(Value::unit());
                 }
                 ArgSource::Given(index) => {
@@ -183,7 +120,7 @@ impl Machine<'_, '_> {
                     }
                 }
                 ArgSource::Default(default) => {
-                    let CallTarget::Fn(id) = state.res.target else {
+                    let CallTarget::Fn(id) = state.resolution.target else {
                         unreachable!("only named functions have default parameters")
                     };
                     let copy = self.interp.checked.copy_call(
@@ -204,30 +141,18 @@ impl Machine<'_, '_> {
 
     pub(super) fn dispatch_resolved(&mut self, state: ResolvedCall) -> Action {
         let module = self.module();
-        if state.receiver_evaluated
-            && let Some(receiver) = state.receiver
-            && !self
-                .param_of(&state, ArgSource::Receiver)
-                .is_some_and(|param| self.borrows_arg(&state, param, receiver))
-        {
-            self.forget_expr(receiver);
-        }
-        for (index, arg) in state.args.iter().enumerate() {
-            let borrowed = self
-                .param_of(&state, ArgSource::Given(index as u32))
-                .is_some_and(|param| self.borrows_arg(&state, param, arg.value));
-            if !arg.by_ref && !borrowed {
-                self.forget_expr(arg.value);
-            }
-        }
+        self.forget_consumed_args(&state);
         let read_defaults = state
             .params
             .iter()
-            .zip(&state.res.args)
+            .zip(&state.resolution.args)
             .enumerate()
             .filter(|(param, (_, source))| {
                 matches!(source, ArgSource::Default(_))
-                    && self.interp.world().param_is_read(&state.res.target, *param)
+                    && self
+                        .interp
+                        .world()
+                        .param_is_read(&state.resolution.target, *param)
             })
             .map(|(_, (value, _))| value.clone())
             .collect::<Vec<_>>();
@@ -235,7 +160,7 @@ impl Machine<'_, '_> {
             self.conts
                 .push(Cont::ReadDefaults(read_defaults, module, state.span));
         }
-        match state.res.target {
+        match state.resolution.target {
             CallTarget::Fn(id) => {
                 let mut params = state.params;
                 if let Some(steps) = self.interp.tables(module).dictionaries.get(&state.expr) {
@@ -246,79 +171,23 @@ impl Machine<'_, '_> {
                     state.expr,
                     self.frame().copy_variant.is_some(),
                 );
-                self.enter_named(
+                self.enter_named(NamedCall {
                     id,
-                    params,
-                    (state.writebacks, Some(state.expr)),
-                    module,
-                    state.span,
-                    CallAdmission::Guest,
+                    args: params,
+                    writebacks: state.writebacks,
+                    expr: Some(state.expr),
+                    caller_module: module,
+                    span: state.span,
+                    admission: CallAdmission::Guest,
                     copy,
-                )
+                })
             }
-            CallTarget::Builtin(id) => {
-                let kind = self.interp.world().builtin(id).kind;
-                let retain = self.builtin_retain(id, state.expr);
-                match self.interp.run_builtin(
-                    kind,
-                    state.params,
-                    retain.as_slice(),
-                    module,
-                    state.span,
-                ) {
-                    Ok(mut success) => {
-                        if let Some(value) = success.writeback {
-                            let (param, place) =
-                                state.writebacks.first().expect("inout builtin has a place");
-                            if let Err((signal, value)) = self.write_place(place, value) {
-                                success.owned.push(crate::interp::builtins::OwnedValue {
-                                    param: *param,
-                                    value,
-                                });
-                                success.owned.sort_by_key(|owned| owned.param);
-                                self.delivery_drops(state.expr, 0);
-                                return self.start_failed_values(
-                                    success.owned.into_iter().map(|owned| owned.value).collect(),
-                                    Some(success.value),
-                                    module,
-                                    state.span,
-                                    *signal,
-                                );
-                            }
-                        }
-                        self.start_owned_values(
-                            success.owned.into_iter().map(|owned| owned.value).collect(),
-                            module,
-                            state.span,
-                            AfterCleanup::Value(success.value),
-                        )
-                    }
-                    Err(failure) => self.start_owned_values(
-                        failure.owned.into_iter().map(|owned| owned.value).collect(),
-                        module,
-                        state.span,
-                        AfterCleanup::Signal(Signal::Panic(*failure.panic)),
-                    ),
-                }
-            }
+            CallTarget::Builtin(id) => self.call_builtin(state, id, module),
             CallTarget::StructCtor(id) => Action::Value(Value::Struct {
                 id,
                 fields: Heap::new(state.params),
             }),
-            CallTarget::StructUpdate(_) => {
-                let mut state = state;
-                let Some(Value::Struct { id, mut fields }) = state.given_values[0].take() else {
-                    unreachable!("a checked update base is a struct")
-                };
-                let slots = fields.make_mut();
-                for (field, (source, value)) in state.res.args.iter().zip(state.params).enumerate()
-                {
-                    if !matches!(source, ArgSource::Given(0)) {
-                        slots[field] = value;
-                    }
-                }
-                Action::Value(Value::Struct { id, fields })
-            }
+            CallTarget::StructUpdate(_) => update_struct(state),
             CallTarget::Variant(id, variant) => Action::Value(Value::Enum {
                 id,
                 variant,
@@ -327,32 +196,26 @@ impl Machine<'_, '_> {
             CallTarget::Value => unreachable!("value call is dispatched separately"),
             CallTarget::Requirement {
                 requirement, bound, ..
-            } => {
-                let Value::Tuple(parts) = self.held_dictionary(bound) else {
-                    unreachable!("a dictionary is a tuple")
-                };
-                let Value::Int(index) = parts[0] else {
-                    unreachable!("a dictionary starts with its conformance")
-                };
-                let conformance = self
-                    .interp
-                    .world()
-                    .conformance_info(ConformanceId(index as u32));
-                let id = conformance.implementations[requirement as usize]
-                    .expect("a conformance in a checked program implements every requirement");
-                let mut params = state.params;
-                params.extend(parts[1..].iter().cloned());
-                self.enter_named(
-                    id,
-                    params,
-                    (state.writebacks, Some(state.expr)),
-                    module,
-                    state.span,
-                    CallAdmission::Guest,
-                    false,
-                )
-            }
+            } => self.call_requirement(state, requirement, bound, module),
         }
+    }
+
+    pub(super) fn close_defaults(
+        &mut self,
+        mut state: ResolvedCall,
+        drops: Vec<OwnedDrop>,
+        module: ModuleId,
+        signal: Signal,
+    ) -> Action {
+        self.frames.last_mut().expect("caller frame").entry_drops = Some(drops);
+        let defaults = state
+            .params
+            .iter_mut()
+            .zip(&state.resolution.args)
+            .filter(|(_, source)| matches!(source, ArgSource::Default(_)))
+            .map(|(value, _)| std::mem::replace(value, Value::unit()))
+            .collect();
+        self.start_owned_values(defaults, module, state.span, AfterCleanup::Signal(signal))
     }
 
     pub(super) fn next_value_arg(&mut self, mut state: ValueCall) -> Action {
@@ -371,21 +234,17 @@ impl Machine<'_, '_> {
         Action::Eval(expr)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one named-call entry takes its delivery, site, admission and plan"
-    )]
-    pub(super) fn enter_named(
-        &mut self,
-        id: FnId,
-        args: Vec<Value>,
-        delivery: (Vec<(usize, Place)>, Option<ExprId>),
-        caller_module: ModuleId,
-        span: Span,
-        admission: CallAdmission,
-        copy: bool,
-    ) -> Action {
-        let (writebacks, expr) = delivery;
+    pub(super) fn enter_named(&mut self, call: NamedCall) -> Action {
+        let NamedCall {
+            id,
+            args,
+            writebacks,
+            expr,
+            caller_module,
+            span,
+            admission,
+            copy,
+        } = call;
         let info = self.interp.world().fn_info(id);
         assert_eq!(
             args.len(),
@@ -511,18 +370,22 @@ impl Machine<'_, '_> {
     }
 
     fn param_of(&self, state: &ResolvedCall, wanted: ArgSource) -> Option<usize> {
-        state.res.args.iter().position(|source| *source == wanted)
+        state
+            .resolution
+            .args
+            .iter()
+            .position(|source| *source == wanted)
     }
 
-    /// Whether a call borrows the linear argument it gives `param`, so the
-    /// caller keeps it.
+    /// Whether a call borrows the linear argument it gives `param`, so the caller keeps it.
     fn borrows_arg(&self, state: &ResolvedCall, param: usize, arg: ExprId) -> bool {
-        self.interp.world().param_is_read(&state.res.target, param)
+        self.interp
+            .world()
+            .param_is_read(&state.resolution.target, param)
             && self.ownership().linear_expr(arg)
     }
 
-    /// A binding or a field path through one: the linear places the ownership
-    /// checker tracks, which a `read` parameter borrows where they stand.
+    /// A binding or a field path through one, which a `read` parameter borrows where it stands.
     fn read_place_expr(&self, mut expr: ExprId) -> bool {
         let module = self.module();
         loop {
@@ -543,9 +406,80 @@ impl Machine<'_, '_> {
         }
     }
 
-    /// The dictionaries a call passes, built from how its types meet its
-    /// callee's bounds: each is its conformance's index, then the
-    /// dictionaries for that conformance's own bounds.
+    fn seat_params(&mut self, mut state: ResolvedCall) -> Action {
+        assert_eq!(
+            state.resolution.inout_sources.len(),
+            state.writebacks.len(),
+            "checked inout source facts match resolved destinations"
+        );
+        for (source, (param, _)) in state.resolution.inout_sources.iter().zip(&state.writebacks) {
+            assert_eq!(
+                source.param as usize, *param,
+                "checked inout source facts follow resolved parameter order"
+            );
+        }
+        for (_, place) in &state.writebacks {
+            if let Err(signal) = self.interp.with_place(self.frame(), place, |_| ()) {
+                let module = self.module();
+                let drops = self
+                    .ownership()
+                    .pre_call_drops(state.expr)
+                    .expect("checked call has a pending caller plan")
+                    .iter()
+                    .cloned()
+                    .map(OwnedDrop::from)
+                    .collect();
+                return self.close_defaults(state, drops, module, *signal);
+            }
+        }
+        for (source, (param, place)) in state.resolution.inout_sources.iter().zip(&state.writebacks)
+        {
+            let value = match source.mode {
+                InoutMode::Copy
+                    if !self
+                        .interp
+                        .can_move_copy_inout(self.frame(), state.expr, place) =>
+                {
+                    self.read_place(place)
+                }
+                InoutMode::Copy | InoutMode::Move => self.take_place(place),
+            };
+            match value {
+                Ok(value) => state.params[*param] = value,
+                Err(_) => {
+                    unreachable!("validated exclusive places cannot change during seating")
+                }
+            }
+        }
+        if state.optional {
+            self.conts.push(Cont::Wrap {
+                module: self.module(),
+                expr: state.expr,
+            });
+        }
+        self.dispatch_resolved(state)
+    }
+
+    fn forget_consumed_args(&mut self, state: &ResolvedCall) {
+        if state.receiver_evaluated
+            && let Some(receiver) = state.receiver
+            && !self
+                .param_of(state, ArgSource::Receiver)
+                .is_some_and(|param| self.borrows_arg(state, param, receiver))
+        {
+            self.forget_expr(receiver);
+        }
+        for (index, arg) in state.args.iter().enumerate() {
+            let borrowed = self
+                .param_of(state, ArgSource::Given(index as u32))
+                .is_some_and(|param| self.borrows_arg(state, param, arg.value));
+            if !arg.by_ref && !borrowed {
+                self.forget_expr(arg.value);
+            }
+        }
+    }
+
+    /// The dictionaries a call passes: each is its conformance's index, then that conformance's own.
     fn dictionaries(&self, steps: &[Evidence]) -> Vec<Value> {
         let mut built = Vec::new();
         let mut open: Vec<(Vec<Value>, usize)> = Vec::new();
@@ -579,61 +513,80 @@ impl Machine<'_, '_> {
         built
     }
 
-    fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
-        let sig = self.interp.world().builtin(id);
-        let copy = self
-            .frame()
-            .copy_variant
-            .and_then(|function| self.interp.checked.copy_bounds(function));
-        let bounds = copy.unwrap_or_else(|| {
-            self.frame().bounds_key.map_or(&[][..], |key| {
-                self.interp.tables(self.module()).bodies[&key]
-                    .param_bounds
-                    .as_slice()
-            })
-        });
-        let actual = self
+    fn call_builtin(&mut self, state: ResolvedCall, id: BuiltinId, module: ModuleId) -> Action {
+        let kind = self.interp.world().builtin(id).kind;
+        let retain = self.builtin_retain(id, state.expr);
+        match self
             .interp
-            .tables(self.module())
-            .call_type_args
-            .get(&expr)
-            .cloned()
-            .unwrap_or_default();
-        let mut retain = crate::interp::builtins::RetainMask::default();
-        for (index, ty) in sig.params.iter().enumerate() {
-            let kept = (index == 0 && sig.first_inout)
-                || !(index == 0 && sig.first_read)
-                    && self
-                        .interp
-                        .world()
-                        .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
-            retain.push(kept);
+            .run_builtin(kind, state.params, retain.as_slice(), module, state.span)
+        {
+            Ok(mut success) => {
+                if let Some(value) = success.writeback {
+                    let (param, place) =
+                        state.writebacks.first().expect("inout builtin has a place");
+                    if let Err((signal, value)) = self.write_place(place, value) {
+                        success.owned.push(crate::interp::builtins::OwnedValue {
+                            param: *param,
+                            value,
+                        });
+                        success.owned.sort_by_key(|owned| owned.param);
+                        self.delivery_drops(state.expr, 0);
+                        return self.start_failed_values(
+                            success.owned.into_iter().map(|owned| owned.value).collect(),
+                            Some(success.value),
+                            module,
+                            state.span,
+                            *signal,
+                        );
+                    }
+                }
+                self.start_owned_values(
+                    success.owned.into_iter().map(|owned| owned.value).collect(),
+                    module,
+                    state.span,
+                    AfterCleanup::Value(success.value),
+                )
+            }
+            Err(failure) => self.start_owned_values(
+                failure.owned.into_iter().map(|owned| owned.value).collect(),
+                module,
+                state.span,
+                AfterCleanup::Signal(Signal::Panic(*failure.panic)),
+            ),
         }
-        retain
     }
 
-    fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
-        let drops = self
-            .ownership()
-            .writeback_drops(call, ordinal)
-            .expect("checked failed-delivery ordinal has a caller plan")
-            .iter()
-            .cloned()
-            .map(OwnedDrop::from)
-            .collect();
-        self.frames
-            .last_mut()
-            .expect("delivery caller frame")
-            .entry_drops = Some(drops);
-    }
-
-    /// The current function's dictionary for its bound `bound`.
-    fn held_dictionary(&self, bound: u32) -> Value {
-        let frame = self.frame();
-        match frame.dictionaries {
-            Some(first) => self.interp.read_slot(frame, first + bound),
-            None => frame.captures[bound as usize].read(),
-        }
+    fn call_requirement(
+        &mut self,
+        state: ResolvedCall,
+        requirement: u32,
+        bound: u32,
+        module: ModuleId,
+    ) -> Action {
+        let Value::Tuple(parts) = self.held_dictionary(bound) else {
+            unreachable!("a dictionary is a tuple")
+        };
+        let Value::Int(index) = parts[0] else {
+            unreachable!("a dictionary starts with its conformance")
+        };
+        let conformance = self
+            .interp
+            .world()
+            .conformance_info(ConformanceId(index as u32));
+        let id = conformance.implementations[requirement as usize]
+            .expect("a conformance in a checked program implements every requirement");
+        let mut params = state.params;
+        params.extend(parts[1..].iter().cloned());
+        self.enter_named(NamedCall {
+            id,
+            args: params,
+            writebacks: state.writebacks,
+            expr: Some(state.expr),
+            caller_module: module,
+            span: state.span,
+            admission: CallAdmission::Guest,
+            copy: false,
+        })
     }
 
     fn enter_value(
@@ -647,15 +600,16 @@ impl Machine<'_, '_> {
             Value::Closure(closure) => self.enter_closure(&closure, args, module, span),
             Value::Fn(value) => {
                 let id = self.interp.world().fn_id(value.module, value.site);
-                self.enter_named(
+                self.enter_named(NamedCall {
                     id,
                     args,
-                    (Vec::new(), None),
-                    module,
+                    writebacks: Vec::new(),
+                    expr: None,
+                    caller_module: module,
                     span,
-                    CallAdmission::Guest,
-                    false,
-                )
+                    admission: CallAdmission::Guest,
+                    copy: false,
+                })
             }
             Value::Builtin(id) => {
                 let kind = self.interp.world().builtin(id).kind;
@@ -688,6 +642,63 @@ impl Machine<'_, '_> {
             }),
             _ => unreachable!("non-callable value survived checking"),
         }
+    }
+
+    fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
+        let drops = self
+            .ownership()
+            .writeback_drops(call, ordinal)
+            .expect("checked failed-delivery ordinal has a caller plan")
+            .iter()
+            .cloned()
+            .map(OwnedDrop::from)
+            .collect();
+        self.frames
+            .last_mut()
+            .expect("delivery caller frame")
+            .entry_drops = Some(drops);
+    }
+
+    /// The current function's dictionary for its bound `bound`.
+    fn held_dictionary(&self, bound: u32) -> Value {
+        let frame = self.frame();
+        match frame.dictionaries {
+            Some(first) => self.interp.read_slot(frame, first + bound),
+            None => frame.captures[bound as usize].read(),
+        }
+    }
+
+    fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
+        let sig = self.interp.world().builtin(id);
+        let copy = self
+            .frame()
+            .copy_variant
+            .and_then(|function| self.interp.checked.copy_bounds(function));
+        let bounds = copy.unwrap_or_else(|| {
+            self.frame().bounds_key.map_or(&[][..], |key| {
+                self.interp.tables(self.module()).bodies[&key]
+                    .param_bounds
+                    .as_slice()
+            })
+        });
+        let actual = self
+            .interp
+            .tables(self.module())
+            .call_type_args
+            .get(&expr)
+            .cloned()
+            .unwrap_or_default();
+        let mut retain = crate::interp::builtins::RetainMask::default();
+        for (index, ty) in sig.params.iter().enumerate() {
+            let kept = (index == 0 && sig.first_inout)
+                || !(index == 0 && sig.first_read)
+                    && self
+                        .interp
+                        .world()
+                        .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
+            retain.push(kept);
+        }
+        retain
     }
 
     fn enter_closure(
@@ -774,4 +785,17 @@ impl Machine<'_, '_> {
         }
         self.after_bindings(bound, Resume::Scoped(body))
     }
+}
+
+fn update_struct(mut state: ResolvedCall) -> Action {
+    let Some(Value::Struct { id, mut fields }) = state.given_values[0].take() else {
+        unreachable!("a checked update base is a struct")
+    };
+    let slots = fields.make_mut();
+    for (field, (source, value)) in state.resolution.args.iter().zip(state.params).enumerate() {
+        if !matches!(source, ArgSource::Given(0)) {
+            slots[field] = value;
+        }
+    }
+    Action::Value(Value::Struct { id, fields })
 }

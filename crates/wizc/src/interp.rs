@@ -23,8 +23,6 @@ use eval::{Interp, Signal};
 use value::{Value, WzList};
 
 /// What the tree-walker says when it meets something only the VM implements.
-/// The tree-walker is the v0.1 reference backend and is frozen there; green
-/// threads need frames that are data, which is the VM's whole design.
 pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM: drop `--tree-walk`";
 
 /// How many frames to print at each end of a long stack trace.
@@ -188,11 +186,17 @@ pub struct TestOutcome {
 
 impl TestOutcome {
     pub fn passed(&self) -> usize {
-        self.tests.iter().filter(|t| t.failure.is_none()).count()
+        self.tests
+            .iter()
+            .filter(|test| test.failure.is_none())
+            .count()
     }
 
     pub fn failed(&self) -> usize {
-        self.tests.iter().filter(|t| t.failure.is_some()).count()
+        self.tests
+            .iter()
+            .filter(|test| test.failure.is_some())
+            .count()
     }
 }
 
@@ -219,11 +223,6 @@ impl RunOutcome {
 }
 
 /// One test block, and what running it produced.
-///
-/// The output is captured per test rather than written straight through.
-/// Sharing one stream meant everything printed arrived in a single block
-/// before any result line, with nothing to say which test wrote which line:
-/// and the block's order and the result lines' order were not even the same.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TestRun {
     pub name: String,
@@ -234,16 +233,7 @@ pub struct TestRun {
     pub failure_detail: Option<Panic>,
 }
 
-/// Runs `fn main()` of the entry module, writing guest stdout to `out`.
-///
-/// The returned error is the rendered entry error, panic report, explicit
-/// nonzero exit, or captured guest stderr explaining a failed run. Use
-/// [`run_main_with_driver`] when the host needs the complete outcome and
-/// separate output streams.
-///
-/// `seed` fixes every draw `std.random` makes. Scheduling is deterministic
-/// already, so a program with a seed is reproducible from it
-/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+/// The entry module's `fn main()`, with guest stdout on `out` and `seed` fixing every `std.random` draw ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn run_main(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -333,8 +323,7 @@ pub fn run_main_with_profile(
     main_outcome(result, checked, units, driver)
 }
 
-/// What the checked entry ABI takes. The language has no constructor for
-/// `Caps`; this is the only place one is made.
+/// What the checked entry ABI takes, the only place a `Caps` is made.
 pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
     match entry.abi {
         MainAbi::Ambient => Vec::new(),
@@ -410,7 +399,7 @@ pub(crate) fn main_outcome(
     outcome
 }
 
-/// Runs the selected `test` blocks, each on its own output.
+/// The selected `test` blocks, each run on its own output.
 pub fn run_tests(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -512,11 +501,7 @@ pub(crate) fn validate_execution(
     Ok(())
 }
 
-/// The test blocks a filter selects, in the order they were written. `None`
-/// selects every one, and a filter selects the tests whose name contains it.
-///
-/// One rule in one place, so the two backends cannot disagree about which
-/// tests a run covered.
+/// The test blocks whose name contains a filter, in written order; `None` selects every one.
 pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
     (0..checked.world.tests.len())
         .filter(|&index| match filter {
@@ -527,17 +512,15 @@ pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
 }
 
 pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
-    let mut out = match &panic.cause {
+    let mut rendered = match &panic.cause {
         FailureCause::ResourceLimit(limit) => format!("{limit}\n"),
         _ => format!("panic: {}\n", panic.message),
     };
-    out.push_str(&format!("  --> {}\n", failure_location(panic, units)));
-    // A runaway recursion has thousands of identical frames, and the ones
-    // worth reading are at the two ends: where it stopped, and how it got
-    // started. The middle is counted rather than printed.
+    rendered.push_str(&format!("  --> {}\n", failure_location(panic, units)));
+    // A runaway recursion repeats one frame, so only the two ends print and the middle is counted.
     let frames: Vec<&StackEntry> = panic.stack.iter().rev().collect();
-    let frame = |entry: &StackEntry, out: &mut String| {
-        out.push_str(&format!(
+    let frame = |entry: &StackEntry, rendered: &mut String| {
+        rendered.push_str(&format!(
             "  in {} at {}\n",
             entry.name,
             locate(units, entry.module, entry.span)
@@ -545,24 +528,24 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     };
     if frames.len() <= TRACE_ENDS * 2 + 1 {
         for entry in frames {
-            frame(entry, &mut out);
+            frame(entry, &mut rendered);
         }
     } else {
         for entry in &frames[..TRACE_ENDS] {
-            frame(entry, &mut out);
+            frame(entry, &mut rendered);
         }
-        out.push_str(&format!(
+        rendered.push_str(&format!(
             "  ... {} more frames ...\n",
             frames.len() - TRACE_ENDS * 2
         ));
         for entry in &frames[frames.len() - TRACE_ENDS..] {
-            frame(entry, &mut out);
+            frame(entry, &mut rendered);
         }
     }
     for suppressed in suppressed_causes(panic) {
-        render_one_suppressed(suppressed, units, &mut out);
+        render_one_suppressed(suppressed, units, &mut rendered);
     }
-    out
+    rendered
 }
 
 fn unit_of<'units>(
@@ -587,18 +570,18 @@ fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
 }
 
 fn render_suppressed(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
-    let mut out = String::new();
+    let mut rendered = String::new();
     for suppressed in suppressed_causes(panic) {
         if let Some(code) = suppressed.cause.termination() {
-            out.push_str(&format!(
+            rendered.push_str(&format!(
                 "suppressed exit({code})\n  --> {}\n",
                 locate(units, suppressed.module, suppressed.span)
             ));
         } else if !suppressed.cause.is_cancellation() {
-            render_one_suppressed(suppressed, units, &mut out);
+            render_one_suppressed(suppressed, units, &mut rendered);
         }
     }
-    out
+    rendered
 }
 
 fn failure_location(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
@@ -615,14 +598,14 @@ fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
     let unit = unit_of(units, module);
     let span = unit.ast.shown_span(span);
     let index = line_index::LineIndex::new(unit.source);
-    let pos = index.line_col(line_index::TextSize::new(span.start));
-    format!("{}:{}:{}", unit.path, pos.line + 1, pos.col + 1)
+    let position = index.line_col(line_index::TextSize::new(span.start));
+    format!("{}:{}:{}", unit.path, position.line + 1, position.col + 1)
 }
 
-fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], out: &mut String) {
+fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], rendered: &mut String) {
     match &panic.cause {
-        FailureCause::ResourceLimit(limit) => out.push_str(&format!("suppressed {limit}\n")),
-        _ => out.push_str(&format!("suppressed panic: {}\n", panic.message)),
+        FailureCause::ResourceLimit(limit) => rendered.push_str(&format!("suppressed {limit}\n")),
+        _ => rendered.push_str(&format!("suppressed panic: {}\n", panic.message)),
     }
-    out.push_str(&format!("  --> {}\n", failure_location(panic, units)));
+    rendered.push_str(&format!("  --> {}\n", failure_location(panic, units)));
 }

@@ -65,11 +65,11 @@ pub(super) fn named(checked: &Checked, name: &str) -> FnId {
 fn run(source: &str, limit: u32, name: &str) -> (String, Flow<Value>) {
     let (modules, checked) = load(source);
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let mut err = Vec::new();
     let result = {
         let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
         let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(limit))
             .expect("matching driver profile");
         let result = interp.call_named_fn(named(&checked, name));
@@ -82,7 +82,7 @@ fn run(source: &str, limit: u32, name: &str) -> (String, Flow<Value>) {
         result
     };
     assert!(err.is_empty());
-    (String::from_utf8(out).expect("text output"), result)
+    (String::from_utf8(output).expect("text output"), result)
 }
 
 pub(super) fn failure(result: Flow<Value>) -> Panic {
@@ -204,11 +204,11 @@ fn consuming_cursor_is_disposed_before_its_frame_retires() {
             .values()
             .next()
             .unwrap();
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         let mut err = Vec::new();
         {
             let mut driver =
-                crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+                crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
             let mut interp =
                 Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
             let mut frame = interp.new_frame(info.module, info.body);
@@ -222,7 +222,11 @@ fn consuming_cursor_is_disposed_before_its_frame_retires() {
                 "{items}: {body}"
             );
         }
-        assert_eq!(String::from_utf8(out).unwrap(), expected, "{items}: {body}");
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            expected,
+            "{items}: {body}"
+        );
         assert!(err.is_empty());
     }
 }
@@ -244,8 +248,8 @@ fn attempt() -> Result<(), String> uses io {
     Ok(())
 }
 "#;
-    let (out, result) = run(source, 32, "attempt");
-    assert_eq!(out, "remaining [11, 2]\n");
+    let (output, result) = run(source, 32, "attempt");
+    assert_eq!(output, "remaining [11, 2]\n");
     assert!(result.is_ok());
 }
 
@@ -253,10 +257,10 @@ fn attempt() -> Result<(), String> uses io {
 fn exact_vacancy_removal_uses_direct_cell_and_capture_roots_without_copying() {
     let (modules, checked) = load("fn main() {}");
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let mut err = Vec::new();
     let mut driver =
-        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
     let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
     for (root_kind, windowed) in (0..3).flat_map(|root| [false, true].map(|window| (root, window)))
     {
@@ -358,8 +362,8 @@ fn main() uses io {{
 }}
 "#
         );
-        let (out, result) = run(&source, 32, "main");
-        assert_eq!(out, "closed 1\nclosed 3\nclosed 2\n");
+        let (output, result) = run(&source, 32, "main");
+        assert_eq!(output, "closed 1\nclosed 3\nclosed 2\n");
         let panic = failure(result);
         assert_eq!(panic.message, "loop stopped");
         assert_eq!(
@@ -383,16 +387,16 @@ fn main() uses io {
 "#;
     for collection in ["row.xs", "row.xs[1..3]", "row.xs[0..3][1..3]"] {
         let source = source.replace("&row.xs {", &format!("&{collection} {{"));
-        let (out, result) = run(&source, 32, "main");
-        assert_eq!(out, "remaining [(), ()]\n", "{collection}");
+        let (output, result) = run(&source, 32, "main");
+        assert_eq!(output, "remaining [(), ()]\n", "{collection}");
         assert_eq!(failure(result).message, "loop stopped");
     }
     let source = source
         .replace("List<()>", "List<Int>")
         .replace("[(), (), ()]", "[9, 1, 2, 8]")
         .replace("&row.xs {", "&row.xs[0..4][1..3] {");
-    let (out, result) = run(&source, 32, "main");
-    assert_eq!(out, "remaining [9, 2, 8]\n");
+    let (output, result) = run(&source, 32, "main");
+    assert_eq!(output, "remaining [9, 2, 8]\n");
     assert_eq!(failure(result).message, "loop stopped");
     let source = r#"
 resource Row { xs: List<List<Int>> }
@@ -408,8 +412,8 @@ fn main() uses io {
     for inout item in &row.xs[index()] { panic("loop stopped") }
 }
 "#;
-    let (out, result) = run(source, 32, "main");
-    assert_eq!(out, "index\nremaining [[9], [2], [8]]\n");
+    let (output, result) = run(source, 32, "main");
+    assert_eq!(output, "index\nremaining [[9], [2], [8]]\n");
     assert_eq!(failure(result).message, "loop stopped");
 }
 
@@ -440,8 +444,8 @@ fn main() uses {effects} {{
 }}
 "#
         );
-        let (out, result) = run(&source, limit, "main");
-        assert_eq!(out, expected, "{body}/{limit}");
+        let (output, result) = run(&source, limit, "main");
+        assert_eq!(output, expected, "{body}/{limit}");
         assert_eq!(result.is_err(), failed, "{body}/{limit}");
     }
 }
@@ -473,9 +477,9 @@ fn main() uses io {{
 }}
 "#
         );
-        let (out, result) = run(&source, limit, "main");
+        let (output, result) = run(&source, limit, "main");
         assert_eq!(
-            out, "old-first\nold-second\nnew-second\nnew-first\n",
+            output, "old-first\nold-second\nnew-second\nnew-first\n",
             "{target}"
         );
         assert_eq!(result.is_err(), failed, "{target}");
@@ -529,8 +533,8 @@ fn main() uses io {{
 }}
 "#
         );
-        let (out, result) = run(&source, limit, "main");
-        assert_eq!(out, expected, "{selection}/{closing}/{limit}");
+        let (output, result) = run(&source, limit, "main");
+        assert_eq!(output, expected, "{selection}/{closing}/{limit}");
         assert_eq!(result.is_err(), failed, "{selection}/{closing}/{limit}");
         if !closing.is_empty() {
             let failure = failure(result);
@@ -554,9 +558,9 @@ fn main() uses io {{
         }
     }
     let source = "fn main() {\nlet items = [1, 2, 3]\nlet selected = items[1..2]\nassert selected[0] == 2\nassert items[0] == 1\n}";
-    let (out, result) = run(source, 32, "main");
+    let (output, result) = run(source, 32, "main");
     assert!(result.is_ok());
-    assert!(out.is_empty());
+    assert!(output.is_empty());
 }
 
 #[test]
@@ -575,8 +579,8 @@ fn main() uses io {
     let selected = items[1..2]
 }
 "#;
-    let (out, result) = run(source, 32, "main");
-    assert_eq!(out, "closed 3\nclosed 1\nclosed 2\nclosed 0\n");
+    let (output, result) = run(source, 32, "main");
+    assert_eq!(output, "closed 3\nclosed 1\nclosed 2\nclosed 0\n");
     let failure = failure(result);
     assert_eq!(failure.message, "close 3");
     assert_eq!(
@@ -604,8 +608,8 @@ fn main() uses io {
     panic("later")
 }
 "#;
-    let (out, result) = run(source, 32, "main");
-    assert_eq!(out, "closed 3\nclosed 1\nafter\nclosed 2\nclosed 0\n");
+    let (output, result) = run(source, 32, "main");
+    assert_eq!(output, "closed 3\nclosed 1\nafter\nclosed 2\nclosed 0\n");
     let failure = failure(result);
     assert_eq!(failure.message, "later");
     assert!(failure.suppressed.is_empty());
@@ -631,28 +635,26 @@ fn end() -> Int uses io {{ print("index")
 fn main() uses io {{ let selected = make()[1..end()] }}
 "#
         );
-        let (out, result) = run(&source, 32, "main");
-        assert_eq!(out, trace);
+        let (output, result) = run(&source, 32, "main");
+        assert_eq!(output, trace);
         assert_eq!(result.is_err(), failed);
     }
 }
 
 #[test]
 fn entry_zero_refuses_the_body_and_one_admits_it() {
-    let (out, result) = run(ENTRY, 0, "main");
-    assert!(out.is_empty());
+    let (output, result) = run(ENTRY, 0, "main");
+    assert!(output.is_empty());
     let panic = failure(result);
     assert_eq!(
         resource_limit(&panic, 0, 1, "main").site,
         FailureSite::HostEntry
     );
-    let (out, result) = run(ENTRY, 1, "main");
+    let (output, result) = run(ENTRY, 1, "main");
     assert!(result.is_ok());
-    assert_eq!(out, "body\n");
+    assert_eq!(output, "body\n");
 }
 
-/// The host passes no conformances, so it never enters a function with an
-/// interface bound.
 #[test]
 #[should_panic(expected = "the host enters no function with an interface bound")]
 fn the_host_enters_no_function_with_an_interface_bound() {
@@ -706,8 +708,8 @@ fn each_selected_test_has_a_fresh_root_budget_and_typed_result() {
 
 #[test]
 fn four_named_frames_use_exact_logical_admission() {
-    let (out, result) = run(CHAIN, 3, "main");
-    assert!(out.is_empty());
+    let (output, result) = run(CHAIN, 3, "main");
+    assert!(output.is_empty());
     let panic = failure(result);
     assert!(matches!(
         resource_limit(&panic, 3, 4, "leaf").site,
@@ -721,18 +723,18 @@ fn four_named_frames_use_exact_logical_admission() {
             .collect::<Vec<_>>(),
         ["main", "first", "second", "leaf"]
     );
-    let (out, result) = run(CHAIN, 4, "main");
+    let (output, result) = run(CHAIN, 4, "main");
     assert!(result.is_ok());
-    assert_eq!(out, "7\n");
+    assert_eq!(output, "7\n");
 }
 
 #[test]
 fn closure_and_function_value_calls_share_the_same_counter() {
     let (_, result) = run(VALUES, 2, "main");
     resource_limit(&failure(result), 2, 3, "increment");
-    let (out, result) = run(VALUES, 3, "main");
+    let (output, result) = run(VALUES, 3, "main");
     assert!(result.is_ok());
-    assert_eq!(out, "2 3\n");
+    assert_eq!(output, "2 3\n");
 }
 
 #[test]
@@ -741,29 +743,29 @@ fn loops_defaults_and_sequential_returns_do_not_accumulate_depth() {
     assert!(matches!(result, Ok(Value::Int(100))));
     let (_, result) = run(SEQUENTIAL, 1, "main");
     resource_limit(&failure(result), 1, 2, "leaf");
-    let (out, result) = run(SEQUENTIAL, 2, "main");
+    let (output, result) = run(SEQUENTIAL, 2, "main");
     assert!(result.is_ok());
-    assert_eq!(out, "100\n");
+    assert_eq!(output, "100\n");
 }
 
 #[test]
 fn implicit_close_is_exempt_and_its_helper_is_an_ordinary_call() {
-    let (out, result) = run(CLEANUP, 1, "main");
-    assert_eq!(out, "closed implicit\n");
+    let (output, result) = run(CLEANUP, 1, "main");
+    assert_eq!(output, "closed implicit\n");
     resource_limit(&failure(result), 1, 2, "helper");
-    let (out, result) = run(CLEANUP, 2, "main");
+    let (output, result) = run(CLEANUP, 2, "main");
     assert!(result.is_ok());
-    assert_eq!(out, "closed implicit\nhelper\n");
-    let (out, result) = run(CLEANUP, 2, "explicit_entry");
-    assert_eq!(out, "closed explicit\n");
+    assert_eq!(output, "closed implicit\nhelper\n");
+    let (output, result) = run(CLEANUP, 2, "explicit_entry");
+    assert_eq!(output, "closed explicit\n");
     resource_limit(&failure(result), 2, 3, "helper");
 }
 
 #[test]
 fn refused_transferred_resource_parameters_close_before_the_caller() {
-    let (out, result) = run(TRANSFERRED, 1, "main");
+    let (output, result) = run(TRANSFERRED, 1, "main");
     resource_limit(&failure(result), 1, 2, "take");
-    assert_eq!(out, "closed borrowed\nclosed value\nclosed outer\n");
+    assert_eq!(output, "closed borrowed\nclosed value\nclosed outer\n");
 }
 
 #[test]
@@ -785,11 +787,11 @@ fn zero_host_entry_closes_owned_arguments_without_entering_the_body() {
             fields: Heap::new(vec![Value::str(name)]),
         })
         .collect();
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let mut err = Vec::new();
     let result = {
         let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
         let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(0))
             .expect("matching driver profile");
         let result = interp.call_named_fn_with(named(&checked, "own"), args);
@@ -804,7 +806,7 @@ fn zero_host_entry_closes_owned_arguments_without_entering_the_body() {
     );
     assert!(panic.suppressed.is_empty());
     assert_eq!(
-        String::from_utf8(out).expect("text"),
+        String::from_utf8(output).expect("text"),
         "closed second\nclosed first\n"
     );
     assert!(err.is_empty());
@@ -1162,10 +1164,10 @@ fn copy_inout_transfer_requires_unobserved_direct_storage() {
         .find(|(_, call)| !call.inout_sources.is_empty())
         .unwrap()
         .0;
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let mut err = Vec::new();
     let mut driver =
-        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
     let interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
     let mut frame = interp.new_frame(info.module, info.body);
     assert!(!frame.closing);
@@ -1256,10 +1258,10 @@ fn nominal_cleanup_owners_and_canonical_close_frames_prevent_copy_transfer() {
         })
         .unwrap()
         .0;
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let mut err = Vec::new();
     let mut driver =
-        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
     let interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
     assert!(interp.new_frame(close.module, close.body).closing);
     assert!(!interp.const_frame(main.module).closing);
@@ -1308,10 +1310,10 @@ fn proved_replacement_moves_the_direct_owner_and_preserves_real_aliases() {
     let main = checked.world.fn_info(named(&checked, "main"));
     let (read, slot) = replacement_read(&checked, main.body, main.module);
     for shared in [false, true] {
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         let mut err = Vec::new();
         let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
         let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
         let mut frame = interp.new_frame(main.module, main.body);
         crate::interp::heap::reset_counters();
@@ -1365,10 +1367,10 @@ fn replacement_requires_its_exact_body_and_direct_slot_at_execution() {
     let main = checked.world.fn_info(named(&checked, "main"));
     let (read, slot) = replacement_read(&checked, main.body, main.module);
     for cell in [false, true] {
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         let mut err = Vec::new();
         let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
         let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
         let mut frame = interp.new_frame(main.module, main.body);
         crate::interp::heap::reset_counters();

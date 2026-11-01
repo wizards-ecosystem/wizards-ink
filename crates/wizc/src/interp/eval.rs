@@ -4,34 +4,21 @@ use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
 
-use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
-use crate::check::linear::Drop;
-use crate::check::types::{BuiltinId, ConformanceId, ConstId, FnId, ModuleId, Ty};
-use crate::check::world::Evidence;
-use crate::check::{
-    ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, InoutMode, ModuleTables,
-    NameRes, PatRes,
-};
+use crate::ast::{self, BinOp, ExprId, PatId};
+use crate::check::types::{ConstId, FnId, ModuleId, Ty};
+use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
 use crate::execution::{
     CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureCause, FailureSite,
     TaskKey,
 };
 use crate::interp::value::{
-    Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, WzMap,
-    argument_plan, checked_float, cleanup_plan, cleanup_values, compare_values, float_binary,
-    format_value, iter_advance, iter_element, iter_len, numeric_binary, numeric_unary,
-    range_slice_bounds, render_display, slice_list, take_iter_element, take_list_slice,
-    values_equal,
+    Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, cleanup_plan,
+    compare_values, float_binary, numeric_binary, range_slice_bounds, values_equal,
 };
 use crate::interp::{CallAdmission, ModuleUnit, Panic, StackEntry};
-use crate::numeric::NumOp;
 use crate::span::Span;
 
-/// The seed a test runs on.
-///
-/// A test suite that draws differently on every run is a test suite that
-/// cannot be trusted, so tests fix the seed rather than sample one
-/// ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
+/// The seed a test runs on ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
 pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;
 
 pub type Flow<T> = Result<T, Box<Signal>>;
@@ -200,12 +187,8 @@ impl<'checked> Interp<'checked> {
                         if b == 0 {
                             return Err(self.panic_at(module, span, "modulo by zero"));
                         }
-                        // `MIN % -1` is 0, and 0 is an `Int`. `checked_rem`
-                        // refuses it because the instruction it shares with
-                        // division traps on the quotient, which is not this
-                        // expression's answer, and
-                        // [ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)
-                        // traps on overflow, not on arithmetic that fits.
+                        // `MIN % -1` is 0, which fits
+                        // ([ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)).
                         Value::Int(a.wrapping_rem(b))
                     }
                     Lt => Value::Bool(a < b),
@@ -215,13 +198,13 @@ impl<'checked> Interp<'checked> {
                     _ => unreachable!("Int operator survived checking"),
                 }
             }
-            // Arithmetic only. Comparison falls through to the derived numeric order.
+            // Comparison falls through to the derived numeric order.
             (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
                 let value = float_binary(op, *a, *b)
                     .map_err(|message| self.panic_at(module, span, message))?;
                 Value::Float(value)
             }
-            // Every other ordered type uses the one derived order.
+
             (Lt | Le | Gt | Ge, a, b) => {
                 let ordering = compare_values(self.world().desc, a, b);
                 Value::Bool(match op {
@@ -241,12 +224,7 @@ impl<'checked> Interp<'checked> {
 
     /// A frame for a body the checker walked, sized by what it found there.
     fn new_frame(&self, module: ModuleId, body: ExprId) -> Frame {
-        // Every body the checker walks is recorded, so a missing one is not a
-        // body. This used to fall back to a frame of no slots, which is the
-        // right frame for a compile-time expression (see [Self::const_frame])
-        // and quietly the wrong one for anything else: a default argument that
-        // read a parameter got an index out of bounds several steps later
-        // instead of a diagnostic.
+        // Every body the checker walks is recorded, so a missing one is not a body.
         let info = self
             .tables(module)
             .bodies
@@ -358,8 +336,7 @@ impl<'checked> Interp<'checked> {
         self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
     }
 
-    /// The resources inside fields a terminal `..` omits: binding transfers
-    /// every other part, so these are abandoned when the pattern binds.
+    /// The resources inside fields a terminal `..` omits, abandoned when the pattern binds.
     fn pattern_leaves(
         &mut self,
         frame: &mut Frame,
@@ -467,7 +444,9 @@ impl<'checked> Interp<'checked> {
                 }
                 true
             }
-            ast::PatKind::LitInt(n) => value.as_integer().is_some_and(|v| v.exact() == n),
+            ast::PatKind::LitInt(n) => value
+                .as_integer()
+                .is_some_and(|integer| integer.exact() == n),
             ast::PatKind::LitBool(b) => matches!(value, Value::Bool(v) if *v == b),
             ast::PatKind::LitStr(s) => matches!(value, Value::Str(v) if v.as_ref() == s),
             ast::PatKind::Range { lo, hi, inclusive } => match value.as_integer() {
@@ -481,10 +460,12 @@ impl<'checked> Interp<'checked> {
                 Value::Tuple(values) => elems
                     .iter()
                     .zip(values.iter())
-                    .all(|(p, v)| self.match_pattern(frame, *p, v)),
+                    .all(|(pattern, part)| self.match_pattern(frame, *pattern, part)),
                 _ => false,
             },
-            ast::PatKind::Or(alts) => alts.iter().any(|p| self.match_pattern(frame, *p, value)),
+            ast::PatKind::Or(alts) => alts
+                .iter()
+                .any(|alternative| self.match_pattern(frame, *alternative, value)),
             ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat).cloned() {
                 Some(PatRes::Binding(slot)) => {
                     self.write_slot(frame, slot, value.clone());
@@ -499,15 +480,17 @@ impl<'checked> Interp<'checked> {
                         id,
                         variant: v,
                         payload,
-                    } if *id == enm && *v == variant => fields
-                        .iter()
-                        .all(|(idx, p)| self.match_pattern(frame, *p, &payload[*idx as usize])),
+                    } if *id == enm && *v == variant => fields.iter().all(|(index, pattern)| {
+                        self.match_pattern(frame, *pattern, &payload[*index as usize])
+                    }),
                     _ => false,
                 },
                 Some(PatRes::Struct { fields, .. }) => match value {
-                    Value::Struct { fields: values, .. } => fields
-                        .iter()
-                        .all(|(idx, p)| self.match_pattern(frame, *p, &values[*idx as usize])),
+                    Value::Struct { fields: values, .. } => {
+                        fields.iter().all(|(index, pattern)| {
+                            self.match_pattern(frame, *pattern, &values[*index as usize])
+                        })
+                    }
                     _ => false,
                 },
                 None => true,
@@ -515,7 +498,6 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    /// Runs one shared builtin implementation.
     fn run_builtin(
         &mut self,
         kind: crate::check::world::Builtin,
@@ -528,12 +510,7 @@ impl<'checked> Interp<'checked> {
         host.builtin(kind, args, retain, module, span)
     }
 
-    /// A frame for a compile-time expression, which has no locals.
-    ///
-    /// A constant's value and a default argument are evaluated where the
-    /// *caller* stands, outside any body: nothing in one can bind a name, and
-    /// [const_mode](crate::check::infer) refuses anything that would read one.
-    /// So the empty frame is the answer here rather than a fallback.
+    /// A frame for a compile-time expression, which [const_mode](crate::check::infer) keeps free of locals.
     fn const_frame(&self, module: ModuleId) -> Frame {
         Frame {
             module,
@@ -610,8 +587,7 @@ impl<'checked> Interp<'checked> {
                 }
                 Err(signal) => match *signal {
                     Signal::Panic(panic) if panic.cause == FailureCause::Panic => {
-                        // Cache the deterministic core; only a surfaced demand
-                        // attaches its current stack.
+                        // Cache the deterministic core; only a surfaced demand attaches its stack.
                         let failure = ConstFailure {
                             message: panic.message,
                             module: panic.module,
@@ -645,8 +621,8 @@ impl<'checked> Interp<'checked> {
 
     fn eval_resolved_name(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
         let module = frame.module;
-        let res = self.tables(module).name_res[&expr];
-        match res {
+        let resolution = self.tables(module).name_res[&expr];
+        match resolution {
             NameRes::Local(slot)
                 if matches!(frame.slots.get(slot as usize), Some(Slot::Direct(_)))
                     && frame.bounds_key.is_some_and(|body| {
@@ -656,14 +632,14 @@ impl<'checked> Interp<'checked> {
                 self.place_take(
                     frame,
                     &Place {
-                        root: res,
+                        root: resolution,
                         projs: Vec::new(),
                         span: self.ast(module).expr(expr).span,
                     },
                 )
             }
             NameRes::Local(slot) => Ok(self.read_slot(frame, slot)),
-            NameRes::Capture(idx) => Ok(frame.captures[idx as usize].read()),
+            NameRes::Capture(index) => Ok(frame.captures[index as usize].read()),
             NameRes::Const(id) => self.const_value(id),
             NameRes::Fn(id) => {
                 let info = self.world().fn_info(id);
@@ -674,22 +650,22 @@ impl<'checked> Interp<'checked> {
             }
             NameRes::Builtin(id) => Ok(Value::Builtin(id)),
             NameRes::StructCtor(id) => Ok(Value::StructCtor(id)),
-            NameRes::Variant(enm, idx) => {
-                let payload_len = self.world().enum_info(enm).variants[idx as usize].1.len();
+            NameRes::Variant(enm, index) => {
+                let payload_len = self.world().enum_info(enm).variants[index as usize].1.len();
                 if payload_len == 0 {
                     Ok(Value::Enum {
                         id: enm,
-                        variant: idx,
+                        variant: index,
                         payload: Heap::new(Vec::new()),
                     })
                 } else {
-                    Ok(Value::VariantCtor(enm, idx))
+                    Ok(Value::VariantCtor(enm, index))
                 }
             }
         }
     }
 
-    /// Calls a function value: closure, named function, constructor, builtin.
+    /// The closure value of a closure expression, with its captures taken from `frame`.
     fn materialize_closure(&mut self, frame: &Frame, expr: ExprId) -> Value {
         let module = frame.module;
         let info = &self.tables(module).closures[&expr];
@@ -715,8 +691,8 @@ impl<'checked> Interp<'checked> {
                             }
                         }
                     }
-                    CaptureSource::Capture(idx) => {
-                        let parent = &frame.captures[*idx as usize];
+                    CaptureSource::Capture(index) => {
+                        let parent = &frame.captures[*index as usize];
                         if !info.escaping {
                             match parent {
                                 Capture::Cell(cell) => Capture::Cell(cell.clone()),
@@ -752,7 +728,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    /// Unwraps an Option value: Some(inner) → Some, None → None.
+    /// The payload of an Option value.
     fn expect_option(&self, value: Value) -> Option<Value> {
         match value {
             Value::Enum {
@@ -959,15 +935,6 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    /// Writes through a place, in the place.
-    ///
-    /// Reading the root out first would make the slot a second owner, and
-    /// every COW uniqueness check under it would then copy a collection the program
-    /// asked to update in place: `xs.push(x)` in a loop cost the length of
-    /// `xs` each time. So the root is *taken* (a cell is borrowed where it
-    /// lives, a direct slot is emptied for the duration) and the uniqueness
-    /// [ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md) counts
-    /// on survives the write.
     fn place_write(
         &mut self,
         frame: &mut Frame,
@@ -1024,15 +991,8 @@ impl<'checked> Interp<'checked> {
         })
     }
 
-    /// Runs `act` on the value a place is rooted in, where it lives.
-    ///
-    /// Reading the root out first would make the slot a second owner, and
-    /// every COW uniqueness check under it would then copy the collection the
-    /// program asked to update in place: `xs.push(x)` in a loop cost the
-    /// length of `xs` each time. So a cell is borrowed where it sits and a
-    /// direct slot is emptied for the duration, and the uniqueness
-    /// [ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md) counts
-    /// on survives.
+    /// `act` on a place's root where it lives, since reading it out first would make the slot a
+    /// second owner and every uniqueness check under it copy ([ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md)).
     fn at_root<T>(
         &mut self,
         frame: &mut Frame,
@@ -1053,13 +1013,12 @@ impl<'checked> Interp<'checked> {
                         unreachable!("just matched")
                     };
                     let done = act(self, &mut value);
-                    // Back even if it failed: a slot the program can still
-                    // name has to hold what it held.
+                    // Back even if it failed: a slot the program can still name holds what it held.
                     self.write_slot(frame, slot, value);
                     done
                 }
             },
-            NameRes::Capture(idx) => match &frame.captures[idx as usize] {
+            NameRes::Capture(index) => match &frame.captures[index as usize] {
                 Capture::Cell(cell) => {
                     let cell = cell.clone();
                     let mut held = cell.borrow_mut();
@@ -1071,11 +1030,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    /// Swaps a value into a place and hands back what was there.
-    ///
-    /// `new` is `None` for a take. Writing and moving out walk a place the
-    /// same way and differ only at the leaf, so they are one function: two
-    /// would be two chances to disagree about what `m[k]` means.
+    /// Swaps a value into a place and hands back what was there; `new` is `None` for a take.
     fn swap_projected(
         &self,
         target: &mut Value,
@@ -1091,8 +1046,8 @@ impl<'checked> Interp<'checked> {
             )));
         };
         match (first, target) {
-            (Proj::Field(idx), Value::Struct { fields, .. }) => self.swap_projected(
-                &mut fields.make_mut()[*idx as usize],
+            (Proj::Field(index), Value::Struct { fields, .. }) => self.swap_projected(
+                &mut fields.make_mut()[*index as usize],
                 rest,
                 new,
                 module,
@@ -1100,7 +1055,7 @@ impl<'checked> Interp<'checked> {
             ),
             (Proj::ListIdx(i), Value::List(items)) => {
                 let len = items.len();
-                match usize::try_from(*i).ok().filter(|&i| i < len) {
+                match usize::try_from(*i).ok().filter(|&index| index < len) {
                     Some(at) => {
                         self.swap_projected(&mut items.as_mut_slice()[at], rest, new, module, span)
                     }
@@ -1137,8 +1092,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    /// A write through a byte place changes the bytes in place once shared
-    /// storage has separated; a take copies them, since a byte owns nothing.
+    /// A write through a byte place edits once shared storage has separated; a take copies.
     fn edit_bytes(
         &self,
         bytes: &mut WzBytes,
@@ -1237,7 +1191,6 @@ impl fmt::Debug for Interp<'_> {
     }
 }
 
-/// The tree-walker as a builtin host, so both backends share one `print`.
 impl crate::interp::builtins::Host for Interp<'_> {
     fn world(&self) -> &crate::check::world::World {
         &self.checked.world
@@ -1276,8 +1229,7 @@ struct Frame {
     temps: Vec<u32>,
     cells: HashSet<u32>,
     captures: Vec<Capture>,
-    /// A function's first dictionary slot, after its parameters. A closure
-    /// has none: it carries its function's dictionaries as its first captures.
+    /// A function's first dictionary slot; a closure carries its dictionaries as its first captures.
     dictionaries: Option<u32>,
     /// Explicit frame unwind owners before body entry or call transfer.
     entry_drops: Option<Vec<machine::OwnedDrop>>,
@@ -1324,23 +1276,15 @@ struct Place {
     span: Span,
 }
 
-/// The `random` effect's state. Seeded from the clock; `wzi test` will pin it
-/// once capability-value mocking lands.
-/// A seed nobody chose.
-///
-/// Every run has a seed; this is what a run gets when the caller did not pick
-/// one. It is reported when a program fails, because a failure you cannot
-/// reproduce is a failure you cannot fix
-/// ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
+/// A seed nobody chose, reported when a program fails ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0x9E3779B97F4A7C15, |d| d.as_nanos() as u64);
+        .map_or(0x9E3779B97F4A7C15, |elapsed| elapsed.as_nanos() as u64);
     nanos | 1
 }
 
-/// What a hole says when a program actually reaches one: the type its
-/// warning named, which is the whole point of a hole.
+/// What a hole says when a program reaches one: the type its warning named.
 pub fn hole_message(tables: &crate::check::ModuleTables, expr: ExprId) -> String {
     let hole = tables
         .holes
