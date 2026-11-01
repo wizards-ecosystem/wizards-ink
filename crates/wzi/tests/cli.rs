@@ -2007,6 +2007,8 @@ fn authority_transition_rows_share_one_indent() {
         "Declared authority:",
         "Reserved headroom:",
         "Behavior:",
+        "Added behavior:",
+        "Removed behavior:",
     ] {
         assert!(
             stdout.contains(&format!("\n  {label}")),

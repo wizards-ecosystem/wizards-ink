@@ -418,14 +418,14 @@ fn render_transition_comparisons(
     render_manifest_row(
         request,
         output,
-        CAPABILITY_ROW,
+        TRANSITION_ROW,
         "Added behavior",
         &transition.behavior.added,
     )?;
     render_manifest_row(
         request,
         output,
-        CAPABILITY_ROW,
+        TRANSITION_ROW,
         "Removed behavior",
         &transition.behavior.removed,
     )?;
