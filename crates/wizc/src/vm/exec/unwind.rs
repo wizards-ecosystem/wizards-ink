@@ -616,7 +616,7 @@ impl Vm<'_> {
             .ownership
             .retire(&mut self.task_mut(self.current).depth);
         if self.frames.len() > target_depth {
-            let cursor = self.unwind_cursor(frame.call_site);
+            let cursor = self.entry_unwind_cursor(frame.call_site);
             *self.active_cursor_mut() = cursor;
             self.adopt_frame_cleanup(target_depth);
             return None;
