@@ -49,7 +49,6 @@ pub(super) struct CallArgs {
     pub(super) index: usize,
     pub(super) receiver_value: ValueId,
     pub(super) arg_values: ValueListId,
-    pub(super) optional: bool,
 }
 
 /// One walk of a loop body, with the lengths its facts and diagnostics had when it began.
@@ -82,6 +81,11 @@ pub(super) struct MapState {
 #[derive(Clone, Copy)]
 pub(super) enum Frame<'key> {
     Expr(ExprId),
+    /// An operand that may not run: what it assigns joins the state before it.
+    Maybe(ExprId),
+    MaybeDone {
+        before: EnvId,
+    },
     SetUnit,
     SetUnknown,
     FinishExpr(ExprId),
@@ -191,7 +195,9 @@ pub(super) enum Frame<'key> {
     },
     CallReceiverDone {
         call: ExprId,
-        optional: bool,
+    },
+    OptionalCall {
+        call: ExprId,
     },
     CallNextArg(CallArgs),
     CallArgDone(CallArgs),
@@ -333,6 +339,15 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.work(1)?;
         match frame {
             Frame::Expr(expr) => self.enter_expr(expr, work),
+            Frame::Maybe(expr) => {
+                let before = work.env;
+                work.defer(self.budget, Frame::MaybeDone { before })?;
+                work.expr(self.budget, expr)
+            }
+            Frame::MaybeDone { before } => {
+                work.env = self.workspace.env_merge(self.budget, before, work.env)?;
+                Ok(())
+            }
             Frame::SetUnit => {
                 work.value = None;
                 self.budget.poll()
@@ -405,9 +420,8 @@ impl<'budget> Checker<'budget, '_> {
             Frame::CallableNext(state) => self.next_callable(state, work),
             Frame::CallableDone(state) => self.finish_callable(state, work),
             Frame::ClosureCallDone { caller } => self.finish_closure_call(caller, work),
-            Frame::CallReceiverDone { call, optional } => {
-                self.finish_call_receiver(call, optional, work)
-            }
+            Frame::CallReceiverDone { call } => self.finish_call_receiver(call, work),
+            Frame::OptionalCall { call } => self.enter_optional_call(call, work),
             Frame::CallNextArg(args) => self.next_call_arg(args, work),
             Frame::CallArgDone(args) => self.finish_call_arg(args, work),
             Frame::OptionalWrap => self.finish_optional_call(work),

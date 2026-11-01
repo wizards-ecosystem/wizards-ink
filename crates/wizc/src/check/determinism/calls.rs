@@ -24,11 +24,10 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         call: ExprId,
         receiver: Option<ExprId>,
-        optional: bool,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         if let Some(receiver) = receiver {
-            work.defer(self.budget, Frame::CallReceiverDone { call, optional })?;
+            work.defer(self.budget, Frame::CallReceiverDone { call })?;
             work.expr(self.budget, receiver)
         } else {
             work.defer(
@@ -38,7 +37,6 @@ impl<'budget> Checker<'budget, '_> {
                     index: 0,
                     receiver_value: None,
                     arg_values: ValueListId::EMPTY,
-                    optional,
                 }),
             )
         }
@@ -47,13 +45,29 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn finish_call_receiver(
         &mut self,
         call: ExprId,
-        optional: bool,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        let mut receiver_value = work.value;
-        if optional {
-            receiver_value = self.variant_payload(receiver_value, self.option_variant("Some")?)?;
-        }
+        work.defer(
+            self.budget,
+            Frame::CallNextArg(CallArgs {
+                call,
+                index: 0,
+                receiver_value: work.value,
+                arg_values: ValueListId::EMPTY,
+            }),
+        )
+    }
+
+    /// `base?.method(args)` runs its arguments and the call only on `Some`.
+    pub(super) fn enter_optional_call(
+        &mut self,
+        call: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let receiver_value = self.variant_payload(work.value, self.option_variant("Some")?)?;
+        let before = work.env;
+        work.defer(self.budget, Frame::MaybeDone { before })?;
+        work.defer(self.budget, Frame::OptionalWrap)?;
         work.defer(
             self.budget,
             Frame::CallNextArg(CallArgs {
@@ -61,7 +75,6 @@ impl<'budget> Checker<'budget, '_> {
                 index: 0,
                 receiver_value,
                 arg_values: ValueListId::EMPTY,
-                optional,
             }),
         )
     }
@@ -468,10 +481,6 @@ impl<'budget> Checker<'budget, '_> {
             self.resolved_actuals(module, expr, resolved_args, given)?;
         let type_args = self.call_type_args(module, expr, work.state.type_args)?;
         self.cross_for_callable_actuals(callable_actuals, resolved_args, work)?;
-
-        if args.optional {
-            work.defer(self.budget, Frame::OptionalWrap)?;
-        }
 
         self.budget.lookup(4)?;
         let target = self

@@ -41,7 +41,7 @@ impl<'budget> Checker<'budget, '_> {
             StmtKind::Loop(kind) => self.enter_loop(kind, Site::new(module, span), work)?,
             StmtKind::Assert { condition, message } => {
                 if let Some(message) = message {
-                    work.expr(self.budget, *message)?;
+                    work.defer(self.budget, Frame::Maybe(*message))?;
                 }
                 work.expr(self.budget, *condition)?;
             }

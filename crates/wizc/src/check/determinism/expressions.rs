@@ -49,6 +49,15 @@ impl<'budget> Checker<'budget, '_> {
                 work.defer(self.budget, Frame::IndexBaseDone { expr, index })?;
                 work.expr(self.budget, *base)?;
             }
+            ExprKind::Binary {
+                op: ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse,
+                lhs,
+                rhs,
+            } => {
+                work.defer(self.budget, Frame::SetUnit)?;
+                work.defer(self.budget, Frame::Maybe(*rhs))?;
+                work.expr(self.budget, *lhs)?;
+            }
             ExprKind::Range { start, end, .. }
             | ExprKind::Binary {
                 lhs: start,
@@ -61,9 +70,13 @@ impl<'budget> Checker<'budget, '_> {
             }
             ExprKind::Chain { operands, .. } => {
                 work.defer(self.budget, Frame::SetUnit)?;
-                for operand in operands.iter().rev() {
+                for (index, operand) in operands.iter().enumerate().rev() {
                     self.budget.work(1)?;
-                    work.expr(self.budget, *operand)?;
+                    if index < 2 {
+                        work.expr(self.budget, *operand)?;
+                    } else {
+                        work.defer(self.budget, Frame::Maybe(*operand))?;
+                    }
                 }
             }
             ExprKind::Unary { operand, .. } => {
@@ -106,9 +119,14 @@ impl<'budget> Checker<'budget, '_> {
             ExprKind::List(_) => self.enter_elements(expr, AggregateKind::Elements, work)?,
             ExprKind::Tuple(_) => self.enter_elements(expr, AggregateKind::Fields, work)?,
             ExprKind::MapLit(_) => self.start_map(expr, work)?,
-            ExprKind::Call { .. } => self.enter_call(expr, None, false, work)?,
+            ExprKind::Call { .. } => self.enter_call(expr, None, work)?,
             ExprKind::MethodCall { base, optional, .. } => {
-                self.enter_call(expr, Some(*base), *optional, work)?;
+                if *optional {
+                    work.defer(self.budget, Frame::OptionalCall { call: expr })?;
+                    work.expr(self.budget, *base)?;
+                } else {
+                    self.enter_call(expr, Some(*base), work)?;
+                }
             }
         }
         Ok(())
