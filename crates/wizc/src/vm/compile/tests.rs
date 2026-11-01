@@ -532,7 +532,7 @@ fn call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack() {
             let original_index = args[0].value;
             let ExprKind::Index { base, index: mut inner } = ast.expr(original_index).kind else { panic!("index expression") };
             let span = ast.expr(original_index).span;
-            let call_resolutions = checked.module_tables[index].call_resolutions[&outer].clone();
+            let call_resolution = checked.module_tables[index].call_resolutions[&outer].clone();
             for _ in 0..DEPTH {
                 let access = ExprId(ast.exprs.len() as u32);
                 ast.exprs.push(ast::Expr { kind: ExprKind::Index { base, index: inner }, span });
@@ -541,7 +541,7 @@ fn call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack() {
                 let call = ExprId(ast.exprs.len() as u32);
                 ast.exprs.push(ast::Expr { kind: ExprKind::Call { callee, type_args: Vec::new(), args: vec![ast::Arg { label: None, value: access, by_ref: false, base: false }] }, span });
                 checked.module_tables[index].expr_tys.insert(call, Ty::Int);
-                checked.module_tables[index].call_resolutions.insert(call, call_resolutions.clone());
+                checked.module_tables[index].call_resolutions.insert(call, call_resolution.clone());
                 inner = call;
             }
             let ExprKind::Block(block) = &mut ast.exprs[body.0 as usize].kind else { unreachable!() };
