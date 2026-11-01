@@ -121,10 +121,7 @@ fn a_row_variable_takes_a_row_and_a_rollback_returns_it() {
         u.unify(&function(fresh.clone()), &function(net.clone()))
             .is_err()
     );
-    assert!(
-        u.unify(&function(Row::Forwarded), &function(net.clone()))
-            .is_ok()
-    );
+    assert!(u.unify(&function(Row::Forwarded), &function(net)).is_ok());
     u.rollback(checkpoint);
     assert_eq!(u.row_with(&fresh, &Ordinary).unwrap(), fresh);
     assert!(!u.has_open_transaction());

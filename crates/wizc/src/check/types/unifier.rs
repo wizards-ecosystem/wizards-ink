@@ -43,8 +43,8 @@ pub(crate) struct UnifierStorage {
 
 impl UnifierStorage {
     pub(crate) fn new(unifier: &Unifier) -> Self {
-        assert!(unifier.bindings.is_empty());
-        assert!(!unifier.has_open_transaction());
+        assert!(unifier.bindings.is_empty(), "an unbound unifier");
+        assert!(!unifier.has_open_transaction(), "a settled unifier");
         Self::empty()
     }
 

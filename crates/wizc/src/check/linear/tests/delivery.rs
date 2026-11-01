@@ -125,17 +125,19 @@ fn main() {
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let ast = modules[0].ast();
     let tables = &checked.module_tables()[0];
-    let (target, value, span) = ast
-        .exprs
-        .iter()
-        .find_map(|expr| match &expr.kind {
-            ExprKind::Block(block) => block.stmts.iter().find_map(|stmt| match stmt.kind {
-                StmtKind::Assign { target, value, .. } => Some((target, value, stmt.span)),
+    let (target, value, span) =
+        ast.exprs
+            .iter()
+            .find_map(|expr| match &expr.kind {
+                ExprKind::Block(block) => block.stmts.iter().find_map(|statement| match statement
+                    .kind
+                {
+                    StmtKind::Assign { target, value, .. } => Some((target, value, statement.span)),
+                    _ => None,
+                }),
                 _ => None,
-            }),
-            _ => None,
-        })
-        .unwrap();
+            })
+            .unwrap();
     let ExprKind::Tuple(outer) = &ast.expr(target).kind else {
         panic!("tuple target")
     };
