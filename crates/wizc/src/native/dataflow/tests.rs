@@ -1,10 +1,11 @@
 use super::*;
 
-use super::test_support::round_robin;
 use crate::native::tests::program;
 use crate::vm::code::{
     BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Proj, Root,
 };
+
+use super::test_support::round_robin;
 
 struct Rng(u64);
 

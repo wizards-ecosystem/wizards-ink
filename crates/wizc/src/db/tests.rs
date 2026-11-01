@@ -4,6 +4,9 @@ use std::hash::Hasher;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 
+/// A phase call on a seeded input: the seed's and ledger's lookups, a visit, the result.
+pub(super) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
+
 #[derive(Clone, Copy)]
 pub(super) enum Fault {
     None,
@@ -117,9 +120,6 @@ impl Hasher for Collision {
 
     fn write(&mut self, _: &[u8]) {}
 }
-
-/// A phase call on a seeded input: the seed's and ledger's lookups, a visit, the result.
-pub(super) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
 
 /// A role's warm retention over a held root of `root` bytes: find, lookup, retention, membership.
 pub(super) fn warm_role_work(root: u64) -> u64 {

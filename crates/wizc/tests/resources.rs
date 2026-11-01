@@ -3,11 +3,11 @@
 #[path = "support/backends.rs"]
 mod backends;
 
-use backends::{modules, units};
-
 use wizc::interp;
 use wizc::project;
 use wizc::vm;
+
+use backends::{modules, units};
 
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
 

@@ -672,5 +672,6 @@ fn admit_append(
 
 #[cfg(test)]
 pub(crate) mod doubles;
+
 #[cfg(test)]
 mod tests;

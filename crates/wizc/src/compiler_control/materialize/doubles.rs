@@ -1,8 +1,9 @@
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
+
+use super::Budget;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum InjectedStop {

@@ -1,5 +1,6 @@
-use super::{op_successors, reverse_postorder};
 use crate::vm::code::Body;
+
+use super::{op_successors, reverse_postorder};
 
 /// Visits every instruction in pc order each round, with `forward`'s test for a retreating edge.
 pub(in crate::native) fn round_robin<D: Clone>(

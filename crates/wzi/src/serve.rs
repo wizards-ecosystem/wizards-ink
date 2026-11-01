@@ -176,6 +176,7 @@ fn query_description(query: &Query) -> Value {
 #[cfg(test)]
 #[path = "serve/test_support.rs"]
 pub(super) mod test_support;
+
 #[cfg(test)]
 #[path = "serve/tests.rs"]
 mod tests;

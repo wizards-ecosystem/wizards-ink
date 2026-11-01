@@ -2,11 +2,11 @@ use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
 };
 use crate::db::Database;
+use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
 use super::super::*;
 use super::LOWER_DAG;
-use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 
 /// The empty module's analysis: materialization, publication and five reads of its texts.
 const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
