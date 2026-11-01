@@ -204,7 +204,6 @@ fn enclosing_function(source: &str, offset: u32) -> Option<&str> {
     current
 }
 
-/// Every observed park lies in a function whose static summary admits suspension.
 fn parks_have_static_suspension(source: &str, collector: &Collector) -> Vec<String> {
     let session = wizc::api::Session::from_modules(
         vec![wizc::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap()],
@@ -530,8 +529,6 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
     )));
 }
 
-/// A cancelled child that reaches its last return records the delivery there,
-/// at the return of its spawned thunk.
 #[test]
 fn a_cancelled_child_records_its_cancellation_at_its_last_return() {
     let source = include_str!(
@@ -1081,8 +1078,7 @@ fn callback_panic_from_a_real_builtin_is_preserved_even_after_observation_refusa
     }
 }
 
-/// Each crossing reports how its value travelled, and collecting the reports
-/// changes neither the guest's behavior nor its costs.
+/// Collecting the reports changes neither the guest's behavior nor its costs.
 #[test]
 fn crossings_report_how_each_value_crossed() {
     use wizc::runtime::observations::{Crossing, CrossingSite};
@@ -1127,8 +1123,7 @@ fn crossings_report_how_each_value_crossed() {
     );
 }
 
-/// Each write that separates shared storage is one event at its line, with
-/// the elements it copied; a write to unique storage is none.
+/// A write to unique storage is no event.
 #[test]
 fn copy_on_write_separations_report_each_writing_instruction_and_its_copy() {
     let c = twin(SEPARATIONS, false, Limits::default());
@@ -1236,8 +1231,6 @@ fn separations_before_a_guest_panic_and_past_collector_capacity_are_accounted() 
     }
 }
 
-/// A shared native container copied into the VM's representation on a read
-/// reports every element the copy received.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn shared_native_containers_read_by_the_vm_report_their_full_copy() {
@@ -1251,8 +1244,7 @@ fn shared_native_containers_read_by_the_vm_report_their_full_copy() {
     assert_eq!(counters.cow_clones, 3);
 }
 
-/// An unobserved VM or tree walker that runs inside an observed instruction,
-/// here from a host callback, adds nothing to the observed report.
+/// An unobserved VM or tree walker inside an observed instruction adds nothing to the report.
 #[test]
 fn separations_belong_to_the_machine_that_executes_them() {
     for tree in [false, true] {
@@ -1277,8 +1269,6 @@ fn separations_belong_to_the_machine_that_executes_them() {
     }
 }
 
-/// A task cancelled while it keeps separating still reports each separation
-/// it made before cancellation reached it.
 #[test]
 fn a_cancelled_task_reports_the_separations_it_made() {
     let source =
@@ -1322,8 +1312,6 @@ fn a_cancelled_task_reports_the_separations_it_made() {
     );
 }
 
-/// Separations made before a host callback panics are reported, with the
-/// callback's own panic outcome.
 #[test]
 fn separations_before_a_host_callback_panic_are_reported() {
     let source =

@@ -1,14 +1,5 @@
-//! The self-hosting rehearsal keeps compiling.
-//!
-//! [`generated/selfhost`](../../../generated/selfhost) is a compiler for a small
-//! language written in Wizzy, and it is the evidence that the language carries a
-//! compiler at the shape v0.4 asks for. It is the largest Wizzy program in the
-//! repository, so it is also the one most likely to be broken silently by a
-//! change to the language it is written in.
-//!
-//! Checking and formatting it are cheap and run here. Executing its own test
-//! suite on both backends takes long enough to belong with the other randomised
-//! gates, so it is ignored by default and named in the nightly run.
+//! The self-hosting rehearsal, [`generated/selfhost`](../../../generated/selfhost), keeps compiling.
+//! Executing its own test suite on both backends is ignored by default and named in the nightly run.
 
 use std::path::{Path, PathBuf};
 
@@ -50,9 +41,7 @@ fn the_rehearsal_is_canonical() {
     }
 }
 
-/// The rehearsal's constant folder rewrites each function body with a struct
-/// update, `FnDecl(..decl, body: ...)` ([ADR-0156]): its tests run on both
-/// backends here, outside the nightly run of the whole suite.
+/// The rehearsal's constant folder rewrites each body with a struct update ([ADR-0156]).
 #[test]
 fn the_folding_transformation_runs_on_both_backends() {
     let (modules, entry) = project::load_project(&root()).expect("the rehearsal loads");
@@ -80,7 +69,7 @@ fn the_folding_transformation_runs_on_both_backends() {
     }
 }
 
-/// Runs with the nightly gates: two backends over a 2,000-line program.
+/// A nightly gate: two backends over a 2,000-line program.
 #[test]
 #[ignore]
 fn the_rehearsal_passes_its_own_tests_on_both_backends() {

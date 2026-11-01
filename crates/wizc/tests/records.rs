@@ -40,8 +40,7 @@ fn markdown_bullets(text: &str) -> Vec<String> {
     bullets
 }
 
-/// The dated records the research index labels a declaration, as the roadmap
-/// spells their paths.
+/// The dated records the research index labels a declaration, as the roadmap spells their paths.
 fn declaration_records(index: &str) -> BTreeSet<String> {
     let mut records = BTreeSet::new();
     for line in index.lines() {
@@ -58,8 +57,7 @@ fn declaration_records(index: &str) -> BTreeSet<String> {
     records
 }
 
-/// A milestone row is data: six fields, a closed status, no placeholder, and,
-/// once held, the declaration that bound the revision and the limitations.
+/// A milestone row: six fields, a closed status, no placeholder and, once held, its declaration.
 fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
     let fields: Vec<_> = line
         .split(" | ")
@@ -90,9 +88,7 @@ fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
     None
 }
 
-/// The rows a `Depends on` cell names. A start edge is a bare id and a hold edge
-/// carries `(hold)` (ADR-0149); both must be held before the row is, so the
-/// marker is refused in any other spelling and then set aside.
+/// A bare id is a start edge and `(hold)` a hold edge (ADR-0149); any other marker is refused.
 fn dependencies(cell: &str) -> Result<BTreeSet<String>, String> {
     if cell == "none" {
         return Ok(BTreeSet::new());
@@ -113,9 +109,7 @@ fn dependencies(cell: &str) -> Result<BTreeSet<String>, String> {
         .collect()
 }
 
-/// Held out of order is the one arrangement the sequencing rule forbids, and
-/// forbidding it is what makes readiness a one-step question: a row is ready
-/// exactly when it is open and every start edge names a held row.
+/// Held out of order is forbidden, so a row is ready exactly when it is open and every start edge is held.
 fn held_order_defect(rows: &BTreeMap<String, (String, BTreeSet<String>)>) -> Option<String> {
     for (id, (status, dependencies)) in rows {
         if status != "held" {
@@ -130,8 +124,7 @@ fn held_order_defect(rows: &BTreeMap<String, (String, BTreeSet<String>)>) -> Opt
     None
 }
 
-/// Every value the Status column may carry is defined where a reader meets the
-/// tables, so a new one cannot enter as an undefined word.
+/// Every Status value is defined where a reader meets the tables.
 fn status_legend_defect(roadmap: &str) -> Option<String> {
     let map = section(roadmap, "## Program map", "## v0.3");
     for status in ROW_STATUS {

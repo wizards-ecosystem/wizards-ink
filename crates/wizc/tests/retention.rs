@@ -1,11 +1,5 @@
-//! What a long-lived editor session still owns after many operations.
-//!
-//! The gate is not a byte ceiling. It is a plateau: with the live project size
-//! fixed, retained bytes, owner counts and logical capacity must stop growing,
-//! so nothing is proportional to how many edits have gone by, and the owner
-//! counts must also stay inside the bounds the session's two versions set. The
-//! default run is the fast gate; `WIZZY_RETENTION_SOAK=1` runs the full workload
-//! counts and prints one JSON record for `benchmarks/editor-retention`.
+//! What a long-lived editor session still owns after many operations; with the project fixed, retained state plateaus.
+//! `WIZZY_RETENTION_SOAK=1` runs the full workload counts and prints one JSON record for `benchmarks/editor-retention`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write as _;
@@ -104,9 +98,7 @@ const WARMED: RetainedCounts = RetainedCounts {
 
 type Grow = fn(&mut RetainedCounts);
 
-/// Live allocated bytes, which is the quantity the plateau is about. Resident
-/// set size answers a different question and answers it with the operating
-/// system's noise in it.
+/// Live allocated bytes; resident set size carries the operating system's noise.
 struct Counting;
 
 // SAFETY: atomic accounting cannot unwind; calls preserve `System`'s contract.
@@ -201,9 +193,7 @@ impl Project {
 }
 
 impl Project {
-    /// A same-size body for a module, so the live project never grows. The
-    /// digits start at 2 because `1` is what the file already says, and an edit
-    /// to the text a module already has is the no-op path, not an edit.
+    /// A same-size body for a module; digits start at 2 because editing to the text it already has is the no-op path.
     fn variant(&self, index: usize, round: usize) -> String {
         let mut source = library(index, self.functions);
         let digit = char::from(b'2' + u8::try_from(round % 8).expect("one digit"));
@@ -236,10 +226,7 @@ struct Measurement {
 }
 
 impl Measurement {
-    /// The floor growth the byte rule tolerates over the window, which is also
-    /// the smallest sustained growth it can detect: the rule bounds growth per
-    /// window, and a leak below the allowance divided by the second half's
-    /// operations is invisible to it.
+    /// The floor growth the byte rule tolerates over the window, and so the smallest sustained growth it detects.
     fn allowance(early_floor: usize) -> usize {
         early_floor / 64 + 65_536
     }
@@ -250,14 +237,7 @@ impl Measurement {
         at(late).saturating_sub(at(early))
     }
 
-    /// The plateau rule: doubling the operations behind a sample must not
-    /// materially raise what is retained, which needs no absolute ceiling.
-    ///
-    /// It compares floors, not individual samples. Retained bytes are bimodal
-    /// in the workloads whose operations sometimes leave a warm candidate
-    /// behind and sometimes refuse before making one, so any single sample says
-    /// as much about which kind of operation it followed as about retention. A
-    /// leak raises the floor of that distribution; a warm candidate does not.
+    /// The plateau rule compares floors because bytes are bimodal: a leak raises the floor, a warm candidate does not.
     fn floors(&self) -> (usize, usize) {
         let (early, late) = self.samples.split_at(self.samples.len() / 2);
         let floor = |samples: &[Sample]| {
@@ -270,11 +250,7 @@ impl Measurement {
         (floor(early), floor(late))
     }
 
-    /// The same rule for every owner count and the logical capacity, with no
-    /// allowance: one record more on the second half's floor is growth. A leak
-    /// that stops growing before the first sample leaves both floors equal, so
-    /// the structural bounds below stay beside this rule; they are what catches
-    /// such a leak.
+    /// The same rule with no allowance; a leak stopping before the first sample leaves floors equal, so the bounds stay.
     fn owner_floors_hold(&self) -> Result<(), String> {
         let (early, late) = self.samples.split_at(self.samples.len() / 2);
         let floors = |samples: &[Sample]| {
@@ -421,9 +397,7 @@ fn live_bytes() -> usize {
     LIVE.load(Ordering::Relaxed)
 }
 
-/// Small modules on purpose: this measures what a session retains per
-/// operation, not how long one check takes. A one-token edit re-checks the
-/// whole program today, so every function here is one the gate pays for.
+/// Small modules on purpose: a one-token edit re-checks the whole program, so the gate pays for every function.
 fn library(index: usize, functions: usize) -> String {
     let mut source = String::new();
     let _ = writeln!(source, "struct StepValue{index} {{ value: Int }}");
@@ -458,15 +432,9 @@ fn entry(modules: usize) -> String {
     source
 }
 
-/// The owner dimension that left its warmed bound, if any. With the live
-/// project fixed, a warmed session owns a constant number of module inputs
-/// and trait tables.
-///
-/// Between operations the arenas hold only what the session's two roots own: the active and
-/// spare programs, which differ in at most one input, so the active version of every input and
-/// the spare's one other version, each input's three names, the four phase cells of every
-/// version and each program's check cell, and one fingerprint bucket per live text or program;
-/// the rest die with a request.
+/// The owner dimension that left its warmed bound; a fixed project keeps module inputs and trait tables constant.
+/// Between operations the arenas hold what the two roots own: programs differing in at most one input, each
+/// input's three names, each version's four phase cells, each program's check cell, one bucket per live text or program.
 fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static str> {
     if now.module_inputs != first.module_inputs {
         return Some("module inputs");
@@ -629,8 +597,6 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     None
 }
 
-/// Every owner count a sample reports, and the logical capacity, by the name
-/// the gate gives it.
 fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 26] {
     [
         ("semantic archives", owners.archives),
@@ -755,13 +721,8 @@ fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 38] {
     ]
 }
 
-/// Runs `step` `cycles` times, recording what the session retains at thirty-two
-/// intervals over what follows the warmup.
-///
-/// `working_set` is how many operations it takes to touch everything the
-/// workload touches; a session's first check of each of them populates caches
-/// that exist to be populated, and sampling that fill-up would read it as
-/// growth. The warmup is that, or an eighth of the run, whichever is larger.
+/// Samples at thirty-two intervals after a warmup of `working_set` operations or an eighth of the run, if larger.
+/// A first check of each operation fills caches, and sampling that fill-up would read it as growth.
 fn measure(
     name: &'static str,
     cycles: usize,
@@ -773,8 +734,7 @@ fn measure(
     let warmup = (cycles / 8).max(working_set * 2).max(1);
     assert!(warmup * 2 < cycles, "{name}: too few cycles to warm up");
     let interval = ((cycles - warmup) / 32).max(1);
-    // Every sample slot exists before the first sample is taken, so the
-    // harness's own storage is not part of what the window measures.
+    // Every sample slot exists before the first sample, so the harness's storage is not measured.
     let mut samples = Vec::with_capacity((cycles - warmup).div_ceil(interval) + 1);
     let capacity = samples.capacity();
     for cycle in 0..cycles {
@@ -853,17 +813,10 @@ fn edit_fits(session: &mut Session, file: &str, source: String, work: u64) -> bo
         .is_ok()
 }
 
-/// One unit of work short of the cheapest edit the workload can make, so every
-/// refusal happens partway through an edit rather than at its first charge.
-///
-/// Each source is measured twice, because an edit's bill depends on what the
-/// session retains: the first prepare of a source checks it, and a second
-/// prepare of the same source finds the version the first staged as the spare,
-/// whose cells answer its check. A request's usage is exactly the least work
-/// limit it fits, so the bills are read, not searched for.
+/// One unit of work short of the cheapest edit, so every refusal happens partway through an edit.
+/// Each source is measured twice: a second prepare finds the spare the first staged, whose cells answer its check.
 fn refusal_work(project: &Project, session: &mut Session, file: &str) -> u64 {
-    // The first prepare claims this file's spare input, which later ones reuse;
-    // calibrating before that would calibrate a different operation.
+    // The first prepare claims this file's spare input, so calibrating before it would calibrate another operation.
     assert!(edit_fits(
         session,
         file,
@@ -910,9 +863,7 @@ fn budget_failures(project: &Project, cycles: usize) -> Measurement {
     )
 }
 
-/// How long one uncancelled edit takes here, so the withdrawal sweep below is
-/// stated as a fraction of the work rather than as a number of spins that means
-/// something different in a debug build than in a release one.
+/// One uncancelled edit's duration, so the sweep is a fraction of the work, not a spin count that differs by build.
 fn edit_duration(project: &Project, session: &mut Session, file: &str) -> Duration {
     let mut shortest = Duration::MAX;
     for round in 0..8 {
@@ -926,15 +877,8 @@ fn edit_duration(project: &Project, session: &mut Session, file: &str) -> Durati
     shortest
 }
 
-/// Withdraws each request after a different fraction of one edit's work, so the
-/// workload covers withdrawal before, during, and after the check rather than at
-/// one arbitrary point of one race.
-///
-/// The withdrawer takes each request over a rendezvous channel immediately
-/// before its edit starts, so the delay is measured from that start, and the
-/// edit loop waits for its report before the sample is taken, so the withdrawer
-/// never holds a backlog of handles that the sample would count. Every outcome
-/// is one of three classes, and anything else fails the workload.
+/// Each request withdrawn after a different fraction of one edit's work: before, during and after the check.
+/// The rendezvous starts the delay with the edit, and the loop awaits each report so a sample counts no backlog.
 fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
     let file = project.file(&session, 0);
@@ -964,8 +908,7 @@ fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
             requests
                 .send((request.cancel_handle(), delay))
                 .expect("the withdrawer");
-            // Nothing is committed either way. Publication is attempted only
-            // to learn which side of that boundary the withdrawal landed on.
+            // Nothing is committed either way; publication only shows which side the withdrawal landed on.
             let checked = session
                 .prepare_edit_with_request(&request, &file, &project.variant(0, cycle % 8))
                 .map(|prepared| {
@@ -1017,11 +960,7 @@ fn file_cycling(project: &Project, cycles: usize) -> Measurement {
     )
 }
 
-/// Editor buffers opened and closed as the language service handles them. A
-/// buffer over a file the program already holds is committed as an edit when
-/// it opens, and closing it reloads the project from disk and refreshes the
-/// session with that, replacing its graph; a buffer over a file no program
-/// holds gets a session of its own, which closing drops.
+/// A held file's buffer commits an edit and closing reloads from disk; an unheld file's gets its own session.
 fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
     let file = project.file(&session, 0);
@@ -1134,10 +1073,7 @@ fn retained_editor_state_plateaus() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The withdrawal phases that can be held still without a seam inside the
-/// checker: before any work, at the publication boundary, and after
-/// completion. Withdrawal during the check is the sweep's job above, which
-/// asserts that it happened and classifies it exactly.
+/// Withdrawal during the check is the sweep's job, which asserts that it happened and classifies it exactly.
 #[test]
 fn withdrawal_is_classified_by_the_phase_it_reaches() {
     let project = Project::write("phases", 2, 2);
@@ -1166,8 +1102,7 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
         "a stopped operation cannot be withdrawn twice"
     );
 
-    // At publication: the check finished, the withdrawal lands first, and the
-    // finished candidate is refused publication and discarded.
+    // At publication: the withdrawal lands first, so the finished candidate is refused and discarded.
     let request = CompilerRequest::new(CompilerProfile::default());
     let handle = request.cancel_handle();
     let prepared = session
@@ -1185,8 +1120,7 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
     drop(prepared);
     assert_eq!(session.revision(&file).unwrap(), Some(before));
 
-    // After completion: publication wins, a late withdrawal reaches nothing,
-    // and the commit advances the revision by one.
+    // After completion: publication wins, a late withdrawal reaches nothing, and the revision advances by one.
     let request = CompilerRequest::new(CompilerProfile::default());
     let late = request.cancel_handle();
     let prepared = session
@@ -1213,7 +1147,6 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
     assert_eq!(session.revision(&file).unwrap(), Some(before + 2));
 }
 
-/// The plateau rule has to be able to fail, or it measures nothing.
 #[test]
 fn the_plateau_rule_rejects_linear_growth() {
     assert!(
@@ -1224,10 +1157,7 @@ fn the_plateau_rule_rejects_linear_growth() {
     assert!(synthetic(|_| 64 * 1_048_576, |_| WARMED).plateaus().is_ok());
 }
 
-/// The byte rule's sensitivity is the allowance: a floor that rises by exactly
-/// the allowance passes, one byte more fails, and the review's 16 KiB of
-/// sustained growth on a 1 MiB floor is inside it. The allowance is what the
-/// method documents, not a leak the gate has excluded.
+/// A floor that rises by exactly the allowance passes, one byte more fails, and 16 KiB on a 1 MiB floor is inside it.
 #[test]
 fn the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it() {
     let floor = 1_048_576;
@@ -1250,7 +1180,6 @@ fn the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it() {
     );
 }
 
-/// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
     let grown: [(&str, Grow); 38] = [
@@ -1351,9 +1280,7 @@ fn every_retained_owner_dimension_is_gated() {
     }
 }
 
-/// A count that rises inside its structural bound is growth all the same: the
-/// session below holds one version over the first half and two over the second,
-/// which the bounds allow and the floors do not.
+/// One version over the first half and two over the second, which the bounds allow and the floors do not.
 #[test]
 fn an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule() {
     let lean = RetainedCounts {
@@ -1379,9 +1306,6 @@ fn an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule() {
     assert!(flat.plateaus().is_ok());
 }
 
-/// A leak that stops growing before the first sample leaves every floor flat,
-/// so only the structural bounds catch it, as they caught the review's
-/// saturating leak of module versions.
 #[test]
 fn a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound() {
     let saturated = RetainedCounts {
@@ -1400,8 +1324,7 @@ fn a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound() {
     assert!(error.contains("arena programs"), "{error}");
 }
 
-/// A large session that stays the same size is not growth: the wide project's
-/// arenas hold the two versions of the program, bounded by the project.
+/// The wide project's arenas hold the two versions of the program, bounded by the project.
 #[test]
 fn a_large_but_bounded_retained_state_passes() {
     let wide = RetainedCounts {

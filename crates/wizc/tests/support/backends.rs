@@ -3,8 +3,6 @@
 
 use wizc::{interp, project, vm};
 
-/// What one launch of `main` printed, its exit status, and the panic it ended
-/// with, if any.
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Launched {
     pub stdout: String,
@@ -105,8 +103,7 @@ pub(crate) fn launch_everywhere_with(
     .expect("the backends finish")
 }
 
-/// Every backend prints `expected`, line for line, and ends as `failure` says,
-/// with status 1 exactly when it panics.
+/// Every backend prints `expected` and ends as `failure` says, with status 1 exactly when it panics.
 pub(crate) fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
     for (backend, launched) in launch_everywhere(source) {
         assert_eq!(launched.failure.as_deref(), failure, "{backend}");

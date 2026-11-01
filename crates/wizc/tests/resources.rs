@@ -13,8 +13,7 @@ const DICTIONARY_AFTER_RESOURCE: &str = "a 2\nb 3\na 1003\nb 12\na 4\nb 6\nclose
      b Err(Wrapped(\"w\"))\nclosed p\na 1\nb 3\nclosed q\na 1\nb    8\na 1\nb 5 7\na held\nb 3\n\
      closed held\na 3\nb 3\na 1\nb <Pair(a: 1, b: 2)> 3 [9]\n";
 
-/// The tree walker, the VM and the native tier each print exactly `expected`
-/// and end with a panic starting `panic`, or with none.
+/// The tree walker, the VM and the native tier each print `expected` and end with a panic starting `panic`, or none.
 fn everywhere(body: &str, expected: &str, panic: Option<&str>) {
     for (backend, launched) in backends::launch_everywhere(&format!("{LEDGER}{body}")) {
         assert_eq!(launched.stdout, expected, "{backend}");
@@ -87,8 +86,7 @@ fn clean(body: &str) {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Runs a program on both backends and returns what they printed, having
-/// checked they agree.
+/// What both backends printed, having checked they agree.
 fn run_both(body: &str) -> (String, String) {
     run_both_with_profile(body, None)
 }
@@ -238,7 +236,7 @@ fn runs_everywhere(
     }
 }
 
-/// Checks a program, compiles it, and returns how many calls enter a Copy body.
+/// How many calls enter a Copy body once a program is checked and compiled.
 fn copy_calls(body: &str) -> usize {
     let source = format!("{LEDGER}{body}");
     let modules = project::with_prelude(vec![
@@ -287,8 +285,7 @@ fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters
     (String::from_utf8(out).expect("utf-8"), counters)
 }
 
-/// Every run printed `expected` and ended with status `code` and a report
-/// starting `failure`.
+/// Every run printed `expected` and ended with status `code` and a report starting `failure`.
 fn ended_as(
     runs: Vec<(&'static str, backends::Launched)>,
     expected: &str,
@@ -321,9 +318,7 @@ fn depth(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
         .expect("a supported call depth")
 }
 
-/// A guard runs before its arm takes the scrutinee, so a `return`, `break`,
-/// `continue` or failing `try` inside it, or a panic below it, closes the
-/// whole scrutinee once, rest and wildcard parts included (spec 12).
+/// Spec 12: a guard runs before its arm takes the scrutinee, so any exit closes the whole scrutinee once.
 #[test]
 fn a_guard_exit_closes_the_untaken_scrutinee_once() {
     everywhere(
@@ -355,9 +350,7 @@ fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {
     );
 }
 
-/// A terminal `..` abandons the resources in the fields it omits when the
-/// pattern binds, in a match arm (guarded or not), a `let`, a parameter, a
-/// loop binder, and a closure parameter, on both backends.
+/// When the pattern binds: in a match arm, guarded or not, a `let`, a parameter, a loop binder and a closure parameter.
 #[test]
 fn a_rest_pattern_abandons_the_resources_it_omits() {
     assert_eq!(
@@ -370,9 +363,7 @@ fn a_rest_pattern_abandons_the_resources_it_omits() {
     );
 }
 
-/// A `_` abandons the resource it discards when its pattern binds (spec 12),
-/// at every binding site, before the arm or body runs; a panic later in the
-/// arm closes only what is still live.
+/// Spec 12: at every binding site, before the arm or body runs; a later panic closes only what is still live.
 #[test]
 fn a_wildcard_abandons_what_it_discards_when_it_binds() {
     assert_eq!(
@@ -390,10 +381,7 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
-/// A dictionary built into a register that a consumed resource temporary used
-/// earlier declares its own class instead of keeping the resource's: each
-/// trigger pair (a consumption in a hole, then a dictionary call) and each
-/// non-trigger pair runs in its own function.
+/// Each trigger pair (a consumption in a hole, then a dictionary call) and non-trigger pair runs in its own function.
 #[test]
 fn a_dictionary_reuses_a_resource_argument_register() {
     let (out, panic) = run_both(include_str!(
@@ -403,8 +391,7 @@ fn a_dictionary_reuses_a_resource_argument_register() {
     assert_eq!(out, DICTIONARY_AFTER_RESOURCE);
 }
 
-/// Range bounds read from a value, and a branch that diverges into a register a
-/// resource temporary used, declare their own class.
+/// Range bounds read from a value, and a branch diverging into a register a resource temporary used.
 #[test]
 fn a_reused_register_declares_its_own_class() {
     everywhere(
@@ -423,9 +410,7 @@ fn a_reused_register_declares_its_own_class() {
     );
 }
 
-/// A `read` loan of one field holds only that field, so a later argument may
-/// move or `inout` a sibling, in a call, a nested field and a dot-call
-/// (ADR-0164).
+/// ADR-0164: in a call, a nested field and a dot-call.
 #[test]
 fn a_read_loan_leaves_its_sibling_free() {
     everywhere(
@@ -445,9 +430,7 @@ fn a_read_loan_leaves_its_sibling_free() {
     );
 }
 
-/// A call takes its `inout` places after every argument, so a later argument
-/// that moves the place's root, outright or on one branch, is a use after
-/// the move (spec 02).
+/// Spec 02: a call takes its `inout` places after every argument, so a later move of the root is a use after the move.
 #[test]
 fn an_inout_field_whose_root_a_later_argument_moves_is_refused() {
     assert_eq!(
@@ -464,9 +447,7 @@ fn an_inout_field_whose_root_a_later_argument_moves_is_refused() {
     );
 }
 
-/// Assignment may replace a value once every linear part of it was moved,
-/// at the root, through a field and as a tuple target; a part still live is
-/// `resource-overwritten` (spec 12).
+/// Spec 12: at the root, through a field and as a tuple target; a part still live is `resource-overwritten`.
 #[test]
 fn a_value_whose_linear_parts_moved_can_be_replaced() {
     everywhere(
@@ -492,9 +473,7 @@ fn a_value_whose_linear_parts_moved_can_be_replaced() {
     );
 }
 
-/// The receiver of a dot-call whose first parameter is `inout` is a place, so
-/// an indexed element is passed in place like `&ls[0]`, while a by-value
-/// receiver would still copy it out (spec 12).
+/// Spec 12: an indexed element is passed in place like `&ls[0]`, while a by-value receiver would copy it out.
 #[test]
 fn an_inout_receiver_on_an_element_is_its_place() {
     everywhere(
@@ -730,7 +709,6 @@ fn a_continue_path_carries_its_moves_to_the_back_edge() {
     );
 }
 
-/// A loop pass leaves each place declared before the loop as it found it.
 #[test]
 fn loop_back_edges_restore_the_entry_ownership() {
     for (source, code) in [
@@ -986,9 +964,7 @@ fn natural_scope_end_closes_live_resources() {
     );
 }
 
-/// A refutable pattern takes the scrutinee by value, so a resource it matches
-/// moves into the body, which closes it or leaves it to scope end, and a
-/// `continue` closes what the pass held ([ADR-0136], [ADR-0082]).
+/// [ADR-0136], [ADR-0082]: the body closes it or leaves it to scope end; a `continue` closes what the pass held.
 #[test]
 fn a_refutable_resource_pattern_moves_into_its_body() {
     assert_eq!(
@@ -1804,8 +1780,7 @@ fn cleanup_runs_newest_first() {
 
 #[test]
 fn an_implicit_close_carries_its_effects() {
-    // `go` never prints, but the `close` its `return` runs does, and a `uses`
-    // clause tells the whole truth or it is not a proof.
+    // `go` never prints, but the `close` its `return` runs does, and its `uses` clause has to say so.
     assert!(
         codes(include_str!(
             "fixtures/embedded/programs/resources/an_implicit_close_carries_its_effects-01.wzi"
@@ -1814,7 +1789,6 @@ fn an_implicit_close_carries_its_effects() {
     );
 }
 
-/// The ownership violations from the original adversarial audit remain errors.
 #[test]
 fn audited_soundness_holes_stay_closed() {
     let cases = [
@@ -1921,8 +1895,7 @@ fn deliberate_abandonment_and_generic_transfer_cleanup() {
 
 #[test]
 fn a_jump_out_of_a_loop_closes_only_what_the_loop_held() {
-    // `continue` leaves the loop, not the function: a resource declared above
-    // it is still live afterwards, and closing it there would close it twice.
+    // `continue` leaves the loop, not the function: a resource declared above it is still live afterwards.
     let out = output(include_str!(
         "fixtures/embedded/programs/resources/a_jump_out_of_a_loop_closes_only_what_the_loop_held-01.wzi"
     ));
@@ -1939,8 +1912,7 @@ fn a_break_still_closes_what_the_body_made() {
 
 #[test]
 fn a_close_may_hold_another_resource_of_its_own() {
-    // The recursion guard is about the close's *own* argument; anything else
-    // it holds is abandoned like any other value.
+    // The recursion guard is about the close's own argument; anything else it holds is abandoned.
     clean(include_str!(
         "fixtures/embedded/programs/resources/a_close_may_hold_another_resource_of_its_own-01.wzi"
     ));
@@ -1988,8 +1960,7 @@ fn a_resource_needs_a_close_that_takes_it() {
         .find(|d| d.code == "resource-without-close")
         .map(|d| d.message.clone())
         .expect("a diagnostic");
-    // Two resources in one module is fine now: each needs its own `close`,
-    // and this module wrote only one ([ADR-0037] §2).
+    // Each resource needs its own `close`, and this module wrote only one ([ADR-0037] §2).
     assert!(
         about.contains("no `close` in this module takes a `B`"),
         "{about}"
@@ -1998,19 +1969,14 @@ fn a_resource_needs_a_close_that_takes_it() {
 
 #[test]
 fn one_mistake_is_one_error() {
-    // A conditional move used afterwards is a `use-after-move`, and only that:
-    // the end of the scope must not say the same thing a second way.
+    // A conditional move used afterwards is a `use-after-move`, and the end of the scope does not repeat it.
     let found = codes(include_str!(
         "fixtures/embedded/programs/resources/one_mistake_is_one_error-01.wzi"
     ));
     assert_eq!(found, vec!["use-after-move".to_string()], "{found:?}");
 }
 
-/// A trap raised by a statement rather than by one of its operands still
-/// unwinds. The two backends name the raise differently (the VM by the
-/// statement, the tree walker by the place it was writing) so the checker
-/// plans both, and the register the plan owns survives the release pass that
-/// would otherwise see it as dead on the way into a panic.
+/// The VM names the raise by the statement and the tree walker by the place it was writing, so the checker plans both.
 #[test]
 fn a_failed_assertion_closes_what_it_leaves() {
     let (out, panic) = run_both(include_str!(
@@ -2020,11 +1986,7 @@ fn a_failed_assertion_closes_what_it_leaves() {
     assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
 }
 
-/// A frame that panics never writes an `inout` back, so it owns what it took
-/// and its cleanup closes it ([R-CALL] step 6 of the Core relation). The
-/// callee marks the parameter borrowed and the caller's register was moved out
-/// at the call, so before this neither frame closed it and every such panic
-/// leaked.
+/// A frame that panics never writes an `inout` back, so it owns what it took ([R-CALL] step 6 of the Core relation).
 #[test]
 fn a_panic_closes_what_it_borrowed() {
     let (out, panic) = run_both(include_str!(
@@ -2039,8 +2001,7 @@ fn a_panic_closes_what_it_borrowed() {
     assert_eq!(out, "closed renamed\n");
     assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
 
-    // Nested borrows close exactly once: the inner frame took it, so the
-    // outer frame's hole stays empty on the way out.
+    // The inner frame took it, so the outer frame's hole stays empty on the way out.
     let (out, panic) = run_both(include_str!(
         "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-02.wzi"
     ));
@@ -2196,9 +2157,7 @@ fn a_call_depth_panic_closes_transferred_arguments() {
     assert!(panic.contains("suppressed panic: close failed"), "{panic}");
 }
 
-/// A derived JSON codec that reaches the call-depth limit fails like any
-/// other call: the resource its caller held is closed, and the trace shows
-/// the codec at the declaration it was derived from.
+/// The resource its caller held is closed, and the trace shows the codec at the declaration it derives from.
 #[test]
 fn a_json_codec_at_the_call_depth_limit_closes_what_its_caller_held() {
     let profile = wizc::execution::ExecutionOptions {
@@ -2457,8 +2416,7 @@ fn cancellation_closes_resources_around_a_copy_frame() {
     }
 }
 
-/// A shared `List<String>` handed to an unbounded generic function and sliced
-/// through prelude `slice` costs a constant amount per call on both backends.
+/// A shared `List<String>` through an unbounded generic function and prelude `slice`, on both backends.
 #[test]
 fn copy_instantiations_share_their_list_through_generic_calls() {
     let template = include_str!(
@@ -2491,9 +2449,7 @@ fn copy_instantiations_share_their_list_through_generic_calls() {
     }
 }
 
-/// A `close` consumes its argument only by taking it apart with the
-/// resource's own constructor, on every path: any other move hands it back to
-/// the same `close` through implicit cleanup (spec 12).
+/// Spec 12: any other move hands the argument back to the same `close` through implicit cleanup.
 #[test]
 fn a_close_takes_its_argument_apart_only_with_its_constructor() {
     for source in [
@@ -2550,10 +2506,7 @@ fn a_close_takes_its_argument_apart_only_with_its_constructor() {
     );
 }
 
-/// A `close` that fails before taking its argument apart does not close that
-/// argument again: its entry was the guaranteed part, its fields close
-/// instead, and the rest of cleanup still runs under the primary or
-/// suppressed cause (spec 12).
+/// Spec 12: its entry was the guaranteed part, its fields close instead, and the rest of cleanup still runs.
 #[test]
 fn a_failing_close_never_closes_its_own_argument_again() {
     let closed = "closing fragile\nclosed log a\n";
@@ -2630,8 +2583,7 @@ fn a_failing_close_never_closes_its_own_argument_again() {
     }
 }
 
-/// The tree walker's refusal at a `scope` unwinds what was live when it was
-/// raised, temporaries included, not what the body would have left.
+/// Temporaries included, not what the body would have left.
 #[test]
 fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
     for (source, walked, compiled) in [
@@ -2666,15 +2618,8 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
     }
 }
 
-/// Leaving a scope on any exit, a child's failure included, retires its
-/// children, closing what an unstarted task captured and the results no join
-/// took, after the scope's own locals and before the owners that were live
-/// when it opened (spec 11). A failure reports a deadlock met while it waits
-/// once, and a cancelled child a later close unblocks closes the result it
-/// never delivered. A child its scope's task cannot wait for passes to the
-/// scope above, whose owner waits for it and reports its failure, and closes
-/// the result it never delivered once; the root receives the deadlock at the
-/// wait it is parked in, after every stuck unwinding owner was woken.
+/// Spec 11: on any exit, after the scope's own locals and before the owners live when it opened.
+/// A child its task cannot wait for passes to the scope above, whose owner waits for it and reports its failure.
 #[test]
 fn a_scope_retires_its_children_before_older_owners() {
     let order = "closed local\nclosed captured\nclosed a\n";

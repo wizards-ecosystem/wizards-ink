@@ -1,8 +1,5 @@
-//! Programs nobody wrote: the generator, the facts it records about every
-//! piece it writes, and the runner that executes a program on each backend.
-//!
-//! No generated form suspends: the generator writes no `spawn`, `scope`,
-//! channel or sleep, so a piece's effects are its output and its traps.
+//! Programs nobody wrote: the generator, the facts it records about every piece, and the runner on each backend.
+//! No generated form suspends, so a piece's effects are its output and its traps.
 
 #![allow(
     dead_code,
@@ -18,7 +15,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use wizc::interp::{self, ModuleUnit};
 use wizc::{project, vm};
 
-/// The declarations every program starts with.
 pub(crate) const PRELUDE: &str =
     include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
 
@@ -36,8 +32,7 @@ const SHAPE: &[Ty] = &[
     Ty::BoxPair,
 ];
 
-/// The shapes a direct body can hold without calling a helper that is never
-/// direct.
+/// The shapes a direct body can hold without calling a helper that is never direct.
 const DIRECT_SHAPE: &[Ty] = &[Ty::Pair, Ty::PairOpt, Ty::Node, Ty::IntOpt, Ty::Duo];
 
 pub(crate) const ANY: &[Ty] = &[
@@ -114,15 +109,10 @@ pub(crate) enum Ty {
     Bool,
     Str,
     Ints,
-    /// The two declared types every generated program carries, so the
-    /// generator never has to invent a name: a struct with a field of each
-    /// interesting kind, and an enum with an empty variant and two payloads.
+    /// Every program's declared types: a struct of interesting fields, an enum with an empty variant and two payloads.
     Rec,
     Tag,
-    /// The recursive shapes of `SHAPES`: a struct whose `Option` fields hold
-    /// itself, an enum whose variants nest, a struct holding both, and a
-    /// generic payload holding a scalar or a tree: the value shapes whose
-    /// projections the native tier has mis-tagged.
+    /// The recursive shapes of `SHAPES`: the value shapes whose projections the native tier has mis-tagged.
     Pair,
     PairOpt,
     Node,
@@ -131,8 +121,7 @@ pub(crate) enum Ty {
     Holder,
     BoxInt,
     BoxPair,
-    /// An all-scalar struct of two fields, which the native tier fuses when
-    /// it is bound and projected at once.
+    /// An all-scalar struct of two fields, which the native tier fuses when bound and projected at once.
     Duo,
 }
 
@@ -159,24 +148,20 @@ impl Ty {
     }
 }
 
-/// One stretch of generated text.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Part {
     Text(String),
     /// A local binding the generator wrote, where it is bound or read.
     Local(String, Ty),
-    /// A function the generator declared beside `main`, where it is declared
-    /// or called.
+    /// A function the generator declared beside `main`, where it is declared or called.
     Function(String),
 }
 
-/// Generated text with its names kept apart, so a transformation can rename
-/// or substitute a binding without parsing the program again.
+/// Generated text with its names kept apart, so a transformation renames a binding without parsing.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub(crate) struct Code {
     pub parts: Vec<Part>,
-    /// Whether running it may panic: `Int` arithmetic that can overflow or
-    /// divide by zero, or a call to a function whose body may.
+    /// Whether running it may panic: `Int` overflow or division by zero, or a call to a body that may.
     pub traps: bool,
 }
 
@@ -237,27 +222,17 @@ impl Code {
     }
 }
 
-/// Names in scope, and what each holds. A generator that writes a name it did
-/// not bind writes a program that does not check, and this one is not allowed
-/// to do that.
-///
-/// `direct` keeps a function body to the instructions the native tier can
-/// call without the VM: no strings, lists, closures or prelude calls, and no
-/// call to a helper that is itself never direct (`weigh`, `size`, `hold`,
-/// `unbox`, `rebox`).
+/// Names in scope, and what each holds, so a generated program binds every name it writes.
+/// `direct` keeps a body to what the native tier calls without the VM: no strings, lists, closures, prelude calls
+/// or never-direct helpers (`weigh`, `size`, `hold`, `unbox`, `rebox`).
 #[derive(Clone)]
 struct Scope {
     names: Vec<(String, Ty)>,
     direct: bool,
 }
 
-/// One piece per generator step: a statement of `main`, or a function
-/// declared beside it. A `for` or an `if` arrives as one multi-line piece, and
-/// that piece is the unit the shrinker may keep or drop.
-///
-/// Every name the generator binds is a recorded name in `code`, at its binding
-/// and at every read. A binding of `main` is declared once in a program, and no
-/// other generated binding shares its name.
+/// One generator step, a statement of `main` or a function beside it, and the unit the shrinker keeps or drops.
+/// Every bound name is recorded in `code` at its binding and reads; a binding of `main` is declared once and unshared.
 #[derive(Clone, Debug)]
 pub(crate) struct Piece {
     /// A function declared beside `main`, rather than a statement of it.
@@ -265,16 +240,14 @@ pub(crate) struct Piece {
     pub code: Code,
     /// The bindings of `main` a statement declares for the statements after it.
     pub binds: Vec<(String, Ty)>,
-    /// Whether it prints or calls something that does, which is what a
-    /// function holding it must declare with `uses io`.
+    /// Whether it prints or calls something that does, so a function holding it declares `uses io`.
     pub prints: bool,
     /// The value of a `let` declaring one name.
     pub value: Option<Code>,
 }
 
 impl Piece {
-    /// A statement written by hand: it records no names, so it is never
-    /// transformed.
+    /// A statement written by hand: it records no names, so it is never transformed.
     pub(crate) fn statement(text: impl Into<String>) -> Self {
         Self::written(false, text.into())
     }
@@ -309,8 +282,7 @@ impl Piece {
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Admission {
-    /// `main` entered compiled code at its first instruction and no chunk of
-    /// it handed an instruction back to the VM.
+    /// `main` entered compiled code at its first instruction and no chunk handed one back to the VM.
     Complete,
     /// Compiled code ran some regions and the VM ran the rest.
     Regional,
@@ -358,8 +330,7 @@ pub(crate) fn fill_named(template: &str, holes: Vec<Code>, named: &[(&str, &Code
     out
 }
 
-/// One of `forms` numbered forms, never one of `vm_only` in a body meant to
-/// be direct, and always 0 at a leaf.
+/// One of `forms` numbered forms, never one of `vm_only` in a direct body, and always 0 at a leaf.
 fn form(
     rng: &mut impl Choices,
     leaf: bool,
@@ -388,9 +359,7 @@ fn small(rng: &mut impl Choices) -> Code {
     Code::text(rng.pick(&["0", "1", "2", "3"]))
 }
 
-/// `then`, after a projection of the local just bound when its type has a
-/// scalar field: a binding read back at once is the shape the native tier
-/// fuses into one struct projection.
+/// `then`, after a projection of the local just bound: the shape the native tier fuses into one struct projection.
 fn read_back(rng: &mut impl Choices, ty: Ty, local: &str, then: Code) -> Code {
     let field = match ty {
         Ty::Duo => rng.pick(&["first", "second", "second"]),
@@ -405,8 +374,7 @@ fn read_back(rng: &mut impl Choices, ty: Ty, local: &str, then: Code) -> Code {
     .trapping()
 }
 
-/// A field argument of an `Option` type: sometimes a bare `None`, which only
-/// checks where the field gives it its type.
+/// A field argument of an `Option` type: sometimes a bare `None`, which only checks where the field types it.
 fn optional(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
     if rng.below(3) == 0 {
         Code::text("None")
@@ -415,11 +383,9 @@ fn optional(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code
     }
 }
 
-/// An expression of exactly this type. Type-first, so the program compiles by
-/// construction rather than by luck.
+/// An expression of exactly this type, so the program compiles by construction.
 fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
     // A name already in scope, sometimes, when one of the right type exists.
-    // Reading a binding is the whole reason to have written it.
     let of_type: Vec<&String> = scope
         .names
         .iter()
@@ -429,8 +395,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
     if !of_type.is_empty() && rng.below(3) == 0 {
         return Code::local(of_type[rng.below(of_type.len())], ty);
     }
-    // Leaves only, past the bound: the tree has to end somewhere, and a
-    // generator with no floor writes programs nothing can hold.
+    // Leaves only, past the bound, so generation ends.
     let leaf = depth == 0;
     match ty {
         Ty::Int => {
@@ -469,8 +434,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                     ],
                 )
                 .trapping(),
-                // Division and remainder trap on zero, which is where two
-                // backends most easily disagree.
+                // Division and remainder trap on zero, where two backends most easily disagree.
                 4 => fill(
                     "({} / {})",
                     vec![
@@ -488,13 +452,9 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                 )
                 .trapping(),
                 6 => fill("{}.len()", vec![expr(rng, Ty::Ints, depth - 1, scope)]),
-                // A field, and a match over every variant: the two ways an Int
-                // comes out of a declared type.
+                // The two ways an Int comes out of a declared type: a field, and a match over every variant.
                 9 => fill("{}.a", vec![expr(rng, Ty::Rec, depth - 1, scope)]),
-                // A call to a function written in Wizzy, and one taking a
-                // closure, which is the position `check::escape` decides
-                // about. `apply` only calls its parameter, so the closure is
-                // non-escaping and may capture.
+                // A closure argument is the position `check::escape` decides; `apply` only calls it, so it may capture.
                 11 => fill("twice({})", vec![expr(rng, Ty::Int, depth - 1, scope)]).trapping(),
                 12 => {
                     let n = Code::local("n", Ty::Int);
@@ -509,11 +469,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                     )
                     .trapping()
                 }
-                // The same call the other way round: `a.f(b)` *is* `f(a, b)`,
-                // so both spellings have to reach the same code. Parenthesised,
-                // because postfix binds tighter than a prefix `-`: `-1.twice()`
-                // is `-(1.twice())`, which puts a negative literal's magnitude
-                // out of range.
+                // Parenthesised: `-1.twice()` is `-(1.twice())`, which puts a negative literal's magnitude out of range.
                 13 => fill("({}).twice()", vec![expr(rng, Ty::Int, depth - 1, scope)]).trapping(),
                 10 => {
                     let x = Code::local("x", Ty::Int);
@@ -545,8 +501,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                         expr(rng, Ty::Int, depth - 1, scope),
                     ],
                 ),
-                // The recursive shapes, read back: recursive helpers, a field,
-                // and a match over each shape whose arm reads the payload.
+                // The recursive shapes, read back.
                 14 => fill(
                     "depth_of({})",
                     vec![expr(rng, Ty::PairOpt, depth - 1, scope)],
@@ -730,7 +685,6 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                         expr(rng, Ty::Ints, depth - 1, scope),
                     ],
                 ),
-                // An `Option` field against `None`, and trees against trees.
                 9..=11 => fill(
                     "({} {} None)",
                     vec![
@@ -762,10 +716,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                 0 => Code::text(format!("\"{}\"", rng.pick(&["a", "", "x y", "\\n", "{{"]))),
                 1 => fill("\"<{{{}}}>\"", vec![expr(rng, Ty::Int, depth - 1, scope)]),
                 2 => fill("\"<{{{}}}>\"", vec![expr(rng, Ty::Float, depth - 1, scope)]),
-                // A hole holding something that takes its own lines everywhere
-                // else. A string cannot hold a newline, so these are where the
-                // formatter has to find another way to say it, and where it
-                // once said something that did not parse.
+                // A string cannot hold a newline, so these holes are where the formatter has to find another layout.
                 3 => fill(
                     "\"<{{match {} {{ 0 => {}, _ => {} }}}}>\"",
                     vec![
@@ -775,9 +726,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                     ],
                 ),
                 4 => fill("label({})", vec![expr(rng, Ty::Rec, depth - 1, scope)]),
-                // Rendering a declared value is what `render_debug` is for, and
-                // the two backends share it, so what this catches is a
-                // disagreement about the value that reaches it.
+                // The backends share `render_debug`, so this catches a disagreement about the value that reaches it.
                 5 => fill(
                     "\"<{{{}}}|{{{}}}>\"",
                     vec![
@@ -845,8 +794,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
                 }
             }
         }
-        // A bare `None` has no type of its own, so a leaf `Option` is a
-        // projection or a call that answers one, never `None` alone.
+        // A bare `None` has no type of its own, so a leaf `Option` is a projection or a call that answers one.
         Ty::Pair => match form(rng, leaf, 6, &[4, 5], scope) {
             0 => fill("tree({})", vec![small(rng)]),
             1 => fill("tree({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
@@ -990,8 +938,7 @@ pub(crate) fn leaf(ty: Ty) -> Code {
     )
 }
 
-/// A `print` of a generated expression of any type over these bindings of
-/// `main`: the last statement of every program, and what a dead branch holds.
+/// A `print` of any type's expression over these bindings of `main`: every program's last statement and a dead branch.
 pub(crate) fn print_any(rng: &mut impl Choices, names: &[(String, Ty)]) -> Code {
     let ty = ANY[rng.below(ANY.len())];
     let scope = Scope {
@@ -1001,8 +948,7 @@ pub(crate) fn print_any(rng: &mut impl Choices, names: &[(String, Ty)]) -> Code 
     fill("    print(\"{{{}}}\")\n", vec![expr(rng, ty, 3, &scope)])
 }
 
-/// A program from pieces: the declarations every one of them shares, the
-/// generated functions, and a `main` holding the statements.
+/// A program from pieces: the shared declarations, the generated functions, and a `main` of the statements.
 pub(crate) fn assemble(pieces: &[Piece]) -> String {
     let mut out = String::from(PRELUDE);
     out.push('\n');
@@ -1022,11 +968,7 @@ pub(crate) fn assemble(pieces: &[Piece]) -> String {
     out
 }
 
-/// The pieces of one program, in order.
-///
-/// A list rather than a string because that is what the shrinker takes apart:
-/// a failure that arrives as a whole program is a puzzle, and the same failure
-/// with everything irrelevant deleted is a bug report.
+/// The pieces of one program, in order, because pieces are what the shrinker takes apart.
 pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
     let mut out = Vec::new();
     let mut scope = Scope {
@@ -1036,7 +978,6 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
     let mut functions = 0;
     for _ in 0..(2 + rng.below(5)) {
         match rng.below(11) {
-            // A binding, which later statements may read.
             0 | 1 => {
                 let ty = ANY[rng.below(ANY.len())];
                 let name = format!("v{}", scope.names.len());
@@ -1052,8 +993,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 });
                 scope.names.push((name, ty));
             }
-            // A counted loop accumulating into a `var`, which is the shape
-            // both backends compile most differently.
+            // A counted loop accumulating into a `var`, the shape both backends compile most differently.
             2 => {
                 let name = format!("v{}", scope.names.len());
                 let bound = rng.below(4);
@@ -1074,11 +1014,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 ));
                 scope.names.push((name, Ty::Int));
             }
-            // An `inout` call: `f(&x)` moves `x` out of its place, runs, and
-            // writes the result back, so nothing else in the call may touch it.
-            // The place is a name nothing has bound yet, and the argument is
-            // generated before it enters scope, so the exclusivity rule holds
-            // by construction rather than by filtering afterwards.
+            // An `inout` call on an unbound place, its argument generated first, so exclusivity holds by construction.
             5 => {
                 let name = format!("v{}", scope.names.len());
                 let code = fill_named(
@@ -1094,11 +1030,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 ));
                 scope.names.push((name, Ty::Int));
             }
-            // A copy, mutated, with both printed. Value semantics is the
-            // language's central promise (a mutation is never visible through
-            // another variable) and it is where an ownership-threading VM and
-            // a tree-walker most easily part company: one may reuse a buffer in
-            // place where the other copies.
+            // A copy, mutated, with both printed: an ownership-threading VM may reuse a buffer the tree walker copies.
             4 => {
                 let original = format!("v{}", scope.names.len());
                 let copy = format!("v{}", scope.names.len() + 1);
@@ -1118,8 +1050,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 scope.names.push((original, Ty::Rec));
                 scope.names.push((copy, Ty::Rec));
             }
-            // An `if` statement, so a branch that is not taken is compiled
-            // and not run.
+            // An `if` statement, so a branch not taken is compiled and not run.
             3 => {
                 let code = fill(
                     "    if {} {{\n        print({})\n    }} else {{\n        print({})\n    }}\n",
@@ -1131,8 +1062,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 );
                 out.push(Piece::statement_of(code, Vec::new(), true));
             }
-            // A loop that builds a shape and reads it back each iteration, so
-            // projections land in registers the previous iteration used.
+            // A loop rebuilding a shape each iteration, so projections land in registers the previous iteration used.
             8 => {
                 let at = scope.names.len();
                 let (name, index, local) = (format!("v{at}"), format!("i{at}"), format!("w{at}"));
@@ -1162,8 +1092,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 ));
                 scope.names.push((name, Ty::Int));
             }
-            // Functions beside `main`, half of them kept to what native code
-            // calls directly, and a call from `main`.
+            // Functions beside `main`, half kept to what native code calls directly, and a call from `main`.
             9 | 10 => {
                 let name = format!("f{functions}");
                 functions += 1;
@@ -1242,12 +1171,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
     out
 }
 
-/// A program that parses and checks, or why it does not.
-///
-/// Fallible because the shrinker asks about programs the generator did not
-/// write: deleting a statement can leave a name unbound, and a candidate that
-/// no longer compiles is one the shrinker must reject rather than one the test
-/// should die on.
+/// A program that parses and checks, or why not: the shrinker must reject a candidate that no longer compiles.
 fn front(source: String) -> Result<(Vec<project::ModuleData>, wizc::check::Checked), String> {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source).unwrap(),
@@ -1261,10 +1185,7 @@ fn front(source: String) -> Result<(Vec<project::ModuleData>, wizc::check::Check
     }
     let checked = project::check_modules(&modules, 0).unwrap();
     for tables in checked.module_tables() {
-        // Errors only. A warning says the program is unfinished, not that
-        // it does not check, and a generator that binds a name it then
-        // chooses not to read has written an unfinished program, which
-        // still runs and is still worth running on both backends.
+        // Errors only: a program with a warning is unfinished, and it still runs on both backends.
         let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
             .diagnostics
             .iter()
@@ -1337,8 +1258,7 @@ fn native_runs(
                 let mut machine = vm::Vm::new_native(&program, checked, &mut driver, &native)
                     .map_err(|error| error.to_string())?;
                 wizc::native::reset_transitions();
-                // A host panic under native execution is an answer the
-                // shrinker can compare, not the end of the run.
+                // A host panic under native execution is an answer the shrinker can compare.
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     machine.call_named_fn(main)
                 }))
@@ -1377,7 +1297,7 @@ fn native_runs(
     Ok(((bytecode, native), admission))
 }
 
-/// Runs one program on both backends, or says why it never ran.
+/// One program's run on both backends, or why it never ran.
 pub(crate) fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
@@ -1389,7 +1309,7 @@ pub(crate) fn outcome(source: &str) -> Result<Ran, String> {
     .expect("the compiler thread finishes")
 }
 
-/// Runs one program on the VM and on the VM with native code.
+/// One program's run on the VM and on the VM with native code.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn native_outcome(source: &str) -> Result<NativeRan, String> {
     let source = source.to_string();
@@ -1402,8 +1322,7 @@ pub(crate) fn native_outcome(source: &str) -> Result<NativeRan, String> {
     .expect("the compiler thread finishes")
 }
 
-/// Runs one program, checked once, on the tree walker, the VM and the VM with
-/// native code.
+/// One program, checked once, run on the tree walker, the VM and the VM with native code.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission), String> {
     let source = source.to_string();
@@ -1418,8 +1337,7 @@ pub(crate) fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission),
     .expect("the compiler thread finishes")
 }
 
-/// The same, for a program the generator wrote, where anything but a run is
-/// a generator bug and the test says so rather than skipping it.
+/// `outcome` for a program the generator wrote, where anything but a run is a generator bug.
 pub(crate) fn both(source: &str) -> Ran {
     outcome(source).unwrap_or_else(|why| panic!("the generator wrote a program that {why}"))
 }
@@ -1437,15 +1355,13 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
         .or_else(|| payload.downcast_ref::<String>().cloned())
 }
 
-/// `check` for every seed on `available_parallelism` threads, answered in
-/// seed order; a failure is the one a sequential run would report.
+/// `check` for every seed on every available thread, in seed order; a failure is the one a sequential run reports.
 pub(crate) fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
     let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     per_seed_on(workers, seeds, check)
 }
 
-/// The earliest failing seed is raised again last; no seed after a known
-/// failure starts.
+/// The earliest failing seed is raised again last; no seed after a known failure starts.
 pub(crate) fn per_seed_on<T: Send>(
     workers: usize,
     seeds: &[u64],

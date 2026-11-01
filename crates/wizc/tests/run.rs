@@ -20,7 +20,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
 
-/// Checks and runs `fn main()`; returns (run result, captured stdout).
+/// The run result and captured stdout of `fn main()`.
 fn run_on_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
     std::thread::spawn(move || {
         let refs: Vec<(&str, &str)> = sources
@@ -97,7 +97,6 @@ fn run_panics(source: &str) -> String {
     }
 }
 
-/// Every `.wzi` in one example directory, sorted.
 fn corpus(version: &str) -> Vec<std::path::PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
@@ -112,7 +111,6 @@ fn corpus(version: &str) -> Vec<std::path::PathBuf> {
     paths
 }
 
-/// Every example runs, and its output matches the recorded one byte for byte.
 fn run_to_golden(version: &str, golden_subdir: &str) {
     let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
@@ -128,8 +126,7 @@ fn run_to_golden(version: &str, golden_subdir: &str) {
         let sources = vec![(stem.clone(), source)];
         let args = vec![format!("{stem}.wzi")];
         let (result, out) = run_modules(sources.clone(), args.clone());
-        // The tree-walker is v0.1's reference backend: where it says a program
-        // needs the VM, the VM is what produces the golden.
+        // The tree walker is v0.1's reference backend: where it says a program needs the VM, the VM decides.
         let (result, out) = match &result {
             Err(panic) if panic.contains(interp::VM_ONLY) => run_on_vm(sources, args),
             _ => (result, out),
@@ -141,7 +138,7 @@ fn run_to_golden(version: &str, golden_subdir: &str) {
     }
 }
 
-/// Every test block in a corpus passes; returns how many ran.
+/// How many test blocks a corpus ran, every one of them passing.
 fn corpus_test_blocks(version: &str) -> usize {
     let mut total = 0;
     for path in corpus(version) {
@@ -344,13 +341,7 @@ fn map_iteration_is_insertion_ordered() {
     assert_eq!(out, "bca\n");
 }
 
-/// `inout` is call-by-value-result, and "result" means every way out.
-///
-/// [spec/05](../../../docs/spec/05-functions.md) now says so: the copy goes
-/// back when the callee returns, whether that return carries an `Err`, comes
-/// from an early `return`, or falls off the end. A write-back conditional on
-/// how a function ended would make `inout` a reference in the easy case and
-/// something else in the hard one.
+/// [spec/05](../../../docs/spec/05-functions.md): the copy goes back however the callee returned.
 #[test]
 fn inout_writes_back_on_every_way_out() {
     let out = run_ok(include_str!(
@@ -359,12 +350,7 @@ fn inout_writes_back_on_every_way_out() {
     assert_eq!(out, "1 Err(\"no\") 2 7 3\n");
 }
 
-/// What every format spec actually renders, on both backends.
-///
-/// [spec/08](../../../docs/spec/08-strings.md) gives the grammar and a table of
-/// meanings; this is the table run rather than read. Negative hex is here
-/// because it is the one the spec had to choose: sign-magnitude, since `Int` is
-/// one 64-bit type and a two's-complement rendering states a width nobody wrote.
+/// [spec/08](../../../docs/spec/08-strings.md): negative hex is sign-magnitude, as `Int` states no width.
 #[test]
 fn every_format_spec_renders_what_the_table_says() {
     let out = run_ok(include_str!(

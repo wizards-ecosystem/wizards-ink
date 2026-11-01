@@ -234,8 +234,6 @@ fn field_rename_expands_construction_and_pattern_shorthand() {
     assert!(models.contains("user.key"), "{models}");
 }
 
-/// A labeled payload field is one identity across its declaration, every
-/// construction label, and every pattern label, shorthand expanded.
 #[test]
 fn variant_field_rename_expands_construction_and_pattern_shorthand() {
     let root = scratch(
@@ -276,8 +274,6 @@ fn variant_field_rename_expands_construction_and_pattern_shorthand() {
     );
 }
 
-/// A field rename reaches a struct update's replacement labels, expands its
-/// shorthand, and leaves the base alone.
 #[test]
 fn field_rename_reaches_struct_update_replacements() {
     let root = scratch(
@@ -507,10 +503,7 @@ fn import_binding_and_module_renames_are_distinct_transactions() {
     assert!(module_change.renames[0].new_file.ends_with("entities.wzi"));
 }
 
-/// An implicit binding renames like a written one: renaming it writes the
-/// `as` it now needs, renaming a written alias back to the segment it repeats
-/// removes the clause, and a module or type rename carries every implicit
-/// binding of it along with its uses ([ADR-0136]).
+/// [ADR-0136]: a rename writes the `as` it now needs and removes one that repeats the segment.
 #[test]
 fn implicit_import_bindings_rename_like_written_ones() {
     let root = implicit_project(include_str!(
@@ -558,8 +551,6 @@ fn implicit_import_bindings_rename_like_written_ones() {
     assert!(main.contains("Figure.Square(3)"), "{main}");
 }
 
-/// A module rename that would make an implicit binding collide is refused,
-/// and the refusal names the collision.
 #[test]
 fn a_module_rename_refuses_to_collide_an_implicit_binding() {
     let root = implicit_project(include_str!(

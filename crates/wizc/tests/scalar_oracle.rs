@@ -232,8 +232,7 @@ struct Vectors {
     cases: Vec<Case>,
 }
 
-/// One fixed-width domain as the host computes it. Every expectation below
-/// comes from the host's own integer types, not from the compiler.
+/// One fixed-width domain as the host computes it: every expectation below comes from the host's own integer types.
 trait Domain: Copy + fmt::Display + PartialOrd + Ord + 'static {
     const NAME: &'static str;
     const SIGNED: bool;
@@ -383,8 +382,7 @@ fn shown<T: fmt::Display>(value: Option<T>) -> String {
     }
 }
 
-/// The probe program for one domain, and the lines it must print, at every
-/// pair of boundary samples.
+/// The probe program for one domain, and the lines it must print, at every pair of boundary samples.
 fn domain_probe<T: Domain>() -> (String, String) {
     let name = T::NAME;
     let conversions: Vec<String> = CHECKED_NAMES
@@ -531,9 +529,7 @@ fn domain_traps<T: Domain>() {
     );
 }
 
-/// Fixed widths of at most 64 bits are complete native functions; a result
-/// outside the domain, a zero divisor or a count outside the width returns the
-/// instruction to the VM rather than an answer.
+/// Complete native functions to 64 bits; an out-of-domain result, zero divisor or wide count returns to the VM.
 #[cfg(not(target_family = "wasm"))]
 fn native_fixed<T: Domain>() {
     use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
@@ -695,8 +691,7 @@ fn complete_native_functions_match_independent_integer_vectors() {
     }
 }
 
-/// The bit operators on `Int` compile into complete native functions, and
-/// the native answers are the host's.
+/// The native answers are the host's.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn int_bit_operators_are_complete_native_functions_with_host_answers() {
@@ -769,9 +764,6 @@ fn int_bit_operators_are_complete_native_functions_with_host_answers() {
     }
 }
 
-/// Fixed-width values live in every place an `Int` does: fields, payloads,
-/// patterns, map keys, set elements, sorted lists, generic arguments,
-/// closures, heaps, options and format specs.
 #[test]
 fn fixed_width_values_move_like_int_on_every_backend() {
     backends::assert_everywhere(
@@ -805,8 +797,6 @@ fn wide_integers_match_and_update_in_place_on_every_backend() {
     );
 }
 
-/// A module-level value computes in its annotated domain when it is first
-/// read, and traps there like any other arithmetic.
 #[test]
 fn module_values_compute_in_their_domain_on_every_backend() {
     backends::assert_everywhere(

@@ -1,10 +1,4 @@
-//! A broken file is still a file the compiler has answers about.
-//!
-//! [ADR-0029](../../../docs/decisions/0029-marked-core.md) says errors are
-//! marks, not walls. Two things had grown that contradicted it: the semantic
-//! half of a file's diagnostics was thrown away whenever the syntactic half
-//! was non-empty, and malformed current loop syntax used to stop the rest of
-//! a file from making sense.
+//! A broken file is still a file the compiler has answers about ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
 
 use wizc::api::Session;
 use wizc::syntax;
@@ -131,8 +125,7 @@ fn do_has_no_loop_to_recover_into() {
     assert!(found.contains(&"no-do-while"), "{found:?}");
 }
 
-/// Each construct G-055 keeps out of the language is one diagnostic where it
-/// is written, and the program around it checks without a follow-on error.
+/// The constructs G-055 keeps out of the language.
 #[test]
 fn closed_syntax_is_refused_once_and_the_rest_still_checks() {
     for (source, expected) in [
@@ -192,15 +185,13 @@ fn nesting_within_the_limit_is_fine() {
 
 #[test]
 fn nesting_past_the_limit_is_one_diagnostic() {
-    // Not two: the construct is skipped whole, so the list that contained it
-    // is not then reported as a type nobody can infer.
+    // One, because the construct is skipped whole and its list is not reported as a type nobody can infer.
     assert_eq!(codes(&deep(300)), vec!["nesting-limit"]);
 }
 
 #[test]
 fn nesting_past_the_limit_does_not_hang() {
-    // Twelve thousand levels used to be quadratic in the parser and cubic in
-    // the checker; doubling the depth must now stay within linear work.
+    // Doubling the depth stays within linear work, in the parser and in the checker.
     let (single, double) = (refusal_work(12_000), refusal_work(24_000));
     assert!(
         single < double && double < 3 * single,
@@ -218,9 +209,6 @@ fn an_item_after_an_over_deep_one_is_still_checked() {
 
 #[test]
 fn an_unreadable_character_does_not_invent_a_missing_argument() {
-    // The lexer used to drop what it could not read, so `f(1, @)` reached the
-    // checker as `f(1)` and the reader was told they had forgotten an
-    // argument they had written.
     let found = codes(include_str!(
         "fixtures/embedded/syntax-errors/resilience/an_unreadable_character_does_not_invent_a_missing_argument-01.wzi"
     ));
@@ -239,23 +227,13 @@ fn an_unreadable_character_in_a_list_is_one_diagnostic() {
 
 #[test]
 fn a_file_with_an_unreadable_character_is_not_formatted() {
-    // The formatter re-emits a program from its tree, so it declines a file
-    // it cannot read rather than printing one with a hole where the token
-    // was. (That the tree itself keeps the token is checked in the parser.)
+    // The formatter re-emits from its tree, so it declines a file it cannot read.
     let source = include_str!(
         "fixtures/embedded/syntax-errors/resilience/a_file_with_an_unreadable_character_is_not_formatted-01.wzi"
     );
     assert!(wizc::fmt::format(source).is_err());
 }
 
-/// A reserved word where a name goes is one diagnostic, at each place it is
-/// written.
-///
-/// The parser only noticed reserved words where an *expression* goes, so a
-/// field called `where` produced "expected an identifier": about a word that
-/// plainly is one, and then several more complaints as the construct fell
-/// apart around it. It now says which word and why, takes it as the name it
-/// was meant to be, and the rest of the program elaborates.
 #[test]
 fn a_reserved_word_where_a_name_goes_is_reported_once() {
     let found = codes(include_str!(
@@ -270,8 +248,7 @@ fn a_reserved_word_where_a_name_goes_is_reported_once() {
 
 #[test]
 fn a_reserved_word_can_be_read_and_written() {
-    // Five occurrences, five diagnostics. The body used to split in two at
-    // `where + 1`, which added a type error about a function that is fine.
+    // Five occurrences, five diagnostics: `where + 1` does not split the body.
     let found = codes(include_str!(
         "fixtures/embedded/syntax-errors/resilience/a_reserved_word_can_be_read_and_written-01.wzi"
     ));
@@ -304,12 +281,6 @@ fn a_loop_keyword_is_still_not_a_name() {
     );
 }
 
-/// A reserved word is a name in every position a name can go.
-///
-/// It was one in some and not in others, so the same word cost one diagnostic
-/// as a field and several as a loop binding: `for spec in xs` went down the
-/// *condition* branch, and `for (spec, b) in pairs` destructured a one-element
-/// tuple because the binding vanished from the pattern.
 #[test]
 fn a_reserved_word_is_a_name_in_every_position() {
     for source in [
@@ -328,12 +299,7 @@ fn a_reserved_word_is_a_name_in_every_position() {
     }
 }
 
-/// A reserved word is not an undefined name.
-///
-/// The parser says the word is reserved; name resolution said `cannot find`
-/// about the same word, which is a mistake the author did not make, and an
-/// unknown name stops effect checking, so the invented diagnostic hid a real
-/// one.
+/// An unknown name stops effect checking, so inventing one would hide a real diagnostic.
 #[test]
 fn a_reserved_word_does_not_become_an_unknown_name() {
     let found = codes(include_str!(
@@ -344,14 +310,7 @@ fn a_reserved_word_does_not_become_an_unknown_name() {
     assert!(!found.contains(&"unknown-name"), "{found:?}");
 }
 
-/// A chain is nesting too.
-///
-/// `a + b + c` leans left and is built by a loop rather than by recursion, so
-/// the depth counter never saw it, while every pass after the parser walks
-/// the tree the way the parser did not. Four hundred thousand terms
-/// overflowed the stack with no diagnostic at all, which is the one outcome
-/// the bound exists to prevent. So does a long `else if`, which recursed
-/// straight back into itself.
+/// `a + b + c` leans left and is built by a loop, and a long `else if` recurses into itself.
 #[test]
 fn a_chain_is_nesting_too() {
     let long: String = std::iter::repeat_n("1", 4000)
@@ -410,13 +369,7 @@ fn a_chain_a_person_might_write_is_fine() {
     );
 }
 
-/// The nesting bound is a bound on tree depth, and tree depth is one number.
-///
-/// It used to be two: recursive descent counted its own frames, and the Pratt
-/// loop counted chain links separately, each bounded at the same limit. Their
-/// product was legal: 250 chained links inside 200 nested parens is a tree
-/// 50,455 deep, and every pass after the parser walked it off the end of the
-/// stack, with no diagnostic at all. Both now count into the same place.
+/// 250 chained links inside 200 nested parens is a tree 50,455 deep, so both axes count as one depth.
 #[test]
 fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
     let mut expr = String::from("a");
@@ -446,8 +399,6 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
             codes.contains(&"nesting-limit"),
             "no bound was reported: {codes:?}"
         );
-        // One breach, one sentence. It used to be followed by 113 more, every
-        // one of them asking for a closing paren.
         assert_eq!(
             codes.iter().filter(|c| **c == "nesting-limit").count(),
             1,
@@ -455,7 +406,7 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
         );
         assert!(codes.len() < 5, "{} diagnostics: {codes:?}", codes.len());
 
-        // And every later pass survives the tree it produced.
+        // Every later pass survives the tree it produced.
         let lowered = lower::lower(&text).unwrap();
         let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         assert_eq!(parsed.tree.reconstruct(&lexed, &text), text);
@@ -464,8 +415,6 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
     .expect("the compiler thread finishes");
 }
 
-/// A statement that nests too deep says so once, and says nothing about the
-/// next one.
 #[test]
 fn a_statement_after_a_deep_one_is_still_read() {
     let deep = format!("{}1{}", "(".repeat(400), ")".repeat(400));
@@ -497,15 +446,10 @@ fn a_statement_after_a_deep_one_is_still_read() {
     .expect("the compiler thread finishes");
 }
 
-/// One refusal is one sentence.
-///
-/// Each of these produced several, because the parser took the token it
-/// objected to and then read the rest of the construct as if it were Wizzy.
 #[test]
 fn one_mistake_is_reported_once() {
     for (source, code) in [
-        // `trait Foo { .. }` used to give `reserved-word`, then a missing
-        // newline for `Foo {`, then a bad item for the closing brace.
+        // `trait Foo { .. }`: only `reserved-word`, no missing newline for `Foo {`, no bad item for the brace.
         (
             include_str!(
                 "fixtures/embedded/syntax-errors/resilience/one_mistake_is_reported_once-01.wzi"
@@ -518,8 +462,7 @@ fn one_mistake_is_reported_once() {
             ),
             "no-user-traits",
         ),
-        // `List<>` used to give `expected-type` and then `expected >`,
-        // because reading `>` as a type consumed the closer.
+        // `List<>`: reading `>` as a type would consume the closer and add `expected >`.
         (
             include_str!(
                 "fixtures/embedded/programs/resilience/one_mistake_is_reported_once-03.wzi"
@@ -546,10 +489,6 @@ fn one_mistake_is_reported_once() {
     }
 }
 
-/// An unresolved callee is a mark, not a wall.
-///
-/// `g(1, zzz)` reported only the missing `g`, so deleting the whole call
-/// produced exactly the same diagnostics: the arguments contributed nothing.
 /// ADR-0029: the tree elaborates.
 #[test]
 fn the_arguments_of_an_unknown_call_are_still_checked() {
@@ -570,13 +509,7 @@ fn the_arguments_of_an_unknown_call_are_still_checked() {
     );
 }
 
-/// `else` on its own line is one mistake with one name.
-///
-/// It used to be four diagnostics, none of them naming `else`: the `if` lost
-/// its else branch and was blamed for producing no value, the else body was
-/// swallowed by statement recovery, and the closing brace of the function was
-/// reparented to the module. spec/01 does not continue a line onto an `else`,
-/// so it is an error, but refusing to read it is what turned one into four.
+/// spec/01 does not continue a line onto an `else`, so it is an error, and reading it keeps it one.
 #[test]
 fn an_else_on_its_own_line_is_read_anyway() {
     let source = include_str!(
@@ -597,14 +530,13 @@ fn an_else_on_its_own_line_is_read_anyway() {
                 .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
         )
         .collect();
-    // The mistake, and the real error inside the branch it used to swallow.
+    // The mistake, and the real error inside the branch.
     assert_eq!(
         codes,
         vec!["else-on-its-own-line", "unknown-name"],
         "{codes:?}"
     );
 
-    // And the fix-it joins the lines.
     let fix = parsed.diagnostics[0].fixits.first().expect("a fix-it");
     let edit = fix.edits.first().expect("an edit");
     let mut fixed = source.to_string();
@@ -620,13 +552,7 @@ fn an_else_on_its_own_line_is_read_anyway() {
     );
 }
 
-/// An item the parser could not name still has a body, and that body still has
-/// mistakes in it worth reporting.
-///
-/// Every unnamed item was dropped whole, so `fn (a: Int) { let b = zzz }`
-/// reported only the missing name: a half-typed item is the common case while
-/// someone is typing, and nothing inside one was ever checked. ADR-0029: the
-/// tree elaborates.
+/// ADR-0029: the tree elaborates.
 #[test]
 fn an_item_with_no_name_still_has_its_body_checked() {
     for source in [
@@ -656,8 +582,7 @@ fn an_item_with_no_name_still_has_its_body_checked() {
         );
     }
 
-    // Two of them are not duplicates of each other: the name each is registered
-    // under is where its missing name would have been.
+    // Two are not duplicates: each is registered under where its missing name would have been.
     let source = include_str!(
         "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-05.wzi"
     );
@@ -672,7 +597,6 @@ fn an_item_with_no_name_still_has_its_body_checked() {
     assert_eq!(codes.iter().filter(|c| **c == "unknown-name").count(), 2);
 }
 
-/// And nothing can refer to it, or be told to.
 #[test]
 fn an_unnamed_item_is_not_offered_as_a_name() {
     let source = include_str!(
@@ -693,10 +617,7 @@ fn an_unnamed_item_is_not_offered_as_a_name() {
     }
 }
 
-/// One mistake, one diagnostic. A statement the parser had to cut short did
-/// not deliberately discard its value, so `unused-result` about it is the
-/// vaguer of the two, and it sorts one column ahead of the cause, so it was
-/// also the first thing read.
+/// A cut-short statement did not discard its value, and `unused-result` sorts ahead of the cause.
 #[test]
 fn junk_that_ends_a_statement_is_the_whole_complaint() {
     for (source, cause) in [
@@ -730,8 +651,6 @@ fn junk_that_ends_a_statement_is_the_whole_complaint() {
     }
 }
 
-/// The statement's own errors are not what is withheld: only the claim that
-/// its value was thrown away.
 #[test]
 fn a_cut_short_statement_still_reports_what_is_wrong_inside_it() {
     let found = codes(include_str!(
@@ -742,9 +661,7 @@ fn a_cut_short_statement_still_reports_what_is_wrong_inside_it() {
     assert!(!found.contains(&"unused-result"), "{found:?}");
 }
 
-/// `_` takes no arguments, and the names written inside a pair the author did
-/// write anyway still bind. Reporting the refusal and then `cannot find x`
-/// about `x` is a cascade about a mistake nobody made.
+/// `cannot find x` about `x` would be a cascade about a mistake nobody made.
 #[test]
 fn a_wildcard_written_with_arguments_still_binds_them() {
     let found = codes(include_str!(
@@ -753,8 +670,6 @@ fn a_wildcard_written_with_arguments_still_binds_them() {
     assert_eq!(found, vec!["wildcard-args"], "{found:?}");
 }
 
-/// Including a name nested inside one, which is where a `cannot find` would
-/// otherwise land furthest from the diagnostic that caused it.
 #[test]
 fn a_name_nested_in_a_refused_wildcard_binds_too() {
     let found = codes(include_str!(
@@ -763,9 +678,7 @@ fn a_name_nested_in_a_refused_wildcard_binds_too() {
     assert_eq!(found, vec!["wildcard-args"], "{found:?}");
 }
 
-/// A name is reported unused on the evidence that nothing mentions it, and a
-/// body holding something the compiler could not read is not that evidence:
-/// the mention may be exactly what did not parse.
+/// The mention may be exactly what did not parse, so such a body is no evidence nothing mentions a name.
 #[test]
 fn a_body_that_did_not_parse_reports_no_unused_bindings() {
     let found = codes(include_str!(
@@ -775,9 +688,7 @@ fn a_body_that_did_not_parse_reports_no_unused_bindings() {
     assert!(!found.is_empty(), "the body has to have failed to parse");
 }
 
-/// And a name bound with nothing known about it was put in scope by the
-/// compiler so the body would not report a name the author did write, whether
-/// it is a binding at all is what was not known.
+/// The compiler bound a name with nothing known about it, so whether it is a binding is not known.
 #[test]
 fn a_marked_binding_is_not_reported_unused() {
     let found = codes(include_str!(
@@ -786,7 +697,6 @@ fn a_marked_binding_is_not_reported_unused() {
     assert_eq!(found, vec!["unknown-name"], "{found:?}");
 }
 
-/// The warning itself is untouched where the body reads clean.
 #[test]
 fn a_name_nothing_mentions_is_still_reported() {
     let found = codes(include_str!(
@@ -810,7 +720,6 @@ fn a_keyless_map_entry_does_not_eat_the_rest_of_the_file() {
     let nested = include_str!(
         "fixtures/embedded/syntax-errors/resilience/a_keyless_map_entry_does_not_eat_the_rest_of_the_file-02.wzi"
     );
-    // One syntax error, not a stray-bracket cascade behind it.
     assert_eq!(
         syntax::parse(nested)
             .unwrap()

@@ -56,7 +56,6 @@ fn rejects(source: &str, code: &str) {
     );
 }
 
-/// Runs `main` and returns its output.
 fn run(source: &str) -> String {
     std::thread::spawn({
         let source = source.to_string();
@@ -97,8 +96,7 @@ fn group(main: &str, modules: &[(&str, &str)]) -> Vec<project::ModuleData> {
     loaded
 }
 
-/// Runs `main` on the tree walker, the VM, and the VM with its native tier,
-/// requires one answer from all three, and returns it.
+/// The one answer `main` gives on the tree walker, the VM, and the VM with its native tier.
 fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
     run_attributed(main, modules).0
 }
@@ -170,8 +168,7 @@ fn run_attributed(
     .expect("no panic")
 }
 
-/// The diagnostics `main` draws with the named modules beside it, each
-/// module's in order, and what each says.
+/// The diagnostics `main` draws with the named modules beside it, each module's in order.
 fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)> {
     let loaded = project::with_prelude(group(main, modules)).unwrap();
     let checked = project::check_modules(&loaded, 0).unwrap();
@@ -183,7 +180,7 @@ fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)>
         .collect()
 }
 
-/// Requires one refusal, with its code and a phrase of its message.
+/// One refusal, with its code and a phrase of its message.
 fn refused_once(main: &str, modules: &[(&str, &str)], code: &str, says: &str) {
     let found = refusals(main, modules);
     assert_eq!(found.len(), 1, "{found:?}");
@@ -191,8 +188,6 @@ fn refused_once(main: &str, modules: &[(&str, &str)], code: &str, says: &str) {
     assert!(found[0].1.contains(says), "{}", found[0].1);
 }
 
-/// Runs every `test` block on the tree walker and on the VM, each of which
-/// must pass.
 fn tests_pass_everywhere(main: &str) {
     let main = main.to_string();
     std::thread::spawn(move || {
@@ -214,8 +209,7 @@ fn tests_pass_everywhere(main: &str) {
     .expect("no panic");
 }
 
-/// Every diagnostic a single-module program draws: syntax, lowering and
-/// checking alike.
+/// Every diagnostic of a single-module program: syntax, lowering and checking alike.
 fn all_refusals(main: &str) -> Vec<(&'static str, String)> {
     let module = project::analyze_source("main", "main.wzi", main.to_string()).unwrap();
     let mut found: Vec<_> = module
@@ -227,8 +221,7 @@ fn all_refusals(main: &str) -> Vec<(&'static str, String)> {
     found
 }
 
-/// The exit code, failure and output of `source` on the tree walker, the VM
-/// and the native tier, each run under `profile`.
+/// The exit code, failure and output of `source` on every backend, each run under `profile`.
 fn outcomes_everywhere(
     source: &'static str,
     profile: wizc::execution::ExecutionProfile,
@@ -300,8 +293,7 @@ fn outcomes_everywhere(
     .expect("no panic")
 }
 
-/// The checks shared by the converting-`try` resource programs, whose
-/// cleanup records into a channel, which the tree walker refuses to run.
+/// The checks the converting-`try` programs share, whose cleanup records into a channel the tree walker refuses.
 fn conversion_outcomes(source: &'static str, code: u8, stdout: &str) -> Vec<BackendOutcome> {
     let outcomes = outcomes_everywhere(source, wizc::execution::ExecutionProfile::default());
     for outcome in &outcomes {
@@ -519,8 +511,7 @@ fn a_generic_key_needs_a_hash_bound() {
     ));
 }
 
-/// A map used as a key hashes by content, not by insertion order: the same
-/// rule its `==` already follows.
+/// The rule a map's `==` already follows.
 #[test]
 fn map_keys_ignore_insertion_order() {
     assert_eq!(
@@ -664,8 +655,7 @@ fn an_unknown_trait_name_is_an_error() {
     );
 }
 
-/// `interface` and `conform` are keywords, and a program that uses either as a
-/// name is told which record took the word.
+/// `interface` and `conform` are keywords, and using either as a name says which record took the word.
 #[test]
 fn a_reserved_spelling_names_its_record() {
     for source in [
@@ -689,7 +679,6 @@ fn a_reserved_spelling_names_its_record() {
     }
 }
 
-/// The refusal of `trait` and `impl` names the mechanism Wizzy has instead.
 #[test]
 fn trait_and_impl_point_at_interfaces() {
     for (source, keyword) in [
@@ -720,8 +709,7 @@ fn trait_and_impl_point_at_interfaces() {
     }
 }
 
-/// Each code the interface checker draws has an explanation, and none still
-/// says a declaration is refused.
+/// No explanation still says a declaration is refused.
 #[test]
 fn every_interface_code_is_explained() {
     for code in [
@@ -757,8 +745,7 @@ fn every_interface_code_is_explained() {
     assert!(wizc::explain::explain("unexecuted-bound").is_none());
 }
 
-/// Both formatter programs check, and the first runs: its call through a
-/// bound sits in a closure.
+/// The first runs because its call through a bound sits in a closure.
 #[test]
 fn the_formatter_programs_check_and_run() {
     clean(include_str!(
@@ -775,10 +762,7 @@ fn the_formatter_programs_check_and_run() {
     );
 }
 
-/// A program conforms its own type to its own interface, and a standard type
-/// to an interface it declares; each function the block declares is called
-/// by dot and by name on every backend. A standard type conformed to the
-/// prelude's interface belongs to neither, and is refused.
+/// A standard type conformed to the prelude's interface belongs to neither, and is refused.
 #[test]
 fn a_conformance_lives_with_the_type_or_the_interface() {
     assert_eq!(
@@ -798,10 +782,7 @@ fn a_conformance_lives_with_the_type_or_the_interface() {
     );
 }
 
-/// A serializer and a decoder are interfaces a type conforms to by saying
-/// so: a list serializes when its elements do, and a round trip goes
-/// through both bounds. A function with a requirement's shape and no
-/// conformance does not make its type conform.
+/// A function with a requirement's shape and no conformance does not make its type conform.
 #[test]
 fn a_serializer_and_decoder_conform_explicitly() {
     assert_eq!(
@@ -821,8 +802,7 @@ fn a_serializer_and_decoder_conform_explicitly() {
         "missing-bound",
         "no conformance of `Point` to `Serialize` holds",
     );
-    // The derived codecs answer the same program through `std.json`, and keep
-    // each state of an optional layer apart ([ADR-0159]).
+    // The derived codecs answer the same program through `std.json`, keeping each optional layer apart ([ADR-0159]).
     assert_eq!(
         run_everywhere(
             include_str!(
@@ -843,11 +823,7 @@ fn a_serializer_and_decoder_conform_explicitly() {
     );
 }
 
-/// Each type has one JSON encoding ([ADR-0159]). The program compares what a
-/// derived codec writes with a document written by hand, then reads the
-/// document back to the same value: structs with external names, labeled,
-/// positional and payload-free variants, a recursive generic, the edges of
-/// every integer width, three optional layers, maps, floats, bytes and escapes.
+/// [ADR-0159]: compares a derived codec's output with a handwritten document, then reads it back to the same value.
 #[test]
 fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
     let out = run_everywhere(
@@ -874,10 +850,7 @@ fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
     assert_eq!(out.lines().collect::<Vec<_>>(), expected);
 }
 
-/// A document that does not fit its type is an error naming where: a path
-/// into the document for a value, a line and column for malformed text.
-/// Unknown fields are ignored, a missing optional field reads as `None`, and
-/// an integer is checked exactly against its width.
+/// A path for a value, a line and column for malformed text; unknown fields are ignored, a missing optional is `None`.
 #[test]
 fn a_document_that_does_not_fit_is_refused_at_its_path() {
     let out = run_everywhere(
@@ -921,10 +894,7 @@ fn a_document_that_does_not_fit_is_refused_at_its_path() {
     assert_eq!(out.lines().collect::<Vec<_>>(), expected);
 }
 
-/// A type has a JSON encoding when every part of it has one, and a refusal
-/// names the part that has none. No program writes a `Json` conformance,
-/// external names are plain and distinct, and the codecs requirements are
-/// called by `std.json` alone.
+/// No program writes a `Json` conformance, external names are plain and distinct, only `std.json` calls the requirements.
 #[test]
 fn a_part_without_an_encoding_is_named() {
     let refusals = [
@@ -1050,9 +1020,7 @@ fn a_part_without_an_encoding_is_named() {
     }
 }
 
-/// Only a module that imports `std.json` derives codecs: without the import a
-/// module lowers no codec source and pays exactly its own bill, and with it
-/// every struct and enum it declares has a codec the checker registers.
+/// Without the import a module lowers no codec source and pays exactly its own bill.
 #[test]
 fn a_program_without_std_json_derives_nothing() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
@@ -1103,9 +1071,7 @@ fn a_program_without_std_json_derives_nothing() {
     assert_eq!(derived(importing), 2);
 }
 
-/// A sink's requirement grants `io`: one sink prints, another keeps lines
-/// without any authority, and one that writes files is refused where its
-/// conformance is declared.
+/// One sink prints, one keeps lines without authority, and one that writes files is refused at its conformance.
 #[test]
 fn a_logger_sink_keeps_its_authority_ceiling() {
     assert_eq!(
@@ -1127,9 +1093,7 @@ fn a_logger_sink_keeps_its_authority_ceiling() {
     );
 }
 
-/// A migration written once against a driver interface runs on a logging
-/// driver and an in-memory one, each changing the caller's driver through
-/// `inout`; a substitute must have the requirement's signature exactly.
+/// Each driver changes the caller's through `inout`; a substitute must have the requirement's signature exactly.
 #[test]
 fn a_database_driver_is_swapped_by_conformance() {
     assert_eq!(
@@ -1151,10 +1115,7 @@ fn a_database_driver_is_swapped_by_conformance() {
     );
 }
 
-/// The prelude's iterator is an interface like any other: a generic total and
-/// collect advance two kinds of iterator through their bound, a program that
-/// declares its own `Iterator` uses that one, and an iterator whose `next`
-/// cannot advance its caller's state is refused.
+/// A program's own `Iterator` wins, and one whose `next` cannot advance its caller's state is refused.
 #[test]
 fn an_iterator_is_a_conformance_not_a_privilege() {
     for source in [
@@ -1180,12 +1141,7 @@ fn an_iterator_is_a_conformance_not_a_privilege() {
     );
 }
 
-/// `try` converts a propagated error into the enclosing function's through
-/// the prelude's interface: two local errors, the prelude's `ParseError`, and
-/// a type parameter through its bound. A conversion that exercises authority
-/// is refused, because the requirement has no `uses` clause. An `Ok` never
-/// reaches the conversion, and a `try` whose error is the function's own
-/// propagates it unchanged.
+/// A conversion exercising authority is refused because the requirement has no `uses` clause; an `Ok` never reaches it.
 #[test]
 fn an_error_converts_through_the_prelude_interface() {
     assert_eq!(
@@ -1217,12 +1173,7 @@ fn an_error_converts_through_the_prelude_interface() {
     );
 }
 
-/// A module's error converts where another module propagates it, and a
-/// standard error converts into a program's own wherever the program declares
-/// that conversion. An import alias names a standard type without making it
-/// the program's, and a standard container around the program's type owns
-/// nothing. Without a conformance `try` is `missing-conversion`, naming both
-/// types; with two, it is `ambiguous-conversion`, naming both conformances.
+/// Without a conformance `try` is `missing-conversion`; with two it is `ambiguous-conversion`, naming both.
 #[test]
 fn a_try_converts_across_modules_and_import_aliases() {
     assert_eq!(
@@ -1281,9 +1232,7 @@ fn a_try_converts_across_modules_and_import_aliases() {
     );
 }
 
-/// Middleware layers compose into one through a conditional conformance,
-/// with hooks before and after the handler; a layer that keeps the handler
-/// it was lent is refused.
+/// A layer that keeps the handler it was lent is refused.
 #[test]
 fn http_middleware_composes_through_an_interface() {
     assert_eq!(
@@ -1305,10 +1254,7 @@ fn http_middleware_composes_through_an_interface() {
     );
 }
 
-/// A requirement lends only a parameter it types as a function, so an
-/// implementation is held to no lending its requirement does not declare: one
-/// whose conformance makes `Handler` a concrete function type captures its
-/// handler in a closure of its own and runs on every backend.
+/// A requirement lends only a parameter it types as a function, so an implementation is held to no other lending.
 #[test]
 fn a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it() {
     assert_eq!(
@@ -1322,8 +1268,6 @@ fn a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it() {
     );
 }
 
-/// A recording mock conforms beside the real mailer, and the code under test
-/// runs with either; its test block passes on every backend that runs tests.
 /// A mock must supply the requirement by its name.
 #[test]
 fn a_mock_conforms_beside_the_real_implementation() {
@@ -1349,8 +1293,6 @@ fn a_mock_conforms_beside_the_real_implementation() {
     );
 }
 
-/// A pair conforms when its elements do, nested as deep as the values go;
-/// a pair of a type that does not conform is refused where it is used.
 #[test]
 fn a_conditional_generic_conformance_needs_its_bound() {
     assert_eq!(
@@ -1372,10 +1314,7 @@ fn a_conditional_generic_conformance_needs_its_bound() {
     );
 }
 
-/// Where each interface crucible's clean program runs: the native regions the
-/// tier entered and the chunks that ended in a VM fallback. Every crucible
-/// enters the native tier and nearly every region falls back, so a moved pin
-/// means the tier now enters or stops somewhere else.
+/// Every crucible enters the native tier and nearly every region falls back, so a moved pin means the tier moved.
 #[test]
 fn interface_crucibles_attribute_their_backends() {
     let counts = |source: &str, modules: &[(&str, &str)]| {
@@ -1498,11 +1437,7 @@ fn interface_crucibles_attribute_their_backends() {
     }
 }
 
-/// Calls through a bound by dot, by name and with a label; a generic passing
-/// its bound on; a bound met by a conformance that has its own, to any depth;
-/// closures that carry the dictionaries, stored and not; an `inout` receiver
-/// written back; an interface with an argument; and a requirement returning
-/// `Self`. A function with a bound is not a value.
+/// By dot, by name, with a label, through a generic, in closures, on an `inout` receiver and returning `Self`.
 #[test]
 fn an_interface_bound_dispatches_on_every_backend() {
     assert_eq!(
@@ -1631,9 +1566,7 @@ fn requirement_resource_cancellation_closes_the_suspended_receiver_once() {
     }
 }
 
-/// A resource handed to a rowed callable that a function returned and a
-/// struct stores is closed once: by its caller after it comes back, and by
-/// the callable's own frame when the call panics or is cancelled waiting.
+/// Closed by its caller after it comes back, and by the callable's frame when the call panics or is cancelled waiting.
 #[test]
 fn a_stored_callable_closes_what_it_is_handed_once() {
     let cases = [
@@ -1710,8 +1643,7 @@ fn a_stored_callable_closes_what_it_is_handed_once() {
     }
 }
 
-/// A resource-bearing error moves through its conversion once: the converted
-/// error carries the resource out, and the frame `try` leaves closes its own.
+/// The converted error carries the resource out, and the frame `try` leaves closes its own.
 #[test]
 fn a_converting_try_moves_its_error_once() {
     let outcomes = conversion_outcomes(
@@ -1722,8 +1654,7 @@ fn a_converting_try_moves_its_error_once() {
     assert_eq!(outcomes[1].failure, None);
 }
 
-/// A conversion that panics owns the error it was given: unwinding closes it
-/// once, in the conversion's frame, before the frame `try` was leaving.
+/// Unwinding closes it in the conversion's frame, before the frame `try` was leaving.
 #[test]
 fn a_panicking_conversion_closes_its_error_once() {
     let outcomes = conversion_outcomes(
@@ -1747,8 +1678,7 @@ fn a_panicking_conversion_closes_its_error_once() {
     }
 }
 
-/// A conversion cancelled where it waits closes the error it owns once, and
-/// the frame `try` was leaving closes its own after it.
+/// The frame `try` was leaving closes its own after it.
 #[test]
 fn a_cancelled_conversion_closes_its_error_once() {
     let outcomes = conversion_outcomes(
@@ -1766,13 +1696,7 @@ fn a_cancelled_conversion_closes_its_error_once() {
     }
 }
 
-/// A call through a bound is an ordinary call, so the guest-call depth limit
-/// refuses it like any other: the tree walker, the VM and the native tier
-/// print the same output, fail the same way at the first call through a
-/// bound that would go one frame too deep, and trace the same frames, each
-/// named by the function it runs. At a limit of five the refused call is made
-/// inside an implementation reached through a bound, whose frame the trace
-/// shows under the refused one.
+/// At a limit of five the refused call is inside an implementation reached through a bound, whose frame the trace shows.
 #[test]
 fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
     for (limit, output, frames) in [
@@ -1825,9 +1749,7 @@ fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
     }
 }
 
-/// The host passes no conformances, so the VM's host entry, which the native
-/// tier enters through too, refuses a function with an interface bound, as the
-/// tree walker's does (`the_host_enters_no_function_with_an_interface_bound`).
+/// The host passes no conformances, so the VM's host entry, also the native tier's, refuses such a function.
 #[test]
 fn the_vms_host_entry_refuses_a_function_with_an_interface_bound() {
     std::thread::spawn(|| {
@@ -1874,10 +1796,7 @@ fn the_vms_host_entry_refuses_a_function_with_an_interface_bound() {
     .expect("no panic outside the host entries");
 }
 
-/// Whether a type conforms is one answer across the modules of a program:
-/// conformances of one type to two instances of an interface are two pairs,
-/// and a second conformance of a pair is refused in the module that imports
-/// the first, naming it.
+/// Two instances of an interface are two pairs; a second conformance of a pair is refused where it imports the first.
 #[test]
 fn one_conformance_per_pair_per_package_graph() {
     assert_eq!(
@@ -1921,9 +1840,7 @@ fn one_conformance_per_pair_per_package_graph() {
     }
 }
 
-/// `Data` copies, and a resource made of `Data` and other transferable parts
-/// moves; a function, a task or channel handle, or a type parameter without a
-/// `Transfer` bound keeps a value on its task, and the refusal names the part.
+/// A function, a handle, or an unbounded type parameter keeps a value on its task; the refusal names the part.
 #[test]
 fn transfer_is_derived_structurally() {
     clean(include_str!(
@@ -1960,11 +1877,7 @@ fn transfer_is_derived_structurally() {
     );
 }
 
-/// A channel or task handle never crosses, so no crossing can close a cycle
-/// of identities: a channel of channels, a channel sent on itself inside a
-/// resource, a channel of tasks, and a task whose result is its spawner's
-/// channel are each refused, naming the handle. A bare self-send never types:
-/// its element would be its own channel type.
+/// A bare self-send never types: its element would be its own channel type.
 #[test]
 fn crossing_values_cannot_close_a_cycle() {
     for (source, expected) in [

@@ -1,14 +1,5 @@
-//! Every claimed Wizzy fence in the language specification is syntax-checked.
-//!
-//! A fence may say `wzi no-parse` only when it deliberately shows an invalid
-//! program or a fragment that is not a program. Any other text after `wzi` is
-//! an unknown policy and fails the gate.
-//!
-//! This holds syntax, not byte equality with `wzi fmt`: the formatter accepts
-//! modules, while the chapters also show block fragments and fences whose
-//! blank-line-separated paragraphs alternate between item and block context.
-//! Wrapping those fragments would make indentation and multiline-string layout
-//! properties of a synthetic function rather than of the displayed example.
+//! Every claimed Wizzy fence in the spec is syntax-checked; only `wzi no-parse` opts out, and any other policy fails.
+//! Syntax, not `wzi fmt` byte equality: wrapping the chapters' fragments would make their layout a synthetic function's.
 
 use std::fs;
 use std::path::{Path, PathBuf};

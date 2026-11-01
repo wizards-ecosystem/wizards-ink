@@ -25,10 +25,7 @@ fn read_path(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// Every page a reader reaches without opening the evidence trail: the
-/// top-level pages, the law and its designs, the launch documents, and the
-/// authored site. `docs/research/` keeps history as it was written, and the
-/// staged site copies are generated from these files.
+/// Every page a reader reaches without the evidence trail; staged site copies are generated from these.
 fn public_surfaces() -> Vec<PathBuf> {
     let root = root();
     let mut out = vec![
@@ -192,9 +189,7 @@ fn evidence_vocabulary_is_closed() {
     }
 }
 
-/// The block is one source, and it is the source of these facts in
-/// particular (G-008): dropping a row would keep the copies equal and lose
-/// the fact.
+/// G-008: this block is the source of these facts, so dropping a row keeps the copies equal and loses one.
 #[test]
 fn the_status_block_states_every_single_sourced_fact() {
     let status = read("STATUS.md");
@@ -214,8 +209,7 @@ fn the_status_block_states_every_single_sourced_fact() {
     }
 }
 
-/// G-006: the root fact is stated exactly, and the wording it replaced is
-/// gone from every public surface. ROADMAP.md names the ban and is skipped.
+/// G-006; ROADMAP.md names the ban and is skipped.
 #[test]
 fn the_root_capability_fact_is_stated_exactly() {
     let status = read("STATUS.md");
@@ -247,10 +241,7 @@ fn the_root_capability_fact_is_stated_exactly() {
     }
 }
 
-/// The claims matrix lists the sentences no public surface may state until
-/// the evidence changes (G-001, G-005, G-006). A paragraph that names one of
-/// them only to deny it is the caveat the matrix asks for, so a paragraph
-/// that negates is allowed; a human claim review still reads the rest.
+/// G-001, G-005, G-006: a paragraph that negates is the caveat the matrix asks for; a human review reads the rest.
 #[test]
 fn forbidden_claims_are_absent_from_public_surfaces() {
     let claims = read("docs/launch/claims.md");
@@ -302,8 +293,6 @@ fn forbidden_claims_are_absent_from_public_surfaces() {
     );
 }
 
-/// STATUS says which milestone is held, and the program map says the same
-/// thing, or one of them is wrong.
 #[test]
 fn the_status_milestone_row_agrees_with_the_program_map() {
     let roadmap = read("ROADMAP.md");

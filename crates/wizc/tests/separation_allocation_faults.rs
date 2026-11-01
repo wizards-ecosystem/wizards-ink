@@ -1,8 +1,5 @@
-//! Allocation failure where the runtime records a copy-on-write separation for
-//! an observer. This binary owns the process allocator: once the guest's first
-//! print arms it, the thread's next block the size of a four-element list's
-//! values primes it, and the following 32-byte block, the separation buffer's
-//! first growth, is refused.
+//! Allocation failure where the runtime records a copy-on-write separation for an observer.
+//! The guest's first print arms it, a four-element list's values prime it, and the next 32-byte block is refused.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

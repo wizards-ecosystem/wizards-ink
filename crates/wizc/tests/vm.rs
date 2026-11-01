@@ -1,6 +1,5 @@
-//! The differential gate: the bytecode VM and the tree-walker are two backends
-//! over one meaning, so every program must produce byte-identical output on
-//! both, including the text of a panic and the frames of its stack trace.
+//! The differential gate: every program produces byte-identical output on the bytecode VM and the tree walker,
+//! including the text of a panic and the frames of its stack trace.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +11,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
 
-/// Runs one program on both backends and returns their (output, panic) pairs.
+/// The (output, panic) pairs of one program on both backends.
 fn both(sources: Vec<(String, String)>, args: Vec<String>) -> ((String, String), (String, String)) {
     run(sources, args, true)
 }
@@ -133,7 +132,6 @@ fn recorded_depth_profile() -> wizc::execution::ExecutionProfile {
     .expect("the original regression budget is supported")
 }
 
-/// Asserts both backends agree, and returns what they printed.
 fn on_vm(label: &str, source: &str) -> String {
     let compiled = only_vm(
         vec![("main".to_string(), source.to_string())],
@@ -1068,8 +1066,7 @@ fn parameter_and_local_struct_binders_agree() {
     assert_eq!(agree("parameter binders", source), "14\n21\n3\n");
 }
 
-/// `if let` and `while let` bind only when the pattern matches, and `break`
-/// and `continue` inside `while let` act on it ([ADR-0136]).
+/// `break` and `continue` inside `while let` act on it ([ADR-0136]).
 #[test]
 fn conditional_patterns_bind_only_when_they_match() {
     let output = agree(
@@ -1084,8 +1081,7 @@ fn conditional_patterns_bind_only_when_they_match() {
     );
 }
 
-/// A chain reads each operand once, left to right, and stops at the first
-/// comparison that fails ([ADR-0136]).
+/// [ADR-0136]: left to right, stopping at the first comparison that fails.
 #[test]
 fn an_ordering_chain_evaluates_each_operand_once() {
     let output = agree(
@@ -1169,9 +1165,7 @@ fn the_whole_corpus_agrees() {
             let source = std::fs::read_to_string(&path).expect("readable example");
             let (walked, compiled) =
                 both(vec![(stem.clone(), source)], vec![format!("{stem}.wzi")]);
-            // Green threads exist only on the VM: the tree-walker is v0.1's
-            // reference backend, frozen there. Where it says so in as many
-            // words, that refusal is the agreement being checked.
+            // Green threads exist only on the VM; where the tree walker says so, that refusal is the agreement checked.
             if walked.1.contains(interp::VM_ONLY) {
                 assert!(
                     !compiled.1.contains(interp::VM_ONLY),
@@ -1272,9 +1266,7 @@ fn every_test_block_agrees() {
             })
             .join()
             .expect("no overflow");
-            // A test the tree-walker refuses because it needs the VM is not a
-            // disagreement: the reference backend is frozen short of green
-            // threads on purpose.
+            // A test the tree walker refuses because it needs the VM is not a disagreement.
             if walked.iter().any(|test| {
                 test.failure
                     .as_deref()
@@ -1289,9 +1281,6 @@ fn every_test_block_agrees() {
                 );
                 continue;
             }
-            // One comparison covers all three of what used to be compared
-            // separately, and covers each test's *own* output, which sharing
-            // one stream had made impossible to check.
             assert_eq!(walked, compiled, "{}", path.display());
         }
     }
@@ -1353,9 +1342,7 @@ fn inout_paths_agree() {
     assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
 }
 
-/// Two-phase calls: arguments are evaluated before exclusive access begins.
-/// A panic inside an argument leaves the place untaken, so the caller closes
-/// it unchanged; a place an argument invalidated fails when access begins.
+/// A panic in an argument leaves the place untaken; a place an argument invalidated fails when access begins.
 #[test]
 fn two_phase_calls_agree() {
     let out = agree(
@@ -1402,9 +1389,7 @@ fn two_phase_calls_agree() {
     assert!(compiled.1.starts_with("panic: stop"), "{}", compiled.1);
 }
 
-/// Labeled payloads: construction in any label order evaluates as written,
-/// patterns bind by label, a stored constructor is positional, and `Show`
-/// prints the labels. A resource payload moves through a labeled pattern.
+/// Any label order evaluates as written, patterns bind by label, and a stored constructor is positional.
 #[test]
 fn labeled_variants_agree() {
     let out = agree(
@@ -1444,9 +1429,7 @@ fn labeled_variants_agree() {
     );
 }
 
-/// Struct updates: the base is evaluated first and once, replacements left to
-/// right; the base keeps its value, and a panic in a replacement closes the
-/// base the update had already taken.
+/// The base evaluates first and once, replacements left to right; a panic in one closes the base already taken.
 #[test]
 fn struct_updates_agree() {
     let out = agree(
@@ -1471,8 +1454,7 @@ fn struct_updates_agree() {
     assert_eq!(walked, compiled);
     assert_eq!(walked.0, "renamed\nclosed b [1]\n");
     assert!(walked.1.starts_with("panic: stop"), "{}", walked.1);
-    // Fields have no defaults; an update builds a constant and a parameter
-    // default from a constant base, which keeps its value.
+    // Fields have no defaults; an update builds a constant and a parameter default from a constant base.
     let out = agree(
         "struct updates in constants and parameter defaults",
         include_str!("fixtures/embedded/programs/vm/struct_updates_agree-03.wzi"),
@@ -1482,8 +1464,7 @@ fn struct_updates_agree() {
         "Point(x: 0, y: 0) Point(x: 1, y: 0)\n\
          Point(x: 2, y: 2) Point(x: 6, y: 2) Point(x: 1, y: 0)\n"
     );
-    // A moved linear field restored by assignment makes the base whole again;
-    // the update carries the restored value, closed once by its consumer.
+    // A moved linear field restored by assignment makes the base whole again.
     let out = agree(
         "struct update of a restored base",
         include_str!("fixtures/embedded/programs/vm/struct_updates_agree-04.wzi"),
@@ -1550,12 +1531,7 @@ fn named_returned_and_stored_ranges_slice_everywhere() {
     );
 }
 
-/// The nine additions [ADR-0094] spends the graded catalogue's evidence on.
-/// `Heap` is a min-heap whose only observable order is pop order, so that is
-/// what `Show` renders and what equality ignores ([ADR-0094]).
-/// A removal leaves a tombstone, so every other entry keeps its position and
-/// nothing observable moves ([ADR-0095]). The churn case crosses the
-/// compaction threshold, which is where a mis-rebuilt index would show.
+/// [ADR-0095]: a removal leaves a tombstone; the churn case crosses the threshold where a mis-rebuilt index would show.
 #[test]
 fn a_removed_map_entry_leaves_its_neighbours() {
     let output = agree(
@@ -2141,8 +2117,6 @@ fn function_values_agree() {
     );
 }
 
-/// The programs an adversarial audit used to pull the two backends apart.
-/// Each one is a divergence that shipped; none may come back.
 #[test]
 fn audited_divergences_stay_fixed() {
     let cases = [
@@ -2215,10 +2189,7 @@ fn audited_divergences_stay_fixed() {
 
 #[test]
 fn ownership_threading_leaves_no_hole() {
-    // `f(&x)` moves the value out of its place and the writeback puts it back
-    // ([docs/design/memory.md]). Every route back out has to fill the hole:
-    // an ordinary return, a `return` inside the callee, a failing `try`, and
-    // the cleanup a failing `try` runs on the way past.
+    // Every route back fills the hole: return, early `return`, failing `try`, its cleanup ([docs/design/memory.md]).
     let out = agree(
         "ownership threading",
         include_str!("fixtures/embedded/programs/vm/ownership_threading_leaves_no_hole-01.wzi"),
@@ -2231,8 +2202,7 @@ fn ownership_threading_leaves_no_hole() {
 
 #[test]
 fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
-    // Moving out of a place must not make a shared value's copy follow it:
-    // value semantics is what the uniqueness is *for*.
+    // A shared value's copy does not follow a move out of its place.
     let out = agree(
         "threading keeps value semantics",
         include_str!(
@@ -2247,13 +2217,8 @@ fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
 
 #[test]
 fn accumulation_is_linear() {
-    // With no ownership threading, reading a list out of its place to pass it
-    // `inout` left a second reference, so every `push` copied the whole list
-    // and accumulation was quadratic. This is small enough to be quick when
-    // that holds and far too slow when it does not.
-    //
-    // The VM alone: ownership threading is an IR-level optimisation, and the
-    // tree-walker is deliberately without one ([docs/design/memory.md]).
+    // Quick when `inout` accumulation is linear and far too slow when each `push` copies the list.
+    // VM only: ownership threading is an IR-level optimisation the tree walker lacks ([docs/design/memory.md]).
     let out = on_vm(
         "accumulation",
         include_str!("fixtures/embedded/programs/vm/accumulation_is_linear-01.wzi"),
@@ -2263,15 +2228,9 @@ fn accumulation_is_linear() {
 
 #[test]
 fn a_place_is_taken_only_when_nothing_else_can_run() {
-    // An adversarial audit of ownership threading found the hole observable
-    // three ways, all of them the same window: the value left its place while
-    // later arguments were still being evaluated. A place is now checked where
-    // it is written and taken only once the call is ready, so the window is
-    // not there to observe.
+    // A place is checked where it is written and taken only once the call is ready.
 
-    // Two places whose paths are evaluated before either is taken. (Reading
-    // the *other* argument's root is now an exclusivity error, which is what
-    // the spec always said; this is the legal shape of the same program.)
+    // Two places whose paths are evaluated before either is taken; reading the other's root is an exclusivity error.
     assert_eq!(
         agree(
             "a sibling place expression",
@@ -2282,7 +2241,6 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
         "[1, 2, 3, 1] [[9, 2], [8], [7]]\n"
     );
 
-    // A failing `try` in a later argument leaves the call without returning.
     assert_eq!(
         agree(
             "a try in a sibling argument",
@@ -2294,7 +2252,6 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
          [Err(\"nope\")][Err(\"nope\")][Err(\"nope\")][Err(\"nope\")]\n"
     );
 
-    // And a resource is still a resource on the way out.
     assert_eq!(
         agree(
             "a resource across a failing sibling",
@@ -2308,9 +2265,7 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
 
 #[test]
 fn a_runaway_stack_trace_counts_its_middle() {
-    // A recursion that runs away has thousands of identical frames. What is
-    // worth reading is where it stopped and how it started; the rest is a
-    // number. Both backends print the same thing, elision included.
+    // Both backends print the same elided trace of thousands of identical frames.
     let (walked, compiled) = run_with_profile(
         vec![(
             "main".to_string(),
@@ -2340,9 +2295,7 @@ fn a_runaway_stack_trace_counts_its_middle() {
 
 #[test]
 fn one_order_for_the_whole_language() {
-    // Scalar and aggregate `Ord` compare equal exactly when `Eq` does. Show
-    // preserves zero's sign, so the stable-sort assertion also proves ties
-    // keep their source order.
+    // `Show` preserves zero's sign, so the stable-sort assertion also proves ties keep their source order.
     let out = agree(
         "float order",
         include_str!("fixtures/embedded/programs/vm/one_order_for_the_whole_language-01.wzi"),
@@ -2374,11 +2327,7 @@ fn sort_by_key_and_desc_agree() {
     );
 }
 
-/// A value nests as deep as the program that built it, and nothing bounds
-/// that. Comparing, ordering or printing a deep one walked the Rust stack off
-/// its end (a process abort, no Wizzy panic, no diagnostic) while *building*
-/// it was fine. Building a value you cannot then compare or print is not a
-/// language, so all three traversals are iterative.
+/// All three traversals are iterative, because a value nests as deep as the program that built it.
 #[test]
 fn a_deeply_nested_value_can_be_compared_and_printed() {
     let source = include_str!(
@@ -2395,12 +2344,7 @@ fn a_deeply_nested_value_can_be_compared_and_printed() {
     assert_eq!(vm, walked, "the backends disagree");
 }
 
-/// `a..=b` is the range from `a` to `b`, and `b` may be `Int.MAX`.
-///
-/// The upper bound used to be materialised eagerly as `end + 1`, so every
-/// inclusive range touching `Int.MAX` trapped, including a one-element one.
-/// A range that is perfectly well defined is not an overflow, and this test
-/// once asserted the trap as if it were.
+/// `b` may be `Int.MAX`, so the upper bound is never materialised as `end + 1`.
 #[test]
 fn an_inclusive_range_reaches_its_last_element() {
     let source = include_str!(
@@ -2415,14 +2359,7 @@ fn an_inclusive_range_reaches_its_last_element() {
     assert_eq!(vm, walked, "the backends disagree");
 }
 
-/// One type, one order.
-///
-/// ADR-0069 makes `Ord` on `Float` numeric, and `<`, `sort`, `min` and `max`
-/// all implement that same order. The signed zeros compare equal, so stable
-/// operations keep the first representation.
-///
-/// `-0.0` also lost its sign under a precision spec, because `-0.0 < 0.0` is
-/// false and that is what decided whether to write one.
+/// ADR-0069: `Ord` on `Float` is numeric; signed zeros compare equal, so stable operations keep the first.
 #[test]
 fn min_and_max_agree_with_less_than() {
     let source =
@@ -2437,31 +2374,19 @@ fn min_and_max_agree_with_less_than() {
     );
 }
 
-/// spec/03 guarantees a map remembers the order its entries were inserted in,
-/// and a map used as a *key* is still a map when it is read back.
-///
-/// Keys are sorted so that hashing agrees with equality: two maps holding the
-/// same entries are the same key however they were built, and rebuilding the
-/// value from that sorted form made the sort observable.
+/// spec/03: a map remembers its insertion order, and sorting keys for hashing must not make the sort observable.
 #[test]
 fn a_map_used_as_a_key_keeps_its_order() {
     let source =
         include_str!("fixtures/embedded/programs/vm/a_map_used_as_a_key_keeps_its_order-01.wzi");
-    // The order each was written in survives, and both spellings still find
-    // the same entry.
+    // The order each was written in survives, and both spellings find the same entry.
     assert_eq!(
         agree("a map as a key", source),
         "[[\"b\": 1, \"a\": 2]: 7]\n[[\"a\": 2, \"b\": 1]: 9]\n7 7\n"
     );
 }
 
-/// An exclusive range whose start is not before its end is empty, and slicing
-/// is the one place where that is a panic instead.
-///
-/// `for i in 0..n` is the shape nearly every loop has, and `n == 0` is an
-/// ordinary length; making it a panic would make every such loop wrong. Two
-/// slice bounds are positions the author picked in one sequence, so a start past
-/// the end there is a wrong answer rather than a small one.
+/// `n == 0` is an ordinary length, while two slice bounds are positions the author picked in one sequence.
 #[test]
 fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {
     let source = include_str!(
@@ -2488,17 +2413,7 @@ fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {
     assert_eq!(vm, walked, "the backends disagree");
 }
 
-/// A failed `assert` on a comparison says what the two sides were.
-///
-/// "assertion failed" alone is the least useful sentence a test suite can
-/// print: the caret already says which assert, and the values are the part
-/// nobody has. Both sides are evaluated once, left then right (which is what
-/// comparing them did anyway) and rendered the way interpolation renders
-/// them, so there is one notion of what a value looks like.
-///
-/// The two backends build the text by different routes, the tree-walker by
-/// formatting and the VM by concatenating a register window, so this is on
-/// both.
+/// The tree walker builds the text by formatting and the VM by concatenating registers, so this runs on both.
 #[test]
 fn a_failed_comparison_shows_both_sides() {
     for (source, expected) in [
@@ -2511,7 +2426,7 @@ fn a_failed_comparison_shows_both_sides() {
         ("assert 5 < 3", "assertion failed: 5 < 3"),
         ("assert 2.5 >= 9.0", "assertion failed: 2.5 >= 9.0"),
         ("assert 1 != 1", "assertion failed: 1 != 1"),
-        // Not a comparison: there are no two sides, and `false` is what it is.
+        // Not a comparison, so there are no two sides.
         ("assert false", "assertion failed"),
         ("assert 1 == 2, \"one is not two\"", "one is not two"),
     ] {
@@ -2534,11 +2449,6 @@ fn a_failed_comparison_shows_both_sides() {
     }
 }
 
-/// Each side is evaluated exactly once, in source order.
-///
-/// Keeping the operands to show them must not evaluate them twice: a call with
-/// an effect on either side would happen twice, and a `var` read after one
-/// would see it.
 #[test]
 fn showing_both_sides_evaluates_neither_twice() {
     let source = include_str!(
