@@ -87,6 +87,33 @@ fn invalid_spans_item_roots_and_expression_pattern_type_cycles_are_refused() {
 }
 
 #[test]
+fn external_names_and_payload_labels_are_checked() {
+    let source = "struct Point {\n    x: Int as \"left\"\n}\n\nenum Shape {\n    Disc(radius: Float as \"r\", at: Int)\n}\n";
+    let original = crate::lower::lower(source).unwrap().module.clone();
+    assert!(valid(source, &original));
+    let past_the_end = crate::span::Span::new(source.len() as u32, source.len() as u32 + 1);
+    for corruption in 0..4 {
+        let mut module = original.clone();
+        let [Item::Struct(point), Item::Enum(shape)] = module.items.as_mut_slice() else {
+            panic!("a struct and an enum");
+        };
+        let disc = &mut shape.variants[0];
+        match corruption {
+            0 => point.fields[0].external.as_mut().unwrap().span = past_the_end,
+            1 => disc.externals[0].as_mut().unwrap().span = past_the_end,
+            2 => {
+                disc.externals.pop();
+            }
+            _ => {
+                disc.labels.pop();
+                disc.externals.pop();
+            }
+        }
+        assert!(!valid(source, &module), "corruption {corruption}");
+    }
+}
+
+#[test]
 fn marked_pattern_children_cannot_form_cross_arena_cycles() {
     let source = "fn main() { match value { \"{nested}\" => 0 } }\n";
     let original = crate::lower::lower(source).unwrap().module.clone();

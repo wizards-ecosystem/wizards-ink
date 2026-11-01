@@ -29,6 +29,10 @@ impl Arena<'_> {
         self.span(name.span)
     }
 
+    fn external(&self, external: Option<&Name>) -> Result<bool, CompilerError> {
+        external.map_or(Ok(true), |external| self.name(external))
+    }
+
     fn names(&self, names: &[Name]) -> Result<bool, CompilerError> {
         for name in names {
             if !self.name(name)? {
@@ -125,7 +129,10 @@ impl Arena<'_> {
                     return Ok(false);
                 }
                 for field in &item.fields {
-                    if !self.name(&field.name)? || !self.ty(field.ty)? {
+                    if !self.name(&field.name)?
+                        || !self.ty(field.ty)?
+                        || !self.external(field.external.as_ref())?
+                    {
                         return Ok(false);
                     }
                 }
@@ -139,11 +146,17 @@ impl Arena<'_> {
                     return Ok(false);
                 }
                 for variant in &item.variants {
-                    if !self.name(&variant.name)? || !self.types(&variant.payload)? {
+                    if !self.name(&variant.name)?
+                        || !self.types(&variant.payload)?
+                        || !self.names(&variant.labels)?
+                        || variant.externals.len() != variant.labels.len()
+                        || !(variant.labels.is_empty()
+                            || variant.labels.len() == variant.payload.len())
+                    {
                         return Ok(false);
                     }
-                    for label in &variant.labels {
-                        if !self.name(label)? {
+                    for external in &variant.externals {
+                        if !self.external(external.as_ref())? {
                             return Ok(false);
                         }
                     }
