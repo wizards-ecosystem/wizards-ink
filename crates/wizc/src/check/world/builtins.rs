@@ -1,4 +1,5 @@
 use crate::check::traits::Trait;
+use crate::check::types::materialize::Materializer;
 use crate::numeric::{Family, IntOp, Target};
 
 /// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
@@ -45,6 +46,19 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Caps",
     "Never",
 ];
+
+pub(super) fn is_reserved_type_name<M: Materializer>(
+    meter: &M,
+    name: &str,
+) -> Result<bool, M::Error> {
+    for reserved in RESERVED_TYPE_NAMES {
+        meter.work(1)?;
+        if meter.text_eq(name, reserved)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Int",

@@ -6,7 +6,7 @@ use crate::check::traits::{Trait, TraitSet};
 use crate::check::transaction::retire::TransferredVec;
 use crate::check::types::materialize::{Controlled, Materializer};
 use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
-use crate::check::world::builtins::RESERVED_TYPE_NAMES;
+use crate::check::world::builtins::is_reserved_type_name;
 use crate::check::world::signatures::{forwarded_effect_params, param_label};
 use crate::check::world::type_lowering::{
     BoundRequirement, LoweredTypePath, TypeLoweringOutput, TypeLoweringScope, report_error,
@@ -864,11 +864,8 @@ impl World {
         module_id: ModuleId,
         name: &str,
     ) -> Result<bool, CompilerError> {
-        for reserved in RESERVED_TYPE_NAMES {
-            meter.work(1)?;
-            if meter.text_eq(name, reserved)? {
-                return Ok(true);
-            }
+        if is_reserved_type_name(meter, name)? {
+            return Ok(true);
         }
         meter.work(meter.add(1, name.len())?)?;
         Ok(self.module(module_id).types.contains_key(name))

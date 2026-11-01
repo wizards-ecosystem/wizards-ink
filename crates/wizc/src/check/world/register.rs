@@ -13,7 +13,7 @@ use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
 use super::bootstrap;
-use super::builtins::RESERVED_TYPE_NAMES;
+use super::builtins::is_reserved_type_name;
 use super::conformances::{ConformanceInfo, InterfaceInfo, RequirementInfo};
 use super::declarations::{key_of_with, resolve_bounds_after_with, resolve_bounds_with};
 use super::functions::FunctionSet;
@@ -756,17 +756,14 @@ fn check_type_name<M: DeclarationPolicy>(
     info: &ModuleInfo,
     diagnostics: &mut M::DiagnosticStaging,
 ) -> Result<bool, M::Error> {
-    for reserved in RESERVED_TYPE_NAMES {
-        meter.work(1)?;
-        if meter.text_eq(&name.text, reserved)? {
-            meter.staged_diagnostic(
-                diagnostics,
-                "reserved-type-name",
-                name.span,
-                format_args!("`{}` is a built-in type name", name.text),
-            )?;
-            return Ok(false);
-        }
+    if is_reserved_type_name(meter, &name.text)? {
+        meter.staged_diagnostic(
+            diagnostics,
+            "reserved-type-name",
+            name.span,
+            format_args!("`{}` is a built-in type name", name.text),
+        )?;
+        return Ok(false);
     }
     meter.work(meter.add(name.text.len(), 1)?)?;
     if info.types.contains_key(&name.text) {

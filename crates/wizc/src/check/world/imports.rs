@@ -10,9 +10,10 @@ use crate::diagnostics::Diagnostic;
 use crate::naming::NameClass;
 use crate::span::Span;
 
+use super::builtins::is_reserved_type_name;
 use super::materialize::record;
 use super::policy::DeclarationPolicy;
-use super::{InterfaceId, ModuleId, ModuleInfo, RESERVED_TYPE_NAMES, STD_MODULES, TypeDef, World};
+use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
 
 #[derive(Clone, Copy)]
 enum ImportTarget {
@@ -244,7 +245,7 @@ impl World {
             Some((last, prefix))
                 if !prefix.is_empty()
                     && meter.is_canonical(&last.text, NameClass::UpperCamel)?
-                    && !matches!(prefix, [root] if root.text == "std") =>
+                    && !matches!(prefix, [root] if meter.text_eq(&root.text, "std")?) =>
             {
                 (prefix, Some(last.text.as_str()))
             }
@@ -418,7 +419,7 @@ fn bind_import<M: DeclarationPolicy>(
                 .insert(meter, &mut info.imports, alias, || record(meter, || Ok(id)))?;
         }
         Some(ImportTarget::Type(_) | ImportTarget::Interface(_))
-            if RESERVED_TYPE_NAMES.contains(&alias) =>
+            if is_reserved_type_name(meter, alias)? =>
         {
             meter.diagnostic(
                 diagnostics,
