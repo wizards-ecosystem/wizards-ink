@@ -38,14 +38,14 @@ impl DatabaseModules {
         source: String,
         origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
-        let control = request.control();
+        let meter = request.control();
         let required = self
             .files
             .len()
             .checked_add(1)
-            .ok_or_else(|| control.stop_error(control.budget_error()))?;
+            .ok_or_else(|| meter.stop_error(meter.budget_error()))?;
         request.reserve_vec(&mut self.files, &mut self.capacity, required)?;
-        control.charge_work(1)?;
+        meter.charge_work(1)?;
         let db = self.db.database();
         let module = project::module_input(
             request,
@@ -59,7 +59,7 @@ impl DatabaseModules {
         self.files.push(module);
         request
             .analyze_in(db, module, &self.role)?
-            .copy_with_meter(control)
+            .copy_with_meter(meter)
     }
 }
 
@@ -289,8 +289,10 @@ impl Session {
                 drop((pair, versions));
                 result
             })();
-            let result = finish_owned(meter, files, result, |meter, files| {
-                retire_collection(meter, files.iter(), capacity != 0, |meter, _| meter.work(1))
+            let result = finish_owned(meter, files, result, |budget, files| {
+                retire_collection(budget, files.iter(), capacity != 0, |budget, _| {
+                    budget.work(1)
+                })
             });
             meter.work(2)?;
             result
@@ -404,27 +406,27 @@ impl Session {
             files: module_files,
             capacity: _,
         } = inputs;
-        let control = request.control();
+        let meter = request.control();
         request.work(1)?;
-        control.charge_work(1)?;
+        meter.charge_work(1)?;
         let database = db.database();
         let program = Program::new(request, database, &module_files, entry)?;
         let (pair, version) = request.checked_program_in(database, program, &role)?;
-        let versions = Versions::new(control, database, version)?;
+        let versions = Versions::new(meter, database, version)?;
         let modules = project::copy_modules(request, &pair.modules)?;
-        control.charge_storage(LOGICAL_SLOT_BYTES)?;
-        control.charge_work(1)?;
+        meter.charge_storage(LOGICAL_SLOT_BYTES)?;
+        meter.charge_work(1)?;
         let checked = Arc::clone(&pair.checked);
         request.work(1)?;
         let mut revisions = Vec::new();
         let mut revisions_capacity = 0;
         request.reserve_vec(&mut revisions, &mut revisions_capacity, modules.len())?;
         for _ in &modules {
-            control.charge_work(1)?;
+            meter.charge_work(1)?;
             revisions.push(0);
         }
-        control.charge_storage(2 * LOGICAL_NODE_BYTES + LOGICAL_SLOT_BYTES)?;
-        control.charge_work(2)?;
+        meter.charge_storage(2 * LOGICAL_NODE_BYTES + LOGICAL_SLOT_BYTES)?;
+        meter.charge_work(2)?;
         request.poll()?;
         let indices = positions::module_indices(request.control(), &modules, &[], &checked)?;
         Ok(Self {

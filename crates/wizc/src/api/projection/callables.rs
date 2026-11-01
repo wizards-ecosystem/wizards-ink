@@ -19,16 +19,16 @@ impl Projection<'_, '_> {
         offset: u32,
     ) -> Result<Option<CallableFacts>, CompilerError> {
         let meter = self.meter();
-        let tables = &self.session.checked.module_tables[index];
+        let tables = &self.view.checked.module_tables[index];
         meter.lookup(4)?;
         if let Some(ty) = tables.expr_tys.get(&expression)
             && !matches!(ty, Ty::Error)
         {
             return self.type_callable(ty);
         }
-        let module = &self.session.modules[index].lowered.module;
+        let module = &self.view.modules[index].lowered.module;
         if let ast::ExprKind::Name(name) = &module.expr(expression).kind {
-            let world = &self.session.checked.world;
+            let world = &self.view.checked.world;
             meter.lookup(u64_len(meter, name.len())?)?;
             let local = world.module(module_id(index)).values.get(name);
             meter.lookup(u64_len(meter, name.len())?)?;
@@ -82,7 +82,7 @@ impl Projection<'_, '_> {
         let Ty::Fn(_, _, row) = ty else {
             return Ok(None);
         };
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let (declared, rule) = match row {
             Row::Forwarded => (
                 None,
@@ -129,7 +129,7 @@ impl Projection<'_, '_> {
         use crate::check::world::{builtin_behavior, builtin_cleanup_params, builtin_effects};
 
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         meter.work(1)?;
         let kind = world.builtin(id).kind;
         let mut facts = self.empty_callable(false, None)?;
@@ -183,7 +183,7 @@ impl Projection<'_, '_> {
 
     pub(in crate::api) fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let index = id.0 as usize;
         meter.work(1)?;
         let info = world
@@ -191,7 +191,7 @@ impl Projection<'_, '_> {
             .get(index)
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
         let found = self
-            .session
+            .view
             .checked
             .effects
             .fns
@@ -206,7 +206,7 @@ impl Projection<'_, '_> {
         info: Option<&crate::check::world::FnInfo>,
     ) -> Result<CallableFacts, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let canonical = world.effects.canonical_in(meter, &found.ground)?;
         let inferred = self.render_effects(&canonical)?;
         canonical.retire_in(meter)?;

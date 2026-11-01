@@ -32,7 +32,7 @@ impl<'session> Projection<'session, '_> {
         if span.start > span.end {
             return Err(meter.stop_error(CompilerError::Invalidated));
         }
-        let (start, end) = if let Some(indices) = self.session.indices {
+        let (start, end) = if let Some(indices) = self.view.indices {
             let admitted = indices
                 .get(index)
                 .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
@@ -58,7 +58,7 @@ impl<'session> Projection<'session, '_> {
             (start, end)
         };
         admit_aggregate_owner(meter)?;
-        let file = copy_owned_text(meter, &self.session.modules[index].path)?;
+        let file = copy_owned_text(meter, &self.view.modules[index].path)?;
         meter.poll()?;
         Ok(Location {
             file,
@@ -73,11 +73,11 @@ impl<'session> Projection<'session, '_> {
         module: ModuleId,
         span: Span,
     ) -> Result<Option<Location>, CompilerError> {
-        let Some(index) = self.session.module_index(module) else {
+        let Some(index) = self.view.index_of_module(module) else {
             return Ok(None);
         };
         self.request.control().work(1)?;
-        if self.session.modules[index].is_standard() {
+        if self.view.modules[index].is_standard() {
             return Ok(None);
         }
         self.locate(index, span).map(Some)
@@ -89,11 +89,11 @@ impl<'session> Projection<'session, '_> {
         field: u32,
     ) -> Result<Option<Location>, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.struct_info(id);
-        let Some(index) = self.session.module_index(info.module) else {
+        let info = self.view.checked.world.struct_info(id);
+        let Some(index) = self.view.index_of_module(info.module) else {
             return Ok(None);
         };
-        let module = &self.session.modules[index].lowered.module;
+        let module = &self.view.modules[index].lowered.module;
         for item in &module.items {
             meter.work(1)?;
             let ast::Item::Struct(definition) = item else {
@@ -141,7 +141,7 @@ impl<'session> Projection<'session, '_> {
             meter.nodes(1)?;
             meter.work(1)?;
             seen.insert(id.0);
-            let info = self.session.checked.world.struct_info(id);
+            let info = self.view.checked.world.struct_info(id);
             let sealed = info.opaque && info.module != observer;
             let what = format_owned_text(
                 meter,
@@ -199,7 +199,7 @@ impl<'session> Projection<'session, '_> {
         meter.poll()
     }
 
-    pub(super) fn written_context(
+    pub(super) fn context_at(
         &mut self,
         file: &str,
         offset: u32,
@@ -209,7 +209,7 @@ impl<'session> Projection<'session, '_> {
         let Some(index) = self.index_of(file)? else {
             return Ok(None);
         };
-        let Some((hole, ty)) = self.written_hole(file, offset)? else {
+        let Some((hole, ty)) = self.hole_at(file, offset)? else {
             return Ok(None);
         };
         let enclosing = match self.fn_at(index, offset)? {
@@ -277,7 +277,7 @@ impl<'session> Projection<'session, '_> {
         &mut self,
         target: CallTarget,
     ) -> Result<Option<Location>, CompilerError> {
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let (module, span) = match target {
             CallTarget::Fn(id) => {
                 let info = world.fn_info(id);
@@ -323,7 +323,7 @@ impl<'session> Projection<'session, '_> {
         {
             return Ok(Some(location));
         }
-        let tables = &self.session.checked.module_tables[index];
+        let tables = &self.view.checked.module_tables[index];
         if let Some(expression) = self.expr_at(index, offset)? {
             meter.lookup(4)?;
             if let Some(marked) = tables.marked_names.get(&expression) {
@@ -334,11 +334,11 @@ impl<'session> Projection<'session, '_> {
             meter.lookup(4)?;
             let (module, span) = match tables.pattern_resolutions.get(&pattern) {
                 Some(PatRes::Variant { enumeration, .. }) => {
-                    let info = self.session.checked.world.enum_info(*enumeration);
+                    let info = self.view.checked.world.enum_info(*enumeration);
                     (info.module, info.name_span)
                 }
                 Some(PatRes::Struct { id, .. }) => {
-                    let info = self.session.checked.world.struct_info(*id);
+                    let info = self.view.checked.world.struct_info(*id);
                     (info.module, info.name_span)
                 }
                 _ => return Ok(None),
@@ -354,12 +354,12 @@ impl<'session> Projection<'session, '_> {
         };
         let result = match resolution {
             NameRes::Local(_) | NameRes::Capture(_) => {
-                let expression = self.session.modules[index].lowered.module.expr(expression);
+                let expression = self.view.modules[index].lowered.module.expr(expression);
                 let ast::ExprKind::Name(name) = &expression.kind else {
                     return Ok(None);
                 };
                 match self
-                    .session
+                    .view
                     .binding_at(self, index, name, expression.span.start)?
                 {
                     Some(binding) => Some(self.locate(index, binding.declaration)?),
@@ -367,19 +367,19 @@ impl<'session> Projection<'session, '_> {
                 }
             }
             NameRes::Fn(id) => {
-                let info = self.session.checked.world.fn_info(*id);
+                let info = self.view.checked.world.fn_info(*id);
                 self.openable(info.module, info.name_span)?
             }
             NameRes::Const(id) => {
-                let info = self.session.checked.world.const_info(*id);
+                let info = self.view.checked.world.const_info(*id);
                 self.openable(info.module, info.name_span)?
             }
             NameRes::StructCtor(id) => {
-                let info = self.session.checked.world.struct_info(*id);
+                let info = self.view.checked.world.struct_info(*id);
                 self.openable(info.module, info.name_span)?
             }
             NameRes::Variant(id, _) => {
-                let info = self.session.checked.world.enum_info(*id);
+                let info = self.view.checked.world.enum_info(*id);
                 self.openable(info.module, info.name_span)?
             }
             NameRes::Builtin(_) => None,
@@ -398,7 +398,7 @@ impl<'session> Projection<'session, '_> {
         }
         meter.work(1)?;
         let source = self
-            .session
+            .view
             .modules
             .get(index)
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
@@ -495,7 +495,7 @@ impl<'session> Projection<'session, '_> {
 
     fn fn_definition(&mut self, id: FnId) -> Result<Definition, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.fn_info(id);
+        let info = self.view.checked.world.fn_info(id);
         let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
         let signature = self.show_fn_signature(info)?;
         let docs = copy_owned_text(meter, &info.docs)?;
@@ -515,7 +515,7 @@ impl<'session> Projection<'session, '_> {
         name: &str,
     ) -> Result<Option<&'session ValueDef>, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         meter.lookup(u64_len(meter, name.len())?)?;
         if let Some(definition) = world.module(module_id(index)).values.get(name) {
             return Ok(Some(definition));

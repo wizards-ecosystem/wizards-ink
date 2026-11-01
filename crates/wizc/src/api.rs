@@ -50,8 +50,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{
     CompilerError, CompilerProfile, CompilerRequest, publish_default, publish_under,
 };
-use crate::db::{AnalysisPurpose, AnalysisRole};
-use crate::db::{ModuleFile, QueryCounts, Versions};
+use crate::db::{AnalysisPurpose, AnalysisRole, ModuleFile, QueryCounts, Versions};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
@@ -249,7 +248,7 @@ impl Session {
 
     /// Which of this program's modules an id belongs to.
     pub fn index_of_module(&self, module: ModuleId) -> Option<usize> {
-        module_position(module, self.modules.len())
+        self.view().index_of_module(module)
     }
 
     /// Where a span is, for a caller that already knows the module.
@@ -502,7 +501,7 @@ impl Session {
     /// The canonical formatting of a file, or the diagnostic that stopped it.
     pub fn format(&self, file: &str) -> Result<Option<String>, crate::fmt::FormatError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        publish_default_format(&request, self.format_with_request(&request, file))
+        publish_format_result(&request, self.format_with_request(&request, file))
     }
 
     pub fn format_with_request(
@@ -574,7 +573,7 @@ impl Session {
             let Some(index) = projection.index_of(file)? else {
                 return Ok(None);
             };
-            if !self.value_position_with_request(projection, index, offset)? {
+            if !self.is_value_position(projection, index, offset)? {
                 return Ok(None);
             }
             self.with_inserted(request, file, offset, HOLE, |probe, file, at| {
@@ -585,7 +584,7 @@ impl Session {
 
     // Mid-expression the tree already has the answer; only an expression's start, a block's gaps
     // and positions outside every expression are worth a re-check.
-    fn value_position_with_request(
+    fn is_value_position(
         &self,
         projection: &projection::Projection<'_, '_>,
         index: usize,
@@ -974,18 +973,12 @@ pub fn diagnostics_of_with_request(
     ProgramView::new(modules, checked).diagnostics_with_request(request)
 }
 
-fn module_position(id: ModuleId, modules: usize) -> Option<usize> {
-    (id.0 as usize)
-        .checked_sub(crate::check::world::STD_MODULES)
-        .filter(|index| *index < modules)
-}
-
 // `{error}` and a bare `_` say nothing about a position; a type with an unknown part does.
 fn settled(ty: &str) -> bool {
     ty != "_" && !ty.contains("{error}")
 }
 
-fn publish_default_format<T>(
+fn publish_format_result<T>(
     request: &CompilerRequest,
     result: Result<T, crate::fmt::FormatError>,
 ) -> Result<T, crate::fmt::FormatError> {

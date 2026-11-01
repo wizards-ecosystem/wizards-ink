@@ -147,7 +147,7 @@ fn ordinary_format_publishes_diagnostics_and_preserves_compiler_failures() {
         Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
     ));
     assert!(matches!(
-        publish_default_format(&request, formatted),
+        publish_format_result(&request, formatted),
         Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
     ));
     assert_eq!(
@@ -168,7 +168,7 @@ fn ordinary_format_publishes_diagnostics_and_preserves_compiler_failures() {
     ));
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        publish_default_format(&cancelled, formatted),
+        publish_format_result(&cancelled, formatted),
         Err(crate::fmt::FormatError::Compiler(CompilerError::Cancelled))
     );
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
@@ -181,7 +181,7 @@ fn ordinary_format_publishes_diagnostics_and_preserves_compiler_failures() {
         .validate()
         .unwrap(),
     );
-    let error = publish_default_format(&refused, session.format_with_request(&refused, "main.wzi"))
+    let error = publish_format_result(&refused, session.format_with_request(&refused, "main.wzi"))
         .unwrap_err();
     let crate::fmt::FormatError::Compiler(error) = error else {
         panic!("formatting did not preserve the compiler refusal");

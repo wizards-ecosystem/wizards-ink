@@ -40,7 +40,7 @@ type MemberKey = (
 impl Projection<'_, '_> {
     pub(super) fn widening(&self, index: usize, offset: u32) -> Result<Vec<ExprId>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
+        let module = &self.view.modules[index].lowered.module;
         let mut found = Vec::new();
         let mut capacity = 0;
         for (item, expr) in module.exprs.iter().enumerate() {
@@ -85,7 +85,7 @@ impl Projection<'_, '_> {
             for expression in &widening {
                 meter.work(1)?;
                 if !matches!(
-                    self.session.modules[index]
+                    self.view.modules[index]
                         .lowered
                         .module
                         .expr(*expression)
@@ -108,8 +108,8 @@ impl Projection<'_, '_> {
         expr: ExprId,
     ) -> Result<Option<MapPlaceProjection>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        let tables = &self.session.checked.module_tables[index];
+        let module = &self.view.modules[index].lowered.module;
+        let tables = &self.view.checked.module_tables[index];
         let Some((ty, derived)) = self.place_projection_type(index, expr)? else {
             return Ok(None);
         };
@@ -117,7 +117,7 @@ impl Projection<'_, '_> {
             retire_ty(meter, &ty)?;
             return Ok(None);
         }
-        let mutable = self.session.mutable_place(self, index, expr)?;
+        let mutable = self.view.mutable_place(self, index, expr)?;
         let direct = match module.expr(expr).kind {
             ast::ExprKind::Index { base, .. } => {
                 let base = self.place_projection_type(index, base)?;
@@ -151,8 +151,8 @@ impl Projection<'_, '_> {
         expression: ExprId,
     ) -> Result<Option<(Ty, bool)>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        let tables = &self.session.checked.module_tables[index];
+        let module = &self.view.modules[index].lowered.module;
+        let tables = &self.view.checked.module_tables[index];
         let mut projections = Vec::new();
         let mut capacity = 0;
         let result = (|| {
@@ -206,7 +206,7 @@ impl Projection<'_, '_> {
         push_prepaid(meter, &mut arguments, &mut capacity, ty)?;
         admit_ty_vector_owner(meter, &arguments)?;
         meter.poll()?;
-        Ok(Ty::Enum(self.session.checked.world.option, arguments))
+        Ok(Ty::Enum(self.view.checked.world.option, arguments))
     }
 
     pub(in crate::api) fn retire_map_place_projection(
@@ -233,7 +233,7 @@ impl Projection<'_, '_> {
             return Ok(());
         };
         let meter = self.request.control();
-        let info = self.session.checked.world.struct_info(*id);
+        let info = self.view.checked.world.struct_info(*id);
         if info.opaque && info.module != module {
             return Ok(());
         }
@@ -271,7 +271,7 @@ impl Projection<'_, '_> {
         qualifier: &MemberQualifier,
     ) -> Result<Vec<Ty>, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let current = module_id(index);
         let mut output = Vec::new();
         let mut capacity = 0;
@@ -345,7 +345,7 @@ impl Projection<'_, '_> {
             let caller_bounds = match self.fn_at(index, offset)? {
                 Some(id) => {
                     meter.work(1)?;
-                    self.session.checked.world.fn_info(id).bounds.as_slice()
+                    self.view.checked.world.fn_info(id).bounds.as_slice()
                 }
                 None => &[],
             };
@@ -374,7 +374,7 @@ impl Projection<'_, '_> {
         receiver: &Ty,
     ) -> Result<Vec<String>, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let mut names = HashSet::new();
         let mut names_capacity = 0;
         for (name, definition) in &world.module(module).values {
@@ -423,12 +423,12 @@ impl Projection<'_, '_> {
             meter,
             names.into_iter(),
             names_capacity != 0,
-            |meter, name| {
-                meter.work(1)?;
+            |budget, name| {
+                budget.work(1)?;
                 key_bytes = key_bytes
-                    .checked_add(u64_len(meter, name.len())?)
-                    .ok_or_else(|| meter.overflow_error())?;
-                push_prepaid(meter, &mut output, &mut capacity, name)
+                    .checked_add(u64_len(budget, name.len())?)
+                    .ok_or_else(|| budget.overflow_error())?;
+                push_prepaid(budget, &mut output, &mut capacity, name)
             },
         )?;
         meter.sort(u64_len(meter, output.len())?, key_bytes)?;
@@ -443,7 +443,7 @@ impl Projection<'_, '_> {
         types_only: bool,
     ) -> Result<Vec<Symbol>, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let module = world.module(target);
         let mut output = Vec::new();
         let mut capacity = 0;
@@ -486,7 +486,7 @@ impl Projection<'_, '_> {
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let found = world.ufcs_candidates_for_use_in(
             module,
             name,
@@ -552,8 +552,8 @@ impl Projection<'_, '_> {
             meter.poll()
         })();
         let allocated = !names.is_empty();
-        finish_collection(meter, names, allocated, result, |meter, text| {
-            retire_text(meter, text)
+        finish_collection(meter, names, allocated, result, |budget, text| {
+            retire_text(budget, text)
         })
     }
 
@@ -565,8 +565,8 @@ impl Projection<'_, '_> {
         capacity: &mut u64,
     ) -> Result<Option<Ty>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        let tables = &self.session.checked.module_tables[index];
+        let module = &self.view.modules[index].lowered.module;
+        let tables = &self.view.checked.module_tables[index];
         loop {
             meter.work(1)?;
             match &module.expr(expression).kind {
@@ -576,7 +576,7 @@ impl Projection<'_, '_> {
                     if let Some(ty) = tables.expr_tys.get(&expression) {
                         return copy_owned_ty(meter, ty).map(Some);
                     }
-                    let Some(binding) = self.session.binding_at(self, index, name, at)? else {
+                    let Some(binding) = self.view.binding_at(self, index, name, at)? else {
                         return Ok(None);
                     };
                     return copy_owned_ty(meter, &binding.ty).map(Some);
@@ -606,7 +606,7 @@ impl Projection<'_, '_> {
         let Ty::Struct(id, args) = ty else {
             return Ok(None);
         };
-        for (field, field_ty) in &self.session.checked.world.struct_info(*id).fields {
+        for (field, field_ty) in &self.view.checked.world.struct_info(*id).fields {
             meter.work(1)?;
             if text_eq(meter, field, name)? {
                 return instantiate_owned_ty(meter, field_ty, args).map(Some);
@@ -617,7 +617,7 @@ impl Projection<'_, '_> {
 
     fn struct_value_ty(&self, id: StructId) -> Result<Ty, CompilerError> {
         let meter = self.meter();
-        let info = self.session.checked.world.struct_info(id);
+        let info = self.view.checked.world.struct_info(id);
         let args = self.generic_args(info.generics)?;
         let mut fields = Vec::new();
         let mut capacity = 0;
@@ -636,7 +636,7 @@ impl Projection<'_, '_> {
 
     fn variant_value_ty(&self, id: EnumId, variant: u32) -> Result<Ty, CompilerError> {
         let meter = self.meter();
-        let info = self.session.checked.world.enum_info(id);
+        let info = self.view.checked.world.enum_info(id);
         let args = self.generic_args(info.generics)?;
         meter.work(1)?;
         let Some((_, source)) = info.variants.get(variant as usize) else {
@@ -667,15 +667,15 @@ impl Projection<'_, '_> {
         name: &str,
     ) -> Result<Option<TypeDef>, CompilerError> {
         let meter = self.meter();
-        let info = self.session.checked.world.module(module);
+        let info = self.view.checked.world.module(module);
         meter.lookup(u64_len(meter, name.len())?)?;
         let Some(definition) = info.types.get(name).copied() else {
             return Ok(None);
         };
         meter.work(2)?;
         let owner = match definition {
-            TypeDef::Struct(id) => self.session.checked.world.struct_info(id).module,
-            TypeDef::Enum(id) => self.session.checked.world.enum_info(id).module,
+            TypeDef::Struct(id) => self.view.checked.world.struct_info(id).module,
+            TypeDef::Enum(id) => self.view.checked.world.enum_info(id).module,
         };
         meter.poll()?;
         Ok((owner == module).then_some(definition))
@@ -686,7 +686,7 @@ impl Projection<'_, '_> {
         name: &str,
         definition: &ValueDef,
     ) -> Result<Option<Symbol>, CompilerError> {
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         match definition {
             ValueDef::Fns(functions) => self.public_function_symbol(functions),
             ValueDef::Const(id) if world.const_info(*id).public => {
@@ -723,7 +723,7 @@ impl Projection<'_, '_> {
         functions: &[FnId],
     ) -> Result<Option<Symbol>, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let mut visible = None;
         for id in functions {
             meter.work(1)?;
@@ -791,25 +791,25 @@ fn unique_members<K: Eq + Hash>(
         meter,
         filtered.into_iter(),
         filtered_owned,
-        |meter, symbol| {
-            let key = key_of(meter, &symbol)?;
-            meter.lookup(symbol_hash_bytes(meter, &symbol)?)?;
+        |budget, symbol| {
+            let key = key_of(budget, &symbol)?;
+            budget.lookup(symbol_hash_bytes(budget, &symbol)?)?;
             if seen.contains(&key) {
-                retire_key(meter, &key)?;
-                retire_symbol(meter, &symbol)?;
+                retire_key(budget, &key)?;
+                retire_symbol(budget, &symbol)?;
                 return Ok(());
             }
             let required = seen
                 .len()
                 .checked_add(1)
-                .ok_or_else(|| meter.overflow_error())?;
-            admit_collection_growth(meter, seen_capacity, required)?;
-            meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-            reserve_set(meter, &mut seen, &mut seen_capacity, required)?;
-            meter.nodes(1)?;
-            meter.work(1)?;
+                .ok_or_else(|| budget.overflow_error())?;
+            admit_collection_growth(budget, seen_capacity, required)?;
+            budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+            reserve_set(budget, &mut seen, &mut seen_capacity, required)?;
+            budget.nodes(1)?;
+            budget.work(1)?;
             seen.insert(key);
-            push_prepaid(meter, &mut unique, &mut unique_capacity, symbol)
+            push_prepaid(budget, &mut unique, &mut unique_capacity, symbol)
         },
     )?;
     let key_bytes = symbol_key_bytes(meter, &unique, true)?;
@@ -819,8 +819,8 @@ fn unique_members<K: Eq + Hash>(
             .cmp(&right.name)
             .then_with(|| left.ty.cmp(&right.ty))
     });
-    retire_collection(meter, seen.iter(), seen_capacity != 0, |meter, key| {
-        retire_key(meter, key)
+    retire_collection(meter, seen.iter(), seen_capacity != 0, |budget, key| {
+        retire_key(budget, key)
     })?;
     drop(seen);
     Ok(unique)

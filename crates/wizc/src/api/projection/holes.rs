@@ -25,7 +25,7 @@ impl Projection<'_, '_> {
         use crate::check::hole_fits::{Candidate, HoleFits, Kind};
 
         let meter = self.meter();
-        let itself = enclosing.map(|id| self.session.checked.world.fn_info(id).name.as_str());
+        let itself = enclosing.map(|id| self.view.checked.world.fn_info(id).name.as_str());
         let mut ranked = HoleFits::new_in(meter, expected, allowed, itself)?;
         for (candidate, symbol) in in_scope.iter().enumerate() {
             meter.work(1)?;
@@ -113,7 +113,7 @@ impl Projection<'_, '_> {
     }
 
     /// The expected type of the hole at `offset`, without ranking its fits.
-    pub(in crate::api) fn written_hole_type(
+    pub(in crate::api) fn hole_type_at(
         &mut self,
         file: &str,
         offset: u32,
@@ -122,7 +122,7 @@ impl Projection<'_, '_> {
         let Some(index) = self.index_of(file)? else {
             return Ok(None);
         };
-        for hole in &self.session.checked.module_tables[index].holes {
+        for hole in &self.view.checked.module_tables[index].holes {
             meter.work(1)?;
             if hole.span.start <= offset && offset <= hole.span.end {
                 return self.hole_text(hole).map(Some);
@@ -132,7 +132,7 @@ impl Projection<'_, '_> {
         Ok(None)
     }
 
-    pub(in crate::api) fn written_hole(
+    pub(in crate::api) fn hole_at(
         &mut self,
         file: &str,
         offset: u32,
@@ -142,7 +142,7 @@ impl Projection<'_, '_> {
             return Ok(None);
         };
         let mut found = None;
-        for hole in &self.session.checked.module_tables[index].holes {
+        for hole in &self.view.checked.module_tables[index].holes {
             meter.work(1)?;
             if hole.span.start <= offset && offset <= hole.span.end {
                 found = Some(hole);
@@ -161,7 +161,7 @@ impl Projection<'_, '_> {
 
     fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Result<Option<Ty>, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let found = match symbol.kind {
             SymbolKind::Binding | SymbolKind::Parameter => {
                 let Some(at) = symbol.declared_at.as_ref() else {
@@ -171,7 +171,7 @@ impl Projection<'_, '_> {
                     return Ok(None);
                 };
                 let mut found = None;
-                for binding in &self.session.checked.module_tables[module].bindings {
+                for binding in &self.view.checked.module_tables[module].bindings {
                     meter.work(1)?;
                     if binding.declaration == at.span {
                         found = Some(copy_owned_ty(meter, &binding.ty)?);
@@ -204,7 +204,7 @@ impl Projection<'_, '_> {
             SymbolKind::Constant => match self.visible_value(index, &symbol.name)? {
                 Some(ValueDef::Const(id)) => {
                     meter.work(1)?;
-                    let Some(ty) = self.session.checked.const_tys.get(id.0 as usize) else {
+                    let Some(ty) = self.view.checked.const_tys.get(id.0 as usize) else {
                         return Err(meter.stop_error(CompilerError::Invalidated));
                     };
                     Some(copy_owned_ty(meter, ty)?)

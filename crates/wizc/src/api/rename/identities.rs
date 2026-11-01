@@ -16,7 +16,7 @@ use crate::naming::{NameClass, is_canonical_in};
 use crate::span::Span;
 
 use super::edits::insert_change;
-use super::occurrences::module_id;
+use super::occurrences::checked_module_id;
 use super::{IDENTITY_KEY_BYTES, Identity, Occurrence, Role, module_index};
 
 impl Session {
@@ -256,7 +256,11 @@ impl Session {
     ) -> Result<Option<Identity>, CompilerError> {
         let definition = map_get(
             budget,
-            &self.checked.world.module(module_id(budget, index)?).types,
+            &self
+                .checked
+                .world
+                .module(checked_module_id(budget, index)?)
+                .types,
             name,
         )?;
         Ok(definition.map(|definition| type_identity(*definition)))
@@ -409,7 +413,11 @@ impl Session {
         }
         map_get(
             budget,
-            &self.checked.world.module(module_id(budget, index)?).types,
+            &self
+                .checked
+                .world
+                .module(checked_module_id(budget, index)?)
+                .types,
             name,
         )
         .map(Option::<&_>::copied)
@@ -423,7 +431,11 @@ impl Session {
     ) -> Result<Option<ModuleId>, CompilerError> {
         map_get(
             budget,
-            &self.checked.world.module(module_id(budget, index)?).imports,
+            &self
+                .checked
+                .world
+                .module(checked_module_id(budget, index)?)
+                .imports,
             name,
         )
         .map(Option::<&_>::copied)
@@ -437,7 +449,7 @@ impl Session {
     ) -> Result<Option<Identity>, CompilerError> {
         budget.work(1)?;
         let info = self.checked.world.fn_info(function);
-        let Some(index) = module_index(budget, self.modules.len(), info.module)? else {
+        let Some(index) = module_index(budget, self, info.module)? else {
             return Ok(None);
         };
         let Some(param) = info.params.get(parameter) else {

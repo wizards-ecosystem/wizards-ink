@@ -32,7 +32,7 @@ use edits::{
 };
 use identities::{follow_implicit_imports, identity_key, target_at};
 use retirement::{
-    charge_collection_retirement_walk, push_node, push_slot, retire_change_map,
+    charge_collection_retirement_walk, push_owned_node, push_slot, retire_change_map,
     retire_edit_bucket_map, retire_file_renames, retire_occurrences, retire_selected_bucket,
 };
 
@@ -330,7 +330,7 @@ impl Session {
         new_name: &str,
     ) -> Result<WorkspaceChange, RenameError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        publish_default_rename(
+        publish_rename_result(
             &request,
             self.rename_with_request(&request, file, offset, new_name),
         )
@@ -383,7 +383,7 @@ impl Session {
 
     pub fn canonical_name_change(&self) -> Result<WorkspaceChange, RenameError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        publish_default_rename(&request, self.canonical_name_change_with_request(&request))
+        publish_rename_result(&request, self.canonical_name_change_with_request(&request))
     }
 
     pub fn canonical_name_change_with_request(
@@ -453,8 +453,8 @@ impl Session {
         if let Err(error) =
             follow_implicit_imports(meter, occurrences, &mut changes, &mut changes_capacity)
         {
-            return finish_owned(meter, changes, Err(error.into()), |meter, changes| {
-                retire_change_map(meter, changes, changes_capacity)
+            return finish_owned(meter, changes, Err(error.into()), |budget, changes| {
+                retire_change_map(budget, changes, changes_capacity)
             });
         }
         let mut ordered_changes = Vec::new();
@@ -469,16 +469,16 @@ impl Session {
             self.require_valid_new_names(meter, &ordered_changes)?;
             self.prepare_change(request, role, occurrences, &changes, &ordered_changes)
         })();
-        let built = finish_owned(meter, ordered_changes, built, |meter, ordered_changes| {
+        let built = finish_owned(meter, ordered_changes, built, |budget, ordered_changes| {
             retire_collection(
-                meter,
+                budget,
                 ordered_changes.iter(),
                 ordered_changes_capacity != 0,
                 |_, _| Ok(()),
             )
         });
-        finish_owned(meter, changes, built, |meter, changes| {
-            retire_change_map(meter, changes, changes_capacity)
+        finish_owned(meter, changes, built, |budget, changes| {
+            retire_change_map(budget, changes, changes_capacity)
         })
     }
 
@@ -591,8 +591,8 @@ impl Session {
         );
         let edits_prepared = selected.finish(meter, edits_prepared);
         if let Err(error) = edits_prepared {
-            return finish_owned(meter, by_module, Err(error), |meter, by_module| {
-                retire_edit_bucket_map(meter, by_module, by_module_capacity)
+            return finish_owned(meter, by_module, Err(error), |budget, by_module| {
+                retire_edit_bucket_map(budget, by_module, by_module_capacity)
             });
         }
 
@@ -607,11 +607,11 @@ impl Session {
             )
             .and_then(|()| self.validate_virtual(request, role, &by_module, &renames, changes));
         if let Err(error) = prepared {
-            let result = finish_owned(meter, renames, Err(error), |meter, renames| {
-                retire_file_renames(meter, renames, renames_capacity)
+            let result = finish_owned(meter, renames, Err(error), |budget, renames| {
+                retire_file_renames(budget, renames, renames_capacity)
             });
-            return finish_owned(meter, by_module, result, |meter, by_module| {
-                retire_edit_bucket_map(meter, by_module, by_module_capacity)
+            return finish_owned(meter, by_module, result, |budget, by_module| {
+                retire_edit_bucket_map(budget, by_module, by_module_capacity)
             });
         }
         let edits = self.workspace_edits(meter, by_module, by_module_capacity)?;
@@ -635,7 +635,7 @@ impl Session {
                 continue;
             };
             if let Some(rename) = self.file_rename(request, *index, new_name)? {
-                push_node(meter, renames, capacity, rename)?;
+                push_owned_node(meter, renames, capacity, rename)?;
             }
         }
         Ok(())
@@ -670,7 +670,7 @@ impl Session {
                 revision: self.revisions[module],
                 edits: bucket.values,
             };
-            push_node(budget, &mut edits, &mut edits_capacity, value)?;
+            push_owned_node(budget, &mut edits, &mut edits_capacity, value)?;
         }
         Ok(edits)
     }
@@ -689,13 +689,13 @@ impl Session {
             Path::new(old_file),
             file_name.as_ref(),
         );
-        let new = finish_owned(meter, file_name, new, |meter, file_name| {
-            retire_text(meter, file_name)
+        let new = finish_owned(meter, file_name, new, |budget, file_name| {
+            retire_text(budget, file_name)
         })?;
         let prepared = self.file_rename_to(request, index, &new);
-        finish_owned(meter, new, prepared, |meter, _| {
+        finish_owned(meter, new, prepared, |budget, _| {
             project::charge_path_retirement_walk(request)?;
-            meter.poll()
+            budget.poll()
         })
     }
 
@@ -794,7 +794,7 @@ impl Session {
     }
 }
 
-fn publish_default_rename<T>(
+fn publish_rename_result<T>(
     request: &CompilerRequest,
     result: Result<T, RenameError>,
 ) -> Result<T, RenameError> {
@@ -1030,7 +1030,7 @@ fn push_module_edit(
     let bucket = by_module
         .get_mut(&module)
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-    push_node(budget, &mut bucket.values, &mut bucket.capacity, edit)
+    push_owned_node(budget, &mut bucket.values, &mut bucket.capacity, edit)
 }
 
 fn renamed_shorthand<'changes>(
@@ -1052,11 +1052,11 @@ fn renamed_shorthand<'changes>(
 
 fn module_index(
     budget: &dyn Budget,
-    modules: usize,
+    session: &Session,
     id: ModuleId,
 ) -> Result<Option<usize>, CompilerError> {
     budget.work(1)?;
-    Ok(super::module_position(id, modules))
+    Ok(session.index_of_module(id))
 }
 
 #[cfg(test)]

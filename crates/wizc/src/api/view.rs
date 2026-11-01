@@ -39,8 +39,10 @@ impl<'modules> ProgramView<'modules> {
         }
     }
 
-    pub(super) fn module_index(&self, id: crate::check::types::ModuleId) -> Option<usize> {
-        super::module_position(id, self.modules.len())
+    pub(super) fn index_of_module(&self, id: crate::check::types::ModuleId) -> Option<usize> {
+        (id.0 as usize)
+            .checked_sub(crate::check::world::STD_MODULES)
+            .filter(|index| *index < self.modules.len())
     }
 
     pub fn modules(self) -> impl ExactSizeIterator<Item = &'modules ModuleData> {
@@ -210,11 +212,11 @@ impl<'modules> ProgramView<'modules> {
         let mut capacity = 0;
         for (index, module) in self.modules().enumerate() {
             meter.work(1)?;
-            let found = module.syntax_diagnostics_with_budget(meter)?;
+            let syntax = module.syntax_diagnostics_with_budget(meter)?;
             let semantic = &self.checked.module_tables[index].diagnostics;
             let from = all.len();
             let required = from
-                .checked_add(found.len())
+                .checked_add(syntax.len())
                 .and_then(|length| length.checked_add(semantic.len()))
                 .ok_or_else(|| meter.overflow_error())?;
             admit_collection_growth(meter, capacity, required)?;
@@ -235,16 +237,16 @@ impl<'modules> ProgramView<'modules> {
                     .as_ref()
                     .expect("a standalone projection owns its index"),
             };
-            let found_has_shell = !found.is_empty();
+            let found_has_shell = !syntax.is_empty();
             retire_collection(
                 meter,
-                found.into_iter(),
+                syntax.into_iter(),
                 found_has_shell,
-                |meter, diagnostic| {
-                    let slot = RetirementPermit::new(meter, 1)?;
-                    let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
+                |budget, diagnostic| {
+                    let slot = RetirementPermit::new(budget, 1)?;
+                    let diagnostic = project_diagnostic(budget, lines, &module.path, diagnostic)?;
                     all.push(slot.create(|| diagnostic).into_inner());
-                    meter.poll()
+                    budget.poll()
                 },
             )?;
             for diagnostic in semantic {
@@ -264,7 +266,7 @@ impl<'modules> ProgramView<'modules> {
                 count.checked_mul(8).ok_or_else(|| meter.overflow_error())?,
             )?;
             all[from..]
-                .sort_by_key(|found| (found.diagnostic.span.start, found.diagnostic.span.end));
+                .sort_by_key(|syntax| (syntax.diagnostic.span.start, syntax.diagnostic.span.end));
         }
         meter.poll()?;
         Ok(all)

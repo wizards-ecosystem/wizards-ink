@@ -34,7 +34,7 @@ impl Projection<'_, '_> {
         let meter = self.meter();
         let module = module_id(index);
         let mut best: Option<(FnId, u32)> = None;
-        for (item, info) in self.session.checked.world.fns.iter().enumerate() {
+        for (item, info) in self.view.checked.world.fns.iter().enumerate() {
             meter.work(1)?;
             if info.module != module {
                 continue;
@@ -54,7 +54,7 @@ impl Projection<'_, '_> {
     }
 
     pub(in crate::api) fn show(&self, ty: &Ty) -> Result<String, CompilerError> {
-        display_owned_type(ty, &self.session.checked.world, self.meter())
+        display_owned_type(ty, &self.view.checked.world, self.meter())
     }
 
     pub(super) fn show_at(
@@ -70,11 +70,11 @@ impl Projection<'_, '_> {
     }
 
     pub(super) fn show_fn(&self, id: FnId, ty: &Ty) -> Result<String, CompilerError> {
-        let info = self.session.checked.world.fn_info(id);
+        let info = self.view.checked.world.fn_info(id);
         display_owned_type(
             ty,
             &WithParams {
-                names: &self.session.checked.world,
+                names: &self.view.checked.world,
                 params: &info.generic_names,
             },
             self.meter(),
@@ -83,7 +83,7 @@ impl Projection<'_, '_> {
 
     pub(super) fn show_fn_signature(&self, info: &FnInfo) -> Result<String, CompilerError> {
         let names = WithParams {
-            names: &self.session.checked.world,
+            names: &self.view.checked.world,
             params: &info.generic_names,
         };
         self.show_signature(
@@ -123,7 +123,7 @@ impl Projection<'_, '_> {
     }
 
     pub(super) fn show_target(&self, target: CallTarget) -> Result<Option<String>, CompilerError> {
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let shown = match target {
             CallTarget::Fn(id) => self.show_fn_signature(world.fn_info(id))?,
             CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
@@ -180,7 +180,7 @@ impl Projection<'_, '_> {
         let mut key_bytes = 0u64;
         for id in set.iter() {
             meter.work(1)?;
-            let path = self.session.checked.world.effects.path(id);
+            let path = self.view.checked.world.effects.path(id);
             key_bytes = key_bytes
                 .checked_add(u64_len(meter, path.len())?)
                 .ok_or_else(|| meter.overflow_error())?;
@@ -199,14 +199,14 @@ impl Projection<'_, '_> {
     ) -> Result<Option<Vec<String>>, CompilerError> {
         if let Some(id) = self.fn_at(index, offset)? {
             return self
-                .render_effects(&self.session.checked.world.fn_info(id).declared_effects)
+                .render_effects(&self.view.checked.world.fn_info(id).declared_effects)
                 .map(Some);
         }
         let module_id = module_id(index);
-        let module = &self.session.modules[index].lowered.module;
+        let module = &self.view.modules[index].lowered.module;
         let meter = self.meter();
         let mut in_test = false;
-        for info in &self.session.checked.world.tests {
+        for info in &self.view.checked.world.tests {
             meter.work(1)?;
             if info.module == module_id {
                 let span = module.expr(info.body).span;
@@ -223,12 +223,12 @@ impl Projection<'_, '_> {
         let mut all = Vec::new();
         let mut capacity = 0;
         let mut key_bytes = 0u64;
-        for id in self.session.checked.world.effects.all() {
+        for id in self.view.checked.world.effects.all() {
             meter.work(1)?;
-            if !self.session.checked.world.effects.is_declared(id) {
+            if !self.view.checked.world.effects.is_declared(id) {
                 continue;
             }
-            let path = self.session.checked.world.effects.path(id);
+            let path = self.view.checked.world.effects.path(id);
             key_bytes = key_bytes
                 .checked_add(u64_len(meter, path.len())?)
                 .ok_or_else(|| meter.overflow_error())?;
@@ -247,7 +247,7 @@ impl Projection<'_, '_> {
         name: &str,
     ) -> Result<VariantMatch, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let info = world.module(module);
         let mut found = None;
         meter.lookup(u64_len(meter, name.len())?)?;
@@ -322,7 +322,7 @@ impl Projection<'_, '_> {
         variant: u32,
     ) -> Result<String, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let info = world.enum_info(id);
         meter.work(1)?;
         let Some((name, payload)) = info.variants.get(variant as usize) else {
@@ -357,7 +357,7 @@ impl Projection<'_, '_> {
         generic_result: bool,
     ) -> Result<String, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let info = world.enum_info(id);
         meter.work(1)?;
         let Some((_, payload)) = info.variants.get(variant as usize) else {
@@ -475,7 +475,7 @@ impl Projection<'_, '_> {
         ty: Ty,
     ) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.struct_info(id);
+        let info = self.view.checked.world.struct_info(id);
         meter.work(1)?;
         let Some((name, _)) = info.fields.get(field as usize) else {
             return Err(meter.stop_error(CompilerError::Invalidated));
@@ -491,7 +491,7 @@ impl Projection<'_, '_> {
 
     fn hover_function_call(&mut self, id: FnId) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.fn_info(id);
+        let info = self.view.checked.world.fn_info(id);
         let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
         let ty = Some(self.show_fn_signature(info)?);
         let callable = Some(self.function_facts(id)?);
@@ -502,14 +502,14 @@ impl Projection<'_, '_> {
 
     fn hover_struct_call(&mut self, id: StructId) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.struct_info(id);
+        let info = self.view.checked.world.struct_info(id);
         admit_ty_container_owner(meter, 1)?;
         let result = Ty::Struct(id, Vec::new());
         let what = format_owned_text(meter, format_args!("struct {}", info.name))?;
         let ty = Some(self.show_signature(
             info.fields.iter().map(|(_, ty)| ty),
             &result,
-            &self.session.checked.world,
+            &self.view.checked.world,
         )?);
         retire_ty(meter, &result)?;
         let docs = copy_owned_text(meter, &info.docs)?;
@@ -525,7 +525,7 @@ impl Projection<'_, '_> {
 
     fn hover_variant_call(&mut self, id: EnumId, variant: u32) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.enum_info(id);
+        let info = self.view.checked.world.enum_info(id);
         let what = self.variant_heading(id, variant)?;
         let ty = Some(self.show_variant(id, variant, false)?);
         let docs = copy_owned_text(meter, &info.docs)?;
@@ -545,7 +545,7 @@ impl Projection<'_, '_> {
         requirement: u32,
     ) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let info = world.interface_info(interface);
         let requirement = &info.requirements[requirement as usize];
         let names = RequirementNames {
@@ -571,8 +571,8 @@ impl Projection<'_, '_> {
 
     fn hover_pattern(&mut self, index: usize, offset: u32) -> Result<Option<Hover>, CompilerError> {
         let meter = self.request.control();
-        let tables = &self.session.checked.module_tables[index];
-        let module = &self.session.modules[index].lowered.module;
+        let tables = &self.view.checked.module_tables[index];
+        let module = &self.view.modules[index].lowered.module;
         if let Some(pattern) = self.pat_at(index, offset)? {
             meter.lookup(4)?;
             let pattern_ty = tables.pat_tys.get(&pattern);
@@ -589,7 +589,7 @@ impl Projection<'_, '_> {
                         variant,
                         ..
                     }) => {
-                        let info = self.session.checked.world.enum_info(*enumeration);
+                        let info = self.view.checked.world.enum_info(*enumeration);
                         (
                             self.variant_heading(*enumeration, *variant)?,
                             copy_owned_text(meter, &info.docs)?,
@@ -597,7 +597,7 @@ impl Projection<'_, '_> {
                         )
                     }
                     Some(PatRes::Struct { id, .. }) => {
-                        let info = self.session.checked.world.struct_info(*id);
+                        let info = self.view.checked.world.struct_info(*id);
                         (
                             format_owned_text(meter, format_args!("struct {}", info.name))?,
                             copy_owned_text(meter, &info.docs)?,
@@ -626,8 +626,8 @@ impl Projection<'_, '_> {
         callee: Option<CallTarget>,
     ) -> Result<Hover, CompilerError> {
         let meter = self.request.control();
-        let tables = &self.session.checked.module_tables[index];
-        let module = &self.session.modules[index].lowered.module;
+        let tables = &self.view.checked.module_tables[index];
+        let module = &self.view.modules[index].lowered.module;
         meter.lookup(4)?;
         if let Some(marked) = tables.marked_names.get(&expression) {
             meter.lookup(4)?;
@@ -666,10 +666,10 @@ impl Projection<'_, '_> {
         callee: Option<CallTarget>,
     ) -> Result<(String, Option<CallableFacts>, String), CompilerError> {
         let meter = self.request.control();
-        let tables = &self.session.checked.module_tables[index];
+        let tables = &self.view.checked.module_tables[index];
         Ok(match tables.name_resolutions.get(&expression) {
             Some(NameRes::Fn(id)) => {
-                let info = self.session.checked.world.fn_info(*id);
+                let info = self.view.checked.world.fn_info(*id);
                 (
                     format_owned_text(meter, format_args!("fn {}", info.name))?,
                     Some(self.function_facts(*id)?),
@@ -679,7 +679,7 @@ impl Projection<'_, '_> {
             Some(NameRes::Builtin(id)) => (
                 format_owned_text(
                     meter,
-                    format_args!("fn {}", self.session.checked.world.builtin(*id).name),
+                    format_args!("fn {}", self.view.checked.world.builtin(*id).name),
                 )?,
                 Some(self.builtin_facts(*id)?),
                 String::new(),
@@ -695,9 +695,9 @@ impl Projection<'_, '_> {
                 String::new(),
             ),
             Some(NameRes::Const(id)) => {
-                let info = self.session.checked.world.const_info(*id);
+                let info = self.view.checked.world.const_info(*id);
                 let ty = self
-                    .session
+                    .view
                     .checked
                     .const_tys
                     .get(id.0 as usize)
@@ -709,7 +709,7 @@ impl Projection<'_, '_> {
                 )
             }
             Some(NameRes::StructCtor(id)) => {
-                let info = self.session.checked.world.struct_info(*id);
+                let info = self.view.checked.world.struct_info(*id);
                 (
                     format_owned_text(meter, format_args!("struct {}", info.name))?,
                     Some(self.empty_callable(false, None)?),
@@ -717,7 +717,7 @@ impl Projection<'_, '_> {
                 )
             }
             Some(NameRes::Variant(id, variant)) => {
-                let info = self.session.checked.world.enum_info(*id);
+                let info = self.view.checked.world.enum_info(*id);
                 meter.work(1)?;
                 let Some((_, payload)) = info.variants.get(*variant as usize) else {
                     return Err(meter.stop_error(CompilerError::Invalidated));

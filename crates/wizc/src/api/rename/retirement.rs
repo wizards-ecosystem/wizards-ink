@@ -21,7 +21,7 @@ pub(super) fn retire_selected_bucket(
     )
 }
 
-pub(super) fn push_node<T>(
+pub(super) fn push_owned_node<T>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,

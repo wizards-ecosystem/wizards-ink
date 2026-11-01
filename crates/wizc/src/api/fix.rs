@@ -23,11 +23,11 @@ impl Session {
             .get(index)
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
         let mut edits = EditSelection::default();
-        let found = module
+        let frontend_count = module
             .visit_frontend_diagnostics_with_budget(request.control(), |diagnostic| {
                 collect_machine_edits(request, &mut edits, diagnostic)
             })?;
-        if found == 0 {
+        if frontend_count == 0 {
             let table = self
                 .checked
                 .module_tables()
@@ -65,11 +65,11 @@ impl Session {
             .get(index)
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
         let mut found_fix = false;
-        let found = module
+        let frontend_count = module
             .visit_frontend_diagnostics_with_budget(request.control(), |diagnostic| {
                 inspect_machine_edits(request.control(), diagnostic, &mut found_fix)
             })?;
-        if found == 0 {
+        if frontend_count == 0 {
             let table = self
                 .checked
                 .module_tables()

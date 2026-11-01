@@ -15,8 +15,7 @@ use crate::api::positions::Index;
 use crate::api::{FnEffects, HoleAt, HoleContext, Hover, Location, ProgramView, Session, Symbol};
 use crate::ast::{self, ExprId};
 use crate::check::CallTarget;
-use crate::check::types::Ty;
-use crate::check::types::{StructId, TypeNames, display_for_parent_in as materialize_display};
+use crate::check::types::{StructId, Ty, TypeNames, display_for_parent_in as materialize_display};
 use crate::check::world::ReceiverUse;
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
@@ -26,7 +25,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::span::Span;
 
 pub(super) struct Projection<'session, 'request> {
-    session: ProgramView<'session>,
+    view: ProgramView<'session>,
     request: &'request CompilerRequest,
     positions: Vec<(usize, Index)>,
     positions_capacity: u64,
@@ -70,7 +69,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 meter,
                 positions.into_iter(),
                 allocated,
-                |meter, (_, positions)| positions.retire(meter),
+                |budget, (_, positions)| positions.retire(budget),
             )
         });
         drop(self);
@@ -79,7 +78,7 @@ impl<'session, 'request> Projection<'session, 'request> {
     }
 
     pub(super) fn index_of(&self, file: &str) -> Result<Option<usize>, CompilerError> {
-        let index = self.session.index_of_with_request(self.request, file)?;
+        let index = self.view.index_of_with_request(self.request, file)?;
         if index.is_some() {
             self.admit_program()?;
         }
@@ -92,8 +91,8 @@ impl<'session, 'request> Projection<'session, 'request> {
         offset: u32,
     ) -> Result<Option<ExprId>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        if let Some(indices) = self.session.indices {
+        let module = &self.view.modules[index].lowered.module;
+        if let Some(indices) = self.view.indices {
             let admitted = indices
                 .get(index)
                 .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
@@ -109,7 +108,7 @@ impl<'session, 'request> Projection<'session, 'request> {
 
     fn new(view: ProgramView<'session>, request: &'request CompilerRequest) -> Self {
         Self {
-            session: view,
+            view,
             request,
             positions: Vec::new(),
             positions_capacity: 0,
@@ -120,7 +119,7 @@ impl<'session, 'request> Projection<'session, 'request> {
     fn admit_program(&self) -> Result<(), CompilerError> {
         self.meter().work(1)?;
         if !self.admitted.get() {
-            self.session.validate_snapshot(self.request)?;
+            self.view.validate_snapshot(self.request)?;
             self.admitted.set(true);
         }
         Ok(())
@@ -128,8 +127,8 @@ impl<'session, 'request> Projection<'session, 'request> {
 
     fn pat_at(&self, index: usize, offset: u32) -> Result<Option<ast::PatId>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        if let Some(indices) = self.session.indices {
+        let module = &self.view.modules[index].lowered.module;
+        if let Some(indices) = self.view.indices {
             let admitted = indices
                 .get(index)
                 .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
@@ -145,8 +144,8 @@ impl<'session, 'request> Projection<'session, 'request> {
 
     fn callee_at(&self, index: usize, offset: u32) -> Result<Option<CallTarget>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        let tables = &self.session.checked.module_tables[index];
+        let module = &self.view.modules[index].lowered.module;
+        let tables = &self.view.checked.module_tables[index];
         let mut best: Option<(ExprId, u32)> = None;
         for (item, expr) in module.exprs.iter().enumerate() {
             meter.work(1)?;
@@ -183,8 +182,8 @@ impl<'session, 'request> Projection<'session, 'request> {
         offset: u32,
     ) -> Result<Option<(StructId, u32, Ty)>, CompilerError> {
         let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        let tables = &self.session.checked.module_tables[index];
+        let module = &self.view.modules[index].lowered.module;
+        let tables = &self.view.checked.module_tables[index];
         let mut best: Option<(ExprId, ExprId, u32)> = None;
         for (item, expr) in module.exprs.iter().enumerate() {
             meter.work(1)?;
@@ -219,7 +218,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         };
         let (id, args) = match receiver {
             Ty::Struct(id, args) => (*id, args.as_slice()),
-            Ty::Enum(id, option_args) if *id == self.session.checked.world.option => {
+            Ty::Enum(id, option_args) if *id == self.view.checked.world.option => {
                 meter.work(1)?;
                 match option_args.first() {
                     Some(Ty::Struct(id, args)) => (*id, args.as_slice()),
@@ -233,7 +232,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             return Ok(None);
         };
         let Some((_, field_ty)) = self
-            .session
+            .view
             .checked
             .world
             .struct_info(id)
@@ -418,9 +417,7 @@ impl Session {
         file: &str,
         offset: u32,
     ) -> Result<Option<(HoleAt, Ty)>, CompilerError> {
-        Projection::run(self, request, |projection| {
-            projection.written_hole(file, offset)
-        })
+        Projection::run(self, request, |projection| projection.hole_at(file, offset))
     }
 
     pub(super) fn written_context_with_request(
@@ -431,7 +428,7 @@ impl Session {
         revision: u64,
     ) -> Result<Option<HoleContext>, CompilerError> {
         Projection::run(self, request, |projection| {
-            projection.written_context(file, offset, revision)
+            projection.context_at(file, offset, revision)
         })
     }
 
@@ -451,7 +448,7 @@ impl ProgramView<'_> {
         offset: u32,
     ) -> Result<Option<(HoleAt, Ty)>, CompilerError> {
         Projection::run_view(*self, request, |projection| {
-            projection.written_hole(file, offset)
+            projection.hole_at(file, offset)
         })
     }
     pub(super) fn written_context_with_request(
@@ -462,7 +459,7 @@ impl ProgramView<'_> {
         revision: u64,
     ) -> Result<Option<HoleContext>, CompilerError> {
         Projection::run_view(*self, request, |projection| {
-            projection.written_context(file, offset, revision)
+            projection.context_at(file, offset, revision)
         })
     }
 }

@@ -41,11 +41,11 @@ impl RetireWithRequest for super::AuthorityTransition {
                 meter,
                 self.source_pair.context.iter(),
                 !self.source_pair.context.is_empty(),
-                |meter, source| {
-                    retire_aggregate_owner(meter)?;
-                    retire_text(meter, &source.module)?;
-                    retire_text(meter, &source.file)?;
-                    retire_text(meter, &source.source)
+                |budget, source| {
+                    retire_aggregate_owner(budget)?;
+                    retire_text(budget, &source.module)?;
+                    retire_text(budget, &source.file)?;
+                    retire_text(budget, &source.source)
                 },
             )?;
             retire_aggregate_owner(meter)?;
@@ -113,22 +113,22 @@ impl RetireWithRequest for crate::authority::Manifest {
                     meter,
                     category.inferred.iter(),
                     !category.inferred.is_empty(),
-                    |meter, row| {
-                        retire_aggregate_owner(meter)?;
-                        retire_text(meter, &row.effect)?;
-                        retire_text_collection(meter, &row.reached_by)
+                    |budget, row| {
+                        retire_aggregate_owner(budget)?;
+                        retire_text(budget, &row.effect)?;
+                        retire_text_collection(budget, &row.reached_by)
                     },
                 )?;
                 retire_collection(
                     meter,
                     category.declarations.iter(),
                     !category.declarations.is_empty(),
-                    |meter, row| {
-                        retire_aggregate_owner(meter)?;
-                        retire_text(meter, &row.module)?;
-                        retire_text(meter, &row.name)?;
-                        retire_location(meter, &row.declared_at)?;
-                        retire_callable(meter, &row.callable)
+                    |budget, row| {
+                        retire_aggregate_owner(budget)?;
+                        retire_text(budget, &row.module)?;
+                        retire_text(budget, &row.name)?;
+                        retire_location(budget, &row.declared_at)?;
+                        retire_callable(budget, &row.callable)
                     },
                 )?;
             }
@@ -333,9 +333,9 @@ impl RetireWithRequest for super::PrefixTypability {
                 meter,
                 self.scope.sources.iter(),
                 !self.scope.sources.is_empty(),
-                |meter, source| {
-                    retire_aggregate_owner(meter)?;
-                    retire_text(meter, &source.file)
+                |budget, source| {
+                    retire_aggregate_owner(budget)?;
+                    retire_text(budget, &source.file)
                 },
             )?;
             retire_aggregate_owner(meter)?;
@@ -386,14 +386,9 @@ pub(super) fn retire_hole(budget: &dyn Budget, hole: &HoleAt) -> Result<(), Comp
         budget,
         hole.in_scope.iter(),
         !hole.in_scope.is_empty(),
-        |budget, symbol| retire_symbol(budget, symbol),
+        retire_symbol,
     )?;
-    retire_collection(
-        budget,
-        hole.fits.iter(),
-        !hole.fits.is_empty(),
-        |budget, fit| retire_fit(budget, fit),
-    )?;
+    retire_collection(budget, hole.fits.iter(), !hole.fits.is_empty(), retire_fit)?;
     budget.poll()
 }
 
@@ -409,14 +404,9 @@ pub(super) fn take_hole_expected(
         meter,
         hole.in_scope.iter(),
         !hole.in_scope.is_empty(),
-        |meter, symbol| retire_symbol(meter, symbol),
+        retire_symbol,
     )?;
-    retire_collection(
-        meter,
-        hole.fits.iter(),
-        !hole.fits.is_empty(),
-        |meter, fit| retire_fit(meter, fit),
-    )?;
+    retire_collection(meter, hole.fits.iter(), !hole.fits.is_empty(), retire_fit)?;
     meter.poll()?;
     let expected = std::mem::take(&mut hole.expected);
     drop(hole);
@@ -436,7 +426,7 @@ pub(super) fn take_hole_fits(
         meter,
         hole.in_scope.iter(),
         !hole.in_scope.is_empty(),
-        |meter, symbol| retire_symbol(meter, symbol),
+        retire_symbol,
     )?;
     meter.poll()?;
     let fits = std::mem::take(&mut hole.fits);
@@ -482,7 +472,7 @@ pub(super) fn retire_callable(
         budget,
         facts.origins.iter(),
         !facts.origins.is_empty(),
-        |budget, origin| retire_capture_origin(budget, origin),
+        retire_capture_origin,
     )?;
     retire_text_collection(budget, &facts.reserved)?;
     retire_text_collection(budget, &facts.forwards)?;
@@ -569,7 +559,7 @@ fn retire_fn_effects(budget: &dyn Budget, effects: &FnEffects) -> Result<(), Com
         budget,
         effects.origins.iter(),
         !effects.origins.is_empty(),
-        |budget, origin| retire_capture_origin(budget, origin),
+        retire_capture_origin,
     )?;
     retire_text_collection(budget, &effects.reserved)?;
     retire_text_collection(budget, &effects.forwards)?;
@@ -587,7 +577,7 @@ fn retire_hole_context(budget: &dyn Budget, context: &HoleContext) -> Result<(),
         budget,
         context.related.iter(),
         !context.related.is_empty(),
-        |budget, definition| retire_definition(budget, definition),
+        retire_definition,
     )?;
     retire_aggregate_owner(budget)?;
     retire_collection(

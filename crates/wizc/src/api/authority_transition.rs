@@ -493,8 +493,8 @@ fn transition_declaration(
             is_pub: info.public,
             declared_at: projection.locate(module, info.name_span)?,
             callable: projection.function_facts(FnId(index as u32))?,
-            ground: atoms(request, view, &summary.ground)?,
-            effective_bound: atoms(
+            ground: nominal_authorities(request, view, &summary.ground)?,
+            effective_bound: nominal_authorities(
                 request,
                 view,
                 if info.uses_span.is_some() {
@@ -537,14 +537,14 @@ fn authority_delta(
         after,
         before,
         |left, right| nominal_eq(meter, left, right),
-        |row| copy_atom(request, row),
+        |row| copy_nominal(request, row),
     )?;
     let removed = difference(
         request,
         before,
         after,
         |left, right| nominal_eq(meter, left, right),
-        |row| copy_atom(request, row),
+        |row| copy_nominal(request, row),
     )?;
     let change = if complete {
         match (added.is_empty(), removed.is_empty()) {
@@ -586,7 +586,7 @@ fn position_delta(
     after: &[u32],
     complete: bool,
 ) -> Result<PositionDelta, CompilerError> {
-    let equal = |a: &u32, b: &u32| Ok(a == b);
+    let equal = |left: &u32, right: &u32| Ok(left == right);
     let copy = |row: &u32| Ok(*row);
     let added = difference(request, after, before, equal, copy)?;
     let removed = difference(request, before, after, equal, copy)?;
@@ -600,22 +600,22 @@ fn position_delta(
 
 fn behavior_delta(
     request: &CompilerRequest,
-    old: &[String],
-    new: &[String],
+    before: &[String],
+    after: &[String],
     complete: bool,
 ) -> Result<TextDelta, CompilerError> {
     let meter = request.control();
     let added = difference(
         request,
-        new,
-        old,
+        after,
+        before,
         |left, right| text_eq(meter, left, right),
         |row| copy_owned_text(meter, row),
     )?;
     let removed = difference(
         request,
-        old,
-        new,
+        before,
+        after,
         |left, right| text_eq(meter, left, right),
         |row| copy_owned_text(meter, row),
     )?;
@@ -629,8 +629,8 @@ fn behavior_delta(
 
 fn provenance_delta(
     request: &CompilerRequest,
-    old: &[CaptureOrigin],
-    new: &[CaptureOrigin],
+    before: &[CaptureOrigin],
+    after: &[CaptureOrigin],
     complete: bool,
 ) -> Result<OriginDelta, CompilerError> {
     let meter = request.control();
@@ -647,8 +647,8 @@ fn provenance_delta(
             provenance: copy_owned_text(meter, &row.provenance)?,
         })
     };
-    let added = difference(request, new, old, origin_eq, origin_copy)?;
-    let removed = difference(request, old, new, origin_eq, origin_copy)?;
+    let added = difference(request, after, before, origin_eq, origin_copy)?;
+    let removed = difference(request, before, after, origin_eq, origin_copy)?;
     admit_aggregate_owner(meter)?;
     Ok(OriginDelta {
         complete,
@@ -719,7 +719,7 @@ fn transition_overall(
     }
 }
 
-fn atoms(
+fn nominal_authorities(
     request: &CompilerRequest,
     view: ProgramView<'_>,
     set: &EffectSet,
@@ -777,7 +777,7 @@ fn atoms(
         meter,
         pending.iter(),
         pending_capacity != 0,
-        |meter, _| meter.work(1),
+        |budget, _| budget.work(1),
     )?;
     Ok(output)
 }
@@ -808,7 +808,7 @@ fn nominal_eq(
         && text_eq(budget, &left.effect, &right.effect)?)
 }
 
-fn copy_atom(
+fn copy_nominal(
     request: &CompilerRequest,
     row: &NominalAuthority,
 ) -> Result<NominalAuthority, CompilerError> {

@@ -186,7 +186,7 @@ impl Session {
         let Some(index) = self.index_of_with_request(request, file)? else {
             return Ok(None);
         };
-        let control = request.control();
+        let meter = request.control();
         request.work(3)?;
         let published = self
             .modules
@@ -194,7 +194,7 @@ impl Session {
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
         request.admit_source(&published.path, source)?;
         request.work(1)?;
-        if text_eq(control, &published.source, source)? {
+        if text_eq(meter, &published.source, source)? {
             request.work(1)?;
             return Ok(Some(PreparedSessionEdit {
                 session: self,
@@ -209,7 +209,7 @@ impl Session {
         let mut capacity = 0;
         request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
         for (candidate, &active) in self.module_files.iter().enumerate() {
-            control.charge_work(1)?;
+            meter.charge_work(1)?;
             let file = if candidate == index {
                 module_file
             } else {
@@ -220,13 +220,13 @@ impl Session {
         request.work(1)?;
         let program = Program::new(request, db, &files, self.entry)?;
         request.work(1)?;
-        let previous = self.versions.published(control)?;
+        let previous = self.versions.published(meter)?;
         let (pair, version) =
             request.checked_program_reusing_in(db, program, &self.role, Some(&previous))?;
         request.work(1)?;
         let modules = project::copy_modules(request, &pair.modules)?;
-        control.charge_work(1)?;
-        control.charge_storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        meter.charge_work(1)?;
+        meter.charge_storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
         let checked = Arc::clone(&pair.checked);
         request.work(1)?;
         let revision = self
@@ -244,11 +244,11 @@ impl Session {
             &self.indices.values,
             &checked,
         )?;
-        self.indices.prepare_retirement(control)?;
-        indices.prepare_retirement(control)?;
+        self.indices.prepare_retirement(meter)?;
+        indices.prepare_retirement(meter)?;
         let publication = edited_publication_work(request, self, &modules)?;
         request.work(publication)?;
-        self.versions.stage(control, db, version)?;
+        self.versions.stage(meter, db, version)?;
         Ok(Some(PreparedSessionEdit {
             session: self,
             change: Change::Edited(Box::new(Edited {

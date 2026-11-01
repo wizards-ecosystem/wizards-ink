@@ -338,7 +338,7 @@ impl Session {
                 request.control(),
                 shape.frames.iter(),
                 shape.capacity != 0,
-                |meter, _| meter.work(1),
+                |budget, _| budget.work(1),
             );
             let found = found?;
             retired?;
@@ -446,7 +446,7 @@ impl Session {
             meter,
             import_spans.iter(),
             import_capacity != 0,
-            |meter, _| meter.work(1),
+            |budget, _| budget.work(1),
         )?;
         meter.poll()?;
         Ok(if header {
@@ -756,7 +756,7 @@ fn complete(
     let retired = retire_texts(budget, fills).and_then(|()| retire_uses(budget, uses));
     let (completion, holes) = rendered?;
     retired?;
-    retire_offsets(budget, holes)?;
+    retire_scalars(budget, holes)?;
     Ok(completion)
 }
 
@@ -914,7 +914,7 @@ fn retire_uses(budget: &dyn Budget, values: Uses) -> Result<(), CompilerError> {
     )
 }
 
-fn retire_offsets<T>(budget: &dyn Budget, values: Vec<T>) -> Result<(), CompilerError> {
+fn retire_scalars<T>(budget: &dyn Budget, values: Vec<T>) -> Result<(), CompilerError> {
     let allocated = values.capacity() != 0;
     retire_collection(budget, values.iter(), allocated, |budget, _| budget.work(1))
 }

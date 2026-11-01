@@ -11,7 +11,7 @@ use crate::span::Span;
 
 use super::{
     ARM, Fit, HOLE, Open, Plan, ProgramView, RetireWithRequest, Session, Shape, Slot, Uses,
-    WITNESS_FAILED, candidate_source, projection, render, retire_offsets, retire_texts,
+    WITNESS_FAILED, candidate_source, projection, render, retire_scalars, retire_texts,
     retire_uses, slots, visit_program_diagnostics,
 };
 
@@ -182,7 +182,7 @@ impl Published<'_, '_, '_> {
             }
             Ok(())
         })();
-        retire_offsets(meter, used)?;
+        retire_scalars(meter, used)?;
         collected
     }
 }
@@ -250,7 +250,7 @@ impl Session {
                 &mut fills,
             )
         });
-        let retired = retire_offsets(meter, probes)
+        let retired = retire_scalars(meter, probes)
             .and_then(|()| retire_unused(meter, unused))
             .and_then(|()| match operand {
                 Some(operand) => retire_owned_text(meter, operand),
@@ -293,7 +293,7 @@ impl Session {
             },
         );
         retire_owned_text(meter, skeleton)?;
-        retire_offsets(meter, holes)?;
+        retire_scalars(meter, holes)?;
         plan
     }
 
@@ -473,7 +473,7 @@ fn referenced_before(
         Ok(()) => Ok(used),
         Err(error) => {
             if budget.poll().is_ok() {
-                retire_offsets(budget, used)?;
+                retire_scalars(budget, used)?;
             }
             Err(error)
         }
@@ -627,7 +627,7 @@ fn plan_fills(check: &SkeletonCheck<'_, '_>) -> Result<Result<Plan, &'static str
         }
         place_unused(check, &unused, &mut fills)
     })();
-    let retired = retire_offsets(meter, unused);
+    let retired = retire_scalars(meter, unused);
     settle_plan(meter, fills, retired, planned)
 }
 
@@ -654,7 +654,7 @@ fn fill_slots(
     projection::Projection::run_view(view, request, |projection| {
         for (slot, start) in slots(shape).zip(holes) {
             meter.work(1)?;
-            let Some(expected) = projection.written_hole_type(file, start + 1)? else {
+            let Some(expected) = projection.hole_type_at(file, start + 1)? else {
                 return Ok(Err(NO_SKELETON));
             };
             meter.work(u64_len(meter, expected.len())?)?;
@@ -663,7 +663,7 @@ fn fill_slots(
             let fill = if let Some(literal) = literal {
                 Some(copy_owned_text(meter, literal)?)
             } else {
-                let Some((hole, ty)) = projection.written_hole(file, start + 1)? else {
+                let Some((hole, ty)) = projection.hole_at(file, start + 1)? else {
                     return Ok(Err(NO_SKELETON));
                 };
                 projection::retire_ty(meter, &ty)?;
@@ -759,7 +759,7 @@ fn place_unused(
     let meter = request.control();
     let placed = projection::Projection::run_view(view, request, |projection| {
         let operand = match slots(shape).zip(holes).next() {
-            Some((Slot::Operand, start)) => projection.written_hole_type(file, start + 1)?,
+            Some((Slot::Operand, start)) => projection.hole_type_at(file, start + 1)?,
             _ => None,
         };
         let bindings = unused_bindings(meter, projection, view, index, unused);

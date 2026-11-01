@@ -21,7 +21,7 @@ impl Projection<'_, '_> {
         variant: u32,
     ) -> Result<Symbol, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.enum_info(id);
+        let info = self.view.checked.world.enum_info(id);
         let ty = self.show_variant(id, variant, true)?;
         let callable = if info
             .variants
@@ -51,7 +51,7 @@ impl Projection<'_, '_> {
         definition: &ValueDef,
     ) -> Result<Symbol, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let (kind, ty, mut effects) = match definition {
             ValueDef::Fns(functions) if !functions.is_empty() => {
                 meter.work(1)?;
@@ -69,7 +69,7 @@ impl Projection<'_, '_> {
                 Some({
                     meter.work(1)?;
                     let ty = self
-                        .session
+                        .view
                         .checked
                         .const_tys
                         .get(id.0 as usize)
@@ -107,7 +107,7 @@ impl Projection<'_, '_> {
             ValueDef::Fns(_) | ValueDef::Builtins(_) => Some(self.empty_callable(true, None)?),
             ValueDef::Const(id) => {
                 let ty = self
-                    .session
+                    .view
                     .checked
                     .const_tys
                     .get(id.0 as usize)
@@ -134,7 +134,7 @@ impl Projection<'_, '_> {
         definition: TypeDef,
     ) -> Result<Symbol, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let (kind, module, span) = match definition {
             TypeDef::Struct(id) => {
                 let info = world.struct_info(id);
@@ -160,7 +160,7 @@ impl Projection<'_, '_> {
 
     pub(super) fn function_member(&mut self, id: FnId) -> Result<Symbol, CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.fn_info(id);
+        let info = self.view.checked.world.fn_info(id);
         let ty = self.show_fn_signature(info)?;
         let effects = self.render_effects(&info.declared_effects)?;
         let callable = self.function_facts(id)?;
@@ -184,7 +184,7 @@ impl Projection<'_, '_> {
         at: u32,
     ) -> Result<bool, CompilerError> {
         let meter = self.meter();
-        for binding in &self.session.checked.module_tables[index].bindings {
+        for binding in &self.view.checked.module_tables[index].bindings {
             meter.work(1)?;
             if text_eq(meter, &binding.name, name)?
                 && binding.visible_from <= at
@@ -208,7 +208,7 @@ impl Projection<'_, '_> {
         let mut output = Vec::new();
         let mut output_capacity = 0;
         self.push_binding_symbols(index, offset, &mut output, &mut output_capacity)?;
-        let info = self.session.checked.world.module(module);
+        let info = self.view.checked.world.module(module);
         for (name, definition) in &info.values {
             meter.work(1)?;
             if crate::check::world::is_anonymous(name) {
@@ -219,7 +219,7 @@ impl Projection<'_, '_> {
         }
 
         self.push_variant_symbols(module, &mut output, &mut output_capacity)?;
-        for (name, definition) in &self.session.checked.world.prelude_values {
+        for (name, definition) in &self.view.checked.world.prelude_values {
             meter.work(1)?;
             if matches!(definition, ValueDef::Variant(_, _)) {
                 continue;
@@ -227,7 +227,7 @@ impl Projection<'_, '_> {
             let symbol = self.value_symbol(name, definition)?;
             push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
         }
-        for (name, functions) in &self.session.checked.world.prelude_fns {
+        for (name, functions) in &self.view.checked.world.prelude_fns {
             meter.work(1)?;
             let symbol = self.function_value_symbol(name, functions)?;
             push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
@@ -267,7 +267,7 @@ impl Projection<'_, '_> {
         output_capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         let meter = self.request.control();
-        let tables = &self.session.checked.module_tables[index];
+        let tables = &self.view.checked.module_tables[index];
         let mut visible = Vec::new();
         let mut visible_capacity = 0;
         for binding in &tables.bindings {
@@ -323,7 +323,7 @@ impl Projection<'_, '_> {
         output_capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         let meter = self.request.control();
-        let info = self.session.checked.world.module(module);
+        let info = self.view.checked.world.module(module);
         let mut variant_names = Vec::new();
         let mut variant_capacity = 0;
         let mut variant_key_bytes = 0u64;
@@ -339,7 +339,7 @@ impl Projection<'_, '_> {
                 name.as_str(),
             )?;
         }
-        for (name, definition) in &self.session.checked.world.prelude_values {
+        for (name, definition) in &self.view.checked.world.prelude_values {
             meter.work(1)?;
             if matches!(definition, ValueDef::Variant(_, _)) {
                 variant_key_bytes = variant_key_bytes
@@ -393,7 +393,7 @@ impl Projection<'_, '_> {
             });
         };
         let meter = self.request.control();
-        let info = self.session.checked.world.fn_info(id);
+        let info = self.view.checked.world.fn_info(id);
         let ty = self.show_fn_signature(info)?;
         let effects = self.render_effects(&info.declared_effects)?;
         let callable = if functions.len() == 1 {

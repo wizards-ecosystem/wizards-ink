@@ -16,7 +16,9 @@ use super::identities::{
     dotted_path, effect_lookup, identity_key, imported_effect, map_get, resolve_effect,
     type_identity,
 };
-use super::retirement::{charge_collection_retirement_walk, push_node, push_slot, retire_role};
+use super::retirement::{
+    charge_collection_retirement_walk, push_owned_node, push_slot, retire_role,
+};
 use super::{
     Bucket, DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES,
     Occurrence, Occurrences, Role, SPAN_KEY_BYTES, module_index,
@@ -147,7 +149,7 @@ impl Session {
                 let id = self
                     .checked
                     .world
-                    .fn_id(module_id(budget, index)?, def.site);
+                    .fn_id(checked_module_id(budget, index)?, def.site);
                 push_declaration(
                     budget,
                     occurrences,
@@ -165,7 +167,7 @@ impl Session {
                 if let Some(id) = declarations.get(
                     budget,
                     DeclarationKind::Constant,
-                    module_id(budget, index)?,
+                    checked_module_id(budget, index)?,
                     def.name.span,
                 )? {
                     push_declaration(
@@ -320,7 +322,7 @@ impl Session {
         declaration: bool,
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
-        let module = module_id(budget, index)?;
+        let module = checked_module_id(budget, index)?;
         if !declaration
             && let Some(first) = segments.first()
             && let Some(target) = self.import_target(budget, index, &first.text)?
@@ -449,7 +451,7 @@ impl Session {
             )?;
         }
         self.collect_generics(budget, index, &def.generics, occurrences, interfaces)?;
-        let declared = self.declared_interface(budget, module_id(budget, index)?, def)?;
+        let declared = self.declared_interface(budget, checked_module_id(budget, index)?, def)?;
         for requirement in &def.requirements {
             budget.work(1)?;
             if let Some(interface) = declared
@@ -543,7 +545,7 @@ impl Session {
                 if let Some(import) = self.import_identity(budget, index, &binding.text)? {
                     push_reference(budget, occurrences, import, index, binding.span)?;
                     if let Some(target) = self.import_target(budget, index, &binding.text)?
-                        && let Some(target) = module_index(budget, self.modules.len(), target)?
+                        && let Some(target) = module_index(budget, self, target)?
                         && let Some(identity) = self.local_interface(budget, target, &name.text)?
                     {
                         push_reference(budget, occurrences, identity, index, name.span)?;
@@ -684,9 +686,13 @@ impl Session {
         if let Some(definition) = self.imported_type(budget, index, binding)? {
             return Ok(Some(type_identity(definition)));
         }
-        let imports = &self.checked.world.module(module_id(budget, index)?).imports;
+        let imports = &self
+            .checked
+            .world
+            .module(checked_module_id(budget, index)?)
+            .imports;
         if let Some(target) = map_get(budget, imports, binding)?
-            && let Some(target) = module_index(budget, self.modules.len(), *target)?
+            && let Some(target) = module_index(budget, self, *target)?
         {
             return Ok(Some(Identity::Module(target)));
         }
@@ -1177,7 +1183,7 @@ pub(super) fn push(
     role: Role,
     declaration: bool,
 ) -> Result<(), CompilerError> {
-    push_node(
+    push_owned_node(
         budget,
         &mut occurrences.values,
         &mut occurrences.capacity,
@@ -1191,7 +1197,10 @@ pub(super) fn push(
     )
 }
 
-pub(super) fn module_id(budget: &dyn Budget, index: usize) -> Result<ModuleId, CompilerError> {
+pub(super) fn checked_module_id(
+    budget: &dyn Budget,
+    index: usize,
+) -> Result<ModuleId, CompilerError> {
     let index = index
         .checked_add(crate::check::world::STD_MODULES)
         .ok_or_else(|| budget.overflow_error())?;
@@ -1265,7 +1274,7 @@ fn collect_struct_declaration(
     let Some(id) = declarations.get(
         budget,
         DeclarationKind::Struct,
-        module_id(budget, index)?,
+        checked_module_id(budget, index)?,
         def.name.span,
     )?
     else {
@@ -1303,7 +1312,7 @@ fn collect_enum_declaration(
     let Some(id) = declarations.get(
         budget,
         DeclarationKind::Enum,
-        module_id(budget, index)?,
+        checked_module_id(budget, index)?,
         def.name.span,
     )?
     else {

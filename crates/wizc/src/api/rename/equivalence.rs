@@ -86,12 +86,12 @@ impl Session {
                 |view| self.compare_candidate(meter, view),
             )
         })();
-        finish_owned(meter, inputs, validated, |meter, inputs| {
-            retire_collection(meter, inputs.iter(), capacity != 0, |meter, input| {
+        finish_owned(meter, inputs, validated, |budget, inputs| {
+            retire_collection(budget, inputs.iter(), capacity != 0, |budget, input| {
                 if let Some(CandidateModule { name, path, source }) = input {
-                    retire_text(meter, name)?;
-                    retire_text(meter, path)?;
-                    retire_text(meter, source)?;
+                    retire_text(budget, name)?;
+                    retire_text(budget, path)?;
+                    retire_text(budget, source)?;
                 }
                 Ok(())
             })
@@ -447,7 +447,7 @@ fn same_module_tables(
     after: &crate::check::Checked,
     errored: bool,
 ) -> Result<bool, CompilerError> {
-    same_each(
+    same_zipped(
         budget,
         &before.module_tables,
         &after.module_tables,
@@ -460,7 +460,7 @@ fn same_structs(
     before: &[crate::check::world::StructInfo],
     after: &[crate::check::world::StructInfo],
 ) -> Result<bool, CompilerError> {
-    same_each(budget, before, after, |budget, before, after| {
+    same_zipped(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.module, after.module)?
             && same_scalar(budget, before.generics, after.generics)?
             && same_trait_bounds(budget, &before.bounds, &after.bounds)?
@@ -477,7 +477,7 @@ fn same_enums(
     before: &[crate::check::world::EnumInfo],
     after: &[crate::check::world::EnumInfo],
 ) -> Result<bool, CompilerError> {
-    same_each(budget, before, after, |budget, before, after| {
+    same_zipped(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.module, after.module)?
             && same_scalar(budget, before.generics, after.generics)?
             && same_trait_bounds(budget, &before.bounds, &after.bounds)?
@@ -492,7 +492,7 @@ fn same_fns(
     before: &[crate::check::world::FnInfo],
     after: &[crate::check::world::FnInfo],
 ) -> Result<bool, CompilerError> {
-    same_each(budget, before, after, |budget, before, after| {
+    same_zipped(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.module, after.module)?
             && same_scalar(budget, before.site, after.site)?
             && same_scalar(budget, before.generics, after.generics)?
@@ -515,7 +515,7 @@ fn same_tests(
     before: &[crate::check::world::TestInfo],
     after: &[crate::check::world::TestInfo],
 ) -> Result<bool, CompilerError> {
-    same_each(budget, before, after, |budget, before, after| {
+    same_zipped(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.module, after.module)?
             && same_scalar(budget, before.body, after.body)?)
     })
@@ -526,7 +526,7 @@ fn same_consts(
     before: &[crate::check::world::ConstInfo],
     after: &[crate::check::world::ConstInfo],
 ) -> Result<bool, CompilerError> {
-    same_each(budget, before, after, |budget, before, after| {
+    same_zipped(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.module, after.module)?
             && same_optional_ty(
                 budget,
@@ -558,7 +558,7 @@ fn same_slice<T>(
     same_item: impl FnMut(&dyn Budget, &T, &T) -> Result<bool, CompilerError>,
 ) -> Result<bool, CompilerError> {
     Ok(same_scalar(budget, before.len(), after.len())?
-        && same_each(budget, before, after, same_item)?)
+        && same_zipped(budget, before, after, same_item)?)
 }
 
 fn same_effect_set(
@@ -584,7 +584,7 @@ fn same_iter<T: PartialEq>(
     }
 }
 
-fn same_each<T>(
+fn same_zipped<T>(
     budget: &dyn Budget,
     before: &[T],
     after: &[T],

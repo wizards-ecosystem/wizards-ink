@@ -13,7 +13,7 @@ use super::{At, FileDiagnostic, SourcePositions};
 #[derive(Debug)]
 pub struct SarifReport<'source, 'request> {
     request: &'request CompilerRequest,
-    found: &'source [FileDiagnostic],
+    diagnostics: &'source [FileDiagnostic],
     rules: Vec<PreparedRule>,
     files: Vec<PreparedFile>,
     results: Vec<PreparedResult>,
@@ -24,7 +24,7 @@ impl SarifReport<'_, '_> {
     pub fn retire_with_request(self) -> Result<(), CompilerError> {
         let Self {
             request,
-            found: _,
+            diagnostics: _,
             rules,
             files,
             results,
@@ -39,7 +39,7 @@ impl SarifReport<'_, '_> {
 
 impl serde::Serialize for SarifReport<'_, '_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        report_view(self.found, &self.rules, &self.files, &self.results).serialize(serializer)
+        report_view(self.diagnostics, &self.rules, &self.files, &self.results).serialize(serializer)
     }
 }
 
@@ -49,7 +49,7 @@ impl serde::Serialize for SarifReport<'_, '_> {
 #[derive(Debug)]
 pub struct OwnedSarifReport<'request> {
     request: &'request CompilerRequest,
-    found: Vec<FileDiagnostic>,
+    diagnostics: Vec<FileDiagnostic>,
     rules: Vec<PreparedRule>,
     files: Vec<PreparedFile>,
     results: Vec<PreparedResult>,
@@ -60,12 +60,12 @@ impl OwnedSarifReport<'_> {
     pub fn retire_with_request(self) -> Result<(), CompilerError> {
         let Self {
             request,
-            found,
+            diagnostics,
             rules,
             files,
             results,
         } = self;
-        found.retire_with_request(request)?;
+        diagnostics.retire_with_request(request)?;
         retire_prepared_rules(request.control(), rules)?;
         retire_prepared_files(request.control(), files)?;
         retire_prepared_results(request.control(), results)?;
@@ -75,12 +75,16 @@ impl OwnedSarifReport<'_> {
 
 impl serde::Serialize for OwnedSarifReport<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        report_view(&self.found, &self.rules, &self.files, &self.results).serialize(serializer)
+        report_view(&self.diagnostics, &self.rules, &self.files, &self.results)
+            .serialize(serializer)
     }
 }
 
 impl RetireWithRequest for OwnedSarifReport<'_> {
-    fn retire_with_request(self, _request: &CompilerRequest) -> Result<(), CompilerError> {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        if !std::ptr::eq(self.request, request) {
+            return Err(self.request.fail(CompilerError::Invalidated));
+        }
         Self::retire_with_request(self)
     }
 }
@@ -167,13 +171,13 @@ impl PreparedReport {
     fn into_borrowed<'source, 'request>(
         self,
         request: &'request CompilerRequest,
-        found: &'source [FileDiagnostic],
+        diagnostics: &'source [FileDiagnostic],
     ) -> Result<SarifReport<'source, 'request>, CompilerError> {
         admit_aggregate_owner(request.control())?;
         retire_aggregate_owner(request.control())?;
         Ok(SarifReport {
             request,
-            found,
+            diagnostics,
             rules: self.rules,
             files: self.files,
             results: self.results,
@@ -183,13 +187,13 @@ impl PreparedReport {
     fn into_owned(
         self,
         request: &CompilerRequest,
-        found: Vec<FileDiagnostic>,
+        diagnostics: Vec<FileDiagnostic>,
     ) -> Result<OwnedSarifReport<'_>, CompilerError> {
         admit_aggregate_owner(request.control())?;
         retire_aggregate_owner(request.control())?;
         Ok(OwnedSarifReport {
             request,
-            found,
+            diagnostics,
             rules: self.rules,
             files: self.files,
             results: self.results,
@@ -403,18 +407,18 @@ struct SarifText<'text> {
 }
 
 #[derive(Clone, Copy)]
-struct SarifResults<'found> {
-    found: &'found [FileDiagnostic],
-    files: &'found [PreparedFile],
-    prepared: &'found [PreparedResult],
+struct SarifResults<'diagnostics> {
+    diagnostics: &'diagnostics [FileDiagnostic],
+    files: &'diagnostics [PreparedFile],
+    prepared: &'diagnostics [PreparedResult],
 }
 
 impl serde::Serialize for SarifResults<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
 
-        let mut results = serializer.serialize_seq(Some(self.found.len()))?;
-        for (entry, prepared) in self.found.iter().zip(self.prepared) {
+        let mut results = serializer.serialize_seq(Some(self.diagnostics.len()))?;
+        for (entry, prepared) in self.diagnostics.iter().zip(self.prepared) {
             results.serialize_element(&SarifResult {
                 entry,
                 file: &self.files[prepared.file],
@@ -631,30 +635,30 @@ struct SarifDescriptor<'id> {
 
 /// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.
 pub fn sarif(
-    found: &[FileDiagnostic],
+    diagnostics: &[FileDiagnostic],
     sources: &[(String, String)],
 ) -> Result<String, CompilerError> {
-    super::publish_unbounded(|request| sarif_with_request(request, found, sources))
+    super::publish_unbounded(|request| sarif_with_request(request, diagnostics, sources))
 }
 
 /// Prepares diagnostics as SARIF under the operation that will publish them.
 pub fn sarif_report_with_request<'source, 'request>(
     request: &'request CompilerRequest,
-    found: &'source [FileDiagnostic],
+    diagnostics: &'source [FileDiagnostic],
     modules: &'source [ModuleData],
 ) -> Result<SarifReport<'source, 'request>, CompilerError> {
-    prepare_report(request, found, SarifSources::Modules(modules))
+    prepare_report(request, diagnostics, SarifSources::Modules(modules))
 }
 
 /// Prepares an owned report for a streaming protocol response.
 #[doc(hidden)]
 pub fn owned_sarif_report_with_request<'request>(
     request: &'request CompilerRequest,
-    found: Vec<FileDiagnostic>,
+    diagnostics: Vec<FileDiagnostic>,
     sources: &[(&str, &str)],
 ) -> Result<OwnedSarifReport<'request>, CompilerError> {
-    let prepared = prepare_parts(request, &found, SarifSources::BorrowedPairs(sources))?;
-    prepared.into_owned(request, found)
+    let prepared = prepare_parts(request, &diagnostics, SarifSources::BorrowedPairs(sources))?;
+    prepared.into_owned(request, diagnostics)
 }
 
 /// A failure to run at all, as an unsuccessful SARIF invocation with a notification saying why.
@@ -725,12 +729,12 @@ fn retire_prepared_results(
     })
 }
 
-fn report_view<'found>(
-    found: &'found [FileDiagnostic],
-    rules: &'found [PreparedRule],
-    files: &'found [PreparedFile],
-    results: &'found [PreparedResult],
-) -> SarifLog<'found> {
+fn report_view<'diagnostics>(
+    diagnostics: &'diagnostics [FileDiagnostic],
+    rules: &'diagnostics [PreparedRule],
+    files: &'diagnostics [PreparedFile],
+    results: &'diagnostics [PreparedResult],
+) -> SarifLog<'diagnostics> {
     SarifLog {
         schema: "https://json.schemastore.org/sarif-2.1.0.json",
         version: "2.1.0",
@@ -744,7 +748,7 @@ fn report_view<'found>(
                 },
             },
             results: SarifResults {
-                found,
+                diagnostics,
                 files,
                 prepared: results,
             },
@@ -824,17 +828,17 @@ fn finish_files<'request>(
 ) -> Result<OwnedVec<PreparedFile>, CompilerError> {
     let meter = request.control();
     let mut prepared = OwnedVec::new(meter)?;
-    retire_collection(meter, files.values.into_iter(), true, |meter, file| {
-        prepared.reserve_slot(meter)?;
-        admit_aggregate_owner(meter)?;
-        retire_aggregate_owner(meter)?;
+    retire_collection(meter, files.values.into_iter(), true, |budget, file| {
+        prepared.reserve_slot(budget)?;
+        admit_aggregate_owner(budget)?;
+        retire_aggregate_owner(budget)?;
         let WorkingFile {
             key,
             uri,
             positions,
         } = file;
         positions.retire_with_request(request)?;
-        retire_owned_text(meter, key)?;
+        retire_owned_text(budget, key)?;
         prepared.push_reserved(PreparedFile { uri });
         Ok(())
     })?;
@@ -850,16 +854,16 @@ fn retire_working_files(
     files: OwnedVec<WorkingFile<'_>>,
 ) -> Result<(), CompilerError> {
     let meter = request.control();
-    retire_collection(meter, files.values.into_iter(), true, |meter, file| {
-        retire_aggregate_owner(meter)?;
+    retire_collection(meter, files.values.into_iter(), true, |budget, file| {
+        retire_aggregate_owner(budget)?;
         let WorkingFile {
             key,
             uri,
             positions,
         } = file;
         positions.retire_with_request(request)?;
-        retire_owned_text(meter, key)?;
-        retire_owned_text(meter, uri)
+        retire_owned_text(budget, key)?;
+        retire_owned_text(budget, uri)
     })
 }
 
@@ -881,10 +885,10 @@ fn sarif_region(start: At, end: At) -> SarifRegion {
 
 fn sarif_with_request(
     request: &CompilerRequest,
-    found: &[FileDiagnostic],
+    diagnostics: &[FileDiagnostic],
     sources: &[(String, String)],
 ) -> Result<String, CompilerError> {
-    let report = prepare_report(request, found, SarifSources::OwnedPairs(sources))?;
+    let report = prepare_report(request, diagnostics, SarifSources::OwnedPairs(sources))?;
     let mut answer = request.answer()?;
     answer.push_json_pretty(&report)?;
     let rendered = answer.finish()?;
@@ -894,19 +898,19 @@ fn sarif_with_request(
 
 fn prepare_report<'source, 'request>(
     request: &'request CompilerRequest,
-    found: &'source [FileDiagnostic],
+    diagnostics: &'source [FileDiagnostic],
     sources: SarifSources<'source>,
 ) -> Result<SarifReport<'source, 'request>, CompilerError> {
-    let prepared = prepare_parts(request, found, sources)?;
-    prepared.into_borrowed(request, found)
+    let prepared = prepare_parts(request, diagnostics, sources)?;
+    prepared.into_borrowed(request, diagnostics)
 }
 
 fn prepare_parts<'source>(
     request: &CompilerRequest,
-    found: &'source [FileDiagnostic],
+    diagnostics: &'source [FileDiagnostic],
     sources: SarifSources<'source>,
 ) -> Result<PreparedReport, CompilerError> {
-    prepare_parts_with_hook(request, found, sources, &mut |_| Ok(()))
+    prepare_parts_with_hook(request, diagnostics, sources, &mut |_| Ok(()))
 }
 
 fn retire_fixes(budget: &dyn Budget, fixes: Vec<PreparedFix>) -> Result<(), CompilerError> {
@@ -918,14 +922,14 @@ fn retire_fixes(budget: &dyn Budget, fixes: Vec<PreparedFix>) -> Result<(), Comp
 
 fn prepare_parts_with_hook<'source>(
     request: &CompilerRequest,
-    found: &'source [FileDiagnostic],
+    diagnostics: &'source [FileDiagnostic],
     sources: SarifSources<'source>,
     after: &mut dyn FnMut(PreparationEvent) -> Result<(), CompilerError>,
 ) -> Result<PreparedReport, CompilerError> {
     let mut prepared = Preparation::new(request)?;
     let result = (|| {
         sources.prepare(&mut prepared, after)?;
-        for entry in found {
+        for entry in diagnostics {
             let meter = request.control();
             let code = entry.diagnostic.code;
             let mut seen = false;

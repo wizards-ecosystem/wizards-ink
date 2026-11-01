@@ -12,9 +12,9 @@ use super::edits::{
     apply_edits, ensure_bucket, insert_change, insert_replacement, take_replacement,
 };
 use super::equivalence::renamed_path;
-use super::occurrences::{module_id, push};
+use super::occurrences::{checked_module_id, push};
 use super::retirement::{
-    charge_collection_retirement_walk, push_node, push_slot, retire_change_map,
+    charge_collection_retirement_walk, push_owned_node, push_slot, retire_change_map,
     retire_edit_bucket_map, retire_file_renames, retire_occurrences, retire_selected_bucket,
 };
 
@@ -256,7 +256,7 @@ fn construct_and_discard_nested_rename_owners(
     let bucket = by_module
         .get_mut(&0)
         .ok_or_else(|| request.control().stop_error(CompilerError::Invalidated))?;
-    push_node(
+    push_owned_node(
         request.control(),
         &mut bucket.values,
         &mut bucket.capacity,
@@ -276,7 +276,7 @@ fn construct_and_discard_nested_rename_owners(
         new_file: copy_owned_text(request.control(), "new.wzi")?,
         revision: 0,
     };
-    push_node(
+    push_owned_node(
         request.control(),
         &mut renames,
         &mut renames_capacity,
@@ -409,7 +409,7 @@ fn api_rename_rejection_has_exact_construction_and_retirement_boundaries() {
 fn module_identity_overflow_is_a_sticky_refusal() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let index = usize::try_from(u32::MAX).expect("u32 fits usize");
-    let error = module_id(request.control(), index).unwrap_err();
+    let error = checked_module_id(request.control(), index).unwrap_err();
 
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(request.poll(), Err(error.clone()));
@@ -1162,7 +1162,7 @@ fn declaration_index_preserves_recovery_and_duplicate_identities() {
         if module.is_standard() {
             continue;
         }
-        let module_id = module_id(meter, index).unwrap();
+        let module_id = checked_module_id(meter, index).unwrap();
         for item in module.ast().written_items() {
             let (kind, name, expected) = match item {
                 ast::Item::Struct(def) => (

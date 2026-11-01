@@ -46,7 +46,7 @@ impl Projection<'_, '_> {
         index: usize,
         offset: u32,
     ) -> Result<Option<Owner>, CompilerError> {
-        body_owner(self.meter(), self.session, index, offset)
+        body_owner(self.meter(), self.view, index, offset)
     }
 
     pub(super) fn position_facts(
@@ -95,8 +95,8 @@ impl Projection<'_, '_> {
 
     fn authority_in_scope(&self, owner: Owner) -> Result<AuthorityInScope, CompilerError> {
         let meter = self.meter();
-        let effects = &self.session.checked.effects;
-        let world = &self.session.checked.world;
+        let effects = &self.view.checked.effects;
+        let world = &self.view.checked.world;
         meter.work(1)?;
         let (found, info) = match owner.definition {
             linear::Definition::Function(id) => {
@@ -138,8 +138,8 @@ impl Projection<'_, '_> {
             Some(_) => None,
             None => linear::observe(
                 meter,
-                self.session.checked,
-                self.session
+                self.view.checked,
+                self.view
                     .modules
                     .iter()
                     .map(|module| (module.name.as_str(), module.ast())),
@@ -156,7 +156,7 @@ impl Projection<'_, '_> {
         let built = (|| -> Result<(), CompilerError> {
             for observed in observed.iter().flatten() {
                 meter.work(1)?;
-                let source = &self.session.modules[index].source;
+                let source = &self.view.modules[index].source;
                 let name = source
                     .get(observed.name.start as usize..observed.name.end as usize)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
@@ -224,7 +224,7 @@ impl Projection<'_, '_> {
     fn suspension_at(&self, index: usize, offset: u32) -> Result<SuspensionAt, CompilerError> {
         let meter = self.meter();
         let mut deterministic = false;
-        for expr in &self.session.modules[index].ast().exprs {
+        for expr in &self.view.modules[index].ast().exprs {
             meter.work(1)?;
             if let ast::ExprKind::Scope {
                 deterministic: true,
@@ -250,7 +250,7 @@ impl Projection<'_, '_> {
 
     fn program_has_marks(&self, index: usize, owner: Owner) -> Result<bool, CompilerError> {
         let meter = self.meter();
-        for table in &self.session.checked.module_tables {
+        for table in &self.view.checked.module_tables {
             meter.work(1)?;
             for diagnostic in &table.diagnostics {
                 meter.work(1)?;
@@ -259,7 +259,7 @@ impl Projection<'_, '_> {
                 }
             }
         }
-        let module = &self.session.modules[index];
+        let module = &self.view.modules[index];
         let mut marked = false;
         crate::syntax::visit_with_budget(meter, &module.lexed, &module.parsed, |diagnostic| {
             meter.work(1)?;
@@ -274,7 +274,7 @@ impl Projection<'_, '_> {
     fn cleanup_kind(&self, observed: &linear::ObservedBinding) -> Option<CleanupKind> {
         match observed.ownership {
             ObservedOwnership::Live => Some(match &observed.ty {
-                Ty::Struct(id, _) if self.session.checked.world.struct_info(*id).resource => {
+                Ty::Struct(id, _) if self.view.checked.world.struct_info(*id).resource => {
                     CleanupKind::Close
                 }
                 _ => CleanupKind::Structural,

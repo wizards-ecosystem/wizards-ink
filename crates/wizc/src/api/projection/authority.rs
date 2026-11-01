@@ -22,7 +22,7 @@ pub(super) enum ManifestKind {
 impl Projection<'_, '_> {
     pub(super) fn authority_unsoundness(&self) -> Result<Option<String>, CompilerError> {
         let meter = self.meter();
-        let diagnostics = self.session.diagnostics_with_request(self.request)?;
+        let diagnostics = self.view.diagnostics_with_request(self.request)?;
         let mut first = None;
         let mut count = 0u64;
         for entry in &diagnostics {
@@ -50,9 +50,9 @@ impl Projection<'_, '_> {
             retire_text(meter, &tail)?;
             return Ok(Some(reason));
         }
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let main = world
-            .module(self.session.checked.entry)
+            .module(self.view.checked.entry)
             .values
             .get("main")
             .and_then(ValueDef::sole_fn);
@@ -60,7 +60,7 @@ impl Projection<'_, '_> {
             meter.work(1)?;
             if info.public || main.is_some_and(|id| id.0 as usize == index) {
                 let found = self
-                    .session
+                    .view
                     .checked
                     .effects
                     .fns
@@ -71,7 +71,7 @@ impl Projection<'_, '_> {
                 }
             }
         }
-        for found in &self.session.checked.effects.tests {
+        for found in &self.view.checked.effects.tests {
             meter.work(1)?;
             if found.unknown {
                 return copy_owned_text(meter, "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here").map(Some);
@@ -85,9 +85,9 @@ impl Projection<'_, '_> {
         kind: ManifestKind,
     ) -> Result<crate::authority::ManifestCategory, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let main = world
-            .module(self.session.checked.entry)
+            .module(self.view.checked.entry)
             .values
             .get("main")
             .and_then(ValueDef::sole_fn);
@@ -98,7 +98,7 @@ impl Projection<'_, '_> {
             for (index, info) in world.tests.iter().enumerate() {
                 meter.work(1)?;
                 let summary = self
-                    .session
+                    .view
                     .checked
                     .effects
                     .tests
@@ -106,8 +106,8 @@ impl Projection<'_, '_> {
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 ground.extend_in(meter, &summary.ground)?;
                 let source = self
-                    .session
-                    .module_index(info.module)
+                    .view
+                    .index_of_module(info.module)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 let declared_at = self.locate(source, info.span)?;
                 admit_aggregate_owner(meter)?;
@@ -131,7 +131,7 @@ impl Projection<'_, '_> {
                     continue;
                 }
                 let summary = self
-                    .session
+                    .view
                     .checked
                     .effects
                     .fns
@@ -207,8 +207,8 @@ impl Projection<'_, '_> {
 
     pub(super) fn effects(&mut self) -> Result<Vec<FnEffects>, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
-        if world.fns.len() > self.session.checked.effects.fns.len() {
+        let world = &self.view.checked.world;
+        if world.fns.len() > self.view.checked.effects.fns.len() {
             return Err(meter.stop_error(CompilerError::Invalidated));
         }
         let mut rows = Vec::new();
@@ -273,20 +273,20 @@ impl Projection<'_, '_> {
     ) -> Result<crate::authority::ManifestDeclaration, CompilerError> {
         let meter = self.request.control();
         let info = self
-            .session
+            .view
             .checked
             .world
             .fns
             .get(id.0 as usize)
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
         let index = self
-            .session
-            .module_index(info.module)
+            .view
+            .index_of_module(info.module)
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
         let declared_at = self.locate(index, info.name_span)?;
         admit_aggregate_owner(meter)?;
         Ok(crate::authority::ManifestDeclaration {
-            module: copy_owned_text(meter, &self.session.checked.world.module(info.module).name)?,
+            module: copy_owned_text(meter, &self.view.checked.world.module(info.module).name)?,
             name: copy_owned_text(meter, &info.name)?,
             declared_at,
             callable: self.function_facts(id)?,
@@ -299,7 +299,7 @@ impl Projection<'_, '_> {
         tests: bool,
     ) -> Result<Vec<crate::authority::Requirement>, CompilerError> {
         let meter = self.meter();
-        let world = &self.session.checked.world;
+        let world = &self.view.checked.world;
         let canonical = world.effects.canonical_in(meter, ground)?;
         let mut rows = Vec::new();
         let mut capacity = 0;
@@ -318,9 +318,9 @@ impl Projection<'_, '_> {
                     continue;
                 }
                 let found = if tests {
-                    self.session.checked.effects.tests.get(index)
+                    self.view.checked.effects.tests.get(index)
                 } else {
-                    self.session.checked.effects.fns.get(index)
+                    self.view.checked.effects.fns.get(index)
                 }
                 .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 let mut reached = false;

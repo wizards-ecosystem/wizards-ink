@@ -180,7 +180,7 @@ pub fn workspace_diagnostics_with_request<'programs>(
 ) -> Result<Vec<FileDiagnostic>, CompilerError> {
     let meter = request.control();
     meter.work(1)?;
-    let mut found = Diagnostics::default();
+    let mut merged = Diagnostics::default();
     for program in programs {
         meter.work(1)?;
         let diagnostics = program.diagnostics_with_request(request)?;
@@ -189,14 +189,14 @@ pub fn workspace_diagnostics_with_request<'programs>(
             meter,
             diagnostics.into_iter(),
             allocated,
-            |meter, diagnostic| {
-                let file = project::file_key_with_budget(meter, &diagnostic.file)?;
-                let hash = fingerprint(meter, &file, &diagnostic)?;
-                found.insert(meter, hash, file, diagnostic)
+            |budget, diagnostic| {
+                let file = project::file_key_with_budget(budget, &diagnostic.file)?;
+                let hash = fingerprint(budget, &file, &diagnostic)?;
+                merged.insert(budget, hash, file, diagnostic)
             },
         )?;
     }
-    found.finish(meter)
+    merged.finish(meter)
 }
 
 fn same_identity(
