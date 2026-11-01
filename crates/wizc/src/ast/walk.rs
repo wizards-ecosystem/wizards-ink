@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 
-use super::{ExprId, ExprKind, Module, Stmt, StrPart};
+use super::{ExprId, ExprKind, Module, Stmt, StmtKind, StrPart};
 
 trait Sink {
     type Error;
@@ -63,10 +63,10 @@ impl Stmt {
     }
 
     fn children<S: Sink>(&self, sink: &mut S) -> Result<(), S::Error> {
-        use super::{LoopKind as L, StmtKind as S};
+        use super::LoopKind as L;
         sink.inspect()?;
         match &self.kind {
-            S::RejectedFunction(function) => {
+            StmtKind::RejectedFunction(function) => {
                 for param in &function.params {
                     sink.inspect()?;
                     if let Some(default) = param.default {
@@ -75,18 +75,18 @@ impl Stmt {
                 }
                 sink.push(function.body)?;
             }
-            S::Expr(expr) | S::Let { value: expr, .. } => sink.push(*expr)?,
-            S::Assert { condition, message } => {
+            StmtKind::Expr(expr) | StmtKind::Let { value: expr, .. } => sink.push(*expr)?,
+            StmtKind::Assert { condition, message } => {
                 sink.push(*condition)?;
                 if let Some(message) = message {
                     sink.push(*message)?;
                 }
             }
-            S::Assign { target, value, .. } => {
+            StmtKind::Assign { target, value, .. } => {
                 sink.push(*target)?;
                 sink.push(*value)?;
             }
-            S::Loop(loop_) => match loop_ {
+            StmtKind::Loop(loop_) => match loop_ {
                 L::Iter { iterable, body, .. } => {
                     sink.push(*iterable)?;
                     sink.push(*body)?;
