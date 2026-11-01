@@ -187,7 +187,7 @@ impl LoadError {
         let path = identity::path_text_in(control, path)?;
         let message = format_prepaid_text(
             control,
-            format_args!("module path has no valid Unicode filename stem: {path}"),
+            format_args!("module path is not valid Unicode: {path}"),
         )?;
         Self::finish(control, "invalid-module-path", path, message)
     }
