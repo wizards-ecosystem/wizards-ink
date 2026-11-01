@@ -142,12 +142,11 @@ impl<S: BuildHasher> SourceRegistry<S> {
             })?;
         }
         record(budget, 2)?;
-        let file_text = match existing_file {
-            Some(file) => Arc::clone(&self.files[file as usize].file),
-            None => {
-                record(budget, 2)?;
-                retain_text(budget, key)?
-            }
+        let file_text = if let Some(file) = existing_file {
+            Arc::clone(&self.files[file as usize].file)
+        } else {
+            record(budget, 2)?;
+            retain_text(budget, key)?
         };
         let version_text = match (existing_file, existing_version) {
             (Some(file), Some(version)) => Arc::clone(&self.files[file as usize].versions[version]),

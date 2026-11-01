@@ -890,11 +890,11 @@ fn cleanup_fact(
     let mut any = false;
     for index in params {
         budget.work(1)?;
-        if !any {
+        if any {
+            output.append(budget, " + ")?;
+        } else {
             output.append(budget, prefix)?;
             output.append(budget, " ")?;
-        } else {
-            output.append(budget, " + ")?;
         }
         if let Some(name) = names.get(index as usize) {
             output.append(budget, name)?;

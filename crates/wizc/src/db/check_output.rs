@@ -133,8 +133,7 @@ impl ModuleSources {
         match (result, cleanup) {
             (Ok(checked), Ok(())) => Ok(checked),
             (Ok(checked), Err(error)) => checked.reject(budget, error),
-            (Err(error), Ok(())) => Err(error),
-            (Err(_), Err(error)) => Err(error),
+            (Err(error), Ok(())) | (Err(_), Err(error)) => Err(error),
         }
     }
 }

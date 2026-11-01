@@ -127,9 +127,10 @@ impl Request {
             has_prelude |= store.is_prelude(control, file.0)?;
             modules.push(file.0);
         }
-        let implicit_prelude = match has_prelude {
-            true => None,
-            false => Some(ModuleFile::prelude(self, db)?.0),
+        let implicit_prelude = if has_prelude {
+            None
+        } else {
+            Some(ModuleFile::prelude(self, db)?.0)
         };
         store.retain_program(control, bound.root(), &modules, entry, implicit_prelude)
     }

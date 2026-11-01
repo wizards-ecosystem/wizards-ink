@@ -562,9 +562,10 @@ pub(super) fn seeded_source(db: &dyn Db, file: SourceFile) -> Result<SourceHandl
         .borrow()
         .sources
         .contains(&file);
-    match seeded {
-        true => Ok(file.0),
-        false => Err(control.stop_error(CompilerError::Invalidated)),
+    if seeded {
+        Ok(file.0)
+    } else {
+        Err(control.stop_error(CompilerError::Invalidated))
     }
 }
 

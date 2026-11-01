@@ -169,15 +169,12 @@ impl<T> Arena<T> {
             return None;
         }
         let value = record.value.take();
-        let reusable = match record.generation.checked_add(1) {
-            Some(next) => {
-                record.generation = next;
-                true
-            }
-            None => {
-                record.generation = 0;
-                false
-            }
+        let reusable = if let Some(next) = record.generation.checked_add(1) {
+            record.generation = next;
+            true
+        } else {
+            record.generation = 0;
+            false
         };
         self.live -= 1;
         if reusable {

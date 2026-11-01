@@ -133,7 +133,7 @@ impl<S: BuildHasher> TargetRegistry<S> {
         budget: &dyn Budget,
         text: &Arc<str>,
     ) -> Result<u64, CompilerError> {
-        let identity = Arc::as_ptr(text) as *const () as usize;
+        let identity = Arc::as_ptr(text).cast::<()>() as usize;
         budget.lookup(8)?;
         if let Some((retained, fingerprint)) = self.texts.get(&identity) {
             budget.work(1)?;

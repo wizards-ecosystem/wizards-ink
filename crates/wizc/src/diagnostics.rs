@@ -158,9 +158,8 @@ impl WideCharacter {
 
     fn width(&self, columns: PositionColumns) -> u32 {
         match columns {
-            PositionColumns::Scalar => 1,
             PositionColumns::Utf16 if self.end - self.start == 4 => 2,
-            PositionColumns::Utf16 => 1,
+            PositionColumns::Scalar | PositionColumns::Utf16 => 1,
         }
     }
 }

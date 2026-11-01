@@ -177,26 +177,23 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             });
         };
         let entry = &mut self.files[known_file as usize];
-        match found.identity {
-            Some(identity) => {
-                let identity = &mut entry.identities[identity];
-                let required = next_len(budget, identity.versions.len())?;
-                reserve_vec(
-                    budget,
-                    &mut identity.versions,
-                    &mut identity.versions_capacity,
-                    required,
-                )?;
-            }
-            None => {
-                let required = next_len(budget, entry.identities.len())?;
-                reserve_vec(
-                    budget,
-                    &mut entry.identities,
-                    &mut entry.identities_capacity,
-                    required,
-                )?;
-            }
+        if let Some(identity) = found.identity {
+            let identity = &mut entry.identities[identity];
+            let required = next_len(budget, identity.versions.len())?;
+            reserve_vec(
+                budget,
+                &mut identity.versions,
+                &mut identity.versions_capacity,
+                required,
+            )?;
+        } else {
+            let required = next_len(budget, entry.identities.len())?;
+            reserve_vec(
+                budget,
+                &mut entry.identities,
+                &mut entry.identities_capacity,
+                required,
+            )?;
         }
         Ok(FilePlan::Existing)
     }

@@ -113,12 +113,13 @@ fn module_value(
     let name = meter.copy_text(&texts.name)?;
     let path = meter.copy_text(&texts.path)?;
     let source = meter.copy_text(&texts.text)?;
-    let standard = match texts.standard {
-        true => match crate::standard::named(meter, &texts.name)? {
-            Some(standard) => Some(standard),
-            None => return Err(meter.stop_error(CompilerError::Invalidated)),
-        },
-        false => None,
+    let standard = if texts.standard {
+        let Some(standard) = crate::standard::named(meter, &texts.name)? else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        Some(standard)
+    } else {
+        None
     };
     meter.poll()?;
     Ok(ModuleData::from_analysis(
