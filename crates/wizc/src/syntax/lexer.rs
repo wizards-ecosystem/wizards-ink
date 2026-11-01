@@ -50,7 +50,7 @@ struct Lexer<'source, 'meter, 'db> {
     diagnostic_capacity: u64,
     stack_capacity: u64,
     source: &'source str,
-    pos: u32,
+    position: u32,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
     stack: Vec<Frame>,
@@ -69,7 +69,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     if self.at_eof() {
                         self.error_here(
                             "unterminated-string",
-                            format_args!("{}", "string literal is never closed"),
+                            format_args!("string literal is never closed"),
                         )?;
                         self.reject_string_owners(true)?;
                         continue;
@@ -87,7 +87,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 }
             }
         }
-        self.emit_at(TokenKind::Eof, self.pos)?;
+        self.emit_at(TokenKind::Eof, self.position)?;
         self.meter.nodes(1)?;
         Ok(Lexed {
             tokens: self.tokens,
@@ -96,16 +96,16 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn rest(&self) -> &'source str {
-        &self.source[self.pos as usize..]
+        &self.source[self.position as usize..]
     }
 
     fn bump(&mut self) -> Result<Option<char>, CompilerError> {
-        let Some(c) = self.peek()? else {
+        let Some(character) = self.peek()? else {
             return Ok(None);
         };
         self.meter.work(1)?;
-        self.pos += c.len_utf8() as u32;
-        Ok(Some(c))
+        self.position += character.len_utf8() as u32;
+        Ok(Some(character))
     }
 
     fn emit(&mut self, kind: TokenKind, start: u32) -> Result<(), CompilerError> {
@@ -120,13 +120,13 @@ impl<'source> Lexer<'source, '_, '_> {
             .reserve_vec(&mut self.tokens, &mut self.token_capacity, required)?;
         self.tokens.push(Token {
             kind,
-            span: Span::new(start, self.pos),
+            span: Span::new(start, self.position),
         });
         Ok(())
     }
 
     fn at_eof(&self) -> bool {
-        self.pos as usize >= self.source.len()
+        self.position as usize >= self.source.len()
     }
 
     fn error_here(
@@ -134,7 +134,7 @@ impl<'source> Lexer<'source, '_, '_> {
         code: &'static str,
         message: std::fmt::Arguments<'_>,
     ) -> Result<(), CompilerError> {
-        self.error_span(code, Span::new(self.pos, self.pos), message)
+        self.error_span(code, Span::new(self.position, self.position), message)
     }
 
     fn reject_string_owners(&mut self, eof: bool) -> Result<(), CompilerError> {
@@ -148,7 +148,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 Some(Frame::Str { .. }) => TokenKind::StringRejected,
                 Some(Frame::Hole { .. }) => TokenKind::HoleRejected,
             };
-            self.emit_at(kind, self.pos)?;
+            self.emit_at(kind, self.position)?;
             self.stack.pop();
         }
     }
@@ -163,7 +163,7 @@ impl<'source> Lexer<'source, '_, '_> {
             }) => (*multiline, *from_escape, *raw),
             _ => unreachable!("string_piece called outside a string"),
         };
-        let start = self.pos;
+        let start = self.position;
         loop {
             self.meter.work(1)?;
             match self.peek()? {
@@ -171,7 +171,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     self.flush_text(start)?;
                     self.error_here(
                         "unterminated-string",
-                        format_args!("{}", "string literal is never closed"),
+                        format_args!("string literal is never closed"),
                     )?;
                     self.reject_string_owners(true)?;
                     return Ok(());
@@ -180,7 +180,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     self.flush_text(start)?;
                     self.error_here(
                         "unterminated-string",
-                        format_args!("{}", "string literal is never closed"),
+                        format_args!("string literal is never closed"),
                     )?;
                     self.reject_string_owners(false)?;
                     return Ok(());
@@ -198,7 +198,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 }
                 Some('"') if multiline && scan::starts_with(self.meter, self.rest(), "\"\"\"")? => {
                     self.flush_text(start)?;
-                    let quote = self.pos;
+                    let quote = self.position;
                     self.bump()?;
                     self.bump()?;
                     self.bump()?;
@@ -220,7 +220,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 }
                 Some('"') if !multiline => {
                     self.flush_text(start)?;
-                    let quote = self.pos;
+                    let quote = self.position;
                     self.bump()?;
                     self.emit(TokenKind::StringClose, quote)?;
                     self.stack.pop();
@@ -236,7 +236,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 }
                 Some('{') if !raw => {
                     self.flush_text(start)?;
-                    let brace = self.pos;
+                    let brace = self.position;
                     self.bump()?;
                     self.emit(TokenKind::HoleOpen, brace)?;
                     self.reserve_frame()?;
@@ -244,12 +244,12 @@ impl<'source> Lexer<'source, '_, '_> {
                     return Ok(());
                 }
                 Some('}') if !raw => {
-                    let brace = self.pos;
+                    let brace = self.position;
                     self.bump()?;
                     self.error_span(
                         "stray-brace",
-                        Span::new(brace, self.pos),
-                        format_args!("{}", "lone `}` in a string: write `}}` for a literal brace"),
+                        Span::new(brace, self.position),
+                        format_args!("lone `}}` in a string: write `}}}}` for a literal brace"),
                     )?;
                 }
                 // A string whose opening quote was escaped closes on an
@@ -257,7 +257,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 // second as text leaves the rest of the file inside a string.
                 Some('\\') if self.peek2()? == Some('"') && from_escape => {
                     self.flush_text(start)?;
-                    let quote = self.pos;
+                    let quote = self.position;
                     self.escaped_quote(quote)?;
                     self.bump()?;
                     self.bump()?;
@@ -266,13 +266,13 @@ impl<'source> Lexer<'source, '_, '_> {
                     return Ok(());
                 }
                 Some('\\') if !raw => self.escape()?,
-                Some(c) => {
-                    let at = self.pos;
+                Some(character) => {
+                    let at = self.position;
                     self.bump()?;
-                    if hidden(c).is_some() {
+                    if hidden(character).is_some() {
                         self.hidden_character(
                             at,
-                            c,
+                            character,
                             if raw { Hides::RawText } else { Hides::Text },
                         )?;
                     }
@@ -282,10 +282,10 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn normal_token(&mut self) -> Result<(), CompilerError> {
-        let start = self.pos;
-        let c = self.bump()?.expect("normal_token called at eof");
+        let start = self.position;
+        let character = self.bump()?.expect("normal_token called at eof");
 
-        match c {
+        match character {
             // A line ends at LF, at CRLF, or at a lone CR. Statements are
             // newline-terminated, so which byte sequences end a line decides
             // what the program *is*, and a lone CR read as whitespace turned a
@@ -331,7 +331,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     *nesting += 1;
                 }
                 self.emit(
-                    if c == '(' {
+                    if character == '(' {
                         TokenKind::LParen
                     } else {
                         TokenKind::LBracket
@@ -344,7 +344,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     *nesting = nesting.saturating_sub(1);
                 }
                 self.emit(
-                    if c == ')' {
+                    if character == ')' {
                         TokenKind::RParen
                     } else {
                         TokenKind::RBracket
@@ -363,7 +363,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     // reach the parser and come back as "expected a newline
                     // to end the statement", which names neither the token
                     // nor the fix.
-                    let span = Span::new(start, self.pos);
+                    let span = Span::new(start, self.position);
                     let mut diagnostic = self.meter.diagnostic(
                         "no-path-colons",
                         span,
@@ -387,7 +387,7 @@ impl<'source> Lexer<'source, '_, '_> {
             '+' => match self.peek()? {
                 Some('+') => {
                     self.bump()?;
-                    let span = Span::new(start, self.pos);
+                    let span = Span::new(start, self.position);
                     let mut diagnostic = self.meter.diagnostic(
                         "no-increment",
                         span,
@@ -414,7 +414,7 @@ impl<'source> Lexer<'source, '_, '_> {
             '-' => match self.peek()? {
                 Some('-') => {
                     self.bump()?;
-                    let span = Span::new(start, self.pos);
+                    let span = Span::new(start, self.position);
                     let mut diagnostic = self.meter.diagnostic(
                         "no-decrement",
                         span,
@@ -446,9 +446,8 @@ impl<'source> Lexer<'source, '_, '_> {
                 self.bump()?;
                 self.error_span(
                     "no-block-comments",
-                    Span::new(start, self.pos),
+                    Span::new(start, self.position),
                     format_args!(
-                        "{}",
                         "Wizzy has no block comments: remove this `*/`; comments use `//`"
                     ),
                 )?;
@@ -524,7 +523,7 @@ impl<'source> Lexer<'source, '_, '_> {
             }
             ',' => self.emit(TokenKind::Comma, start)?,
             ';' => {
-                let span = Span::new(start, self.pos);
+                let span = Span::new(start, self.position);
                 let mut diagnostic = self.meter.diagnostic(
                     "no-semicolons",
                     span,
@@ -560,7 +559,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     multiline: false,
                     raw: false,
                     opener_valid: true,
-                    content_start: self.pos,
+                    content_start: self.position,
                     line_starts: Vec::new(),
                     line_capacity: 0,
                 });
@@ -568,9 +567,9 @@ impl<'source> Lexer<'source, '_, '_> {
             '^' => self.emit(TokenKind::Caret, start)?,
             '~' => self.emit(TokenKind::Tilde, start)?,
             '\'' if self.quoted_label(start)? => {}
-            '@' | '#' if self.attribute(start, c)? => {}
+            '@' | '#' if self.attribute(start, character)? => {}
             '@' | '#' | '$' | '\'' | '`' | '\\' => {
-                let message = match c {
+                let message = match character {
                     '@' => {
                         "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `@`"
                     }
@@ -587,31 +586,31 @@ impl<'source> Lexer<'source, '_, '_> {
                 };
                 self.error_span(
                     "closed-punctuation",
-                    Span::new(start, self.pos),
-                    format_args!("{}", message),
+                    Span::new(start, self.position),
+                    format_args!("{message}"),
                 )?;
                 self.emit(TokenKind::Error, start)?;
             }
-            _ if hidden(c).is_some() => {
-                self.hidden_character(start, c, Hides::Code)?;
+            _ if hidden(character).is_some() => {
+                self.hidden_character(start, character, Hides::Code)?;
                 self.emit(TokenKind::Error, start)?;
             }
             _ => {
                 self.meter.work(1)?;
-                if c.is_control() {
+                if character.is_control() {
                     self.error_span(
                         "invalid-character",
-                        Span::new(start, self.pos),
+                        Span::new(start, self.position),
                         format_args!(
                             "the control character U+{:04X} is not part of Wizzy's syntax",
-                            c as u32
+                            character as u32
                         ),
                     )?;
                 } else {
                     self.error_span(
                         "invalid-character",
-                        Span::new(start, self.pos),
-                        format_args!("`{c}` is not part of Wizzy's syntax"),
+                        Span::new(start, self.position),
+                        format_args!("`{character}` is not part of Wizzy's syntax"),
                     )?;
                 }
                 self.emit(TokenKind::Error, start)?;
@@ -639,7 +638,7 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn flush_text(&mut self, start: u32) -> Result<(), CompilerError> {
-        if self.pos > start {
+        if self.position > start {
             self.emit(TokenKind::StringText, start)?;
         }
         Ok(())
@@ -662,7 +661,7 @@ impl<'source> Lexer<'source, '_, '_> {
             .ok_or_else(|| self.meter.overflow_error())?;
         self.meter
             .reserve_vec(line_starts, line_capacity, required)?;
-        line_starts.push(self.pos);
+        line_starts.push(self.position);
         Ok(())
     }
 
@@ -778,17 +777,17 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn escape(&mut self) -> Result<(), CompilerError> {
-        let start = self.pos;
+        let start = self.position;
         self.bump()?;
         match self.bump()? {
             Some('n' | 't' | 'r' | '0' | '\\' | '"') => {}
             Some('u') if self.peek()? == Some('{') => {
                 self.bump()?;
-                let from = self.pos;
-                while matches!(self.peek()?, Some(c) if c.is_ascii_hexdigit()) {
+                let from = self.position;
+                while matches!(self.peek()?, Some(character) if character.is_ascii_hexdigit()) {
                     self.bump()?;
                 }
-                let hex = &self.source[from as usize..self.pos as usize];
+                let hex = &self.source[from as usize..self.position as usize];
                 let digits = hex.len();
                 let closed = self.peek()? == Some('}');
                 if closed {
@@ -798,7 +797,8 @@ impl<'source> Lexer<'source, '_, '_> {
                     // ends, and leaving it behind made one mistake into two:
                     // `"\u{41x}"` reported the escape and then the `}` as a
                     // stray brace.
-                    while matches!(self.peek()?, Some(c) if c != '}' && c != '"' && c != '\n') {
+                    while matches!(self.peek()?, Some(character) if character != '}' && character != '"' && character != '\n')
+                    {
                         self.bump()?;
                     }
                     if self.peek()? == Some('}') {
@@ -808,8 +808,8 @@ impl<'source> Lexer<'source, '_, '_> {
                 if !closed || digits == 0 || digits > 6 {
                     self.error_span(
                         "invalid-escape",
-                        Span::new(start, self.pos),
-                        format_args!("{}", "`\\u` escape must be \\u{1 to 6 hex digits}"),
+                        Span::new(start, self.position),
+                        format_args!("`\\u` escape must be \\u{{1 to 6 hex digits}}"),
                     )?;
                 } else {
                     self.meter.work(hex.len() as u64)?;
@@ -827,7 +827,7 @@ impl<'source> Lexer<'source, '_, '_> {
                     // `"\u{110000}"` both ran and printed nothing at all.
                     self.error_span(
                         "invalid-escape",
-                        Span::new(start, self.pos),
+                        Span::new(start, self.position),
                         format_args!(
                             "U+{} is not a character: the largest is U+10FFFF, and \
                              U+D800 to U+DFFF are halves of a surrogate pair",
@@ -836,17 +836,17 @@ impl<'source> Lexer<'source, '_, '_> {
                     )?;
                 }
             }
-            Some(c) => {
+            Some(character) => {
                 self.meter.work(1)?;
                 self.error_span(
                     "invalid-escape",
-                    Span::new(start, self.pos),
-                    format_args!("`\\{c}` is not a string escape"),
+                    Span::new(start, self.position),
+                    format_args!("`\\{character}` is not a string escape"),
                 )?;
             }
             None => self.error_span(
                 "invalid-escape",
-                Span::new(start, self.pos),
+                Span::new(start, self.position),
                 format_args!("string ends inside an escape"),
             )?,
         }
@@ -854,20 +854,25 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     /// Refused wherever it sits ([ADR-0124]); the fix depends on where.
-    fn hidden_character(&mut self, start: u32, c: char, hides: Hides) -> Result<(), CompilerError> {
-        let (what, does) = hidden(c).expect("only called on a hidden character");
-        let span = Span::new(start, self.pos);
+    fn hidden_character(
+        &mut self,
+        start: u32,
+        character: char,
+        hides: Hides,
+    ) -> Result<(), CompilerError> {
+        let (what, does) = hidden(character).expect("only called on a hidden character");
+        let span = Span::new(start, self.position);
         self.meter.work(1)?;
         let escape = self
             .meter
-            .format_text(format_args!("\\u{{{:X}}}", c as u32))?;
+            .format_text(format_args!("\\u{{{:X}}}", character as u32))?;
         self.meter.work(1)?;
         let mut diagnostic = self.meter.diagnostic(
             "hidden-character",
             span,
             format_args!(
                 "U+{:04X} is {what}, which {does}: the source reads differently from how it lexes",
-                c as u32
+                character as u32
             ),
         )?;
         let mut fixit_capacity = 0;
@@ -877,7 +882,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 self.meter.fixit(
                     &mut diagnostic,
                     &mut fixit_capacity,
-                    format_args!("write it as `\\u{{{:X}}}`", c as u32),
+                    format_args!("write it as `\\u{{{:X}}}`", character as u32),
                     [(span, escape)],
                     Applicability::MachineApplicable,
                 )?;
@@ -904,13 +909,13 @@ impl<'source> Lexer<'source, '_, '_> {
     fn comment(&mut self, start: u32) -> Result<(), CompilerError> {
         self.bump()?;
         let doc = self.peek()? == Some('/') && self.peek2()? != Some('/');
-        while let Some(c) = self.peek()?
-            && !matches!(c, '\n' | '\r')
+        while let Some(character) = self.peek()?
+            && !matches!(character, '\n' | '\r')
         {
-            let at = self.pos;
+            let at = self.position;
             self.bump()?;
-            if hidden(c).is_some() {
-                self.hidden_character(at, c, Hides::Comment)?;
+            if hidden(character).is_some() {
+                self.hidden_character(at, character, Hides::Comment)?;
             }
         }
         self.emit(
@@ -943,7 +948,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 Some(_) => {}
             }
         };
-        let span = Span::new(start, self.pos);
+        let span = Span::new(start, self.position);
         let message = if closed {
             "Wizzy has no block comments: a comment is `//` to the end of the line"
         } else {
@@ -985,17 +990,17 @@ impl<'source> Lexer<'source, '_, '_> {
         self.emit(TokenKind::StringOpen, start)?;
         let (content_start, opener_valid) = if multiline {
             match self.line_ending_len()? {
-                Some(len) => (self.pos + len, true),
+                Some(len) => (self.position + len, true),
                 None => {
                     self.error_span(
                         "multiline-string-opener",
-                        Span::new(start, self.pos), format_args!("{}", "a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
+                        Span::new(start, self.position), format_args!("a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
                     )?;
-                    (self.pos, false)
+                    (self.position, false)
                 }
             }
         } else {
-            (self.pos, true)
+            (self.position, true)
         };
         let mut line_starts = Vec::new();
         let mut line_capacity = 0;
@@ -1022,7 +1027,7 @@ impl<'source> Lexer<'source, '_, '_> {
         while matches!(self.peek()?, Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
             self.bump()?;
         }
-        let text = Span::new(start, self.pos).text(self.source);
+        let text = Span::new(start, self.position).text(self.source);
         // `raw` is an ordinary name everywhere except touching a quote, so
         // nothing loses the name and the prefix needs no keyword.
         if text.len() == 3
@@ -1030,7 +1035,7 @@ impl<'source> Lexer<'source, '_, '_> {
             && let Some(gap) = self.raw_string_gap()?
         {
             if gap > 0 {
-                self.raw_prefix_gap(self.pos, gap)?;
+                self.raw_prefix_gap(self.position, gap)?;
             }
             for _ in 0..=gap {
                 self.bump()?;
@@ -1041,7 +1046,7 @@ impl<'source> Lexer<'source, '_, '_> {
         self.meter.lookup(text.len() as u64)?;
         match keyword(text) {
             Some(kind) => self.emit(kind, start)?,
-            None if self.loop_label(start, self.pos as usize, false)? => {}
+            None if self.loop_label(start, self.position as usize, false)? => {}
             None => self.emit(TokenKind::Ident, start)?,
         }
         Ok(())
@@ -1088,13 +1093,13 @@ impl<'source> Lexer<'source, '_, '_> {
         if !closed {
             self.error_span(
                 "unterminated-format-spec",
-                Span::new(start, self.pos),
-                format_args!("{}", "format spec is never closed by `}`"),
+                Span::new(start, self.position),
+                format_args!("format spec is never closed by `}}`"),
             )?;
         }
         self.emit(TokenKind::FormatSpec, start)?;
         if !closed {
-            self.emit_at(TokenKind::HoleRejected, self.pos)?;
+            self.emit_at(TokenKind::HoleRejected, self.position)?;
             self.stack.pop();
         }
         Ok(())
@@ -1133,17 +1138,17 @@ impl<'source> Lexer<'source, '_, '_> {
     /// `'outer` where a quote would otherwise open a Char literal.
     fn quoted_label(&mut self, start: u32) -> Result<bool, CompilerError> {
         let bytes = self.source.as_bytes();
-        let from = self.pos as usize;
+        let from = self.position as usize;
         if !bytes
             .get(from)
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
         {
             return Ok(false);
         }
         let mut end = from;
         while bytes
             .get(end)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
         {
             self.meter.work(1)?;
             end += 1;
@@ -1155,14 +1160,14 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     /// `@name(...)` or `#[...]`, read to its end so the refusal is one token.
-    fn attribute(&mut self, start: u32, c: char) -> Result<bool, CompilerError> {
+    fn attribute(&mut self, start: u32, character: char) -> Result<bool, CompilerError> {
         let bytes = self.source.as_bytes();
-        let from = self.pos as usize;
+        let from = self.position as usize;
         let mut end = from;
-        if c == '@' {
+        if character == '@' {
             while bytes
                 .get(end)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
             {
                 self.meter.work(1)?;
                 end += 1;
@@ -1180,9 +1185,9 @@ impl<'source> Lexer<'source, '_, '_> {
         }
         if matches!(bytes.get(end), Some(b'(' | b'[')) {
             let mut depth = 0u32;
-            while let Some(&b) = bytes.get(end) {
+            while let Some(&byte) = bytes.get(end) {
                 self.meter.work(1)?;
-                match b {
+                match byte {
                     b'\n' | b'\r' => break,
                     b'(' | b'[' => depth += 1,
                     b')' | b']' => depth -= 1,
@@ -1210,13 +1215,13 @@ impl<'source> Lexer<'source, '_, '_> {
             }
         }
         let end = end.min(bytes.len());
-        while (self.pos as usize) < end {
+        while (self.position as usize) < end {
             self.bump()?;
         }
-        let shape = if c == '@' { "`@`" } else { "`#[...]`" };
+        let shape = if character == '@' { "`@`" } else { "`#[...]`" };
         self.error_span(
             "closed-punctuation",
-            Span::new(start, self.pos),
+            Span::new(start, self.position),
             format_args!(
                 "Wizzy has no attributes: diagnostics are answered in code, not suppressed with {shape}"
             ),
@@ -1306,10 +1311,10 @@ impl<'source> Lexer<'source, '_, '_> {
             return Ok(false);
         }
         let stop = if declares { colon + 1 } else { name_end };
-        while (self.pos as usize) < stop {
+        while (self.position as usize) < stop {
             self.bump()?;
         }
-        let span = Span::new(start, self.pos);
+        let span = Span::new(start, self.position);
         match jump.filter(|_| refers) {
             Some(kind) => self.error_span(
                 "no-loop-labels",
@@ -1342,26 +1347,26 @@ impl<'source> Lexer<'source, '_, '_> {
             (2, "binary")
         };
         let mut digits = 0usize;
-        while let Some(c @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) = self.peek()? {
-            let at = self.pos;
+        while let Some(character @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) = self.peek()? {
+            let at = self.position;
             self.bump()?;
-            if c == '_' {
+            if character == '_' {
                 continue;
             }
-            if c.is_digit(radix) {
+            if character.is_digit(radix) {
                 digits += 1;
             } else {
                 self.error_span(
                     "malformed-int-literal",
-                    Span::new(at, self.pos),
-                    format_args!("`{c}` is not a {what} digit"),
+                    Span::new(at, self.position),
+                    format_args!("`{character}` is not a {what} digit"),
                 )?;
             }
         }
         if digits == 0 {
             self.error_span(
                 "malformed-int-literal",
-                Span::new(start, self.pos),
+                Span::new(start, self.position),
                 format_args!("`0{prefix}` needs at least one {what} digit after it"),
             )?;
         }
@@ -1394,7 +1399,7 @@ impl<'source> Lexer<'source, '_, '_> {
             let text = diagnostic.span.text(self.source);
             let text = text.strip_prefix('\'').unwrap_or(text);
             let end = text
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
                 .unwrap_or(text.len());
             self.meter.work(end as u64)?;
             if &text[..end] == name {
@@ -1419,7 +1424,7 @@ impl<'source> Lexer<'source, '_, '_> {
         let mut end = at;
         while bytes
             .get(end)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
         {
             self.meter.work(1)?;
             end += 1;
@@ -1444,7 +1449,7 @@ pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lex
         token_capacity: 0,
         diagnostic_capacity: 0,
         stack_capacity: 0,
-        pos: 0,
+        position: 0,
         tokens: Vec::new(),
         diagnostics: Vec::new(),
         stack: Vec::new(),
@@ -1463,9 +1468,9 @@ pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lex
 /// The bidirectional set is the nine controls of CVE-2021-42574. The zero-width
 /// joiner and non-joiner are deliberately absent: an emoji sequence and a
 /// Persian word are written with them.
-fn hidden(c: char) -> Option<(&'static str, &'static str)> {
+fn hidden(character: char) -> Option<(&'static str, &'static str)> {
     const NOTHING: &str = "renders as nothing";
-    match c {
+    match character {
         '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => Some((
             "a bidirectional control character",
             "reorders the text around it",

@@ -35,7 +35,7 @@ fn parse_codes(source: &str) -> Vec<&'static str> {
     parse(source, &lexed)
         .diagnostics
         .into_iter()
-        .map(|d| d.code)
+        .map(|diagnostic| diagnostic.code)
         .collect()
 }
 

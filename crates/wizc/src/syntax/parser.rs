@@ -26,10 +26,10 @@ use metering::{materialize_tree, next_len};
 /// Shared budget for nested constructs and left-associated expression chains.
 const MAX_NESTING: u32 = 256;
 
-const PREFIX_BP: u8 = 21;
-const POSTFIX_BP: u8 = 23;
+const PREFIX_POWER: u8 = 21;
+const POSTFIX_POWER: u8 = 23;
 /// `<<`, and `>>` written as two flush `>` tokens.
-const SHIFT_BP: (u8, u8) = (15, 16);
+const SHIFT_POWER: (u8, u8) = (15, 16);
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Parsed {
@@ -66,15 +66,15 @@ struct Parser<'source, 'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
     source: &'source str,
     lexed: &'source Lexed,
-    sig: Vec<usize>,
-    pos: usize,
+    significant: Vec<usize>,
+    position: usize,
     events: Vec<Event>,
     event_capacity: u64,
     diagnostics: Vec<Diagnostic>,
     diagnostic_capacity: u64,
     unparsed_holes: Vec<Span>,
     hole_capacity: u64,
-    nl_significant: bool,
+    newlines_significant: bool,
     /// How deep the tree being built is right now.
     depth: u32,
     /// Monotonic, so an enclosing construct can tell that one of its children
@@ -96,24 +96,24 @@ impl<'source> Parser<'source, '_, '_> {
         })
     }
 
-    fn close(&mut self, m: MarkOpened, kind: NodeKind) -> Result<MarkClosed, CompilerError> {
+    fn close(&mut self, mark: MarkOpened, kind: NodeKind) -> Result<MarkClosed, CompilerError> {
         self.meter.nodes(1)?;
         self.meter.work(1)?;
-        match &mut self.events[m.index] {
+        match &mut self.events[mark.index] {
             Event::Open { kind: slot, .. } => *slot = kind,
             Event::Close | Event::Advance | Event::Tombstone => {
                 unreachable!("a mark starts at an open event")
             }
         }
         self.push_event(Event::Close)?;
-        Ok(MarkClosed { index: m.index })
+        Ok(MarkClosed { index: mark.index })
     }
 
     /// Wraps a finished node in a new one. The wrapper is linked forward from
-    /// the outermost node already wrapping `m`, so no event moves.
-    fn open_before(&mut self, m: MarkClosed) -> Result<MarkOpened, CompilerError> {
+    /// the outermost node already wrapping `mark`, so no event moves.
+    fn open_before(&mut self, mark: MarkClosed) -> Result<MarkOpened, CompilerError> {
         self.meter.nodes(1)?;
-        let mut outermost = m.index;
+        let mut outermost = mark.index;
         loop {
             self.meter.work(1)?;
             match self.events[outermost] {
@@ -147,22 +147,22 @@ impl<'source> Parser<'source, '_, '_> {
 
     fn advance(&mut self) -> Result<(), CompilerError> {
         self.meter.work(1)?;
-        debug_assert!(self.pos < self.sig.len());
+        debug_assert!(self.position < self.significant.len());
         self.push_event(Event::Advance)?;
-        self.pos += 1;
+        self.position += 1;
         Ok(())
     }
 
-    fn nth(&self, n: usize) -> Result<TokenKind, CompilerError> {
+    fn nth(&self, ahead: usize) -> Result<TokenKind, CompilerError> {
         self.meter.work(1)?;
         let index = self
-            .pos
-            .checked_add(n)
+            .position
+            .checked_add(ahead)
             .ok_or_else(|| self.meter.overflow_error())?;
         Ok(self
-            .sig
+            .significant
             .get(index)
-            .map_or(T::Eof, |&i| self.lexed.tokens[i].kind))
+            .map_or(T::Eof, |&index| self.lexed.tokens[index].kind))
     }
 
     fn at(&self, kind: TokenKind) -> Result<bool, CompilerError> {
@@ -171,7 +171,7 @@ impl<'source> Parser<'source, '_, '_> {
 
     fn at_eof(&self) -> Result<bool, CompilerError> {
         self.meter.work(1)?;
-        Ok(self.pos >= self.sig.len())
+        Ok(self.position >= self.significant.len())
     }
 
     fn eat(&mut self, kind: TokenKind) -> Result<bool, CompilerError> {
@@ -217,11 +217,11 @@ impl<'source> Parser<'source, '_, '_> {
     }
 
     fn peek_past_newlines(&self) -> Result<TokenKind, CompilerError> {
-        let mut n = 0;
-        while self.nth(n)? == T::Newline {
-            n += 1;
+        let mut ahead = 0;
+        while self.nth(ahead)? == T::Newline {
+            ahead += 1;
         }
-        self.nth(n)
+        self.nth(ahead)
     }
 
     /// Whether the next line continues this one.
@@ -245,11 +245,11 @@ impl<'source> Parser<'source, '_, '_> {
     fn flush_right_at(&self, ahead: usize) -> Result<bool, CompilerError> {
         self.meter.work(1)?;
         let index = self
-            .pos
+            .position
             .checked_add(ahead)
             .ok_or_else(|| self.meter.overflow_error())?;
-        Ok(match self.sig.get(index) {
-            Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|token| {
+        Ok(match self.significant.get(index) {
+            Some(&index) => self.lexed.tokens.get(index + 1).is_some_and(|token| {
                 !matches!(
                     token.kind,
                     T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
@@ -263,10 +263,10 @@ impl<'source> Parser<'source, '_, '_> {
         Ok(self.peek_past_newlines()? == kind)
     }
 
-    fn cur_span(&self) -> Result<Span, CompilerError> {
+    fn current_span(&self) -> Result<Span, CompilerError> {
         self.meter.work(1)?;
-        Ok(match self.sig.get(self.pos) {
-            Some(&i) => self.lexed.tokens[i].span,
+        Ok(match self.significant.get(self.position) {
+            Some(&index) => self.lexed.tokens[index].span,
             None => {
                 let end =
                     u32::try_from(self.source.len()).map_err(|_| self.meter.overflow_error())?;
@@ -276,31 +276,35 @@ impl<'source> Parser<'source, '_, '_> {
     }
 
     /// Where the last token the parser took ends.
-    fn sig_end(&self) -> Result<u32, CompilerError> {
+    fn previous_token_end(&self) -> Result<u32, CompilerError> {
         self.meter.work(1)?;
         Ok(
-            match self.pos.checked_sub(1).and_then(|at| self.sig.get(at)) {
-                Some(&i) => self.lexed.tokens[i].span.end,
+            match self
+                .position
+                .checked_sub(1)
+                .and_then(|at| self.significant.get(at))
+            {
+                Some(&index) => self.lexed.tokens[index].span.end,
                 None => 0,
             },
         )
     }
 
-    fn cur_text(&self) -> Result<&'source str, CompilerError> {
-        let text = self.cur_span()?.text(self.source);
+    fn current_text(&self) -> Result<&'source str, CompilerError> {
+        let text = self.current_span()?.text(self.source);
         Ok(text)
     }
 
     fn text_at(&self, ahead: usize) -> Result<&'source str, CompilerError> {
         self.meter.work(1)?;
         let index = self
-            .pos
+            .position
             .checked_add(ahead)
             .ok_or_else(|| self.meter.overflow_error())?;
         Ok(self
-            .sig
+            .significant
             .get(index)
-            .map_or("", |&i| self.lexed.tokens[i].span.text(self.source)))
+            .map_or("", |&index| self.lexed.tokens[index].span.text(self.source)))
     }
 
     fn raw_pointer_ahead(&self) -> Result<bool, CompilerError> {
@@ -315,9 +319,9 @@ impl<'source> Parser<'source, '_, '_> {
     fn flush_left(&self) -> Result<bool, CompilerError> {
         self.meter.work(1)?;
         Ok({
-            match self.sig.get(self.pos) {
-                Some(&i) if i > 0 => !matches!(
-                    self.lexed.tokens[i - 1].kind,
+            match self.significant.get(self.position) {
+                Some(&index) if index > 0 => !matches!(
+                    self.lexed.tokens[index - 1].kind,
                     T::Whitespace | T::Newline | T::Comment | T::DocComment
                 ),
                 _ => false,
@@ -337,7 +341,7 @@ impl<'source> Parser<'source, '_, '_> {
         if self.at(T::Error)? {
             return Ok(());
         }
-        let diagnostic = self.meter.diagnostic(code, self.cur_span()?, message)?;
+        let diagnostic = self.meter.diagnostic(code, self.current_span()?, message)?;
         self.push_diagnostic(diagnostic)
     }
 
@@ -347,11 +351,11 @@ impl<'source> Parser<'source, '_, '_> {
         message: std::fmt::Arguments<'_>,
     ) -> Result<MarkClosed, CompilerError> {
         self.err_here(code, message)?;
-        let m = self.open()?;
+        let mark = self.open()?;
         if !self.at_eof()? && !is_closer(self.nth(0)?) {
             self.advance()?;
         }
-        self.close(m, ErrorTree)
+        self.close(mark, ErrorTree)
     }
 
     /// What a reserved word is reserved *for*, when that is decided.
@@ -386,9 +390,9 @@ impl<'source> Parser<'source, '_, '_> {
     fn reserved_error(&mut self) -> Result<MarkClosed, CompilerError> {
         let diagnostic = self.reserved_diagnostic()?;
         self.push_diagnostic(diagnostic)?;
-        let m = self.open()?;
+        let mark = self.open()?;
         self.advance()?;
-        self.close(m, ErrorTree)
+        self.close(mark, ErrorTree)
     }
 
     fn name_keyword_diagnostic(&mut self) -> Result<Diagnostic, CompilerError> {
@@ -396,11 +400,11 @@ impl<'source> Parser<'source, '_, '_> {
         if kind == T::Reserved {
             return self.reserved_diagnostic();
         }
-        let text = self.cur_text()?;
+        let text = self.current_text()?;
         if matches!(kind, T::Interface | T::Conform) {
             return self.meter.diagnostic(
                 "keyword-name",
-                self.cur_span()?,
+                self.current_span()?,
                 format_args!(
                     "`{text}` is a keyword and cannot be used as a name: ADR-0133 took it for interfaces at M1"
                 ),
@@ -408,7 +412,7 @@ impl<'source> Parser<'source, '_, '_> {
         }
         self.meter.diagnostic(
             "keyword-name",
-            self.cur_span()?,
+            self.current_span()?,
             format_args!("`{text}` is a keyword and cannot be used as a name"),
         )
     }
@@ -417,8 +421,8 @@ impl<'source> Parser<'source, '_, '_> {
         if matches!(self.nth(0)?, T::Opaque | T::Interface | T::Conform) {
             return self.name_keyword_diagnostic();
         }
-        let text = self.cur_text()?;
-        let span = self.cur_span()?;
+        let text = self.current_text()?;
+        let span = self.current_span()?;
         match text {
         _ if self.text_is(text, "do")? => self.meter.diagnostic("no-do-while", span, format_args!("Wizzy has no `do while` loop: use `loop` with an internal `break`")),
         _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`")),
@@ -476,7 +480,7 @@ impl<'source> Parser<'source, '_, '_> {
         self.reported_too_deep = true;
         let mut diagnostic = self.meter.diagnostic(
             "nesting-limit",
-            self.cur_span()?,
+            self.current_span()?,
             format_args!("this nests deeper than Wizzy reads"),
         )?;
         self.meter.fixit(
@@ -493,7 +497,7 @@ impl<'source> Parser<'source, '_, '_> {
     /// belongs to whoever called down here.
     ///
     /// A construct is not always one token followed by brackets (`List<Int>`
-    /// and `f(x)` both start with a name) so this stops only where nothing
+    /// and `field(x)` both start with a name) so this stops only where nothing
     /// is about to open. Stopping at the name left `<Int>` behind, and every
     /// enclosing `>` then failed in turn: one refusal became 259 diagnostics.
     fn skip_balanced(&mut self, angles: bool) -> Result<(), CompilerError> {
@@ -526,29 +530,29 @@ impl<'source> Parser<'source, '_, '_> {
     }
 
     fn module(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         loop {
             self.skip_newlines()?;
             if self.at_eof()? {
                 break;
             }
-            let before = self.pos;
+            let before = self.position;
             self.item()?;
             if !self.at(T::Newline)? && !self.at_eof()? {
                 self.err_here(
                     "expected",
-                    format_args!("{}", "expected a newline after this item"),
+                    format_args!("expected a newline after this item"),
                 )?;
                 self.sync_to_newline()?;
             }
-            if self.pos == before {
-                self.advance_with_error("expected-item", format_args!("{}", "expected an item"))?;
-                if self.pos == before {
+            if self.position == before {
+                self.advance_with_error("expected-item", format_args!("expected an item"))?;
+                if self.position == before {
                     self.advance()?;
                 }
             }
         }
-        self.close(m, Module)?;
+        self.close(mark, Module)?;
         Ok(())
     }
 
@@ -556,11 +560,11 @@ impl<'source> Parser<'source, '_, '_> {
         if self.at(T::Newline)? || self.at_eof()? {
             return Ok(());
         }
-        let m = self.open()?;
+        let mark = self.open()?;
         while !self.at(T::Newline)? && !self.at_eof()? {
             self.advance()?;
         }
-        self.close(m, ErrorTree)?;
+        self.close(mark, ErrorTree)?;
         Ok(())
     }
 
@@ -571,10 +575,7 @@ impl<'source> Parser<'source, '_, '_> {
         if has_opaque && !matches!(kind, T::Struct | T::Resource | T::Enum) {
             self.err_here(
                 "opaque-item",
-                format_args!(
-                    "{}",
-                    "`opaque` seals a `struct`, `enum`, or `resource` representation"
-                ),
+                format_args!("`opaque` seals a `struct`, `enum`, or `resource` representation"),
             )?;
             self.sync_to_newline()?;
             return Ok(());
@@ -596,7 +597,7 @@ impl<'source> Parser<'source, '_, '_> {
             T::Reserved => {
                 let diagnostic = self.reserved_diagnostic()?;
                 self.push_diagnostic(diagnostic)?;
-                let m = self.open()?;
+                let mark = self.open()?;
                 self.advance()?;
                 while !self.at(T::Newline)? && !self.at(T::LBrace)? && !self.at_eof()? {
                     self.advance()?;
@@ -604,15 +605,12 @@ impl<'source> Parser<'source, '_, '_> {
                 if self.at(T::LBrace)? {
                     self.skip_balanced(false)?;
                 }
-                self.close(m, ErrorTree)?;
+                self.close(mark, ErrorTree)?;
             }
             _ => {
                 self.err_here(
                     "expected-item",
-                    format_args!(
-                        "{}",
-                        "expected an item: `import`, `struct`, `enum`, `interface`, `conform`, `fn`, `let`, or `test`"
-                    ),
+                    format_args!("expected an item: `import`, `struct`, `enum`, `interface`, `conform`, `fn`, `let`, or `test`"),
                 )?;
                 self.sync_to_newline()?;
             }
@@ -621,7 +619,7 @@ impl<'source> Parser<'source, '_, '_> {
     }
 
     fn import_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.expect(T::Import)?;
         self.expect(T::Ident)?;
         while self.at(T::Dot)? {
@@ -638,15 +636,15 @@ impl<'source> Parser<'source, '_, '_> {
             self.expect(T::Ident)?;
             self.close(binding, ImportBinding)?;
         }
-        self.close(m, ImportItem)?;
+        self.close(mark, ImportItem)?;
         Ok(())
     }
 
     /// `.*` or `.{a, b}` after an import path. The import keeps the path
     /// before it, which is what removing the list leaves.
     fn import_list(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
-        let start = self.cur_span()?.start;
+        let mark = self.open()?;
+        let start = self.current_span()?.start;
         self.advance()?;
         let glob = self.at(T::Star)?;
         if glob {
@@ -654,7 +652,7 @@ impl<'source> Parser<'source, '_, '_> {
         } else {
             self.skip_balanced(false)?;
         }
-        let end = self.sig_end()?;
+        let end = self.previous_token_end()?;
         let span = Span::new(start, end);
         let mut diagnostic = if glob {
             self.meter.diagnostic(
@@ -681,12 +679,12 @@ impl<'source> Parser<'source, '_, '_> {
             Applicability::MaybeIncorrect,
         )?;
         self.push_diagnostic(diagnostic)?;
-        self.close(m, ErrorTree)?;
+        self.close(mark, ErrorTree)?;
         Ok(())
     }
 
     fn struct_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.eat(T::Pub)?;
         self.eat(T::Opaque)?;
         if !self.eat(T::Resource)? {
@@ -704,22 +702,22 @@ impl<'source> Parser<'source, '_, '_> {
             if self.at(T::RBrace)? || self.at_eof()? {
                 break;
             }
-            let f = self.open()?;
+            let field = self.open()?;
             self.expect(T::Ident)?;
             self.expect(T::Colon)?;
             self.type_ref()?;
             self.external_name()?;
-            self.close(f, FieldDef)?;
+            self.close(field, FieldDef)?;
             if !self.at(T::Newline)? && !self.at(T::Comma)? && !self.at(T::RBrace)? {
                 self.err_here(
                     "expected",
-                    format_args!("{}", "expected a newline or `,` between fields"),
+                    format_args!("expected a newline or `,` between fields"),
                 )?;
                 self.sync_to_newline()?;
             }
         }
         self.expect(T::RBrace)?;
-        self.close(m, StructItem)?;
+        self.close(mark, StructItem)?;
         Ok(())
     }
 
@@ -733,17 +731,14 @@ impl<'source> Parser<'source, '_, '_> {
         } else {
             self.err_here(
                 "expected",
-                format_args!(
-                    "{}",
-                    "expected the field's external name as a string after `as`"
-                ),
+                format_args!("expected the field's external name as a string after `as`"),
             )?;
         }
         Ok(())
     }
 
     fn enum_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.eat(T::Pub)?;
         self.eat(T::Opaque)?;
         self.expect(T::Enum)?;
@@ -759,23 +754,23 @@ impl<'source> Parser<'source, '_, '_> {
             if self.at(T::RBrace)? || self.at_eof()? {
                 break;
             }
-            let v = self.open()?;
+            let variant = self.open()?;
             self.expect(T::Ident)?;
             if self.at(T::LParen)? {
                 self.advance()?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 loop {
                     self.skip_newlines()?;
                     if self.at(T::RParen)? || self.at_eof()? {
                         break;
                     }
                     if self.at(T::Ident)? && self.nth(1)? == T::Colon {
-                        let f = self.open()?;
+                        let field = self.open()?;
                         self.expect(T::Ident)?;
                         self.expect(T::Colon)?;
                         self.type_ref()?;
                         self.external_name()?;
-                        self.close(f, FieldDef)?;
+                        self.close(field, FieldDef)?;
                     } else {
                         self.type_ref()?;
                     }
@@ -785,19 +780,19 @@ impl<'source> Parser<'source, '_, '_> {
                     }
                 }
                 self.expect(T::RParen)?;
-                self.restore_nl(saved)?;
+                self.restore_newlines(saved)?;
             }
-            self.close(v, VariantDef)?;
+            self.close(variant, VariantDef)?;
             if !self.at(T::Newline)? && !self.at(T::Comma)? && !self.at(T::RBrace)? {
                 self.err_here(
                     "expected",
-                    format_args!("{}", "expected a newline or `,` between variants"),
+                    format_args!("expected a newline or `,` between variants"),
                 )?;
                 self.sync_to_newline()?;
             }
         }
         self.expect(T::RBrace)?;
-        self.close(m, EnumItem)?;
+        self.close(mark, EnumItem)?;
         Ok(())
     }
 
@@ -809,7 +804,7 @@ impl<'source> Parser<'source, '_, '_> {
     /// `fn +(...)` or `fn operator==(...)`: an operator declared as a function.
     /// The function is then read without a name, so its body is still checked.
     fn operator_name(&mut self) -> Result<bool, CompilerError> {
-        let named = self.at(T::Ident)? && self.text_is(self.cur_text()?, "operator")?;
+        let named = self.at(T::Ident)? && self.text_is(self.current_text()?, "operator")?;
         let at = usize::from(named);
         let mut end = at;
         while is_operator_token(self.nth(end)?) {
@@ -818,33 +813,33 @@ impl<'source> Parser<'source, '_, '_> {
         if end == at || self.nth(end)? != T::LParen {
             return Ok(false);
         }
-        let m = self.open()?;
-        let start = self.cur_span()?.start;
+        let mark = self.open()?;
+        let start = self.current_span()?.start;
         for _ in 0..end {
             self.advance()?;
         }
         let diagnostic = self.meter.diagnostic(
             "no-operator-overloading",
-            Span::new(start, self.sig_end()?),
+            Span::new(start, self.previous_token_end()?),
             format_args!(
                 "Wizzy has no operator overloading: operators are built in and never run user code, so name the function, `fn plus(a: Vector, b: Vector)`, and call it as `a.plus(b)`"
             ),
         )?;
         self.push_diagnostic(diagnostic)?;
-        self.close(m, ErrorTree)?;
+        self.close(mark, ErrorTree)?;
         Ok(true)
     }
 
     fn generic_params(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.expect(T::Lt)?;
         // Newlines inside the brackets are layout, not statement ends: the
         // formatter breaks a long parameter list across lines, and what it
         // writes has to be readable back.
-        let saved = self.set_nl(false)?;
+        let saved = self.set_newlines(false)?;
         loop {
             self.skip_newlines()?;
-            let p = self.open()?;
+            let parameter = self.open()?;
             self.expect(T::Ident)?;
             if self.eat(T::Colon)? {
                 loop {
@@ -854,7 +849,7 @@ impl<'source> Parser<'source, '_, '_> {
                     }
                 }
             }
-            self.close(p, GenericParam)?;
+            self.close(parameter, GenericParam)?;
             if !self.eat(T::Comma)? {
                 break;
             }
@@ -865,8 +860,8 @@ impl<'source> Parser<'source, '_, '_> {
         }
         self.skip_newlines()?;
         self.expect(T::Gt)?;
-        self.restore_nl(saved)?;
-        self.close(m, GenericParamList)?;
+        self.restore_newlines(saved)?;
+        self.close(mark, GenericParamList)?;
         Ok(())
     }
 
@@ -875,7 +870,7 @@ impl<'source> Parser<'source, '_, '_> {
     /// `+` that follows.
     fn bound(&mut self) -> Result<(), CompilerError> {
         if matches!(self.nth(0)?, T::Gt | T::Plus) {
-            return self.err_here("expected-type", format_args!("{}", "expected a type"));
+            return self.err_here("expected-type", format_args!("expected a type"));
         }
         self.type_ref()?;
         Ok(())
@@ -888,12 +883,12 @@ impl<'source> Parser<'source, '_, '_> {
 
     fn at_read_mode(&self) -> Result<bool, CompilerError> {
         Ok(self.at(T::Ident)?
-            && self.text_is(self.cur_text()?, "read")?
+            && self.text_is(self.current_text()?, "read")?
             && matches!(self.nth(1)?, T::Ident | T::Fn | T::LParen))
     }
 
     fn uses_clause(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.expect(T::Uses)?;
         loop {
             self.effect_path()?;
@@ -902,29 +897,29 @@ impl<'source> Parser<'source, '_, '_> {
             }
             self.skip_newlines()?;
         }
-        self.close(m, UsesClause)?;
+        self.close(mark, UsesClause)?;
         Ok(())
     }
 
     fn effect_path(&mut self) -> Result<(), CompilerError> {
-        let e = self.open()?;
+        let effect = self.open()?;
         self.expect(T::Ident)?;
         while self.at(T::Dot)? {
             self.advance()?;
             self.expect(T::Ident)?;
         }
-        self.close(e, EffectPath)?;
+        self.close(effect, EffectPath)?;
         Ok(())
     }
 
     /// `effect ai`: a module declaring an effect its primitives carry. The
     /// compiler has no built-in effect list (docs/design/effects.md).
     fn effect_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.eat(T::Pub)?;
         self.expect(T::Effect)?;
         self.effect_path()?;
-        self.close(m, EffectItem)?;
+        self.close(mark, EffectItem)?;
         Ok(())
     }
 
@@ -932,10 +927,10 @@ impl<'source> Parser<'source, '_, '_> {
     /// one is parenthesised, because a bare comma here cannot be told from the
     /// comma between two parameters.
     fn type_uses_row(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.expect(T::Uses)?;
         if self.eat(T::LParen)? {
-            let saved = self.set_nl(false)?;
+            let saved = self.set_newlines(false)?;
             loop {
                 self.skip_newlines()?;
                 if self.at(T::RParen)? || self.at_eof()? {
@@ -948,16 +943,16 @@ impl<'source> Parser<'source, '_, '_> {
                 }
             }
             self.expect(T::RParen)?;
-            self.restore_nl(saved)?;
+            self.restore_newlines(saved)?;
         } else {
             self.effect_path()?;
         }
-        self.close(m, UsesClause)?;
+        self.close(mark, UsesClause)?;
         Ok(())
     }
 
     fn const_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.eat(T::Pub)?;
         self.expect(T::Let)?;
         self.expect(T::Ident)?;
@@ -967,26 +962,23 @@ impl<'source> Parser<'source, '_, '_> {
         self.expect(T::Eq)?;
         self.skip_newlines()?;
         self.expr(0)?;
-        self.close(m, ConstItem)?;
+        self.close(mark, ConstItem)?;
         Ok(())
     }
 
     fn test_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
+        let mark = self.open()?;
         self.expect(T::Test)?;
         if self.at(T::StringOpen)? {
             self.string_expr()?;
         } else {
-            self.err_here(
-                "expected",
-                format_args!("{}", "expected a test name string"),
-            )?;
+            self.err_here("expected", format_args!("expected a test name string"))?;
         }
         if self.at_past_newlines(T::LBrace)? {
             self.skip_newlines()?;
         }
         self.block()?;
-        self.close(m, TestItem)?;
+        self.close(mark, TestItem)?;
         Ok(())
     }
 
@@ -994,7 +986,7 @@ impl<'source> Parser<'source, '_, '_> {
         self.parse_rule(driver::Rule::Block)
     }
 
-    fn sync_stmt(&mut self) -> Result<(), CompilerError> {
+    fn sync_statement(&mut self) -> Result<(), CompilerError> {
         if matches!(
             self.nth(0)?,
             T::Newline | T::HoleRejected | T::StringRejected
@@ -1003,7 +995,7 @@ impl<'source> Parser<'source, '_, '_> {
         {
             return Ok(());
         }
-        let m = self.open()?;
+        let mark = self.open()?;
         while !matches!(
             self.nth(0)?,
             T::Newline | T::HoleRejected | T::StringRejected
@@ -1012,23 +1004,26 @@ impl<'source> Parser<'source, '_, '_> {
         {
             self.advance()?;
         }
-        self.close(m, ErrorTree)?;
+        self.close(mark, ErrorTree)?;
         Ok(())
     }
 
-    fn set_nl(&mut self, significant: bool) -> Result<bool, CompilerError> {
+    fn set_newlines(&mut self, significant: bool) -> Result<bool, CompilerError> {
         self.meter.work(1)?;
-        Ok(std::mem::replace(&mut self.nl_significant, significant))
+        Ok(std::mem::replace(
+            &mut self.newlines_significant,
+            significant,
+        ))
     }
 
-    fn restore_nl(&mut self, saved: bool) -> Result<(), CompilerError> {
+    fn restore_newlines(&mut self, saved: bool) -> Result<(), CompilerError> {
         self.meter.work(1)?;
-        self.nl_significant = saved;
+        self.newlines_significant = saved;
         Ok(())
     }
 
-    fn expr(&mut self, min_bp: u8) -> Result<MarkClosed, CompilerError> {
-        self.parse_rule(driver::Rule::Expression(min_bp))
+    fn expr(&mut self, min_power: u8) -> Result<MarkClosed, CompilerError> {
+        self.parse_rule(driver::Rule::Expression(min_power))
     }
 
     fn member_name(&mut self) -> Result<(), CompilerError> {
@@ -1054,7 +1049,7 @@ impl<'source> Parser<'source, '_, '_> {
         }
         let opening = (brace, self.meter.copy_text("{{")?);
         let closing = if self.at(T::HoleClose)? {
-            Some((self.cur_span()?, self.meter.copy_text("}}")?))
+            Some((self.current_span()?, self.meter.copy_text("}}")?))
         } else {
             None
         };
@@ -1074,7 +1069,7 @@ impl<'source> Parser<'source, '_, '_> {
         )?;
         self.push_diagnostic(diagnostic)?;
         if self.at(T::HoleClose)? || self.at(T::HoleRejected)? {
-            let span = Span::new(brace.start, self.cur_span()?.start);
+            let span = Span::new(brace.start, self.current_span()?.start);
             let required = next_len(self.unparsed_holes.len(), self.meter)?;
             self.meter.nodes(1)?;
             self.meter
@@ -1089,17 +1084,19 @@ impl<'source> Parser<'source, '_, '_> {
         self.parse_rule(driver::Rule::String)
     }
 
-    /// How many tokens the signed integer at `n` takes, or zero.
+    /// How many tokens the signed integer at `ahead` takes, or zero.
     ///
     /// A pattern has nothing to subtract from, so a `-` here is the number's
     /// sign. Reading it as anything else is why `match t { -5..=5 => .. }`
     /// used to be a syntax error in a language whose `Int` is signed.
-    fn signed_int_width(&self, n: usize) -> Result<usize, CompilerError> {
-        Ok(match (self.nth(n)?, self.nth(next_len(n, self.meter)?)?) {
-            (T::Int, _) => 1,
-            (T::Minus, T::Int) => 2,
-            _ => 0,
-        })
+    fn signed_int_width(&self, ahead: usize) -> Result<usize, CompilerError> {
+        Ok(
+            match (self.nth(ahead)?, self.nth(next_len(ahead, self.meter)?)?) {
+                (T::Int, _) => 1,
+                (T::Minus, T::Int) => 2,
+                _ => 0,
+            },
+        )
     }
 
     fn signed_int(&mut self) -> Result<(), CompilerError> {
@@ -1122,10 +1119,10 @@ impl<'source> Parser<'source, '_, '_> {
             return Ok(false);
         }
         self.meter.nodes(1)?;
-        let pos = self.pos;
+        let position = self.position;
         let events = self.events.len();
         let diagnostics = self.diagnostics.len();
-        let nl_significant = self.nl_significant;
+        let newlines_significant = self.newlines_significant;
         let depth = self.depth;
         let depth_refusals = self.depth_refusals;
         let reported_too_deep = self.reported_too_deep;
@@ -1135,11 +1132,11 @@ impl<'source> Parser<'source, '_, '_> {
             && self.depth_refusals == depth_refusals
             && self.at(T::LParen)?;
 
-        self.pos = pos;
+        self.position = position;
         self.meter.work((self.events.len() - events) as u64)?;
         self.events.truncate(events);
         self.discard_diagnostics(diagnostics)?;
-        self.nl_significant = nl_significant;
+        self.newlines_significant = newlines_significant;
         self.depth = depth;
         self.depth_refusals = depth_refusals;
         self.reported_too_deep = reported_too_deep;
@@ -1158,30 +1155,30 @@ pub(crate) fn parse_with_meter(
 ) -> Result<Parsed, CompilerError> {
     meter.poll()?;
     meter.nodes(1)?;
-    let mut sig = Vec::new();
-    let mut sig_capacity = 0;
+    let mut significant = Vec::new();
+    let mut significant_capacity = 0;
     for (index, token) in lexed.tokens.iter().enumerate() {
         meter.work(1)?;
         if !is_trivia(token.kind) && token.kind != TokenKind::Eof {
-            let required = next_len(sig.len(), meter)?;
-            meter.reserve_vec(&mut sig, &mut sig_capacity, required)?;
+            let required = next_len(significant.len(), meter)?;
+            meter.reserve_vec(&mut significant, &mut significant_capacity, required)?;
             meter.work(1)?;
-            sig.push(index);
+            significant.push(index);
         }
     }
     let mut parser = Parser {
         meter,
         source,
         lexed,
-        sig,
-        pos: 0,
+        significant,
+        position: 0,
         events: Vec::new(),
         event_capacity: 0,
         diagnostics: Vec::new(),
         diagnostic_capacity: 0,
         unparsed_holes: Vec::new(),
         hole_capacity: 0,
-        nl_significant: true,
+        newlines_significant: true,
         depth: 0,
         depth_refusals: 0,
         reported_too_deep: false,
@@ -1210,7 +1207,7 @@ pub(crate) fn parse_with_meter(
 /// session decides where an entry ends, and deciding it by any rule but this
 /// one makes the REPL a second language.
 pub fn continues_after(kind: TokenKind) -> bool {
-    infix_bp(kind).is_some()
+    infix_power(kind).is_some()
         || matches!(
             kind,
             T::Eq
@@ -1240,7 +1237,7 @@ pub fn continues_before(kind: TokenKind, flush_right: bool) -> bool {
         return !flush_right;
     }
     matches!(kind, T::Dot | T::QuestionDot)
-        || (infix_bp(kind).is_some() && !matches!(kind, T::DotDot | T::DotDotEq))
+        || (infix_power(kind).is_some() && !matches!(kind, T::DotDot | T::DotDotEq))
 }
 
 fn token_name(kind: TokenKind) -> &'static str {
@@ -1319,7 +1316,7 @@ fn is_closer(kind: TokenKind) -> bool {
 }
 
 fn is_operator_token(kind: TokenKind) -> bool {
-    infix_bp(kind).is_some()
+    infix_power(kind).is_some()
         || matches!(
             kind,
             T::Bang
@@ -1334,7 +1331,7 @@ fn is_operator_token(kind: TokenKind) -> bool {
         )
 }
 
-fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
+fn infix_power(kind: TokenKind) -> Option<(u8, u8)> {
     Some(match kind {
         // Loosest, and its right side is parsed at 0: the bounds of a range
         // are whole expressions, so `a + 1..b * 2` is the range anyone reading
@@ -1347,14 +1344,14 @@ fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
         T::Pipe => (9, 10),
         T::Caret => (11, 12),
         T::Amp => (13, 14),
-        T::LtLt => SHIFT_BP,
+        T::LtLt => SHIFT_POWER,
         T::Plus | T::Minus => (17, 18),
         T::Star | T::Slash | T::Percent => (19, 20),
         _ => return None,
     })
 }
 
-fn is_cmp(kind: TokenKind) -> bool {
+fn is_comparison(kind: TokenKind) -> bool {
     matches!(
         kind,
         T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq

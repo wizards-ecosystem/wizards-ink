@@ -58,7 +58,7 @@ impl Parser<'_, '_, '_> {
             Frame::Parenthesized => {
                 let mark = self.open()?;
                 self.advance()?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 self.skip_newlines()?;
                 if self.at(T::RParen)? {
                     self.end_delimited(mark, saved, T::RParen, TupleExpr, work)?;
@@ -101,13 +101,12 @@ impl Parser<'_, '_, '_> {
             Frame::Collection => {
                 let mark = self.open()?;
                 self.advance()?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 self.skip_newlines()?;
                 if self.at(T::Colon)? {
                     self.err_here(
                         "map-entry-needs-a-key",
                         format_args!(
-                            "{}",
                             "a map entry needs a key before `:`; an empty map is `Map<K, V>()`"
                         ),
                     )?;
@@ -189,7 +188,7 @@ impl Parser<'_, '_, '_> {
             Frame::Arguments => {
                 let mark = self.open()?;
                 self.expect(T::LParen)?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 work.push(Step::Literal(Frame::ArgumentNext { mark, saved }))?;
             }
             Frame::ArgumentNext { mark, saved } => {
@@ -232,12 +231,12 @@ impl Parser<'_, '_, '_> {
                     if !self.flush_right()? {
                         self.err_here(
                             "amp-spacing",
-                            format_args!("{}", "`&` must be flush against the argument it mutates"),
+                            format_args!("`&` must be flush against the argument it mutates"),
                         )?;
                     }
                     self.advance()?;
                     work.schedule([
-                        Step::Parse(Rule::Expression(POSTFIX_BP)),
+                        Step::Parse(Rule::Expression(POSTFIX_POWER)),
                         Step::Close(reference, RefExpr),
                     ])?;
                 } else {
@@ -267,9 +266,9 @@ impl Parser<'_, '_, '_> {
                 }
                 T::HoleOpen => {
                     let hole = self.open()?;
-                    let brace = self.cur_span()?;
+                    let brace = self.current_span()?;
                     self.advance()?;
-                    let saved = self.set_nl(false)?;
+                    let saved = self.set_newlines(false)?;
                     self.skip_newlines()?;
                     let before = self.diagnostics.len();
                     work.schedule([
@@ -332,7 +331,7 @@ impl Parser<'_, '_, '_> {
                 } else {
                     self.expect(T::HoleClose)?;
                 }
-                self.restore_nl(saved)?;
+                self.restore_newlines(saved)?;
                 work.emit(self.close(
                     mark,
                     if rejected {
@@ -355,7 +354,7 @@ impl Parser<'_, '_, '_> {
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.expect(closer)?;
-        self.restore_nl(saved)?;
+        self.restore_newlines(saved)?;
         work.emit(self.close(mark, kind)?)?;
         Ok(())
     }

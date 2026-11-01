@@ -27,21 +27,21 @@ fn cursor_fixture<'source, 'meter, 'db>(
         meter,
         source,
         lexed,
-        sig: lexed
+        significant: lexed
             .tokens
             .iter()
             .enumerate()
             .filter(|(_, token)| !is_trivia(token.kind) && token.kind != T::Eof)
             .map(|(index, _)| index)
             .collect(),
-        pos: 0,
+        position: 0,
         events: Vec::new(),
         event_capacity: 0,
         diagnostics: Vec::new(),
         diagnostic_capacity: 0,
         unparsed_holes: Vec::new(),
         hole_capacity: 0,
-        nl_significant: true,
+        newlines_significant: true,
         depth: 0,
         depth_refusals: 0,
         reported_too_deep: false,
@@ -95,7 +95,7 @@ fn assert_refusal_budgets(source: &str, expected: &[&str]) {
         parsed
             .diagnostics
             .iter()
-            .map(|d| d.code)
+            .map(|diagnostic| diagnostic.code)
             .collect::<Vec<_>>(),
         expected
     );
@@ -310,13 +310,13 @@ fn speculative_type_reads_restore_syntax_state_without_refunding_work() {
             for _ in 0..2 {
                 let before = control.usage();
                 assert_eq!(parser.type_application_ahead()?, source == "<Int>(0)");
-                assert_eq!(parser.pos, 0);
+                assert_eq!(parser.position, 0);
                 assert!(parser.events.is_empty());
                 assert!(parser.diagnostics.is_empty());
                 assert_eq!(parser.depth, 0);
                 assert_eq!(parser.depth_refusals, 0);
                 assert!(!parser.reported_too_deep);
-                assert!(parser.nl_significant);
+                assert!(parser.newlines_significant);
                 assert!(control.usage().work > before.work);
                 assert!(control.usage().storage > before.storage);
             }
@@ -571,7 +571,7 @@ fn rejected_holes_and_missing_match_arrows_have_exact_parser_budgets() {
         .tree
         .nodes
         .iter()
-        .filter(|n| n.kind == MatchArm)
+        .filter(|node| node.kind == MatchArm)
         .collect();
     assert_eq!(arms.len(), 2);
     assert_eq!(arms[1].span.start as usize, source.find("_ =>").unwrap());
@@ -600,7 +600,7 @@ fn rejected_function_worklists_have_exact_budgets_and_cancel_without_a_tree() {
             parsed
                 .diagnostics
                 .iter()
-                .all(|d| d.code == "local-named-function")
+                .all(|diagnostic| diagnostic.code == "local-named-function")
         );
     })
     .join()
@@ -614,18 +614,18 @@ fn recovery_scans_leave_rejected_delimiters_for_their_owners() {
     for balanced in [false, true] {
         let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
             let mut parser = cursor_fixture(source, &lexed, meter);
-            parser.pos = 2;
+            parser.position = 2;
             assert_eq!(parser.nth(0)?, T::LParen);
             if balanced {
                 parser.skip_balanced(false)?;
             } else {
-                parser.sync_stmt()?;
+                parser.sync_statement()?;
             }
             assert_eq!(parser.nth(0)?, T::StringRejected);
-            let before = parser.pos;
-            parser.sync_stmt()?;
+            let before = parser.position;
+            parser.sync_statement()?;
             parser.skip_balanced(false)?;
-            assert_eq!(parser.pos, before);
+            assert_eq!(parser.position, before);
             Ok(())
         });
         result.unwrap();

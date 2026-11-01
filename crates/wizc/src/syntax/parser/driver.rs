@@ -99,7 +99,7 @@ impl Parser<'_, '_, '_> {
             match step {
                 Step::Parse(rule) => self.start_rule(rule, &mut work)?,
                 Step::Close(mark, kind) => work.emit(self.close(mark, kind)?)?,
-                Step::RestoreNewlines(saved) => self.restore_nl(saved)?,
+                Step::RestoreNewlines(saved) => self.restore_newlines(saved)?,
                 Step::RestoreDepth(depth) => self.depth = depth,
                 Step::Expect(token) => self.expect(token)?,
                 Step::SkipNewlines => self.skip_newlines()?,
@@ -131,9 +131,9 @@ impl Parser<'_, '_, '_> {
             self.depth += 1;
         }
         match rule {
-            Rule::Expression(min_bp) => work.schedule([
+            Rule::Expression(min_power) => work.schedule([
                 Step::Expression(expressions::Frame::Atom),
-                Step::Expression(expressions::Frame::AfterAtom(min_bp)),
+                Step::Expression(expressions::Frame::AfterAtom(min_power)),
             ])?,
             Rule::Block => work.push(Step::Statement(statements::Frame::Block))?,
             Rule::Statement => work.push(Step::Statement(statements::Frame::Start))?,
@@ -169,7 +169,7 @@ impl Parser<'_, '_, '_> {
             Rule::TypeArguments => {
                 let mark = self.open()?;
                 self.expect(T::Lt)?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 work.push(Step::Type(types::Frame::List {
                     mark,
                     saved,

@@ -71,15 +71,14 @@ impl Parser<'_, '_, '_> {
             }
             Frame::IfElse { mark, refusals } => {
                 if !self.at(T::Else)? && self.at_past_newlines(T::Else)? {
-                    let after_block = self.cur_span()?.start;
+                    let after_block = self.current_span()?.start;
                     self.skip_newlines()?;
-                    let at_else = self.cur_span()?;
+                    let at_else = self.current_span()?;
                     let mut diagnostic = self.meter.diagnostic(
                         "else-on-its-own-line",
                         at_else,
                         format_args!(
-                            "{}",
-                            "`else` continues the line its `}` is on: write `} else {`"
+                            "`else` continues the line its `}}` is on: write `}} else {{`"
                         ),
                     )?;
                     self.meter.fixit(
@@ -159,7 +158,7 @@ impl Parser<'_, '_, '_> {
             }
             Frame::MatchBody(mark) => {
                 self.expect(T::LBrace)?;
-                let saved = self.set_nl(true)?;
+                let saved = self.set_newlines(true)?;
                 work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
             }
             Frame::MatchNext { mark, saved } => {
@@ -172,10 +171,10 @@ impl Parser<'_, '_, '_> {
                 ) || self.at_eof()?
                 {
                     self.expect(T::RBrace)?;
-                    self.restore_nl(saved)?;
+                    self.restore_newlines(saved)?;
                     work.emit(self.close(mark, MatchExpr)?)?;
                 } else {
-                    let before = self.pos;
+                    let before = self.position;
                     let arm = self.open()?;
                     work.schedule([
                         Step::Parse(Rule::Pattern),
@@ -206,7 +205,7 @@ impl Parser<'_, '_, '_> {
                 if !self.eat(T::FatArrow)? {
                     self.swallowed_arrow(first)?;
                     self.expect(T::FatArrow)?;
-                    self.sync_stmt()?;
+                    self.sync_statement()?;
                     work.emit(self.close(mark, MatchArm)?)?;
                     return Ok(());
                 }
@@ -232,11 +231,11 @@ impl Parser<'_, '_, '_> {
                 {
                     self.err_here(
                         "expected",
-                        format_args!("{}", "expected a newline or `,` between match arms"),
+                        format_args!("expected a newline or `,` between match arms"),
                     )?;
-                    self.sync_stmt()?;
+                    self.sync_statement()?;
                 }
-                if self.pos == before
+                if self.position == before
                     && !matches!(self.nth(0)?, T::HoleRejected | T::StringRejected)
                 {
                     self.advance()?;
@@ -248,7 +247,7 @@ impl Parser<'_, '_, '_> {
                 self.expect(T::Fn)?;
                 let params = self.open()?;
                 self.expect(T::LParen)?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 work.push(Step::Control(Frame::ClosureNext {
                     mark,
                     params,
@@ -312,7 +311,7 @@ impl Parser<'_, '_, '_> {
                 saved,
             } => {
                 self.expect(T::RParen)?;
-                self.restore_nl(saved)?;
+                self.restore_newlines(saved)?;
                 self.close(params, ParamList)?;
                 work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ClosureExpr)])?;
                 if self.eat(T::Arrow)? {
@@ -328,14 +327,19 @@ impl Parser<'_, '_, '_> {
     /// A string pattern whose hole read the arm's `=>` as code: the refusal
     /// names the hole, since lowering never sees an arm the parser refused.
     fn swallowed_arrow(&mut self, first: usize) -> Result<(), CompilerError> {
-        if self.sig.get(first).map(|&i| self.lexed.tokens[i].kind) != Some(T::StringOpen) {
+        if self
+            .significant
+            .get(first)
+            .map(|&i| self.lexed.tokens[i].kind)
+            != Some(T::StringOpen)
+        {
             return Ok(());
         }
         let mut depth = 0u32;
         let mut hole = false;
-        for index in first..self.pos {
+        for index in first..self.position {
             self.meter.work(1)?;
-            let token = self.lexed.tokens[self.sig[index]];
+            let token = self.lexed.tokens[self.significant[index]];
             match token.kind {
                 T::StringOpen => depth += 1,
                 T::HoleOpen => hole = true,
@@ -343,7 +347,7 @@ impl Parser<'_, '_, '_> {
                     depth -= 1;
                     if depth == 0 {
                         if hole {
-                            let start = self.lexed.tokens[self.sig[first]].span.start;
+                            let start = self.lexed.tokens[self.significant[first]].span.start;
                             let diagnostic = self.meter.diagnostic(
                                 "pattern-string-hole",
                                 Span::new(start, token.span.end),

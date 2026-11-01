@@ -72,7 +72,10 @@ fn rejected_hole_diagnostics_end_before_the_following_statement() {
     let parsed = crate::syntax::parse(source).unwrap();
     let diagnostics = diagnostics(&lexed, &parsed);
     assert_eq!(
-        diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
         ["unparsed-hole", "no-semicolons"]
     );
     assert_eq!(parsed.unparsed_holes.len(), 1);
@@ -84,8 +87,8 @@ fn rejected_hole_diagnostics_end_before_the_following_statement() {
     let metered = diagnostics_with_budget(&control, &lexed, &parsed).unwrap();
     assert_eq!(metered, diagnostics);
     let mut visited = Vec::new();
-    visit_with_budget(&control, &lexed, &parsed, |d| {
-        visited.push(d.code);
+    visit_with_budget(&control, &lexed, &parsed, |diagnostic| {
+        visited.push(diagnostic.code);
         Ok(())
     })
     .unwrap();
@@ -102,7 +105,7 @@ fn rejected_format_spec_keeps_its_existing_primary_diagnostic() {
     assert_eq!(
         diagnostics(&lexed, &parsed)
             .iter()
-            .map(|d| d.code)
+            .map(|diagnostic| diagnostic.code)
             .collect::<Vec<_>>(),
         ["unterminated-format-spec"]
     );

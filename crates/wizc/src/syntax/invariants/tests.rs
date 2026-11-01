@@ -19,7 +19,7 @@ fn rejected_named_functions_keep_lossless_headers_defaults_and_nested_bodies() {
         parsed
             .diagnostics
             .iter()
-            .map(|d| d.code)
+            .map(|diagnostic| diagnostic.code)
             .collect::<Vec<_>>(),
         ["local-named-function", "local-named-function"]
     );
@@ -28,7 +28,7 @@ fn rejected_named_functions_keep_lossless_headers_defaults_and_nested_bodies() {
             .tree
             .nodes
             .iter()
-            .filter(|n| n.kind == NodeKind::RejectedFunction)
+            .filter(|node| node.kind == NodeKind::RejectedFunction)
             .count(),
         2
     );
@@ -37,7 +37,7 @@ fn rejected_named_functions_keep_lossless_headers_defaults_and_nested_bodies() {
             .tree
             .nodes
             .iter()
-            .filter(|n| n.kind == NodeKind::FnItem)
+            .filter(|node| node.kind == NodeKind::FnItem)
             .count(),
         2
     );
@@ -46,7 +46,7 @@ fn rejected_named_functions_keep_lossless_headers_defaults_and_nested_bodies() {
             .tree
             .nodes
             .iter()
-            .any(|n| n.kind == NodeKind::ClosureExpr)
+            .any(|node| node.kind == NodeKind::ClosureExpr)
     );
     let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
         tree(source, &lexed, &parsed.tree, meter)
@@ -77,7 +77,7 @@ fn rejected_delimiters_keep_lossless_tokens_and_surrounding_owners() {
             lexed
                 .tokens
                 .iter()
-                .any(|t| t.kind == TokenKind::HoleRejected)
+                .any(|token| token.kind == TokenKind::HoleRejected)
         );
         for token in &lexed.tokens {
             if matches!(
@@ -92,7 +92,7 @@ fn rejected_delimiters_keep_lossless_tokens_and_surrounding_owners() {
                 .tree
                 .nodes
                 .iter()
-                .any(|n| n.kind == NodeKind::RejectedStringExpr),
+                .any(|node| node.kind == NodeKind::RejectedStringExpr),
             "{source}"
         );
         if let Some(next) = source.find("let next") {
@@ -100,8 +100,9 @@ fn rejected_delimiters_keep_lossless_tokens_and_surrounding_owners() {
                 .tree
                 .nodes
                 .iter()
-                .find(|n| {
-                    n.kind == NodeKind::Block && n.span.start as usize == source.find('{').unwrap()
+                .find(|node| {
+                    node.kind == NodeKind::Block
+                        && node.span.start as usize == source.find('{').unwrap()
                 })
                 .unwrap();
             assert!(
@@ -116,12 +117,9 @@ fn rejected_delimiters_keep_lossless_tokens_and_surrounding_owners() {
             );
         }
         if let Some(closer) = source.rfind("\"\"\"") {
-            assert!(
-                lexed
-                    .tokens
-                    .iter()
-                    .any(|t| { t.kind == TokenKind::StringClose && t.span.start == closer as u32 })
-            );
+            assert!(lexed.tokens.iter().any(|token| {
+                token.kind == TokenKind::StringClose && token.span.start == closer as u32
+            }));
         }
     }
 }
@@ -149,15 +147,15 @@ fn live_multiline_holes_and_nested_strings_keep_real_delimiters() {
             parsed.diagnostics
         );
         assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
-        assert!(
-            !lexed
-                .tokens
-                .iter()
-                .any(|t| { matches!(t.kind, TokenKind::HoleRejected | TokenKind::StringRejected) })
-        );
-        assert!(!parsed.tree.nodes.iter().any(|n| {
+        assert!(!lexed.tokens.iter().any(|token| {
             matches!(
-                n.kind,
+                token.kind,
+                TokenKind::HoleRejected | TokenKind::StringRejected
+            )
+        }));
+        assert!(!parsed.tree.nodes.iter().any(|node| {
+            matches!(
+                node.kind,
                 NodeKind::RejectedStringExpr | NodeKind::RejectedStringHole
             )
         }));

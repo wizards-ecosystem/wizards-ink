@@ -37,14 +37,18 @@ impl SyntaxTree {
     }
 
     pub fn child_nodes(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        self.node(id).children.iter().filter_map(|c| match c {
-            Child::Node(n) => Some(*n),
-            Child::Token(_) => None,
-        })
+        self.node(id)
+            .children
+            .iter()
+            .filter_map(|child| match child {
+                Child::Node(node) => Some(*node),
+                Child::Token(_) => None,
+            })
     }
 
     pub fn nodes_of(&self, id: NodeId, kind: NodeKind) -> impl Iterator<Item = NodeId> + '_ {
-        self.child_nodes(id).filter(move |n| self.kind(*n) == kind)
+        self.child_nodes(id)
+            .filter(move |node| self.kind(*node) == kind)
     }
 
     pub fn node_of(&self, id: NodeId, kind: NodeKind) -> Option<NodeId> {
@@ -56,17 +60,22 @@ impl SyntaxTree {
         lexed: &'tree Lexed,
         id: NodeId,
     ) -> impl Iterator<Item = &'tree Token> {
-        self.node(id).children.iter().filter_map(|c| match c {
-            Child::Token(t) => {
-                let token = &lexed.tokens[*t as usize];
-                (!is_trivia(token.kind)).then_some(token)
-            }
-            Child::Node(_) => None,
-        })
+        self.node(id)
+            .children
+            .iter()
+            .filter_map(|child| match child {
+                Child::Token(token) => {
+                    let token = &lexed.tokens[*token as usize];
+                    (!is_trivia(token.kind)).then_some(token)
+                }
+                Child::Node(_) => None,
+            })
     }
 
     pub fn token_of(&self, lexed: &Lexed, id: NodeId, kind: TokenKind) -> Option<Token> {
-        self.tokens(lexed, id).find(|t| t.kind == kind).copied()
+        self.tokens(lexed, id)
+            .find(|token| token.kind == kind)
+            .copied()
     }
 
     pub fn has_token(&self, lexed: &Lexed, id: NodeId, kind: TokenKind) -> bool {
@@ -75,20 +84,20 @@ impl SyntaxTree {
 
     /// Reassembles the exact source text: the losslessness contract.
     pub fn reconstruct(&self, lexed: &Lexed, source: &str) -> String {
-        let mut out = String::with_capacity(source.len());
+        let mut text = String::with_capacity(source.len());
         let mut pending = vec![self.node(self.root).children.iter()];
         while let Some(children) = pending.last_mut() {
             match children.next() {
-                Some(Child::Token(t)) => {
-                    out.push_str(lexed.tokens[*t as usize].span.text(source));
+                Some(Child::Token(token)) => {
+                    text.push_str(lexed.tokens[*token as usize].span.text(source));
                 }
-                Some(Child::Node(n)) => pending.push(self.node(*n).children.iter()),
+                Some(Child::Node(node)) => pending.push(self.node(*node).children.iter()),
                 None => {
                     pending.pop();
                 }
             }
         }
-        out
+        text
     }
 }
 

@@ -22,10 +22,10 @@ impl Parser<'_, '_, '_> {
             Frame::Start { rejected } => {
                 let mark = self.open()?;
                 self.eat(T::Pub)?;
-                let start = self.cur_span()?;
+                let start = self.current_span()?;
                 self.expect(T::Fn)?;
                 if rejected {
-                    let name = self.cur_span()?;
+                    let name = self.current_span()?;
                     self.expect(T::Ident)?;
                     let diagnostic = self.meter.diagnostic(
                         "local-named-function",
@@ -66,14 +66,14 @@ impl Parser<'_, '_, '_> {
             Frame::Parameters => {
                 let mark = self.open()?;
                 self.expect(T::LParen)?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 work.push(Step::Function(Frame::ParameterNext { mark, saved }))?;
             }
             Frame::ParameterNext { mark, saved } => {
                 self.skip_newlines()?;
                 if self.at(T::RParen)? || self.at_eof()? {
                     self.expect(T::RParen)?;
-                    self.restore_nl(saved)?;
+                    self.restore_newlines(saved)?;
                     work.emit(self.close(mark, ParamList)?)?;
                 } else {
                     let parameter = self.open()?;
@@ -105,7 +105,7 @@ impl Parser<'_, '_, '_> {
                     work.push(Step::Function(Frame::ParameterNext { mark, saved }))?;
                 } else {
                     self.expect(T::RParen)?;
-                    self.restore_nl(saved)?;
+                    self.restore_newlines(saved)?;
                     work.emit(self.close(mark, ParamList)?)?;
                 }
             }

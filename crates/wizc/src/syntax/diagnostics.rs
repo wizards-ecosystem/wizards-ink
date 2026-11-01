@@ -15,24 +15,24 @@ pub(crate) fn diagnostics_with_budget(
 ) -> Result<Vec<Diagnostic>, CompilerError> {
     budget.poll()?;
     let mut capacity = 0;
-    let out = collect(
+    let collected = collect(
         lexed,
         parsed,
         |work| budget.work(work),
-        |out, diagnostic| {
-            let required = out
+        |collected, diagnostic| {
+            let required = collected
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
             admit_collection_growth(budget, capacity, required)?;
-            reserve_vec(budget, out, &mut capacity, required)?;
+            reserve_vec(budget, collected, &mut capacity, required)?;
             let slot = RetirementPermit::new(budget, 1)?;
             let diagnostic = materialize::copy(budget, diagnostic)?;
-            out.push(slot.create(|| diagnostic).into_inner());
+            collected.push(slot.create(|| diagnostic).into_inner());
             Ok(())
         },
-        |out| {
-            let count = u64::try_from(out.len()).map_err(|_| budget.overflow_error())?;
+        |collected| {
+            let count = u64::try_from(collected.len()).map_err(|_| budget.overflow_error())?;
             budget.work(
                 count
                     .checked_mul(2)
@@ -47,7 +47,7 @@ pub(crate) fn diagnostics_with_budget(
         },
     )?;
     budget.poll()?;
-    Ok(out)
+    Ok(collected)
 }
 
 pub(crate) fn visit_with_budget<'lexed>(
@@ -95,8 +95,8 @@ pub fn diagnostics(lexed: &Lexed, parsed: &Parsed) -> Vec<Diagnostic> {
         lexed,
         parsed,
         |_| Ok(()),
-        |out, diagnostic| {
-            out.push(diagnostic.clone());
+        |collected, diagnostic| {
+            collected.push(diagnostic.clone());
             Ok(())
         },
         |_| Ok(()),
@@ -111,7 +111,7 @@ fn collect<E>(
     mut copy: impl FnMut(&mut Vec<Diagnostic>, &Diagnostic) -> Result<(), E>,
     mut sort: impl FnMut(&[Diagnostic]) -> Result<(), E>,
 ) -> Result<Vec<Diagnostic>, E> {
-    let mut out = Vec::new();
+    let mut collected = Vec::new();
     for diagnostic in &lexed.diagnostics {
         work(1)?;
         let mut retracted = false;
@@ -126,16 +126,16 @@ fn collect<E>(
             }
         }
         if !retracted {
-            copy(&mut out, diagnostic)?;
+            copy(&mut collected, diagnostic)?;
         }
     }
     for diagnostic in &parsed.diagnostics {
         work(1)?;
-        copy(&mut out, diagnostic)?;
+        copy(&mut collected, diagnostic)?;
     }
-    sort(&out)?;
-    out.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-    Ok(out)
+    sort(&collected)?;
+    collected.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
+    Ok(collected)
 }
 
 #[cfg(test)]

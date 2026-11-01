@@ -2,9 +2,9 @@ use super::driver::{Rule, Step, Work};
 use super::*;
 
 pub(super) struct Chain {
-    lhs: MarkClosed,
-    min_bp: u8,
-    lhs_cmp: Option<TokenKind>,
+    left: MarkClosed,
+    min_power: u8,
+    left_comparison: Option<TokenKind>,
     depth: u32,
     refused: Option<MarkOpened>,
 }
@@ -29,10 +29,10 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Atom => self.expression_atom(work)?,
-            Frame::AfterAtom(min_bp) => work.push(Step::Expression(Frame::Chain(Chain {
-                lhs: work.closed()?,
-                min_bp,
-                lhs_cmp: None,
+            Frame::AfterAtom(min_power) => work.push(Step::Expression(Frame::Chain(Chain {
+                left: work.closed()?,
+                min_power,
+                left_comparison: None,
                 depth: self.depth,
                 refused: None,
             })))?,
@@ -43,9 +43,9 @@ impl Parser<'_, '_, '_> {
                 comparison,
             } => {
                 if let Some(mark) = mark {
-                    chain.lhs = self.close(mark, kind)?;
+                    chain.left = self.close(mark, kind)?;
                 }
-                chain.lhs_cmp = comparison;
+                chain.left_comparison = comparison;
                 work.push(Step::Expression(Frame::Chain(chain)))?;
             }
             Frame::Chain(chain) => self.expression_chain(chain, work)?,
@@ -56,15 +56,16 @@ impl Parser<'_, '_, '_> {
     fn expression_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         match self.nth(0)? {
             T::Ident
-                if self.text_is(self.cur_text()?, "not")? && starts_word_operand(self.nth(1)?) =>
+                if self.text_is(self.current_text()?, "not")?
+                    && starts_word_operand(self.nth(1)?) =>
             {
                 let mark = self.open()?;
-                let span = self.cur_span()?;
+                let span = self.current_span()?;
                 self.advance()?;
-                let operand = self.cur_span()?;
+                let operand = self.current_span()?;
                 self.word_operator(span, "!", Span::new(span.start, operand.start))?;
                 work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Parse(Rule::Expression(PREFIX_POWER)),
                     Step::Close(mark, UnaryExpr),
                 ])?;
             }
@@ -72,13 +73,13 @@ impl Parser<'_, '_, '_> {
                 let mark = self.open()?;
                 self.err_here(
                     "no-pointers",
-                    format_args!("{}", "Wizzy has no raw pointer expressions: pass a value itself, or pass `&name` to a parameter declared `inout`"),
+                    format_args!("Wizzy has no raw pointer expressions: pass a value itself, or pass `&name` to a parameter declared `inout`"),
                 )?;
                 self.advance()?;
                 self.advance()?;
                 self.advance()?;
                 work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Parse(Rule::Expression(PREFIX_POWER)),
                     Step::Close(mark, UnaryExpr),
                 ])?;
             }
@@ -86,14 +87,11 @@ impl Parser<'_, '_, '_> {
                 let mark = self.open()?;
                 self.err_here(
                     "no-pointers",
-                    format_args!(
-                        "{}",
-                        "Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`"
-                    ),
+                    format_args!("Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`"),
                 )?;
                 self.advance()?;
                 work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Parse(Rule::Expression(PREFIX_POWER)),
                     Step::Close(mark, UnaryExpr),
                 ])?;
             }
@@ -101,10 +99,7 @@ impl Parser<'_, '_, '_> {
                 let mark = self.open()?;
                 self.err_here(
                     "no-loop-values",
-                    format_args!(
-                        "{}",
-                        "a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop"
-                    ),
+                    format_args!("a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop"),
                 )?;
                 work.schedule([Step::Parse(Rule::Statement), Step::Close(mark, ErrorTree)])?;
             }
@@ -121,7 +116,6 @@ impl Parser<'_, '_, '_> {
             T::Question => work.emit(self.advance_with_error(
                 "bare-question",
                 format_args!(
-                    "{}",
                     "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`"
                 ),
             )?)?,
@@ -141,17 +135,17 @@ impl Parser<'_, '_, '_> {
                     if kind == TryExpr {
                         self.err_here(
                             "try-newline",
-                            format_args!("{}", "`try` needs its operand on the same line"),
+                            format_args!("`try` needs its operand on the same line"),
                         )?;
                     } else {
                         self.err_here(
                             "spawn-newline",
-                            format_args!("{}", "`spawn` needs its expression on the same line"),
+                            format_args!("`spawn` needs its expression on the same line"),
                         )?;
                     }
                 } else {
                     work.push(Step::Parse(Rule::Expression(if kind == TryExpr {
-                        PREFIX_BP
+                        PREFIX_POWER
                     } else {
                         0
                     })))?;
@@ -160,7 +154,7 @@ impl Parser<'_, '_, '_> {
             T::Scope => {
                 let mark = self.open()?;
                 self.advance()?;
-                if self.at(T::Reserved)? && self.text_is(self.cur_text()?, "deterministic")? {
+                if self.at(T::Reserved)? && self.text_is(self.current_text()?, "deterministic")? {
                     self.advance()?;
                 }
                 work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)])?;
@@ -168,20 +162,20 @@ impl Parser<'_, '_, '_> {
             T::Minus | T::Bang | T::Tilde => {
                 let mark = self.open()?;
                 if !self.flush_right()? {
-                    let op = self.cur_text()?;
+                    let operator = self.current_text()?;
                     self.err_here(
                         "prefix-spacing",
-                        format_args!("prefix `{op}` must be flush against its operand"),
+                        format_args!("prefix `{operator}` must be flush against its operand"),
                     )?;
                 }
                 self.advance()?;
                 work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Parse(Rule::Expression(PREFIX_POWER)),
                     Step::Close(mark, UnaryExpr),
                 ])?;
             }
             T::Reserved | T::Opaque | T::Interface | T::Conform => {
-                let text = self.cur_text()?;
+                let text = self.current_text()?;
                 let diagnostic = self.reserved_diagnostic()?;
                 self.push_diagnostic(diagnostic)?;
                 let mark = self.open()?;
@@ -192,7 +186,7 @@ impl Parser<'_, '_, '_> {
                     && !self.at_eof()?
                 {
                     work.schedule([
-                        Step::Parse(Rule::Expression(PREFIX_BP)),
+                        Step::Parse(Rule::Expression(PREFIX_POWER)),
                         Step::Close(mark, ErrorTree),
                     ])?;
                 } else {
@@ -211,7 +205,7 @@ impl Parser<'_, '_, '_> {
             }
             _ => work.emit(self.advance_with_error(
                 "expected-expression",
-                format_args!("{}", "expected an expression"),
+                format_args!("expected an expression"),
             )?)?,
         }
         Ok(())
@@ -224,10 +218,10 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         if chain.refused.is_none() && self.depth >= MAX_NESTING {
             self.too_deep()?;
-            chain.refused = Some(self.open_before(chain.lhs)?);
+            chain.refused = Some(self.open_before(chain.left)?);
             self.depth = chain.depth;
         }
-        if self.nl_significant {
+        if self.newlines_significant {
             if self.at(T::Newline)? {
                 if self.continues_past_newlines()? {
                     self.skip_newlines()?;
@@ -241,7 +235,7 @@ impl Parser<'_, '_, '_> {
         }
         let token = self.nth(0)?;
         match token {
-            T::Dot | T::QuestionDot if POSTFIX_BP >= chain.min_bp => {
+            T::Dot | T::QuestionDot if POSTFIX_POWER >= chain.min_power => {
                 let mark = self.chain_mark(&chain, true)?;
                 self.advance()?;
                 self.skip_newlines()?;
@@ -253,7 +247,7 @@ impl Parser<'_, '_, '_> {
                     comparison: None,
                 }))?;
             }
-            T::LParen if POSTFIX_BP >= chain.min_bp => {
+            T::LParen if POSTFIX_POWER >= chain.min_power => {
                 let mark = self.chain_mark(&chain, true)?;
                 work.schedule([
                     Step::Literal(literals::Frame::Arguments),
@@ -265,7 +259,7 @@ impl Parser<'_, '_, '_> {
                     }),
                 ])?;
             }
-            T::Lt if POSTFIX_BP >= chain.min_bp && self.type_application_ahead()? => {
+            T::Lt if POSTFIX_POWER >= chain.min_power && self.type_application_ahead()? => {
                 let mark = self.chain_mark(&chain, true)?;
                 work.schedule([
                     Step::Parse(Rule::TypeArguments),
@@ -278,10 +272,10 @@ impl Parser<'_, '_, '_> {
                     }),
                 ])?;
             }
-            T::LBracket if POSTFIX_BP >= chain.min_bp => {
+            T::LBracket if POSTFIX_POWER >= chain.min_power => {
                 let mark = self.chain_mark(&chain, true)?;
                 self.advance()?;
-                let saved = self.set_nl(false)?;
+                let saved = self.set_newlines(false)?;
                 self.skip_newlines()?;
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
@@ -298,7 +292,7 @@ impl Parser<'_, '_, '_> {
             }
             T::Question => {
                 self.err_here(
-                    "bare-question",format_args!("{}", "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`"),
+                    "bare-question",format_args!("`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`"),
                 )?;
                 let mark = self.chain_mark(&chain, false)?;
                 self.advance()?;
@@ -317,14 +311,14 @@ impl Parser<'_, '_, '_> {
                     && self.nth(1)? == T::Eq
                     && self.flush_right()?
                 {
-                    if chain.min_bp > 0 {
+                    if chain.min_power > 0 {
                         self.finish_chain(chain, work)?;
                         return Ok(());
                     }
                     let mark = self.chain_mark(&chain, true)?;
-                    let start = self.cur_span()?.start;
+                    let start = self.current_span()?.start;
                     self.advance()?;
-                    let span = Span::new(start, self.cur_span()?.end);
+                    let span = Span::new(start, self.current_span()?.end);
                     self.advance()?;
                     let operator = if token == T::Amp { "&" } else { "|" };
                     let diagnostic = self.meter.diagnostic(
@@ -349,8 +343,8 @@ impl Parser<'_, '_, '_> {
                     return Ok(());
                 }
                 if token == T::Gt && self.nth(1)? == T::Gt && self.flush_right()? {
-                    let (left, right) = SHIFT_BP;
-                    if left < chain.min_bp {
+                    let (left, right) = SHIFT_POWER;
+                    if left < chain.min_power {
                         self.finish_chain(chain, work)?;
                         return Ok(());
                     }
@@ -370,31 +364,34 @@ impl Parser<'_, '_, '_> {
                     return Ok(());
                 }
                 let word = match token {
-                    T::Ident if self.text_is(self.cur_text()?, "and")? => Some((T::AmpAmp, "&&")),
-                    T::Ident if self.text_is(self.cur_text()?, "or")? => Some((T::PipePipe, "||")),
+                    T::Ident if self.text_is(self.current_text()?, "and")? => {
+                        Some((T::AmpAmp, "&&"))
+                    }
+                    T::Ident if self.text_is(self.current_text()?, "or")? => {
+                        Some((T::PipePipe, "||"))
+                    }
                     _ => None,
                 };
-                let Some((left, right)) = infix_bp(word.map_or(token, |(kind, _)| kind)) else {
+                let Some((left, right)) = infix_power(word.map_or(token, |(kind, _)| kind)) else {
                     self.finish_chain(chain, work)?;
                     return Ok(());
                 };
-                if left < chain.min_bp {
+                if left < chain.min_power {
                     self.finish_chain(chain, work)?;
                     return Ok(());
                 }
                 if let Some((_, canonical)) = word {
-                    let span = self.cur_span()?;
+                    let span = self.current_span()?;
                     self.word_operator(span, canonical, span)?;
                 }
-                if is_cmp(token)
-                    && let Some(previous) = chain.lhs_cmp
+                if is_comparison(token)
+                    && let Some(previous) = chain.left_comparison
                     && !(ordering_direction(previous).is_some()
                         && ordering_direction(previous) == ordering_direction(token))
                 {
                     self.err_here(
                         "comparison-chain",
                         format_args!(
-                            "{}",
                             "comparisons chain in one direction only, `a < b <= c` or \
                              `a > b >= c`: join any other pair with `&&`"
                         ),
@@ -404,7 +401,6 @@ impl Parser<'_, '_, '_> {
                     self.err_here(
                         "ambiguous-minus",
                         format_args!(
-                            "{}",
                             "`-` flush against its right operand only reads as negation: \
                              write `a - b` for subtraction, or start a new line"
                         ),
@@ -424,7 +420,7 @@ impl Parser<'_, '_, '_> {
                         chain,
                         mark,
                         kind,
-                        comparison: is_cmp(token).then_some(token),
+                        comparison: is_comparison(token).then_some(token),
                     }),
                 ])?;
             }
@@ -435,7 +431,7 @@ impl Parser<'_, '_, '_> {
     fn finish_chain(&mut self, chain: Chain, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         work.emit(match chain.refused {
             Some(mark) => self.close(mark, ErrorTree)?,
-            None => chain.lhs,
+            None => chain.left,
         })?;
         Ok(())
     }
@@ -449,6 +445,6 @@ impl Parser<'_, '_, '_> {
             return Ok(None);
         }
         self.depth += u32::from(count);
-        Ok(Some(self.open_before(chain.lhs)?))
+        Ok(Some(self.open_before(chain.left)?))
     }
 }

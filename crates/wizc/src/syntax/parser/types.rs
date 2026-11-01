@@ -34,7 +34,7 @@ impl Parser<'_, '_, '_> {
                     let mark = self.open()?;
                     let kind = if self.eat(T::Fn)? { FnType } else { TupleType };
                     self.expect(T::LParen)?;
-                    let saved = self.set_nl(false)?;
+                    let saved = self.set_newlines(false)?;
                     work.push(Step::Type(Frame::List { mark, saved, kind }))?;
                 }
                 T::Ident => {
@@ -57,25 +57,19 @@ impl Parser<'_, '_, '_> {
                     if self.at(T::Star)? {
                         self.err_here(
                             "no-pointers",
-                            format_args!(
-                                "{}",
-                                "Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)"
-                            ),
+                            format_args!("Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)"),
                         )?;
                     } else {
                         self.err_here(
                             "no-pointers",
-                            format_args!(
-                                "{}",
-                                "Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself"
-                            ),
+                            format_args!("Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself"),
                         )?;
                     }
                     self.advance()?;
                     while matches!(self.nth(0)?, T::Star | T::Amp)
                         || (self.at(T::Ident)?
-                            && (self.text_is(self.cur_text()?, "const")?
-                                || self.text_is(self.cur_text()?, "mut")?)
+                            && (self.text_is(self.current_text()?, "const")?
+                                || self.text_is(self.current_text()?, "mut")?)
                             && matches!(
                                 self.nth(1)?,
                                 T::Ident | T::LParen | T::Fn | T::Star | T::Amp
@@ -85,10 +79,9 @@ impl Parser<'_, '_, '_> {
                     }
                     work.schedule([Step::Parse(Rule::Type), Step::Close(mark, ErrorTree)])?;
                 }
-                _ => work.emit(self.advance_with_error(
-                    "expected-type",
-                    format_args!("{}", "expected a type"),
-                )?)?,
+                _ => work.emit(
+                    self.advance_with_error("expected-type", format_args!("expected a type"))?,
+                )?,
             },
             Frame::Optional => {
                 let mut ty = work.closed()?;
@@ -98,7 +91,7 @@ impl Parser<'_, '_, '_> {
                 }
                 if self.at(T::QuestionQuestion)? {
                     self.err_here(
-                        "optional-type-nesting",format_args!("{}", "`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`"),
+                        "optional-type-nesting",format_args!("`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`"),
                     )?;
                     self.advance()?;
                 }
@@ -134,7 +127,7 @@ impl Parser<'_, '_, '_> {
                 } else {
                     T::RParen
                 })?;
-                self.restore_nl(saved)?;
+                self.restore_newlines(saved)?;
                 if kind == FnType {
                     work.push(Step::Type(Frame::FunctionReturn(mark)))?;
                     if self.eat(T::Arrow)? {

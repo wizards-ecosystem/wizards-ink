@@ -87,7 +87,7 @@ pub(super) fn materialize_tree(
     meter: &PhaseMeter<'_>,
 ) -> Result<SyntaxTree, CompilerError> {
     let raw = &lexed.tokens;
-    let mut raw_pos = 0usize;
+    let mut raw_position = 0usize;
     let mut nodes = Vec::new();
     let mut node_capacity = 0;
     let mut stack: Vec<TreeFrame> = Vec::new();
@@ -143,16 +143,16 @@ pub(super) fn materialize_tree(
                 let frame = stack.last_mut().expect("open node for advance");
                 loop {
                     meter.work(1)?;
-                    let raw_token = &raw[raw_pos];
+                    let raw_token = &raw[raw_position];
                     let trivia = is_trivia(raw_token.kind);
-                    let token = u32::try_from(raw_pos).map_err(|_| meter.overflow_error())?;
+                    let token = u32::try_from(raw_position).map_err(|_| meter.overflow_error())?;
                     frame.push(
                         Child::Token(token),
                         raw_token.span,
                         !trivia && raw_token.kind != TokenKind::Eof,
                         meter,
                     )?;
-                    raw_pos += 1;
+                    raw_position += 1;
                     if !trivia {
                         break;
                     }
@@ -161,17 +161,18 @@ pub(super) fn materialize_tree(
             Event::Close => {
                 let mut frame = stack.pop().expect("open node for close");
                 if stack.is_empty() {
-                    while raw_pos < raw.len() {
+                    while raw_position < raw.len() {
                         meter.work(1)?;
-                        let token = u32::try_from(raw_pos).map_err(|_| meter.overflow_error())?;
-                        let raw_token = &raw[raw_pos];
+                        let token =
+                            u32::try_from(raw_position).map_err(|_| meter.overflow_error())?;
+                        let raw_token = &raw[raw_position];
                         frame.push(
                             Child::Token(token),
                             raw_token.span,
                             !is_trivia(raw_token.kind) && raw_token.kind != TokenKind::Eof,
                             meter,
                         )?;
-                        raw_pos += 1;
+                        raw_position += 1;
                     }
                 }
                 let span = if frame.extent.start == u32::MAX {

@@ -35,7 +35,7 @@ impl Parser<'_, '_, '_> {
             Frame::Block => {
                 let mark = self.open()?;
                 self.expect(T::LBrace)?;
-                let saved = self.set_nl(true)?;
+                let saved = self.set_newlines(true)?;
                 work.push(Step::Statement(Frame::BlockNext { mark, saved }))?;
             }
             Frame::BlockNext { mark, saved } => {
@@ -46,7 +46,7 @@ impl Parser<'_, '_, '_> {
                 ) || self.at_eof()?
                 {
                     self.expect(T::RBrace)?;
-                    self.restore_nl(saved)?;
+                    self.restore_newlines(saved)?;
                     work.emit(self.close(mark, Block)?)?;
                 } else {
                     work.schedule([
@@ -54,7 +54,7 @@ impl Parser<'_, '_, '_> {
                         Step::Statement(Frame::BlockAfter {
                             mark,
                             saved,
-                            before: self.pos,
+                            before: self.position,
                         }),
                     ])?;
                 }
@@ -72,13 +72,13 @@ impl Parser<'_, '_, '_> {
                 {
                     self.err_here(
                         "expected",
-                        format_args!("{}", "expected a newline to end the statement"),
+                        format_args!("expected a newline to end the statement"),
                     )?;
-                    self.sync_stmt()?;
+                    self.sync_statement()?;
                 }
-                if self.pos == before {
-                    self.sync_stmt()?;
-                    if self.pos == before
+                if self.position == before {
+                    self.sync_statement()?;
+                    if self.position == before
                         && !matches!(self.nth(0)?, T::HoleRejected | T::StringRejected)
                     {
                         self.advance()?;
@@ -116,10 +116,7 @@ impl Parser<'_, '_, '_> {
                         if self.at(T::LBrace)? {
                             self.err_here(
                                 "while-needs-condition",
-                                format_args!(
-                                    "{}",
-                                    "`while` needs a `Bool` condition or `let PAT = EXPR` before its block"
-                                ),
+                                format_args!("`while` needs a `Bool` condition or `let PAT = EXPR` before its block"),
                             )?;
                         } else {
                             work.push(Step::Parse(Rule::Condition))?;
@@ -130,7 +127,7 @@ impl Parser<'_, '_, '_> {
                         self.advance()?;
                         work.push(Step::Statement(Frame::LoopBody(mark)))?;
                         if !self.at(T::LBrace)? {
-                            self.err_here("loop-has-condition",format_args!("{}", "`loop` takes no condition: use `while condition` for a pre-test loop"))?;
+                            self.err_here("loop-has-condition",format_args!("`loop` takes no condition: use `while condition` for a pre-test loop"))?;
                             if !self.at_eof()? {
                                 work.push(Step::Parse(Rule::Expression(0)))?;
                             }
@@ -147,7 +144,7 @@ impl Parser<'_, '_, '_> {
                             Step::Statement(Frame::AssertMessage(mark)),
                         ])?;
                     }
-                    T::Reserved if self.text_is(self.cur_text()?, "do")? => {
+                    T::Reserved if self.text_is(self.current_text()?, "do")? => {
                         work.emit(self.reserved_error()?)?
                     }
                     _ => {
@@ -177,10 +174,7 @@ impl Parser<'_, '_, '_> {
                         if !self.flush_right()? {
                             self.err_here(
                                 "amp-spacing",
-                                format_args!(
-                                    "{}",
-                                    "`&` must be flush against the collection it mutates"
-                                ),
+                                format_args!("`&` must be flush against the collection it mutates"),
                             )?;
                         }
                         self.advance()?;
@@ -188,7 +182,6 @@ impl Parser<'_, '_, '_> {
                         self.err_here(
                             "inout-needs-ref",
                             format_args!(
-                                "{}",
                                 "mutating iteration needs `&` before its collection place"
                             ),
                         )?;
@@ -254,18 +247,12 @@ impl Parser<'_, '_, '_> {
                     if kind == ContinueStmt {
                         self.err_here(
                             "no-loop-values",
-                            format_args!(
-                                "{}",
-                                "`continue` carries no value: it starts the next pass of the nearest loop"
-                            ),
+                            format_args!("`continue` carries no value: it starts the next pass of the nearest loop"),
                         )?;
                     } else {
                         self.err_here(
                             "no-loop-values",
-                            format_args!(
-                                "{}",
-                                "`break` carries no value: a loop is a statement, so assign a `var` declared before the loop, or `return` the value from a function that holds the loop"
-                            ),
+                            format_args!("`break` carries no value: a loop is a statement, so assign a `var` declared before the loop, or `return` the value from a function that holds the loop"),
                         )?;
                     }
                     let value = self.open()?;

@@ -18,8 +18,8 @@ fn kinds(source: &str) -> Vec<TokenKind> {
     lexed
         .tokens
         .into_iter()
-        .map(|t| t.kind)
-        .filter(|k| !matches!(k, Whitespace | Newline | Eof))
+        .map(|token| token.kind)
+        .filter(|kind| !matches!(kind, Whitespace | Newline | Eof))
         .collect()
 }
 
@@ -27,7 +27,7 @@ fn codes(source: &str) -> Vec<&'static str> {
     lex(source)
         .diagnostics
         .into_iter()
-        .map(|d| d.code)
+        .map(|diagnostic| diagnostic.code)
         .collect()
 }
 
@@ -138,8 +138,8 @@ fn a_raw_prefix_touches_its_quote() {
         lex(r#"raw  "{""#)
             .tokens
             .into_iter()
-            .map(|t| t.kind)
-            .filter(|k| !matches!(k, Whitespace | Newline | Eof))
+            .map(|token| token.kind)
+            .filter(|kind| !matches!(kind, Whitespace | Newline | Eof))
             .collect::<Vec<_>>(),
         vec![StringOpen, StringText, StringClose]
     );
@@ -274,11 +274,11 @@ fn an_attribute_is_one_token_and_one_diagnostic() {
         let messages: Vec<_> = lexed
             .diagnostics
             .iter()
-            .map(|d| d.message.as_str())
+            .map(|diagnostic| diagnostic.message.as_str())
             .collect();
         assert_eq!(messages, vec![message], "{source:?}");
         assert_eq!(lexed.diagnostics[0].code, "closed-punctuation");
-        let kinds: Vec<_> = lexed.tokens.iter().map(|t| t.kind).collect();
+        let kinds: Vec<_> = lexed.tokens.iter().map(|token| token.kind).collect();
         assert_eq!(kinds, vec![Error, Eof], "{source:?}");
     }
     assert_eq!(
@@ -325,14 +325,14 @@ fn a_loop_label_is_refused_and_read_past() {
         let found: Vec<_> = lexed
             .diagnostics
             .iter()
-            .map(|d| d.message.as_str())
+            .map(|diagnostic| diagnostic.message.as_str())
             .collect();
         assert_eq!(found, messages, "{source:?}");
         let kinds: Vec<_> = lexed
             .tokens
             .iter()
-            .map(|t| t.kind)
-            .filter(|k| !matches!(k, Whitespace | Newline | Comment | Eof))
+            .map(|token| token.kind)
+            .filter(|kind| !matches!(kind, Whitespace | Newline | Comment | Eof))
             .collect();
         assert_eq!(kinds, rest, "{source:?}");
     }
@@ -376,7 +376,7 @@ fn string_errors() {
 #[test]
 fn comments() {
     let lexed = lex("// note\n/// doc\nfn");
-    let kinds: Vec<_> = lexed.tokens.iter().map(|t| t.kind).collect();
+    let kinds: Vec<_> = lexed.tokens.iter().map(|token| token.kind).collect();
     assert!(kinds.contains(&Comment));
     assert!(kinds.contains(&DocComment));
 }
@@ -394,7 +394,11 @@ fn a_hidden_character_is_refused_wherever_it_sits() {
     // A zero-width space in a string: `"ad\u{200B}min"` is not `"admin"`.
     let lexed = lex("let a = \"ad\u{200B}min\"\n");
     assert_eq!(
-        lexed.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        lexed
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
         vec!["hidden-character"]
     );
     let fix = &lexed.diagnostics[0].fixits[0];
@@ -461,7 +465,11 @@ fn a_line_ends_at_lf_at_crlf_or_at_cr() {
         let lexed = lex(source);
         assert_eq!(lexed.diagnostics, vec![], "{source:?}");
         assert_eq!(
-            lexed.tokens.iter().filter(|t| t.kind == Newline).count(),
+            lexed
+                .tokens
+                .iter()
+                .filter(|token| token.kind == Newline)
+                .count(),
             2,
             "{source:?}"
         );
@@ -474,12 +482,26 @@ fn a_line_ends_at_lf_at_crlf_or_at_cr() {
 fn a_cr_ends_a_comment_and_an_unclosed_string() {
     let lexed = lex("let a = 1 // note\rlet b = 2\r");
     assert_eq!(lexed.diagnostics, vec![]);
-    assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+    assert_eq!(
+        lexed
+            .tokens
+            .iter()
+            .filter(|token| token.kind == Let)
+            .count(),
+        2
+    );
 
     let lexed = lex("let a = \"open\rlet b = 2\r");
     assert_eq!(lexed.diagnostics.len(), 1);
     assert_eq!(lexed.diagnostics[0].code, "unterminated-string");
-    assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+    assert_eq!(
+        lexed
+            .tokens
+            .iter()
+            .filter(|token| token.kind == Let)
+            .count(),
+        2
+    );
 }
 
 /// Escaping a quote inside a hole is the habit every other interpolation
@@ -488,11 +510,27 @@ fn a_cr_ends_a_comment_and_an_unclosed_string() {
 #[test]
 fn an_escaped_quote_in_a_hole_is_one_error_each_and_nothing_else() {
     let lexed = lex("let s = \"{f(\\\"a\\\")}\"\nlet t = 1\n");
-    let codes: Vec<&str> = lexed.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = lexed
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
     assert_eq!(codes, vec!["escaped-quote-in-hole"; 2]);
-    assert!(lexed.diagnostics.iter().all(|d| !d.fixits.is_empty()));
+    assert!(
+        lexed
+            .diagnostics
+            .iter()
+            .all(|diagnostic| !diagnostic.fixits.is_empty())
+    );
     // The rest of the file lexed as written rather than as string text.
-    assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+    assert_eq!(
+        lexed
+            .tokens
+            .iter()
+            .filter(|token| token.kind == Let)
+            .count(),
+        2
+    );
 }
 
 /// And a nested string's own escape is untouched: inside one, the author
@@ -508,14 +546,25 @@ fn a_nested_string_still_escapes_its_own_quotes() {
 #[test]
 fn a_block_comment_says_so_and_stops_there() {
     let lexed = lex("let a = 1\n/* a note */\nlet b = 2\n");
-    let codes: Vec<&str> = lexed.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = lexed
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
     assert_eq!(codes, vec!["no-block-comments"]);
     assert_eq!(
         lexed.diagnostics[0].fixits[0].edits[0].replacement,
         "// a note"
     );
     // Trivia, so nothing after it is affected.
-    assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+    assert_eq!(
+        lexed
+            .tokens
+            .iter()
+            .filter(|token| token.kind == Let)
+            .count(),
+        2
+    );
 
     // Several lines: no fix-it, because its result is not on screen.
     let lexed = lex("/* one\n   two */\nlet a = 1\n");
@@ -536,15 +585,26 @@ fn a_block_comment_says_so_and_stops_there() {
 #[test]
 fn an_unclosed_format_spec_ends_its_hole() {
     let lexed = lex("let s = \"{n:.2\"\nlet t = 1\n");
-    let codes: Vec<&str> = lexed.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = lexed
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
     assert_eq!(codes, vec!["unterminated-format-spec"]);
     // The string closed where its quote is, so the next line is code.
-    assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
     assert_eq!(
         lexed
             .tokens
             .iter()
-            .filter(|t| t.kind == StringClose)
+            .filter(|token| token.kind == Let)
+            .count(),
+        2
+    );
+    assert_eq!(
+        lexed
+            .tokens
+            .iter()
+            .filter(|token| token.kind == StringClose)
             .count(),
         1
     );
@@ -553,7 +613,9 @@ fn an_unclosed_format_spec_ends_its_hole() {
     let rebuilt: String = lexed
         .tokens
         .iter()
-        .map(|t| &"let s = \"{n:.2\"\nlet t = 1\n"[t.span.start as usize..t.span.end as usize])
+        .map(|token| {
+            &"let s = \"{n:.2\"\nlet t = 1\n"[token.span.start as usize..token.span.end as usize]
+        })
         .collect();
     assert_eq!(rebuilt, "let s = \"{n:.2\"\nlet t = 1\n");
 }

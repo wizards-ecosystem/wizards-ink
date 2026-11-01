@@ -55,7 +55,7 @@ impl Parser<'_, '_, '_> {
                 T::LParen => {
                     let mark = self.open()?;
                     self.advance()?;
-                    let saved = self.set_nl(false)?;
+                    let saved = self.set_newlines(false)?;
                     work.push(Step::Pattern(Frame::List {
                         mark,
                         saved,
@@ -73,7 +73,7 @@ impl Parser<'_, '_, '_> {
                     if self.at(T::LParen)? {
                         let mark = self.open()?;
                         self.advance()?;
-                        let saved = self.set_nl(false)?;
+                        let saved = self.set_newlines(false)?;
                         work.push(Step::Pattern(Frame::List {
                             mark,
                             saved,
@@ -90,7 +90,7 @@ impl Parser<'_, '_, '_> {
                 }
                 _ => work.emit(self.advance_with_error(
                     "expected-pattern",
-                    format_args!("{}", "expected a pattern"),
+                    format_args!("expected a pattern"),
                 )?)?,
             },
             Frame::AfterAtom => {
@@ -180,7 +180,7 @@ impl Parser<'_, '_, '_> {
                 arguments,
             } => {
                 self.expect(T::RParen)?;
-                self.restore_nl(saved)?;
+                self.restore_newlines(saved)?;
                 work.emit(self.close(mark, if arguments { PatArgList } else { TuplePat })?)?;
             }
         }

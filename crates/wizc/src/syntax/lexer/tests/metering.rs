@@ -49,7 +49,7 @@ fn eof_and_scalar_token_have_exact_work_and_record_costs() {
                 result
                     .tokens
                     .iter()
-                    .map(|t| (t.kind, t.span))
+                    .map(|token| (token.kind, token.span))
                     .collect::<Vec<_>>(),
                 tokens,
             );
@@ -131,7 +131,7 @@ fn multiline_validation_pays_for_copy_sort_and_repeated_line_inspection() {
             token_capacity: 0,
             diagnostic_capacity: 0,
             stack_capacity: 0,
-            pos: 0,
+            position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
             stack: Vec::new(),
@@ -216,7 +216,7 @@ fn cancellation_before_next_cursor_read_preserves_the_completed_prefix() {
             token_capacity: 0,
             diagnostic_capacity: 0,
             stack_capacity: 0,
-            pos: 0,
+            position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
             stack: Vec::new(),
@@ -224,7 +224,7 @@ fn cancellation_before_next_cursor_read_preserves_the_completed_prefix() {
         assert_eq!(lexer.bump()?, Some('a'));
         control.cancel_handle().cancel();
         let error = lexer.bump().unwrap_err();
-        assert_eq!(lexer.pos, 1);
+        assert_eq!(lexer.position, 1);
         assert!(lexer.tokens.is_empty());
         Err::<(), _>(error)
     });
@@ -249,7 +249,7 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
             lexed
                 .tokens
                 .iter()
-                .any(|t| t.kind == TokenKind::HoleRejected)
+                .any(|token| token.kind == TokenKind::HoleRejected)
         );
         assert!(usage.diagnostics > 0);
         for (work, storage, diagnostics, succeeds) in [
@@ -285,7 +285,7 @@ fn cancellation_at_a_failed_string_keeps_its_unpublished_owner_chain() {
             token_capacity: 0,
             diagnostic_capacity: 0,
             stack_capacity: 0,
-            pos: 0,
+            position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
             stack: Vec::new(),
