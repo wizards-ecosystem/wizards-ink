@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 
-use super::*;
+use super::{ExprId, ExprKind, Module, Stmt, StrPart};
 
 trait Sink {
     type Error;
@@ -211,8 +211,8 @@ impl Module {
                 }
             }
             ExprKind::Block(block) => {
-                for stmt in &block.stmts {
-                    stmt.children(sink)?;
+                for statement in &block.stmts {
+                    statement.children(sink)?;
                 }
                 if let Some(tail) = block.tail {
                     sink.push(tail)?;

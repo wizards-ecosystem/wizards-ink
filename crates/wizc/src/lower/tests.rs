@@ -4,7 +4,11 @@ use super::*;
 
 use std::collections::HashSet;
 
-use crate::syntax::tree::Node;
+use crate::ast::{
+    Align, Block, ClosureId, FmtKind, FormatSpec, Item, LoopKind, MAX_FORMAT_COUNT, MatchSource,
+    PatKind, StmtKind, TypeRefKind,
+};
+use crate::syntax::tree::{Child, Node};
 
 fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
     crate::db::phase::with_test_meter(Default::default(), source, |meter, _| {
@@ -65,7 +69,7 @@ fn lower_codes(source: &str) -> Vec<&'static str> {
     lower(source, &lexed, &parsed.tree)
         .diagnostics
         .into_iter()
-        .map(|d| d.code)
+        .map(|diagnostic| diagnostic.code)
         .collect()
 }
 
@@ -108,7 +112,7 @@ fn type_and_pattern_arenas_lower_on_an_ordinary_stack() {
                             if segments[0].text == "Item" && args.is_empty()
                     ));
                 } else {
-                    let mut id = lowerer.lower_pat(tree.root).unwrap();
+                    let mut id = lowerer.walk_node(walk::Role::Pat, tree.root).unwrap().pat();
                     for _ in 0..DEPTH {
                         let PatKind::Tuple(children) = &lowerer.module.pat(id).kind else {
                             panic!("a tuple pattern layer was lost");
@@ -168,7 +172,7 @@ fn assignment_paths_keep_diagnostic_order_on_an_ordinary_stack() {
                 lowerer
                     .diagnostics
                     .iter()
-                    .map(|d| (d.code, d.span))
+                    .map(|diagnostic| (diagnostic.code, diagnostic.span))
                     .collect::<Vec<_>>(),
                 vec![
                     ("invalid-assign-target", first),
@@ -380,8 +384,6 @@ fn item_modifiers_are_recognized_only_before_the_declaration_keyword() {
     assert!(item.public);
 }
 
-/// `read` before a parameter's type is its mode; anywhere else it is a name,
-/// including a parameter, a function, and a type spelled `read`.
 #[test]
 fn read_is_a_parameter_mode_only_before_a_type() {
     let module = lower_ok(
@@ -407,8 +409,6 @@ fn read_is_a_parameter_mode_only_before_a_type() {
     );
 }
 
-/// A conformance's functions follow it as ordinary function items that
-/// name it, each with its own site, and every bound is a type.
 #[test]
 fn interfaces_and_conformances_lower_to_their_items() {
     let module = lower_ok(
@@ -475,13 +475,16 @@ fn interfaces_and_conformances_lower_to_their_items() {
     );
 }
 
-/// A requirement's refused body is not read as its return type.
 #[test]
 fn a_requirement_with_a_refused_body_returns_nothing() {
     let source = "interface Describe {\n    fn describe(value: Self) {\n        1\n    }\n}\n";
     let lexed = crate::syntax::lex(source).unwrap();
     let parsed = crate::syntax::parse(source).unwrap();
-    let codes: Vec<_> = parsed.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = parsed
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
     assert_eq!(codes, ["requirement-body"]);
     let lowered = lower(source, &lexed, &parsed.tree);
     let [Item::Interface(interface)] = lowered.module.items.as_slice() else {
@@ -574,7 +577,7 @@ fn method_call_shape() {
     let has_method_call = module
         .exprs
         .iter()
-        .any(|e| matches!(&e.kind, ExprKind::MethodCall { name, .. } if name.text == "len"));
+        .any(|expr| matches!(&expr.kind, ExprKind::MethodCall { name, .. } if name.text == "len"));
     assert!(has_method_call);
 }
 
@@ -728,7 +731,7 @@ fn rejected_functions_keep_signature_children_without_item_or_closure_identity()
         parsed
             .diagnostics
             .iter()
-            .map(|d| d.code)
+            .map(|diagnostic| diagnostic.code)
             .collect::<Vec<_>>(),
         ["local-named-function"]
     );
@@ -788,7 +791,7 @@ fn rejected_string_patterns_keep_holes_as_marks_and_preserve_real_arm_bodies() {
             lowered
                 .diagnostics
                 .iter()
-                .filter(|d| d.code == "pattern-string-hole")
+                .filter(|diagnostic| diagnostic.code == "pattern-string-hole")
                 .count(),
             1
         );

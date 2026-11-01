@@ -1,8 +1,22 @@
-use super::*;
+use NodeKind as N;
+use TokenKind as T;
+
+use crate::ast::{
+    ConformDef, ConstDef, EffectDef, EffectPath, EnumDef, Field, FnDef, GenericParam, Import,
+    InterfaceDef, Item, ItemId, Name, Param, Requirement, StrPart, StructDef, TestDef, UsesClause,
+    Variant,
+};
+use crate::compiler_control::CompilerError;
+use crate::db::phase::scan;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::token::TokenKind;
+use crate::syntax::tree::NodeId;
+
+use super::build::push;
+use super::{Lowerer, is_type_kind, walk};
 
 impl Lowerer<'_, '_, '_> {
-    /// Lowers the items under `root`, numbering them from `next_item`, and
-    /// answers the next number.
+    /// The next item number after lowering the items under `root`, numbered from `next_item`.
     pub(super) fn module_from(
         &mut self,
         root: NodeId,
@@ -27,8 +41,7 @@ impl Lowerer<'_, '_, '_> {
                 continue;
             }
             let is_main = if kind == N::FnItem && !saw_main {
-                let name = self.item_name(child)?;
-                name.text.len() == 4 && scan::starts_with(self.meter, &name.text, "main")?
+                self.spelled(&self.item_name(child)?.text, "main")?
             } else {
                 false
             };
@@ -36,11 +49,7 @@ impl Lowerer<'_, '_, '_> {
                 saw_main = true;
                 ItemId::Main
             } else {
-                let owner = ItemId::Item(next_item);
-                next_item = next_item
-                    .checked_add(1)
-                    .ok_or_else(|| self.meter.overflow_error())?;
-                owner
+                self.take_item_number(&mut next_item)?
             };
             self.next_closure = 0;
             match kind {
@@ -63,7 +72,7 @@ impl Lowerer<'_, '_, '_> {
         let Some(list) = self.node_of(node, N::GenericParamList)? else {
             return Ok(Vec::new());
         };
-        let mut result = Vec::new();
+        let mut params = Vec::new();
         let mut capacity = 0;
         for param in self.nodes(list, |kind| kind == N::GenericParam)? {
             self.meter.work(1)?;
@@ -80,32 +89,41 @@ impl Lowerer<'_, '_, '_> {
             self.meter.nodes(1)?;
             push(
                 self.meter,
-                &mut result,
+                &mut params,
                 &mut capacity,
                 GenericParam { name, bounds },
             )?;
         }
-        Ok(result)
+        Ok(params)
     }
 
-    pub(super) fn uses_clause(&mut self, node: NodeId) -> Result<UsesClause, CompilerError> {
-        let mut effects = Vec::new();
-        let mut capacity = 0;
-        for path in self.nodes(node, |kind| kind == N::EffectPath)? {
-            self.meter.work(1)?;
-            let segments = self.idents(path)?;
-            let span = self.span(path)?;
-            self.meter.nodes(1)?;
-            push(
-                self.meter,
-                &mut effects,
-                &mut capacity,
-                EffectPath { segments, span },
-            )?;
+    pub(super) fn uses_of(&mut self, node: NodeId) -> Result<Option<UsesClause>, CompilerError> {
+        self.node_of(node, N::UsesClause)?
+            .map(|clause| self.uses_clause(clause))
+            .transpose()
+    }
+
+    pub(super) fn signature_end(
+        &self,
+        node: NodeId,
+        ret: Option<NodeId>,
+        name: &Name,
+    ) -> Result<u32, CompilerError> {
+        if let Some(ret) = ret {
+            return Ok(self.span(ret)?.end);
         }
-        let span = self.span(node)?;
-        self.meter.nodes(1)?;
-        Ok(UsesClause { effects, span })
+        Ok(match self.node_of(node, N::ParamList)? {
+            Some(params) => self.span(params)?.end,
+            None => name.span.end,
+        })
+    }
+
+    fn take_item_number(&self, next_item: &mut u32) -> Result<ItemId, CompilerError> {
+        let owner = ItemId::Item(*next_item);
+        *next_item = next_item
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        Ok(owner)
     }
 
     fn import_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
@@ -113,20 +131,7 @@ impl Lowerer<'_, '_, '_> {
             import_edges: 1,
             ..crate::compiler_control::CompilerUsage::default()
         })?;
-        let binding_node = self.node_of(node, N::ImportBinding)?;
-        let binding = if let Some(binding) = binding_node {
-            if let Some(marker) = self.token_of(binding, T::As)? {
-                self.find_token(binding, |token| {
-                    token.span.start >= marker.span.end && token.kind.is_word()
-                })?
-                .map(|token| self.name(token))
-                .transpose()?
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let binding = self.import_binding(node)?;
         let declaration_end = self
             .token_of(node, T::Import)?
             .map_or(self.span(node)?.start, |token| token.span.end);
@@ -207,59 +212,8 @@ impl Lowerer<'_, '_, '_> {
             let Some(name) = self.first_ident(variant)? else {
                 continue;
             };
-            let mut payload = Vec::new();
-            let mut payload_capacity = 0;
-            let mut labels = Vec::new();
-            let mut labels_capacity = 0;
-            let mut externals = Vec::new();
-            let mut externals_capacity = 0;
-            let mut positional = false;
-            for child in self.nodes(variant, |kind| is_type_kind(kind) || kind == N::FieldDef)? {
-                self.meter.work(1)?;
-                let ty = if self.kind(child)? == N::FieldDef {
-                    let Some(label) = self.first_ident(child)? else {
-                        continue;
-                    };
-                    push(self.meter, &mut labels, &mut labels_capacity, label)?;
-                    let external = self.external_name(child)?;
-                    push(
-                        self.meter,
-                        &mut externals,
-                        &mut externals_capacity,
-                        external,
-                    )?;
-                    self.lower_type_opt(self.type_child(child)?, self.span(child)?)?
-                } else {
-                    positional = true;
-                    self.lower_type(child)?
-                };
-                push(self.meter, &mut payload, &mut payload_capacity, ty)?;
-            }
-            if positional && !labels.is_empty() {
-                self.error(
-                    "mixed-payload-labels",
-                    self.span(variant)?,
-                    format_args!(
-                        "`{}` mixes positional and labeled payloads: label every value or none",
-                        name.text
-                    ),
-                )?;
-                labels.clear();
-                externals.clear();
-            }
-            self.check_external_names(labels.iter().zip(&externals))?;
-            self.meter.nodes(1)?;
-            push(
-                self.meter,
-                &mut variants,
-                &mut capacity,
-                Variant {
-                    name,
-                    payload,
-                    labels,
-                    externals,
-                },
-            )?;
+            let variant = self.variant(variant, name)?;
+            push(self.meter, &mut variants, &mut capacity, variant)?;
         }
         let span = self.span(node)?;
         let docs = self.docs(node)?;
@@ -280,23 +234,11 @@ impl Lowerer<'_, '_, '_> {
         let public = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
-        let params = match self.node_of(node, N::ParamList)? {
-            Some(list) => self.fn_params(list)?,
-            None => Vec::new(),
-        };
+        let params = self.params_of(node)?;
         let ret_node = self.type_child(node)?;
         let ret = ret_node.map(|node| self.lower_type(node)).transpose()?;
-        let uses = self
-            .node_of(node, N::UsesClause)?
-            .map(|clause| self.uses_clause(clause))
-            .transpose()?;
-        let sig_end = if let Some(ret) = ret_node {
-            self.span(ret)?.end
-        } else if let Some(params) = self.node_of(node, N::ParamList)? {
-            self.span(params)?.end
-        } else {
-            name.span.end
-        };
+        let uses = self.uses_of(node)?;
+        let sig_end = self.signature_end(node, ret_node, &name)?;
         let body = self.lower_expr_opt(self.node_of(node, N::Block)?, self.span(node)?)?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
@@ -397,8 +339,7 @@ impl Lowerer<'_, '_, '_> {
         }))
     }
 
-    /// The conformance is one item and each of its functions another, so a
-    /// function is reached by name and by dot like any other.
+    /// The conformance is one item and each of its functions another, so a function is reached by name and by dot like any other.
     fn conform_item(&mut self, node: NodeId, next_item: &mut u32) -> Result<(), CompilerError> {
         let (target, generics) = match self.node_of(node, N::ConformTarget)? {
             Some(target) => (self.idents(target)?, self.generics(target)?),
@@ -417,14 +358,45 @@ impl Lowerer<'_, '_, '_> {
         }))?;
         for function in self.nodes(node, |kind| kind == N::FnItem)? {
             self.meter.work(1)?;
-            self.closure_owner = ItemId::Item(*next_item);
-            *next_item = next_item
-                .checked_add(1)
-                .ok_or_else(|| self.meter.overflow_error())?;
+            self.closure_owner = self.take_item_number(next_item)?;
             self.next_closure = 0;
             self.fn_item(function, Some(conformance))?;
         }
         Ok(())
+    }
+
+    fn uses_clause(&mut self, node: NodeId) -> Result<UsesClause, CompilerError> {
+        let mut effects = Vec::new();
+        let mut capacity = 0;
+        for path in self.nodes(node, |kind| kind == N::EffectPath)? {
+            self.meter.work(1)?;
+            let segments = self.idents(path)?;
+            let span = self.span(path)?;
+            self.meter.nodes(1)?;
+            push(
+                self.meter,
+                &mut effects,
+                &mut capacity,
+                EffectPath { segments, span },
+            )?;
+        }
+        let span = self.span(node)?;
+        self.meter.nodes(1)?;
+        Ok(UsesClause { effects, span })
+    }
+
+    fn import_binding(&self, node: NodeId) -> Result<Option<Name>, CompilerError> {
+        let Some(binding) = self.node_of(node, N::ImportBinding)? else {
+            return Ok(None);
+        };
+        let Some(marker) = self.token_of(binding, T::As)? else {
+            return Ok(None);
+        };
+        self.find_token(binding, |token| {
+            token.span.start >= marker.span.end && token.kind.is_word()
+        })?
+        .map(|token| self.name(token))
+        .transpose()
     }
 
     /// A field's `as "key"`: a plain string, with no holes.
@@ -495,26 +467,68 @@ impl Lowerer<'_, '_, '_> {
         Ok(())
     }
 
-    fn fn_params(&mut self, list: NodeId) -> Result<Vec<Param>, CompilerError> {
-        let input = walk::Input::new(
-            self.meter,
-            walk::Role::FunctionParams,
-            Some(list),
-            self.span(list)?,
-        )?;
-        let walk::Built::FunctionParams(params) = self.walk(input)? else {
-            unreachable!("function parameters")
-        };
-        Ok(params)
+    fn variant(&mut self, variant: NodeId, name: Name) -> Result<Variant, CompilerError> {
+        let mut payload = Vec::new();
+        let mut payload_capacity = 0;
+        let mut labels = Vec::new();
+        let mut labels_capacity = 0;
+        let mut externals = Vec::new();
+        let mut externals_capacity = 0;
+        let mut positional = false;
+        for child in self.nodes(variant, |kind| is_type_kind(kind) || kind == N::FieldDef)? {
+            self.meter.work(1)?;
+            let ty = if self.kind(child)? == N::FieldDef {
+                let Some(label) = self.first_ident(child)? else {
+                    continue;
+                };
+                push(self.meter, &mut labels, &mut labels_capacity, label)?;
+                let external = self.external_name(child)?;
+                push(
+                    self.meter,
+                    &mut externals,
+                    &mut externals_capacity,
+                    external,
+                )?;
+                self.lower_type_opt(self.type_child(child)?, self.span(child)?)?
+            } else {
+                positional = true;
+                self.lower_type(child)?
+            };
+            push(self.meter, &mut payload, &mut payload_capacity, ty)?;
+        }
+        if positional && !labels.is_empty() {
+            self.error(
+                "mixed-payload-labels",
+                self.span(variant)?,
+                format_args!(
+                    "`{}` mixes positional and labeled payloads: label every value or none",
+                    name.text
+                ),
+            )?;
+            labels.clear();
+            externals.clear();
+        }
+        self.check_external_names(labels.iter().zip(&externals))?;
+        self.meter.nodes(1)?;
+        Ok(Variant {
+            name,
+            payload,
+            labels,
+            externals,
+        })
+    }
+
+    fn params_of(&mut self, node: NodeId) -> Result<Vec<Param>, CompilerError> {
+        match self.node_of(node, N::ParamList)? {
+            Some(list) => self.fn_params(list),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn requirement(&mut self, node: NodeId) -> Result<Requirement, CompilerError> {
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
-        let params = match self.node_of(node, N::ParamList)? {
-            Some(list) => self.fn_params(list)?,
-            None => Vec::new(),
-        };
+        let params = self.params_of(node)?;
         // A body the parser refused is an error tree, not a return type.
         let ret = if self.has(node, T::Arrow)? {
             self.type_child(node)?
@@ -523,10 +537,7 @@ impl Lowerer<'_, '_, '_> {
         } else {
             None
         };
-        let uses = self
-            .node_of(node, N::UsesClause)?
-            .map(|clause| self.uses_clause(clause))
-            .transpose()?;
+        let uses = self.uses_of(node)?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;
@@ -539,5 +550,11 @@ impl Lowerer<'_, '_, '_> {
             uses,
             span,
         })
+    }
+
+    fn fn_params(&mut self, list: NodeId) -> Result<Vec<Param>, CompilerError> {
+        Ok(self
+            .walk_node(walk::Role::FunctionParams, list)?
+            .function_params())
     }
 }

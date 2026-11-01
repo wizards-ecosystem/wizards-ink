@@ -1,4 +1,17 @@
-use super::*;
+use NodeKind as N;
+use TokenKind as T;
+
+use crate::ast::{ExprId, ExprKind, FloatLit, PatArg, PatArgs, PatId, PatKind};
+use crate::compiler_control::CompilerError;
+use crate::numeric::{Exact, LiteralFault};
+use crate::span::Span;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::token::Token;
+use crate::syntax::token::TokenKind;
+use crate::syntax::tree::NodeId;
+
+use super::build::{collect, push};
+use super::{Lowerer, text};
 
 impl Lowerer<'_, '_, '_> {
     pub(super) fn require_assign_target(
@@ -21,11 +34,11 @@ impl Lowerer<'_, '_, '_> {
                     self.meter.nodes(1)?;
                     push(self.meter, &mut pending, &mut capacity, (*base, false))?;
                 }
-                ExprKind::Tuple(elems) if !compound && !elems.is_empty() => {
-                    for &elem in elems.iter().rev() {
+                ExprKind::Tuple(elements) if !compound && !elements.is_empty() => {
+                    for &element in elements.iter().rev() {
                         self.meter.work(1)?;
                         self.meter.nodes(1)?;
-                        push(self.meter, &mut pending, &mut capacity, (elem, false))?;
+                        push(self.meter, &mut pending, &mut capacity, (element, false))?;
                     }
                 }
                 _ => self.error("invalid-assign-target", expr.span,
@@ -52,40 +65,12 @@ impl Lowerer<'_, '_, '_> {
         let Some(token) = self.find_token(node, |_| true)? else {
             return Ok(ExprKind::Missing(Vec::new()));
         };
-        let source = token.span.text(self.source);
         Ok(match token.kind {
             T::Int => match self.exact_int(token)? {
                 Some(value) => ExprKind::Int(value),
                 None => ExprKind::Missing(Vec::new()),
             },
-            T::Float => {
-                let digits = text::digits(self.meter, source, false)?;
-                self.meter.work(digits.len() as u64)?;
-                self.meter.work(1)?;
-                let nonzero = text::nonzero_mantissa(self.meter, &digits)?;
-                match digits.parse::<f64>() {
-                    Ok(value) if value.is_finite() && !(value == 0.0 && nonzero) => {
-                        let single = digits
-                            .parse::<f32>()
-                            .ok()
-                            .filter(|single| single.is_finite() && !(*single == 0.0 && nonzero));
-                        ExprKind::Float(FloatLit {
-                            double: value,
-                            single,
-                        })
-                    }
-                    _ => {
-                        self.error(
-                            "float-literal-range",
-                            token.span,
-                            format_args!(
-                                "this literal is outside what Float can hold (64-bit IEEE 754)"
-                            ),
-                        )?;
-                        ExprKind::Missing(Vec::new())
-                    }
-                }
-            }
+            T::Float => self.float_literal(token)?,
             T::True => ExprKind::Bool(true),
             T::False => ExprKind::Bool(false),
             _ => ExprKind::Missing(Vec::new()),
@@ -99,47 +84,7 @@ impl Lowerer<'_, '_, '_> {
     ) -> Result<PatKind, CompilerError> {
         let span = self.span(node)?;
         Ok(match self.kind(node)? {
-            N::PathPat => {
-                let segments = self.idents(node)?;
-                let args = if let Some(list) = self.node_of(node, N::PatArgList)? {
-                    let rest = self.node_of(list, N::RestPat)?.is_some();
-                    let mut args = Vec::new();
-                    let mut capacity = 0;
-                    let nodes = self.nodes(list, |kind| kind == N::PatArg)?;
-                    for (arg, pat) in nodes.into_iter().zip(children) {
-                        self.meter.work(1)?;
-                        let label = if self.has(arg, T::Colon)? {
-                            self.first_ident(arg)?
-                        } else {
-                            None
-                        };
-                        self.meter.nodes(1)?;
-                        push(self.meter, &mut args, &mut capacity, PatArg { label, pat })?;
-                    }
-                    self.meter.nodes(1)?;
-                    Some(PatArgs { args, rest })
-                } else {
-                    None
-                };
-                if segments.len() == 1
-                    && segments[0].text.len() == 1
-                    && scan::starts_with(self.meter, &segments[0].text, "_")?
-                {
-                    let refused = if let Some(args) = args {
-                        self.error(
-                            "wildcard-args",
-                            span,
-                            format_args!("`_` takes no arguments"),
-                        )?;
-                        collect(self.meter, args.args.into_iter().map(|arg| arg.pat))?
-                    } else {
-                        Vec::new()
-                    };
-                    PatKind::Wildcard(refused)
-                } else {
-                    PatKind::Path { segments, args }
-                }
-            }
+            N::PathPat => self.path_pat(node, span, children)?,
             N::TuplePat => PatKind::Tuple(children),
             N::LiteralPat => self.literal_pat(node)?,
             N::RangePat => match self.pattern_ints(node)? {
@@ -156,8 +101,7 @@ impl Lowerer<'_, '_, '_> {
         })
     }
 
-    /// The exact magnitude of an integer token. The checker decides whether
-    /// its domain holds it; only a magnitude past every domain stops here.
+    /// An integer token's exact magnitude: the checker decides whether its domain holds it; only a magnitude past every domain stops here.
     fn exact_int(&mut self, token: Token) -> Result<Option<Exact>, CompilerError> {
         let source = token.span.text(self.source);
         self.meter.work(source.len() as u64)?;
@@ -174,6 +118,61 @@ impl Lowerer<'_, '_, '_> {
             )?,
         }
         Ok(None)
+    }
+
+    fn float_literal(&mut self, token: Token) -> Result<ExprKind, CompilerError> {
+        let source = token.span.text(self.source);
+        let digits = text::digits(self.meter, source)?;
+        self.meter.work(digits.len() as u64)?;
+        self.meter.work(1)?;
+        let nonzero = text::nonzero_mantissa(self.meter, &digits)?;
+        Ok(match digits.parse::<f64>() {
+            Ok(value) if value.is_finite() && !(value == 0.0 && nonzero) => {
+                let single = digits
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|single| single.is_finite() && !(*single == 0.0 && nonzero));
+                ExprKind::Float(FloatLit {
+                    double: value,
+                    single,
+                })
+            }
+            _ => {
+                self.error(
+                    "float-literal-range",
+                    token.span,
+                    format_args!("this literal is outside what Float can hold (64-bit IEEE 754)"),
+                )?;
+                ExprKind::Missing(Vec::new())
+            }
+        })
+    }
+
+    fn path_pat(
+        &mut self,
+        node: NodeId,
+        span: Span,
+        children: Vec<PatId>,
+    ) -> Result<PatKind, CompilerError> {
+        let segments = self.idents(node)?;
+        let args = self.pat_args(node, children)?;
+        Ok(
+            if segments.len() == 1 && self.spelled(&segments[0].text, "_")? {
+                let refused = if let Some(args) = args {
+                    self.error(
+                        "wildcard-args",
+                        span,
+                        format_args!("`_` takes no arguments"),
+                    )?;
+                    collect(self.meter, args.args.into_iter().map(|arg| arg.pat))?
+                } else {
+                    Vec::new()
+                };
+                PatKind::Wildcard(refused)
+            } else {
+                PatKind::Path { segments, args }
+            },
+        )
     }
 
     fn literal_pat(&mut self, node: NodeId) -> Result<PatKind, CompilerError> {
@@ -221,5 +220,31 @@ impl Lowerer<'_, '_, '_> {
             }
         }
         Ok(whole.then_some(output))
+    }
+
+    fn pat_args(
+        &mut self,
+        node: NodeId,
+        children: Vec<PatId>,
+    ) -> Result<Option<PatArgs>, CompilerError> {
+        let Some(list) = self.node_of(node, N::PatArgList)? else {
+            return Ok(None);
+        };
+        let rest = self.node_of(list, N::RestPat)?.is_some();
+        let mut args = Vec::new();
+        let mut capacity = 0;
+        let nodes = self.nodes(list, |kind| kind == N::PatArg)?;
+        for (arg, pat) in nodes.into_iter().zip(children) {
+            self.meter.work(1)?;
+            let label = if self.has(arg, T::Colon)? {
+                self.first_ident(arg)?
+            } else {
+                None
+            };
+            self.meter.nodes(1)?;
+            push(self.meter, &mut args, &mut capacity, PatArg { label, pat })?;
+        }
+        self.meter.nodes(1)?;
+        Ok(Some(PatArgs { args, rest }))
     }
 }

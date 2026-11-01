@@ -1,7 +1,10 @@
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
+use crate::ast::{BinOp, ClosureId, ExprId, ExprKind, Item, ItemId};
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
-
-use super::super::*;
+use crate::lower::build::push;
+use crate::lower::{Lowerer, lower_with_meter, text, walk};
+use crate::span::Span;
+use crate::syntax::tree::Child;
 
 fn budget(limits: CompilerLimits) -> CompilerError {
     CompilerError::BudgetExceeded {
@@ -85,8 +88,6 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
     }
 }
 
-/// An interface, a conformance and its function lower under one exact budget;
-/// a unit less of either work or storage stops the lowering.
 #[test]
 fn interface_and_conformance_lowering_has_exact_boundaries() {
     let source = "interface Describe<Item: Show> {\n    fn describe(value: Self, item: Item) -> String uses io\n}\n\nconform Pair<T: Show + Iterator<Int>> to Describe<T> {\n    fn describe(pair: Pair<T>, item: T) -> String uses io {\n        \"{item}\"\n    }\n}\n";

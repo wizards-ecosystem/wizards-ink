@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use crate::numeric::{Exact, NumOp};
 use crate::span::Span;
 
-/// A validated `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
 pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -19,8 +18,7 @@ pub struct PatId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TypeId(pub u32);
 
-/// A closure's identity within one module, stable while an item or `main`
-/// grows by appending source after what was already there.
+/// A closure's identity in one module, stable while an item or `main` grows by appended source.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ClosureId {
     owner: ItemId,
@@ -48,10 +46,7 @@ pub struct Name {
 #[derive(Clone, Default, Debug)]
 pub struct Module {
     pub items: Vec<Item>,
-    /// The items the compiler derived after the written ones: the JSON codec
-    /// of each struct and enum ([ADR-0159]).
-    ///
-    /// [ADR-0159]: ../../../docs/decisions/0159-json-preserves-optional-states.md
+    /// The JSON codecs derived after the written items ([ADR-0159](../../../docs/decisions/0159-json-preserves-optional-states.md)).
     pub derived: Option<Derived>,
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
@@ -59,12 +54,10 @@ pub struct Module {
     closure_ids: HashMap<ExprId, ClosureId>,
     closure_exprs: HashMap<ClosureId, ExprId>,
     /// The value of every expression statement the parser had to cut short.
-    /// Empty for a program that parses.
     truncated: Vec<ExprId>,
 }
 
 impl Module {
-    /// The items written in the source, without the derived ones.
     pub fn written_items(&self) -> &[Item] {
         match &self.derived {
             Some(derived) => &self.items[..derived.first_item as usize],
@@ -72,21 +65,17 @@ impl Module {
         }
     }
 
-    /// The items the compiler derived from the written ones.
     pub fn derived_items(&self) -> &[Item] {
         &self.items[self.written_items().len()..]
     }
 
-    /// Whether `span` is in the derived source, which has no place in the
-    /// module's text.
+    /// Whether `span` is in the derived source, which has no place in the module's text.
     pub fn is_derived_span(&self, span: Span) -> bool {
         self.derived
             .is_some_and(|derived| span.start >= derived.text.start)
     }
 
-    /// Where `span` is shown: a span in derived source is shown at the name
-    /// of the declaration it was derived from, since that text is not the
-    /// program's.
+    /// Where `span` is shown: derived source is shown at the name of the declaration it came from.
     pub fn shown_span(&self, span: Span) -> Span {
         let Some(derived) = &self.derived else {
             return span;
@@ -123,10 +112,7 @@ impl Module {
         &self.exprs[id.0 as usize]
     }
 
-    /// Whether junk after this expression ended its statement early. Such a
-    /// value was never deliberately discarded, so `unused-result` about it
-    /// would be the vaguer of two diagnostics for one mistake: the rule
-    /// [`Parser::err_here`](syntax/parser.rs) already follows.
+    /// Whether junk after this expression ended its statement early, so its value was never deliberately discarded and `unused-result` stays quiet.
     pub fn cut_short(&self, id: ExprId) -> bool {
         match self.cut_short_with(id, || Ok::<(), std::convert::Infallible>(())) {
             Ok(value) => value,
@@ -156,8 +142,14 @@ impl Module {
     }
 
     pub(crate) fn record_closure(&mut self, expr: ExprId, id: ClosureId) {
-        assert!(self.closure_ids.insert(expr, id).is_none());
-        assert!(self.closure_exprs.insert(id, expr).is_none());
+        assert!(
+            self.closure_ids.insert(expr, id).is_none(),
+            "one closure identity per expression"
+        );
+        assert!(
+            self.closure_exprs.insert(id, expr).is_none(),
+            "one expression per closure identity"
+        );
     }
 
     pub(crate) fn reserve_closure_metadata(
@@ -210,9 +202,7 @@ impl Module {
     }
 }
 
-/// Where derived items sit: their first index in [`Module::items`], and the
-/// span of the generated source they were lowered from, which follows the
-/// module's text.
+/// Derived items' first index in [`Module::items`] and the span of their generated source, which follows the module's text.
 #[derive(Clone, Copy, Debug)]
 pub struct Derived {
     pub first_item: u32,
@@ -232,12 +222,9 @@ pub enum Item {
     Conform(ConformDef),
 }
 
-/// `interface Name<Params> { fn requirement(...) }`: signatures a type meets
-/// only where a `conform` block supplies them
-/// ([ADR-0133](../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+/// `interface Name<Params> { fn requirement(...) }` ([ADR-0133](../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
 #[derive(Clone, Debug)]
 pub struct InterfaceDef {
-    /// The `///` lines written above it.
     pub docs: String,
     pub name: Name,
     pub generics: Vec<GenericParam>,
@@ -249,7 +236,6 @@ pub struct InterfaceDef {
 /// A function signature with no body. `Self` in it names the conforming type.
 #[derive(Clone, Debug)]
 pub struct Requirement {
-    /// The `///` lines written above it.
     pub docs: String,
     pub name: Name,
     pub generics: Vec<GenericParam>,
@@ -259,8 +245,7 @@ pub struct Requirement {
     pub span: Span,
 }
 
-/// `conform Target<Params> to Interface<Args> { fn ... }`. Its functions are
-/// ordinary `Item::Fn` items that name it in [`FnDef::conformance`].
+/// `conform Target<Params> to Interface<Args> { fn ... }`. Its functions are `Item::Fn` items that name it in [`FnDef::conformance`].
 #[derive(Clone, Debug)]
 pub struct ConformDef {
     /// The conforming type's path as written: `Point`, `shapes.Point`, `List`.
@@ -290,7 +275,7 @@ impl EffectPath {
     pub fn text(&self) -> String {
         self.segments
             .iter()
-            .map(|s| s.text.as_str())
+            .map(|segment| segment.text.as_str())
             .collect::<Vec<_>>()
             .join(".")
     }
@@ -302,9 +287,7 @@ pub struct UsesClause {
     pub span: Span,
 }
 
-/// A type parameter and what it is bounded by. An unbounded parameter
-/// supports only what every type supports (ADR-0012). Each bound is written
-/// as a type: `Ord`, `Iterator<Int>`, `shapes.Describe`.
+/// An unbounded parameter supports only what every type supports (ADR-0012); each bound is written as a type: `Ord`, `Iterator<Int>`.
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: Name,
@@ -320,8 +303,7 @@ pub struct Import {
 }
 
 impl Import {
-    /// The name this import binds: the one after `as`, or else the last path
-    /// segment ([ADR-0136]).
+    /// The name this import binds: the one after `as`, or else the last path segment ([ADR-0136]).
     pub fn bound_name(&self) -> Option<&Name> {
         self.binding.as_ref().or(self.path.last())
     }
@@ -329,10 +311,8 @@ impl Import {
 
 #[derive(Clone, Debug)]
 pub struct StructDef {
-    /// The `///` lines written above it.
     pub docs: String,
-    /// Declared `resource`: linear, non-copyable, must be consumed
-    /// ([docs/design/resources.md]).
+    /// Declared `resource`: linear, non-copyable, must be consumed ([docs/design/resources.md]).
     pub resource: bool,
     /// The representation is visible only in the defining module.
     pub opaque: bool,
@@ -353,7 +333,6 @@ pub struct Field {
 
 #[derive(Clone, Debug)]
 pub struct EnumDef {
-    /// The `///` lines written above it.
     pub docs: String,
     /// The representation is visible only in the defining module.
     pub opaque: bool,
@@ -376,18 +355,15 @@ pub struct Variant {
 
 #[derive(Clone, Debug)]
 pub struct FnDef {
-    /// Stable source identity within the module. Unlike `FnId`, this does not
-    /// depend on where generated `main` is registered in a recompilation.
+    /// Stable source identity in the module; `FnId` depends on where generated `main` is registered in a recompilation.
     pub site: ItemId,
-    /// The `///` lines written above it.
     pub docs: String,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeId>,
     pub uses: Option<UsesClause>,
-    /// End of the signature proper: where a machine-written `uses` clause
-    /// goes, and where an existing one is replaced from.
+    /// End of the signature proper: where a machine-written `uses` clause goes, and where an existing one is replaced from.
     pub sig_end: u32,
     pub body: ExprId,
     pub public: bool,
@@ -419,7 +395,6 @@ pub struct Param {
 
 #[derive(Clone, Debug)]
 pub struct ConstDef {
-    /// The `///` lines written above it.
     pub docs: String,
     pub name: Name,
     pub ty: Option<TypeId>,
@@ -444,17 +419,13 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Missing(Vec<ExprId>),
-    /// `???`, a typed hole: the compiler knows what belongs here, and says
-    /// so ([docs/design/compiler-architecture.md]).
+    /// `???`, a typed hole ([docs/design/compiler-architecture.md]).
     Hole,
-    /// `return`, `break` and `continue` are expressions of type `Never`
-    /// ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)). They
-    /// produce no value, so they unify with whatever the position wants.
+    /// `return`, `break` and `continue` have type `Never` ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)), so they unify with whatever the position wants.
     Break,
     Continue,
     Return(Option<ExprId>),
-    /// An exact integer; its domain comes from context ([ADR-0157]). A `-`
-    /// written flush against the digits is part of the literal.
+    /// An exact integer; its domain comes from context ([ADR-0157]). A `-` written flush against the digits is part of the literal.
     Int(Exact),
     Float(FloatLit),
     Bool(bool),
@@ -497,10 +468,7 @@ pub enum ExprKind {
         lhs: ExprId,
         rhs: ExprId,
     },
-    /// `a < b <= c`: each operand evaluated at most once, left to right,
-    /// stopping at the first comparison that fails. `ops[i]` joins
-    /// `operands[i]` and `operands[i + 1]`; only a refused chain mixes
-    /// directions or holds `==` and `!=`.
+    /// `a < b <= c`: operands evaluate at most once, left to right, until a comparison fails; `ops[i]` joins `operands[i]` and `operands[i + 1]`; only a refused chain mixes directions or holds `==` and `!=`.
     Chain {
         operands: Vec<ExprId>,
         ops: Vec<BinOp>,
@@ -522,8 +490,7 @@ pub enum ExprKind {
         body: ExprId,
     },
     Try(ExprId),
-    /// `spawn e`: the operand is lowered into a no-argument closure, so it
-    /// captures exactly the way any escaping closure does.
+    /// `spawn e`: the operand is lowered into a no-argument closure, so it captures as any escaping closure does.
     Spawn(ExprId),
     /// Every task spawned inside a scope finishes before it leaves.
     Scope {
@@ -535,13 +502,11 @@ pub enum ExprKind {
     Tuple(Vec<ExprId>),
 }
 
-/// A decimal literal rounded once into each binary width, so `Float32`
-/// context gets the nearest binary32 value rather than a rounded binary64.
+/// A decimal literal rounded once into each binary width, so `Float32` context gets the nearest binary32 value.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct FloatLit {
     pub double: f64,
-    /// `None` when binary32 cannot hold it: past its range, or a nonzero
-    /// value that rounds to zero.
+    /// `None` when binary32 cannot hold it: past its range, or a nonzero value that rounds to zero.
     pub single: Option<f32>,
 }
 
@@ -564,9 +529,7 @@ pub struct Arg {
     pub base: bool,
 }
 
-/// The surface form a `match` was written as. `if let` and `while let` lower
-/// to a `match` whose second and last arm is a `_` the compiler wrote: the
-/// `else` branch, `{}` when there is none, or `break`.
+/// The surface form of a `match`; `if let` and `while let` end in a compiler-written `_` arm: the `else` branch, `{}` when there is none, or `break`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MatchSource {
     Match,
@@ -649,7 +612,6 @@ impl BinOp {
         }
     }
 
-    /// The operation an arithmetic or bit operator denotes.
     pub fn numeric(self) -> Option<NumOp> {
         Some(match self {
             Self::Add => NumOp::Add,
@@ -673,8 +635,7 @@ impl BinOp {
         )
     }
 
-    /// Whether it compares two values, and so has two sides worth showing when
-    /// an `assert` on it fails.
+    /// Whether it compares two values, and so has two sides worth showing when an `assert` on it fails.
     pub fn is_comparison(self) -> bool {
         matches!(
             self,
@@ -737,10 +698,7 @@ pub struct Pat {
 #[derive(Clone, Debug)]
 pub enum PatKind {
     Missing(Vec<ExprId>),
-    /// `_`, carrying the arguments it does not take. Lowering refuses those,
-    /// and keeping them is what lets their names still bind: a body told
-    /// `cannot find x` about a name the author did write is a cascade rather
-    /// than a diagnosis ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    /// `_` with the arguments it does not take: lowering refuses them, and keeping them lets their names still bind ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     Wildcard(Vec<PatId>),
     Path {
         segments: Vec<Name>,
@@ -788,8 +746,7 @@ pub enum TypeRefKind {
     Fn {
         params: Vec<TypeId>,
         ret: Option<TypeId>,
-        /// A written effect row. Bare in parameter position means
-        /// effect-polymorphic; bare anywhere else means authority-free.
+        /// A written effect row: bare in parameter position means effect-polymorphic, anywhere else authority-free.
         uses: Option<UsesClause>,
     },
 }

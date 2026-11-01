@@ -1,7 +1,11 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
+use crate::span::Span;
 
-use super::*;
+use super::{
+    Arg, Block, Expr, ExprId, ExprKind, GenericParam, Item, ItemId, LoopKind, Module, Name, Param,
+    Pat, PatId, PatKind, StmtKind, TypeId, TypeRef, TypeRefKind, UsesClause,
+};
 
 struct Arena<'source> {
     source: &'source str,
@@ -12,8 +16,7 @@ struct Arena<'source> {
 impl Arena<'_> {
     fn span(&self, span: Span) -> Result<bool, CompilerError> {
         self.budget.work(1)?;
-        // Derived source follows the module's text and is checked against its
-        // own text where it is lowered.
+        // Derived source follows the module's text and is checked against its own text where it is lowered.
         if let Some(derived) = self.module.derived
             && span.start >= derived.text.start
         {
@@ -277,35 +280,7 @@ impl Arena<'_> {
             }
             | ExprKind::MethodCall {
                 type_args, args, ..
-            } => {
-                if !self.types(type_args)? {
-                    return Ok(false);
-                }
-                for arg in args {
-                    if let Some(label) = &arg.label
-                        && !self.name(label)?
-                    {
-                        return Ok(false);
-                    }
-                }
-                if let ExprKind::MethodCall {
-                    name,
-                    access_span,
-                    open_paren_span,
-                    ..
-                } = &expr.kind
-                {
-                    if !self.name(name)? {
-                        return Ok(false);
-                    }
-                    for span in [access_span, open_paren_span].into_iter().flatten() {
-                        if !self.span(*span)? {
-                            return Ok(false);
-                        }
-                    }
-                }
-                true
-            }
+            } => self.call(&expr.kind, type_args, args)?,
             ExprKind::Match { arms, .. } => {
                 for arm in arms {
                     if !self.pattern_before(pattern_bounds, arm.pat, index)? {
@@ -325,49 +300,7 @@ impl Arena<'_> {
                 self.optional_type(*ret)?
                     && self.module.closure_ids.contains_key(&ExprId(index as u32))
             }
-            ExprKind::Block(block) => {
-                for stmt in &block.stmts {
-                    if !self.span(stmt.span)? {
-                        return Ok(false);
-                    }
-                    match &stmt.kind {
-                        StmtKind::RejectedFunction(function) => {
-                            if !self.span(function.span)?
-                                || !self.name(&function.name)?
-                                || !self.generics(&function.generics)?
-                                || !self.params(&function.params)?
-                                || !self.optional_type(function.ret)?
-                                || !self.uses(function.uses.as_ref())?
-                                || !self.span(Span::new(function.sig_end, function.sig_end))?
-                            {
-                                return Ok(false);
-                            }
-                            for param in &function.params {
-                                if !self.pattern_before(pattern_bounds, param.pattern, index)? {
-                                    return Ok(false);
-                                }
-                            }
-                        }
-                        StmtKind::Let { target, ty, .. } => {
-                            if !self.pattern_before(pattern_bounds, *target, index)?
-                                || !self.optional_type(*ty)?
-                            {
-                                return Ok(false);
-                            }
-                        }
-                        StmtKind::Loop(LoopKind::Iter { pat, .. }) => {
-                            if !self.pattern_before(pattern_bounds, *pat, index)? {
-                                return Ok(false);
-                            }
-                        }
-                        StmtKind::Assign { .. }
-                        | StmtKind::Expr(_)
-                        | StmtKind::Assert { .. }
-                        | StmtKind::Loop(LoopKind::While { .. } | LoopKind::Infinite { .. }) => {}
-                    }
-                }
-                true
-            }
+            ExprKind::Block(block) => self.statements(block, index, pattern_bounds)?,
             ExprKind::Missing(_)
             | ExprKind::Hole
             | ExprKind::Break
@@ -391,6 +324,90 @@ impl Arena<'_> {
             | ExprKind::MapLit(_)
             | ExprKind::Tuple(_) => true,
         })
+    }
+
+    fn call(
+        &self,
+        kind: &ExprKind,
+        type_args: &[TypeId],
+        args: &[Arg],
+    ) -> Result<bool, CompilerError> {
+        if !self.types(type_args)? {
+            return Ok(false);
+        }
+        for arg in args {
+            if let Some(label) = &arg.label
+                && !self.name(label)?
+            {
+                return Ok(false);
+            }
+        }
+        if let ExprKind::MethodCall {
+            name,
+            access_span,
+            open_paren_span,
+            ..
+        } = kind
+        {
+            if !self.name(name)? {
+                return Ok(false);
+            }
+            for span in [access_span, open_paren_span].into_iter().flatten() {
+                if !self.span(*span)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn statements(
+        &self,
+        block: &Block,
+        index: usize,
+        pattern_bounds: &[Option<u32>],
+    ) -> Result<bool, CompilerError> {
+        for statement in &block.stmts {
+            if !self.span(statement.span)? {
+                return Ok(false);
+            }
+            match &statement.kind {
+                StmtKind::RejectedFunction(function) => {
+                    if !self.span(function.span)?
+                        || !self.name(&function.name)?
+                        || !self.generics(&function.generics)?
+                        || !self.params(&function.params)?
+                        || !self.optional_type(function.ret)?
+                        || !self.uses(function.uses.as_ref())?
+                        || !self.span(Span::new(function.sig_end, function.sig_end))?
+                    {
+                        return Ok(false);
+                    }
+                    for param in &function.params {
+                        if !self.pattern_before(pattern_bounds, param.pattern, index)? {
+                            return Ok(false);
+                        }
+                    }
+                }
+                StmtKind::Let { target, ty, .. } => {
+                    if !self.pattern_before(pattern_bounds, *target, index)?
+                        || !self.optional_type(*ty)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                StmtKind::Loop(LoopKind::Iter { pat, .. }) => {
+                    if !self.pattern_before(pattern_bounds, *pat, index)? {
+                        return Ok(false);
+                    }
+                }
+                StmtKind::Assign { .. }
+                | StmtKind::Expr(_)
+                | StmtKind::Assert { .. }
+                | StmtKind::Loop(LoopKind::While { .. } | LoopKind::Infinite { .. }) => {}
+            }
+        }
+        Ok(true)
     }
 
     fn pattern(&self, index: usize, pat: &Pat) -> Result<bool, CompilerError> {

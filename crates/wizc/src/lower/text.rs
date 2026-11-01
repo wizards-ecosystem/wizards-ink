@@ -1,6 +1,6 @@
-use crate::db::phase::scan;
-
-use super::*;
+use crate::ast::{Align, FmtKind, FormatSpec, MAX_FORMAT_COUNT};
+use crate::compiler_control::CompilerError;
+use crate::db::phase::{PhaseMeter, scan};
 
 struct Cursor<'text, 'meter, 'db> {
     text: &'text str,
@@ -22,16 +22,9 @@ impl Cursor<'_, '_, '_> {
     }
 }
 
-pub(super) fn digits(
-    meter: &PhaseMeter<'_>,
-    text: &str,
-    negative: bool,
-) -> Result<String, CompilerError> {
+pub(super) fn digits(meter: &PhaseMeter<'_>, text: &str) -> Result<String, CompilerError> {
     let mut output = String::new();
     let mut capacity = 0;
-    if negative {
-        meter.append_text(&mut output, &mut capacity, "-")?;
-    }
     let mut chars = Cursor {
         text,
         offset: 0,
@@ -193,20 +186,14 @@ pub(super) fn parse_format_spec(
         meter,
     };
     output.align = match chars.peek()? {
-        Some('<') => {
-            chars.next()?;
-            Some(Align::Left)
-        }
-        Some('>') => {
-            chars.next()?;
-            Some(Align::Right)
-        }
-        Some('^') => {
-            chars.next()?;
-            Some(Align::Center)
-        }
+        Some('<') => Some(Align::Left),
+        Some('>') => Some(Align::Right),
+        Some('^') => Some(Align::Center),
         _ => None,
     };
+    if output.align.is_some() {
+        chars.next()?;
+    }
     if chars.peek()? == Some('+') {
         output.plus = true;
         chars.next()?;
@@ -217,19 +204,16 @@ pub(super) fn parse_format_spec(
     }
     let width = count(&mut chars)?;
     if !width.is_empty() {
-        meter.work(width.len() as u64)?;
-        meter.work(1)?;
-        let Ok(value) = width.parse::<u32>() else {
-            return bad_format(meter, format_args!("width is too large"));
+        let parsed = bounded_count(
+            meter,
+            &width,
+            format_args!("width is too large"),
+            format_args!("width exceeds the maximum of {MAX_FORMAT_COUNT}"),
+        )?;
+        output.width = match parsed {
+            Ok(value) => Some(value),
+            Err(message) => return Ok(Err(message)),
         };
-        if value > MAX_FORMAT_COUNT {
-            meter.work(1)?;
-            return bad_format(
-                meter,
-                format_args!("width exceeds the maximum of {MAX_FORMAT_COUNT}"),
-            );
-        }
-        output.width = Some(value);
     } else if output.zero {
         return bad_format(
             meter,
@@ -249,19 +233,16 @@ pub(super) fn parse_format_spec(
                 format_args!("`.` must be followed by a precision, e.g. `{{price:.2}}`"),
             );
         }
-        meter.work(precision.len() as u64)?;
-        meter.work(1)?;
-        let Ok(value) = precision.parse::<u32>() else {
-            return bad_format(meter, format_args!("precision is too large"));
+        let parsed = bounded_count(
+            meter,
+            &precision,
+            format_args!("precision is too large"),
+            format_args!("precision exceeds the maximum of {MAX_FORMAT_COUNT}"),
+        )?;
+        output.precision = match parsed {
+            Ok(value) => Some(value),
+            Err(message) => return Ok(Err(message)),
         };
-        if value > MAX_FORMAT_COUNT {
-            meter.work(1)?;
-            return bad_format(
-                meter,
-                format_args!("precision exceeds the maximum of {MAX_FORMAT_COUNT}"),
-            );
-        }
-        output.precision = Some(value);
     }
     output.kind = match chars.next()? {
         None => None,
@@ -303,16 +284,34 @@ fn append_char(
 fn count(chars: &mut Cursor<'_, '_, '_>) -> Result<String, CompilerError> {
     let mut output = String::new();
     let mut capacity = 0;
-    while chars.peek()?.is_some_and(|c| c.is_ascii_digit()) {
+    while chars.peek()?.is_some_and(|digit| digit.is_ascii_digit()) {
         let c = chars.next()?.expect("a format count digit");
         append_char(chars.meter, &mut output, &mut capacity, c)?;
     }
     Ok(output)
 }
 
-fn bad_format(
+fn bounded_count(
+    meter: &PhaseMeter<'_>,
+    digits: &str,
+    too_large: std::fmt::Arguments<'_>,
+    past_maximum: std::fmt::Arguments<'_>,
+) -> Result<Result<u32, String>, CompilerError> {
+    meter.work(digits.len() as u64)?;
+    meter.work(1)?;
+    let Ok(value) = digits.parse::<u32>() else {
+        return bad_format(meter, too_large);
+    };
+    if value > MAX_FORMAT_COUNT {
+        meter.work(1)?;
+        return bad_format(meter, past_maximum);
+    }
+    Ok(Ok(value))
+}
+
+fn bad_format<T>(
     meter: &PhaseMeter<'_>,
     message: std::fmt::Arguments<'_>,
-) -> Result<Result<FormatSpec, String>, CompilerError> {
+) -> Result<Result<T, String>, CompilerError> {
     Ok(Err(meter.format_text(message)?))
 }

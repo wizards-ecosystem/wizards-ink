@@ -1,7 +1,19 @@
-use crate::syntax::token::Token;
-use crate::syntax::tree::is_trivia;
+use TokenKind as T;
 
-use super::*;
+use crate::ast::{
+    BinOp, ClosureId, Expr, ExprId, ExprKind, Item, Pat, PatId, PatKind, TypeId, TypeRef,
+    TypeRefKind,
+};
+use crate::compiler_control::CompilerError;
+use crate::db::phase::PhaseMeter;
+use crate::span::Span;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::lexer::Lexed;
+use crate::syntax::token::{Token, TokenKind};
+use crate::syntax::tree::is_trivia;
+use crate::syntax::tree::{Child, NodeId};
+
+use super::{Lowerer, binop};
 
 #[derive(Default)]
 pub(super) struct Capacities {
@@ -74,14 +86,14 @@ impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
         predicate: impl Fn(NodeKind) -> bool,
     ) -> Result<Vec<NodeId>, CompilerError> {
         let mut children = self.children(node)?;
-        let mut result = Vec::new();
+        let mut nodes = Vec::new();
         let mut capacity = 0;
         while let Some(child) = children.next_node()? {
             if predicate(self.kind(child)?) {
-                push(self.meter, &mut result, &mut capacity, child)?;
+                push(self.meter, &mut nodes, &mut capacity, child)?;
             }
         }
-        Ok(result)
+        Ok(nodes)
     }
 
     pub(super) fn node_of(
@@ -89,9 +101,17 @@ impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
         node: NodeId,
         kind: NodeKind,
     ) -> Result<Option<NodeId>, CompilerError> {
+        self.first_node(node, |child| child == kind)
+    }
+
+    pub(super) fn first_node(
+        &self,
+        node: NodeId,
+        predicate: impl Fn(NodeKind) -> bool,
+    ) -> Result<Option<NodeId>, CompilerError> {
         let mut children = self.children(node)?;
         while let Some(child) = children.next_node()? {
-            if self.kind(child)? == kind {
+            if predicate(self.kind(child)?) {
                 return Ok(Some(child));
             }
         }
@@ -245,13 +265,13 @@ pub(super) fn collect<T>(
     meter: &PhaseMeter<'_>,
     values: impl IntoIterator<Item = T>,
 ) -> Result<Vec<T>, CompilerError> {
-    let mut result = Vec::new();
+    let mut collected = Vec::new();
     let mut capacity = 0;
     for value in values {
         meter.work(1)?;
-        push(meter, &mut result, &mut capacity, value)?;
+        push(meter, &mut collected, &mut capacity, value)?;
     }
-    Ok(result)
+    Ok(collected)
 }
 
 pub(super) fn push<T>(
@@ -278,9 +298,9 @@ pub(super) fn split<T>(
         .len()
         .checked_sub(start)
         .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-    let mut result = Vec::new();
-    meter.reserve_vec(&mut result, &mut 0, count)?;
+    let mut tail = Vec::new();
+    meter.reserve_vec(&mut tail, &mut 0, count)?;
     meter.work(count as u64)?;
-    result.extend(values.drain(start..));
-    Ok(result)
+    tail.extend(values.drain(start..));
+    Ok(tail)
 }

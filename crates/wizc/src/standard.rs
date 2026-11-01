@@ -1,7 +1,5 @@
-//! The standard sources compiled into the compiler: the prelude and the
-//! standard modules written in Wizzy. Each one is loaded through the ordinary
-//! source boundary, so it is analyzed, budgeted, cancelled and checked like a
-//! file ([docs/design/compiler-architecture.md]).
+//! The standard sources compiled into the compiler: the prelude and the standard modules written in Wizzy.
+//! Each is loaded through the ordinary source boundary, and so checked like a file ([docs/design/compiler-architecture.md]).
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, text_eq};
@@ -23,15 +21,13 @@ static SOURCES: [&StandardSource; 2] = [&PRELUDE_SOURCE, &JSON];
 
 #[derive(Debug)]
 pub(crate) struct StandardSource {
-    /// The module's name, which an import writes after `std.` for a standard
-    /// module: `std.json`.
+    /// The module's name, which an import writes after `std.` for a standard module: `std.json`.
     pub(crate) name: &'static str,
     /// The path its diagnostics name.
     pub(crate) path: &'static str,
     pub(crate) text: &'static str,
 }
 
-/// The standard source named `name`.
 pub(crate) fn named(
     budget: &(impl Budget + ?Sized),
     name: &str,
@@ -44,8 +40,7 @@ pub(crate) fn named(
     Ok(None)
 }
 
-/// The standard module `import std.<module>` names, when it is written in
-/// Wizzy rather than built into the compiler.
+/// The standard module `import std.<module>` names, when it is written in Wizzy.
 pub(crate) fn imported(
     budget: &(impl Budget + ?Sized),
     module: &str,

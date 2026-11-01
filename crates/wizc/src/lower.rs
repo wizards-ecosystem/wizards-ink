@@ -13,18 +13,17 @@ pub use public::{lower, lower_with_request};
 use NodeKind as N;
 use TokenKind as T;
 
-use crate::ast::*;
+use crate::ast::{BinOp, ExprId, ExprKind, ItemId, Module, Name, StrPart};
 use crate::compiler_control::CompilerError;
 use crate::db::phase::{PhaseMeter, scan};
 use crate::diagnostics::Diagnostic;
-use crate::numeric::{Exact, LiteralFault};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
-use crate::syntax::tree::{Child, NodeId, SyntaxTree};
+use crate::syntax::tree::{NodeId, SyntaxTree};
 
-use build::{collect, push};
+use build::push;
 
 #[derive(Debug)]
 pub struct Lowered {
@@ -43,7 +42,6 @@ struct Lowerer<'source, 'meter, 'db> {
     next_closure: u32,
     pending: Vec<walk::Step>,
     completed: Vec<walk::Built>,
-    /// Whether the module imports `std.json`, so its types derive codecs.
     imports_json: bool,
     #[cfg(test)]
     copied_children_storage: Option<u64>,
@@ -80,8 +78,7 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
         })
     }
 
-    /// The same lowering, continued over another text: the module, its
-    /// diagnostics and what their storage has reserved carry over.
+    /// The same lowering over another text: the module, its diagnostics and their reserved storage carry over.
     fn resume<'text>(
         self,
         source: &'text str,
@@ -114,24 +111,13 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     }
 
     fn docs(&self, node: NodeId) -> Result<String, CompilerError> {
-        let start = self.span(node)?.start;
-        let mut left = 0;
-        let mut right = self.lexed.tokens.len();
-        while left < right {
-            self.meter.work(1)?;
-            let middle = left + (right - left) / 2;
-            if self.lexed.tokens[middle].span.start < start {
-                left = middle + 1;
-            } else {
-                right = middle;
-            }
-        }
-        if left >= self.lexed.tokens.len() {
+        let first = self.first_token_at(self.span(node)?.start)?;
+        if first >= self.lexed.tokens.len() {
             return Ok(String::new());
         }
         let mut lines = Vec::new();
         let mut capacity = 0;
-        let mut index = left;
+        let mut index = first;
         let mut newlines = 0;
         while index > 0 {
             index -= 1;
@@ -147,20 +133,7 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
                 }
                 T::DocComment => {
                     newlines = 0;
-                    let mut text = token.span.text(self.source);
-                    while !text.is_empty() {
-                        self.meter.work(1)?;
-                        if !matches!(text.as_bytes()[text.len() - 1], b'\r' | b'\n') {
-                            break;
-                        }
-                        text = &text[..text.len() - 1];
-                    }
-                    if scan::starts_with(self.meter, text, "///")? {
-                        text = &text[3..];
-                    }
-                    if scan::starts_with(self.meter, text, " ")? {
-                        text = &text[1..];
-                    }
+                    let text = self.doc_line(token)?;
                     push(self.meter, &mut lines, &mut capacity, text)?;
                 }
                 _ => break,
@@ -180,7 +153,53 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
         Ok(output)
     }
 
-    fn name(&self, token: crate::syntax::token::Token) -> Result<Name, CompilerError> {
+    fn first_token_at(&self, start: u32) -> Result<usize, CompilerError> {
+        let mut left = 0;
+        let mut right = self.lexed.tokens.len();
+        while left < right {
+            self.meter.work(1)?;
+            let middle = left + (right - left) / 2;
+            if self.lexed.tokens[middle].span.start < start {
+                left = middle + 1;
+            } else {
+                right = middle;
+            }
+        }
+        Ok(left)
+    }
+
+    fn doc_line(&self, token: Token) -> Result<&'source str, CompilerError> {
+        let mut text = token.span.text(self.source);
+        while !text.is_empty() {
+            self.meter.work(1)?;
+            if !matches!(text.as_bytes()[text.len() - 1], b'\r' | b'\n') {
+                break;
+            }
+            text = &text[..text.len() - 1];
+        }
+        if scan::starts_with(self.meter, text, "///")? {
+            text = &text[3..];
+        }
+        if scan::starts_with(self.meter, text, " ")? {
+            text = &text[1..];
+        }
+        Ok(text)
+    }
+
+    fn spelled(&self, text: &str, word: &str) -> Result<bool, CompilerError> {
+        Ok(text.len() == word.len() && scan::starts_with(self.meter, text, word)?)
+    }
+
+    fn string_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
+        Ok(self
+            .nodes(node, |kind| {
+                matches!(kind, N::StringExpr | N::RejectedStringExpr)
+            })?
+            .first()
+            .copied())
+    }
+
+    fn name(&self, token: Token) -> Result<Name, CompilerError> {
         self.meter.nodes(1)?;
         Ok(Name {
             text: self.meter.copy_text(token.span.text(self.source))?,
@@ -230,10 +249,7 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
         Ok(self.token_of(node, kind)?.is_some())
     }
 
-    fn item_declaration(
-        &self,
-        node: NodeId,
-    ) -> Result<Option<crate::syntax::token::Token>, CompilerError> {
+    fn item_declaration(&self, node: NodeId) -> Result<Option<Token>, CompilerError> {
         let kind = self.kind(node)?;
         self.find_token(node, |token| match kind {
             N::StructItem => matches!(token.kind, T::Struct | T::Resource),
@@ -259,18 +275,9 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     }
 
     fn expr_after(&self, node: NodeId, marker: TokenKind) -> Result<Option<NodeId>, CompilerError> {
-        self.expr_after_offset(
-            node,
-            self.token_of(node, marker)?.map(|token| token.span.end),
-        )
-    }
-
-    fn expr_after_offset(
-        &self,
-        node: NodeId,
-        at: Option<u32>,
-    ) -> Result<Option<NodeId>, CompilerError> {
-        let at = at.unwrap_or(0);
+        let at = self
+            .token_of(node, marker)?
+            .map_or(0, |token| token.span.end);
         let mut children = self.children(node)?;
         while let Some(child) = children.next_node()? {
             if is_expr_kind(self.kind(child)?) && self.span(child)?.start >= at {
@@ -285,23 +292,11 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     }
 
     fn type_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
-        let mut children = self.children(node)?;
-        while let Some(child) = children.next_node()? {
-            if is_type_kind(self.kind(child)?) {
-                return Ok(Some(child));
-            }
-        }
-        Ok(None)
+        self.first_node(node, is_type_kind)
     }
 
     fn pat_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
-        let mut children = self.children(node)?;
-        while let Some(child) = children.next_node()? {
-            if is_pat_kind(self.kind(child)?) {
-                return Ok(Some(child));
-            }
-        }
-        Ok(None)
+        self.first_node(node, is_pat_kind)
     }
 
     fn missing_expr(&mut self, span: Span) -> Result<ExprId, CompilerError> {
@@ -319,37 +314,11 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     }
 
     fn lower_expr(&mut self, node: NodeId) -> Result<ExprId, CompilerError> {
-        Ok(self
-            .walk(walk::Input::new(
-                self.meter,
-                walk::Role::Expr,
-                Some(node),
-                self.span(node)?,
-            )?)?
-            .expr())
-    }
-
-    #[cfg(test)]
-    fn lower_pat(&mut self, node: NodeId) -> Result<PatId, CompilerError> {
-        Ok(self
-            .walk(walk::Input::new(
-                self.meter,
-                walk::Role::Pat,
-                Some(node),
-                self.span(node)?,
-            )?)?
-            .pat())
+        Ok(self.walk_node(walk::Role::Expr, node)?.expr())
     }
 
     fn string_parts(&mut self, node: NodeId) -> Result<Vec<StrPart>, CompilerError> {
-        Ok(self
-            .walk(walk::Input::new(
-                self.meter,
-                walk::Role::StringParts,
-                Some(node),
-                self.span(node)?,
-            )?)?
-            .parts())
+        Ok(self.walk_node(walk::Role::StringParts, node)?.parts())
     }
 
     fn multiline_string_indent(&self, node: NodeId) -> Result<Option<String>, CompilerError> {
@@ -385,6 +354,7 @@ pub(crate) fn lower_with_meter(
     })
 }
 
+// An error tree stays one of the pieces: dropping it turns `f(a, x)` into a call with one argument ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
 fn is_expr_kind(kind: NodeKind) -> bool {
     matches!(
         kind,
@@ -413,35 +383,23 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::BreakStmt
             | N::ContinueStmt
             | N::ReturnStmt
-            // An expression the parser could not read is a mark, not an
-            // absence: dropping it turns `[x]` into `[]` and `f(a, x)` into a
-            // call with one argument, and the reader is then told about a
-            // mistake they did not make
-            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
             | N::ErrorTree
     )
 }
 
+// As in `is_expr_kind`: `List<...>` keeps its unreadable type argument, so it reports no arity error.
 fn is_type_kind(kind: NodeKind) -> bool {
-    // A type the parser could not read is still a type argument. Dropping it
-    // left `List<...>` looking like it was written with none, so one refusal
-    // came back as an arity error about a type nobody wrote.
     matches!(
         kind,
         N::PathType | N::TupleType | N::FnType | N::OptionalType | N::ErrorTree
     )
 }
 
+// As in `is_expr_kind`: `(1.5, b)` stays a two-element tuple pattern.
 fn is_pat_kind(kind: NodeKind) -> bool {
     matches!(
         kind,
-        N::PathPat | N::TuplePat | N::LiteralPat | N::RangePat | N::OrPat
-        // As for expressions and types: a pattern the parser could not read is
-        // still one of the pieces. Dropping it made `(1.5, b)` a one-element
-        // tuple pattern, so the author was told their two-element pattern takes
-        // one piece apart: a mistake they had not made, on top of the one they
-        // had ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
-        | N::ErrorTree
+        N::PathPat | N::TuplePat | N::LiteralPat | N::RangePat | N::OrPat | N::ErrorTree
     )
 }
 
