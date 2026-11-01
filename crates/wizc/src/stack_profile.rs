@@ -32,6 +32,14 @@ pub struct Report {
     pub sites: BTreeMap<&'static str, Site>,
 }
 
+pub fn require_default_stack_environment()
+-> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
+    if std::env::var_os("RUST_MIN_STACK").is_some() {
+        return Err("ordinary-stack measurements require RUST_MIN_STACK to be absent".into());
+    }
+    Ok(())
+}
+
 struct Active {
     baseline: usize,
     report: Report,
@@ -49,7 +57,7 @@ impl Drop for Guard {
     }
 }
 
-/// Records a named checkpoint only in the innermost measurement on this thread.
+/// A named checkpoint, recorded only in the innermost measurement on this thread.
 pub fn sample(site: &'static str) {
     let address = marker_address();
     ACTIVE.with_borrow_mut(|active| {
@@ -77,7 +85,7 @@ pub fn sample(site: &'static str) {
     });
 }
 
-/// Measures synchronous ordinary calls without changing their thread or stack.
+/// A measurement of synchronous ordinary calls, without changing their thread or stack.
 /// Nested measurements are isolated; unwinding restores the preceding measurement.
 pub fn measure<T>(label: impl Into<String>, run: impl FnOnce() -> T) -> (T, Report) {
     let baseline = marker_address();

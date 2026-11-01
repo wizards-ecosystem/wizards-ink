@@ -1,18 +1,8 @@
-pub fn require_default_stack_environment()
--> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-    if std::env::var_os("RUST_MIN_STACK").is_some() {
-        return Err("ordinary-stack measurements require RUST_MIN_STACK to be absent".into());
-    }
-    Ok(())
-}
-
 pub fn write(
-    main: Vec<super::Report>,
-    spawned: Vec<super::Report>,
+    output: &std::path::Path,
+    main: &[super::Report],
+    spawned: &[super::Report],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-    let output = std::env::args_os()
-        .nth(1)
-        .ok_or("expected JSON output path")?;
     let document = serde_json::json!({
         "schema_version": 1,
         "metric": super::METRIC,
