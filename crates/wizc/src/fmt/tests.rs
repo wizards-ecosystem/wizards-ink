@@ -788,4 +788,12 @@ fn a_comment_after_a_clause_that_ends_on_one_keeps_its_own_line() {
         idempotent("fn f() uses io, // a\n    fs.read // b\n{\n    let x = 1\n}\n"),
         "fn f()\n    uses fs.read, io // a\n// b\n{\n    let x = 1\n}\n"
     );
+    assert_eq!(
+        idempotent("fn f() uses io, // a\n    // b\n    fs.read {\n    let x = 1\n}\n"),
+        "fn f()\n    uses fs.read, io // a\n// b\n{\n    let x = 1\n}\n"
+    );
+    assert_eq!(
+        idempotent("interface I {\n    fn f() uses a, // x\n    // y\n    b\n    fn g()\n}\n"),
+        "interface I {\n    fn f()\n        uses a, b // x\n    // y\n    fn g()\n}\n"
+    );
 }

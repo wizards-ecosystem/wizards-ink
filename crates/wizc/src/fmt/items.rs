@@ -1,3 +1,5 @@
+use std::vec::IntoIter;
+
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::append_text;
 use crate::syntax::kind::NodeKind as N;
@@ -121,8 +123,11 @@ impl Builder<'_> {
     }
 
     /// Effects are sorted, so `wzi fmt` and `wzi fix` spell one set alike (docs/design/effects.md).
-    /// The clause, and whether it ends on a comment, which nothing may follow on its line.
-    pub(super) fn uses_clause(&mut self, node: NodeId) -> Result<(DocId, bool), CompilerError> {
+    /// The clause, and when it ends on a comment, the row's other comments, which go below it.
+    pub(super) fn uses_clause(
+        &mut self,
+        node: NodeId,
+    ) -> Result<(DocId, Option<IntoIter<String>>), CompilerError> {
         // A row in a function type keeps its parentheses: they tell its comma from a parameter's.
         let parenthesised = self.has_token(node, T::LParen)?;
         let mut parts = Buffer::new();
@@ -143,20 +148,33 @@ impl Builder<'_> {
         }
         sort_paths(self.budget, &mut paths)?;
         let mut row = self.effect_row(&paths)?;
-        let mut ends_on_comment = false;
-        // A comment in the row goes last: among the paths it would swallow one, and past the `)`
-        // whatever follows the type, so only a bare row, which ends its line, puts it outside.
+        let mut below = None;
+        // A comment among the paths would swallow one. A `)` can have more of its line after it,
+        // so a comment goes inside; a bare row ends its line, so one goes after and the rest below.
         if parenthesised {
-            self.push_stray_comments(stray, &mut row)?;
+            for (index, comment) in stray.into_iter().enumerate() {
+                self.budget.work(1)?;
+                let lead = if index == 0 {
+                    self.arena.soft_space()?
+                } else {
+                    self.arena.hardline()?
+                };
+                self.push_row_comment(lead, comment, &mut row)?;
+            }
             let row = self.parenthesised_row(row)?;
             parts.push(self.budget, row)?;
         } else {
             let row = self.bare_row(row)?;
             parts.push(self.budget, row)?;
-            ends_on_comment = !stray.is_empty();
-            self.push_stray_comments(stray, &mut parts)?;
+            let mut stray = stray.into_iter();
+            if let Some(comment) = stray.next() {
+                self.budget.work(1)?;
+                let lead = self.arena.soft_space()?;
+                self.push_row_comment(lead, comment, &mut parts)?;
+                below = Some(stray);
+            }
         }
-        Ok((self.arena.concat(parts)?, ends_on_comment))
+        Ok((self.arena.concat(parts)?, below))
     }
 
     /// `T`, or `T: Ord + Hash`, or `I: Iterator<Int>`.
@@ -403,12 +421,26 @@ impl Builder<'_> {
     ) -> Result<DocId, CompilerError> {
         // A comment on the signature's line stays about the signature, not the effects.
         let same_line = self.trailing_comment_or_nil()?;
-        let (uses, ends_on_comment) = self.uses_clause(clause)?;
+        let (uses, stray_below) = self.uses_clause(clause)?;
         // A comment after the clause joins the header, wherever a newline put it.
-        let (trailing, below) = match self.trailing_comment_before_break()? {
-            Some(comment) if ends_on_comment => (self.arena.nil()?, Some(comment)),
-            Some(comment) => (comment, None),
-            None => (self.arena.nil()?, None),
+        let trailing = self.trailing_comment_before_break()?;
+        let mut below = Buffer::new();
+        let trailing = match (stray_below, trailing) {
+            (Some(stray), trailing) => {
+                for comment in stray {
+                    self.budget.work(1)?;
+                    let lead = self.arena.hardline()?;
+                    self.push_row_comment(lead, comment, &mut below)?;
+                }
+                if let Some(comment) = trailing {
+                    let line_end = self.arena.hardline()?;
+                    below.push(self.budget, line_end)?;
+                    below.push(self.budget, comment)?;
+                }
+                self.arena.nil()?
+            }
+            (None, Some(comment)) => comment,
+            (None, None) => self.arena.nil()?,
         };
         let line = self.arena.line()?;
         let inner = self.concat([line, uses, trailing])?;
@@ -419,12 +451,11 @@ impl Builder<'_> {
         } else {
             self.arena.nil()?
         };
-        let tail = match below {
-            Some(comment) => {
-                let line_end = self.arena.hardline()?;
-                self.concat([line_end, comment, tail])?
-            }
-            None => tail,
+        let tail = if below.is_empty() {
+            tail
+        } else {
+            below.push(self.budget, tail)?;
+            self.arena.concat(below)?
         };
         let group = self.concat([signature, same_line, inner, tail])?;
         self.arena.group(group)
@@ -487,25 +518,17 @@ impl Builder<'_> {
         Ok(row)
     }
 
-    fn push_stray_comments(
+    fn push_row_comment(
         &mut self,
-        stray: Buffer<String>,
+        lead: DocId,
+        comment: String,
         parts: &mut Buffer<DocId>,
     ) -> Result<(), CompilerError> {
-        for (index, comment) in stray.into_iter().enumerate() {
-            self.budget.work(1)?;
-            let lead = if index == 0 {
-                self.arena.soft_space()?
-            } else {
-                self.arena.hardline()?
-            };
-            let text = self.arena.text(comment)?;
-            parts.push(self.budget, lead)?;
-            parts.push(self.budget, text)?;
-            let line_break = self.arena.break_parent()?;
-            parts.push(self.budget, line_break)?;
-        }
-        Ok(())
+        let text = self.arena.text(comment)?;
+        parts.push(self.budget, lead)?;
+        parts.push(self.budget, text)?;
+        let line_break = self.arena.break_parent()?;
+        parts.push(self.budget, line_break)
     }
 
     fn generic_params(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
