@@ -4,10 +4,10 @@ pub(super) fn normalize_line_endings(budget: &dyn Budget, text: &str) -> FResult
     let mut output = String::new();
     let mut capacity = 0;
     let mut offset = 0;
-    while let Some(c) = scan::character(budget, text, offset)? {
+    while let Some(character) = scan::character(budget, text, offset)? {
         let start = offset;
-        offset += c.len_utf8();
-        if c == '\r' {
+        offset += character.len_utf8();
+        if character == '\r' {
             if scan::starts_with(budget, &text[offset..], "\n")? {
                 offset += 1;
             }
@@ -23,10 +23,10 @@ pub(super) fn flatten(budget: &dyn Budget, rendered: &str) -> FResult<String> {
     let mut output = String::new();
     let mut capacity = 0;
     let mut offset = 0;
-    while let Some(c) = scan::character(budget, rendered, offset)? {
+    while let Some(character) = scan::character(budget, rendered, offset)? {
         let start = offset;
-        offset += c.len_utf8();
-        if c == '\n' {
+        offset += character.len_utf8();
+        if character == '\n' {
             while scan::starts_with(budget, &rendered[offset..], " ")? {
                 offset += 1;
             }

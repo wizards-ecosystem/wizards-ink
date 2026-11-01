@@ -54,7 +54,7 @@ pub(super) enum Flat {
 }
 
 pub(super) struct ListState {
-    pub(super) delims: Delims,
+    pub(super) delimiters: Delimiters,
     pub(super) elements: std::iter::Enumerate<std::vec::IntoIter<NodeId>>,
     pub(super) emit: Emit,
     pub(super) last: usize,
@@ -125,7 +125,7 @@ impl<'meter> Builder<'meter> {
 
     pub(super) fn walk_list(
         &mut self,
-        delims: Delims,
+        delimiters: Delimiters,
         elements: &[NodeId],
         emit: Emit,
         group: bool,
@@ -134,7 +134,7 @@ impl<'meter> Builder<'meter> {
             let boundary = self.pending.len();
             let results = self.completed.len();
             let elements = Buffer::from_iter(self.meter, elements.iter().copied())?;
-            self.later(move |this| this.emit_list(delims, elements, emit, group))?;
+            self.later(move |this| this.emit_list(delimiters, elements, emit, group))?;
             self.drive(boundary)?;
             debug_assert_eq!(self.completed.len(), results + 1);
             self.take_doc()?
@@ -272,7 +272,7 @@ impl<'meter> Builder<'meter> {
             Emit::Type => self.emit_type(node)?,
             Emit::Pattern => self.emit_pattern(node)?,
             Emit::Block(inline, tail, group) => self.emit_block(node, inline, tail, group)?,
-            Emit::Stmt(tail) => self.emit_stmt(node, tail)?,
+            Emit::Stmt(tail) => self.emit_statement(node, tail)?,
             Emit::Param => self.flat(
                 node,
                 Flat::Param {
@@ -329,7 +329,7 @@ impl<'meter> Builder<'meter> {
             self.meter.work(1)?;
             let kid = kids.next().expect("a formatter work item");
             match kid {
-                Kid::Tok(index) => {
+                Kid::Token(index) => {
                     let kind = self.kind(index);
                     let (before, after, skip) = match &mut style {
                         Flat::Spaced(_) => (false, true, false),
@@ -372,7 +372,7 @@ impl<'meter> Builder<'meter> {
                         if skip {
                             self.skip(index)?
                         } else {
-                            self.tok(index)?
+                            self.token(index)?
                         },
                     )?;
                     if skip {

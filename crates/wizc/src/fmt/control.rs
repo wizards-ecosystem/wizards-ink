@@ -7,14 +7,14 @@ impl Builder<'_> {
             || self
                 .kids(node)?
                 .find_map(self.meter, |kid| {
-                    matches!(kid, Kid::Tok(index) if self.kind(*index) == T::Else).then_some(())
+                    matches!(kid, Kid::Token(index) if self.kind(*index) == T::Else).then_some(())
                 })?
                 .is_none();
         self.flat(node, Flat::If { statement, group })?;
         Ok(())
     }
 
-    pub(super) fn emit_stmt(&mut self, node: NodeId, tail: bool) -> FResult<()> {
+    pub(super) fn emit_statement(&mut self, node: NodeId, tail: bool) -> FResult<()> {
         match self.tree.kind(node) {
             K::LetStmt => self.flat(node, Flat::Let(false))?,
             K::AssignStmt => self.flat(node, Flat::Assign(false))?,
@@ -62,12 +62,12 @@ impl Builder<'_> {
             self.meter.work(1)?;
             let (index, kid) = state.kids.next().expect("a formatter work item");
             match kid {
-                Kid::Tok(token) => {
+                Kid::Token(token) => {
                     if matches!(self.kind(token), T::In | T::Inout | T::Amp) {
                         state.parts.push(self.meter, self.arena.text(" ")?)?;
                         state.flush_next = self.kind(token) == T::Amp;
                     }
-                    state.parts.push(self.meter, self.tok(token)?)?;
+                    state.parts.push(self.meter, self.token(token)?)?;
                 }
                 Kid::Node(child) => {
                     if Some(index) == state.last_block {
@@ -130,14 +130,14 @@ impl Builder<'_> {
             self.meter.work(1)?;
             let kid = kids.next().expect("a formatter work item");
             match kid {
-                Kid::Tok(index) => match self.kind(index) {
+                Kid::Token(index) => match self.kind(index) {
                     T::LBrace => {
                         head.push(self.meter, self.arena.text(" ")?)?;
-                        head.push(self.meter, self.tok(index)?)?;
+                        head.push(self.meter, self.token(index)?)?;
                     }
                     T::RBrace => close = Some(index),
                     T::Comma => {}
-                    _ => head.push(self.meter, self.tok(index)?)?,
+                    _ => head.push(self.meter, self.token(index)?)?,
                 },
                 Kid::Node(node) if self.tree.kind(node) == K::MatchArm => {
                     arms.push(self.meter, node)?
@@ -225,9 +225,9 @@ impl Builder<'_> {
             self.meter.work(1)?;
             let kid = kids.next().expect("a formatter work item");
             match kid {
-                Kid::Tok(index) => {
+                Kid::Token(index) => {
                     head.push(self.meter, self.arena.text(" ")?)?;
-                    head.push(self.meter, self.tok(index)?)?;
+                    head.push(self.meter, self.token(index)?)?;
                     arrow = true;
                 }
                 Kid::Node(node) if arrow => body = Some(node),

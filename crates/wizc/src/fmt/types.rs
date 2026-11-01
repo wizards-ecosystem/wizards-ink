@@ -30,7 +30,7 @@ impl Builder<'_> {
                     let head = self
                         .kids(node)?
                         .find_map(self.meter, |kid| match kid {
-                            Kid::Tok(index) => Some(*index),
+                            Kid::Token(index) => Some(*index),
                             Kid::Node(_) => None,
                         })?
                         .expect("Option path has a name");
@@ -64,7 +64,7 @@ impl Builder<'_> {
                     return Ok(());
                 };
                 let Some(question) = self.kids(node)?.find_map(self.meter, |kid| match kid {
-                    Kid::Tok(index) if self.kind(*index) == T::Question => Some(*index),
+                    Kid::Token(index) if self.kind(*index) == T::Question => Some(*index),
                     _ => None,
                 })?
                 else {
@@ -88,7 +88,7 @@ impl Builder<'_> {
                             [open, inner, before_close, close],
                         )?)?;
                     } else {
-                        let question = this.tok(question)?;
+                        let question = this.token(question)?;
                         this.complete_parts(Buffer::from_iter(this.meter, [inner, question])?)?;
                     };
                     Ok(())
@@ -109,7 +109,7 @@ impl Builder<'_> {
         for kid in self.kids(node)? {
             self.meter.work(1)?;
             match kid {
-                Kid::Tok(index) => parts.push(self.meter, self.tok(index)?)?,
+                Kid::Token(index) => parts.push(self.meter, self.token(index)?)?,
                 Kid::Node(node) => args = Some(node),
             }
         }
@@ -133,12 +133,12 @@ impl Builder<'_> {
         let mut arrow = None;
         let mut keyword = None;
         let mut params = Buffer::new();
-        let mut ret = None;
+        let mut return_type = None;
         let mut row = None;
         for kid in self.kids(node)? {
             self.meter.work(1)?;
             match kid {
-                Kid::Tok(index) => match self.kind(index) {
+                Kid::Token(index) => match self.kind(index) {
                     T::Fn => keyword = Some(index),
                     T::LParen => open = Some(index),
                     T::RParen => close = Some(index),
@@ -148,7 +148,7 @@ impl Builder<'_> {
                 Kid::Node(node) if self.tree.kind(node) == K::UsesClause => row = Some(node),
                 Kid::Node(node) => {
                     if arrow.is_some() {
-                        ret = Some(node);
+                        return_type = Some(node);
                     } else {
                         params.push(self.meter, node)?;
                     }
@@ -157,17 +157,17 @@ impl Builder<'_> {
         }
         let mut parts = Buffer::new();
         if let Some(keyword) = keyword {
-            parts.push(self.meter, self.tok(keyword)?)?;
+            parts.push(self.meter, self.token(keyword)?)?;
         }
         self.later(move |this| {
             parts.push(this.meter, this.take_doc()?)?;
             if let Some(arrow) = arrow {
                 parts.push(this.meter, this.arena.text(" ")?)?;
-                parts.push(this.meter, this.tok(arrow)?)?;
+                parts.push(this.meter, this.token(arrow)?)?;
                 parts.push(this.meter, this.arena.text(" ")?)?;
             }
             this.later(move |this| {
-                if ret.is_some() {
+                if return_type.is_some() {
                     parts.push(this.meter, this.take_doc()?)?;
                 }
                 if let Some(row) = row {
@@ -177,12 +177,12 @@ impl Builder<'_> {
                 this.complete_parts(parts)?;
                 Ok(())
             })?;
-            if let Some(ret) = ret {
-                this.emit(ret, Emit::Type)?;
+            if let Some(return_type) = return_type {
+                this.emit(return_type, Emit::Type)?;
             };
             Ok(())
         })?;
-        self.emit_list(Delims::parens(open, close), params, Emit::Type, true)?;
+        self.emit_list(Delimiters::parens(open, close), params, Emit::Type, true)?;
         Ok(())
     }
 }

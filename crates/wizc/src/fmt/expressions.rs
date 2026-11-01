@@ -52,10 +52,10 @@ impl Builder<'_> {
             self.meter.work(1)?;
             let kid = kids.next().expect("a formatter work item");
             match kid {
-                Kid::Tok(index) => match self.kind(index) {
+                Kid::Token(index) => match self.kind(index) {
                     T::RParen => close = Some(index),
-                    T::LParen if inner.is_empty() => open = self.tok(index)?,
-                    _ => inner.push(self.meter, self.tok(index)?)?,
+                    T::LParen if inner.is_empty() => open = self.token(index)?,
+                    _ => inner.push(self.meter, self.token(index)?)?,
                 },
                 Kid::Node(child) => {
                     self.later(move |this| {
@@ -85,29 +85,29 @@ impl Builder<'_> {
     }
 
     pub(super) fn emit_binary(&mut self, node: NodeId) -> FResult<()> {
-        let mut lhs = None;
+        let mut left = None;
         let mut operator = Buffer::new();
-        let mut rhs = None;
+        let mut right = None;
         for kid in self.kids(node)? {
             self.meter.work(1)?;
             match kid {
-                Kid::Node(node) if lhs.is_none() => lhs = Some(node),
-                Kid::Node(node) => rhs = Some(node),
-                Kid::Tok(index) => operator.push(self.meter, index)?,
+                Kid::Node(node) if left.is_none() => left = Some(node),
+                Kid::Node(node) => right = Some(node),
+                Kid::Token(index) => operator.push(self.meter, index)?,
             }
         }
         self.later(move |this| {
             let mut head = Buffer::new();
-            if lhs.is_some() {
+            if left.is_some() {
                 head.push(this.meter, this.take_doc()?)?;
             }
             let mut docs = Buffer::new();
             for index in operator {
                 this.meter.work(1)?;
-                docs.push(this.meter, this.tok(index)?)?;
+                docs.push(this.meter, this.token(index)?)?;
             }
             let operator = docs;
-            let Some(rhs) = rhs else {
+            let Some(right) = right else {
                 for doc in operator {
                     this.meter.work(1)?;
                     head.push(this.meter, this.arena.text(" ")?)?;
@@ -132,11 +132,11 @@ impl Builder<'_> {
                 this.complete(doc)?;
                 Ok(())
             })?;
-            this.emit(rhs, Emit::Expr(false))?;
+            this.emit(right, Emit::Expr(false))?;
             Ok(())
         })?;
-        if let Some(lhs) = lhs {
-            self.emit(lhs, Emit::Expr(false))?;
+        if let Some(left) = left {
+            self.emit(left, Emit::Expr(false))?;
         };
         Ok(())
     }
@@ -241,11 +241,11 @@ impl Builder<'_> {
             self.meter.work(1)?;
             let kid = state.kids.next().expect("a formatter work item");
             match kid {
-                Kid::Tok(index) => {
+                Kid::Token(index) => {
                     if matches!(self.kind(index), T::Dot | T::QuestionDot) {
                         state.dot = true;
                         let leading = self.gap_doc(index)?;
-                        let token = self.tok(index)?;
+                        let token = self.token(index)?;
                         state.pending_dot = Some((leading, token));
                         continue;
                     }
@@ -253,7 +253,7 @@ impl Builder<'_> {
                         let between = self.gap_doc(index)?;
                         state.parts.extend(self.meter, [leading, between, dot])?;
                     }
-                    state.parts.push(self.meter, self.tok(index)?)?;
+                    state.parts.push(self.meter, self.token(index)?)?;
                 }
                 Kid::Node(child) => {
                     if let Some((leading, dot)) = state.pending_dot.take() {
@@ -292,7 +292,7 @@ impl Builder<'_> {
     }
 
     pub(super) fn emit_string(&mut self, node: NodeId) -> FResult<()> {
-        if let (Some(first), Some(last)) = (self.first_tok(node)?, self.last_tok(node)?) {
+        if let (Some(first), Some(last)) = (self.first_token(node)?, self.last_token(node)?) {
             let opening = self.token_text(first);
             let multiline = self.kind(first) == T::StringOpen
                 && opening.len() >= 3

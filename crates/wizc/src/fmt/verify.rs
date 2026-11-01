@@ -135,9 +135,9 @@ fn shapes_equal(budget: &dyn Budget, left: &[(K, String)], right: &[(K, String)]
     if left.len() != right.len() {
         return Ok(false);
     }
-    for ((lk, lt), (rk, rt)) in left.iter().zip(right) {
+    for ((left_kind, left_text), (right_kind, right_text)) in left.iter().zip(right) {
         budget.work(1)?;
-        if lk != rk || !text_eq(budget, lt, rt)? {
+        if left_kind != right_kind || !text_eq(budget, left_text, right_text)? {
             return Ok(false);
         }
     }
@@ -150,7 +150,7 @@ fn shape(
     lexed: &Lexed,
     parsed: &Parsed,
 ) -> FResult<Buffer<(K, String)>> {
-    let mut out = Buffer::new();
+    let mut entries = Buffer::new();
     let tree = &parsed.tree;
     budget.nodes(1)?;
     let mut pending = Buffer::from_iter(budget, [(K::Module, Child::Node(tree.root))])?;
@@ -171,19 +171,19 @@ fn shape(
                     copy_text(budget, text)?
                 };
                 budget.nodes(1)?;
-                out.push(budget, (kind, text))?;
+                entries.push(budget, (kind, text))?;
                 continue;
             }
         };
         let kind = tree.kind(node);
         budget.nodes(1)?;
         if let Some(inner) = semantic_optional_inner(budget, tree, lexed, source, node)? {
-            out.push(budget, (K::OptionalType, String::new()))?;
+            entries.push(budget, (K::OptionalType, String::new()))?;
             budget.nodes(1)?;
             pending.push(budget, (K::OptionalType, Child::Node(inner)))?;
             continue;
         }
-        out.push(budget, (kind, String::new()))?;
+        entries.push(budget, (kind, String::new()))?;
         if kind == K::UsesClause {
             let mut paths = Buffer::new();
             for child in &tree.node(node).children {
@@ -209,7 +209,7 @@ fn shape(
             for path in paths {
                 budget.work(1)?;
                 budget.nodes(1)?;
-                out.push(budget, (K::EffectPath, path))?;
+                entries.push(budget, (K::EffectPath, path))?;
             }
             continue;
         }
@@ -219,7 +219,7 @@ fn shape(
             pending.push(budget, (kind, *child))?;
         }
     }
-    Ok(out)
+    Ok(entries)
 }
 
 fn comments(budget: &dyn Budget, source: &str, lexed: &Lexed) -> FResult<Buffer<String>> {

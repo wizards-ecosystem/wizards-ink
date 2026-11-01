@@ -10,35 +10,35 @@ impl Builder<'_> {
         group: bool,
     ) -> FResult<()> {
         let (open, close, elements) = self.split_delimited(node)?;
-        let delims = match open.map(|index| self.kind(index)) {
-            Some(T::LBracket) => Delims::brackets(open, close),
-            Some(T::Lt) => Delims::angles(open, close),
-            _ => Delims::parens(open, close),
+        let delimiters = match open.map(|index| self.kind(index)) {
+            Some(T::LBracket) => Delimiters::brackets(open, close),
+            Some(T::Lt) => Delimiters::angles(open, close),
+            _ => Delimiters::parens(open, close),
         }
         .keeping_comma(keep_single && elements.len() == 1);
-        self.emit_list(delims, elements, emit, group)?;
+        self.emit_list(delimiters, elements, emit, group)?;
         Ok(())
     }
 
     pub(super) fn emit_list(
         &mut self,
-        delims: Delims,
+        delimiters: Delimiters,
         elements: Buffer<NodeId>,
         emit: Emit,
         group: bool,
     ) -> FResult<()> {
-        let open = match delims.open {
-            Some(index) => self.tok(index)?,
-            None => self.arena.text(delims.open_text)?,
+        let open = match delimiters.open {
+            Some(index) => self.token(index)?,
+            None => self.arena.text(delimiters.open_text)?,
         };
         if elements.is_empty() {
-            let inside = match delims.close {
+            let inside = match delimiters.close {
                 Some(index) => self.closing_comments(index)?,
                 None => None,
             };
-            let close = match delims.close {
-                Some(index) => self.tok(index)?,
-                None => self.arena.text(delims.close_text)?,
+            let close = match delimiters.close {
+                Some(index) => self.token(index)?,
+                None => self.arena.text(delimiters.close_text)?,
             };
             let mut doc = match inside {
                 Some(inside) => {
@@ -60,7 +60,7 @@ impl Builder<'_> {
         let last = elements.len() - 1;
         self.meter.nodes(1)?;
         self.list_next(ListState {
-            delims,
+            delimiters,
             elements: elements.into_iter().enumerate(),
             emit,
             last,
@@ -79,7 +79,7 @@ impl Builder<'_> {
                 state.parts.push(self.meter, self.arena.line()?)?;
             }
             let mut piece = Buffer::new();
-            if let Some(first) = self.first_tok(element)? {
+            if let Some(first) = self.first_token(element)? {
                 piece.push(self.meter, self.gap_doc(first)?)?;
             }
             let emit = state.emit;
@@ -90,7 +90,7 @@ impl Builder<'_> {
                 }
                 piece.push(
                     this.meter,
-                    if index < state.last || state.delims.keep_trailing_comma {
+                    if index < state.last || state.delimiters.keep_trailing_comma {
                         this.arena.text(",")?
                     } else {
                         this.arena.if_break(",", "")?
@@ -113,16 +113,16 @@ impl Builder<'_> {
             return Ok(());
         }
         let body = self.arena.concat(state.parts)?;
-        let inside = self.closing_doc(state.delims.close)?;
+        let inside = self.closing_doc(state.delimiters.close)?;
         let line = self.arena.softline()?;
         let body = self
             .arena
             .concat(Buffer::from_iter(self.meter, [line, body, inside])?)?;
         let body = self.arena.indent(body)?;
         let line = self.arena.softline()?;
-        let close = match state.delims.close {
-            Some(index) => self.tok(index)?,
-            None => self.arena.text(state.delims.close_text)?,
+        let close = match state.delimiters.close {
+            Some(index) => self.token(index)?,
+            None => self.arena.text(state.delimiters.close_text)?,
         };
         let mut doc = self.arena.concat(Buffer::from_iter(
             self.meter,
@@ -148,7 +148,7 @@ impl Builder<'_> {
         for kid in self.kids(node)? {
             self.meter.work(1)?;
             match kid {
-                Kid::Tok(index) => match self.kind(index) {
+                Kid::Token(index) => match self.kind(index) {
                     T::LBrace => open = Some(index),
                     T::RBrace => close = Some(index),
                     _ => {}
@@ -160,7 +160,7 @@ impl Builder<'_> {
         let inline = inline_allowed
             && elements.len() == 1
             && self.tree.kind(elements[0]) == K::ExprStmt
-            && !self.stmt_is_control(elements[0])?;
+            && !self.statement_is_control(elements[0])?;
         let last = elements.len().saturating_sub(1);
         self.meter.nodes(1)?;
         self.sequence_next(SequenceState {
@@ -185,7 +185,7 @@ impl Builder<'_> {
         while state.elements.len() != 0 {
             self.meter.work(1)?;
             let (index, element) = state.elements.next().expect("a formatter work item");
-            let Some(first) = self.first_tok(element)? else {
+            let Some(first) = self.first_token(element)? else {
                 continue;
             };
             let separate = state.blank_between

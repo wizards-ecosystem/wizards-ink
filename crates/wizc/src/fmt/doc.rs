@@ -1,8 +1,5 @@
 //! A Wadler/Lindig pretty-printing engine: the layout algebra `fmt` builds into.
-//!
-//! A `Group` renders flat when its contents fit the remaining width; a hard
-//! break anywhere inside forces every enclosing group to break, which is how a
-//! comment or a nested block propagates layout outward.
+//! A `Group` renders flat when it fits; a hard break inside forces every enclosing group to break.
 
 use crate::compiler_control::materialize::{append_text, copy_text};
 
@@ -22,14 +19,7 @@ enum Node {
     Line,
     /// Nothing when flat, a newline when broken.
     SoftLine,
-    /// Ends the line, in either mode, unless it is already ended, because
-    /// ending an ended line is not a second line break. [Blank] is how a doc
-    /// asks for an empty one.
-    ///
-    /// The test is the output rather than the column: the column is compared
-    /// against *this* node's indent, and a line ended one level in is still an
-    /// ended line. That is how a statement carrying a trailing comment came to
-    /// be followed by a blank one.
+    /// Ends the line in either mode, unless already ended: [Node::Blank] asks for an empty one.
     HardLine,
     /// An always-empty line, then a newline.
     Blank,
@@ -47,10 +37,7 @@ enum Node {
 pub(super) struct Arena<'meter> {
     meter: &'meter dyn Budget,
     nodes: Buffer<Node>,
-    /// Per node: whether it has to be laid out broken. Usually because it holds
-    /// a break that is not optional, and sometimes because a caller decided:
-    /// so the flag is named for what it means rather than for the commoner of
-    /// the two reasons it becomes true.
+    /// Per node: whether it has to be laid out broken, for a forced break or a caller's decision.
     must_break: Buffer<bool>,
 }
 
@@ -63,7 +50,6 @@ impl<'meter> Arena<'meter> {
         }
     }
 
-    /// Whether this document has to be laid out broken.
     pub(super) fn must_break(&self, id: DocId) -> bool {
         self.must_break[id.0 as usize]
     }
@@ -147,122 +133,133 @@ impl<'meter> Arena<'meter> {
             #[cfg(feature = "stack-profile")]
             crate::stack_profile::sample("fmt.render");
             self.meter.work(1)?;
-            let mut out = String::new();
+            let mut rendered = String::new();
             let mut capacity = 0;
-            let mut col = 0usize;
+            let mut column = 0usize;
             self.meter.nodes(1)?;
             let mut stack: Buffer<(usize, Mode, DocId)> =
                 Buffer::from_iter(self.meter, [(0, Mode::Break, root)])?;
             while !stack.is_empty() {
                 self.meter.work(1)?;
-                let (ind, mode, id) = stack.pop().expect("a render frame");
+                let (indent, mode, id) = stack.pop().expect("a render frame");
                 match &self.nodes[id.0 as usize] {
                     Node::Text(text) => {
-                        append_text(self.meter, &mut out, &mut capacity, text)?;
-                        col += width_of(self.meter, text)?;
+                        append_text(self.meter, &mut rendered, &mut capacity, text)?;
+                        column += width_of(self.meter, text)?;
                     }
                     Node::VerbatimBlock(text) => {
-                        append_text(self.meter, &mut out, &mut capacity, text)?;
-                        col = last_width(self.meter, text)?;
+                        append_text(self.meter, &mut rendered, &mut capacity, text)?;
+                        column = last_width(self.meter, text)?;
                     }
                     Node::Line => {
                         if mode == Mode::Flat {
-                            append_text(self.meter, &mut out, &mut capacity, " ")?;
-                            col += 1;
+                            append_text(self.meter, &mut rendered, &mut capacity, " ")?;
+                            column += 1;
                         } else {
-                            // Ending a line that is already ended is not a second
-                            // line break: [Blank] is how a doc asks for an empty
-                            // line, and a trailing comment ends its own, so a block
-                            // closing after one left a blank before its `}`. The
-                            // indent is still this node's: the `}` sits a level out
-                            // from the statement whose comment ended the line.
-                            trim_spaces(self.meter, &mut out)?;
-                            if out.is_empty() || ends_with(self.meter, &out, b'\n')? {
-                                for _ in 0..ind {
+                            // The indent is this node's: a `}` sits a level out from a comment that ended the line.
+                            trim_spaces(self.meter, &mut rendered)?;
+                            if rendered.is_empty() || ends_with(self.meter, &rendered, b'\n')? {
+                                for _ in 0..indent {
                                     self.meter.work(1)?;
-                                    append_text(self.meter, &mut out, &mut capacity, " ")?;
+                                    append_text(self.meter, &mut rendered, &mut capacity, " ")?;
                                 }
-                                col = ind;
+                                column = indent;
                             } else {
-                                newline(self.meter, &mut out, &mut capacity, ind, &mut col)?;
+                                newline(
+                                    self.meter,
+                                    &mut rendered,
+                                    &mut capacity,
+                                    indent,
+                                    &mut column,
+                                )?;
                             }
                         }
                     }
                     Node::SoftLine => {
                         if mode == Mode::Break {
-                            newline(self.meter, &mut out, &mut capacity, ind, &mut col)?;
+                            newline(
+                                self.meter,
+                                &mut rendered,
+                                &mut capacity,
+                                indent,
+                                &mut column,
+                            )?;
                         }
                     }
                     Node::HardLine => {
-                        trim_spaces(self.meter, &mut out)?;
-                        if out.is_empty() || ends_with(self.meter, &out, b'\n')? {
-                            for _ in 0..ind {
+                        trim_spaces(self.meter, &mut rendered)?;
+                        if rendered.is_empty() || ends_with(self.meter, &rendered, b'\n')? {
+                            for _ in 0..indent {
                                 self.meter.work(1)?;
-                                append_text(self.meter, &mut out, &mut capacity, " ")?;
+                                append_text(self.meter, &mut rendered, &mut capacity, " ")?;
                             }
-                            col = ind;
+                            column = indent;
                         } else {
-                            newline(self.meter, &mut out, &mut capacity, ind, &mut col)?;
+                            newline(
+                                self.meter,
+                                &mut rendered,
+                                &mut capacity,
+                                indent,
+                                &mut column,
+                            )?;
                         }
                     }
                     Node::BreakParent => {}
                     Node::SoftSpace => {
-                        if col > ind && !ends_with(self.meter, &out, b' ')? {
-                            append_text(self.meter, &mut out, &mut capacity, " ")?;
-                            col += 1;
+                        if column > indent && !ends_with(self.meter, &rendered, b' ')? {
+                            append_text(self.meter, &mut rendered, &mut capacity, " ")?;
+                            column += 1;
                         }
                     }
                     Node::Blank => {
-                        // End the line, unless it is already ended, and then leave
-                        // one empty. Ending an ended line left two.
-                        trim_spaces(self.meter, &mut out)?;
-                        if !out.is_empty() && !ends_with(self.meter, &out, b'\n')? {
-                            append_text(self.meter, &mut out, &mut capacity, "\n")?;
+                        trim_spaces(self.meter, &mut rendered)?;
+                        if !rendered.is_empty() && !ends_with(self.meter, &rendered, b'\n')? {
+                            append_text(self.meter, &mut rendered, &mut capacity, "\n")?;
                         }
-                        append_text(self.meter, &mut out, &mut capacity, "\n")?;
-                        for _ in 0..ind {
+                        append_text(self.meter, &mut rendered, &mut capacity, "\n")?;
+                        for _ in 0..indent {
                             self.meter.work(1)?;
-                            append_text(self.meter, &mut out, &mut capacity, " ")?;
+                            append_text(self.meter, &mut rendered, &mut capacity, " ")?;
                         }
-                        col = ind;
+                        column = indent;
                     }
                     Node::IfBreak(broken, flat) => {
                         let text = if mode == Mode::Break { broken } else { flat };
-                        append_text(self.meter, &mut out, &mut capacity, text)?;
-                        col += width_of(self.meter, text)?;
+                        append_text(self.meter, &mut rendered, &mut capacity, text)?;
+                        column += width_of(self.meter, text)?;
                     }
                     Node::Concat(ids) => {
                         for id in ids.iter().rev() {
                             self.meter.work(1)?;
-                            stack.push_record(self.meter, (ind, mode, *id))?;
+                            stack.push_record(self.meter, (indent, mode, *id))?;
                         }
                     }
                     Node::Indent(inner) => {
-                        stack.push_record(self.meter, (ind + INDENT, mode, *inner))?
+                        stack.push_record(self.meter, (indent + INDENT, mode, *inner))?
                     }
                     Node::Group(inner) => {
                         let mode = if self.must_break(id) {
                             Mode::Break
                         } else if self.fits(
-                            width as i64 - col as i64,
-                            (ind, Mode::Flat, *inner),
+                            width as i64 - column as i64,
+                            (indent, Mode::Flat, *inner),
                             &stack,
                         )? {
                             Mode::Flat
                         } else {
                             Mode::Break
                         };
-                        stack.push_record(self.meter, (ind, mode, *inner))?;
+                        stack.push_record(self.meter, (indent, mode, *inner))?;
                     }
                 }
             }
-            trim_spaces(self.meter, &mut out)?;
-            while ends_with(self.meter, &out, b'\n')? {
+            trim_spaces(self.meter, &mut rendered)?;
+            while ends_with(self.meter, &rendered, b'\n')? {
                 self.meter.work(1)?;
-                out.pop();
+                rendered.pop();
             }
-            append_text(self.meter, &mut out, &mut capacity, "\n")?;
-            out
+            append_text(self.meter, &mut rendered, &mut capacity, "\n")?;
+            rendered
         })
     }
 
@@ -299,7 +296,7 @@ impl<'meter> Arena<'meter> {
             if remaining < 0 {
                 return Ok(false);
             }
-            let (ind, mode, id) = match work.pop() {
+            let (indent, mode, id) = match work.pop() {
                 Some(item) => item,
                 None => {
                     if rest_left == 0 {
@@ -334,11 +331,11 @@ impl<'meter> Arena<'meter> {
                 Node::Concat(ids) => {
                     for id in ids.iter().rev() {
                         self.meter.work(1)?;
-                        work.push_record(self.meter, (ind, mode, *id))?;
+                        work.push_record(self.meter, (indent, mode, *id))?;
                     }
                 }
                 Node::Indent(inner) => {
-                    work.push_record(self.meter, (ind + INDENT, mode, *inner))?
+                    work.push_record(self.meter, (indent + INDENT, mode, *inner))?
                 }
                 Node::Group(inner) => {
                     let mode = if self.must_break(id) {
@@ -346,7 +343,7 @@ impl<'meter> Arena<'meter> {
                     } else {
                         mode
                     };
-                    work.push_record(self.meter, (ind, mode, *inner))?;
+                    work.push_record(self.meter, (indent, mode, *inner))?;
                 }
             }
         }
@@ -359,13 +356,7 @@ enum Mode {
     Break,
 }
 
-/// How many terminal columns `text` occupies.
-///
-/// Not how many characters it has. A CJK ideograph and most emoji take two
-/// columns and a combining mark takes none, so counting characters left a line
-/// of 40 emoji measured as 81 and printed at 121, and broke a line of 30
-/// accented letters that would have fitted. The promise is one canonical style
-/// at 90 *columns* (UAX #11).
+/// The terminal columns of `text` (UAX #11): a CJK ideograph takes two and a combining mark none.
 fn width_of(budget: &dyn Budget, text: &str) -> FResult<usize> {
     budget.work(text.len() as u64)?;
     let width = unicode_width::UnicodeWidthStr::width(text);
@@ -385,10 +376,10 @@ fn last_width(budget: &dyn Budget, text: &str) -> FResult<usize> {
     width_of(budget, &text[start..])
 }
 
-fn trim_spaces(budget: &dyn Budget, out: &mut String) -> FResult<()> {
-    while ends_with(budget, out, b' ')? {
+fn trim_spaces(budget: &dyn Budget, rendered: &mut String) -> FResult<()> {
+    while ends_with(budget, rendered, b' ')? {
         budget.work(1)?;
-        out.pop();
+        rendered.pop();
     }
     Ok(())
 }
@@ -404,18 +395,18 @@ fn ends_with(budget: &dyn Budget, text: &str, byte: u8) -> FResult<bool> {
 
 fn newline(
     budget: &dyn Budget,
-    out: &mut String,
+    rendered: &mut String,
     capacity: &mut u64,
     indent: usize,
-    col: &mut usize,
+    column: &mut usize,
 ) -> FResult<()> {
-    trim_spaces(budget, out)?;
-    append_text(budget, out, capacity, "\n")?;
+    trim_spaces(budget, rendered)?;
+    append_text(budget, rendered, capacity, "\n")?;
     for _ in 0..indent {
         budget.work(1)?;
-        append_text(budget, out, capacity, " ")?;
+        append_text(budget, rendered, capacity, " ")?;
     }
-    *col = indent;
+    *column = indent;
     Ok(())
 }
 

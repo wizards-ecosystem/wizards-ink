@@ -47,7 +47,7 @@ fn collecting_a_leaf_child_has_an_independent_slot_bill() {
         let result = builder.kids(tree.root);
         if work >= 2 && storage >= 32 {
             let children = result.unwrap();
-            assert!(matches!(&*children, [Kid::Tok(0)]));
+            assert!(matches!(&*children, [Kid::Token(0)]));
             assert_eq!(
                 control.usage(),
                 CompilerUsage {
