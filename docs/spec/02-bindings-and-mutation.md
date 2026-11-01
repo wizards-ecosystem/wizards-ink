@@ -1,5 +1,8 @@
 # Wizzy v0.1 Spec, 2. Bindings, Mutation, and Value Semantics
 
+This chapter defines how bindings are created and mutated, what value semantics promise,
+and how `inout` and `read` pass values across a call.
+
 Decisions: [ADR-0002 (let/var)](../decisions/0002-let-var-bindings.md),
 [ADR-0003 (value semantics + inout)](../decisions/0003-value-semantics-inout.md).
 
@@ -21,8 +24,7 @@ var count = 0          // mutable: may be reassigned and mutated
 
 ```wzi
 var counter = 0
-countr = 10            // error: no variable named `countr`
-                       //   help: did you mean `counter`?
+countr = 10            // error[unknown-name]: cannot find `countr`. Did you mean `counter`?
 ```
 
 Types are inferred; an explicit annotation is allowed anywhere and required only when
@@ -48,7 +50,7 @@ observable through another variable.
 var a = Point(x: 1.0, y: 2.0)
 let b = a              // b is its own independent value
 a.x = 99.0
-print(b.x)             // 1, always
+print("{b.x}")         // 1.0, always
 ```
 
 The copy is semantic, not physical: the implementation shares storage until a mutation

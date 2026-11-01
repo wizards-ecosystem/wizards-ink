@@ -1,5 +1,8 @@
 # Wizzy v0.1 Spec, 8. Strings and Interpolation
 
+This chapter defines string literals, interpolation, format specifications, raw strings and
+the string operations, and specifies tagged strings for direction only.
+
 Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpolation.md),
 [ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md),
 [ADR-0057 (strings count characters)](../decisions/0057-strings-count-characters.md),
@@ -234,7 +237,7 @@ both directions are named:
 
 ```wzi
 let data = "caf\u{e9}".encode_utf8()     // Bytes[63 61 66 c3 a9]
-data.decode_utf8()                       // Ok("caf\u{e9}")
+data.decode_utf8()                       // Ok("café")
 data[0..4].decode_utf8()                 // Err(Utf8Error(at: 3))
 ```
 
@@ -263,7 +266,7 @@ Two functions cross between a character and its number
 - `character(value)` is the one-character string a code point names, or `None` for a
   negative value, a value above `0x10FFFF`, and a surrogate in `0xD800..=0xDFFF`. Those are
   the values a `\u{...}` escape can carry out of untrusted text, so this direction answers
-  rather than traps ([chapter 7](07-errors.md)).
+  rather than panics ([chapter 7](07-errors.md)).
 
 Digit conversion and character classification are written on top of them:
 
@@ -289,8 +292,8 @@ var parts: List<String> = []
 for w in words { parts.push(w) }
 let text = parts.join(", ")      // accumulating: push + join (also the fast way)
 
-let s = a + b                    // error: `+` is numeric
-                                 //   help: write "{a}{b}"
+let s = a + b                    // error[no-string-plus]: `+` is numeric: combine strings
+                                 //   with interpolation: "{a}{b}"
 ```
 
 Repeated `s = s + piece` is unwritable, but rebuilding a growing string through

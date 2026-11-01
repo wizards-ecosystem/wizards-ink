@@ -1,5 +1,8 @@
 # Wizzy v0.1 Spec, 4. Expressions and Control Flow
 
+This chapter defines blocks, `if`, `match`, loops, typed holes, ranges, tuples, and operator
+precedence.
+
 Decisions: [ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md),
 [ADR-0061](../decisions/0061-loops-and-matching-stand.md),
 [ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md), and
@@ -257,7 +260,6 @@ a fit at all, however well it types.
 
 ## Ranges
 
-
 `a..b` (exclusive) and `a..=b` (inclusive) produce an ordinary `Range` value over `Int`
 ([ADR-0051](../decisions/0051-ranges-are-values.md)). A range can be bound, passed,
 returned, stored, compared, interpolated, matched structurally, used as a map key, and
@@ -316,7 +318,7 @@ then targets are assigned left-to-right.
 
 ```
 .  ?.  ()  []             access, optional chaining, call, index
-!  -  ~                   unary
+!  -  ~  try              unary
 *  /  %
 +  -
 <<  >>                    shifts

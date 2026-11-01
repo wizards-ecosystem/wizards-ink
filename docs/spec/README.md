@@ -21,10 +21,16 @@ evidence by decision.
 | [12. Resources](12-resources.md) | `resource`: structural linearity, `Copy`, moves, and one cleanup/unwind protocol |
 | [13. Effects](13-effects.md) | `uses` clauses checked both ways, canonical spelling, effect-polymorphic parameters, `pub` headroom |
 
-Chapters 1–9 began as the v0.1 surface; chapters 10–13 add v0.2. Later accepted records
-amend both sets. Every unbuilt promise remains named where it belongs; capability values,
-stored function effect rows, `Shared`, components, information flow, packages, and the
-outer library ring are future chapters rather than hidden exceptions to this surface.
+The generated [prelude and primitive inventory](prelude-inventory.md) lists every standard
+name with its signature, authority and behavior.
+
+Chapters 1 to 9 began as the v0.1 surface; chapters 10 to 13 add v0.2. Later accepted
+records amend both sets. A version names a gate, not maturity
+([ROADMAP](../../ROADMAP.md#program-map)), so a chapter's version label says where its
+surface was first decided, not how finished it is. Every unbuilt promise remains named
+where it belongs; attenuating the root capability and capability-taking operations,
+`Shared`, components, information flow, packages, and the outer library ring are future
+chapters rather than hidden exceptions to this surface.
 
 Beyond the language itself:
 

@@ -1,5 +1,8 @@
 # Wizzy Spec, 13. Effects (v0.2)
 
+This chapter defines effects: what a `uses` clause promises, how it is checked, the rows on
+function types, and how an effect is declared.
+
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), with
 [ADR-0034](../decisions/0034-effect-versioning.md) on versioning and
 [ADR-0038](../decisions/0038-signature-disclosure.md) on what gets written into source,
@@ -9,13 +12,14 @@ summary and its authority projection, with
 Design and rationale: [design/effects.md](../design/effects.md).
 
 An **effect** in source is a nominal authority kind a function may exercise: `io`,
-`fs.read`, `fs.write`, `net`, `env`, `time`, `random`. A function's `uses` clause names
+`fs.read`, `fs.write`, `env`, `time`, `random`, and `net` when `std.net` arrives with it
+([chapter 9](09-modules.md#standard-surface-inventory)). A function's `uses` clause names
 the authority projection of its full capture summary, and the clause is a **promise**,
 which is the whole of why it is written down at all. `random` is the authority to draw
 from a seeded, replayable generator, never a secure one: what `std.random` promises is
 stated with its inventory ([prelude inventory](prelude-inventory.md)). The secure source
-is decided and not yet built: `std.secrets` under the sibling effect `secrets`, which never
-rolls up under `random`, lands with the standard library's outer ring at M2
+is decided and not yet built: `std.secrets` under the sibling effect `secrets`, which
+never rolls up under `random`, lands with the standard library's outer ring at M2
 ([ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md)).
 
 ```wzi
@@ -28,10 +32,9 @@ fn shout(message: String) uses io {
 }
 ```
 
-`score` has no clause, and that is not an omission: **a bare signature is a promise that
-the function exercises no authority**. It is not by itself a proof of referential
-determinism: channel state, suspension, termination, and unknown recovery are separate
-derived facts.
+`score` has no clause. **A bare signature is a promise that the function exercises no
+authority.** It is not by itself a proof of referential determinism: channel state,
+suspension, termination, and unknown recovery are separate derived facts.
 
 ## Private clauses are checked in both directions
 
@@ -59,29 +62,29 @@ including through recursion, and holds a non-public clause to exactly it.
 The same analysis retains facts that do not belong in source syntax: nominal origin and
 whether authority was ambient, captured, or supplied through a parameter; higher-order
 capture variables; `state`, `suspend`, `nondeterministic`, `terminate`, and `nonportable`
-facets; and an unknown/top bit for unresolved marks and calls. Hover, `wzi effects`,
-function-value checking, deterministic scopes, query eligibility, launch attenuation, and
-manifests consume that summary.
+facets; and an unknown/top bit for unresolved marks and calls. Hover, `wzi effects`, `wzi
+capabilities`, function-value checking, deterministic scopes, query eligibility, and
+narrowing at launch with `--allow` and `--deny-all` consume that summary, and package
+manifests are designed to ([design/authority.md](../design/authority.md)).
 
 `uses` projects only nominal authority kinds, including authority exercised through a
 handed capability. A channel operation adds behavior facets but no authority kind. A
 security or compatibility query that reaches unknown reports an incomplete answer and
 never silently under-approximates.
 
-## Nobody writes these by hand
+## `wzi fix` maintains clauses
 
 `wzi fix` inserts a missing clause, deletes a dead one, and rewrites one that is spelled
 uncanonically. The compiler always knows the inferred authority projection, so the diagnostic for a wrong
 clause is one keystroke from correct.
 
-That is what makes a promise cheap enough to be everywhere. It is not what makes it a
-promise: `uses` is written into source because a caller depends on it, not because the
-compiler happens to know it ([ADR-0038](../decisions/0038-signature-disclosure.md)).
+`uses` is written into source because a caller depends on it, even though the compiler
+could infer it ([ADR-0038](../decisions/0038-signature-disclosure.md)).
 Facts the compiler infers and nobody promises, such as an allocation badge or a dataflow label,
 are shown on hover and in `wzi effects`, and are *not* written into the file. Writing one
 by hand is how a fact becomes a promise, and then the compiler holds you to it.
 
-## One set has one spelling
+## Canonical spelling of an effect set
 
 Effect declarations are nominal module items displayed through a dotted hierarchy.
 `fs.read` and `fs.write` roll up to `fs`, and `uses fs` grants both members of the sealed
@@ -132,8 +135,7 @@ passes one.
 A bare `fn(A) -> B` in **data**, meaning a struct field, a return type, an `inout`
 parameter or a constant's annotation, means authority-free. Storing or returning an
 effectful function there is `escaping-effectful-fn`, and the function type that admits it
-writes a row. This is the one place the promise "you never write effect syntax" draws a
-boundary.
+writes a row.
 
 Behavior facets remain exact while a concrete value is flow-sensitive. Erasing one behind
 a structural annotation makes its facets unknown, which the summary of a call through the
@@ -144,9 +146,9 @@ rejects it rather than assuming the value cannot suspend or observe state.
 
 A function type writes the authority a call of it may exercise after its result:
 `fn(Request) -> Response uses io`, or `uses (fs, io)` for more than one, its comma
-parenthesised so it cannot be read as a parameter separator. That **row** is the only
-effect syntax a program writes by hand, and it is held to the one canonical spelling a
-clause has (`uncanonical-effects`). What a bare `fn` type means depends on where it is
+parenthesised so it cannot be read as a parameter separator. That **row** is written by
+hand, because `wzi fix` does not write rows, and it is held to the one canonical spelling
+a clause has (`uncanonical-effects`). What a bare `fn` type means depends on where it is
 written:
 
 | Where | Bare `fn(A) -> B` means |
@@ -307,12 +309,12 @@ without impersonating another module's authority or requiring a compiler change.
 
   **It needs no new rule, only the primitives.** A `pub` signature may reserve the effect
   today under [ADR-0034](../decisions/0034-effect-versioning.md)'s headroom, and a
-  capability value *is* a thing that performs an effect, so when v0.3 lands, or a
-  component boundary ([ADR-0026](../decisions/0026-interop-components.md)) provides one,
-  this resolves itself. The same wait blocks two other things:
+  capability value *is* a thing that performs an effect, so v0.3, or a component boundary
+  ([ADR-0026](../decisions/0026-interop-components.md)) that provides one, needs no
+  further rule for it. The same wait blocks two other things:
   [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
-  capability-passing program into the running corpus, and `examples/future/ai.wzi`,
-  which declares `effect ai` and hands a capability to a client.
+  capability-passing program into the running corpus, and `examples/future/ai.wzi`, which
+  declares `effect ai` and hands a capability to a client.
 - **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),

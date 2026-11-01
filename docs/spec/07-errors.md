@@ -1,21 +1,30 @@
 # Wizzy v0.1 Spec, 7. Errors, Panics, and `assert`
 
+This chapter defines how a Wizzy program fails: `Result` and `try`, panics and `assert`, and
+the call-depth budget.
+
 Decision: [ADR-0004 (try prefix)](../decisions/0004-try-prefix-errors.md).
 
-Wizzy has exactly two guest failure channels, with a bright line between them:
+The running Wizzy program is the *guest*, and the toolchain or embedding that runs it is the
+*host*. Wizzy has exactly two guest failure channels, with a bright line between them:
 
 1. **Recoverable failure** is a *value*: the function returns `Result<T, E>`. Visible in
    the signature, checked by the compiler, handled with `match` or propagated with `try`.
 2. **Bugs and impossible states** *panic*: out-of-bounds indexing, numeric overflow,
    division by zero, a Float operation with no real result, a failed `assert`, explicit
-   `panic("...")`. Panics abort the
-   program with a stack trace. They are **not** catchable in v0.1 and are **not tracked
-   as effects**, because a `throw`/`panics` annotation system would end up on nearly every
-   function and prove nothing (see [brief-audit.md](../research/archive/brief-audit.md), defect 11).
+   `panic("...")`. A panic unwinds its task, running cleanup on the way out
+   ([chapter 12](12-resources.md#every-exit-cleans-up)), and a child's panic cancels its
+   siblings and propagates from its `scope`
+   ([chapter 11](11-concurrency.md#failure-and-cancellation)). When the panic reaches the
+   root, the program ends with a stack trace and process code 1
+   ([ADR-0083](../decisions/0083-one-runtime-driver.md)). Panics are **not** catchable in
+   v0.1 and are **not tracked as effects**, because a `throw`/`panics` annotation system
+   would end up on nearly every function and prove nothing (see
+   [brief-audit.md](../research/archive/brief-audit.md), defect 11).
 
-Host execution can also stop through cancellation, termination or the accepted FD-08
-resource-limit contract below. Those outcomes use structured unwind; they add no guest
-catch or `Result` construct.
+Host execution can also stop through cancellation, termination or the resource limit
+below, row FD-08 of the [fault-domain table](../design/interactions.md). Those outcomes
+use structured unwind; they add no guest catch or `Result` construct.
 
 ## `try`
 
@@ -23,7 +32,7 @@ catch or `Result` construct.
 function:
 
 ```wzi
-fn load_config(path: String) -> Result<Config, ConfigError> {
+fn load_config(path: String) -> Result<Config, ConfigError> uses fs.read {
     let text = try fs.read_text(path)     // on Err: return it now
     let cfg = try parse(text)
     Ok(cfg)
@@ -107,23 +116,22 @@ Convenience methods on `Result` (prelude): `.unwrap()` (panic on `Err`, for prog
 where `Err` is a bug), `.unwrap_or(default)`, `.is_ok()`, `.is_err()`. On `Option`:
 `.unwrap()`, `.unwrap_or(default)`, `.map(f)`, `.is_some()`, `.is_none()`.
 
-## When a trap is the wrong answer
+## When a panic is the wrong answer
 
 A panic is for a bug, so a program that reads its numbers from a file, a socket, or a
-user's expression must not reach one on bad input. Every trapping numeric operation has a
+user's expression must not reach one on bad input. Every panicking numeric operation has a
 `checked_` partner that returns `Option` instead
 ([chapter 3](03-types.md), [ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md)),
-and the same pairing runs through the rest of the surface: `xs[i]` traps where `xs.get(i)`
-answers, `unwrap` traps where `unwrap_or` answers, and `code_point` traps on text that is
+and the same pairing runs through the rest of the surface: `xs[i]` panics where `xs.get(i)`
+answers, `unwrap` panics where `unwrap_or` answers, and `code_point` panics on text that is
 not one character where the caller can count characters first.
 
 ## Guest call-depth budget
 
-[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) replaces the
-fixed 4,000-call panic with a declared execution budget. The
-[G-027 runtime record](../research/guest-depth-runtime-2026-09-05.md) is its
-implementation evidence, and [STATUS.md](../../STATUS.md) states what holds today. This
-chapter states the contract and declares no gate.
+Guest calls are bounded by a declared execution budget
+([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). This section
+states the contract. The [runtime record](../research/guest-depth-runtime-2026-09-05.md) is
+its implementation evidence, and [STATUS.md](../../STATUS.md) states what holds today.
 
 An execution declares one immutable maximum of simultaneous logical guest calls **per
 task**, default **65,536**. Implementations must support explicit configurations from 0
@@ -135,7 +143,8 @@ unlimited setting, environment override or backend-dependent default.
 
 Each task starts with depth zero and owns non-clonable permits for admitted semantic
 calls. `main`, each separately selected test, a standalone host function entry and each
-spawn thunk charge one root call. Named calls, UFCS, function values and closures charge
+spawn thunk, the compiler-built function a new task enters to evaluate its `spawn`
+expression, charge one root call. Named calls, UFCS, function values and closures charge
 one call after normal operand/default evaluation and argument ownership transfer, before
 any body instruction. At current depth `d`, admission succeeds exactly when `d < limit`;
 otherwise attempted depth is `u64(d) + 1`. A refused call owns its transferred arguments
@@ -182,9 +191,10 @@ instruction or yield. A refused call starts resource-limit unwind; an admitted c
 entry exhausts fuel yields at its body continuation with its permit retained. Later
 signals follow ordinary cleanup shielding and first-primary suppression rules.
 
-Exhaustion is FD-08, a typed **host execution outcome** in the existing abnormal signal
-carrier. It is distinct from panic, cancellation, termination and `Result.Err`; it adds
-no catchable guest failure channel or `checked_call`. The payload is:
+Exhaustion is a typed **host execution outcome** in the existing abnormal signal carrier,
+row FD-08 of the [fault-domain table](../design/interactions.md). It is distinct from
+panic, cancellation, termination and `Result.Err`; it adds no catchable guest failure
+channel or `checked_call`. The payload is:
 
 ```text
 ResourceLimit {
@@ -214,22 +224,18 @@ Record the limit in simulation/replay identity and explicitly refuse a changed-l
 replay. A host may explicitly start a fresh execution with another limit, reusing compiled
 source but never failed frames, partial tasks or consumed resources. There is no automatic
 retry. A contextual resource limit is not cached as a constant panic or value. Checked
-depth arithmetic cannot wrap; host allocation failure remains FD-07.
+depth arithmetic cannot wrap; host allocation failure remains its own outcome, row FD-07.
 
-The accepted host field is `max_call_depth: u32`; explicit run/test/native entrypoints
-carry it. The accepted CLI option is `--max-call-depth N` on guest execution commands
-(run, test, simulation/replay and REPL), parsed as nonnegative decimal `u32`. It does not
-apply to check, format or compile. The implementation exposes the profile through
-host entrypoints and `--max-call-depth` on current run/test/REPL commands. Simulation/replay
-uses the host API; this does not introduce new CLI commands.
-Detached `wizrt` keeps its existing image format and other execution budgets; its depth
-payload aligns to this contract with body/PC attribution where source is absent. Its
-existing `usize` setter need not narrow.
+The host field is `max_call_depth: u32`, which the explicit run, test and native
+entrypoints carry. The CLI option is `--max-call-depth N`, parsed as a nonnegative decimal
+`u32`, on the guest execution commands: `wzi run`, `wzi test` and `wzi repl`. Simulation and
+replay have no CLI command and take the limit through the host API. It does not apply to
+check, format or compile. Detached `wizrt` keeps its image format and other execution
+budgets; its depth payload follows this contract, with body and PC attribution where source
+is absent.
 
-The 65,536 configuration is not evidence that every arbitrary body fits at that depth.
-Allocation, register and output limits retain their own meanings. Independent small-budget
-fixtures and abstract-owner accounting are required, and actual supported-backend deep
-execution requires separate reviewed evidence. No larger host stack is a correctness
+The 65,536 configuration does not promise that every body fits at that depth: allocation,
+register and output limits keep their own meanings. No larger host stack is a correctness
 mechanism; native calls preserve ownership and exact continuation through the guest-call
 trampoline specified in ADR-0137.
 

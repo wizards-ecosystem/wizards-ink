@@ -1,5 +1,8 @@
 # Wizzy Spec, 12. Resources (v0.2)
 
+This chapter defines `resource` types: moves, cleanup on every exit, structural linearity,
+and the one unwind that every exit shares.
+
 Decision: [ADR-0015](../decisions/0015-object-model.md) §resources, refined by
 [ADR-0025](../decisions/0025-resource-cleanup.md) and
 [ADR-0082](../decisions/0082-linearity-is-structural.md), with map-literal collisions in
@@ -33,7 +36,7 @@ deliberately rare; ordinary data never needs it.
 ```wzi
 let l = Ledger(name: "audit", entries: [])
 archive(l)          // ownership moves into archive
-close(l)            // error[use-after-move]: this resource was already moved
+close(l)            // error[use-after-move]: this linear value was already moved
                     //   note: moved here
 ```
 
@@ -170,15 +173,14 @@ fn record(l: inout Ledger, amount: Int) uses io {
 }
 ```
 
-The clause is not about the ordinary path. It is the honest statement that this frame can
-be the last one holding the ledger.
+The clause covers the abnormal exit: this frame can be the last one holding the ledger.
 
 A primitive is an owner too. Calling one transfers its by-value arguments into the call;
 the result and a successful `inout` writeback move their values back out. A `read`
 argument is never transferred, so the primitive never cleans it. Any linear part
 left behind is structurally cleaned in reverse parameter order before the result or failure
 is delivered. Until that delivery, a linear result is itself owned by the call and is
-cleaned if an earlier argument cleanup fails. A primitive trap performs no `inout`
+cleaned if an earlier argument cleanup fails. A primitive's panic performs no `inout`
 writeback, and host-language destruction is never a substitute for Wizzy `close`.
 
 ## Structural linearity
@@ -250,12 +252,11 @@ Language law requires the same explicit unwind state machine for normal scope en
 ([ADR-0082](../decisions/0082-linearity-is-structural.md)). Cleanup is shielded from
 cancellation, may suspend, and continues after attaching a cleanup failure as suppressed.
 
-The compiler emits structural cleanup plans for typed named and expression owners; it
-does not discover ownership by scanning runtime values. Both runtime paths execute the
-shared re-entrant protocol. Normal end, named exits, panic, VM cancellation, and process
-termination preserve reverse cleanup order today; the accepted resource-limit extension
-must preserve that same order. In each case, a cleanup failure is suppressed under the
-primary signal and cannot skip later cleanup.
+The compiler emits structural cleanup plans for typed named and expression owners; it does
+not discover ownership by scanning runtime values. Both runtime paths execute the shared
+re-entrant protocol. Normal end, named exits, panic, resource limit, VM cancellation, and
+process termination preserve reverse cleanup order. In each case, a cleanup failure is
+suppressed under the primary signal and cannot skip later cleanup.
 
 The standard library has no resource types yet; `fs.read_text`/`fs.write_text` open and
 close in one call. `fs.open` returning a `FileHandle` arrives with the capability runtime

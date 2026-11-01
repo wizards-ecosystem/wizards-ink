@@ -1,5 +1,8 @@
 # Wizzy v0.1 Spec, 6. Pattern Matching
 
+This chapter defines `match`, the pattern forms, guards, exhaustiveness, and `if let` and
+`while let`.
+
 ## `match`
 
 Arms are `pattern => expression`, or `pattern => { block }` where an arm needs several
@@ -82,11 +85,10 @@ match n {
 is a **compile error** that names the missing cases:
 
 ```text
-error: match on Shape is missing cases
-   4 │ match shape {
-     │       ^^^^^
-missing: Empty
-help: add `Empty => ...` or a `_ =>` arm
+error[non-exhaustive]: this match is missing cases, for example: Empty
+ --> shapes.wzi:3:5
+3 |     match shape {
+  |     ^^^^^^^^^^^^^
 ```
 
 Guarded arms don't count toward exhaustiveness (the compiler can't evaluate guards).

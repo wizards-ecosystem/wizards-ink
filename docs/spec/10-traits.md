@@ -1,5 +1,8 @@
 # Wizzy Spec, 10. Traits (v0.2)
 
+This chapter defines the seven derived traits, bounds, `sort`, explicit interfaces and
+conformances, and the derived JSON encoding.
+
 Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0058](../decisions/0058-float-is-total.md),
 [ADR-0067](../decisions/0067-set-and-deque.md),
@@ -89,7 +92,7 @@ handles remain legal.
 ## Bounds
 
 ```wzi
-fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
+fn largest<T: Ord + Copy>(xs: List<T>, fallback: T) -> T {
     var best = fallback
     for x in xs {
         if x > best {
@@ -131,7 +134,7 @@ struct Keyed<K: Hash, V> {
 Bounds are checked wherever a generic is used, against the resolved type arguments:
 
 ```text
-error: `Map<String, Int>` must be ordered here: `largest` needs it, but `Map<String, Int>` does not
+error[missing-bound]: `Map<String, Int>` must be ordered here: `largest` needs it, but `Map<String, Int>` does not
 ```
 
 ## `sort` and `sort_by_key`
@@ -374,7 +377,7 @@ name, by dot, and through a bound.
 exhausted. A type becomes an iterator by conforming to it, and generic code consumes one
 through a bound, `<I: Iterator<T>>`, with `let item = items.next() ?? break` inside a
 `loop`. `for` does not consume an iterator: its iterable set stays `List`, `Map`, `Set`,
-`Deque`, and `Range` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
+`Deque`, `Bytes`, and `Range` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
 collection conforms to `Iterator`. A program that declares its own `Iterator` uses its own,
 because a module's declaration shadows the prelude's.
 

@@ -19,10 +19,11 @@ There are no block comments. `/* ... */` produces a direct compile error instead
 being read as arithmetic operators:
 
 ```text
-error: Wizzy has no block comments: a comment is `//` to the end of the line
-   2 │     /* a note */
-       ^^^^^^^^^^^^
-       = help: write `//`
+error[no-block-comments]: Wizzy has no block comments: a comment is `//` to the end of the line
+ --> note.wzi:2:5
+2 |     /* a note */
+  |     ^^^^^^^^^^^^
+  = help: write `//`
 ```
 
 The text is taken as a comment regardless, so one mistake stays one diagnostic. A `/*`
@@ -164,8 +165,7 @@ Three companion rules close the classic newline-inference bug holes
 
 Struct fields, enum variants, function parameters and arguments, list/map elements, type
 arguments, and match arms are separated by **newlines or commas**, and a trailing comma is
-always allowed, in every one of them. (The original draft's ambiguous "two spaces"
-separator does not exist.)
+always allowed, in every one of them.
 
 ## Keywords
 
@@ -247,9 +247,11 @@ fix-it. `do` remains permanently shut because Wizzy has no post-test loop form.
 `++` and `--` are reserved tokens whose only job is a diagnostic:
 
 ```text
-error: Wizzy has no ++ operator
-   4 │ count++
-        ^^ write `count += 1`
+error[no-increment]: Wizzy has no ++ operator
+ --> tally.wzi:3:10
+3 |     count++
+  |          ^^
+  = help: write `+= 1`
 ```
 
 `&` with no left operand is legal only as the first token of a call argument, flush

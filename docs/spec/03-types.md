@@ -1,5 +1,8 @@
 # Wizzy v0.1 Spec, 3. Types
 
+This chapter defines Wizzy's types: scalars and numerics, structs, enums, generics, `Option`
+and `Result`, the collections, `Bytes`, and the concurrency handles.
+
 Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0013 (numerics)](../decisions/0013-numeric-semantics.md),
 [ADR-0015 (object model)](../decisions/0015-object-model.md),
@@ -21,7 +24,7 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 
 | Type | Definition |
 | --- | --- |
-| `Int` | 64-bit signed integer, also spelled `Int64`. **Overflow traps (panics) in every build mode.** Division or modulo by zero traps. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
+| `Int` | 64-bit signed integer, also spelled `Int64`. **Overflow panics in every build mode.** Division or modulo by zero panics. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
 | `Int8`, `Int16`, `Int32`, `Int128` | Signed two's-complement integers of that many bits, with the same arithmetic rules as `Int`. |
 | `Uint8`, `Uint16`, `Uint32`, `Uint64`, `Uint128` | Unsigned integers of that many bits, with the same arithmetic rules; `Byte` is another spelling of `Uint8`. |
 | `Float` | A finite IEEE 754 binary64 value. An operation that would produce NaN or an infinity panics; division or modulo by zero has the same panic as `Int`. Equality and ordering are numeric: `-0.0 == 0.0`, and neither zero is less than the other. The sign remains observable through `Show`. Float remains excluded from map keys. |
@@ -89,7 +92,7 @@ mismatch, exactly as it is for `Float`.
 
 ### Integer arithmetic and bits
 
-`+ - * / %` and unary `-` trap on overflow at every width, and `-` applies only to signed
+`+ - * / %` and unary `-` panic on overflow at every width, and `-` applies only to signed
 integers and floats. `&`, `|`, `^`, prefix `~`, `<<` and `>>` work on the two's-complement
 pattern of any integer type, including `Int`. A shift count is an `Int`, the result has the
 type of the shifted value, bits shifted past the width are discarded, and `>>` fills with
@@ -128,7 +131,7 @@ conversions are `Int(x)` and `Uint8(x)`. An integer converts to a raw float thro
 
 `Float32` and `Float64` carry every bit through assignment, storage, parameters, results,
 and `from_bits` and `to_bits`, including signed zero and NaN payloads. Arithmetic is IEEE
-754 in the value's own width, with no traps: on raw floats `1.0 / 0.0` is an infinity and
+754 in the value's own width, with no panics: on raw floats `1.0 / 0.0` is an infinity and
 `0.0 / 0.0` a NaN. A NaN result of arithmetic, which includes unary `-` and a conversion between widths,
 is the positive quiet NaN: `0x7fc00000` for `Float32` and `0x7ff8000000000000` for
 `Float64`. Only transport keeps a payload.
@@ -148,13 +151,13 @@ its whole bit pattern in hexadecimal `)`: `nan(0x7fc00001)`.
 
 ## Arithmetic that answers
 
-Every numeric operation that traps on a value has a `checked_` partner that returns
+Every numeric operation that panics on a value has a `checked_` partner that returns
 `Option` instead ([ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md)).
 An integer operation that can overflow its type also has a `wrapping_` partner, which
 answers the result modulo the width, and a `saturating_` partner, which answers the nearer
 bound. The rule is complete, so there is no list of exceptions:
 
-| Traps | Answers | Wraps | Saturates |
+| Panics | Answers | Wraps | Saturates |
 | --- | --- | --- | --- |
 | `a + b`, `a - b`, `a * b` | `a.checked_add(b)`, `a.checked_sub(b)`, `a.checked_mul(b)` | `wrapping_add`, `wrapping_sub`, `wrapping_mul` | `saturating_add`, `saturating_sub`, `saturating_mul` |
 | `a / b` | `a.checked_div(b)` | `wrapping_div` | `saturating_div` |
@@ -176,8 +179,8 @@ in any family: `wrapping_div` and `saturating_div` panic on it as `/` does.
 `None` means the operation has no answer of that type: a result outside the type, a
 division or remainder by zero, a shift count outside the width, a square root of a
 negative, a `Float` result that is not a real number, or a value the target of a
-conversion cannot hold. On every input where the trapping form returns, the two agree.
-`MIN % -1` is `0`, which every signed type holds, so it neither traps nor answers `None`;
+conversion cannot hold. On every input where the panicking form returns, the two agree.
+`MIN % -1` is `0`, which every signed type holds, so it neither panics nor answers `None`;
 `MIN / -1` overflows, so `wrapping_div` answers `MIN` and `saturating_div` answers `MAX`.
 
 ```wzi
@@ -439,8 +442,8 @@ operator works on `Result`; failure handling belongs to `try`
   semantics. Fixed-size arrays are deferred to the native/FFI milestone as an
   optimization concern ([ADR-0022](../decisions/0022-shortcuts.md)).
   Literal: `[1, 2, 3]`; empty `[]` (needs
-  an inferable or annotated element type). Indexing `xs[i]` traps on out-of-bounds, and
-  `xs[i] = v` assigns in place (list must be `var`; traps on out-of-bounds);
+  an inferable or annotated element type). Indexing `xs[i]` panics on out-of-bounds, and
+  `xs[i] = v` assigns in place (list must be `var`; panics on out-of-bounds);
   `xs.get(i)` returns `T?`. `List<T>()` constructs an empty list without needing an
   expected type; `[]` remains legal when context supplies `T`. Core functions
   (dot-callable via UFCS): `push`, `pop` (→ `T?`), `len`, `contains`, `map`, `filter`,
@@ -567,10 +570,10 @@ through the checked `decode_utf8`.
   one `Byte`; `a.concat(b)`
   returns the bytes of `a` followed by those of `b`; `text.encode_utf8()` is the UTF-8
   encoding of a `String`, so `text.encode_utf8().len() == text.byte_count()`.
-- Access: `len()` counts bytes; `data[i]` is the `Byte` at `i` and traps out of bounds;
+- Access: `len()` counts bytes; `data[i]` is the `Byte` at `i` and panics out of bounds;
   `data.get(i)` returns `Byte?`; `data[i] = v` writes in place (the value must be `var`;
-  traps out of bounds); `for byte in data` visits every `Byte` in order.
-- Slices: `data[range]` accepts any `Range`, traps when the range is out of bounds, and is
+  panics out of bounds); `for byte in data` visits every `Byte` in order.
+- Slices: `data[range]` accepts any `Range`, panics when the range is out of bounds, and is
   O(1): the slice is a value that shares the source's storage, exactly as a list slice
   does. `data[a..b] = other` replaces the selected bytes with `other`, whose length may
   differ. A write to storage that another value shares first copies the written value's
@@ -580,7 +583,7 @@ through the checked `decode_utf8`.
   separating write copies ([design/memory.md](../design/memory.md#cost-model)).
 - Numbers at an offset: `read_T_E(at)` returns `T?`, which is `None` when `at` is negative
   or fewer than the width's bytes follow it; `write_T_E(at, value)` overwrites in place
-  and traps when the bytes do not fit; `push_T_E(value)` appends. `T` is one of `int8`,
+  and panics when the bytes do not fit; `push_T_E(value)` appends. `T` is one of `int8`,
   `int16`, `int32`, `int64`, `int128`, `uint16`, `uint32`, `uint64`, `uint128`,
   `float32`, and `float64`, naming the type the operation reads or writes (`int64` is
   `Int`); `E` is `le` for little-endian or `be` for big-endian. A one-byte type has no
@@ -629,7 +632,7 @@ what an identity may own, not where the handle may live: `List<Task<Int>>` and
 
 `Task<T>` and `Channel<T>` are identity-bearing handles. A task handle observes one
 scheduler-owned completion result; a channel is the language's only shared communication
-and mutable-identity mechanism, which is how two green threads share anything at all.
+and mutable-identity mechanism, which is how two tasks share anything at all.
 Everything else that crosses a task boundary crosses as a value.
 
 ## Object model

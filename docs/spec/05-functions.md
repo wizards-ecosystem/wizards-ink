@@ -1,5 +1,8 @@
 # Wizzy v0.1 Spec, 5. Functions
 
+This chapter defines function declarations, argument labels and defaults, uniform call
+syntax, `inout` and `read` parameters, closures, effect clauses, and the entry point.
+
 ## Declaration
 
 ```wzi
@@ -332,19 +335,20 @@ owns that use.
   error**, never a silent write to a dead copy:
 
   ```text
-  error: `count` is captured by value in an escaping closure
-     8 │ let handler = fn() { count += 1 }
-                              ^^^^^^^^^^
-  captures in escaping closures are copies; mutating one would never be
-  visible outside. For long-lived state, take and return values instead:
-      fn(state: State, event: Event) -> State
+  error[escaping-capture]: `count` is captured by value in an escaping closure
+   --> counter.wzi:3:26
+  3 |     let handler = fn() { count += 1 }
+    |                          ^^^^^
   ```
+
+  For long-lived state, take and return values instead, as
+  `wzi explain escaping-capture` says: `fn(state: State, event: Event) -> State`.
 
 `spawn e` is exactly an escaping closure over `e` ([chapter 11](11-concurrency.md)), so it
 inherits this rule rather than adding one: a spawned task captures copies, and can never
 reach back into the frame that started it.
 
-The reducer pattern named in that error, where handlers take and return values and the
+That reducer pattern, where handlers take and return values and the
 runtime owns the state, is Wizzy's standard architecture for long-lived state; the
 compiler's in-place reuse makes it as fast as mutation.
 

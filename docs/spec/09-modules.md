@@ -1,5 +1,8 @@
 # Wizzy v0.1 Spec, 9. Modules, Projects, and Testing
 
+This chapter defines project layout, modules and imports, visibility and constants, the
+standard surface and entry signatures, and test blocks.
+
 Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
 [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md),
 [ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md),
@@ -162,7 +165,8 @@ let max_retries = 3
 pub let default_port = 443
 let origin = Point(x: 0.0, y: 0.0)
 
-let t = now()      // error: top-level let must be compile-time evaluable
+let t = now()      // error[const-expr]: compile-time expressions can construct values
+                   //   but not call functions
 ```
 
 ## Standard surface inventory
@@ -224,8 +228,8 @@ only the ambient surface however its run was narrowed.
 `std.fs.Error` is the public transparent enum `NotFound(String)`,
 `PermissionDenied(String)`, or `Other(String)`. The first two payloads are the requested
 path; `Other` carries `"{path}: {host-message}"`. A module import permits the fully
-qualified `fs.Error.NotFound(path)` spelling. Importing the type itself permits
-`FsError.NotFound(path)` and brings its variants into bare construction and pattern scope
+qualified `fs.Error.NotFound(path)` spelling. Importing the type itself, as
+`import std.fs.Error as FsError`, permits `FsError.NotFound(path)` and brings its variants into bare construction and pattern scope
 under the ordinary ambiguity rules.
 
 Each standard module declares the nominal effect identities its primitives carry. The

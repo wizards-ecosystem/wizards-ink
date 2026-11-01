@@ -1,5 +1,8 @@
 # Wizzy Spec, 11. Concurrency (v0.2)
 
+This chapter defines `scope`, `spawn`, `Task<T>`, `Channel<T>`, failure and cancellation,
+preemption, `scope deterministic`, and how values cross between tasks.
+
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) and
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md),
@@ -8,8 +11,9 @@ Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md). Design:
 [design/concurrency.md](../design/concurrency.md).
 
-Wizzy has green threads, and no function is coloured for them. There is no `async`, no
-`await`, and no async function type: **any function may suspend**.
+Concurrent work in Wizzy runs as green tasks: units of work that the runtime schedules
+itself, rather than the operating system. No function is marked for them. There is no
+`async`, no `await`, and no async function type: **any function may suspend**.
 
 `scope`, its `deterministic` mode, `spawn`, one handle type, and one channel type are the
 whole concurrency surface.
@@ -55,9 +59,9 @@ left do the stuck children stay where they are while the program reports the dea
 spawn expression
 ```
 
-`spawn e` starts `e` on a new green thread and immediately returns a `Task<T>`, where `T`
+`spawn e` starts `e` on a new green task and immediately returns a `Task<T>`, where `T`
 is the type of `e` and must satisfy `Transfer`. The expression is not evaluated at the point
-of the `spawn`; it is evaluated on the new thread.
+of the `spawn`; it is evaluated on the new task.
 
 `spawn` must appear **lexically inside a `scope` in the same function or closure body**.
 A `spawn` with no enclosing `scope` is a compile error, and a closure body does not
@@ -82,7 +86,7 @@ let t = spawn work(id)
 let value = t.join()
 ```
 
-`join` suspends the calling thread until the task has produced its value, then returns it.
+`join` suspends the calling task until the task has produced its value, then returns it.
 Joining a task that has already finished returns its value without suspending. When `T`
 has `Copy`, joining twice returns the value twice: `Task<T>` is a handle to a result, not a
 one-shot. When `T` is linear, `Task<T>` is linear too ([chapter 12](12-resources.md)), so
@@ -128,9 +132,8 @@ scope {
 
 ## Failure and cancellation
 
-A task that panics does not just kill itself. The G-027 resource-limit outcome uses this
-same propagation rule ([chapter 7](07-errors.md#guest-call-depth-budget)). The
-propagation rule is:
+A task that panics does not just kill itself. A task that reaches the
+[call-depth limit](07-errors.md#guest-call-depth-budget) follows the same rule:
 
 1. Its scope records the failure.
 2. Every sibling in that scope, and everything they started, is **cancelled**.
@@ -150,12 +153,13 @@ and cancels nobody.
 ## Declared depth and task roots
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)
-gives each task its own guest-call count under one immutable
-execution limit. A child inherits that limit, not parent occupancy or the inherited spawn
-trace. Its thunk root is admitted atomically before runnable publication; a pending child
-owns that permit even if cancelled before start. Task retirement releases its own permits
-once, and task-slot reuse starts fresh. Join/scope add no guest call; parked parent calls
-remain occupied. There is no aggregate task quota or total-memory/step bound in this rule.
+gives each task its own guest-call count under one immutable execution limit. A child
+inherits that limit, not parent occupancy or the inherited spawn trace. Its root call, the
+[spawn thunk](07-errors.md#guest-call-depth-budget), is admitted atomically before
+runnable publication; a pending child owns that permit even if cancelled before start.
+Task retirement releases its own permits once, and task-slot reuse starts fresh.
+Join/scope add no guest call; parked parent calls remain occupied. There is no aggregate
+task quota or total-memory/step bound in this rule.
 
 Yield, park, wake, native/VM transfer and continuation resume preserve the same call owners.
 Renewable scheduling fuel remains separate. At a pre-transfer checkpoint a pending cancel
@@ -165,23 +169,24 @@ inside it consume the task's remaining allowance, with no fresh cleanup budget.
 
 Simulation/replay records the declared limit and refuses a different-limit replay before
 execution. Successful deterministic runs with equal limits retain schedule independence;
-different legal schedules need not choose the same first failure. The runtime record
-retains the executed small-budget and child-replay observations with their own scopes
-beside the passing independent transition reference.
+different legal schedules need not choose the same first failure. The [runtime
+record](../research/guest-depth-runtime-2026-09-05.md) retains the executed small-budget
+and child-replay observations with their own scopes beside the passing independent
+transition reference.
 
 ## Preemption
 
-Scheduling is **fuel-based**. Every green thread runs a budget of reductions, counted at
+Scheduling is **fuel-based**. Every green task runs a budget of reductions, counted at
 call entries and loop back-edges, and then yields to the scheduler. Straight-line code
 between back-edges is finite, so every Wizzy loop is preemptible and no program can starve
 another by refusing to cooperate.
 
-The v0.2 scheduler runs one thread at a time with a FIFO ready queue. Its scheduling
+The v0.2 scheduler runs one task at a time with a FIFO ready queue. Its scheduling
 policy is deterministic for the same ready tasks and events; host I/O and other external
 inputs can still vary between runs.
 
 That is a property of *this* scheduler, and it is **not a language guarantee**. A future
-scheduler may run threads in parallel and interleave them differently, and a program that
+scheduler may run tasks in parallel and interleave them differently, and a program that
 depends on today's order is depending on an implementation detail. The implemented
 `scope deterministic` contract
 ([ADR-0030](../decisions/0030-deterministic-simulation.md),
@@ -246,7 +251,7 @@ panic-only and outside the scope's facts, while cleanup reachable from cancellat
 `exit` stays inside them. That includes the payload a cancelled `send` still owns and the
 delivery a cancelled `receive` or `join` never handed over: each is closed by, and counted
 for, the task that made the call. The checker, production/simulation/replay driver, and relation
-are implemented for the current surface. The G-027 depth extension has passing independent
+are implemented for the current surface. The call-depth extension has passing independent
 reference and transition controls; the runtime record scopes current validation and remaining
 qualification. The contract is `specified` by
 [Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
@@ -277,7 +282,7 @@ in flight, and none of the other derived traits. Handles may still be kept in or
 structs and collections; the `Transfer` restriction applies when an identity owns a
 payload, not to ordinary value storage.
 
-A program in which every thread is blocked cannot make progress, and says so rather than
+A program in which every task is blocked cannot make progress, and says so rather than
 hanging:
 
 ```text
@@ -327,6 +332,6 @@ reads again may copy it; the `large-send` warning names that send.
 - **Detaching a task is unbuilt.** `Shared<T>` and actors are scheduled for M6, after the
   public preview ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md),
   [design/concurrency.md](../design/concurrency.md)).
-- **The tree-walker does not implement concurrency.** Green threads are a VM facility;
+- **The tree-walker does not implement concurrency.** Green tasks are a VM facility;
   this deliberate frontend boundary says:
-  `structured concurrency needs the bytecode VM: drop `--tree-walk``.
+  ``structured concurrency needs the bytecode VM: drop `--tree-walk` ``.
