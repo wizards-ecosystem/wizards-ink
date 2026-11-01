@@ -429,7 +429,6 @@ impl Op {
                 source.local_value()
             }
             Self::Decompose(_, source, _) => source.empty() && source.mode == Mode::Move,
-            Self::Load(_, _) => true,
             Self::ReadPath(_, source) => {
                 matches!(source.place.root, Root::Local(_))
                     && matches!(source.mode, Mode::Copy | Mode::Move)
@@ -500,21 +499,7 @@ impl Op {
             | Self::IterLen(dst, _)
             | Self::IterAdvance(dst, _)
             | Self::IterElem(dst, _, _)
-            | Self::Spawn(dst, _) => dst,
-            Self::Store(
-                Place {
-                    root: Root::Local(dst),
-                    path: 0,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(_),
-                            path: 0,
-                        },
-                    mode: Mode::Copy,
-                },
-            )
+            | Self::Spawn(dst, _)
             | Self::Store(
                 Place {
                     root: Root::Local(dst),
@@ -526,7 +511,7 @@ impl Op {
                             root: Root::Local(_),
                             path: 0,
                         },
-                    mode: Mode::Move,
+                    mode: Mode::Copy | Mode::Move,
                 },
             ) => dst,
             _ => return None,
@@ -573,7 +558,7 @@ pub struct ParamDecl {
 
 impl ParamDecl {
     /// A frame owns a linear parameter unless the caller lent it `read`.
-    pub(super) fn owns_linear(&self) -> bool {
+    pub(super) fn owns_linear(self) -> bool {
         self.ownership == OwnershipClass::Linear && self.mode != ParamMode::Read
     }
 }

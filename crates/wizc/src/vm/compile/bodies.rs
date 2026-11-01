@@ -120,7 +120,7 @@ impl Compiler<'_> {
 
     pub(super) fn compile_pending_bodies(&mut self) {
         while let Some(job) = self.pending.pop() {
-            self.compile_pending(job);
+            self.compile_pending(&job);
         }
     }
 
@@ -221,8 +221,8 @@ impl Compiler<'_> {
         BodyId(self.program.bodies.len() as u32 - 1)
     }
 
-    fn compile_pending(&mut self, job: Pending) {
-        let (id, plan) = match job {
+    fn compile_pending(&mut self, job: &Pending) {
+        let (id, plan) = match *job {
             Pending::Fn { id, fn_id, copy } => (id, self.function_plan(fn_id, copy)),
             Pending::Body {
                 id,
@@ -323,27 +323,6 @@ impl Compiler<'_> {
         }
     }
 
-    fn body_params(
-        &self,
-        module: ModuleId,
-        body: ExprId,
-        params: u32,
-        copy_variant: Option<FnId>,
-    ) -> Vec<ParamDecl> {
-        let Some(info) = self.tables(module).bodies.get(&body) else {
-            return Vec::new();
-        };
-        let bounds = self.copy_bounds(copy_variant).unwrap_or(&info.param_bounds);
-        info.slot_tys
-            .iter()
-            .take(params as usize)
-            .map(|ty| ParamDecl {
-                mode: ParamMode::ByValue,
-                ownership: self.ownership_class(module, ty, bounds),
-            })
-            .collect()
-    }
-
     fn closure_plan(
         &self,
         module: ModuleId,
@@ -403,6 +382,27 @@ impl Compiler<'_> {
         self.abandon_unless_block(plan.body);
         self.emit(Op::Return(result), plan.span);
         self.finish_body(id, plan);
+    }
+
+    fn body_params(
+        &self,
+        module: ModuleId,
+        body: ExprId,
+        params: u32,
+        copy_variant: Option<FnId>,
+    ) -> Vec<ParamDecl> {
+        let Some(info) = self.tables(module).bodies.get(&body) else {
+            return Vec::new();
+        };
+        let bounds = self.copy_bounds(copy_variant).unwrap_or(&info.param_bounds);
+        info.slot_tys
+            .iter()
+            .take(params as usize)
+            .map(|ty| ParamDecl {
+                mode: ParamMode::ByValue,
+                ownership: self.ownership_class(module, ty, bounds),
+            })
+            .collect()
     }
 
     fn new_frame(&self, id: BodyId, plan: &BodyPlan) -> FrameBuilder {

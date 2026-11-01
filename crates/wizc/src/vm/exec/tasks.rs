@@ -354,20 +354,17 @@ impl Vm<'_> {
     }
 
     pub(super) fn task_slot(&mut self) -> TaskKey {
-        let (id, generation) = match self.free_tasks.pop_first() {
-            Some(id) => {
-                let generation = self.task_generations[id]
-                    .checked_add(1)
-                    .expect("a scheduler task generation is exhausted");
-                self.task_generations[id] = generation;
-                (id, generation)
-            }
-            None => {
-                self.tasks.push(None);
-                self.ready_queued.push(false);
-                self.task_generations.push(0);
-                (self.tasks.len() - 1, 0)
-            }
+        let (id, generation) = if let Some(id) = self.free_tasks.pop_first() {
+            let generation = self.task_generations[id]
+                .checked_add(1)
+                .expect("a scheduler task generation is exhausted");
+            self.task_generations[id] = generation;
+            (id, generation)
+        } else {
+            self.tasks.push(None);
+            self.ready_queued.push(false);
+            self.task_generations.push(0);
+            (self.tasks.len() - 1, 0)
         };
         TaskKey {
             slot: u32::try_from(id).expect("the scheduler supports at most u32::MAX task slots"),
@@ -458,15 +455,12 @@ impl Vm<'_> {
             results: Vec::new(),
             settled_at: 0,
         };
-        let id = match self.free_scopes.pop_first() {
-            Some(id) => {
-                self.scopes[id] = Some(scope);
-                id
-            }
-            None => {
-                self.scopes.push(Some(scope));
-                self.scopes.len() - 1
-            }
+        let id = if let Some(id) = self.free_scopes.pop_first() {
+            self.scopes[id] = Some(scope);
+            id
+        } else {
+            self.scopes.push(Some(scope));
+            self.scopes.len() - 1
         };
         self.task_mut(self.current).open.push(id);
     }
@@ -670,21 +664,6 @@ impl Vm<'_> {
         self.leave_wait(key, &reason);
         self.enqueue_ready(key.slot as usize);
         true
-    }
-
-    fn leave_wait(&mut self, key: TaskKey, reason: &WaitReason) {
-        self.unlink_wait(key, reason);
-        self.observe_transition(
-            key,
-            crate::runtime::observations::Kind::WaitAbandoned {
-                wait: reason.token().observation(),
-                instance: self
-                    .task_by_key(key)
-                    .expect("the task stays live")
-                    .observation_wait,
-            },
-            None,
-        );
     }
 
     pub(super) fn cancel_machine(&mut self, initiator: usize) {
@@ -892,6 +871,21 @@ impl Vm<'_> {
                 None,
             );
         }
+    }
+
+    fn leave_wait(&mut self, key: TaskKey, reason: &WaitReason) {
+        self.unlink_wait(key, reason);
+        self.observe_transition(
+            key,
+            crate::runtime::observations::Kind::WaitAbandoned {
+                wait: reason.token().observation(),
+                instance: self
+                    .task_by_key(key)
+                    .expect("the task stays live")
+                    .observation_wait,
+            },
+            None,
+        );
     }
 
     fn suppress_global(&mut self, failure: Panic) {

@@ -13,23 +13,6 @@ use crate::vm::code::{BodyId, Program};
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};
 use super::{FUEL, Frame, MainState, Site, Slot, Teardown, Trap, Vm};
 
-fn session_cell(held: Slot) -> Slot {
-    match held {
-        Slot::Int(value) => Slot::Cell(Heap::new(RefCell::new(Value::Int(value)))),
-        Slot::Float(value) => Slot::Cell(Heap::new(RefCell::new(Value::Float(value)))),
-        Slot::Bool(value) => Slot::Cell(Heap::new(RefCell::new(Value::Bool(value)))),
-        Slot::Unit => Slot::Cell(Heap::new(RefCell::new(Value::Unit))),
-        Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
-        #[cfg(not(target_family = "wasm"))]
-        Slot::Native(value) => Slot::Cell(Heap::new(RefCell::new(value.into_value()))),
-        Slot::Uninit => Slot::Uninit,
-        Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
-        Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
-            unreachable!("session state stores values, not runtime borrows")
-        }
-    }
-}
-
 impl<'program> Vm<'program> {
     pub fn new(
         program: &'program Program,
@@ -281,18 +264,6 @@ impl<'program> Vm<'program> {
             .expect("a resumed main returns its logical locals"))
     }
 
-    fn restore_main_registers(&mut self, state: &MainState, registers: usize) {
-        self.regs = state
-            .slots
-            .iter()
-            .map(|slot| match slot {
-                Some(value) => Slot::from_value(value.clone()),
-                None => Slot::Uninit,
-            })
-            .collect();
-        self.regs.resize_with(registers, || Slot::Uninit);
-    }
-
     pub fn call_test(&mut self, index: usize) -> Trap<()> {
         let info = &self.checked.world.tests[index];
         let (module, span) = (info.module, info.span);
@@ -311,7 +282,7 @@ impl<'program> Vm<'program> {
                 TaskState::Ready(saved)
                 | TaskState::Blocked(saved, _)
                 | TaskState::Waiting(saved, _) => {
-                    bodies.extend(saved.frames.iter().map(|frame| frame.body.0))
+                    bodies.extend(saved.frames.iter().map(|frame| frame.body.0));
                 }
                 TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
                 #[cfg(not(target_family = "wasm"))]
@@ -399,6 +370,35 @@ impl<'program> Vm<'program> {
             #[cfg(not(target_family = "wasm"))]
             native: None,
             teardown: Teardown(TaskContext::new(TaskActivation::Inactive)),
+        }
+    }
+
+    fn restore_main_registers(&mut self, state: &MainState, registers: usize) {
+        self.regs = state
+            .slots
+            .iter()
+            .map(|slot| match slot {
+                Some(value) => Slot::from_value(value.clone()),
+                None => Slot::Uninit,
+            })
+            .collect();
+        self.regs.resize_with(registers, || Slot::Uninit);
+    }
+}
+
+fn session_cell(held: Slot) -> Slot {
+    match held {
+        Slot::Int(value) => Slot::Cell(Heap::new(RefCell::new(Value::Int(value)))),
+        Slot::Float(value) => Slot::Cell(Heap::new(RefCell::new(Value::Float(value)))),
+        Slot::Bool(value) => Slot::Cell(Heap::new(RefCell::new(Value::Bool(value)))),
+        Slot::Unit => Slot::Cell(Heap::new(RefCell::new(Value::Unit))),
+        Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
+        #[cfg(not(target_family = "wasm"))]
+        Slot::Native(value) => Slot::Cell(Heap::new(RefCell::new(value.into_value()))),
+        Slot::Uninit => Slot::Uninit,
+        Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
+        Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
+            unreachable!("session state stores values, not runtime borrows")
         }
     }
 }

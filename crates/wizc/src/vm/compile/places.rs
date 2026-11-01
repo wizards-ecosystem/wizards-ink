@@ -141,7 +141,7 @@ impl<'checked> Compiler<'checked> {
         for step in steps.by_ref() {
             match self.ast(module).expr(step).kind {
                 ExprKind::Field { .. } => {
-                    projs.push(Proj::Field(self.tables(module).field_resolutions[&step]))
+                    projs.push(Proj::Field(self.tables(module).field_resolutions[&step]));
                 }
                 ExprKind::Index { index, .. } => {
                     let kind = self.tables(module).index_kind[&step];

@@ -78,7 +78,7 @@ impl FailureMetadata {
             site,
             phase: FailureProbePhase::Boundary,
         });
-        if body.params.iter().any(ParamDecl::owns_linear) {
+        if body.params.iter().copied().any(ParamDecl::owns_linear) {
             let site = self.declare(FailureSiteKind::Cleanup, FailureOrigin::HostEntry);
             self.entry_probes.push(FailureProbe {
                 site,
@@ -187,27 +187,6 @@ pub(in crate::vm) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<b
     boundaries
 }
 
-fn cleans_up_at(program: &Program, body: &Body, pc: usize) -> bool {
-    let nonempty = |index: u32| {
-        let plan = &program.cleanups[index as usize];
-        !plan.entries.is_empty() || !plan.vacancies.is_empty() || plan.retiring.is_some()
-    };
-    if nonempty(body.unwind[pc]) {
-        return true;
-    }
-    match body.code[pc] {
-        Op::Cleanup(_, plan) => nonempty(plan),
-        Op::MapLit(_, _, _, cleanup_displaced) => cleanup_displaced,
-        Op::Call(_, _, _, _, table) => {
-            body.result_ownership[pc] == OwnershipClass::Linear
-                || program.writebacks[table as usize].iter().any(|entry| {
-                    entry.ownership == OwnershipClass::Linear || nonempty(entry.return_plan)
-                })
-        }
-        _ => false,
-    }
-}
-
 pub(in crate::vm) fn panic_boundary(op: Op) -> bool {
     matches!(
         op,
@@ -237,6 +216,27 @@ pub(in crate::vm) fn panic_boundary(op: Op) -> bool {
             | Op::CheckPlace(..)
             | Op::TupleWrite(..)
     ) || matches!(op, Op::Load(_, operand) if operand.place.path != 0)
+}
+
+fn cleans_up_at(program: &Program, body: &Body, pc: usize) -> bool {
+    let nonempty = |index: u32| {
+        let plan = &program.cleanups[index as usize];
+        !plan.entries.is_empty() || !plan.vacancies.is_empty() || plan.retiring.is_some()
+    };
+    if nonempty(body.unwind[pc]) {
+        return true;
+    }
+    match body.code[pc] {
+        Op::Cleanup(_, plan) => nonempty(plan),
+        Op::MapLit(_, _, _, cleanup_displaced) => cleanup_displaced,
+        Op::Call(_, _, _, _, table) => {
+            body.result_ownership[pc] == OwnershipClass::Linear
+                || program.writebacks[table as usize].iter().any(|entry| {
+                    entry.ownership == OwnershipClass::Linear || nonempty(entry.return_plan)
+                })
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

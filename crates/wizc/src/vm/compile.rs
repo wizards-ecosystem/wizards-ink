@@ -283,7 +283,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    /// Closes the resources a path leaves behind, newest first ([crate::check::linear]).
+    /// Closes the resources a path leaves behind, newest first ([`crate::check::linear`]).
     fn abandon_unless_block(&mut self, expr: ExprId) {
         if !matches!(self.ast(self.module()).expr(expr).kind, ExprKind::Block(_)) {
             self.abandon(self.expr_span(expr));

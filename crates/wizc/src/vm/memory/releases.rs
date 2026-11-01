@@ -75,17 +75,16 @@ pub(super) fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
         | Op::Store(Place { root: _, path: 0 }, local_operand!(src, OperandMode::Move))
         | Op::ReadPath(_, local_operand!(src, OperandMode::Move))
         | Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move))
-
-        | Op::Some(_, local_operand!(src, OperandMode::Move)) => src == reg,
-        Op::Load(_, local_operand!(src, OperandMode::Move))
-        | Op::Decompose(_, local_operand!(src, OperandMode::Move), _) => src == reg,
+        | Op::Some(_, local_operand!(src, OperandMode::Move))
+        | Op::Load(_, local_operand!(src, OperandMode::Move))
+        | Op::Decompose(_, local_operand!(src, OperandMode::Move), _)
+        | Op::Spawn(_, src) => src == reg,
         Op::List(_, start, count) | Op::Tuple(_, start, count) => in_range(reg, start, count),
         Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
         Op::Closure(_, _, capture) => captures[capture as usize]
             .iter()
             .any(|source| matches!(source, CaptureSrc::Snapshot(local_operand!(source, OperandMode::Move)) if *source == reg)),
         Op::Call(_, _, start, count, _) => in_range(reg, start, count),
-        Op::Spawn(_, src) => src == reg,
         _ => false,
     }
 }
@@ -253,7 +252,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
     assert!(
         invariants::insertion(
             body,
-            invariants::BeforeInsertion {
+            &invariants::BeforeInsertion {
                 code: &old_code,
                 spans: &old_spans,
                 scalars: &old_scalar_results,

@@ -22,20 +22,19 @@ impl Vm<'_> {
             .take()
             .expect("a native continuation");
         let native = self.native.expect("a native program");
-        let (chunk, fuel) = match self.frames[index].native_chunk.take() {
-            Some(chunk) => chunk,
-            None => {
-                let key = self.current_key();
-                let fuel = self.fuel;
-                native
-                    .run_chunk(
-                        &mut state,
-                        &mut self.task_mut(self.current).depth,
-                        key,
-                        fuel,
-                    )
-                    .expect("native eligibility and saved state agree")
-            }
+        let (chunk, fuel) = if let Some(chunk) = self.frames[index].native_chunk.take() {
+            chunk
+        } else {
+            let key = self.current_key();
+            let fuel = self.fuel;
+            native
+                .run_chunk(
+                    &mut state,
+                    &mut self.task_mut(self.current).depth,
+                    key,
+                    fuel,
+                )
+                .expect("native eligibility and saved state agree")
         };
         self.fuel = fuel;
         self.register_started_tasks(&mut state);

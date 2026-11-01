@@ -172,7 +172,7 @@ fn run_matrices(
             Some(name),
         )?;
         if let Some(report) = outcome.report.take() {
-            let prepared = bounds::reserve(&mut runs.matrices, 1).and_then(|_| bounds::text(name));
+            let prepared = bounds::reserve(&mut runs.matrices, 1).and_then(|()| bounds::text(name));
             match prepared {
                 Ok(test) => runs.matrices.push(TestMatrix {
                     test,

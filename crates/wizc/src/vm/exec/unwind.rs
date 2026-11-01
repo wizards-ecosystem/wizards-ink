@@ -727,7 +727,7 @@ impl Vm<'_> {
         if let Some(panic) = self.frames[index].deferred.take() {
             match after {
                 CleanupAfter::Delivery { ownership, .. } => {
-                    ownership.retire(&mut self.task_mut(self.current).depth)
+                    ownership.retire(&mut self.task_mut(self.current).depth);
                 }
                 CleanupAfter::Retirement { end } => self.regs.truncate(end),
                 CleanupAfter::Instruction => {}
@@ -762,18 +762,6 @@ impl Vm<'_> {
         while heap::retirements_pending() {
             for value in heap::take_retired() {
                 leaves.extend(cleanup_plan(value, &self.checked.world, &[]));
-            }
-        }
-        leaves
-    }
-
-    fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
-        let frame = self.frames.last_mut().expect("an unstarted frame");
-        let declared = &self.program.body(frame.body).captures;
-        let mut leaves = VecDeque::new();
-        for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
-            if declaration.ownership == OwnershipClass::Linear {
-                leaves.extend(cleanup_plan(capture.take(), &self.checked.world, &[]));
             }
         }
         leaves
@@ -815,6 +803,18 @@ impl Vm<'_> {
             leaves: VecDeque::new(),
             arg: 0,
         }
+    }
+
+    fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
+        let frame = self.frames.last_mut().expect("an unstarted frame");
+        let declared = &self.program.body(frame.body).captures;
+        let mut leaves = VecDeque::new();
+        for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
+            if declaration.ownership == OwnershipClass::Linear {
+                leaves.extend(cleanup_plan(capture.take(), &self.checked.world, &[]));
+            }
+        }
+        leaves
     }
 
     fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {

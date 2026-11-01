@@ -947,8 +947,8 @@ fn run_fault_cases(
         let previous_cases = ledger.usage.admitted_cases;
         let admitted = ledger
             .case()
-            .and_then(|_| ledger.admit(std::mem::size_of::<CaseReport>()))
-            .and_then(|_| bounds::reserve(&mut report.cases, 1));
+            .and_then(|()| ledger.admit(std::mem::size_of::<CaseReport>()))
+            .and_then(|()| bounds::reserve(&mut report.cases, 1));
         if let Err(reason) = admitted {
             ledger.truncate(start);
             ledger.usage.admitted_cases = previous_cases;

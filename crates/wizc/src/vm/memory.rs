@@ -239,7 +239,7 @@ fn borrowed_values(code: &[Op], registers: usize) -> Vec<bool> {
             Op::Assign(dst, local_operand!(src, _))
             | Op::Load(dst, local_operand!(src, OperandMode::Move))
             | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
-                transfers[src as usize].push(dst)
+                transfers[src as usize].push(dst);
             }
             _ => {}
         }

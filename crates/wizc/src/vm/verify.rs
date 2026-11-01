@@ -167,7 +167,7 @@ impl BodyVerifier<'_> {
             "a closure capture list agrees with its body's declared arity",
         )?;
         for (&capture, declaration) in captures.iter().zip(&body.captures) {
-            self.capture_source(capture, declaration)?;
+            self.capture_source(capture, *declaration)?;
         }
         Ok(())
     }
@@ -195,7 +195,7 @@ impl BodyVerifier<'_> {
     fn capture_source(
         &self,
         capture: CaptureSrc,
-        declaration: &CaptureDecl,
+        declaration: CaptureDecl,
     ) -> Result<(), ExecutionError> {
         let (storage, root) = match capture {
             CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => (CaptureStorage::Cell, root),
@@ -245,7 +245,7 @@ impl BodyVerifier<'_> {
         }
         for (pc, probes) in metadata.instructions.iter().enumerate() {
             for (index, probe) in probes.iter().enumerate() {
-                self.instruction_probe(metadata, &cleanup, pc, &probes[..index], probe)?;
+                self.instruction_probe(metadata, &cleanup, pc, &probes[..index], *probe)?;
                 uses[probe.site.0 as usize].push(probe.phase);
             }
             self.instruction_boundaries(metadata, &cleanup, pc)?;
@@ -285,7 +285,7 @@ impl BodyVerifier<'_> {
     }
 
     fn entry_probes(&self, metadata: &FailureMetadata) -> Result<(), ExecutionError> {
-        let entry_cleanup = self.body.params.iter().any(ParamDecl::owns_linear);
+        let entry_cleanup = self.body.params.iter().copied().any(ParamDecl::owns_linear);
         for (index, probe) in metadata.entry_probes.iter().enumerate() {
             let site = self.site.get(
                 &metadata.sites,
@@ -301,7 +301,7 @@ impl BodyVerifier<'_> {
             self.site.require(
                 !metadata.entry_probes[..index]
                     .iter()
-                    .any(|previous| probe_kind(metadata, previous) == site.kind),
+                    .any(|previous| probe_kind(metadata, *previous) == site.kind),
                 "entry failure kinds have one binding",
             )?;
         }
@@ -317,11 +317,11 @@ impl BodyVerifier<'_> {
         cleanup: &[bool],
         pc: usize,
         earlier: &[FailureProbe],
-        probe: &FailureProbe,
+        probe: FailureProbe,
     ) -> Result<(), ExecutionError> {
         let site = self.site.at(pc);
         site.require(
-            !earlier.contains(probe),
+            !earlier.contains(&probe),
             "failure probe bindings are unique",
         )?;
         let declared = site.get(
@@ -332,7 +332,7 @@ impl BodyVerifier<'_> {
         site.require(
             !earlier
                 .iter()
-                .any(|previous| probe_kind(metadata, previous) == declared.kind),
+                .any(|previous| probe_kind(metadata, *previous) == declared.kind),
             "each continuation binds one probe of each failure kind",
         )?;
         site.require(
@@ -375,7 +375,7 @@ impl BodyVerifier<'_> {
         metadata: &FailureMetadata,
         cleanup: &[bool],
         pc: usize,
-        probe: &FailureProbe,
+        probe: FailureProbe,
     ) -> bool {
         let mut target = pc;
         let mut valid = cleanup[target];
@@ -391,7 +391,7 @@ impl BodyVerifier<'_> {
             if target >= self.body.code.len() {
                 break;
             }
-            valid = cleanup[target] && metadata.instructions[target].contains(probe);
+            valid = cleanup[target] && metadata.instructions[target].contains(&probe);
         }
         valid
     }
@@ -408,7 +408,7 @@ impl BodyVerifier<'_> {
         for kind in [Kind::Cancellation, Kind::ChildTaskFailure] {
             site.require(
                 probes.iter().any(|probe| {
-                    probe.phase == Phase::Boundary && probe_kind(metadata, probe) == kind
+                    probe.phase == Phase::Boundary && probe_kind(metadata, *probe) == kind
                 }),
                 "every continuation declares scheduler failure consultation",
             )?;
@@ -422,14 +422,14 @@ impl BodyVerifier<'_> {
                 panic_boundary(op)
                     && !probes
                         .iter()
-                        .any(|probe| probe_kind(metadata, probe) == Kind::Assertion),
+                        .any(|probe| probe_kind(metadata, *probe) == Kind::Assertion),
             ),
         ] {
             site.require(
                 !expected
                     || probes
                         .iter()
-                        .any(|probe| probe_kind(metadata, probe) == kind),
+                        .any(|probe| probe_kind(metadata, *probe) == kind),
                 "failure-capable instructions declare their boundary",
             )?;
         }
@@ -987,7 +987,7 @@ fn instructions(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-fn probe_kind(metadata: &FailureMetadata, probe: &FailureProbe) -> Kind {
+fn probe_kind(metadata: &FailureMetadata, probe: FailureProbe) -> Kind {
     metadata.sites[probe.site.0 as usize].kind
 }
 

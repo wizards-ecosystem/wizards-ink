@@ -63,7 +63,7 @@ impl<'checked> Compiler<'checked> {
                     }
                 }
                 ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
-                    pending.extend(parts.iter().rev().copied())
+                    pending.extend(parts.iter().rev().copied());
                 }
                 ast::PatKind::Path {
                     args: Some(args), ..
@@ -71,21 +71,6 @@ impl<'checked> Compiler<'checked> {
                 _ => {}
             }
         }
-    }
-
-    fn store_unit(&mut self, slot: Reg, span: Span) {
-        let mark = self.mark();
-        let unit = self.temp();
-        self.emit(Op::Unit(unit), span);
-        let place = Place {
-            root: Root::Local(slot),
-            path: 0,
-        };
-        self.emit(
-            Op::Store(place, Operand::local(unit, OperandMode::Copy)),
-            span,
-        );
-        self.release(mark);
     }
 
     pub(super) fn pattern(
@@ -142,6 +127,21 @@ impl<'checked> Compiler<'checked> {
         self.abandon(discarded);
     }
 
+    fn store_unit(&mut self, slot: Reg, span: Span) {
+        let mark = self.mark();
+        let unit = self.temp();
+        self.emit(Op::Unit(unit), span);
+        let place = Place {
+            root: Root::Local(slot),
+            path: 0,
+        };
+        self.emit(
+            Op::Store(place, Operand::local(unit, OperandMode::Copy)),
+            span,
+        );
+        self.release(mark);
+    }
+
     /// Whether binding this pattern names a binding or takes a resource apart.
     fn pattern_binds(&self, pat: PatId) -> bool {
         let mut pending = vec![pat];
@@ -155,7 +155,7 @@ impl<'checked> Compiler<'checked> {
             }
             match &self.ast(self.module()).pat(pat).kind {
                 ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
-                    pending.extend(parts.iter().copied())
+                    pending.extend(parts.iter().copied());
                 }
                 ast::PatKind::Path {
                     args: Some(args), ..
@@ -184,7 +184,7 @@ impl<'checked> Compiler<'checked> {
             match step {
                 Step::Visit(pat, value) => self.visit_pattern(&mut walk, pat, value),
                 Step::Project(pat, value, index) => {
-                    self.project_pattern(&mut walk, pat, value, index)
+                    self.project_pattern(&mut walk, pat, value, index);
                 }
                 Step::Release(mark) => {
                     if matches!(mode, Mode::Bind) {
@@ -194,7 +194,7 @@ impl<'checked> Compiler<'checked> {
                 Step::Dispose(value, moved) => self.dispose_residue(value, moved, span),
                 Step::Alternative(alternative) => self.after_alternative(&mut walk, alternative),
                 Step::BindAlternative(alternative) => {
-                    self.after_bind_alternative(&mut walk, alternative)
+                    self.after_bind_alternative(&mut walk, alternative);
                 }
             }
         }
@@ -216,12 +216,12 @@ impl<'checked> Compiler<'checked> {
                     fields,
                 }) => self.variant_pattern(walk, pat, value, (*enumeration, *variant), fields),
                 Some(PatRes::Struct { id, fields }) => {
-                    self.struct_pattern(walk, pat, value, *id, fields)
+                    self.struct_pattern(walk, pat, value, *id, fields);
                 }
                 _ => {}
             },
             ast::PatKind::Or(alternatives) if matches!(mode, Mode::Bind) => {
-                self.bind_alternatives(walk, pat, value, alternatives)
+                self.bind_alternatives(walk, pat, value, alternatives);
             }
             _ if matches!(mode, Mode::Bind) => self.store_pattern_binding(pat, value, span, mode),
             ast::PatKind::LitInt(literal) => {
@@ -250,7 +250,7 @@ impl<'checked> Compiler<'checked> {
                 self.release(mark);
             }
             ast::PatKind::Range { lo, hi, inclusive } => {
-                self.range_pattern(walk, pat, value, (*lo, *hi), *inclusive)
+                self.range_pattern(walk, pat, value, (*lo, *hi), *inclusive);
             }
             ast::PatKind::Or(alternatives) => {
                 if let Some(&first) = alternatives.first() {
@@ -573,14 +573,13 @@ impl<'checked> Compiler<'checked> {
             }
             match &self.ast(self.module()).pat(pat).kind {
                 ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
-                ast::PatKind::Wildcard(_) => {}
                 ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
-                    pending.extend(parts.iter().copied())
+                    pending.extend(parts.iter().copied());
                 }
                 ast::PatKind::Path {
                     args: Some(args), ..
                 } => pending.extend(args.args.iter().map(|arg| arg.pat)),
-                ast::PatKind::Path { .. } => {}
+                ast::PatKind::Wildcard(_) | ast::PatKind::Path { .. } => {}
                 _ => return true,
             }
         }

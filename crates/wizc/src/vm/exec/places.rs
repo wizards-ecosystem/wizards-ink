@@ -422,32 +422,6 @@ impl Vm<'_> {
         result
     }
 
-    fn remove_vacancy(&self, root: &mut Value, path: &[Proj], base: usize, site: Site) -> Trap<()> {
-        use crate::interp::value::ValueProjection;
-        let invalid =
-            || self.raise_boxed(site.module, site.span, "invalid list vacancy".to_string());
-        let mut resolved = Vec::with_capacity(path.len());
-        for projection in path {
-            resolved.push(match projection {
-                Proj::Field(field) => ValueProjection::Field(*field as usize),
-                Proj::Index(index) => ValueProjection::Index(self.read_int(base, *index) as usize),
-                Proj::Key(key) => ValueProjection::Key(
-                    MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
-                ),
-                Proj::Slice(range) => {
-                    let len = root.selected_list_len(&resolved).ok_or_else(invalid)?;
-                    let (start, end) = self.slice_bounds(base, *range, len, site)?;
-                    ValueProjection::Slice(start, end)
-                }
-            });
-        }
-        if root.remove_selected_vacancy(&resolved) {
-            Ok(())
-        } else {
-            Err(invalid())
-        }
-    }
-
     fn resolve_projection(
         &self,
         value: &Value,
@@ -635,6 +609,32 @@ impl Vm<'_> {
         let range = self.read_reg(base, range);
         range_slice_bounds(&range, self.checked.world.range, len)
             .map_err(|message| self.raise_boxed(module, span, message))
+    }
+
+    fn remove_vacancy(&self, root: &mut Value, path: &[Proj], base: usize, site: Site) -> Trap<()> {
+        use crate::interp::value::ValueProjection;
+        let invalid =
+            || self.raise_boxed(site.module, site.span, "invalid list vacancy".to_string());
+        let mut resolved = Vec::with_capacity(path.len());
+        for projection in path {
+            resolved.push(match projection {
+                Proj::Field(field) => ValueProjection::Field(*field as usize),
+                Proj::Index(index) => ValueProjection::Index(self.read_int(base, *index) as usize),
+                Proj::Key(key) => ValueProjection::Key(
+                    MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
+                ),
+                Proj::Slice(range) => {
+                    let len = root.selected_list_len(&resolved).ok_or_else(invalid)?;
+                    let (start, end) = self.slice_bounds(base, *range, len, site)?;
+                    ValueProjection::Slice(start, end)
+                }
+            });
+        }
+        if root.remove_selected_vacancy(&resolved) {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
     }
 
     /// Writes `new` through the rest of a path into the visible `window` of `bytes`.

@@ -446,8 +446,9 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u32 {
         | Op::Some(..)
         | Op::None(..)
         | Op::Spawn(..) => NONSCALAR,
-        Op::Call(..) | Op::IterElem(..) => UNKNOWN,
-        Op::Release(..)
+        Op::Call(..)
+        | Op::IterElem(..)
+        | Op::Release(..)
         | Op::Cleanup(..)
         | Op::WritePath(..)
         | Op::TupleWrite(..)

@@ -24,12 +24,12 @@ impl Compiler<'_> {
             ast::StmtKind::Assign { target, op, value } => self.assign(target, op, value, span),
             ast::StmtKind::Expr(expr) => {
                 self.after_temp(expr, move |this, result| {
-                    this.complete_expr(expr, result, span, true)
+                    this.complete_expr(expr, result, span, true);
                 });
             }
-            ast::StmtKind::Loop(loop_kind) => self.loop_statement(loop_kind, span),
+            ast::StmtKind::Loop(loop_kind) => self.loop_statement(&loop_kind, span),
             ast::StmtKind::Assert { condition, message } => {
-                self.assertion(condition, message, span)
+                self.assertion(condition, message, span);
             }
         }
     }
@@ -79,30 +79,6 @@ impl Compiler<'_> {
         );
     }
 
-    fn compound_op(&self, op: BinOp, value: ExprId, dst: Reg, current: Reg, rhs: Reg) -> Op {
-        let float = self.is_float(value);
-        let numeric = op.numeric().and_then(|numeric| {
-            Some(Numeric {
-                op: numeric,
-                kind: self.numeric_kind(value, numeric)?,
-            })
-        });
-        match (op, float) {
-            _ if let Some(numeric) = numeric => Op::Numeric(dst, current, rhs, numeric),
-            (BinOp::Add, false) => Op::AddInt(dst, current, rhs),
-            (BinOp::Sub, false) => Op::SubInt(dst, current, rhs),
-            (BinOp::Mul, false) => Op::MulInt(dst, current, rhs),
-            (BinOp::Div, false) => Op::DivInt(dst, current, rhs),
-            (BinOp::Rem, false) => Op::RemInt(dst, current, rhs),
-            (BinOp::Add, true) => Op::AddFloat(dst, current, rhs),
-            (BinOp::Sub, true) => Op::SubFloat(dst, current, rhs),
-            (BinOp::Mul, true) => Op::MulFloat(dst, current, rhs),
-            (BinOp::Div, true) => Op::DivFloat(dst, current, rhs),
-            (BinOp::Rem, true) => Op::RemFloat(dst, current, rhs),
-            _ => unreachable!("compound assignment is arithmetic"),
-        }
-    }
-
     fn assertion(&mut self, condition: ExprId, message: Option<ExprId>, span: Span) {
         let compared = match &self.ast(self.module()).expr(condition).kind {
             ExprKind::Binary { op, lhs, rhs } if message.is_none() && op.is_comparison() => {
@@ -133,7 +109,7 @@ impl Compiler<'_> {
             });
         } else {
             self.after_temp(condition, move |this, reg| {
-                this.assert_test(reg, None, message, span)
+                this.assert_test(reg, None, message, span);
             });
         }
     }
@@ -212,6 +188,30 @@ impl Compiler<'_> {
         );
         self.dispose_residue(part, moved, span);
         self.release(mark);
+    }
+
+    fn compound_op(&self, op: BinOp, value: ExprId, dst: Reg, current: Reg, rhs: Reg) -> Op {
+        let float = self.is_float(value);
+        let numeric = op.numeric().and_then(|numeric| {
+            Some(Numeric {
+                op: numeric,
+                kind: self.numeric_kind(value, numeric)?,
+            })
+        });
+        match (op, float) {
+            _ if let Some(numeric) = numeric => Op::Numeric(dst, current, rhs, numeric),
+            (BinOp::Add, false) => Op::AddInt(dst, current, rhs),
+            (BinOp::Sub, false) => Op::SubInt(dst, current, rhs),
+            (BinOp::Mul, false) => Op::MulInt(dst, current, rhs),
+            (BinOp::Div, false) => Op::DivInt(dst, current, rhs),
+            (BinOp::Rem, false) => Op::RemInt(dst, current, rhs),
+            (BinOp::Add, true) => Op::AddFloat(dst, current, rhs),
+            (BinOp::Sub, true) => Op::SubFloat(dst, current, rhs),
+            (BinOp::Mul, true) => Op::MulFloat(dst, current, rhs),
+            (BinOp::Div, true) => Op::DivFloat(dst, current, rhs),
+            (BinOp::Rem, true) => Op::RemFloat(dst, current, rhs),
+            _ => unreachable!("compound assignment is arithmetic"),
+        }
     }
 
     fn assert_test(

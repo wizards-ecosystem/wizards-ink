@@ -301,12 +301,11 @@ impl Vm<'_> {
         drain_deferred(DEFERRED_DROP_BUDGET);
         let saved = self.take_state();
         let current = self.current;
-        self.task_mut(current).state = match reason {
-            Some(reason) => TaskState::Blocked(saved, reason),
-            None => {
-                self.enqueue_ready(current);
-                TaskState::Ready(saved)
-            }
+        self.task_mut(current).state = if let Some(reason) = reason {
+            TaskState::Blocked(saved, reason)
+        } else {
+            self.enqueue_ready(current);
+            TaskState::Ready(saved)
         };
         self.schedule(site)
     }
@@ -622,6 +621,7 @@ impl Vm<'_> {
     }
 
     fn parked_in_handoff(&self) -> bool {
+        use world::Builtin as B;
         let Some(frame) = self.frames.last() else {
             return false;
         };
@@ -637,7 +637,6 @@ impl Vm<'_> {
         else {
             return false;
         };
-        use world::Builtin as B;
         matches!(
             self.checked.world.builtin(*id).kind,
             B::TaskJoin | B::ChanSend | B::ChanReceive

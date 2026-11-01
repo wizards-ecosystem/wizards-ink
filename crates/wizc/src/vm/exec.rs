@@ -649,10 +649,10 @@ impl Vm<'_> {
                 i64::checked_mul,
             )?,
             Op::DivInt(dst, a, b) => {
-                self.int_div(base, dst, (a, b), Site { module, span }, false)?
+                self.int_div(base, dst, (a, b), Site { module, span }, false)?;
             }
             Op::RemInt(dst, a, b) => {
-                self.int_div(base, dst, (a, b), Site { module, span }, true)?
+                self.int_div(base, dst, (a, b), Site { module, span }, true)?;
             }
             Op::AddIntImm(dst, src, value) => self.int_imm(
                 base,
@@ -679,10 +679,10 @@ impl Vm<'_> {
                 i64::checked_mul,
             )?,
             Op::DivIntImm(dst, src, value) => {
-                self.int_div_imm(base, dst, src, value, Site { module, span }, false)?
+                self.int_div_imm(base, dst, src, value, Site { module, span }, false)?;
             }
             Op::RemIntImm(dst, src, value) => {
-                self.int_div_imm(base, dst, src, value, Site { module, span }, true)?
+                self.int_div_imm(base, dst, src, value, Site { module, span }, true)?;
             }
             Op::NegInt(dst, src) => {
                 let n = self.read_int(base, src);
@@ -698,19 +698,19 @@ impl Vm<'_> {
                 }
             }
             Op::AddFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Add, Site { module, span })?
+                self.float_op(base, dst, a, b, BinOp::Add, Site { module, span })?;
             }
             Op::SubFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Sub, Site { module, span })?
+                self.float_op(base, dst, a, b, BinOp::Sub, Site { module, span })?;
             }
             Op::MulFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Mul, Site { module, span })?
+                self.float_op(base, dst, a, b, BinOp::Mul, Site { module, span })?;
             }
             Op::DivFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Div, Site { module, span })?
+                self.float_op(base, dst, a, b, BinOp::Div, Site { module, span })?;
             }
             Op::RemFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Rem, Site { module, span })?
+                self.float_op(base, dst, a, b, BinOp::Rem, Site { module, span })?;
             }
             Op::NegFloat(dst, src) => {
                 let f = self.read_float(base, src);
@@ -753,10 +753,10 @@ impl Vm<'_> {
                     });
                 self.set_bool(base, dst, !same);
             }
-            Op::Lt(dst, a, b) => self.compare(base, dst, a, b, |ordering| ordering.is_lt()),
-            Op::Le(dst, a, b) => self.compare(base, dst, a, b, |ordering| ordering.is_le()),
-            Op::Gt(dst, a, b) => self.compare(base, dst, a, b, |ordering| ordering.is_gt()),
-            Op::Ge(dst, a, b) => self.compare(base, dst, a, b, |ordering| ordering.is_ge()),
+            Op::Lt(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_lt),
+            Op::Le(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_le),
+            Op::Gt(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_gt),
+            Op::Ge(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_ge),
 
             Op::Jump(target) => {
                 if (target as usize) <= pc {
@@ -1392,16 +1392,12 @@ impl Vm<'_> {
         } else {
             x.checked_div(y)
         };
-        match value {
-            Some(value) => {
-                self.set_int(base, dst, value);
-                Ok(())
-            }
-            None => {
-                let what = if remainder { "%" } else { "/" };
-                Err(self.raise_boxed(module, span, format!("Int overflow in `{what}`")))
-            }
-        }
+        let Some(value) = value else {
+            let what = if remainder { "%" } else { "/" };
+            return Err(self.raise_boxed(module, span, format!("Int overflow in `{what}`")));
+        };
+        self.set_int(base, dst, value);
+        Ok(())
     }
 
     fn int_imm(
@@ -1447,16 +1443,16 @@ impl Vm<'_> {
         } else {
             lhs.checked_div(value)
         };
-        match result {
-            Some(result) => {
-                self.set_int(base, dst, result);
-                Ok(())
-            }
-            None => {
-                let what = if remainder { "%" } else { "/" };
-                Err(self.raise_boxed(site.module, site.span, format!("Int overflow in `{what}`")))
-            }
-        }
+        let Some(result) = result else {
+            let what = if remainder { "%" } else { "/" };
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                format!("Int overflow in `{what}`"),
+            ));
+        };
+        self.set_int(base, dst, result);
+        Ok(())
     }
 
     fn float_op(

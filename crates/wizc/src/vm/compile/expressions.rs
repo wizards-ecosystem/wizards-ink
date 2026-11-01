@@ -33,7 +33,7 @@ impl Compiler<'_> {
             ExprKind::Str(parts) => self.string(parts, dst, span),
             ExprKind::Name(_) => self.resolved_name(expr, dst, span),
             ExprKind::Field { base, optional, .. } => {
-                self.field_expr(expr, base, optional, dst, span)
+                self.field_expr(expr, base, optional, dst, span);
             }
             ExprKind::MethodCall {
                 base,
@@ -45,7 +45,7 @@ impl Compiler<'_> {
             }
             ExprKind::Call { callee, args, .. } => self.call_expr(expr, callee, args, dst, span),
             ExprKind::Index { base, index } if self.ownership().linear_expr(expr) => {
-                self.linear_index(expr, base, index, dst, span)
+                self.linear_index(expr, base, index, dst, span);
             }
             ExprKind::Index { base, index } => self.index_expr(expr, base, index, dst, span),
             ExprKind::Range {
@@ -98,7 +98,7 @@ impl Compiler<'_> {
                 self.emit(Op::Unit(dst), span);
             }
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
-                self.sequence_expr(expr, elements, dst, span)
+                self.sequence_expr(expr, elements, dst, span);
             }
             ExprKind::MapLit(entries) => self.map_literal(expr, entries, dst, span),
         }
@@ -482,13 +482,12 @@ impl Compiler<'_> {
             this.leave_scopes(span, 0);
             this.emit(Op::Return(reg), span);
         };
-        match value {
-            Some(value) => self.after_temp(value, finish),
-            None => {
-                let reg = self.temp();
-                self.emit(Op::Unit(reg), span);
-                finish(self, reg);
-            }
+        if let Some(value) = value {
+            self.after_temp(value, finish);
+        } else {
+            let reg = self.temp();
+            self.emit(Op::Unit(reg), span);
+            finish(self, reg);
         }
     }
 

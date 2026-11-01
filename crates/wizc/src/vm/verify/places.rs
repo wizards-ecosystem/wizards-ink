@@ -348,18 +348,6 @@ impl Places {
         Ok(())
     }
 
-    fn write_root(
-        &mut self,
-        root: Root,
-        path: &[Proj],
-        holes: Holes,
-        site: Site,
-    ) -> Result<(), ExecutionError> {
-        self.write(root.into(), &steps(path), holes, site)?;
-        self.root_changed(root);
-        Ok(())
-    }
-
     fn changed(&mut self, reg: Reg) {
         self.index_changed(reg, |cursor, reg| match cursor {
             Cursor::Before(index) | Cursor::Through(index) if index == reg => Cursor::Unknown,
@@ -535,6 +523,47 @@ impl Places {
         }
     }
 
+    fn write_root(
+        &mut self,
+        root: Root,
+        path: &[Proj],
+        holes: Holes,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        self.write(root.into(), &steps(path), holes, site)?;
+        self.root_changed(root);
+        Ok(())
+    }
+
+    fn call(
+        &mut self,
+        program: &Program,
+        writebacks: &[Writeback],
+        callee: Callee,
+        start: Reg,
+        count: u32,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        for writeback in writebacks {
+            let place = writeback.source.place;
+            self.operands(program, place.path, site)?;
+            let access = steps(&program.paths[place.path as usize]);
+            let taken = self.project(place.root.into(), &access, site)?;
+            site.require(taken.is_empty(), HOLE)?;
+            self.overwrite(start + writeback.param);
+        }
+        if let Callee::Value(reg) = callee {
+            self.read(Owner::Local(reg), site)?;
+        }
+        for param in 0..count {
+            if !writebacks.iter().any(|writeback| writeback.param == param) {
+                self.read(Owner::Local(start + param), site)?;
+            }
+            self.overwrite(start + param);
+        }
+        Ok(())
+    }
+
     fn write(
         &mut self,
         owner: Owner,
@@ -583,44 +612,6 @@ impl Places {
         }
         Ok(())
     }
-
-    fn call(
-        &mut self,
-        program: &Program,
-        writebacks: &[Writeback],
-        callee: Callee,
-        start: Reg,
-        count: u32,
-        site: Site,
-    ) -> Result<(), ExecutionError> {
-        for writeback in writebacks {
-            let place = writeback.source.place;
-            self.operands(program, place.path, site)?;
-            let access = steps(&program.paths[place.path as usize]);
-            let taken = self.project(place.root.into(), &access, site)?;
-            site.require(taken.is_empty(), HOLE)?;
-            self.overwrite(start + writeback.param);
-        }
-        if let Callee::Value(reg) = callee {
-            self.read(Owner::Local(reg), site)?;
-        }
-        for param in 0..count {
-            if !writebacks.iter().any(|writeback| writeback.param == param) {
-                self.read(Owner::Local(start + param), site)?;
-            }
-            self.overwrite(start + param);
-        }
-        Ok(())
-    }
-}
-
-fn forget_element(mut path: Vec<Step>, element: Step) -> Vec<Step> {
-    for step in &mut path {
-        if *step == element {
-            *step = Step::Element(None);
-        }
-    }
-    path
 }
 
 fn opens_hole(op: Op) -> bool {
@@ -677,6 +668,15 @@ fn project_paths(
         }
     }
     Ok(())
+}
+
+fn forget_element(mut path: Vec<Step>, element: Step) -> Vec<Step> {
+    for step in &mut path {
+        if *step == element {
+            *step = Step::Element(None);
+        }
+    }
+    path
 }
 
 #[cfg(test)]

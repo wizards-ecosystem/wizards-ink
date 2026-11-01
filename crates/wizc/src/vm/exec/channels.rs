@@ -25,10 +25,10 @@ impl Vm<'_> {
         args: &[Value],
         site: Site,
     ) -> Option<Trap<Option<Value>>> {
+        use world::Builtin as B;
         if !blocking(kind) {
             return None;
         }
-        use world::Builtin as B;
         if let Some(panic) = self.pending_failure(site) {
             return Some(Err(panic));
         }
@@ -37,7 +37,10 @@ impl Vm<'_> {
             B::ChanNew => Some(self.new_chan(&args[0], site)),
             B::ChanSend => Some(self.chan_send(&args[0], args[1].clone(), site)),
             B::ChanReceive => Some(self.chan_receive(&args[0], site)),
-            B::ChanClose => Some(self.chan_close(&args[0])),
+            B::ChanClose => {
+                self.chan_close(&args[0]);
+                Some(Ok(Some(Value::unit())))
+            }
             _ => None,
         }
     }
@@ -160,6 +163,8 @@ impl Vm<'_> {
     }
 
     fn chan_send(&mut self, handle: &Value, value: Value, site: Site) -> Trap<Option<Value>> {
+        // The sender's register, its argument list and `value` hold it.
+        const SENDING: usize = 3;
         let chan = chan_of(handle);
         let id = chan.borrow().id;
         if let Some(reply) = self.take_resume(WaitToken::ChannelSend(id)) {
@@ -187,8 +192,6 @@ impl Vm<'_> {
                 }
             }
         };
-        // The sender's register, its argument list and `value` hold it.
-        const SENDING: usize = 3;
         if let Some(receiver) = receiver {
             self.observe_crossing(CrossingSite::Send, &value, SENDING);
             assert!(
@@ -288,17 +291,7 @@ impl Vm<'_> {
         Ok(None)
     }
 
-    fn next_parked_sender(&self, chan: &RefCell<ChanState>, id: u64) -> Option<ChanSender> {
-        let mut state = chan.borrow_mut();
-        while let Some(sender) = state.senders.pop_front() {
-            if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
-                return Some(sender);
-            }
-        }
-        None
-    }
-
-    fn chan_close(&mut self, handle: &Value) -> Trap<Option<Value>> {
+    fn chan_close(&mut self, handle: &Value) {
         let chan = chan_of(handle);
         let id = chan.borrow().id;
         let (receivers, senders) = {
@@ -333,7 +326,6 @@ impl Vm<'_> {
         for sender in senders {
             self.wake(sender, WaitToken::ChannelSend(id));
         }
-        Ok(Some(Value::unit()))
     }
 
     fn none(&self) -> Value {
@@ -350,6 +342,16 @@ impl Vm<'_> {
             variant: 0,
             payload: Heap::new(vec![value]),
         }
+    }
+
+    fn next_parked_sender(&self, chan: &RefCell<ChanState>, id: u64) -> Option<ChanSender> {
+        let mut state = chan.borrow_mut();
+        while let Some(sender) = state.senders.pop_front() {
+            if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
+                return Some(sender);
+            }
+        }
+        None
     }
 }
 

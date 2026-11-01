@@ -104,7 +104,7 @@ fn insertion_retains_original_instructions_and_uses_actual_continuation_plans() 
         Op::Return(1),
     ]);
     after.unwind = vec![1, 2, 2, 3];
-    assert!(insertion(&after, snapshot(), &[0, 2, 3]));
+    assert!(insertion(&after, &snapshot(), &[0, 2, 3]));
     for mutation in 0..5 {
         let mut wrong = body(after.code.clone());
         wrong.unwind.clone_from(&after.unwind);
@@ -116,11 +116,11 @@ fn insertion_retains_original_instructions_and_uses_actual_continuation_plans() 
             _ => wrong.spans[2].end = 1,
         }
         assert!(
-            !insertion(&wrong, snapshot(), &[0, 2, 3]),
+            !insertion(&wrong, &snapshot(), &[0, 2, 3]),
             "mutation {mutation}"
         );
     }
-    assert!(!insertion(&after, snapshot(), &[0, 3, 2]));
+    assert!(!insertion(&after, &snapshot(), &[0, 3, 2]));
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn relocated_edges_preserve_logical_branch_destinations() {
         Op::Release(1),
         Op::Jump(4),
     ]);
-    assert!(insertion(&after, snapshot(), &[0, 1, 2, 4]));
+    assert!(insertion(&after, &snapshot(), &[0, 1, 2, 4]));
     after.code[6] = Op::Jump(2);
-    assert!(!insertion(&after, snapshot(), &[0, 1, 2, 4]));
+    assert!(!insertion(&after, &snapshot(), &[0, 1, 2, 4]));
 }

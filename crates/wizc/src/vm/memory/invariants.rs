@@ -40,7 +40,7 @@ pub(super) fn seating(before: &[Writeback], after: &[Writeback]) -> bool {
         })
 }
 
-pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32]) -> bool {
+pub(super) fn insertion(body: &Body, before: &BeforeInsertion<'_>, mapping: &[u32]) -> bool {
     let length = before.code.len();
     if length != mapping.len()
         || before.spans.len() != length

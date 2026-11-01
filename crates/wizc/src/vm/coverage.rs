@@ -326,7 +326,7 @@ impl Collector {
             FailureSiteKind::Panic,
             phase,
             outcome,
-            cause.map(|cause| cause.kind()),
+            cause.map(crate::execution::FailureCause::kind),
         );
     }
 
@@ -489,16 +489,16 @@ impl Collector {
             }
             match (phase, outcome) {
                 ("attempt", "failed") => {
-                    site.counts.failed_attempts = site.counts.failed_attempts.saturating_add(1)
+                    site.counts.failed_attempts = site.counts.failed_attempts.saturating_add(1);
                 }
                 ("attempt", "clear") => {
-                    site.counts.clear_attempts = site.counts.clear_attempts.saturating_add(1)
+                    site.counts.clear_attempts = site.counts.clear_attempts.saturating_add(1);
                 }
                 ("boundary" | "cleanupFailed", "failed") => {
-                    site.counts.failed_boundaries = site.counts.failed_boundaries.saturating_add(1)
+                    site.counts.failed_boundaries = site.counts.failed_boundaries.saturating_add(1);
                 }
                 ("boundary", "clear") => {
-                    site.counts.clear_boundaries = site.counts.clear_boundaries.saturating_add(1)
+                    site.counts.clear_boundaries = site.counts.clear_boundaries.saturating_add(1);
                 }
                 _ => {}
             }
@@ -643,7 +643,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
                 text: text.to_string(),
             },
             &result,
-            |_| HostResult::Unit,
+            |()| HostResult::Unit,
         );
         result
     }
@@ -654,7 +654,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
                 text: text.to_string(),
             },
             &result,
-            |_| HostResult::Unit,
+            |()| HostResult::Unit,
         );
         result
     }
@@ -696,7 +696,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
                 text: text.to_string(),
             },
             &result,
-            |_| HostResult::Unit,
+            |()| HostResult::Unit,
         );
         result
     }
@@ -721,7 +721,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
                 bytes: bytes.to_vec(),
             },
             &result,
-            |_| HostResult::Unit,
+            |()| HostResult::Unit,
         );
         result
     }
@@ -895,7 +895,7 @@ fn homes(program: &Program) -> Vec<Option<Home>> {
             .map(|pc| {
                 targets
                     .get_mut(&key(from, pc))
-                    .and_then(|pcs| pcs.pop_front())
+                    .and_then(std::collections::VecDeque::pop_front)
             })
             .collect();
         let sites = |body: &Body| {

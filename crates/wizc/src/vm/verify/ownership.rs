@@ -817,7 +817,7 @@ fn step(
                 .local(
                     match source.place.root {
                         Root::Local(reg) => reg,
-                        _ => unreachable!("structural source domain"),
+                        Root::Capture(_) => unreachable!("structural source domain"),
                     },
                     site,
                 )?
@@ -857,16 +857,12 @@ fn step(
             state.closure(program, target, captures, class, site)?;
         }
         Op::Call(..) => call(program, body, body.unwind[pc], state, op, class, site)?,
-        Op::CallDefault(..) => {}
         Op::IterElem(_, source, index) => state.iterate(source, index, class, site)?,
         Op::CheckPlace(root, path) => {
             state.selectors(&program.paths[path as usize], site)?;
             if path != 0 {
                 state.read(root, &program.paths[path as usize], site)?;
             }
-        }
-        Op::Panic(reg) => {
-            state.local(reg, site)?;
         }
         Op::Spawn(_, reg) => {
             if state.local(reg, site)?.class == Class::Linear {
@@ -885,17 +881,20 @@ fn step(
             state.local(index, site)?;
             site.require(state.locals[reg as usize].is_some(), READ)?;
         }
-        Op::Format(_, reg, _) | unary!(_, reg) => {
-            state.local(reg, site)?;
-        }
         binary!(_, left, right) | Op::JumpIfIntGe(left, right, _) => {
             state.local(left, site)?;
             state.local(right, site)?;
         }
-        Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::IncrementInt(reg, _) => {
+        Op::Format(_, reg, _)
+        | unary!(_, reg)
+        | Op::Panic(reg)
+        | Op::JumpIfFalse(reg, _)
+        | Op::JumpIfTrue(reg, _)
+        | Op::IncrementInt(reg, _) => {
             state.local(reg, site)?;
         }
         constant!(_)
+        | Op::CallDefault(..)
         | Op::ConstRef(..)
         | Op::Jump(..)
         | Op::Unreachable
@@ -906,6 +905,12 @@ fn step(
         state.assign(program, dst, produced, op, site)?;
     }
     Ok(())
+}
+
+fn compatible(actual: Class, declared: Class) -> bool {
+    actual == declared
+        || declared == Class::Linear
+        || actual == Class::None && declared == Class::Counted
 }
 
 fn moved_fields(payload: &Payload) -> Vec<Vec<u32>> {
@@ -927,12 +932,6 @@ fn moved_fields(payload: &Payload) -> Vec<Vec<u32>> {
         .collect();
     fields.sort();
     fields
-}
-
-fn compatible(actual: Class, declared: Class) -> bool {
-    actual == declared
-        || declared == Class::Linear
-        || actual == Class::None && declared == Class::Counted
 }
 
 /// Whether the first instructions move each linear capture, in order, into a register, as a spawned body does.
@@ -957,7 +956,10 @@ fn moves_linear_captures_first(body: &Body) -> bool {
 
 fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>, ExecutionError> {
     if body.code.is_empty() {
-        site.require(!body.params.iter().any(ParamDecl::owns_linear), DISPOSE)?;
+        site.require(
+            !body.params.iter().copied().any(ParamDecl::owns_linear),
+            DISPOSE,
+        )?;
         return Ok(Vec::new());
     }
     let mut returned = Vec::new();

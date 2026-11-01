@@ -323,7 +323,7 @@ impl State {
             }
             Op::Load(dst, operand!(root, 0, mode)) => self.load_whole(dst, root, mode, site)?,
             Op::Load(dst, Operand { place, mode }) => {
-                self.load_part(context, dst, place, mode, site)?
+                self.load_part(context, dst, place, mode, site)?;
             }
             Op::Store(
                 Place { root, path: 0 },

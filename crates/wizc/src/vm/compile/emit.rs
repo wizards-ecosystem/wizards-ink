@@ -256,10 +256,10 @@ impl Compiler<'_> {
         match op {
             Op::Number(dst, index) => {
                 let scalar = ScalarType::of(self.program.numbers[index as usize].kind());
-                self.note_scalar_type(dst, scalar)
+                self.note_scalar_type(dst, scalar);
             }
             Op::Numeric(dst, _, _, numeric) | Op::NumericUnary(dst, _, numeric) => {
-                self.note_scalar_type(dst, ScalarType::of(numeric.kind))
+                self.note_scalar_type(dst, ScalarType::of(numeric.kind));
             }
             Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
             | Op::Load(

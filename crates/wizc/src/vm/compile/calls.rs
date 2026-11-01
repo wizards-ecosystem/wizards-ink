@@ -1005,7 +1005,7 @@ impl<'checked> Compiler<'checked> {
                         copy,
                         span,
                     };
-                    if let Some(owner) = self.seat_default(resolution.target, seat, pending) {
+                    if let Some(owner) = self.seat_default(resolution.target, &seat, pending) {
                         lent.push(slot);
                         read_defaults.push(owner);
                     }
@@ -1125,7 +1125,7 @@ impl<'checked> Compiler<'checked> {
     fn seat_default(
         &mut self,
         target: CallTarget,
-        seat: DefaultSeat,
+        seat: &DefaultSeat,
         pending: &mut Vec<CleanupDrop>,
     ) -> Option<Reg> {
         let DefaultSeat {
@@ -1134,7 +1134,7 @@ impl<'checked> Compiler<'checked> {
             slot,
             copy,
             span,
-        } = seat;
+        } = *seat;
         let (callee_module, bounds_key) = match target {
             CallTarget::Fn(id) => {
                 let info = self.checked.world.fn_info(id);
