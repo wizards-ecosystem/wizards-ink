@@ -433,7 +433,12 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
         let field_ty = match self.shallow(base_ty)? {
-            Ty::Struct(id, ref args) => self.struct_field_type(expr, id, args, name)?,
+            Ty::Struct(id, ref args) => {
+                if self.sealed_struct(id, name.span)? {
+                    return materialize::error_type(self.budget);
+                }
+                self.struct_field_type(expr, id, args, name)?
+            }
             Ty::Never => materialize::never_type(self.budget)?,
             Ty::Error => materialize::error_type(self.budget)?,
             other => {

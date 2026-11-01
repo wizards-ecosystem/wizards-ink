@@ -1,0 +1,17 @@
+pub opaque struct Token {
+    secret: Inner
+    raw: Int
+}
+
+pub struct Inner {
+    raw: Int
+}
+
+pub fn token(n: Int) -> Token {
+    Token(secret: Inner(raw: n), raw: n)
+}
+
+pub fn reset(token: inout Token) {
+    token.raw = 0
+    token.secret.raw += 1
+}

@@ -46,6 +46,20 @@ fn code_count(codes: &[String], code: &str) -> usize {
     codes.iter().filter(|found| found.as_str() == code).count()
 }
 
+fn imported_module_codes(imported: (&str, &str), main: &str) -> Vec<String> {
+    let imported_module = wizc::lower::lower(imported.1).unwrap();
+    let main_module = wizc::lower::lower(main).unwrap();
+    let checked = wizc::check::check_program(
+        &[
+            (imported.0.to_string(), &imported_module.module),
+            ("main".to_string(), &main_module.module),
+        ],
+        1,
+    )
+    .unwrap();
+    table_codes(&checked)
+}
+
 fn assert_clean(source: &str) {
     let codes = checked_codes(source);
     assert!(codes.is_empty(), "expected clean, got {codes:?}\n{source}");
@@ -1668,6 +1682,20 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
     assert!(
         formatted.contains("pub opaque resource Permit"),
         "{formatted}"
+    );
+}
+
+#[test]
+fn an_opaque_field_is_sealed_as_a_place() {
+    let vault = include_str!(
+        "fixtures/embedded/programs/check/an_opaque_field_is_sealed_as_a_place-01.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/check/an_opaque_field_is_sealed_as_a_place-02.wzi"
+    );
+    assert_eq!(
+        imported_module_codes(("vault", vault), main),
+        ["sealed-representation"; 3]
     );
 }
 
