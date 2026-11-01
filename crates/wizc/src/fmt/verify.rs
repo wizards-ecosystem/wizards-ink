@@ -1,15 +1,16 @@
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, append_text, copy_text, text_eq};
 use crate::db::phase::scan;
-use crate::syntax::kind::NodeKind as K;
+use crate::syntax::kind::NodeKind as N;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind as T;
 use crate::syntax::tree::{Child, NodeId, SyntaxTree, is_trivia};
 
+use super::FormatError;
 use super::buffer::Buffer;
 use super::text::{normalize_line_endings, sort_paths};
 use super::types::semantic_optional_inner;
-use super::{FResult, FormatError};
 
 pub(super) struct ParsedText<'source> {
     pub(super) source: &'source str,
@@ -59,7 +60,11 @@ pub(super) fn verify(
     Ok(())
 }
 
-fn shapes_equal(budget: &dyn Budget, left: &[(K, String)], right: &[(K, String)]) -> FResult<bool> {
+fn shapes_equal(
+    budget: &dyn Budget,
+    left: &[(N, String)],
+    right: &[(N, String)],
+) -> Result<bool, CompilerError> {
     budget.work(1)?;
     if left.len() != right.len() {
         return Ok(false);
@@ -73,7 +78,7 @@ fn shapes_equal(budget: &dyn Budget, left: &[(K, String)], right: &[(K, String)]
     Ok(true)
 }
 
-fn shape(budget: &dyn Budget, text: &ParsedText<'_>) -> FResult<Buffer<(K, String)>> {
+fn shape(budget: &dyn Budget, text: &ParsedText<'_>) -> Result<Buffer<(N, String)>, CompilerError> {
     let ParsedText {
         source,
         lexed,
@@ -82,7 +87,7 @@ fn shape(budget: &dyn Budget, text: &ParsedText<'_>) -> FResult<Buffer<(K, Strin
     let mut entries = Buffer::new();
     let tree = &parsed.tree;
     budget.nodes(1)?;
-    let mut pending = Buffer::from_iter(budget, [(K::Module, Child::Node(tree.root))])?;
+    let mut pending = Buffer::from_iter(budget, [(N::Module, Child::Node(tree.root))])?;
     while !pending.is_empty() {
         budget.work(1)?;
         let (kind, child) = pending.pop().expect("a shape frame");
@@ -107,17 +112,17 @@ fn shape(budget: &dyn Budget, text: &ParsedText<'_>) -> FResult<Buffer<(K, Strin
         let kind = tree.kind(node);
         budget.nodes(1)?;
         if let Some(inner) = semantic_optional_inner(budget, tree, lexed, source, node)? {
-            entries.push(budget, (K::OptionalType, String::new()))?;
+            entries.push(budget, (N::OptionalType, String::new()))?;
             budget.nodes(1)?;
-            pending.push(budget, (K::OptionalType, Child::Node(inner)))?;
+            pending.push(budget, (N::OptionalType, Child::Node(inner)))?;
             continue;
         }
         entries.push(budget, (kind, String::new()))?;
-        if kind == K::UsesClause {
+        if kind == N::UsesClause {
             for path in effect_paths(budget, tree, lexed, source, node)? {
                 budget.work(1)?;
                 budget.nodes(1)?;
-                entries.push(budget, (K::EffectPath, path))?;
+                entries.push(budget, (N::EffectPath, path))?;
             }
             continue;
         }
@@ -130,7 +135,7 @@ fn shape(budget: &dyn Budget, text: &ParsedText<'_>) -> FResult<Buffer<(K, Strin
     Ok(entries)
 }
 
-fn comments(budget: &dyn Budget, text: &ParsedText<'_>) -> FResult<Buffer<String>> {
+fn comments(budget: &dyn Budget, text: &ParsedText<'_>) -> Result<Buffer<String>, CompilerError> {
     let mut comments = Buffer::new();
     for token in &text.lexed.tokens {
         budget.work(1)?;
@@ -142,7 +147,11 @@ fn comments(budget: &dyn Budget, text: &ParsedText<'_>) -> FResult<Buffer<String
     Ok(comments)
 }
 
-fn texts_equal(budget: &dyn Budget, left: &[String], right: &[String]) -> FResult<bool> {
+fn texts_equal(
+    budget: &dyn Budget,
+    left: &[String],
+    right: &[String],
+) -> Result<bool, CompilerError> {
     budget.work(1)?;
     if left.len() != right.len() {
         return Ok(false);
@@ -162,12 +171,12 @@ fn effect_paths(
     lexed: &Lexed,
     source: &str,
     node: NodeId,
-) -> FResult<Buffer<String>> {
+) -> Result<Buffer<String>, CompilerError> {
     let mut paths = Buffer::new();
     for child in &tree.node(node).children {
         budget.work(1)?;
         let Child::Node(path) = child else { continue };
-        if tree.kind(*path) != K::EffectPath {
+        if tree.kind(*path) != N::EffectPath {
             continue;
         }
         let mut text = String::new();

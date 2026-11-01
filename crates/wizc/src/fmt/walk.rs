@@ -1,5 +1,6 @@
+use crate::compiler_control::CompilerError;
 use crate::db::phase::scan;
-use crate::syntax::kind::NodeKind as K;
+use crate::syntax::kind::NodeKind as N;
 use crate::syntax::token::TokenKind as T;
 use crate::syntax::tree::{Child, NodeId};
 
@@ -7,10 +8,10 @@ use super::buffer::Buffer;
 use super::doc::DocId;
 use super::sequence::Piece;
 use super::text::flatten;
-use super::{Builder, FLAT_WIDTH, FResult, Kid, is_type};
+use super::{Builder, FLAT_WIDTH, SignificantChild, is_type};
 
 pub(super) type Continuation<'builder> =
-    Box<dyn FnOnce(&mut Builder<'builder>) -> FResult<()> + 'builder>;
+    Box<dyn FnOnce(&mut Builder<'builder>) -> Result<(), CompilerError> + 'builder>;
 
 pub(super) enum Built {
     Doc(DocId),
@@ -36,7 +37,9 @@ pub(super) enum Emit {
         tail: bool,
         group: Grouping,
     },
-    Stmt(bool),
+    Stmt {
+        tail: bool,
+    },
     Param,
     Arg,
     MapEntry,
@@ -61,8 +64,8 @@ pub(super) enum Flat {
     KeywordStmt,
     Assert,
     Guard,
-    Let(bool),
-    Assign(bool),
+    Let { equal: bool },
+    Assign { equal: bool },
     Param { equal: bool, colon: bool },
     Closure,
     If { statement: bool, group: Grouping },
@@ -70,17 +73,17 @@ pub(super) enum Flat {
 }
 
 impl Flat {
-    fn token_spacing(&mut self, kind: T) -> TokenSpacing {
+    fn advance_over_token(&mut self, kind: T) -> TokenSpacing {
         let (before, after) = match self {
             Self::Spaced(_) => (false, true),
             Self::Labeled(_) => (false, kind == T::Colon),
             Self::OrPattern => (true, true),
             Self::Guard => (true, false),
-            Self::Let(equal) => {
+            Self::Let { equal } => {
                 *equal |= kind == T::Eq;
                 (kind == T::Eq, matches!(kind, T::Let | T::Var | T::Colon))
             }
-            Self::Assign(equal) => {
+            Self::Assign { equal } => {
                 *equal = true;
                 (true, false)
             }
@@ -117,8 +120,8 @@ enum ChildFinish {
     Hole { outer: bool, needs_lines: bool },
 }
 
-impl<'meter> Builder<'meter> {
-    pub(super) fn walk(&mut self, node: NodeId, emit: Emit) -> FResult<DocId> {
+impl<'builder> Builder<'builder> {
+    pub(super) fn walk(&mut self, node: NodeId, emit: Emit) -> Result<DocId, CompilerError> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("fmt.walk");
         self.drive_from(|this| this.emit(node, emit))?;
@@ -127,13 +130,13 @@ impl<'meter> Builder<'meter> {
 
     pub(super) fn drive_from(
         &mut self,
-        start: impl FnOnce(&mut Self) -> FResult<()>,
-    ) -> FResult<()> {
+        start: impl FnOnce(&mut Self) -> Result<(), CompilerError>,
+    ) -> Result<(), CompilerError> {
         let boundary = self.pending.len();
         let results = self.completed.len();
         start(self)?;
         while self.pending.len() > boundary {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             let next = self.pending.pop().expect("a formatter continuation");
             next(self)?;
         }
@@ -143,57 +146,64 @@ impl<'meter> Builder<'meter> {
 
     pub(super) fn later(
         &mut self,
-        next: impl FnOnce(&mut Self) -> FResult<()> + 'meter,
-    ) -> FResult<()> {
-        self.meter.nodes(1)?;
+        next: impl FnOnce(&mut Self) -> Result<(), CompilerError> + 'builder,
+    ) -> Result<(), CompilerError> {
+        self.budget.nodes(1)?;
         let required = self
             .pending
             .len()
             .checked_add(1)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        self.pending.reserve(self.meter, required)?;
-        let next = crate::compiler_control::allocation::prepare_box(self.meter)?.write(next);
-        self.pending.push(self.meter, next)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        self.pending.reserve(self.budget, required)?;
+        let next = crate::compiler_control::allocation::prepare_box(self.budget)?.write(next);
+        self.pending.push(self.budget, next)
     }
 
-    pub(super) fn emit(&mut self, node: NodeId, emit: Emit) -> FResult<()> {
+    pub(super) fn emit(&mut self, node: NodeId, emit: Emit) -> Result<(), CompilerError> {
         self.later(move |this| this.dispatch(node, emit))
     }
 
-    pub(super) fn complete(&mut self, doc: DocId) -> FResult<()> {
-        self.meter.nodes(1)?;
-        self.completed.push(self.meter, Built::Doc(doc))
+    pub(super) fn complete(&mut self, doc: DocId) -> Result<(), CompilerError> {
+        self.budget.nodes(1)?;
+        self.completed.push(self.budget, Built::Doc(doc))
     }
 
-    pub(super) fn take_doc(&mut self) -> FResult<DocId> {
-        self.meter.work(1)?;
+    pub(super) fn take_doc(&mut self) -> Result<DocId, CompilerError> {
+        self.budget.work(1)?;
         Ok(match self.completed.pop() {
             Some(Built::Doc(doc)) => doc,
             _ => unreachable!("a completed child document"),
         })
     }
 
-    pub(super) fn complete_parts(&mut self, parts: Buffer<DocId>) -> FResult<()> {
+    pub(super) fn complete_parts(&mut self, parts: Buffer<DocId>) -> Result<(), CompilerError> {
         let doc = self.arena.concat(parts)?;
         self.complete(doc)
     }
 
-    pub(super) fn complete_concat<const N: usize>(&mut self, docs: [DocId; N]) -> FResult<()> {
+    pub(super) fn complete_concat<const N: usize>(
+        &mut self,
+        docs: [DocId; N],
+    ) -> Result<(), CompilerError> {
         let doc = self.concat(docs)?;
         self.complete(doc)
     }
 
-    pub(super) fn emit_verbatim(&mut self, node: NodeId) -> FResult<()> {
+    pub(super) fn emit_verbatim(&mut self, node: NodeId) -> Result<(), CompilerError> {
         let doc = self.verbatim(node)?;
         self.complete(doc)
     }
 
-    pub(super) fn flat(&mut self, node: NodeId, style: Flat) -> FResult<()> {
-        self.flat_next(self.kids(node)?.into_iter(), Buffer::new(), style)
+    pub(super) fn flat(&mut self, node: NodeId, style: Flat) -> Result<(), CompilerError> {
+        self.flat_next(
+            self.significant_children(node)?.into_iter(),
+            Buffer::new(),
+            style,
+        )
     }
 
-    fn dispatch(&mut self, node: NodeId, emit: Emit) -> FResult<()> {
-        self.meter.work(1)?;
+    fn dispatch(&mut self, node: NodeId, emit: Emit) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
         match emit {
             Emit::Expr => self.emit_expr(node, false),
             Emit::StatementExpr => self.emit_expr(node, true),
@@ -204,7 +214,7 @@ impl<'meter> Builder<'meter> {
                 tail,
                 group,
             } => self.emit_block(node, inline, tail, group),
-            Emit::Stmt(tail) => self.emit_statement(node, tail),
+            Emit::Stmt { tail } => self.emit_statement(node, tail),
             Emit::Param => self.flat(
                 node,
                 Flat::Param {
@@ -233,7 +243,7 @@ impl<'meter> Builder<'meter> {
                 let doc = self.variant_def(node)?;
                 self.complete(doc)
             }
-            Emit::Payload if self.tree.kind(node) == K::FieldDef => {
+            Emit::Payload if self.tree.kind(node) == N::FieldDef => {
                 let doc = self.field_def(node)?;
                 self.complete(doc)
             }
@@ -247,15 +257,17 @@ impl<'meter> Builder<'meter> {
 
     fn flat_next(
         &mut self,
-        mut kids: std::vec::IntoIter<Kid>,
+        mut children: std::vec::IntoIter<SignificantChild>,
         mut parts: Buffer<DocId>,
         mut style: Flat,
-    ) -> FResult<()> {
-        while kids.len() != 0 {
-            self.meter.work(1)?;
-            match kids.next().expect("a formatter work item") {
-                Kid::Token(index) => self.flat_token(index, &mut parts, &mut style)?,
-                Kid::Node(child) => return self.flat_child(child, kids, parts, style),
+    ) -> Result<(), CompilerError> {
+        while children.len() != 0 {
+            self.budget.work(1)?;
+            match children.next().expect("a formatter work item") {
+                SignificantChild::Token(index) => self.flat_token(index, &mut parts, &mut style)?,
+                SignificantChild::Node(child) => {
+                    return self.flat_child(child, children, parts, style);
+                }
             }
         }
         let mut doc = self.arena.concat(parts)?;
@@ -276,15 +288,15 @@ impl<'meter> Builder<'meter> {
         index: usize,
         parts: &mut Buffer<DocId>,
         style: &mut Flat,
-    ) -> FResult<()> {
-        let spacing = style.token_spacing(self.kind(index));
+    ) -> Result<(), CompilerError> {
+        let spacing = style.advance_over_token(self.kind(index));
         if spacing.before {
             self.push_space(parts)?;
         }
         if spacing.skip {
             let leading = self.skip(index)?;
-            parts.push(self.meter, leading)?;
-            parts.push(self.meter, self.arena.text(",")?)?;
+            parts.push(self.budget, leading)?;
+            parts.push(self.budget, self.arena.text(",")?)?;
         } else {
             self.push_token(parts, index)?;
         }
@@ -297,12 +309,12 @@ impl<'meter> Builder<'meter> {
     fn flat_child(
         &mut self,
         child: NodeId,
-        kids: std::vec::IntoIter<Kid>,
+        children: std::vec::IntoIter<SignificantChild>,
         mut parts: Buffer<DocId>,
         style: Flat,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         let kind = self.tree.kind(child);
-        let (mode, finish) = match style {
+        let (emit, finish) = match style {
             Flat::Flush(emit) | Flat::Spaced(emit) | Flat::Labeled(emit) => {
                 (emit, ChildFinish::Plain)
             }
@@ -311,18 +323,20 @@ impl<'meter> Builder<'meter> {
                 self.push_space(&mut parts)?;
                 (Emit::Expr, ChildFinish::Plain)
             }
-            Flat::Let(true) | Flat::Assign(true) => (Emit::Expr, ChildFinish::Assigned),
-            Flat::Let(false) if is_type(kind) => (Emit::Type, ChildFinish::Plain),
-            Flat::Let(false) => (Emit::Pattern, ChildFinish::Plain),
-            Flat::Assign(false) => (Emit::Expr, ChildFinish::Plain),
+            Flat::Let { equal: true } | Flat::Assign { equal: true } => {
+                (Emit::Expr, ChildFinish::Assigned)
+            }
+            Flat::Let { equal: false } if is_type(kind) => (Emit::Type, ChildFinish::Plain),
+            Flat::Let { equal: false } => (Emit::Pattern, ChildFinish::Plain),
+            Flat::Assign { equal: false } => (Emit::Expr, ChildFinish::Plain),
             Flat::Param { equal: true, .. } => (Emit::Expr, ChildFinish::Plain),
             Flat::Param { colon: true, .. } => (Emit::Type, ChildFinish::Plain),
             Flat::Param { .. } => (Emit::Pattern, ChildFinish::Plain),
-            Flat::Closure if kind == K::ParamList => {
-                self.resume_flat(kids, parts, style)?;
+            Flat::Closure if kind == N::ParamList => {
+                self.resume_flat(children, parts, style)?;
                 return self.emit_delimited(child, Emit::Param);
             }
-            Flat::Closure if kind == K::Block => {
+            Flat::Closure if kind == N::Block => {
                 self.push_space(&mut parts)?;
                 let body = Emit::Block {
                     inline: true,
@@ -332,7 +346,7 @@ impl<'meter> Builder<'meter> {
                 (body, ChildFinish::Plain)
             }
             Flat::Closure => (Emit::Type, ChildFinish::Plain),
-            Flat::If { statement, .. } if kind == K::Block => {
+            Flat::If { statement, .. } if kind == N::Block => {
                 let body = Emit::Block {
                     inline: !statement,
                     tail: !statement,
@@ -340,8 +354,8 @@ impl<'meter> Builder<'meter> {
                 };
                 (body, ChildFinish::Plain)
             }
-            Flat::If { statement, .. } if kind == K::IfExpr => {
-                self.resume_flat(kids, parts, style)?;
+            Flat::If { statement, .. } if kind == N::IfExpr => {
+                self.resume_flat(children, parts, style)?;
                 return self.later(move |this| this.emit_if(child, statement, Grouping::Ungrouped));
             }
             Flat::If { .. } => (Emit::Expr, ChildFinish::SpaceAfter),
@@ -354,37 +368,37 @@ impl<'meter> Builder<'meter> {
         self.later(move |this| {
             let doc = this.take_doc()?;
             let doc = this.finish_flat_child(child, doc, &finish)?;
-            parts.push(this.meter, doc)?;
+            parts.push(this.budget, doc)?;
             if matches!(finish, ChildFinish::SpaceAfter) {
                 this.push_space(&mut parts)?;
             }
-            this.flat_next(kids, parts, style)
+            this.flat_next(children, parts, style)
         })?;
-        self.emit(child, mode)
+        self.emit(child, emit)
     }
 
     fn resume_flat(
         &mut self,
-        kids: std::vec::IntoIter<Kid>,
+        children: std::vec::IntoIter<SignificantChild>,
         mut parts: Buffer<DocId>,
         style: Flat,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         self.later(move |this| {
-            parts.push(this.meter, this.take_doc()?)?;
-            this.flat_next(kids, parts, style)
+            parts.push(this.budget, this.take_doc()?)?;
+            this.flat_next(children, parts, style)
         })
     }
 
-    fn hole_needs_lines(&self, root: NodeId) -> FResult<bool> {
-        let mut pending = Buffer::from_records(self.meter, [root])?;
+    fn hole_needs_lines(&self, root: NodeId) -> Result<bool, CompilerError> {
+        let mut pending = Buffer::from_records(self.budget, [root])?;
         while !pending.is_empty() {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             let node = pending.pop().expect("a formatter work item");
             let children = &self.tree.node(node).children;
-            if self.tree.kind(node) == K::Block {
+            if self.tree.kind(node) == N::Block {
                 let mut count = 0;
                 for child in children {
-                    self.meter.work(1)?;
+                    self.budget.work(1)?;
                     if matches!(child, Child::Node(_)) {
                         count += 1;
                     }
@@ -394,9 +408,9 @@ impl<'meter> Builder<'meter> {
                 }
             }
             for child in children {
-                self.meter.work(1)?;
+                self.budget.work(1)?;
                 if let Child::Node(child) = child {
-                    pending.push_record(self.meter, *child)?;
+                    pending.push_record(self.budget, *child)?;
                 }
             }
         }
@@ -408,7 +422,7 @@ impl<'meter> Builder<'meter> {
         child: NodeId,
         doc: DocId,
         finish: &ChildFinish,
-    ) -> FResult<DocId> {
+    ) -> Result<DocId, CompilerError> {
         match *finish {
             ChildFinish::Plain | ChildFinish::SpaceAfter => Ok(doc),
             ChildFinish::Assigned if self.breaks_itself(child)? => {
@@ -425,31 +439,31 @@ impl<'meter> Builder<'meter> {
                     return Ok(doc);
                 }
                 let rendered = self.arena.render(doc, FLAT_WIDTH)?;
-                let flat = flatten(self.meter, scan::trim_end(self.meter, &rendered)?)?;
+                let flat = flatten(self.budget, scan::trim_end(self.budget, &rendered)?)?;
                 self.arena.text(flat)
             }
         }
     }
 
     /// Whether a value has its own break points, so `=` needs none; a prefix defers to its operand.
-    fn breaks_itself(&self, mut node: NodeId) -> FResult<bool> {
+    fn breaks_itself(&self, mut node: NodeId) -> Result<bool, CompilerError> {
         loop {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             match self.tree.kind(node) {
-                K::MatchExpr
-                | K::IfExpr
-                | K::ListExpr
-                | K::MapExpr
-                | K::TupleExpr
-                | K::ParenExpr
-                | K::CallExpr
-                | K::Block => return Ok(true),
-                K::UnaryExpr | K::RefExpr | K::TryExpr | K::SpawnExpr | K::ScopeExpr => {
-                    let kids = self.kids(node)?;
+                N::MatchExpr
+                | N::IfExpr
+                | N::ListExpr
+                | N::MapExpr
+                | N::TupleExpr
+                | N::ParenExpr
+                | N::CallExpr
+                | N::Block => return Ok(true),
+                N::UnaryExpr | N::RefExpr | N::TryExpr | N::SpawnExpr | N::ScopeExpr => {
+                    let children = self.significant_children(node)?;
                     let mut inner = None;
-                    for kid in kids.iter().rev() {
-                        self.meter.work(1)?;
-                        if let Kid::Node(node) = kid {
+                    for child in children.iter().rev() {
+                        self.budget.work(1)?;
+                        if let SignificantChild::Node(node) = child {
                             inner = Some(*node);
                             break;
                         }

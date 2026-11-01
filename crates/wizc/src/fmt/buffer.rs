@@ -1,8 +1,9 @@
 use std::ops::{Deref, DerefMut};
 
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::reserve_vec;
 
-use super::{Budget, FResult};
+use super::Budget;
 
 #[derive(Debug)]
 pub(super) struct Buffer<T> {
@@ -21,7 +22,7 @@ impl<T> Buffer<T> {
     pub(super) fn from_iter(
         budget: &dyn Budget,
         items: impl IntoIterator<Item = T>,
-    ) -> FResult<Self> {
+    ) -> Result<Self, CompilerError> {
         let mut values = Self::new();
         values.extend(budget, items)?;
         Ok(values)
@@ -30,13 +31,13 @@ impl<T> Buffer<T> {
     pub(super) fn from_records(
         budget: &dyn Budget,
         items: impl IntoIterator<Item = T>,
-    ) -> FResult<Self> {
+    ) -> Result<Self, CompilerError> {
         let mut values = Self::new();
         values.extend_records(budget, items)?;
         Ok(values)
     }
 
-    pub(super) fn push(&mut self, budget: &dyn Budget, value: T) -> FResult<()> {
+    pub(super) fn push(&mut self, budget: &dyn Budget, value: T) -> Result<(), CompilerError> {
         budget.work(1)?;
         let required = self
             .values
@@ -48,12 +49,20 @@ impl<T> Buffer<T> {
         Ok(())
     }
 
-    pub(super) fn push_record(&mut self, budget: &dyn Budget, value: T) -> FResult<()> {
+    pub(super) fn push_record(
+        &mut self,
+        budget: &dyn Budget,
+        value: T,
+    ) -> Result<(), CompilerError> {
         budget.nodes(1)?;
         self.push(budget, value)
     }
 
-    pub(super) fn reserve(&mut self, budget: &dyn Budget, required: usize) -> FResult<()> {
+    pub(super) fn reserve(
+        &mut self,
+        budget: &dyn Budget,
+        required: usize,
+    ) -> Result<(), CompilerError> {
         reserve_vec(budget, &mut self.values, &mut self.capacity, required)
     }
 
@@ -61,7 +70,7 @@ impl<T> Buffer<T> {
         &mut self,
         budget: &dyn Budget,
         items: impl IntoIterator<Item = T>,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         self.extend_kind(budget, items, false)
     }
 
@@ -69,7 +78,7 @@ impl<T> Buffer<T> {
         &mut self,
         budget: &dyn Budget,
         items: impl IntoIterator<Item = T>,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         self.extend_kind(budget, items, true)
     }
 
@@ -81,12 +90,12 @@ impl<T> Buffer<T> {
         self.values.truncate(length);
     }
 
-    pub(super) fn remove(&mut self, budget: &dyn Budget, index: usize) -> FResult<T> {
+    pub(super) fn remove(&mut self, budget: &dyn Budget, index: usize) -> Result<T, CompilerError> {
         budget.work((self.values.len() - index) as u64)?;
         Ok(self.values.remove(index))
     }
 
-    pub(super) fn reverse(&mut self, budget: &dyn Budget) -> FResult<()> {
+    pub(super) fn reverse(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
         budget.work(self.values.len() as u64)?;
         self.values.reverse();
         Ok(())
@@ -96,7 +105,7 @@ impl<T> Buffer<T> {
         &self,
         budget: &dyn Budget,
         mut map: impl FnMut(&T) -> Option<U>,
-    ) -> FResult<Option<U>> {
+    ) -> Result<Option<U>, CompilerError> {
         for value in &self.values {
             budget.work(1)?;
             if let Some(found) = map(value) {
@@ -111,7 +120,7 @@ impl<T> Buffer<T> {
         budget: &dyn Budget,
         items: impl IntoIterator<Item = T>,
         records: bool,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         let mut items = items.into_iter();
         loop {
             budget.work(1)?;

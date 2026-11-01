@@ -3,20 +3,25 @@ use crate::compiler_control::{
 };
 use crate::fmt::doc::*;
 
-fn empty(budget: &dyn Budget) -> FResult<String> {
+fn empty(budget: &dyn Budget) -> Result<String, CompilerError> {
     let mut arena = Arena::new(budget);
     let root = arena.nil()?;
     arena.render(root, 90)
 }
 
-fn grouped(budget: &dyn Budget) -> FResult<String> {
+fn grouped(budget: &dyn Budget) -> Result<String, CompilerError> {
     let mut arena = Arena::new(budget);
     let text = arena.text("x")?;
     let root = arena.group(text)?;
     arena.render(root, 90)
 }
 
-fn check(build: fn(&dyn Budget) -> FResult<String>, expected: &str, work: u64, storage: u64) {
+fn check(
+    build: fn(&dyn Budget) -> Result<String, CompilerError>,
+    expected: &str,
+    work: u64,
+    storage: u64,
+) {
     for (work_limit, storage_limit) in [
         (work, storage),
         (work + 1, storage + 1),

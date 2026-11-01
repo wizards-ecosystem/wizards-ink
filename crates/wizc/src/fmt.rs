@@ -22,7 +22,7 @@ use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
 use crate::db::phase::scan;
 use crate::diagnostics::Diagnostic;
-use crate::syntax::kind::NodeKind as K;
+use crate::syntax::kind::NodeKind as N;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind as T;
@@ -38,8 +38,6 @@ pub const MAX_WIDTH: usize = 90;
 
 /// A width nothing reaches, kept below `usize::MAX` because rendering subtracts in `i64`.
 const FLAT_WIDTH: usize = 1 << 24;
-
-type FResult<T> = Result<T, CompilerError>;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum FormatError {
@@ -75,7 +73,7 @@ impl std::error::Error for FormatError {
     }
 }
 
-enum Kid {
+enum SignificantChild {
     Token(usize),
     Node(NodeId),
 }
@@ -86,69 +84,77 @@ enum Edge {
     Last,
 }
 
-struct Builder<'meter> {
-    meter: &'meter dyn Budget,
-    source: &'meter str,
-    lexed: &'meter Lexed,
-    tree: &'meter SyntaxTree,
-    arena: Arena<'meter>,
+struct Builder<'builder> {
+    budget: &'builder dyn Budget,
+    source: &'builder str,
+    lexed: &'builder Lexed,
+    tree: &'builder SyntaxTree,
+    arena: Arena<'builder>,
     cursor: usize,
     emitted_any: bool,
     /// Whether layout is inside a string hole, where match arms take commas instead of lines.
     in_hole: bool,
-    pending: Buffer<Continuation<'meter>>,
+    pending: Buffer<Continuation<'builder>>,
     completed: Buffer<Built>,
 }
 
-impl<'meter> Builder<'meter> {
+impl<'builder> Builder<'builder> {
     fn kind(&self, index: usize) -> T {
         self.lexed.tokens[index].kind
     }
 
-    fn token_text(&self, index: usize) -> &'meter str {
+    fn token_text(&self, index: usize) -> &'builder str {
         self.lexed.tokens[index].span.text(self.source)
     }
 
     /// Significant children in source order; layout is regenerated, not copied.
-    fn kids(&self, node: NodeId) -> FResult<Buffer<Kid>> {
-        let mut kids = Buffer::new();
+    fn significant_children(
+        &self,
+        node: NodeId,
+    ) -> Result<Buffer<SignificantChild>, CompilerError> {
+        let mut children = Buffer::new();
         for child in &self.tree.node(node).children {
-            self.meter.work(1)?;
-            let kid = match child {
+            self.budget.work(1)?;
+            let child = match child {
                 Child::Token(index) => {
                     if !is_significant(self.kind(*index as usize)) {
                         continue;
                     }
-                    Kid::Token(*index as usize)
+                    SignificantChild::Token(*index as usize)
                 }
-                Child::Node(node) => Kid::Node(*node),
+                Child::Node(node) => SignificantChild::Node(*node),
             };
-            kids.push(self.meter, kid)?;
+            children.push(self.budget, child)?;
         }
-        Ok(kids)
+        Ok(children)
     }
 
-    fn has_token(&self, node: NodeId, kind: T) -> FResult<bool> {
+    fn has_token(&self, node: NodeId, kind: T) -> Result<bool, CompilerError> {
         Ok(self
-            .kids(node)?
-            .find_map(self.meter, |kid| {
-                matches!(kid, Kid::Token(index) if self.kind(*index) == kind).then_some(())
+            .significant_children(node)?
+            .find_map(self.budget, |child| {
+                matches!(child, SignificantChild::Token(index) if self.kind(*index) == kind)
+                    .then_some(())
             })?
             .is_some())
     }
 
-    fn child_nodes(&self, node: NodeId) -> FResult<Buffer<NodeId>> {
+    fn child_nodes(&self, node: NodeId) -> Result<Buffer<NodeId>, CompilerError> {
         let mut nodes = Buffer::new();
         for child in &self.tree.node(node).children {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             if let Child::Node(child) = child {
-                nodes.push(self.meter, *child)?;
+                nodes.push(self.budget, *child)?;
             }
         }
         Ok(nodes)
     }
 
-    fn token_or(&mut self, index: Option<usize>, default: Option<&str>) -> FResult<DocId> {
+    fn token_or(
+        &mut self,
+        index: Option<usize>,
+        default: Option<&str>,
+    ) -> Result<DocId, CompilerError> {
         match index {
             Some(index) => self.token(index),
             None => match default {
@@ -158,18 +164,18 @@ impl<'meter> Builder<'meter> {
         }
     }
 
-    fn first_token(&self, node: NodeId) -> FResult<Option<usize>> {
+    fn first_token(&self, node: NodeId) -> Result<Option<usize>, CompilerError> {
         self.edge_token(node, Edge::First)
     }
 
-    fn last_token(&self, node: NodeId) -> FResult<Option<usize>> {
+    fn last_token(&self, node: NodeId) -> Result<Option<usize>, CompilerError> {
         self.edge_token(node, Edge::Last)
     }
 
-    fn edge_token(&self, node: NodeId, edge: Edge) -> FResult<Option<usize>> {
-        let mut pending = Buffer::from_records(self.meter, [Child::Node(node)])?;
+    fn edge_token(&self, node: NodeId, edge: Edge) -> Result<Option<usize>, CompilerError> {
+        let mut pending = Buffer::from_records(self.budget, [Child::Node(node)])?;
         while !pending.is_empty() {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             match pending.pop().expect("a formatter work item") {
                 Child::Token(token) => {
                     if is_significant(self.kind(token as usize)) {
@@ -179,8 +185,8 @@ impl<'meter> Builder<'meter> {
                 Child::Node(inner) => {
                     let children = self.tree.node(inner).children.iter().copied();
                     match edge {
-                        Edge::First => pending.extend_records(self.meter, children.rev())?,
-                        Edge::Last => pending.extend_records(self.meter, children)?,
+                        Edge::First => pending.extend_records(self.budget, children.rev())?,
+                        Edge::Last => pending.extend_records(self.budget, children)?,
                     }
                 }
             }
@@ -188,7 +194,7 @@ impl<'meter> Builder<'meter> {
         Ok(None)
     }
 
-    fn token(&mut self, index: usize) -> FResult<DocId> {
+    fn token(&mut self, index: usize) -> Result<DocId, CompilerError> {
         let leading = self.skip(index)?;
         let text = self.token_text(index);
         let doc = self.arena.text(text)?;
@@ -196,8 +202,8 @@ impl<'meter> Builder<'meter> {
     }
 
     /// Consumes a token the caller re-emits canonically, keeping the comments in front of it.
-    fn skip(&mut self, index: usize) -> FResult<DocId> {
-        self.meter.work(1)?;
+    fn skip(&mut self, index: usize) -> Result<DocId, CompilerError> {
+        self.budget.work(1)?;
         let leading = self.gap_doc(index)?;
         self.advance_past(index);
         Ok(leading)
@@ -209,51 +215,59 @@ impl<'meter> Builder<'meter> {
         self.emitted_any = true;
     }
 
-    fn push_space(&mut self, parts: &mut Buffer<DocId>) -> FResult<()> {
+    fn push_space(&mut self, parts: &mut Buffer<DocId>) -> Result<(), CompilerError> {
         let space = self.arena.text(" ")?;
-        parts.push(self.meter, space)
+        parts.push(self.budget, space)
     }
 
-    fn push_token(&mut self, parts: &mut Buffer<DocId>, index: usize) -> FResult<()> {
+    fn push_token(&mut self, parts: &mut Buffer<DocId>, index: usize) -> Result<(), CompilerError> {
         let doc = self.token(index)?;
-        parts.push(self.meter, doc)
+        parts.push(self.budget, doc)
     }
 
-    fn push_token_space(&mut self, parts: &mut Buffer<DocId>, index: usize) -> FResult<()> {
+    fn push_token_space(
+        &mut self,
+        parts: &mut Buffer<DocId>,
+        index: usize,
+    ) -> Result<(), CompilerError> {
         self.push_token(parts, index)?;
         self.push_space(parts)
     }
 
-    fn push_space_token(&mut self, parts: &mut Buffer<DocId>, index: usize) -> FResult<()> {
+    fn push_space_token(
+        &mut self,
+        parts: &mut Buffer<DocId>,
+        index: usize,
+    ) -> Result<(), CompilerError> {
         self.push_space(parts)?;
         self.push_token(parts, index)
     }
 
-    fn concat<const N: usize>(&mut self, docs: [DocId; N]) -> FResult<DocId> {
-        let docs = Buffer::from_iter(self.meter, docs)?;
+    fn concat<const N: usize>(&mut self, docs: [DocId; N]) -> Result<DocId, CompilerError> {
+        let docs = Buffer::from_iter(self.budget, docs)?;
         self.arena.concat(docs)
     }
 
     /// `doc` on a line of its own when its group breaks, indented.
-    fn hanging(&mut self, doc: DocId) -> FResult<DocId> {
+    fn hanging(&mut self, doc: DocId) -> Result<DocId, CompilerError> {
         let line = self.arena.line()?;
         let inner = self.concat([line, doc])?;
         self.arena.indent(inner)
     }
 
-    fn expr(&mut self, node: NodeId) -> FResult<DocId> {
+    fn expr(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
         self.walk(node, Emit::Expr)
     }
 
-    fn tokens_flush(&mut self, node: NodeId) -> FResult<DocId> {
+    fn tokens_flush(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
         let mut parts = Buffer::new();
-        for kid in self.kids(node)? {
-            self.meter.work(1)?;
-            match kid {
-                Kid::Token(index) => self.push_token(&mut parts, index)?,
-                Kid::Node(inner) => {
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Token(index) => self.push_token(&mut parts, index)?,
+                SignificantChild::Node(inner) => {
                     let doc = self.verbatim(inner)?;
-                    parts.push(self.meter, doc)?;
+                    parts.push(self.budget, doc)?;
                 }
             }
         }
@@ -261,17 +275,21 @@ impl<'meter> Builder<'meter> {
     }
 
     /// Single-spaced tokens for node kinds without a rule, which a clean parse never produces.
-    fn verbatim(&mut self, node: NodeId) -> FResult<DocId> {
-        let mut pending =
-            Buffer::from_records(self.meter, [(self.kids(node)?.into_iter(), Buffer::new())])?;
+    fn verbatim(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
+        let mut pending = Buffer::from_records(
+            self.budget,
+            [(self.significant_children(node)?.into_iter(), Buffer::new())],
+        )?;
         loop {
-            self.meter.work(1)?;
-            let (kids, parts) = pending.last_mut().expect("a verbatim frame");
-            let doc = match kids.next() {
-                Some(Kid::Token(index)) => self.token(index)?,
-                Some(Kid::Node(inner)) => {
-                    pending
-                        .push_record(self.meter, (self.kids(inner)?.into_iter(), Buffer::new()))?;
+            self.budget.work(1)?;
+            let (children, parts) = pending.last_mut().expect("a verbatim frame");
+            let doc = match children.next() {
+                Some(SignificantChild::Token(index)) => self.token(index)?,
+                Some(SignificantChild::Node(inner)) => {
+                    pending.push_record(
+                        self.budget,
+                        (self.significant_children(inner)?.into_iter(), Buffer::new()),
+                    )?;
                     continue;
                 }
                 None => {
@@ -283,14 +301,14 @@ impl<'meter> Builder<'meter> {
                     if !parts.is_empty() {
                         self.push_space(parts)?;
                     }
-                    parts.push(self.meter, doc)?;
+                    parts.push(self.budget, doc)?;
                     continue;
                 }
             };
             if !parts.is_empty() {
                 self.push_space(parts)?;
             }
-            parts.push(self.meter, doc)?;
+            parts.push(self.budget, doc)?;
         }
     }
 }
@@ -299,9 +317,9 @@ impl<'meter> Builder<'meter> {
 pub fn format(source: &str) -> Result<String, FormatError> {
     let request = CompilerRequest::new(CompilerProfile::default());
     let db = RootDatabase::default();
-    let result = format_with_request(&request, &db, source);
+    let formatted = format_with_request(&request, &db, source);
     request.try_publish()?;
-    result
+    formatted
 }
 
 pub(super) fn format_with_request(
@@ -319,14 +337,14 @@ pub fn format_file_with_request(
     path: &str,
     source: &str,
 ) -> Result<String, FormatError> {
-    db.with_database(|db| format_file_in(request, db, path, source))
+    db.with_database(|db| format_file_with_database(request, db, path, source))
 }
 
 fn is_significant(kind: T) -> bool {
     !is_trivia(kind) && !matches!(kind, T::Newline | T::Eof)
 }
 
-fn format_file_in(
+fn format_file_with_database(
     request: &CompilerRequest,
     db: &dyn crate::db::Db,
     path: &str,
@@ -345,7 +363,7 @@ fn format_file_in(
         return Err(FormatError::Diagnostics(diagnostics));
     }
     let mut builder = Builder {
-        meter,
+        budget: meter,
         source,
         lexed: &lexed,
         tree: &parsed.tree,
@@ -397,17 +415,17 @@ fn admitted_parse(
     Ok((lexed, parsed))
 }
 
-fn is_type(kind: K) -> bool {
+fn is_type(kind: N) -> bool {
     matches!(
         kind,
-        K::PathType | K::TupleType | K::FnType | K::OptionalType
+        N::PathType | N::TupleType | N::FnType | N::OptionalType
     )
 }
 
-fn is_pattern(kind: K) -> bool {
+fn is_pattern(kind: N) -> bool {
     matches!(
         kind,
-        K::PathPat | K::TuplePat | K::LiteralPat | K::RangePat | K::OrPat | K::RestPat
+        N::PathPat | N::TuplePat | N::LiteralPat | N::RangePat | N::OrPat | N::RestPat
     )
 }
 
@@ -415,8 +433,8 @@ fn find_node(
     budget: &dyn Budget,
     tree: &SyntaxTree,
     node: NodeId,
-    keep: impl Fn(K) -> bool,
-) -> FResult<Option<NodeId>> {
+    keep: impl Fn(N) -> bool,
+) -> Result<Option<NodeId>, CompilerError> {
     for child in &tree.node(node).children {
         budget.work(1)?;
         if let Child::Node(child) = child

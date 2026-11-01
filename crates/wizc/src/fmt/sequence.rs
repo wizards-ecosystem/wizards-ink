@@ -1,11 +1,12 @@
-use crate::syntax::kind::NodeKind as K;
+use crate::compiler_control::CompilerError;
+use crate::syntax::kind::NodeKind as N;
 use crate::syntax::token::TokenKind as T;
 use crate::syntax::tree::NodeId;
 
 use super::buffer::Buffer;
 use super::doc::DocId;
 use super::walk::{Built, Emit, Grouping};
-use super::{Builder, FResult, Kid};
+use super::{Builder, SignificantChild};
 
 pub(super) struct Piece {
     pub(super) doc: DocId,
@@ -73,9 +74,8 @@ struct SequenceState {
     elements: std::iter::Enumerate<std::vec::IntoIter<NodeId>>,
     emit: Emit,
     last: usize,
-    tail: bool,
     pieces: Buffer<Piece>,
-    previous: Option<K>,
+    previous: Option<N>,
     blank_between: bool,
     finish: SequenceFinish,
 }
@@ -98,17 +98,17 @@ impl Builder<'_> {
         elements: &[NodeId],
         emit: Emit,
         group: Grouping,
-    ) -> FResult<DocId> {
+    ) -> Result<DocId, CompilerError> {
         self.drive_from(|this| {
-            let elements = Buffer::from_iter(this.meter, elements.iter().copied())?;
+            let elements = Buffer::from_iter(this.budget, elements.iter().copied())?;
             this.later(move |this| this.emit_list(delimiters, elements, emit, group))
         })?;
         self.take_doc()
     }
 
-    pub(super) fn walk_items(&mut self, items: &[NodeId]) -> FResult<Buffer<Piece>> {
+    pub(super) fn walk_items(&mut self, items: &[NodeId]) -> Result<Buffer<Piece>, CompilerError> {
         self.drive_sequence(items, Emit::Item, true, SequenceFinish::Pieces)?;
-        self.meter.work(1)?;
+        self.budget.work(1)?;
         match self.completed.pop() {
             Some(Built::Pieces(pieces)) => Ok(pieces),
             _ => unreachable!("a completed formatter sequence"),
@@ -118,14 +118,14 @@ impl Builder<'_> {
     /// `head` + `{ ... }` around newline-separated members.
     pub(super) fn walk_braced(
         &mut self,
-        open: DocId,
+        head: DocId,
         close: Option<usize>,
         elements: &[NodeId],
         emit: Emit,
         blank_between: bool,
-    ) -> FResult<DocId> {
+    ) -> Result<DocId, CompilerError> {
         let finish = SequenceFinish::Braced {
-            open,
+            open: head,
             close,
             inline: false,
             group: Grouping::Ungrouped,
@@ -138,17 +138,15 @@ impl Builder<'_> {
         &mut self,
         elements: Buffer<NodeId>,
         emit: Emit,
-        tail: bool,
         blank_between: bool,
         finish: SequenceFinish,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         let last = elements.len().saturating_sub(1);
-        self.meter.nodes(1)?;
+        self.budget.nodes(1)?;
         self.sequence_next(SequenceState {
             elements: elements.into_iter().enumerate(),
             emit,
             last,
-            tail,
             pieces: Buffer::new(),
             previous: None,
             blank_between,
@@ -156,11 +154,11 @@ impl Builder<'_> {
         })
     }
 
-    pub(super) fn emit_delimited(&mut self, node: NodeId, emit: Emit) -> FResult<()> {
+    pub(super) fn emit_delimited(&mut self, node: NodeId, emit: Emit) -> Result<(), CompilerError> {
         self.delimited_list(node, emit, false)
     }
 
-    pub(super) fn emit_tuple(&mut self, node: NodeId, emit: Emit) -> FResult<()> {
+    pub(super) fn emit_tuple(&mut self, node: NodeId, emit: Emit) -> Result<(), CompilerError> {
         self.delimited_list(node, emit, true)
     }
 
@@ -170,13 +168,13 @@ impl Builder<'_> {
         elements: Buffer<NodeId>,
         emit: Emit,
         group: Grouping,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         let open = self.token_or(delimiters.open, Some(delimiters.open_text))?;
         if elements.is_empty() {
             return self.empty_list(delimiters, open, group);
         }
         let last = elements.len() - 1;
-        self.meter.nodes(1)?;
+        self.budget.nodes(1)?;
         self.list_next(ListState {
             delimiters,
             elements: elements.into_iter().enumerate(),
@@ -189,7 +187,7 @@ impl Builder<'_> {
         })
     }
 
-    pub(super) fn block(&mut self, node: NodeId, tail: bool) -> FResult<DocId> {
+    pub(super) fn block(&mut self, node: NodeId, tail: bool) -> Result<DocId, CompilerError> {
         self.walk(
             node,
             Emit::Block {
@@ -206,25 +204,25 @@ impl Builder<'_> {
         inline_allowed: bool,
         tail: bool,
         group: Grouping,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         let mut open = None;
         let mut close = None;
         let mut elements = Buffer::new();
-        for kid in self.kids(node)? {
-            self.meter.work(1)?;
-            match kid {
-                Kid::Token(index) => match self.kind(index) {
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Token(index) => match self.kind(index) {
                     T::LBrace => open = Some(index),
                     T::RBrace => close = Some(index),
                     _ => {}
                 },
-                Kid::Node(node) => elements.push(self.meter, node)?,
+                SignificantChild::Node(node) => elements.push(self.budget, node)?,
             }
         }
         let open = self.token_or(open, None)?;
         let inline = inline_allowed
             && elements.len() == 1
-            && self.tree.kind(elements[0]) == K::ExprStmt
+            && self.tree.kind(elements[0]) == N::ExprStmt
             && !self.statement_is_control(elements[0])?;
         let finish = SequenceFinish::Braced {
             open,
@@ -232,39 +230,39 @@ impl Builder<'_> {
             inline,
             group,
         };
-        self.start_sequence(elements, Emit::Stmt(false), tail, false, finish)
+        self.start_sequence(elements, Emit::Stmt { tail }, false, finish)
     }
 
-    pub(super) fn join_pieces(&mut self, pieces: Buffer<Piece>) -> FResult<DocId> {
+    pub(super) fn join_pieces(&mut self, pieces: Buffer<Piece>) -> Result<DocId, CompilerError> {
         let mut parts = Buffer::new();
         for (index, piece) in pieces.into_iter().enumerate() {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             if index > 0 {
                 let separator = if piece.blank_before {
                     self.arena.blank()?
                 } else {
                     self.arena.hardline()?
                 };
-                parts.push(self.meter, separator)?;
+                parts.push(self.budget, separator)?;
             }
-            parts.push(self.meter, piece.doc)?;
+            parts.push(self.budget, piece.doc)?;
         }
         self.arena.concat(parts)
     }
 
-    pub(super) fn split_delimited(&self, node: NodeId) -> FResult<Delimited> {
+    pub(super) fn split_delimited(&self, node: NodeId) -> Result<Delimited, CompilerError> {
         let mut open = None;
         let mut close = None;
         let mut elements = Buffer::new();
-        for kid in self.kids(node)? {
-            self.meter.work(1)?;
-            match kid {
-                Kid::Token(index) => match self.kind(index) {
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Token(index) => match self.kind(index) {
                     T::LParen | T::LBracket | T::Lt if open.is_none() => open = Some(index),
                     T::RParen | T::RBracket | T::Gt => close = Some(index),
                     _ => {}
                 },
-                Kid::Node(inner) => elements.push(self.meter, inner)?,
+                SignificantChild::Node(inner) => elements.push(self.budget, inner)?,
             }
         }
         Ok(Delimited {
@@ -280,25 +278,23 @@ impl Builder<'_> {
         emit: Emit,
         blank_between: bool,
         finish: SequenceFinish,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         self.drive_from(|this| {
-            let elements = Buffer::from_iter(this.meter, elements.iter().copied())?;
-            this.later(move |this| {
-                this.start_sequence(elements, emit, false, blank_between, finish)
-            })
+            let elements = Buffer::from_iter(this.budget, elements.iter().copied())?;
+            this.later(move |this| this.start_sequence(elements, emit, blank_between, finish))
         })
     }
 
-    fn sequence_next(&mut self, mut state: SequenceState) -> FResult<()> {
+    fn sequence_next(&mut self, mut state: SequenceState) -> Result<(), CompilerError> {
         while state.elements.len() != 0 {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             let (index, element) = state.elements.next().expect("a formatter work item");
             let Some(first) = self.first_token(element)? else {
                 continue;
             };
             let separate = state.blank_between
-                && !(state.previous == Some(K::ImportItem)
-                    && self.tree.kind(element) == K::ImportItem);
+                && !(state.previous == Some(N::ImportItem)
+                    && self.tree.kind(element) == N::ImportItem);
             let before = state.pieces.len();
             let newlines = self.leading_pieces(first, &mut state.pieces)?;
             let commented = state.pieces.len() > before;
@@ -306,7 +302,9 @@ impl Builder<'_> {
                 state.pieces[before].blank_before = true;
             }
             let emit = match state.emit {
-                Emit::Stmt(_) => Emit::Stmt(state.tail && index == state.last),
+                Emit::Stmt { tail } => Emit::Stmt {
+                    tail: tail && index == state.last,
+                },
                 other => other,
             };
             self.later(move |this| {
@@ -318,7 +316,7 @@ impl Builder<'_> {
                     && (newlines >= 2 || (separate && state.previous.is_some() && !commented));
                 state
                     .pieces
-                    .push_record(this.meter, Piece { doc, blank_before })?;
+                    .push_record(this.budget, Piece { doc, blank_before })?;
                 state.previous = Some(this.tree.kind(element));
                 this.sequence_next(state)
             })?;
@@ -327,7 +325,7 @@ impl Builder<'_> {
         match state.finish {
             SequenceFinish::Pieces => self
                 .completed
-                .push_record(self.meter, Built::Pieces(state.pieces)),
+                .push_record(self.budget, Built::Pieces(state.pieces)),
             SequenceFinish::Braced {
                 open,
                 close,
@@ -337,7 +335,12 @@ impl Builder<'_> {
         }
     }
 
-    fn delimited_list(&mut self, node: NodeId, emit: Emit, keep_single: bool) -> FResult<()> {
+    fn delimited_list(
+        &mut self,
+        node: NodeId,
+        emit: Emit,
+        keep_single: bool,
+    ) -> Result<(), CompilerError> {
         let Delimited {
             open,
             close,
@@ -352,7 +355,12 @@ impl Builder<'_> {
         self.emit_list(delimiters, elements, emit, Grouping::Grouped)
     }
 
-    fn empty_list(&mut self, delimiters: Delimiters, open: DocId, group: Grouping) -> FResult<()> {
+    fn empty_list(
+        &mut self,
+        delimiters: Delimiters,
+        open: DocId,
+        group: Grouping,
+    ) -> Result<(), CompilerError> {
         let inside = match delimiters.close {
             Some(index) => self.closing_comments(index)?,
             None => None,
@@ -369,26 +377,26 @@ impl Builder<'_> {
         self.complete_list(doc, group)
     }
 
-    fn list_next(&mut self, mut state: ListState) -> FResult<()> {
-        self.meter.work(1)?;
+    fn list_next(&mut self, mut state: ListState) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
         let Some((index, element)) = state.elements.next() else {
             return self.finish_list(state);
         };
         if index > 0 && !std::mem::take(&mut state.ended_line) {
-            state.parts.push(self.meter, self.arena.line()?)?;
+            state.parts.push(self.budget, self.arena.line()?)?;
         }
         let mut piece = Buffer::new();
         if let Some(first) = self.first_token(element)? {
-            piece.push(self.meter, self.gap_doc(first)?)?;
+            piece.push(self.budget, self.gap_doc(first)?)?;
         }
         let emit = state.emit;
         self.later(move |this| {
-            piece.push(this.meter, this.take_doc()?)?;
+            piece.push(this.budget, this.take_doc()?)?;
             if let Some(comma) = this.next_comma()? {
-                piece.push(this.meter, this.skip(comma)?)?;
+                piece.push(this.budget, this.skip(comma)?)?;
             }
             piece.push(
-                this.meter,
+                this.budget,
                 if index < state.last || state.delimiters.keep_trailing_comma {
                     this.arena.text(",")?
                 } else {
@@ -401,23 +409,25 @@ impl Builder<'_> {
                 this.trailing_comment()?
             };
             if let Some(trailing) = trailing {
-                piece.push(this.meter, trailing)?;
+                piece.push(this.budget, trailing)?;
                 state.ended_line = index < state.last;
             }
-            state.parts.push(this.meter, this.arena.concat(piece)?)?;
+            state.parts.push(this.budget, this.arena.concat(piece)?)?;
             this.list_next(state)
         })?;
         self.emit(element, emit)
     }
 
     /// Whether a statement is a control-flow form that always takes its own lines.
-    fn statement_is_control(&self, node: NodeId) -> FResult<bool> {
-        let Some(Kid::Node(inner)) = self.kids(node)?.into_iter().next() else {
+    fn statement_is_control(&self, node: NodeId) -> Result<bool, CompilerError> {
+        let Some(SignificantChild::Node(inner)) =
+            self.significant_children(node)?.into_iter().next()
+        else {
             return Ok(false);
         };
         Ok(matches!(
             self.tree.kind(inner),
-            K::MatchExpr | K::Block | K::ForStmt | K::WhileStmt | K::LoopStmt | K::IfExpr
+            N::MatchExpr | N::Block | N::ForStmt | N::WhileStmt | N::LoopStmt | N::IfExpr
         ))
     }
 
@@ -428,7 +438,7 @@ impl Builder<'_> {
         close: Option<usize>,
         inline: bool,
         group: Grouping,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         if let Some(close) = close {
             self.leading_pieces(close, &mut pieces)?;
         }
@@ -448,7 +458,7 @@ impl Builder<'_> {
         self.complete(doc)
     }
 
-    fn complete_list(&mut self, doc: DocId, group: Grouping) -> FResult<()> {
+    fn complete_list(&mut self, doc: DocId, group: Grouping) -> Result<(), CompilerError> {
         let doc = match group {
             Grouping::Grouped => self.arena.group(doc)?,
             Grouping::Ungrouped => doc,
@@ -456,7 +466,7 @@ impl Builder<'_> {
         self.complete(doc)
     }
 
-    fn finish_list(&mut self, state: ListState) -> FResult<()> {
+    fn finish_list(&mut self, state: ListState) -> Result<(), CompilerError> {
         let body = self.arena.concat(state.parts)?;
         let inside = self.closing_doc(state.delimiters.close)?;
         let line = self.arena.softline()?;
@@ -468,10 +478,10 @@ impl Builder<'_> {
         self.complete_list(doc, state.group)
     }
 
-    fn next_comma(&self) -> FResult<Option<usize>> {
+    fn next_comma(&self) -> Result<Option<usize>, CompilerError> {
         let mut index = self.cursor;
         loop {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             match self.lexed.tokens.get(index).map(|token| token.kind) {
                 Some(T::Whitespace | T::Newline) => index += 1,
                 Some(T::Comma) => return Ok(Some(index)),
@@ -480,7 +490,7 @@ impl Builder<'_> {
         }
     }
 
-    fn block_break(&mut self, inline: bool) -> FResult<DocId> {
+    fn block_break(&mut self, inline: bool) -> Result<DocId, CompilerError> {
         if inline {
             self.arena.line()
         } else {

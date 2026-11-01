@@ -1,11 +1,14 @@
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, append_text, text_eq};
 use crate::db::phase::scan;
 
-use super::FResult;
 use super::buffer::Buffer;
 
-pub(super) fn normalize_line_endings(budget: &dyn Budget, text: &str) -> FResult<String> {
-    let mut output = String::new();
+pub(super) fn normalize_line_endings(
+    budget: &dyn Budget,
+    text: &str,
+) -> Result<String, CompilerError> {
+    let mut normalized = String::new();
     let mut capacity = 0;
     let mut offset = 0;
     while let Some(character) = scan::character(budget, text, offset)? {
@@ -15,16 +18,16 @@ pub(super) fn normalize_line_endings(budget: &dyn Budget, text: &str) -> FResult
             if scan::starts_with(budget, &text[offset..], "\n")? {
                 offset += 1;
             }
-            append_text(budget, &mut output, &mut capacity, "\n")?;
+            append_text(budget, &mut normalized, &mut capacity, "\n")?;
         } else {
-            append_text(budget, &mut output, &mut capacity, &text[start..offset])?;
+            append_text(budget, &mut normalized, &mut capacity, &text[start..offset])?;
         }
     }
-    Ok(output)
+    Ok(normalized)
 }
 
-pub(super) fn flatten(budget: &dyn Budget, rendered: &str) -> FResult<String> {
-    let mut output = String::new();
+pub(super) fn flatten(budget: &dyn Budget, rendered: &str) -> Result<String, CompilerError> {
+    let mut flat = String::new();
     let mut capacity = 0;
     let mut offset = 0;
     while let Some(character) = scan::character(budget, rendered, offset)? {
@@ -34,15 +37,18 @@ pub(super) fn flatten(budget: &dyn Budget, rendered: &str) -> FResult<String> {
             while scan::starts_with(budget, &rendered[offset..], " ")? {
                 offset += 1;
             }
-            append_text(budget, &mut output, &mut capacity, " ")?;
+            append_text(budget, &mut flat, &mut capacity, " ")?;
         } else {
-            append_text(budget, &mut output, &mut capacity, &rendered[start..offset])?;
+            append_text(budget, &mut flat, &mut capacity, &rendered[start..offset])?;
         }
     }
-    Ok(output)
+    Ok(flat)
 }
 
-pub(super) fn sort_paths(budget: &dyn Budget, paths: &mut Buffer<String>) -> FResult<()> {
+pub(super) fn sort_paths(
+    budget: &dyn Budget,
+    paths: &mut Buffer<String>,
+) -> Result<(), CompilerError> {
     let mut bytes = 0u64;
     for path in paths.iter() {
         budget.work(1)?;

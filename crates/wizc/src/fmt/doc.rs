@@ -1,9 +1,10 @@
 //! A Wadler/Lindig pretty-printing engine: the layout algebra `fmt` builds into.
 //! A `Group` renders flat when it fits; a hard break inside forces every enclosing group to break.
 
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{append_text, copy_text};
 
-use super::{Budget, Buffer, FResult};
+use super::{Budget, Buffer};
 
 const INDENT: usize = 4;
 
@@ -34,17 +35,17 @@ enum Node {
     Group(DocId),
 }
 
-pub(super) struct Arena<'meter> {
-    meter: &'meter dyn Budget,
+pub(super) struct Arena<'budget> {
+    budget: &'budget dyn Budget,
     nodes: Buffer<Node>,
     /// Per node: whether it has to be laid out broken, for a forced break or a caller's decision.
     must_break: Buffer<bool>,
 }
 
-impl<'meter> Arena<'meter> {
-    pub(super) fn new(budget: &'meter dyn Budget) -> Self {
+impl<'budget> Arena<'budget> {
+    pub(super) fn new(budget: &'budget dyn Budget) -> Self {
         Self {
-            meter: budget,
+            budget,
             nodes: Buffer::new(),
             must_break: Buffer::new(),
         }
@@ -54,54 +55,58 @@ impl<'meter> Arena<'meter> {
         self.must_break[id.0 as usize]
     }
 
-    pub(super) fn text(&mut self, text: impl AsRef<str>) -> FResult<DocId> {
-        let text = copy_text(self.meter, text.as_ref())?;
+    pub(super) fn text(&mut self, text: impl AsRef<str>) -> Result<DocId, CompilerError> {
+        let text = copy_text(self.budget, text.as_ref())?;
         self.push(Node::Text(text), false)
     }
 
-    pub(super) fn verbatim_block(&mut self, text: String) -> FResult<DocId> {
+    pub(super) fn verbatim_block(&mut self, text: String) -> Result<DocId, CompilerError> {
         self.push(Node::VerbatimBlock(text), true)
     }
 
-    pub(super) fn line(&mut self) -> FResult<DocId> {
+    pub(super) fn line(&mut self) -> Result<DocId, CompilerError> {
         self.push(Node::Line, false)
     }
 
-    pub(super) fn softline(&mut self) -> FResult<DocId> {
+    pub(super) fn softline(&mut self) -> Result<DocId, CompilerError> {
         self.push(Node::SoftLine, false)
     }
 
-    pub(super) fn hardline(&mut self) -> FResult<DocId> {
+    pub(super) fn hardline(&mut self) -> Result<DocId, CompilerError> {
         self.push(Node::HardLine, true)
     }
 
-    pub(super) fn blank(&mut self) -> FResult<DocId> {
+    pub(super) fn blank(&mut self) -> Result<DocId, CompilerError> {
         self.push(Node::Blank, true)
     }
 
-    pub(super) fn if_break(&mut self, broken: &'static str, flat: &'static str) -> FResult<DocId> {
+    pub(super) fn if_break(
+        &mut self,
+        broken: &'static str,
+        flat: &'static str,
+    ) -> Result<DocId, CompilerError> {
         self.push(Node::IfBreak(broken, flat), false)
     }
 
-    pub(super) fn break_parent(&mut self) -> FResult<DocId> {
+    pub(super) fn break_parent(&mut self) -> Result<DocId, CompilerError> {
         self.push(Node::BreakParent, true)
     }
 
-    pub(super) fn soft_space(&mut self) -> FResult<DocId> {
+    pub(super) fn soft_space(&mut self) -> Result<DocId, CompilerError> {
         self.push(Node::SoftSpace, false)
     }
 
-    pub(super) fn nil(&mut self) -> FResult<DocId> {
+    pub(super) fn nil(&mut self) -> Result<DocId, CompilerError> {
         self.push(Node::Concat(Buffer::new()), false)
     }
 
-    pub(super) fn concat(&mut self, parts: Buffer<DocId>) -> FResult<DocId> {
+    pub(super) fn concat(&mut self, parts: Buffer<DocId>) -> Result<DocId, CompilerError> {
         if parts.len() == 1 {
             return Ok(parts[0]);
         }
         let mut must_break = false;
         for part in parts.iter() {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             if self.must_break(*part) {
                 must_break = true;
                 break;
@@ -110,29 +115,29 @@ impl<'meter> Arena<'meter> {
         self.push(Node::Concat(parts), must_break)
     }
 
-    pub(super) fn indent(&mut self, inner: DocId) -> FResult<DocId> {
+    pub(super) fn indent(&mut self, inner: DocId) -> Result<DocId, CompilerError> {
         let must_break = self.must_break(inner);
         self.push(Node::Indent(inner), must_break)
     }
 
-    pub(super) fn group(&mut self, inner: DocId) -> FResult<DocId> {
+    pub(super) fn group(&mut self, inner: DocId) -> Result<DocId, CompilerError> {
         let must_break = self.must_break(inner);
         self.push(Node::Group(inner), must_break)
     }
 
-    pub(super) fn render(&self, root: DocId, width: usize) -> FResult<String> {
+    pub(super) fn render(&self, root: DocId, width: usize) -> Result<String, CompilerError> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("fmt.render");
-        self.meter.work(1)?;
+        self.budget.work(1)?;
         let mut output = Output {
-            meter: self.meter,
+            budget: self.budget,
             text: String::new(),
             capacity: 0,
             column: 0,
         };
-        self.meter.nodes(1)?;
+        self.budget.nodes(1)?;
         let mut stack: Buffer<Frame> = Buffer::from_iter(
-            self.meter,
+            self.budget,
             [Frame {
                 indent: 0,
                 mode: Mode::Break,
@@ -140,16 +145,16 @@ impl<'meter> Arena<'meter> {
             }],
         )?;
         while !stack.is_empty() {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             let Frame { indent, mode, doc } = stack.pop().expect("a render frame");
             match &self.nodes[doc.0 as usize] {
                 Node::Text(text) => {
                     output.append(text)?;
-                    output.column += width_of(self.meter, text)?;
+                    output.column += width_of(self.budget, text)?;
                 }
                 Node::VerbatimBlock(text) => {
                     output.append(text)?;
-                    output.column = last_width(self.meter, text)?;
+                    output.column = last_width(self.budget, text)?;
                 }
                 Node::Line if mode == Mode::Flat => {
                     output.append(" ")?;
@@ -167,11 +172,11 @@ impl<'meter> Arena<'meter> {
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
                     output.append(text)?;
-                    output.column += width_of(self.meter, text)?;
+                    output.column += width_of(self.budget, text)?;
                 }
                 Node::Concat(parts) => self.push_parts(&mut stack, parts, indent, mode)?,
                 Node::Indent(inner) => stack.push_record(
-                    self.meter,
+                    self.budget,
                     Frame {
                         indent: indent + INDENT,
                         mode,
@@ -191,25 +196,25 @@ impl<'meter> Arena<'meter> {
                     } else {
                         Mode::Break
                     };
-                    stack.push_record(self.meter, Frame { mode, ..flat })?;
+                    stack.push_record(self.budget, Frame { mode, ..flat })?;
                 }
             }
         }
         output.finish()
     }
 
-    fn push(&mut self, node: Node, must_break: bool) -> FResult<DocId> {
-        self.meter.nodes(1)?;
-        let index = u32::try_from(self.nodes.len()).map_err(|_| self.meter.overflow_error())?;
+    fn push(&mut self, node: Node, must_break: bool) -> Result<DocId, CompilerError> {
+        self.budget.nodes(1)?;
+        let index = u32::try_from(self.nodes.len()).map_err(|_| self.budget.overflow_error())?;
         let required = self
             .nodes
             .len()
             .checked_add(1)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        self.nodes.reserve(self.meter, required)?;
-        self.must_break.reserve(self.meter, required)?;
-        self.nodes.push(self.meter, node)?;
-        self.must_break.push(self.meter, must_break)?;
+            .ok_or_else(|| self.budget.overflow_error())?;
+        self.nodes.reserve(self.budget, required)?;
+        self.must_break.reserve(self.budget, required)?;
+        self.nodes.push(self.budget, node)?;
+        self.must_break.push(self.budget, must_break)?;
         Ok(DocId(index))
     }
 
@@ -219,11 +224,11 @@ impl<'meter> Arena<'meter> {
         parts: &[DocId],
         indent: usize,
         mode: Mode,
-    ) -> FResult<()> {
+    ) -> Result<(), CompilerError> {
         for part in parts.iter().rev() {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             frames.push_record(
-                self.meter,
+                self.budget,
                 Frame {
                     indent,
                     mode,
@@ -235,16 +240,21 @@ impl<'meter> Arena<'meter> {
     }
 
     /// Whether `start`, and everything up to the next real break, fits in `remaining` columns.
-    fn fits(&self, mut remaining: i64, start: Frame, rest: &[Frame]) -> FResult<bool> {
-        self.meter.nodes(1)?;
-        let mut work = Buffer::from_iter(self.meter, [start])?;
+    fn fits(
+        &self,
+        mut remaining: i64,
+        start: Frame,
+        rest: &[Frame],
+    ) -> Result<bool, CompilerError> {
+        self.budget.nodes(1)?;
+        let mut pending = Buffer::from_iter(self.budget, [start])?;
         let mut rest_left = rest.len();
         loop {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             if remaining < 0 {
                 return Ok(false);
             }
-            let Frame { indent, mode, doc } = if let Some(frame) = work.pop() {
+            let Frame { indent, mode, doc } = if let Some(frame) = pending.pop() {
                 frame
             } else {
                 if rest_left == 0 {
@@ -254,18 +264,18 @@ impl<'meter> Arena<'meter> {
                 rest[rest_left]
             };
             match &self.nodes[doc.0 as usize] {
-                Node::Text(text) => remaining -= width_of(self.meter, text)? as i64,
+                Node::Text(text) => remaining -= width_of(self.budget, text)? as i64,
                 Node::VerbatimBlock(_) | Node::HardLine | Node::Blank => return Ok(true),
                 Node::Line | Node::SoftLine if mode == Mode::Break => return Ok(true),
                 Node::Line | Node::SoftSpace => remaining -= 1,
                 Node::SoftLine | Node::BreakParent => {}
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
-                    remaining -= width_of(self.meter, text)? as i64;
+                    remaining -= width_of(self.budget, text)? as i64;
                 }
-                Node::Concat(parts) => self.push_parts(&mut work, parts, indent, mode)?,
-                Node::Indent(inner) => work.push_record(
-                    self.meter,
+                Node::Concat(parts) => self.push_parts(&mut pending, parts, indent, mode)?,
+                Node::Indent(inner) => pending.push_record(
+                    self.budget,
                     Frame {
                         indent: indent + INDENT,
                         mode,
@@ -278,8 +288,8 @@ impl<'meter> Arena<'meter> {
                     } else {
                         mode
                     };
-                    work.push_record(
-                        self.meter,
+                    pending.push_record(
+                        self.budget,
                         Frame {
                             indent,
                             mode,
@@ -305,64 +315,64 @@ enum Mode {
     Break,
 }
 
-struct Output<'meter> {
-    meter: &'meter dyn Budget,
+struct Output<'budget> {
+    budget: &'budget dyn Budget,
     text: String,
     capacity: u64,
     column: usize,
 }
 
 impl Output<'_> {
-    fn append(&mut self, text: &str) -> FResult<()> {
-        append_text(self.meter, &mut self.text, &mut self.capacity, text)
+    fn append(&mut self, text: &str) -> Result<(), CompilerError> {
+        append_text(self.budget, &mut self.text, &mut self.capacity, text)
     }
 
-    fn indent_to(&mut self, indent: usize) -> FResult<()> {
+    fn indent_to(&mut self, indent: usize) -> Result<(), CompilerError> {
         for _ in 0..indent {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             self.append(" ")?;
         }
         self.column = indent;
         Ok(())
     }
 
-    fn newline(&mut self, indent: usize) -> FResult<()> {
-        trim_spaces(self.meter, &mut self.text)?;
+    fn newline(&mut self, indent: usize) -> Result<(), CompilerError> {
+        trim_spaces(self.budget, &mut self.text)?;
         self.append("\n")?;
         self.indent_to(indent)
     }
 
     // The indent is this node's: a `}` sits a level out from a comment that ended the line.
-    fn end_line(&mut self, indent: usize) -> FResult<()> {
-        trim_spaces(self.meter, &mut self.text)?;
-        if self.text.is_empty() || ends_with(self.meter, &self.text, b'\n')? {
+    fn end_line(&mut self, indent: usize) -> Result<(), CompilerError> {
+        trim_spaces(self.budget, &mut self.text)?;
+        if self.text.is_empty() || ends_with(self.budget, &self.text, b'\n')? {
             self.indent_to(indent)
         } else {
             self.newline(indent)
         }
     }
 
-    fn blank_line(&mut self, indent: usize) -> FResult<()> {
-        trim_spaces(self.meter, &mut self.text)?;
-        if !self.text.is_empty() && !ends_with(self.meter, &self.text, b'\n')? {
+    fn blank_line(&mut self, indent: usize) -> Result<(), CompilerError> {
+        trim_spaces(self.budget, &mut self.text)?;
+        if !self.text.is_empty() && !ends_with(self.budget, &self.text, b'\n')? {
             self.append("\n")?;
         }
         self.append("\n")?;
         self.indent_to(indent)
     }
 
-    fn soft_space(&mut self, indent: usize) -> FResult<()> {
-        if self.column > indent && !ends_with(self.meter, &self.text, b' ')? {
+    fn soft_space(&mut self, indent: usize) -> Result<(), CompilerError> {
+        if self.column > indent && !ends_with(self.budget, &self.text, b' ')? {
             self.append(" ")?;
             self.column += 1;
         }
         Ok(())
     }
 
-    fn finish(mut self) -> FResult<String> {
-        trim_spaces(self.meter, &mut self.text)?;
-        while ends_with(self.meter, &self.text, b'\n')? {
-            self.meter.work(1)?;
+    fn finish(mut self) -> Result<String, CompilerError> {
+        trim_spaces(self.budget, &mut self.text)?;
+        while ends_with(self.budget, &self.text, b'\n')? {
+            self.budget.work(1)?;
             self.text.pop();
         }
         self.append("\n")?;
@@ -371,14 +381,14 @@ impl Output<'_> {
 }
 
 /// The terminal columns of `text` (UAX #11): a CJK ideograph takes two and a combining mark none.
-fn width_of(budget: &dyn Budget, text: &str) -> FResult<usize> {
+fn width_of(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
     budget.work(text.len() as u64)?;
     let width = unicode_width::UnicodeWidthStr::width(text);
     budget.poll()?;
     Ok(width)
 }
 
-fn last_width(budget: &dyn Budget, text: &str) -> FResult<usize> {
+fn last_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
     let mut start = text.len();
     while start > 0 {
         budget.work(1)?;
@@ -390,7 +400,7 @@ fn last_width(budget: &dyn Budget, text: &str) -> FResult<usize> {
     width_of(budget, &text[start..])
 }
 
-fn trim_spaces(budget: &dyn Budget, text: &mut String) -> FResult<()> {
+fn trim_spaces(budget: &dyn Budget, text: &mut String) -> Result<(), CompilerError> {
     while ends_with(budget, text, b' ')? {
         budget.work(1)?;
         text.pop();
@@ -398,7 +408,7 @@ fn trim_spaces(budget: &dyn Budget, text: &mut String) -> FResult<()> {
     Ok(())
 }
 
-fn ends_with(budget: &dyn Budget, text: &str, byte: u8) -> FResult<bool> {
+fn ends_with(budget: &dyn Budget, text: &str, byte: u8) -> Result<bool, CompilerError> {
     if text.is_empty() {
         budget.poll()?;
         return Ok(false);

@@ -1,5 +1,6 @@
+use crate::compiler_control::CompilerError;
 use crate::db::phase::scan;
-use crate::syntax::kind::NodeKind as K;
+use crate::syntax::kind::NodeKind as N;
 use crate::syntax::token::TokenKind as T;
 use crate::syntax::tree::NodeId;
 
@@ -7,7 +8,7 @@ use super::buffer::Buffer;
 use super::doc::DocId;
 use super::text::normalize_line_endings;
 use super::walk::{Emit, Flat, Grouping};
-use super::{Builder, FResult, Kid};
+use super::{Builder, SignificantChild};
 
 struct ChainState {
     base: DocId,
@@ -19,34 +20,34 @@ struct ChainState {
 struct LinkState {
     chain: ChainState,
     index: usize,
-    kids: std::vec::IntoIter<Kid>,
+    children: std::vec::IntoIter<SignificantChild>,
     parts: Buffer<DocId>,
     pending_dot: Option<(DocId, DocId)>,
     dot: bool,
 }
 
 impl Builder<'_> {
-    pub(super) fn emit_expr(&mut self, node: NodeId, statement: bool) -> FResult<()> {
+    pub(super) fn emit_expr(&mut self, node: NodeId, statement: bool) -> Result<(), CompilerError> {
         match self.tree.kind(node) {
-            K::NameExpr | K::LiteralExpr => {
+            N::NameExpr | N::LiteralExpr => {
                 let doc = self.tokens_flush(node)?;
                 self.complete(doc)
             }
-            K::StringExpr => self.emit_string(node),
-            K::ParenExpr => self.emit_paren(node),
-            K::TupleExpr => self.emit_tuple(node, Emit::Expr),
-            K::ListExpr => self.emit_delimited(node, Emit::Expr),
-            K::MapExpr => self.emit_delimited(node, Emit::MapEntry),
-            K::UnaryExpr | K::RefExpr | K::RangeExpr => self.flat(node, Flat::Flush(Emit::Expr)),
-            K::BinaryExpr => self.emit_binary(node),
-            K::TryExpr | K::SpawnExpr | K::ScopeExpr => self.flat(node, Flat::Spaced(Emit::Expr)),
-            K::ReturnStmt | K::BreakStmt | K::ContinueStmt => self.flat(node, Flat::KeywordStmt),
-            K::FieldExpr | K::CallExpr | K::IndexExpr => self.emit_postfix(node),
-            K::IfExpr => self.emit_if(node, statement, Grouping::Grouped),
-            K::LetCondition => self.flat(node, Flat::Let(false)),
-            K::MatchExpr => self.emit_match(node),
-            K::ClosureExpr => self.flat(node, Flat::Closure),
-            K::Block => self.emit(
+            N::StringExpr => self.emit_string(node),
+            N::ParenExpr => self.emit_paren(node),
+            N::TupleExpr => self.emit_tuple(node, Emit::Expr),
+            N::ListExpr => self.emit_delimited(node, Emit::Expr),
+            N::MapExpr => self.emit_delimited(node, Emit::MapEntry),
+            N::UnaryExpr | N::RefExpr | N::RangeExpr => self.flat(node, Flat::Flush(Emit::Expr)),
+            N::BinaryExpr => self.emit_binary(node),
+            N::TryExpr | N::SpawnExpr | N::ScopeExpr => self.flat(node, Flat::Spaced(Emit::Expr)),
+            N::ReturnStmt | N::BreakStmt | N::ContinueStmt => self.flat(node, Flat::KeywordStmt),
+            N::FieldExpr | N::CallExpr | N::IndexExpr => self.emit_postfix(node),
+            N::IfExpr => self.emit_if(node, statement, Grouping::Grouped),
+            N::LetCondition => self.flat(node, Flat::Let { equal: false }),
+            N::MatchExpr => self.emit_match(node),
+            N::ClosureExpr => self.flat(node, Flat::Closure),
+            N::Block => self.emit(
                 node,
                 Emit::Block {
                     inline: false,
@@ -58,12 +59,12 @@ impl Builder<'_> {
         }
     }
 
-    fn emit_string(&mut self, node: NodeId) -> FResult<()> {
+    fn emit_string(&mut self, node: NodeId) -> Result<(), CompilerError> {
         if let (Some(first), Some(last)) = (self.first_token(node)?, self.last_token(node)?) {
             let opening = self.token_text(first);
             let multiline = self.kind(first) == T::StringOpen
                 && opening.len() >= 3
-                && scan::starts_with(self.meter, &opening[opening.len() - 3..], "\"\"\"")?;
+                && scan::starts_with(self.budget, &opening[opening.len() - 3..], "\"\"\"")?;
             let commented = self.has_comments(first, last)?;
             if multiline || commented {
                 let leading = self.gap_doc(first)?;
@@ -72,7 +73,7 @@ impl Builder<'_> {
                     self.lexed.tokens[last].span.end,
                 );
                 self.advance_past(last);
-                let text = normalize_line_endings(self.meter, span.text(self.source))?;
+                let text = normalize_line_endings(self.budget, span.text(self.source))?;
                 let doc = if multiline {
                     self.arena.verbatim_block(text)?
                 } else {
@@ -84,39 +85,44 @@ impl Builder<'_> {
         self.flat(node, Flat::Flush(Emit::StringHole))
     }
 
-    fn emit_paren(&mut self, node: NodeId) -> FResult<()> {
+    fn emit_paren(&mut self, node: NodeId) -> Result<(), CompilerError> {
         let open = self.arena.nil()?;
-        self.paren_next(self.kids(node)?.into_iter(), open, None, Buffer::new())
+        self.paren_next(
+            self.significant_children(node)?.into_iter(),
+            open,
+            None,
+            Buffer::new(),
+        )
     }
 
-    fn emit_binary(&mut self, node: NodeId) -> FResult<()> {
+    fn emit_binary(&mut self, node: NodeId) -> Result<(), CompilerError> {
         let mut left = None;
         let mut operator = Buffer::new();
         let mut right = None;
-        for kid in self.kids(node)? {
-            self.meter.work(1)?;
-            match kid {
-                Kid::Node(node) if left.is_none() => left = Some(node),
-                Kid::Node(node) => right = Some(node),
-                Kid::Token(index) => operator.push(self.meter, index)?,
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Node(node) if left.is_none() => left = Some(node),
+                SignificantChild::Node(node) => right = Some(node),
+                SignificantChild::Token(index) => operator.push(self.budget, index)?,
             }
         }
         self.later(move |this| {
             let mut head = Buffer::new();
             if left.is_some() {
-                head.push(this.meter, this.take_doc()?)?;
+                head.push(this.budget, this.take_doc()?)?;
             }
             let mut docs = Buffer::new();
             for index in operator {
-                this.meter.work(1)?;
+                this.budget.work(1)?;
                 this.push_token(&mut docs, index)?;
             }
             let operator = docs;
             let Some(right) = right else {
                 for doc in operator {
-                    this.meter.work(1)?;
+                    this.budget.work(1)?;
                     this.push_space(&mut head)?;
-                    head.push(this.meter, doc)?;
+                    head.push(this.budget, doc)?;
                 }
                 return this.complete_parts(head);
             };
@@ -129,29 +135,31 @@ impl Builder<'_> {
         }
     }
 
-    fn emit_postfix(&mut self, node: NodeId) -> FResult<()> {
+    fn emit_postfix(&mut self, node: NodeId) -> Result<(), CompilerError> {
         let mut spine = Buffer::new();
         let mut base = node;
         while matches!(
             self.tree.kind(base),
-            K::FieldExpr | K::CallExpr | K::IndexExpr
+            N::FieldExpr | N::CallExpr | N::IndexExpr
         ) {
-            self.meter.work(1)?;
-            let Some(Kid::Node(inner)) = self.kids(base)?.into_iter().next() else {
+            self.budget.work(1)?;
+            let Some(SignificantChild::Node(inner)) =
+                self.significant_children(base)?.into_iter().next()
+            else {
                 break;
             };
-            spine.push(self.meter, base)?;
+            spine.push(self.budget, base)?;
             base = inner;
         }
         if spine.is_empty() {
             let doc = self.tokens_flush(node)?;
             return self.complete(doc);
         }
-        spine.reverse(self.meter)?;
+        spine.reverse(self.budget)?;
         self.later(move |this| {
             let base = this.take_doc()?;
             let last = spine.len() - 1;
-            this.meter.nodes(1)?;
+            this.budget.nodes(1)?;
             this.chain_next(ChainState {
                 base,
                 spine: spine.into_iter().enumerate(),
@@ -164,23 +172,23 @@ impl Builder<'_> {
 
     fn paren_next(
         &mut self,
-        mut kids: std::vec::IntoIter<Kid>,
+        mut children: std::vec::IntoIter<SignificantChild>,
         mut open: DocId,
         mut close: Option<usize>,
         mut inner: Buffer<DocId>,
-    ) -> FResult<()> {
-        while kids.len() != 0 {
-            self.meter.work(1)?;
-            match kids.next().expect("a formatter work item") {
-                Kid::Token(index) => match self.kind(index) {
+    ) -> Result<(), CompilerError> {
+        while children.len() != 0 {
+            self.budget.work(1)?;
+            match children.next().expect("a formatter work item") {
+                SignificantChild::Token(index) => match self.kind(index) {
                     T::RParen => close = Some(index),
                     T::LParen if inner.is_empty() => open = self.token(index)?,
                     _ => self.push_token(&mut inner, index)?,
                 },
-                Kid::Node(child) => {
+                SignificantChild::Node(child) => {
                     self.later(move |this| {
-                        inner.push(this.meter, this.take_doc()?)?;
-                        this.paren_next(kids, open, close, inner)
+                        inner.push(this.budget, this.take_doc()?)?;
+                        this.paren_next(children, open, close, inner)
                     })?;
                     return self.emit(child, Emit::Expr);
                 }
@@ -188,9 +196,9 @@ impl Builder<'_> {
         }
         let inside = self.closing_doc(close)?;
         let close = self.token_or(close, None)?;
-        let mut body = Buffer::from_iter(self.meter, [self.arena.softline()?])?;
-        body.extend(self.meter, inner)?;
-        body.push(self.meter, inside)?;
+        let mut body = Buffer::from_iter(self.budget, [self.arena.softline()?])?;
+        body.extend(self.budget, inner)?;
+        body.push(self.budget, inside)?;
         let body = self.arena.concat(body)?;
         let body = self.arena.indent(body)?;
         let line = self.arena.softline()?;
@@ -199,12 +207,16 @@ impl Builder<'_> {
         self.complete(doc)
     }
 
-    fn finish_binary(&mut self, head: Buffer<DocId>, operator: Buffer<DocId>) -> FResult<()> {
+    fn finish_binary(
+        &mut self,
+        head: Buffer<DocId>,
+        operator: Buffer<DocId>,
+    ) -> Result<(), CompilerError> {
         let value = self.take_doc()?;
-        let mut tail = Buffer::from_iter(self.meter, [self.arena.line()?])?;
-        tail.extend(self.meter, operator)?;
+        let mut tail = Buffer::from_iter(self.budget, [self.arena.line()?])?;
+        tail.extend(self.budget, operator)?;
         self.push_space(&mut tail)?;
-        tail.push(self.meter, value)?;
+        tail.push(self.budget, value)?;
         let tail = self.arena.concat(tail)?;
         let tail = self.arena.indent(tail)?;
         let head = self.arena.concat(head)?;
@@ -213,29 +225,29 @@ impl Builder<'_> {
         self.complete(doc)
     }
 
-    fn chain_next(&mut self, mut state: ChainState) -> FResult<()> {
-        self.meter.work(1)?;
+    fn chain_next(&mut self, mut state: ChainState) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
         let Some((index, link)) = state.spine.next() else {
             return self.finish_chain(state);
         };
-        let mut kids = self.kids(link)?.into_iter();
-        self.meter.work(1)?;
-        kids.next();
-        self.meter.nodes(1)?;
+        let mut children = self.significant_children(link)?.into_iter();
+        self.budget.work(1)?;
+        children.next();
+        self.budget.nodes(1)?;
         self.link_next(LinkState {
             chain: state,
             index,
-            kids,
+            children,
             parts: Buffer::new(),
             pending_dot: None,
             dot: false,
         })
     }
 
-    fn finish_chain(&mut self, state: ChainState) -> FResult<()> {
+    fn finish_chain(&mut self, state: ChainState) -> Result<(), CompilerError> {
         let mut dots = 0;
         for (dot, _) in state.links.iter() {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             if *dot {
                 dots += 1;
             }
@@ -243,11 +255,11 @@ impl Builder<'_> {
         if dots < 2 {
             let indent = state
                 .links
-                .find_map(self.meter, |&(dot, doc)| {
+                .find_map(self.budget, |&(dot, doc)| {
                     (dot && self.arena.must_break(doc)).then_some(())
                 })?
                 .is_some();
-            let docs = Buffer::from_iter(self.meter, state.links.into_iter().map(|(_, doc)| doc))?;
+            let docs = Buffer::from_iter(self.budget, state.links.into_iter().map(|(_, doc)| doc))?;
             let tail = self.arena.concat(docs)?;
             let tail = if indent {
                 self.arena.indent(tail)?
@@ -258,11 +270,11 @@ impl Builder<'_> {
         }
         let mut parts = Buffer::new();
         for (dot, doc) in state.links {
-            self.meter.work(1)?;
+            self.budget.work(1)?;
             if dot {
-                parts.push(self.meter, self.arena.softline()?)?;
+                parts.push(self.budget, self.arena.softline()?)?;
             }
-            parts.push(self.meter, doc)?;
+            parts.push(self.budget, doc)?;
         }
         let tail = self.arena.concat(parts)?;
         let tail = self.arena.indent(tail)?;
@@ -271,11 +283,11 @@ impl Builder<'_> {
         self.complete(doc)
     }
 
-    fn link_next(&mut self, mut state: LinkState) -> FResult<()> {
-        while state.kids.len() != 0 {
-            self.meter.work(1)?;
-            match state.kids.next().expect("a formatter work item") {
-                Kid::Token(index) => {
+    fn link_next(&mut self, mut state: LinkState) -> Result<(), CompilerError> {
+        while state.children.len() != 0 {
+            self.budget.work(1)?;
+            match state.children.next().expect("a formatter work item") {
+                SignificantChild::Token(index) => {
                     if matches!(self.kind(index), T::Dot | T::QuestionDot) {
                         state.dot = true;
                         let leading = self.gap_doc(index)?;
@@ -285,40 +297,40 @@ impl Builder<'_> {
                     }
                     if let Some((leading, dot)) = state.pending_dot.take() {
                         let between = self.gap_doc(index)?;
-                        state.parts.extend(self.meter, [leading, between, dot])?;
+                        state.parts.extend(self.budget, [leading, between, dot])?;
                     }
                     self.push_token(&mut state.parts, index)?;
                 }
-                Kid::Node(child) => {
+                SignificantChild::Node(child) => {
                     if let Some((leading, dot)) = state.pending_dot.take() {
                         let between = self.leading_doc(child)?;
-                        state.parts.extend(self.meter, [leading, between, dot])?;
+                        state.parts.extend(self.budget, [leading, between, dot])?;
                     }
                     self.later(move |this| {
-                        state.parts.push(this.meter, this.take_doc()?)?;
+                        state.parts.push(this.budget, this.take_doc()?)?;
                         this.link_next(state)
                     })?;
                     return match self.tree.kind(child) {
-                        K::ArgList => self.emit_delimited(child, Emit::Arg),
-                        K::TypeArgList => self.emit_delimited(child, Emit::Type),
+                        N::ArgList => self.emit_delimited(child, Emit::Arg),
+                        N::TypeArgList => self.emit_delimited(child, Emit::Type),
                         _ => self.emit(child, Emit::Expr),
                     };
                 }
             }
         }
         if let Some((leading, dot)) = state.pending_dot {
-            state.parts.extend(self.meter, [leading, dot])?;
+            state.parts.extend(self.budget, [leading, dot])?;
         }
         if state.index < state.chain.last
             && let Some(trailing) = self.trailing_comment()?
         {
-            state.parts.push(self.meter, trailing)?;
+            state.parts.push(self.budget, trailing)?;
         }
         let doc = self.arena.concat(state.parts)?;
         state
             .chain
             .links
-            .push_record(self.meter, (state.dot, doc))?;
+            .push_record(self.budget, (state.dot, doc))?;
         self.later(move |this| this.chain_next(state.chain))
     }
 }
