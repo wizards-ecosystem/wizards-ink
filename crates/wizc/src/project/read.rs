@@ -35,7 +35,7 @@ pub(super) fn read_source(
     control.poll()?;
     precharge_file_open_and_retirement(request)?;
     let file =
-        std::fs::File::open(path).map_err(|error| unreadable(control, path, error, failure))?;
+        std::fs::File::open(path).map_err(|error| unreadable(control, path, &error, failure))?;
     control.poll()?;
     source(control, file, path, failure)
 }
@@ -93,7 +93,7 @@ pub(super) fn source(
         unreadable(
             control,
             path,
-            io::Error::new(
+            &io::Error::new(
                 io::ErrorKind::InvalidData,
                 "stream did not contain valid UTF-8",
             ),
@@ -105,10 +105,10 @@ pub(super) fn source(
 fn unreadable(
     control: &CompilerControl,
     path: &Path,
-    error: io::Error,
+    error: &io::Error,
     failure: LoadFailureMode,
 ) -> CompilerError {
-    match LoadError::unreadable_with_control(control, path, &error) {
+    match LoadError::unreadable_with_control(control, path, error) {
         Ok(error) => {
             let error = CompilerError::Load(error);
             match failure {
@@ -133,11 +133,8 @@ fn fill(
         match input.read(&mut chunk[filled..]) {
             Ok(0) => break,
             Ok(count) => filled += count,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                control.charge_work(1)?;
-                continue;
-            }
-            Err(error) => return Err(unreadable(control, path, error, failure)),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => control.charge_work(1)?,
+            Err(error) => return Err(unreadable(control, path, &error, failure)),
         }
     }
     Ok(filled)

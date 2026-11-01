@@ -53,16 +53,14 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
 
         #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
         {
-            request.control().charge_work(2)?;
-            let opened = self.directory.open_dir(relative);
-            request.control().poll()?;
-            let opened = match opened {
-                Ok(opened) => opened,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(entry_error(request, failure, directory, error)),
-            };
-            visit_opened(request, &opened, directory, failure, invalid, visit)?;
-            Ok(true)
+            open_and_visit(
+                request,
+                || self.directory.open_dir(relative),
+                directory,
+                failure,
+                invalid,
+                visit,
+            )
         }
 
         #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
@@ -72,7 +70,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
                 request,
                 failure,
                 directory,
-                std::io::ErrorKind::Unsupported.into(),
+                &std::io::ErrorKind::Unsupported.into(),
             ))
         }
     }
@@ -112,17 +110,14 @@ impl SourceAccess for AmbientSourceAccess {
 
         #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
         {
-            request.control().charge_work(2)?;
-            let opened =
-                cap_std::fs::Dir::open_ambient_dir(directory, cap_std::ambient_authority());
-            request.control().poll()?;
-            let opened = match opened {
-                Ok(opened) => opened,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(entry_error(request, failure, directory, error)),
-            };
-            visit_opened(request, &opened, directory, failure, invalid, visit)?;
-            Ok(true)
+            open_and_visit(
+                request,
+                || cap_std::fs::Dir::open_ambient_dir(directory, cap_std::ambient_authority()),
+                directory,
+                failure,
+                invalid,
+                visit,
+            )
         }
 
         #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
@@ -132,7 +127,7 @@ impl SourceAccess for AmbientSourceAccess {
                 request,
                 failure,
                 directory,
-                std::io::ErrorKind::Unsupported.into(),
+                &std::io::ErrorKind::Unsupported.into(),
             ))
         }
     }
@@ -147,34 +142,42 @@ impl SourceAccess for AmbientSourceAccess {
     }
 }
 
-fn entry_error(
-    request: &CompilerRequest,
-    failure: LoadFailureMode,
-    directory: &Path,
-    error: std::io::Error,
-) -> CompilerError {
-    failure.resolve(
-        request,
-        LoadError::unreadable_with_control(request.control(), directory, &error),
-    )
-}
-
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn visit_opened(
+fn open_and_visit(
     request: &CompilerRequest,
-    opened: &cap_std::fs::Dir,
+    open: impl FnOnce() -> std::io::Result<cap_std::fs::Dir>,
     directory: &Path,
     failure: LoadFailureMode,
     invalid: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
-) -> Result<(), CompilerError> {
-    match directory::for_each_path(request, opened, directory, failure, invalid, visit) {
-        Ok(()) => Ok(()),
+) -> Result<bool, CompilerError> {
+    request.control().charge_work(2)?;
+    let opened = open();
+    request.control().poll()?;
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(entry_error(request, failure, directory, &error)),
+    };
+    match directory::for_each_path(request, &opened, directory, failure, invalid, visit) {
+        Ok(()) => Ok(true),
         Err(directory::EntryError::Compiler(error)) => Err(error),
         Err(directory::EntryError::Io(error)) => {
-            Err(entry_error(request, failure, directory, error))
+            Err(entry_error(request, failure, directory, &error))
         }
     }
+}
+
+fn entry_error(
+    request: &CompilerRequest,
+    failure: LoadFailureMode,
+    directory: &Path,
+    error: &std::io::Error,
+) -> CompilerError {
+    failure.resolve(
+        request,
+        LoadError::unreadable_with_control(request.control(), directory, error),
+    )
 }
 
 #[cfg(test)]

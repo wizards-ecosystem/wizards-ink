@@ -482,7 +482,8 @@ fn file_information(
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
     request.work(1)?;
     // SAFETY: the handle remains borrowed and `information` is writable for its full size.
-    let succeeded = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) };
+    let succeeded =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) };
     let error = (succeeded == 0).then(std::io::Error::last_os_error);
     request.poll()?;
     if let Some(error) = error {
@@ -745,10 +746,10 @@ fn for_each_record(
 fn is_source_name(name: &[u8]) -> bool {
     let units = name.len() / size_of::<u16>();
     units > 4
-        && read_u16(name, units - 4) == Some(b'.' as u16)
-        && read_u16(name, units - 3) == Some(b'w' as u16)
-        && read_u16(name, units - 2) == Some(b'z' as u16)
-        && read_u16(name, units - 1) == Some(b'i' as u16)
+        && read_u16(name, units - 4) == Some(u16::from(b'.'))
+        && read_u16(name, units - 3) == Some(u16::from(b'w'))
+        && read_u16(name, units - 2) == Some(u16::from(b'z'))
+        && read_u16(name, units - 1) == Some(u16::from(b'i'))
 }
 
 fn decoded_name(request: &CompilerRequest, name: &[u8]) -> Result<DecodedName, CompilerError> {
@@ -757,13 +758,10 @@ fn decoded_name(request: &CompilerRequest, name: &[u8]) -> Result<DecodedName, C
     let mut utf8_bytes = 0usize;
     let mut valid = true;
     for decoded in char::decode_utf16(wide_units(name)) {
-        let character = match decoded {
-            Ok(character) => character,
-            Err(_) => {
-                valid = false;
-                char::REPLACEMENT_CHARACTER
-            }
-        };
+        let character = decoded.unwrap_or_else(|_| {
+            valid = false;
+            char::REPLACEMENT_CHARACTER
+        });
         utf8_bytes = utf8_bytes
             .checked_add(character.len_utf8())
             .ok_or_else(|| overflow(request))?;

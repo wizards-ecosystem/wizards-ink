@@ -527,7 +527,7 @@ fn operation_entry(
 ) -> CompilerError {
     match error {
         access::EntryError::Compiler(error) => error,
-        access::EntryError::Io(error) => operation_io(request, path, error),
+        access::EntryError::Io(error) => operation_io(request, path, &error),
     }
 }
 

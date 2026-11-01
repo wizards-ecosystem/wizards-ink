@@ -13,6 +13,7 @@ use super::{
     publish_default,
 };
 
+#[derive(Clone, Copy)]
 pub(crate) struct PreviousCheck<'previous> {
     pub(crate) archive: Option<&'previous check::InferenceArchive>,
     pub(crate) world: Option<(&'previous check::Checked, &'previous [ModuleData])>,
@@ -258,7 +259,7 @@ fn check_modules_in_database(
         .map_err(|error| request.control().stop_error(error))?;
     checked
         .prepare_publish(request.control(), request.control().poll())
-        .map(|ready| ready.publish())
+        .map(check::ReadyChecked::publish)
 }
 
 fn check_modules_inner_with_inference(
@@ -272,20 +273,19 @@ fn check_modules_inner_with_inference(
     for module in modules {
         refs.push(budget, &module.name, module.ast())?;
     }
-    let (prelude, bound_fallback) = match prelude_position(budget, modules)? {
-        Some(prelude) => (prelude, None),
-        None => {
-            let Some(prelude) = fallback_prelude else {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            };
-            budget.work(1)?;
-            if !prelude.is_prelude() {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            }
-            let prelude_index = refs.as_slice().len();
-            refs.push(budget, PRELUDE, prelude.ast())?;
-            (prelude_index, Some(prelude))
+    let (prelude, bound_fallback) = if let Some(prelude) = prelude_position(budget, modules)? {
+        (prelude, None)
+    } else {
+        let Some(prelude) = fallback_prelude else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        };
+        budget.work(1)?;
+        if !prelude.is_prelude() {
+            return Err(budget.stop_error(CompilerError::Invalidated));
         }
+        let prelude_index = refs.as_slice().len();
+        refs.push(budget, PRELUDE, prelude.ast())?;
+        (prelude_index, Some(prelude))
     };
     let standard = check::StandardModules {
         prelude,

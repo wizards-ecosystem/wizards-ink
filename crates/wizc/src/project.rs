@@ -131,7 +131,7 @@ impl LoadError {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn unreadable(path: &Path, error: std::io::Error) -> Self {
+    fn unreadable(path: &Path, error: &std::io::Error) -> Self {
         Self {
             code: "cannot-read",
             path: path.display().to_string(),

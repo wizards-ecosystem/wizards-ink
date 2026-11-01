@@ -71,7 +71,7 @@ pub fn discover_format_sources_with_request(
         Err(operation_io(
             request,
             path,
-            std::io::ErrorKind::Unsupported.into(),
+            &std::io::Error::from(std::io::ErrorKind::Unsupported),
         ))
     }
 }
@@ -96,9 +96,9 @@ pub fn path_is_directory_with_request(
     }
 }
 
-fn operation_io(request: &CompilerRequest, path: &Path, error: std::io::Error) -> CompilerError {
+fn operation_io(request: &CompilerRequest, path: &Path, error: &std::io::Error) -> CompilerError {
     stop_load_error(
         request,
-        LoadError::unreadable_with_control(request.control(), path, &error),
+        LoadError::unreadable_with_control(request.control(), path, error),
     )
 }

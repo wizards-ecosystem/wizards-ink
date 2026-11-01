@@ -24,23 +24,23 @@ pub struct ConfinedSourceRoot {
 impl ConfinedSourceRoot {
     pub fn open(root: &Path) -> Result<Self, LoadError> {
         let ambient_base =
-            std::env::current_dir().map_err(|error| LoadError::unreadable(root, error))?;
+            std::env::current_dir().map_err(|error| LoadError::unreadable(root, &error))?;
         let named = if root.is_absolute() {
             std::path::absolute(root)
         } else {
             std::path::absolute(ambient_base.join(root))
         }
-        .map_err(|error| LoadError::unreadable(root, error))?;
+        .map_err(|error| LoadError::unreadable(root, &error))?;
         let directory = Dir::open_ambient_dir(&named, ambient_authority())
-            .map_err(|error| LoadError::unreadable(root, error))?;
+            .map_err(|error| LoadError::unreadable(root, &error))?;
         if !directory
             .dir_metadata()
-            .map_err(|error| LoadError::unreadable(root, error))?
+            .map_err(|error| LoadError::unreadable(root, &error))?
             .is_dir()
         {
             return Err(LoadError::unreadable(
                 root,
-                std::io::Error::other("the confinement root is not a directory"),
+                &std::io::Error::other("the confinement root is not a directory"),
             ));
         }
         Ok(Self {
@@ -81,7 +81,7 @@ impl ConfinedSourceRoot {
 
     fn relative(&self, path: &Path) -> Result<PathBuf, LoadError> {
         self.relative_path(path).map_err(|error| match error {
-            RelativeError::Unreadable(error) => LoadError::unreadable(path, error),
+            RelativeError::Unreadable(error) => LoadError::unreadable(path, &error),
             RelativeError::OutsideRoot => LoadError::outside_root(path, &self.named),
         })
     }

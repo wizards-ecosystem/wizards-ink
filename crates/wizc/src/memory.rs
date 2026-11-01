@@ -3,7 +3,7 @@
 
 pub use crate::interp::heap::RuntimeCounters;
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use crate::api::{Location, Session};
 use crate::ast::{ExprId, ExprKind};
@@ -130,13 +130,7 @@ impl BodyScan<'_> {
                 Op::Call(_, Callee::Builtin(id), start, 2, _)
                     if world.builtin(*id).kind == Builtin::ChanSend =>
                 {
-                    if let Some((seat, mode)) = seat(self.body, pc, start + 1) {
-                        let ownership = self.body.result_ownership[seat];
-                        decisions.push(Decision {
-                            crossing: Some(crossing(ownership, mode)),
-                            ..self.decision("sent", 0, self.body.spans[seat])?
-                        });
-                    }
+                    self.push_sent(pc, start + 1, &mut decisions)?;
                 }
                 Op::Spawn(_, closure) => {
                     self.push_captures(pc, *closure, *span, &mut decisions)?;
@@ -155,18 +149,10 @@ impl BodyScan<'_> {
                 {
                     decisions.push(self.decision("sliced", place.path, *span)?);
                 }
-                Op::WritePath(
-                    Place { root: _, path },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(_),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                )
-                | Op::TupleWrite(_, path, _, _, _) => {
+                Op::WritePath(Place { path, .. }, operand) if writes_a_whole_local(*operand) => {
+                    decisions.push(self.decision("written", *path, *span)?);
+                }
+                Op::TupleWrite(_, path, _, _, _) => {
                     decisions.push(self.decision("written", *path, *span)?);
                 }
                 _ => {}
@@ -175,24 +161,20 @@ impl BodyScan<'_> {
         Ok(decisions)
     }
 
-    fn decision(
+    fn push_sent(
         &self,
-        kind: &'static str,
-        path: u32,
-        span: Span,
-    ) -> Result<Decision, ExplainError> {
-        Ok(Decision {
-            kind,
-            place: self.session.text_of(self.index, span)?,
-            hops: self.program.paths[path as usize]
-                .iter()
-                .filter(|proj| !matches!(proj, Proj::Slice(..)))
-                .count(),
-            callee: None,
-            reason: None,
-            crossing: None,
-            at: self.session.location_of(self.index, span)?,
-        })
+        pc: usize,
+        reg: u32,
+        decisions: &mut Vec<Decision>,
+    ) -> Result<(), ExplainError> {
+        if let Some((seat, mode)) = seat(self.body, pc, reg) {
+            let ownership = self.body.result_ownership[seat];
+            decisions.push(Decision {
+                crossing: Some(crossing(ownership, mode)),
+                ..self.decision("sent", 0, self.body.spans[seat])?
+            });
+        }
+        Ok(())
     }
 
     fn push_captures(
@@ -272,6 +254,26 @@ impl BodyScan<'_> {
         });
         Ok(())
     }
+
+    fn decision(
+        &self,
+        kind: &'static str,
+        path: u32,
+        span: Span,
+    ) -> Result<Decision, ExplainError> {
+        Ok(Decision {
+            kind,
+            place: self.session.text_of(self.index, span)?,
+            hops: self.program.paths[path as usize]
+                .iter()
+                .filter(|proj| !matches!(proj, Proj::Slice(..)))
+                .count(),
+            callee: None,
+            reason: None,
+            crossing: None,
+            at: self.session.location_of(self.index, span)?,
+        })
+    }
 }
 
 /// Reference-count and reuse events on the calling OS thread since the last reset.
@@ -338,7 +340,7 @@ pub fn render(report: &[FnMemory]) -> String {
     }
     let mut text = String::new();
     for entry in report {
-        text.push_str(&format!("{}: {}\n", entry.function, short(&entry.at)));
+        let _ = writeln!(text, "{}: {}", entry.function, short(&entry.at));
         let width = entry
             .decisions
             .iter()
@@ -353,7 +355,7 @@ pub fn render(report: &[FnMemory]) -> String {
                 hops => format!(", {hops} hops uniquified"),
             };
             let pad = " ".repeat(width - decision.place.chars().count());
-            text.push_str(&format!("  {}{pad}  {what}{hops}\n", decision.place));
+            let _ = writeln!(text, "  {}{pad}  {what}{hops}", decision.place);
         }
         text.push('\n');
     }
@@ -369,29 +371,26 @@ fn crossing(class: OwnershipClass, mode: OperandMode) -> &'static str {
     }
 }
 
+fn writes_a_whole_local(operand: Operand) -> bool {
+    whole_local(operand.place).is_some()
+        && matches!(operand.mode, OperandMode::Copy | OperandMode::Move)
+}
+
 /// The read of a named place that fed `reg` before `pc`, through register moves, and its mode.
 fn seat(body: &Body, pc: usize, reg: u32) -> Option<(usize, OperandMode)> {
     let (mut pc, mut reg) = (pc, reg);
     loop {
-        match assignment(body, pc, reg)? {
-            (earlier, Op::Load(_, operand)) => return Some((earlier, operand.mode)),
-            (
-                earlier,
-                Op::Assign(
-                    _,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(source),
-                                path: 0,
-                            },
-                        ..
-                    },
-                ),
-            ) => (pc, reg) = (earlier, source),
-            // A value made for the send has nothing else holding it.
-            (earlier, _) => return Some((earlier, OperandMode::Move)),
-        }
+        let (earlier, op) = assignment(body, pc, reg)?;
+        let source = match op {
+            Op::Load(_, operand) => return Some((earlier, operand.mode)),
+            Op::Assign(_, operand) => whole_local(operand.place),
+            _ => None,
+        };
+        // A value made for the send has nothing else holding it.
+        let Some(source) = source else {
+            return Some((earlier, OperandMode::Move));
+        };
+        (pc, reg) = (earlier, source);
     }
 }
 
@@ -518,5 +517,12 @@ fn decision_summary(decision: &Decision) -> String {
             "a window over shared storage, which it keeps alive while it lives".to_string()
         }
         _ => "written through".to_string(),
+    }
+}
+
+fn whole_local(place: Place) -> Option<u32> {
+    match place.root {
+        Root::Local(local) if place.path == 0 => Some(local),
+        _ => None,
     }
 }
