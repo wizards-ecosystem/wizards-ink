@@ -618,6 +618,7 @@ impl Patterns<'_, '_> {
                         name.span,
                         format_args!("the value here is `{}`, not `{}`", info.name, name.text),
                     )?;
+                    self.mark_pattern(pat, bindings)?;
                     return Ok(());
                 }
                 self.bind_struct_pattern(
@@ -664,6 +665,7 @@ impl Patterns<'_, '_> {
                     format_args!("`{enum_name}` has no variant `{}`", variant_name.text),
                 )?,
             )?;
+            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             return Ok(());
         };
         let payload =

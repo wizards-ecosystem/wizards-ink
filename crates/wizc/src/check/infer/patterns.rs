@@ -201,23 +201,47 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     fn mark_pattern(&mut self, pat: PatId, shared: Option<&[(String, u32)]>) -> CheckResult<()> {
         let mut pending = Vec::new();
         let mut capacity = 0;
-        push_node(self.checker.budget, &mut pending, &mut capacity, pat)?;
-        while !pending.is_empty() {
+        push_node(
+            self.checker.budget,
+            &mut pending,
+            &mut capacity,
+            (pat, false),
+        )?;
+        while let Some((pat, alternative)) = pending.pop() {
             self.checker.budget.work(1)?;
-            let pat = pending.pop().expect("a pending pattern");
             let span = self.checker.ast.pat(pat).span;
             match materialize::copy_pat_kind(self.checker.budget, &self.checker.ast.pat(pat).kind)?
             {
-                ast::PatKind::Tuple(elems) => {
-                    for pat in elems.into_iter().rev() {
-                        push_node(self.checker.budget, &mut pending, &mut capacity, pat)?;
+                ast::PatKind::Tuple(parts) | ast::PatKind::Wildcard(parts) => {
+                    for pat in parts.into_iter().rev() {
+                        push_node(
+                            self.checker.budget,
+                            &mut pending,
+                            &mut capacity,
+                            (pat, alternative),
+                        )?;
+                    }
+                }
+                ast::PatKind::Or(alternatives) => {
+                    for pat in alternatives.into_iter().rev() {
+                        push_node(
+                            self.checker.budget,
+                            &mut pending,
+                            &mut capacity,
+                            (pat, true),
+                        )?;
                     }
                 }
                 ast::PatKind::Path {
                     args: Some(args), ..
                 } => {
                     for arg in args.args.iter().rev() {
-                        push_node(self.checker.budget, &mut pending, &mut capacity, arg.pat)?;
+                        push_node(
+                            self.checker.budget,
+                            &mut pending,
+                            &mut capacity,
+                            (arg.pat, alternative),
+                        )?;
                     }
                 }
                 // A bare lowercase path is a binding; a qualified one names a variant.
@@ -228,6 +252,9 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                     && !character(self.checker.budget, &segments[0].text, 0)?
                         .is_some_and(|first| first.is_ascii_uppercase()) =>
                 {
+                    if alternative && self.checker.binding_exists(&segments[0].text)? {
+                        continue;
+                    }
                     let budget = self.checker.budget;
                     let error = materialize::error_type(budget)?;
                     let result = self.bind_name(pat, &segments[0].text, &error, shared, span);
@@ -383,6 +410,9 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             )?;
             shown.retire_in(budget, |shown| {
                 let types = self.tuple_element_types(&elems, &expected, span, shown)?;
+                for pat in elems.iter().skip(types.len()) {
+                    self.mark_pattern(*pat, shared.as_deref().map(Vec::as_slice))?;
+                }
                 for (pat, ty) in elems.into_iter().zip(types).rev() {
                     self.pattern(pat, ty, shared.clone())?;
                 }
@@ -468,6 +498,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             };
             next += 1;
             let Some(field_name) = self.struct_pattern_field_name(arg)? else {
+                self.mark_pattern(arg.pat, input.shared.as_deref().map(Vec::as_slice))?;
                 continue;
             };
             let Some(index) = named(self.checker.budget, &input.fields, &field_name)? else {
@@ -479,6 +510,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                         format_args!("`{}` has no field `{field_name}`", input.name),
                     )?,
                 )?;
+                self.mark_pattern(arg.pat, input.shared.as_deref().map(Vec::as_slice))?;
                 continue;
             };
             self.checker.budget.lookup(0)?;
@@ -491,6 +523,9 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                         format_args!("field `{field_name}` matched twice"),
                     )?,
                 )?;
+                if arg.label.is_some() {
+                    self.mark_pattern(arg.pat, input.shared.as_deref().map(Vec::as_slice))?;
+                }
                 continue;
             }
             self.checker.budget.nodes(1)?;

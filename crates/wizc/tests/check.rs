@@ -1183,6 +1183,26 @@ fn a_struct_sharing_a_variant_name_keeps_the_expected_type() {
 }
 
 #[test]
+fn a_failed_pattern_keeps_its_names() {
+    assert_eq!(
+        checked_codes(include_str!(
+            "fixtures/embedded/programs/check/a_failed_pattern_keeps_its_names-01.wzi"
+        )),
+        [
+            "unknown-variant",
+            "unknown-variant",
+            "unknown-field",
+            "missing-fields",
+            "duplicate-field",
+            "struct-pattern-field",
+            "missing-fields",
+            "pattern-type",
+            "pattern-arity",
+        ]
+    );
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),
