@@ -2,7 +2,10 @@ use crate::compiler_control::CompilerError;
 use crate::diagnostics::Applicability;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
-use crate::syntax::kind::NodeKind::*;
+use crate::syntax::kind::NodeKind::{
+    BinaryExpr, CallExpr, ErrorTree, FieldExpr, HoleExpr, IndexExpr, LiteralExpr, NameExpr,
+    RangeExpr, ScopeExpr, SpawnExpr, TryExpr, UnaryExpr,
+};
 use crate::syntax::token::TokenKind;
 
 use super::driver::{Rule, Step, Work};
@@ -107,7 +110,7 @@ impl Parser<'_, '_, '_> {
                 if self.text_is(self.current_text()?, "not")?
                     && starts_word_operand(self.nth(1)?) =>
             {
-                self.not_word(work)?
+                self.not_word(work)?;
             }
 
             T::Amp if self.raw_pointer_ahead()? => self.raw_pointer_expression(work)?,
@@ -147,11 +150,11 @@ impl Parser<'_, '_, '_> {
             }
             T::Minus | T::Bang | T::Tilde => self.prefix_operator(work)?,
             T::Reserved | T::Opaque | T::Interface | T::Conform => {
-                self.reserved_expression(work)?
+                self.reserved_expression(work)?;
             }
 
             T::Return | T::Break | T::Continue => {
-                work.push(Step::Statement(statements::Frame::Jump))?
+                work.push(Step::Statement(statements::Frame::Jump))?;
             }
             _ => work.emit(self.advance_with_error(
                 "expected-expression",
@@ -220,7 +223,7 @@ impl Parser<'_, '_, '_> {
         self.advance()?;
         let operand = self.current_span()?;
         self.word_operator(span, "!", Span::new(span.start, operand.start))?;
-        self.unary_operand(mark, work)?;
+        Self::unary_operand(mark, work)?;
 
         Ok(())
     }
@@ -234,7 +237,7 @@ impl Parser<'_, '_, '_> {
         self.advance()?;
         self.advance()?;
         self.advance()?;
-        self.unary_operand(mark, work)?;
+        Self::unary_operand(mark, work)?;
 
         Ok(())
     }
@@ -246,7 +249,7 @@ impl Parser<'_, '_, '_> {
                     format_args!("Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`"),
                 )?;
         self.advance()?;
-        self.unary_operand(mark, work)?;
+        Self::unary_operand(mark, work)?;
 
         Ok(())
     }
@@ -300,7 +303,7 @@ impl Parser<'_, '_, '_> {
             )?;
         }
         self.advance()?;
-        self.unary_operand(mark, work)?;
+        Self::unary_operand(mark, work)?;
 
         Ok(())
     }
@@ -500,11 +503,7 @@ impl Parser<'_, '_, '_> {
         self.push_diagnostic(diagnostic)
     }
 
-    fn unary_operand(
-        &mut self,
-        mark: MarkOpened,
-        work: &mut Work<'_, '_>,
-    ) -> Result<(), CompilerError> {
+    fn unary_operand(mark: MarkOpened, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         work.schedule([
             Step::Parse(Rule::Expression(PREFIX_POWER)),
             Step::Close(mark, UnaryExpr),

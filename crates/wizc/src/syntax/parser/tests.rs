@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::syntax::kind::NodeKind::*;
 use crate::syntax::tree::NodeId;
 
 fn lex(source: &str) -> Lexed {

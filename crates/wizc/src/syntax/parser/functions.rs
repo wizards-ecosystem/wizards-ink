@@ -1,6 +1,9 @@
 use crate::compiler_control::CompilerError;
 use crate::span::Span;
-use crate::syntax::kind::NodeKind::*;
+use crate::syntax::kind::NodeKind::{
+    EffectPath, ErrorTree, FnItem, GenericParam, GenericParamList, Param, ParamList,
+    RejectedFunction, UsesClause,
+};
 use crate::syntax::token::TokenKind;
 
 use super::driver::{Rule, Step, Work};

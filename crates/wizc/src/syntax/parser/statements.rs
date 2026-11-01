@@ -1,5 +1,8 @@
 use crate::compiler_control::CompilerError;
-use crate::syntax::kind::NodeKind::*;
+use crate::syntax::kind::NodeKind::{
+    AssertStmt, AssignStmt, Block, BreakStmt, ContinueStmt, ErrorTree, ExprStmt, ForStmt, LetStmt,
+    LoopStmt, ReturnStmt, WhileStmt,
+};
 
 use super::driver::{Rule, Step, Work};
 use super::{MarkClosed, MarkOpened, Parser, T, is_closer};
@@ -194,7 +197,7 @@ impl Parser<'_, '_, '_> {
                 ])?;
             }
             T::Reserved if self.text_is(self.current_text()?, "do")? => {
-                work.emit(self.reserved_error()?)?
+                work.emit(self.reserved_error()?)?;
             }
             _ => {
                 let mark = self.open()?;

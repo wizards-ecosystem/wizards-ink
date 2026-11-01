@@ -9,7 +9,7 @@ mod patterns;
 mod statements;
 mod types;
 
-use NodeKind::*;
+use NodeKind::ErrorTree;
 use TokenKind as T;
 
 use crate::compiler_control::CompilerError;
@@ -304,14 +304,11 @@ impl<'source> Parser<'source, '_, '_> {
 
     fn current_span(&self) -> Result<Span, CompilerError> {
         self.meter.work(1)?;
-        Ok(match self.significant.get(self.position) {
-            Some(&index) => self.lexed.tokens[index].span,
-            None => {
-                let end =
-                    u32::try_from(self.source.len()).map_err(|_| self.meter.overflow_error())?;
-                Span::new(end, end)
-            }
-        })
+        if let Some(&index) = self.significant.get(self.position) {
+            return Ok(self.lexed.tokens[index].span);
+        }
+        let end = u32::try_from(self.source.len()).map_err(|_| self.meter.overflow_error())?;
+        Ok(Span::new(end, end))
     }
 
     fn previous_token_end(&self) -> Result<u32, CompilerError> {

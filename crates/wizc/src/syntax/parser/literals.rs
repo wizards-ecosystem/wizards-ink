@@ -1,7 +1,10 @@
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Applicability;
 use crate::span::Span;
-use crate::syntax::kind::NodeKind::*;
+use crate::syntax::kind::NodeKind::{
+    Arg, ArgList, ListExpr, MapEntry, MapExpr, ParenExpr, RefExpr, RejectedStringExpr,
+    RejectedStringHole, StringExpr, StringHole, TupleExpr,
+};
 
 use super::driver::{Rule, Step, Work};
 use super::{Event, MarkClosed, MarkOpened, POSTFIX_POWER, Parser, T, next_len};
@@ -62,7 +65,7 @@ impl Parser<'_, '_, '_> {
         match frame {
             Frame::Parenthesized => self.parenthesized(work)?,
             Frame::ParenthesizedNext { mark, saved, tuple } => {
-                self.parenthesized_next(mark, saved, tuple, work)?
+                self.parenthesized_next(mark, saved, tuple, work)?;
             }
 
             Frame::Collection => self.collection(work)?,
@@ -102,7 +105,7 @@ impl Parser<'_, '_, '_> {
             }
             Frame::StringNext { mark, rejected } => self.string_next(mark, rejected, work)?,
             Frame::StringAfterHole { mark, rejected } => {
-                self.string_after_hole(mark, rejected, work)?
+                self.string_after_hole(mark, rejected, work)?;
             }
 
             Frame::Hole {
@@ -440,10 +443,9 @@ impl Parser<'_, '_, '_> {
         let mut depth = 1usize;
         while !self.at_eof()? {
             match self.nth(0)? {
-                T::HoleRejected | T::StringRejected => break,
+                T::HoleRejected | T::StringRejected | T::RBrace => break,
                 T::LBracket | T::LParen | T::LBrace => depth += 1,
                 T::RBracket | T::RParen if depth == 1 => break,
-                T::RBrace => break,
                 T::RBracket | T::RParen => depth -= 1,
                 _ => {}
             }

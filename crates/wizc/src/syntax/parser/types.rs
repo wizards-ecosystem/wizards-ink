@@ -1,6 +1,8 @@
 use crate::compiler_control::CompilerError;
 use crate::syntax::kind::NodeKind;
-use crate::syntax::kind::NodeKind::*;
+use crate::syntax::kind::NodeKind::{
+    ErrorTree, FnType, OptionalType, PathType, TupleType, TypeArgList, UsesClause,
+};
 
 use super::driver::{Rule, Step, Work};
 use super::{MarkClosed, MarkOpened, Parser, T};
@@ -117,7 +119,7 @@ impl Parser<'_, '_, '_> {
                 }
             }
             T::Reserved | T::Opaque | T::Interface | T::Conform => {
-                work.emit(self.reserved_error()?)?
+                work.emit(self.reserved_error()?)?;
             }
             T::Star | T::Amp => self.pointer_type(work)?,
             _ => work

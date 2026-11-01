@@ -57,23 +57,20 @@ impl<'source> Lexer<'source, '_, '_> {
         }
         loop {
             self.meter.work(1)?;
-            match self.stack.last() {
-                Some(Frame::Str { .. }) => {
-                    if self.at_eof() {
-                        self.unterminated_string(true)?;
-                        continue;
-                    }
-                    self.string_piece()?;
+            if let Some(Frame::Str { .. }) = self.stack.last() {
+                if self.at_eof() {
+                    self.unterminated_string(true)?;
+                    continue;
                 }
-                _ => {
-                    if self.at_eof() {
-                        if !self.stack.is_empty() {
-                            self.reject_string_owners(true)?;
-                        }
-                        break;
+                self.string_piece()?;
+            } else {
+                if self.at_eof() {
+                    if !self.stack.is_empty() {
+                        self.reject_string_owners(true)?;
                     }
-                    self.normal_token()?;
+                    break;
                 }
+                self.normal_token()?;
             }
         }
         self.emit(TokenKind::Eof, self.position)?;
@@ -268,10 +265,7 @@ impl<'source> Lexer<'source, '_, '_> {
             '%' => self.one_or_two(start, '=', TokenKind::Percent, TokenKind::PercentEq)?,
             '=' => self.equals(start)?,
             '!' => self.one_or_two(start, '=', TokenKind::Bang, TokenKind::BangEq)?,
-            '<' if self.peek()? == Some('<') => {
-                self.bump()?;
-                self.emit(TokenKind::LtLt, start)?;
-            }
+            '<' if self.peek()? == Some('<') => self.bump_emit(TokenKind::LtLt, start)?,
             '<' => self.one_or_two(start, '=', TokenKind::Lt, TokenKind::LtEq)?,
             '>' => self.one_or_two(start, '=', TokenKind::Gt, TokenKind::GtEq)?,
             '&' => self.one_or_two(start, '&', TokenKind::Amp, TokenKind::AmpAmp)?,
@@ -285,7 +279,7 @@ impl<'source> Lexer<'source, '_, '_> {
             '\\' if self.peek()? == Some('"')
                 && matches!(self.stack.last(), Some(Frame::Hole { .. })) =>
             {
-                self.escaped_string_open(start)?
+                self.escaped_string_open(start)?;
             }
 
             '^' => self.emit(TokenKind::Caret, start)?,
@@ -545,15 +539,14 @@ impl<'source> Lexer<'source, '_, '_> {
         }
         self.emit(TokenKind::StringOpen, start)?;
         let (content_start, opener_valid) = if multiline {
-            match self.line_ending_len()? {
-                Some(len) => (self.position + len, true),
-                None => {
-                    self.error_span(
-                        "multiline-string-opener",
-                        Span::new(start, self.position), format_args!("a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
-                    )?;
-                    (self.position, false)
-                }
+            if let Some(len) = self.line_ending_len()? {
+                (self.position + len, true)
+            } else {
+                self.error_span(
+                    "multiline-string-opener",
+                    Span::new(start, self.position), format_args!("a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
+                )?;
+                (self.position, false)
             }
         } else {
             (self.position, true)
@@ -690,21 +683,14 @@ impl<'source> Lexer<'source, '_, '_> {
 
     fn plus(&mut self, start: u32) -> Result<(), CompilerError> {
         match self.peek()? {
-            Some('+') => {
-                self.bump()?;
-                self.refused_spelling(
-                    start,
-                    "no-increment",
-                    format_args!("Wizzy has no ++ operator"),
-                    format_args!("write `+= 1`"),
-                    " += 1",
-                    Applicability::MaybeIncorrect,
-                )?;
-            }
-            Some('=') => {
-                self.bump()?;
-                self.emit(TokenKind::PlusEq, start)?;
-            }
+            Some('+') => self.refused_doubled_sign(
+                start,
+                "no-increment",
+                format_args!("Wizzy has no ++ operator"),
+                format_args!("write `+= 1`"),
+                " += 1",
+            )?,
+            Some('=') => self.bump_emit(TokenKind::PlusEq, start)?,
             _ => self.emit(TokenKind::Plus, start)?,
         }
         Ok(())
@@ -712,25 +698,15 @@ impl<'source> Lexer<'source, '_, '_> {
 
     fn minus(&mut self, start: u32) -> Result<(), CompilerError> {
         match self.peek()? {
-            Some('-') => {
-                self.bump()?;
-                self.refused_spelling(
-                    start,
-                    "no-decrement",
-                    format_args!("Wizzy has no -- operator"),
-                    format_args!("write `-= 1`"),
-                    " -= 1",
-                    Applicability::MaybeIncorrect,
-                )?;
-            }
-            Some('=') => {
-                self.bump()?;
-                self.emit(TokenKind::MinusEq, start)?;
-            }
-            Some('>') => {
-                self.bump()?;
-                self.emit(TokenKind::Arrow, start)?;
-            }
+            Some('-') => self.refused_doubled_sign(
+                start,
+                "no-decrement",
+                format_args!("Wizzy has no -- operator"),
+                format_args!("write `-= 1`"),
+                " -= 1",
+            )?,
+            Some('=') => self.bump_emit(TokenKind::MinusEq, start)?,
+            Some('>') => self.bump_emit(TokenKind::Arrow, start)?,
             _ => self.emit(TokenKind::Minus, start)?,
         }
         Ok(())
@@ -765,17 +741,16 @@ impl<'source> Lexer<'source, '_, '_> {
 
     fn equals(&mut self, start: u32) -> Result<(), CompilerError> {
         match self.peek()? {
-            Some('=') => {
-                self.bump()?;
-                self.emit(TokenKind::EqEq, start)?;
-            }
-            Some('>') => {
-                self.bump()?;
-                self.emit(TokenKind::FatArrow, start)?;
-            }
+            Some('=') => self.bump_emit(TokenKind::EqEq, start)?,
+            Some('>') => self.bump_emit(TokenKind::FatArrow, start)?,
             _ => self.emit(TokenKind::Eq, start)?,
         }
         Ok(())
+    }
+
+    fn bump_emit(&mut self, kind: TokenKind, start: u32) -> Result<(), CompilerError> {
+        self.bump()?;
+        self.emit(kind, start)
     }
 
     fn question(&mut self, start: u32) -> Result<(), CompilerError> {
@@ -786,14 +761,8 @@ impl<'source> Lexer<'source, '_, '_> {
                 self.bump()?;
                 self.emit(TokenKind::Hole, start)?;
             }
-            Some('?') => {
-                self.bump()?;
-                self.emit(TokenKind::QuestionQuestion, start)?;
-            }
-            Some('.') => {
-                self.bump()?;
-                self.emit(TokenKind::QuestionDot, start)?;
-            }
+            Some('?') => self.bump_emit(TokenKind::QuestionQuestion, start)?,
+            Some('.') => self.bump_emit(TokenKind::QuestionDot, start)?,
             _ => self.emit(TokenKind::Question, start)?,
         }
         Ok(())
@@ -1068,9 +1037,8 @@ impl<'source> Lexer<'source, '_, '_> {
                 "invalid-escape",
                 Span::new(start, self.position),
                 format_args!(
-                    "U+{} is not a character: the largest is U+10FFFF, and \
-                             U+D800 to U+DFFF are halves of a surrogate pair",
-                    uppercase
+                    "U+{uppercase} is not a character: the largest is U+10FFFF, and \
+                             U+D800 to U+DFFF are halves of a surrogate pair"
                 ),
             )?;
         }
@@ -1274,6 +1242,25 @@ impl<'source> Lexer<'source, '_, '_> {
         )?;
         self.push_diagnostic(diagnostic)?;
         self.emit(TokenKind::Error, start)
+    }
+
+    fn refused_doubled_sign(
+        &mut self,
+        start: u32,
+        code: &'static str,
+        message: std::fmt::Arguments<'_>,
+        fix: std::fmt::Arguments<'_>,
+        replacement: &str,
+    ) -> Result<(), CompilerError> {
+        self.bump()?;
+        self.refused_spelling(
+            start,
+            code,
+            message,
+            fix,
+            replacement,
+            Applicability::MaybeIncorrect,
+        )
     }
 
     fn name_end(&self, from: usize) -> Result<usize, CompilerError> {

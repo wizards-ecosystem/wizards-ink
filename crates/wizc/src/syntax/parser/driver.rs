@@ -1,13 +1,14 @@
 use crate::compiler_control::CompilerError;
 use crate::db::phase::PhaseMeter;
 use crate::syntax::kind::NodeKind;
-use crate::syntax::kind::NodeKind::*;
+use crate::syntax::kind::NodeKind::{ErrorTree, LetCondition, TypeArgList};
 
 use super::{
     MAX_NESTING, MarkClosed, MarkOpened, Parser, T, controls, expressions, functions, literals,
     next_len, patterns, statements, types,
 };
 
+#[derive(Clone, Copy)]
 pub(super) enum Rule {
     Expression(u8),
     Block,
@@ -160,7 +161,7 @@ impl Parser<'_, '_, '_> {
             Rule::Block => work.push(Step::Statement(statements::Frame::Block))?,
             Rule::Statement => work.push(Step::Statement(statements::Frame::Start))?,
             Rule::Function { rejected } => {
-                work.push(Step::Function(functions::Frame::Start { rejected }))?
+                work.push(Step::Function(functions::Frame::Start { rejected }))?;
             }
             Rule::Parameters => work.push(Step::Function(functions::Frame::Parameters))?,
             Rule::NestedIf => work.push(Step::Control(controls::Frame::If))?,

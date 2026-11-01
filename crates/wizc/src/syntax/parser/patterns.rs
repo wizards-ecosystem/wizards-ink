@@ -1,5 +1,7 @@
 use crate::compiler_control::CompilerError;
-use crate::syntax::kind::NodeKind::*;
+use crate::syntax::kind::NodeKind::{
+    LiteralPat, OrPat, PatArg, PatArgList, PathPat, RangePat, RestPat, TuplePat,
+};
 
 use super::driver::{Rule, Step, Work};
 use super::{MarkOpened, Parser, T, next_len};
