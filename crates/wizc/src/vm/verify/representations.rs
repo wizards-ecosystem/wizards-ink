@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::vm::code::{Mode, Operand, ScalarType, local_place, unary};
 
-use super::{Body, Callee, ExecutionError, Op, Program, Reg, Root, Site, successors};
+use super::{Body, Callee, CodeLocation, ExecutionError, Op, Program, Reg, Root, successors};
 
 const INT: u32 = 1;
 const FLOAT: u32 = 2;
@@ -35,7 +35,7 @@ fn body(program: &Program, body: &Body, id: usize) -> Result<(), ExecutionError>
             continue;
         };
         for pc in starts[block]..starts[block + 1] {
-            let site = Site::in_body(id).at(pc);
+            let site = CodeLocation::in_body(id).at(pc);
             instruction(program, body, &state, site, pc)?;
             transfer(program, body, &watched, &mut state, pc);
         }
@@ -153,7 +153,7 @@ fn block_entries(
                     entries[target] = Some(state.clone());
                     true
                 }
-                Some(previous) => join(previous, &state),
+                Some(previous) => meet(previous, &state),
             };
             if changed && !queue.contains(&target) {
                 queue.push_back(target);
@@ -167,7 +167,7 @@ fn instruction(
     program: &Program,
     body: &Body,
     state: &State,
-    site: Site,
+    site: CodeLocation,
     pc: usize,
 ) -> Result<(), ExecutionError> {
     let require = |reg, expected| {
@@ -333,11 +333,11 @@ fn scalar(kind: ScalarType) -> u32 {
     }
 }
 
-fn join(into: &mut State, from: &State) -> bool {
+fn meet(into: &mut State, from: &State) -> bool {
     let old = into.clone();
     for (&reg, &mask) in from {
-        let joined = value(into, reg) | mask;
-        into.insert(reg, joined);
+        let met = value(into, reg) | mask;
+        into.insert(reg, met);
     }
     for (&reg, &mask) in &old {
         if !from.contains_key(&reg) {

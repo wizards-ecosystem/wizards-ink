@@ -20,12 +20,12 @@ use crate::vm::code::{
 };
 
 #[derive(Clone, Copy, Default)]
-struct Site {
+struct CodeLocation {
     body: Option<u32>,
     pc: Option<u32>,
 }
 
-impl Site {
+impl CodeLocation {
     fn in_body(index: usize) -> Self {
         Self {
             body: Some(index as u32),
@@ -52,6 +52,11 @@ impl Site {
         }
     }
 
+    fn present<T>(self, value: Option<T>, invariant: &'static str) -> Result<T, ExecutionError> {
+        self.require(value.is_some(), invariant)?;
+        Ok(value.expect("a present value"))
+    }
+
     fn get<'entries, T>(
         self,
         entries: &'entries [T],
@@ -66,7 +71,7 @@ impl Site {
 struct BodyVerifier<'program> {
     program: &'program Program,
     body: &'program Body,
-    site: Site,
+    site: CodeLocation,
 }
 
 impl BodyVerifier<'_> {
@@ -885,7 +890,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         BodyVerifier {
             program,
             body,
-            site: Site::in_body(index),
+            site: CodeLocation::in_body(index),
         }
         .failure_metadata()?;
     }
@@ -893,7 +898,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
 }
 
 pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     site.require(
         u32::try_from(program.enum_variant_arities.len()).is_ok()
             && program
@@ -916,7 +921,7 @@ pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), Execu
                 }
                 _ => continue,
             };
-            let site = Site::in_body(body).at(pc);
+            let site = CodeLocation::in_body(body).at(pc);
             let variants = site.get(
                 &program.enum_variant_arities,
                 id.0,
@@ -977,7 +982,7 @@ fn instructions(program: &Program) -> Result<(), ExecutionError> {
         let mut verifier = BodyVerifier {
             program,
             body,
-            site: Site::in_body(index),
+            site: CodeLocation::in_body(index),
         };
         verifier.metadata()?;
         for (pc, &op) in body.code.iter().enumerate() {
@@ -1002,7 +1007,7 @@ fn inout_parameters(params: &[ParamDecl]) -> Vec<u32> {
 }
 
 fn table_anchors(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     site.require(
         u32::try_from(program.bodies.len()).is_ok(),
         "body indices fit the bytecode representation",
@@ -1026,7 +1031,7 @@ fn table_anchors(program: &Program) -> Result<(), ExecutionError> {
 }
 
 fn dictionary_declarations(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     for declaration in &program.dictionary_calls {
         let &body = site.get(
             &program.fns,
@@ -1056,7 +1061,7 @@ fn dictionary_declarations(program: &Program) -> Result<(), ExecutionError> {
 
 fn builtin_declarations(program: &Program) -> Result<(), ExecutionError> {
     for builtin in &program.builtins {
-        Site::default().require(
+        CodeLocation::default().require(
             builtin.first_inout == builtin_first_inout(builtin.kind)
                 && builtin.first_read == builtin_first_read(builtin.kind),
             "a builtin declaration matches its canonical parameter mode",
@@ -1072,13 +1077,17 @@ fn body_maps(program: &Program) -> Result<(), ExecutionError> {
         .chain(&program.tests)
         .chain(&program.consts)
     {
-        Site::default().get(&program.bodies, body.0, "a body map names an existing body")?;
+        CodeLocation::default().get(
+            &program.bodies,
+            body.0,
+            "a body map names an existing body",
+        )?;
     }
     Ok(())
 }
 
 fn copy_functions(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     site.require(
         program.copy_fns.len() <= program.fns.len(),
         "a function has at most one Copy body",
@@ -1095,7 +1104,7 @@ fn copy_functions(program: &Program) -> Result<(), ExecutionError> {
 }
 
 fn default_bodies(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     for (default, &function) in in_key_order(&program.default_fns) {
         let general = site.get(
             &program.fns,
@@ -1120,7 +1129,7 @@ fn default_bodies(program: &Program) -> Result<(), ExecutionError> {
 }
 
 fn copy_closures(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     for (&(module, closure), body) in in_key_order(&program.copy_closure_bodies) {
         let copy = site.get(
             &program.bodies,
@@ -1141,7 +1150,7 @@ fn copy_closures(program: &Program) -> Result<(), ExecutionError> {
 }
 
 fn copy_bodies(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     for (copy, general) in in_key_order(&program.copy_of) {
         site.require(
             !program.copy_of.contains_key(general),
@@ -1184,7 +1193,7 @@ fn copy_bodies(program: &Program) -> Result<(), ExecutionError> {
 
 fn copy_call_sites(program: &Program) -> Result<(), ExecutionError> {
     for (index, body) in program.bodies.iter().enumerate() {
-        let site = Site::in_body(index);
+        let site = CodeLocation::in_body(index);
         site.require(
             body.copy_calls.windows(2).all(|pair| pair[0] < pair[1]),
             "Copy call sites are recorded once, in order",
@@ -1205,7 +1214,7 @@ fn copy_call_sites(program: &Program) -> Result<(), ExecutionError> {
 
 fn argumentless_bodies(program: &Program) -> Result<(), ExecutionError> {
     for body in program.tests.iter().chain(&program.consts) {
-        Site::in_body(body.0 as usize).require(
+        CodeLocation::in_body(body.0 as usize).require(
             program.bodies[body.0 as usize].params.is_empty(),
             "a constant or test body takes no arguments",
         )?;
@@ -1214,7 +1223,7 @@ fn argumentless_bodies(program: &Program) -> Result<(), ExecutionError> {
 }
 
 fn closure_maps(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
+    let site = CodeLocation::default();
     for (&(module, closure), body) in in_key_order(&program.closure_bodies) {
         let body = site.get(
             &program.bodies,

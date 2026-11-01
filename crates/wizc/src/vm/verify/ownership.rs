@@ -7,7 +7,7 @@ use crate::vm::code::{
 
 use super::places::Cursor;
 use super::{
-    Body, Callee, CaptureSrc, ExecutionError, Op, Program, Reg, Root, Site, block_starts,
+    Body, Callee, CaptureSrc, CodeLocation, ExecutionError, Op, Program, Reg, Root, block_starts,
     successors,
 };
 
@@ -56,7 +56,7 @@ impl Payload {
         self.class == Class::Linear && !self.borrowed
     }
 
-    fn meet(&mut self, other: &Self, site: Site) -> Result<bool, ExecutionError> {
+    fn meet(&mut self, other: &Self, site: CodeLocation) -> Result<bool, ExecutionError> {
         site.require(
             (!self.linear() && !other.linear())
                 || (self.class == other.class
@@ -90,8 +90,7 @@ impl Payload {
         }
         self.cursor = match (self.cursor, other.cursor) {
             (None, cursor) | (cursor, None) => cursor,
-            (Some(left), Some(right)) if left == right => Some(left),
-            _ => Some(Cursor::Unknown),
+            (Some(left), Some(right)) => Some(left.meet(right)),
         };
         Ok(*self != old)
     }
@@ -156,7 +155,12 @@ impl State {
         }
     }
 
-    fn read(&self, root: Root, path: &[Proj], site: Site) -> Result<&Payload, ExecutionError> {
+    fn read(
+        &self,
+        root: Root,
+        path: &[Proj],
+        site: CodeLocation,
+    ) -> Result<&Payload, ExecutionError> {
         self.read_carrying(root, path, &[], site)
     }
 
@@ -167,11 +171,9 @@ impl State {
         root: Root,
         path: &[Proj],
         carried: &[Hole],
-        site: Site,
+        site: CodeLocation,
     ) -> Result<&Payload, ExecutionError> {
-        let payload = self.slot(root);
-        site.require(payload.is_some(), READ)?;
-        let payload = payload.expect("checked payload");
+        let payload = site.present(self.slot(root), READ)?;
         site.require(
             payload.cursor.is_none()
                 && !payload
@@ -197,11 +199,11 @@ impl State {
         })
     }
 
-    fn local(&self, reg: Reg, site: Site) -> Result<&Payload, ExecutionError> {
+    fn local(&self, reg: Reg, site: CodeLocation) -> Result<&Payload, ExecutionError> {
         self.read(Root::Local(reg), &[], site)
     }
 
-    fn selectors(&self, path: &[Proj], site: Site) -> Result<(), ExecutionError> {
+    fn selectors(&self, path: &[Proj], site: CodeLocation) -> Result<(), ExecutionError> {
         for step in path {
             if let Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) = step {
                 self.local(*reg, site)?;
@@ -216,7 +218,7 @@ impl State {
         root: Root,
         path: &[Proj],
         carried: &[Hole],
-        site: Site,
+        site: CodeLocation,
     ) -> Result<Payload, ExecutionError> {
         let payload = self.read_carrying(root, path, carried, site)?.clone();
         site.require(
@@ -248,7 +250,7 @@ impl State {
         program: &Program,
         operand: Operand,
         selected: Class,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<Payload, ExecutionError> {
         let path = &program.paths[operand.place.path as usize];
         self.selectors(path, site)?;
@@ -298,7 +300,12 @@ impl State {
         Ok(payload)
     }
 
-    fn changing(&mut self, program: &Program, reg: Reg, site: Site) -> Result<(), ExecutionError> {
+    fn changing(
+        &mut self,
+        program: &Program,
+        reg: Reg,
+        site: CodeLocation,
+    ) -> Result<(), ExecutionError> {
         let selects = |step: &Proj| matches!(step, Proj::Index(index) | Proj::Key(index) | Proj::Slice(index) if *index == reg);
         site.require(
             !self
@@ -332,7 +339,7 @@ impl State {
         reg: Reg,
         mut payload: Payload,
         op: Op,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.changing(program, reg, site)?;
         site.require(!self.local_is_linear(reg), DISPOSE)?;
@@ -362,7 +369,7 @@ impl State {
         body: &Body,
         place: Place,
         mut payload: Payload,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         let path = &program.paths[place.path as usize];
         self.selectors(path, site)?;
@@ -391,9 +398,7 @@ impl State {
             }
             *self.slot_mut(place.root) = Some(payload);
         } else {
-            let root = self.slot_mut(place.root).as_mut();
-            site.require(root.is_some(), READ)?;
-            let root = root.expect("checked write root");
+            let root = site.present(self.slot_mut(place.root).as_mut(), READ)?;
             site.require(
                 payload.class != Class::Linear || root.class == Class::Linear,
                 CLASS,
@@ -424,7 +429,7 @@ impl State {
         program: &Program,
         plan: u32,
         exact: bool,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         let plan = &program.cleanups[plan as usize];
         let mut named = Vec::new();
@@ -481,7 +486,12 @@ impl State {
             .any(Payload::linear)
     }
 
-    fn release(&mut self, program: &Program, reg: Reg, site: Site) -> Result<(), ExecutionError> {
+    fn release(
+        &mut self,
+        program: &Program,
+        reg: Reg,
+        site: CodeLocation,
+    ) -> Result<(), ExecutionError> {
         if self.cells[reg as usize] {
             return Ok(());
         }
@@ -503,7 +513,7 @@ impl State {
         target: Place,
         source: Place,
         selected: Class,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         let source_path = &program.paths[source.path as usize];
         let source_class = self.read(source.root, source_path, site)?.class;
@@ -526,7 +536,7 @@ impl State {
         scratch: Reg,
         plan: u32,
         unwind: u32,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         let may_close = program.cleanups[plan as usize]
             .entries
@@ -547,7 +557,7 @@ impl State {
         program: &Program,
         body: &Body,
         reg: Reg,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         if body
             .params
@@ -575,7 +585,7 @@ impl State {
         program: &Program,
         start: Reg,
         count: u32,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<Class, ExecutionError> {
         let mut product = Class::Counted;
         for reg in start..start + count {
@@ -593,7 +603,7 @@ impl State {
         target: BodyId,
         captures: u32,
         class: Class,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         let declarations = &program.bodies[target.0 as usize].captures;
         let carries = declarations
@@ -631,12 +641,10 @@ impl State {
         source: Operand,
         index: Reg,
         class: Class,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.local(index, site)?;
-        let root = self.slot_mut(source.place.root).as_mut();
-        site.require(root.is_some(), READ)?;
-        let root = root.expect("iteration root");
+        let root = site.present(self.slot_mut(source.place.root).as_mut(), READ)?;
         site.require(class != Class::Linear || root.class == Class::Linear, CLASS)?;
         let available = root.holes.is_empty()
             && root
@@ -652,7 +660,12 @@ impl State {
         Ok(())
     }
 
-    fn cleanup(&mut self, program: &Program, plan: u32, site: Site) -> Result<(), ExecutionError> {
+    fn cleanup(
+        &mut self,
+        program: &Program,
+        plan: u32,
+        site: CodeLocation,
+    ) -> Result<(), ExecutionError> {
         self.claims(program, plan, false, site)?;
         if let Some(reg) = program.cleanups[plan as usize].retiring {
             self.locals[reg as usize] = None;
@@ -665,7 +678,7 @@ impl State {
         Ok(())
     }
 
-    fn meet(&mut self, other: &Self, site: Site) -> Result<bool, ExecutionError> {
+    fn meet(&mut self, other: &Self, site: CodeLocation) -> Result<bool, ExecutionError> {
         site.require(
             self.vacancies.len() == other.vacancies.len()
                 && self
@@ -738,11 +751,11 @@ pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
 pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     let mut returned = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
-        Site::in_body(index).require(
+        CodeLocation::in_body(index).require(
             moves_linear_captures_first(body),
             "a linear capture moves into a register before the body runs",
         )?;
-        returned.push(verify_body(program, body, Site::in_body(index))?);
+        returned.push(verify_body(program, body, CodeLocation::in_body(index))?);
     }
     for (index, body) in program.bodies.iter().enumerate() {
         for (pc, op) in body.code.iter().enumerate() {
@@ -754,7 +767,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
                             .iter()
                             .all(|&class| compatible(class, body.result_ownership[pc]))
                     });
-                Site::in_body(index).at(pc).require(fits, CLASS)?;
+                CodeLocation::in_body(index).at(pc).require(fits, CLASS)?;
             }
         }
     }
@@ -766,7 +779,7 @@ fn step(
     body: &Body,
     pc: usize,
     state: &mut State,
-    site: Site,
+    site: CodeLocation,
 ) -> Result<(), ExecutionError> {
     let op = body.code[pc];
     let class = body.result_ownership[pc];
@@ -954,7 +967,11 @@ fn moves_linear_captures_first(body: &Body) -> bool {
     })
 }
 
-fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>, ExecutionError> {
+fn verify_body(
+    program: &Program,
+    body: &Body,
+    site: CodeLocation,
+) -> Result<Vec<Class>, ExecutionError> {
     if body.code.is_empty() {
         site.require(
             !body.params.iter().copied().any(ParamDecl::owns_linear),
@@ -1025,7 +1042,7 @@ fn call(
     state: &mut State,
     op: Op,
     result: Class,
-    site: Site,
+    site: CodeLocation,
 ) -> Result<(), ExecutionError> {
     let Op::Call(_, callee, start, count, table) = op else {
         unreachable!("a call ownership transition")

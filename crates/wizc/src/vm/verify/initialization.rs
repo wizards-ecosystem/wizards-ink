@@ -7,7 +7,7 @@ use crate::vm::code::{
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
 use super::{
-    Body, Callee, CaptureSrc, ExecutionError, Op, PlanKind, Program, Proj, Reg, Root, Site,
+    Body, Callee, CaptureSrc, CodeLocation, ExecutionError, Op, PlanKind, Program, Proj, Reg, Root,
     block_starts, inout_parameters, successors,
 };
 
@@ -86,7 +86,7 @@ impl State {
         bits[reg as usize / 64] &= !(1 << (reg % 64));
     }
 
-    fn read(&self, reg: Reg, site: Site) -> Result<(), ExecutionError> {
+    fn read(&self, reg: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
         site.require(
             Self::contains(&self.initialized, reg),
             "a register read is definitely initialized",
@@ -97,7 +97,7 @@ impl State {
     fn read_owned(
         &self,
         reg: Reg,
-        site: Site,
+        site: CodeLocation,
         summary: &mut Summary,
     ) -> Result<(), ExecutionError> {
         self.read(reg, site)?;
@@ -131,7 +131,7 @@ impl State {
         }
     }
 
-    fn take(&mut self, reg: Reg, site: Site) -> Result<(), ExecutionError> {
+    fn take(&mut self, reg: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
         self.transfer(reg, site)?.read(site)
     }
 
@@ -151,7 +151,7 @@ impl State {
         }
     }
 
-    fn transfer(&mut self, reg: Reg, site: Site) -> Result<Provenance, ExecutionError> {
+    fn transfer(&mut self, reg: Reg, site: CodeLocation) -> Result<Provenance, ExecutionError> {
         self.read(reg, site)?;
         let mut provenance = self.slot(reg).clone();
         if !Self::contains(&self.cells, reg) {
@@ -166,7 +166,7 @@ impl State {
         dst: Reg,
         borrowed: bool,
         mut provenance: Provenance,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         if Self::contains(&self.may_cells, dst) {
             provenance.read(site)?;
@@ -183,7 +183,7 @@ impl State {
         Ok(())
     }
 
-    fn root(&self, root: Root, site: Site) -> Result<(), ExecutionError> {
+    fn root(&self, root: Root, site: CodeLocation) -> Result<(), ExecutionError> {
         match root {
             Root::Local(reg) => self.read(reg, site),
             Root::Capture(_) => Ok(()),
@@ -206,7 +206,7 @@ impl State {
         }
     }
 
-    fn path(&self, program: &Program, path: u32, site: Site) -> Result<(), ExecutionError> {
+    fn path(&self, program: &Program, path: u32, site: CodeLocation) -> Result<(), ExecutionError> {
         for &proj in &program.paths[path as usize] {
             match proj {
                 Proj::Field(_) => {}
@@ -220,7 +220,7 @@ impl State {
         &mut self,
         context: &Context<'_>,
         place: Place,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         let Context { program, body, .. } = *context;
         let Place { root, path } = place;
@@ -281,11 +281,11 @@ impl State {
         &mut self,
         context: &Context<'_>,
         op: Op,
-        site: Site,
+        site: CodeLocation,
         summary: &mut Summary,
     ) -> Result<(), ExecutionError> {
         let Context { program, body, .. } = *context;
-        let places = self.places(|places, slots| places.step(program, op, site, slots));
+        let place_verdict = self.places(|places, slots| places.step(program, op, site, slots));
         match op {
             constant!(dst) => self.write(dst),
             Op::ConstRef(dst, _) | Op::CallDefault(dst, _) => {
@@ -441,7 +441,7 @@ impl State {
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
-        places
+        place_verdict
     }
 
     fn call(
@@ -450,7 +450,7 @@ impl State {
         callee: Callee,
         (start, count): (Reg, u32),
         writebacks: &[Writeback],
-        site: Site,
+        site: CodeLocation,
         summary: &mut Summary,
     ) -> Result<Provenance, ExecutionError> {
         for writeback in writebacks {
@@ -480,7 +480,7 @@ impl State {
         dst: Reg,
         place: Place,
         mode: Mode,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.root(place.root, site)?;
         self.path(context.program, place.path, site)?;
@@ -507,7 +507,7 @@ impl State {
         dst: Reg,
         root: Root,
         mode: Mode,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.root(root, site)?;
         let borrowed = match (mode, root) {
@@ -533,7 +533,7 @@ impl State {
         root: Root,
         src: Reg,
         mode: Mode,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.read(src, site)?;
         let moved = mode == Mode::Move;
@@ -561,7 +561,7 @@ impl State {
         program: &Program,
         scratch: Reg,
         plan: u32,
-        site: Site,
+        site: CodeLocation,
         summary: &mut Summary,
     ) -> Result<(), ExecutionError> {
         let entries = &program.cleanups[plan as usize].entries;
@@ -581,7 +581,7 @@ impl State {
     fn capture(
         &mut self,
         capture: CaptureSrc,
-        site: Site,
+        site: CodeLocation,
         summary: &mut Summary,
     ) -> Result<(), ExecutionError> {
         match capture {
@@ -605,7 +605,7 @@ impl State {
         src: Reg,
         path: u32,
         mode: Mode,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.read(src, site)?;
         if mode == Mode::Move && !Self::contains(&self.borrowed, src) {
@@ -627,7 +627,7 @@ impl State {
         callee: Callee,
         start: Reg,
         count: u32,
-        site: Site,
+        site: CodeLocation,
         summary: &mut Summary,
     ) -> Result<Provenance, ExecutionError> {
         let Context {
@@ -702,7 +702,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
                 body,
                 summaries: &summaries,
             };
-            let summary = verify_body(&context, &returned[index], Site::in_body(index))?;
+            let summary = verify_body(&context, &returned[index], CodeLocation::in_body(index))?;
             changed |= summaries[index] != summary;
             summaries[index] = summary;
         }
@@ -715,7 +715,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
 fn verify_body(
     context: &Context<'_>,
     returned: &[Reg],
-    site: Site,
+    site: CodeLocation,
 ) -> Result<Summary, ExecutionError> {
     let Context { program, body, .. } = *context;
     let mut summary = Summary::default();

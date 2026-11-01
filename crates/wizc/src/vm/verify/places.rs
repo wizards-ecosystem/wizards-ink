@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::vm::code::{Mode, Place, Writeback, binary, constant, local_operand, operand, unary};
 
-use super::{Callee, CaptureSrc, ExecutionError, Op, Program, Proj, Reg, Root, Site};
+use super::{Callee, CaptureSrc, CodeLocation, ExecutionError, Op, Program, Proj, Reg, Root};
 
 pub(super) const HOLE: &str = "a place read does not reach an unfilled hole";
 pub(super) const CURSOR: &str = "a consuming iteration takes only elements past its cursor";
@@ -43,7 +43,7 @@ pub(super) enum Cursor {
 
 impl Cursor {
     #[must_use]
-    fn join(self, other: Self) -> Self {
+    pub(super) fn meet(self, other: Self) -> Self {
         match (self, other) {
             (left, right) if left == right => left,
             (Self::Before(before), Self::Through(through))
@@ -97,19 +97,23 @@ impl Places {
                 changed |= ours.paths.insert(path.clone());
             }
             if let Some(cursor) = theirs.cursor {
-                let joined = ours.cursor.map_or(cursor, |ours| ours.join(cursor));
-                changed |= ours.cursor != Some(joined);
-                ours.cursor = Some(joined);
+                let met = ours.cursor.map_or(cursor, |ours| ours.meet(cursor));
+                changed |= ours.cursor != Some(met);
+                ours.cursor = Some(met);
             }
         }
         changed
     }
 
-    pub(super) fn read_local(&self, reg: Reg, site: Site) -> Result<(), ExecutionError> {
+    pub(super) fn read_local(&self, reg: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
         self.read(Owner::Local(reg), site)
     }
 
-    pub(super) fn shared(&self, slots: &Slots<'_>, site: Site) -> Result<(), ExecutionError> {
+    pub(super) fn shared(
+        &self,
+        slots: &Slots<'_>,
+        site: CodeLocation,
+    ) -> Result<(), ExecutionError> {
         site.require(
             self.owners.keys().all(|owner| match *owner {
                 Owner::Local(reg) => !(slots.may_cell)(reg),
@@ -123,7 +127,7 @@ impl Places {
         &mut self,
         program: &Program,
         op: Op,
-        site: Site,
+        site: CodeLocation,
         slots: &Slots<'_>,
     ) -> Result<(), ExecutionError> {
         if self.owners.is_empty() && !opens_hole(op) {
@@ -355,7 +359,7 @@ impl Places {
         });
     }
 
-    fn read(&self, owner: Owner, site: Site) -> Result<(), ExecutionError> {
+    fn read(&self, owner: Owner, site: CodeLocation) -> Result<(), ExecutionError> {
         site.require(!self.owners.contains_key(&owner), HOLE)
     }
 
@@ -380,7 +384,7 @@ impl Places {
         self.changed(reg);
     }
 
-    fn shallow(&self, owner: Owner, site: Site) -> Result<(), ExecutionError> {
+    fn shallow(&self, owner: Owner, site: CodeLocation) -> Result<(), ExecutionError> {
         site.require(
             self.owners
                 .get(&owner)
@@ -397,7 +401,12 @@ impl Places {
         }
     }
 
-    fn operands(&self, program: &Program, path: u32, site: Site) -> Result<(), ExecutionError> {
+    fn operands(
+        &self,
+        program: &Program,
+        path: u32,
+        site: CodeLocation,
+    ) -> Result<(), ExecutionError> {
         for &proj in &program.paths[path as usize] {
             match proj {
                 Proj::Field(_) => {}
@@ -413,7 +422,7 @@ impl Places {
         &mut self,
         owner: Owner,
         access: Vec<Step>,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<Holes, ExecutionError> {
         let taken = self.project(owner, &access, site)?;
         let holes = self.owners.entry(owner).or_default();
@@ -433,7 +442,12 @@ impl Places {
         }
     }
 
-    fn project(&self, owner: Owner, access: &[Step], site: Site) -> Result<Holes, ExecutionError> {
+    fn project(
+        &self,
+        owner: Owner,
+        access: &[Step],
+        site: CodeLocation,
+    ) -> Result<Holes, ExecutionError> {
         let mut projected = Holes::default();
         let Some(holes) = self.owners.get(&owner) else {
             return Ok(projected);
@@ -457,7 +471,7 @@ impl Places {
         &mut self,
         collection: Reg,
         cursor: Reg,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<Holes, ExecutionError> {
         let owner = Owner::Local(collection);
         let mut taken = Holes::default();
@@ -489,7 +503,12 @@ impl Places {
         }
     }
 
-    fn take_window(&mut self, start: Reg, count: u32, site: Site) -> Result<(), ExecutionError> {
+    fn take_window(
+        &mut self,
+        start: Reg,
+        count: u32,
+        site: CodeLocation,
+    ) -> Result<(), ExecutionError> {
         for reg in start..start + count {
             self.read(Owner::Local(reg), site)?;
             self.overwrite(reg);
@@ -500,7 +519,7 @@ impl Places {
     fn capture(
         &mut self,
         capture: CaptureSrc,
-        site: Site,
+        site: CodeLocation,
         slots: &Slots<'_>,
     ) -> Result<(), ExecutionError> {
         match capture {
@@ -528,7 +547,7 @@ impl Places {
         root: Root,
         path: &[Proj],
         holes: Holes,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.write(root.into(), &steps(path), holes, site)?;
         self.root_changed(root);
@@ -542,7 +561,7 @@ impl Places {
         callee: Callee,
         start: Reg,
         count: u32,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         for writeback in writebacks {
             let place = writeback.source.place;
@@ -569,7 +588,7 @@ impl Places {
         owner: Owner,
         access: &[Step],
         nested: Holes,
-        site: Site,
+        site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         if let Some(holes) = self.owners.get_mut(&owner) {
             for hole in &holes.paths {
@@ -598,7 +617,7 @@ impl Places {
             }
             if let Some(cursor) = nested.cursor {
                 if access.is_empty() {
-                    holes.cursor = Some(holes.cursor.map_or(cursor, |ours| ours.join(cursor)));
+                    holes.cursor = Some(holes.cursor.map_or(cursor, |ours| ours.meet(cursor)));
                 } else {
                     let mut full = access.to_vec();
                     full.push(Step::Element(None));
@@ -658,7 +677,7 @@ fn project_paths(
     holes: &Holes,
     access: &[Step],
     projected: &mut Holes,
-    site: Site,
+    site: CodeLocation,
 ) -> Result<(), ExecutionError> {
     for hole in &holes.paths {
         match relation(access, hole) {
