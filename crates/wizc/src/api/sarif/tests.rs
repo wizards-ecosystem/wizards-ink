@@ -512,3 +512,20 @@ fn first_line_scan_has_exact_and_zero_boundaries() {
     assert_eq!(zero.usage(), CompilerUsage::default());
     zero.try_publish().unwrap();
 }
+
+#[test]
+fn file_uri_reads_verbatim_prefixes_and_only_real_drives() {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    for (path, expected) in [
+        (r"\\?\C:\a.wzi", "file:///C:/a.wzi"),
+        (r"\\?\UNC\host\share\a.wzi", "file:////host/share/a.wzi"),
+        (r"C:\a.wzi", "file:///C:/a.wzi"),
+        ("C:/a.wzi", "file:///C:/a.wzi"),
+        ("a:b.wzi", "a%3Ab.wzi"),
+        ("1:/b.wzi", "1%3A/b.wzi"),
+        ("src/a:b.wzi", "src/a:b.wzi"),
+        ("/src/a:b.wzi", "file:///src/a:b.wzi"),
+    ] {
+        assert_eq!(file_uri_with_request(&request, path).unwrap(), expected);
+    }
+}

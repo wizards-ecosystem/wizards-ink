@@ -759,16 +759,35 @@ fn file_uri_with_request(request: &CompilerRequest, path: &str) -> Result<String
         uri.append(meter, path)?;
         return Ok(uri.into_inner());
     }
-    if path.starts_with(['/', '\\']) {
-        uri.append(meter, "file://")?;
-    } else if path.len() > 1 && path.as_bytes()[1] == b':' {
-        uri.append(meter, "file:///")?;
-    }
+    let mut relative_head = false;
+    let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        uri.append(meter, "file:////")?;
+        unc
+    } else {
+        let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+        let bytes = path.as_bytes();
+        if path.starts_with(['/', '\\']) {
+            uri.append(meter, "file://")?;
+        } else if bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            uri.append(meter, "file:///")?;
+        } else {
+            relative_head = true;
+        }
+        path
+    };
     for character in path.chars() {
         meter.work(1)?;
         match character {
-            '\\' => uri.append(meter, "/")?,
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' | '_' | '~' | '/' | ':' => {
+            '\\' | '/' => {
+                relative_head = false;
+                uri.append(meter, "/")?;
+            }
+            ':' if relative_head => uri.append(meter, "%3A")?,
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' | '_' | '~' | ':' => {
                 let mut encoded = [0; 4];
                 uri.append(meter, character.encode_utf8(&mut encoded))?;
             }
