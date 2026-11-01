@@ -671,3 +671,25 @@ fn duplicate_source_aliases_are_rejected_before_any_move() {
     assert_eq!(std::fs::read_to_string(&alias).expect("alias"), "original");
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
+
+#[test]
+fn a_refused_destination_does_not_claim_a_restore() {
+    let root = scratch("destination-summary");
+    let source = root.join("source.wzi");
+    let occupied = root.join("occupied.wzi");
+    std::fs::write(&source, "source").expect("source");
+    std::fs::write(&occupied, "occupied").expect("occupied");
+    let failure = commit_changes_with(
+        &[CommitChange {
+            old_path: source,
+            new_path: occupied,
+            original: "source".to_string(),
+            source: "fixed".to_string(),
+        }],
+        |_| {},
+    )
+    .expect_err("occupied destination");
+    let message = failure.message();
+    assert!(message.contains("no files were changed"), "{message}");
+    assert!(!message.contains("restored"), "{message}");
+}

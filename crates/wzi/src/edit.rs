@@ -96,7 +96,13 @@ fn commit_changes_with(
     mut at: impl FnMut(CommitPoint),
 ) -> Result<(), Failure> {
     if let Err((path, error)) = validate_destinations(changes) {
-        return Err(commit_failure(&path, &error, &[]));
+        return Err(Failure::Message {
+            code: "cannot-commit-edits",
+            message: format!(
+                "cannot commit edits at {}: {error}; no files were changed",
+                path.display()
+            ),
+        });
     }
     let mut staged = stage_changes(changes)?;
     withdraw_sources(&mut staged, &mut at)?;
