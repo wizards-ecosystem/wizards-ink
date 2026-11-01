@@ -25,7 +25,7 @@ fn main() {
     assert_eq!(candidate_answer, fresh.diagnostics);
 
     session
-        .prepare_edit("main.wzi", source)
+        .prepare_edit("main.wzi", &source)
         .expect("bounded candidate prepares within profile v1")
         .expect("main.wzi remains present")
         .commit();
@@ -109,7 +109,7 @@ fn discarded_candidate_answer(
     source: &str,
 ) -> wizards_ink_fuzz::Diagnostics {
     let candidate = session
-        .prepare_edit("main.wzi", source.to_owned())
+        .prepare_edit("main.wzi", source)
         .expect("bounded candidate prepares within profile v1")
         .expect("main.wzi remains present");
     wizards_ink_fuzz::diagnostics(candidate.view())

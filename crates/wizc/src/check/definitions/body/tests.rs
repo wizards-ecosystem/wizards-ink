@@ -333,7 +333,7 @@ fn frozen_body_bills_remain_complete_across_reuse_and_coordinate_fallback() {
         .enumerate()
     {
         let before = session.semantic_query_counts();
-        session.edit("main.wzi", replacement.clone()).unwrap();
+        session.edit("main.wzi", &replacement).unwrap();
         if index == 0 {
             assert!(Arc::ptr_eq(&old_world, &session.checked.world));
             assert!(session.semantic_query_counts().inference_reuses > before.inference_reuses);

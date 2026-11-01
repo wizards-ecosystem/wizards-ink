@@ -75,9 +75,9 @@ pub struct Session {
 
 impl Session {
     /// Re-checks after an edit through the persistent query database.
-    pub fn edit(&mut self, file: &str, source: String) -> Result<bool, CompilerError> {
+    pub fn edit(&mut self, file: &str, source: &str) -> Result<bool, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        let Some(prepared) = self.prepare_edit_with_request(&request, file, &source)? else {
+        let Some(prepared) = self.prepare_edit_with_request(&request, file, source)? else {
             request.try_publish()?;
             return Ok(false);
         };
@@ -195,11 +195,9 @@ impl Session {
     pub fn local_imports_after_edit(
         &self,
         file: &str,
-        source: String,
+        source: &str,
     ) -> Result<Option<Vec<String>>, CompilerError> {
-        publish_default(|request| {
-            self.local_imports_after_edit_with_request(request, file, &source)
-        })
+        publish_default(|request| self.local_imports_after_edit_with_request(request, file, source))
     }
 
     pub fn local_imports_after_edit_with_request(

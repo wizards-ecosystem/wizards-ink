@@ -758,7 +758,7 @@ fn alternating_edits(project: &Project, cycles: usize) -> Measurement {
         &mut session,
         |session, cycle| {
             session
-                .edit(&file, project.variant(0, cycle % 2))
+                .edit(&file, &project.variant(0, cycle % 2))
                 .expect("an ordinary edit");
         },
     )
@@ -774,7 +774,7 @@ fn prepared_and_discarded(project: &Project, cycles: usize) -> Measurement {
         &mut session,
         |session, cycle| {
             let prepared = session
-                .prepare_edit(&file, project.variant(0, cycle % 8))
+                .prepare_edit(&file, &project.variant(0, cycle % 8))
                 .expect("a prepared edit")
                 .expect("the file is in this program");
             let _ = prepared.view().diagnostics().unwrap().len();
@@ -937,7 +937,10 @@ fn file_cycling(project: &Project, cycles: usize) -> Measurement {
         |session, cycle| {
             let module = cycle % files.len();
             session
-                .edit(&files[module], project.variant(module, cycle / files.len()))
+                .edit(
+                    &files[module],
+                    &project.variant(module, cycle / files.len()),
+                )
                 .expect("an ordinary edit");
         },
     )
@@ -958,7 +961,7 @@ fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
         |session, cycle| {
             assert!(
                 session
-                    .edit(&file, project.variant(0, cycle % 8))
+                    .edit(&file, &project.variant(0, cycle % 8))
                     .expect("an opened buffer")
             );
             let disk = Session::open_project(&project.root).expect("the project on disk");
@@ -982,7 +985,7 @@ fn session_cycles(project: &Project, cycles: usize) -> Measurement {
     measure("session-cycles", cycles, 8, &mut held, |_, cycle| {
         let mut session = project.session();
         session
-            .edit(&file, project.variant(0, cycle % 8))
+            .edit(&file, &project.variant(0, cycle % 8))
             .expect("an ordinary edit");
         drop(session);
     })

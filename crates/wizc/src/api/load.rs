@@ -52,9 +52,10 @@ impl DatabaseModules {
             db,
             name,
             path,
-            source,
+            &source,
             origin == ModuleOrigin::Standard,
         )?;
+        drop(source);
         self.files.push(module);
         request
             .analyze_in(db, module, &self.role)?
@@ -373,9 +374,10 @@ impl Session {
                         db,
                         &name,
                         &path,
-                        source,
+                        &source,
                         module.is_standard(),
                     )?;
+                    drop(source);
                     retire_owned_text(meter, name)?;
                     retire_owned_text(meter, path)?;
                     file

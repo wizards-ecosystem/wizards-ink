@@ -19,7 +19,7 @@ fn main() {
     let (_, no_op_recheck_ns) = timed(|| {
         assert!(
             session
-                .edit(&checker, checker_source.clone())
+                .edit(&checker, &checker_source)
                 .expect("no-op edit compiles")
         );
         session.diagnostics()
@@ -31,7 +31,7 @@ fn main() {
     let (_, function_edit_ns) = timed(|| {
         assert!(
             session
-                .edit(&checker, checker_edited)
+                .edit(&checker, &checker_edited)
                 .expect("function edit compiles")
         )
     });
@@ -52,7 +52,7 @@ fn main() {
     let (_, imported_edit_ns) = timed(|| {
         assert!(
             session
-                .edit(&diagnostics, diagnostics_edited)
+                .edit(&diagnostics, &diagnostics_edited)
                 .expect("imported edit compiles")
         )
     });

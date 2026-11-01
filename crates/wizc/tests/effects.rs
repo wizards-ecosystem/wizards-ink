@@ -412,7 +412,7 @@ fn public_authority_transitions_separate_ceilings_from_exercise() {
         (BASE, vec![], vec!["io"], vec!["io"]),
         (CEILING, vec![], vec!["audit", "io"], vec!["audit", "io"]),
     ] {
-        session.edit("main.wzi", source.to_string()).unwrap();
+        session.edit("main.wzi", source).unwrap();
         let row = answer(&session);
         assert!(row.public);
         assert!(!row.unknown);

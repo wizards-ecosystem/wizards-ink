@@ -1745,7 +1745,7 @@ fn callable_queries_track_body_changes_separately_from_admission() {
         (CALLABLE_TARGETS, false, false),
         (ceiling, false, true),
     ] {
-        edited.edit("main.wzi", source.to_string()).unwrap();
+        edited.edit("main.wzi", source).unwrap();
         let fresh = session(source);
         assert!(
             !edited.checked.has_errors(),
@@ -1958,7 +1958,7 @@ fn callable_module_members_track_edits_without_borrowing_a_local_body() {
         (base, false, false),
         (ceiling, false, true),
     ] {
-        edited.edit("other.wzi", source.to_string()).unwrap();
+        edited.edit("other.wzi", source).unwrap();
         assert!(
             !edited.checked.has_errors(),
             "{:?}",

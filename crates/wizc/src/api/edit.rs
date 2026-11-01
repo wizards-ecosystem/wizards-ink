@@ -162,10 +162,10 @@ impl Session {
     pub fn prepare_edit(
         &mut self,
         file: &str,
-        source: String,
+        source: &str,
     ) -> Result<Option<PreparedSessionEdit<'_>>, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        let prepared = self.prepare_edit_with_request(&request, file, &source)?;
+        let prepared = self.prepare_edit_with_request(&request, file, source)?;
         request.try_publish()?;
         Ok(prepared)
     }

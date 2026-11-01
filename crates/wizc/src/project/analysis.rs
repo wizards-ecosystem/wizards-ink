@@ -91,7 +91,8 @@ pub(super) fn analyze(
     origin: ModuleOrigin,
 ) -> Result<ModuleData, CompilerError> {
     let standard = origin == ModuleOrigin::Standard;
-    let input = input(request, db, name, path, source, standard)?;
+    let input = input(request, db, name, path, &source, standard)?;
+    drop(source);
     analyze_input(request, db, role, input)
 }
 
@@ -109,7 +110,7 @@ pub(crate) fn input(
     db: &dyn Db,
     name: &str,
     path: &str,
-    source: String,
+    source: &str,
     standard: bool,
 ) -> Result<ModuleFile, CompilerError> {
     crate::db::operation::require_detached(request)?;
@@ -119,7 +120,7 @@ pub(crate) fn input(
         };
         return ModuleFile::standard(request, db, source);
     }
-    ModuleFile::new(request, db, path, &source, name)
+    ModuleFile::new(request, db, path, source, name)
 }
 
 pub fn check_modules(
@@ -243,7 +244,7 @@ fn check_modules_in_database(
             db,
             module.input_name(),
             &module.path,
-            request.control().copy_text(&module.source)?,
+            &request.control().copy_text(&module.source)?,
             module.is_standard(),
         )?;
         request.analyze_in(db, input, role)?;

@@ -562,11 +562,7 @@ fn assembly_preserves_order_entry_prelude_and_bound_queries() {
         ));
     }
     request.try_publish().unwrap();
-    assert!(
-        session
-            .edit("./main.wzi", "fn main() {}\n".to_string())
-            .unwrap()
-    );
+    assert!(session.edit("./main.wzi", "fn main() {}\n").unwrap());
     assert_eq!(session.query_counts(), counts);
     assert!(session.revisions.iter().all(|revision| *revision == 0));
 }

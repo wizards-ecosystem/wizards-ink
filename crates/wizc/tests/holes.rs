@@ -1327,7 +1327,7 @@ fn callable_admission_keeps_headroom_when_body_inference_changes() {
         (base, false, false),
         (ceiling, false, true),
     ] {
-        edited.edit("main.wzi", source.to_string()).unwrap();
+        edited.edit("main.wzi", source).unwrap();
         let fresh = session(source);
         assert!(
             !edited.checked.has_errors(),
@@ -1546,7 +1546,7 @@ fn prefix_queries_leave_the_published_program_as_a_checker_that_never_asked() {
     assert_eq!(observable(&asked), fresh);
     assert_eq!(asked.retained().semantic, retained.semantic);
     let edited = TYPED_HOLE_SITE.replacen("443", "8443", 1);
-    asked.edit("main.wzi", edited.clone()).unwrap();
+    asked.edit("main.wzi", &edited).unwrap();
     let answer = prefix(&asked, "main.wzi", end_of(&edited, "else { ")).unwrap();
     assert_eq!(answer.scope.revision, 1);
     assert_eq!(answer.verdict, wizc::api::PrefixVerdict::Possible);
@@ -1626,7 +1626,7 @@ fn prefix_queries_leave_the_rehearsal_project_as_a_checker_that_never_asked() {
     assert_eq!(observable_at(&asked, &file, hover), fresh);
     assert_eq!(asked.retained().semantic, retained.semantic);
     let edited = source.replacen("== {name}", "=== {name}", 1);
-    asked.edit(&file, edited.clone()).unwrap();
+    asked.edit(&file, &edited).unwrap();
     let answer = prefix(
         &asked,
         &file,

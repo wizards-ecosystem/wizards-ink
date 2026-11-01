@@ -158,7 +158,7 @@ fn dropping_a_prepared_edit_preserves_the_published_assembly() {
 
     drop(
         session
-            .prepare_edit("values.wzi", CHANGED.to_string())
+            .prepare_edit("values.wzi", CHANGED)
             .unwrap()
             .expect("known module"),
     );
@@ -179,7 +179,7 @@ fn dropping_a_prepared_edit_preserves_the_published_assembly() {
     assert!(session.query_counts().check > counts.check);
     let prepared_counts = session.query_counts();
     session
-        .prepare_edit("values.wzi", CHANGED.to_string())
+        .prepare_edit("values.wzi", CHANGED)
         .unwrap()
         .expect("retry")
         .commit();
@@ -208,21 +208,16 @@ fn unchanged_and_unknown_preparations_do_not_create_inputs_or_query() {
     let checked = Arc::clone(&session.checked);
     drop(
         session
-            .prepare_edit("main.wzi", MAIN.to_string())
+            .prepare_edit("main.wzi", MAIN)
             .unwrap()
             .expect("no-op"),
     );
     session
-        .prepare_edit("values.wzi", VALUES.to_string())
+        .prepare_edit("values.wzi", VALUES)
         .unwrap()
         .expect("no-op")
         .commit();
-    assert!(
-        session
-            .prepare_edit("absent.wzi", String::new())
-            .unwrap()
-            .is_none()
-    );
+    assert!(session.prepare_edit("absent.wzi", "").unwrap().is_none());
     assert!(!session.versions.has_spare());
     assert_eq!(session.retained(), retained);
     assert!(session.revisions.iter().all(|revision| *revision == 0));
@@ -450,7 +445,7 @@ fn later_candidates_use_only_current_modules_and_hold_two_versions() {
         };
         let mut files = session.module_files.clone();
         let prepared = session
-            .prepare_edit(file, next.clone())
+            .prepare_edit(file, &next)
             .unwrap()
             .expect("known module");
         let Change::Edited(edited) = &prepared.change else {
@@ -484,7 +479,7 @@ fn later_candidates_use_only_current_modules_and_hold_two_versions() {
         );
         assert_fresh(&session);
     }
-    assert!(session.edit("main.wzi", MAIN.to_string()).unwrap());
+    assert!(session.edit("main.wzi", MAIN).unwrap());
     assert_eq!(
         session.revision("main.wzi").unwrap(),
         Some(revisions[0] + 1)
@@ -529,7 +524,7 @@ fn a_service_can_measure_and_discard_its_staged_version() {
 #[test]
 fn a_prepared_graph_refresh_publishes_revision_mapping_only_on_commit() {
     let mut session = session();
-    assert!(session.edit("values.wzi", CHANGED.to_string()).unwrap());
+    assert!(session.edit("values.wzi", CHANGED).unwrap());
     let before = answers(&session);
     let revisions = session.revisions.clone();
     let checked = Arc::clone(&session.checked);
@@ -638,7 +633,7 @@ fn reversed_shared_edits_keep_both_warm_check_payloads_coherent() {
     ));
     for session in [&mut first, &mut second] {
         let prepared = session
-            .prepare_edit("values.wzi", CHANGED.to_string())
+            .prepare_edit("values.wzi", CHANGED)
             .unwrap()
             .expect("known module");
         assert_view_binding(prepared.view());
@@ -683,7 +678,7 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
 
     fn replacement() -> Session {
         let mut next = session();
-        next.edit("values.wzi", format!("{VALUES}\n")).unwrap();
+        next.edit("values.wzi", &format!("{VALUES}\n")).unwrap();
         next
     }
 
@@ -800,7 +795,7 @@ fn whole_session_retirement_has_an_exact_sticky_request_boundary() {
             if warm {
                 drop(
                     session
-                        .prepare_edit("values.wzi", CHANGED.to_string())
+                        .prepare_edit("values.wzi", CHANGED)
                         .unwrap()
                         .expect("known module"),
                 );
@@ -841,7 +836,7 @@ fn edit_publication_retirement_refuses_one_under_without_publishing() {
         let mut session = session();
         drop(
             session
-                .prepare_edit("values.wzi", CHANGED.to_string())
+                .prepare_edit("values.wzi", CHANGED)
                 .unwrap()
                 .expect("known module"),
         );
@@ -991,7 +986,7 @@ fn revision_overflow_is_sticky_and_never_publishes_the_candidate() {
     let before = answers(&current);
     let checked = Arc::clone(&current.checked);
     let mut next = session();
-    next.edit("values.wzi", CHANGED.to_string()).unwrap();
+    next.edit("values.wzi", CHANGED).unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
     let error = current
         .prepare_refresh_with_request(&request, next)
@@ -1012,7 +1007,7 @@ fn panic_after_preparation_drops_the_candidate_without_publishing_it() {
     let revisions = session.revisions.clone();
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _prepared = session
-            .prepare_edit("values.wzi", CHANGED.to_string())
+            .prepare_edit("values.wzi", CHANGED)
             .unwrap()
             .expect("known module");
         panic!("abandon prepared edit");
@@ -1023,7 +1018,7 @@ fn panic_after_preparation_drops_the_candidate_without_publishing_it() {
     assert_eq!(session.revisions, revisions);
 
     session
-        .prepare_edit("values.wzi", CHANGED.to_string())
+        .prepare_edit("values.wzi", CHANGED)
         .unwrap()
         .expect("the candidate remains reusable")
         .commit();
@@ -1037,9 +1032,9 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
 
     let mut editor = session();
     assert_eq!(versions(&editor), (1, 1));
-    assert!(editor.edit("values.wzi", CHANGED.to_string()).unwrap());
+    assert!(editor.edit("values.wzi", CHANGED).unwrap());
     assert_eq!(versions(&editor), (2, 2));
-    drop(editor.prepare_edit("values.wzi", edited(43)).unwrap());
+    drop(editor.prepare_edit("values.wzi", &edited(43)).unwrap());
     assert_eq!(versions(&editor), (2, 2));
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
@@ -1065,7 +1060,7 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
     drop(withdrawn);
     assert_eq!(versions(&editor), (2, 2));
 
-    assert!(editor.edit("values.wzi", VALUES.to_string()).unwrap());
+    assert!(editor.edit("values.wzi", VALUES).unwrap());
     assert_eq!(versions(&editor), (2, 2));
     assert_fresh(&editor);
 
@@ -1096,7 +1091,7 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
         drop(result);
         drop(refused);
         assert_eq!(versions(&fresh), (1, 1), "{work} of {bill}");
-        assert!(fresh.edit("values.wzi", CHANGED.to_string()).unwrap());
+        assert!(fresh.edit("values.wzi", CHANGED).unwrap());
         assert_eq!(versions(&fresh), (2, 2));
     }
 }
@@ -1106,8 +1101,8 @@ fn dropping_a_session_releases_every_record_cell_and_root() {
     use crate::db::Db;
 
     let mut session = session();
-    assert!(session.edit("values.wzi", CHANGED.to_string()).unwrap());
-    drop(session.prepare_edit("values.wzi", edited(43)).unwrap());
+    assert!(session.edit("values.wzi", CHANGED).unwrap());
+    drop(session.prepare_edit("values.wzi", &edited(43)).unwrap());
     let store = session.db.with_database(|db| Arc::clone(db.arena_store()));
     let held = store.counts();
     assert_eq!((held.roots, held.programs), (2, 2));
@@ -1140,7 +1135,7 @@ fn publicly_mutated_source_cannot_be_reused_by_noop_or_unrelated_edit() {
         } else {
             ("values.wzi", "pub fn answer() -> Int { 42 }\n")
         };
-        let result = session.prepare_edit(file, source.to_string());
+        let result = session.prepare_edit(file, source);
         assert!(matches!(result, Err(CompilerError::Invalidated)));
         drop(result);
         assert!(Arc::ptr_eq(&session.checked, &original));
@@ -1198,7 +1193,7 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
         .inference_results_with_request(&CompilerRequest::new(CompilerProfile::default()))
         .unwrap();
     assert_eq!(session.retained(), active);
-    session.edit("values.wzi", edited(42)).unwrap();
+    session.edit("values.wzi", &edited(42)).unwrap();
     let two = session.retained();
     assert_eq!(two.semantic.archives, 2);
     assert_eq!(two.semantic.assembly_inputs, 2);
@@ -1237,7 +1232,7 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
     assert_eq!(session.retained().semantic, active.semantic);
     drop(snapshots);
     assert_eq!(session.retained().semantic, active.semantic);
-    drop(session.prepare_edit("values.wzi", edited(43)).unwrap());
+    drop(session.prepare_edit("values.wzi", &edited(43)).unwrap());
     let prepared = session.retained();
     assert_eq!(prepared.semantic.archives, 2);
     let cancelled = CompilerRequest::new(CompilerProfile::default());
@@ -1267,7 +1262,7 @@ fn semantic_owner_observation_has_exact_and_abnormal_boundaries() {
     for spare in [false, true] {
         let mut session = session();
         if spare {
-            drop(session.prepare_edit("values.wzi", edited(42)).unwrap());
+            drop(session.prepare_edit("values.wzi", &edited(42)).unwrap());
         }
         let before = session.retained();
         let measured = CompilerRequest::new(CompilerProfile::default());

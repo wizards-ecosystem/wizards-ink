@@ -76,7 +76,7 @@ fn exercise_case(label: &str, source: String) {
     );
     assert!(!docgen::collect(&session, docgen::Visibility::IncludingPrivate).is_empty());
     assert!(docgen::render(&session, docgen::Visibility::IncludingPrivate).contains("main"));
-    assert!(session.edit("main.wzi", formatted).unwrap());
+    assert!(session.edit("main.wzi", &formatted).unwrap());
     assert!(
         session.diagnostics().unwrap().is_empty(),
         "{label}: edited diagnostics"

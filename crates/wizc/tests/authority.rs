@@ -214,7 +214,7 @@ fn manifest_declarations_track_body_and_ceiling_transitions_in_their_real_module
     };
     let mut edited = make(sources[0]);
     for (index, source) in sources.iter().enumerate() {
-        edited.edit("other.wzi", source.to_string()).unwrap();
+        edited.edit("other.wzi", source).unwrap();
         let found = manifest(&edited).unwrap();
         assert_eq!(
             serde_json::to_value(&found).unwrap(),

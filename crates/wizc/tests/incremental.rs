@@ -187,7 +187,7 @@ fn edit_evidence(session: &mut Session, source: &str) -> EditEvidence {
     let old = results(session);
     let old_clean = error_free(session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", source.to_owned()).unwrap();
+    session.edit("main.wzi", source).unwrap();
     let after = session.semantic_query_counts();
     let fresh = fresh_session(source);
     assert_eq!(
@@ -246,7 +246,7 @@ fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
     assert!(!session.checked.has_errors());
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert!(!fresh.checked.has_errors());
     assert_eq!(
@@ -312,7 +312,7 @@ fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
     );
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert!(
         !fresh.checked.has_errors(),
@@ -383,7 +383,7 @@ fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
     assert!(session.diagnostics().unwrap().is_empty());
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
@@ -436,7 +436,7 @@ fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
     );
     let mut session = fresh_session(first);
     let old = published_results(&session);
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
@@ -499,7 +499,7 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     let mut session = fresh_session(first);
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.to_owned()).unwrap();
+    session.edit("main.wzi", second).unwrap();
     let fresh = fresh_session(second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
@@ -597,7 +597,7 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
     let mut session = fresh_session(first);
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
@@ -645,7 +645,7 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
     let old = published_results(&session);
     let before = session.semantic_query_counts();
     let third = second.replace("a(n - 1)", "()");
-    session.edit("main.wzi", third.clone()).unwrap();
+    session.edit("main.wzi", &third).unwrap();
     let fresh = fresh_session(&third);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
@@ -681,7 +681,7 @@ fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
     let previous = std::sync::Arc::clone(&session.checked);
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
@@ -732,7 +732,7 @@ fn shrinking_polymorphic_defaults_remove_obsolete_recursive_edges() {
     let mut session = fresh_session(first);
     assert!(session.diagnostics().unwrap().is_empty());
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
@@ -758,7 +758,7 @@ fn nominal_resource_property_invalidates_real_linearity_results() {
     let mut session = fresh_session(first);
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
@@ -808,7 +808,7 @@ fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
     assert!(session.diagnostics().unwrap().is_empty());
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_summaries_match_fresh(&session, &fresh);
     assert!(fresh.diagnostics().unwrap().is_empty());
@@ -921,7 +921,7 @@ fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
     drop(prepared);
     assert!(Arc::ptr_eq(&published, &session.checked));
     assert_eq!(session.modules[0].source, first);
-    session.edit("main.wzi", second.to_owned()).unwrap();
+    session.edit("main.wzi", second).unwrap();
     let fresh = fresh_session(second);
     assert_summaries_match_fresh(&session, &fresh);
     assert!(
@@ -972,7 +972,7 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
     let mut session = fresh_session(first);
     let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.to_owned()).unwrap();
+    session.edit("main.wzi", second).unwrap();
     assert!(!std::ptr::eq(previous.world(), session.checked.world()));
     assert_eq!(
         session.semantic_query_counts().inference_executions - before.inference_executions,
@@ -987,7 +987,7 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
     assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
     let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", third.to_owned()).unwrap();
+    session.edit("main.wzi", third).unwrap();
     assert!(!std::ptr::eq(previous.world(), session.checked.world()));
     assert_eq!(
         session.semantic_query_counts().inference_executions - before.inference_executions,
@@ -1024,7 +1024,7 @@ fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
     ] {
         let mut session = fresh_session(first);
         let before = session.semantic_query_counts();
-        session.edit("main.wzi", second.to_owned()).unwrap();
+        session.edit("main.wzi", second).unwrap();
         let fresh = fresh_session(second);
         assert_summaries_match_fresh(&session, &fresh);
         assert_eq!(
@@ -1174,12 +1174,12 @@ fn a_broken_edit_and_revert_match_fresh_compilation() {
     let original = frontend_snapshot(&session);
     assert_eq!(original, frontend_snapshot(&fresh_session(VALID_MODULE)));
 
-    assert!(session.edit("main.wzi", BROKEN_MODULE.to_string()).unwrap());
+    assert!(session.edit("main.wzi", BROKEN_MODULE).unwrap());
     let broken = frontend_snapshot(&session);
     assert_eq!(broken, frontend_snapshot(&fresh_session(BROKEN_MODULE)));
     assert_ne!(broken, original);
 
-    assert!(session.edit("main.wzi", VALID_MODULE.to_string()).unwrap());
+    assert!(session.edit("main.wzi", VALID_MODULE).unwrap());
     assert_eq!(frontend_snapshot(&session), original);
 }
 
@@ -1192,18 +1192,14 @@ fn a_session_routes_edits_through_the_query_spine() {
     .unwrap();
     let opened = session.query_counts();
 
-    assert!(session.edit("main.wzi", SESSION_FIRST.to_string()).unwrap());
+    assert!(session.edit("main.wzi", SESSION_FIRST).unwrap());
     assert_eq!(
         session.query_counts(),
         opened,
         "a no-op edit recomputed queries"
     );
 
-    assert!(
-        session
-            .edit("main.wzi", SESSION_SECOND.to_string())
-            .unwrap()
-    );
+    assert!(session.edit("main.wzi", SESSION_SECOND).unwrap());
     assert_eq!(
         delta(session.query_counts(), opened),
         QueryCounts {
@@ -1237,11 +1233,7 @@ fn an_imported_module_edit_invalidates_only_its_frontend_queries() {
     )
     .unwrap();
     let opened = session.query_counts();
-    assert!(
-        session
-            .edit("values.wzi", IMPORTED_SECOND.to_string())
-            .unwrap()
-    );
+    assert!(session.edit("values.wzi", IMPORTED_SECOND).unwrap());
     assert_eq!(
         delta(session.query_counts(), opened),
         QueryCounts {
@@ -1302,7 +1294,7 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
             .expect("fixture has typed gap")
             + "let n: Int = ".len()) as u32;
         let imports = session
-            .local_imports_after_edit("main.wzi", format!("{CURSOR_HOLE}\n"))
+            .local_imports_after_edit("main.wzi", &format!("{CURSOR_HOLE}\n"))
             .unwrap();
         let expected = session.expected_type("main.wzi", at).unwrap();
         let fits = session
@@ -1333,7 +1325,7 @@ fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
     assert!(session.diagnostics().unwrap().is_empty());
     let old = published_results(&session);
     let before = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
@@ -1374,7 +1366,7 @@ fn contextual_channel_results_invalidate_actual_determinism_consumers() {
             .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
     );
     let old = published_results(&session);
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
     assert_eq!(
         session.checked.module_tables(),
@@ -1415,7 +1407,7 @@ fn determinism_diagnostics_rebind_without_executing_unchanged_bodies() {
     let mut session = fresh_session(first);
     let old = published_results(&session);
     let counts = session.semantic_query_counts();
-    session.edit("main.wzi", second.clone()).unwrap();
+    session.edit("main.wzi", &second).unwrap();
     assert_eq!(
         session.semantic_query_counts().determinism_executions - counts.determinism_executions,
         1
@@ -1464,7 +1456,7 @@ fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
     );
     let mut reused = session(main, &first);
     let old = published_results(&reused);
-    reused.edit("helpers.wzi", second.clone()).unwrap();
+    reused.edit("helpers.wzi", &second).unwrap();
     let fresh = session(main, &second);
     assert_eq!(
         reused.checked.module_tables(),
@@ -1531,7 +1523,7 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
         let mut reused = session(&first);
         assert!(reused.diagnostics().unwrap().is_empty());
         let old = published_results(&reused);
-        reused.edit("shapes.wzi", second.clone()).unwrap();
+        reused.edit("shapes.wzi", &second).unwrap();
         let fresh = session(&second);
         assert!(fresh.diagnostics().unwrap().is_empty());
         assert_eq!(
@@ -1592,7 +1584,7 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     let old = results(&session);
     let counts = session.query_counts();
     let semantic = session.semantic_query_counts();
-    session.edit("main.wzi", second.to_owned()).unwrap();
+    session.edit("main.wzi", second).unwrap();
     let executed = executions(session.semantic_query_counts(), semantic);
     let metadata = session.retained().semantic;
     assert!(metadata.linearity_retirement_bills > 0);

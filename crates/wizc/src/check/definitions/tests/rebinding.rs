@@ -206,7 +206,7 @@ fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, k
     let mut displaced_determinism = Vec::new();
     for edit in 1..=16 {
         let before = session.semantic_query_counts();
-        session.edit("main.wzi", source(edit)).unwrap();
+        session.edit("main.wzi", &source(edit)).unwrap();
         assert_eq!(
             session.semantic_query_counts().inference_executions - before.inference_executions,
             1

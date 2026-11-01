@@ -655,8 +655,8 @@ fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
     .unwrap();
     let mut first = None;
     for cycle in 1..=6 {
-        assert!(session.edit("main.wzi", edited.to_string()).unwrap());
-        assert!(session.edit("main.wzi", original.to_string()).unwrap());
+        assert!(session.edit("main.wzi", edited).unwrap());
+        assert!(session.edit("main.wzi", original).unwrap());
         let counts = session.retained().arenas;
         assert_eq!((counts.roots, counts.roles, counts.programs), (2, 0, 2));
         match first {
