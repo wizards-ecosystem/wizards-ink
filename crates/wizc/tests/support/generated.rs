@@ -398,531 +398,497 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
     // Leaves only, past the bound, so generation ends.
     let leaf = depth == 0;
     match ty {
-        Ty::Int => {
-            match form(rng, leaf, 26, &[6, 8, 9, 10, 12, 15, 16, 21, 22, 24], scope) {
-                0 => Code::text(rng.pick(&[
-                    "0",
-                    "1",
-                    "2",
-                    "7",
-                    "-3",
-                    "100",
-                    "-9223372036854775808",
-                    "9223372036854775807",
-                ])),
-                1 => fill(
-                    "({} + {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                2 => fill(
-                    "({} - {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                3 => fill(
-                    "({} * {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                // Division and remainder trap on zero, where two backends most easily disagree.
-                4 => fill(
-                    "({} / {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                5 => fill(
-                    "({} % {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                6 => fill("{}.len()", vec![expr(rng, Ty::Ints, depth - 1, scope)]),
-                // The two ways an Int comes out of a declared type: a field, and a match over every variant.
-                9 => fill("{}.a", vec![expr(rng, Ty::Rec, depth - 1, scope)]),
-                // A closure argument is the position `check::escape` decides; `apply` only calls it, so it may capture.
-                11 => fill("twice({})", vec![expr(rng, Ty::Int, depth - 1, scope)]).trapping(),
-                12 => {
-                    let n = Code::local("n", Ty::Int);
-                    fill(
-                        "apply({}, fn({}) {{ {} + {} }})",
-                        vec![
-                            expr(rng, Ty::Int, depth - 1, scope),
-                            n.clone(),
-                            n,
-                            expr(rng, Ty::Int, depth - 1, scope),
-                        ],
-                    )
-                    .trapping()
-                }
-                // Parenthesised: `-1.twice()` is `-(1.twice())`, which puts a negative literal's magnitude out of range.
-                13 => fill("({}).twice()", vec![expr(rng, Ty::Int, depth - 1, scope)]).trapping(),
-                10 => {
-                    let x = Code::local("x", Ty::Int);
-                    fill(
-                        "match {} {{ E.Zero => {}, E.One({}) => {}, E.Two({}, _) => {} }}",
-                        vec![
-                            expr(rng, Ty::Tag, depth - 1, scope),
-                            expr(rng, Ty::Int, depth - 1, scope),
-                            x.clone(),
-                            x.clone(),
-                            x.clone(),
-                            x,
-                        ],
-                    )
-                }
-                7 => fill(
-                    "if {} {{ {} }} else {{ {} }}",
-                    vec![
-                        expr(rng, Ty::Bool, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
+        Ty::Int => int_expr(rng, leaf, depth, scope),
+        Ty::Float => float_expr(rng, leaf, depth, scope),
+        Ty::Bool => bool_expr(rng, leaf, depth, scope),
+        Ty::Str => str_expr(rng, leaf, depth, scope),
+        Ty::Rec => rec_expr(rng, leaf, depth, scope),
+        Ty::Tag => tag_expr(rng, leaf, depth, scope),
+        Ty::Ints => ints_expr(rng, leaf, depth, scope),
+        Ty::Pair => pair_expr(rng, leaf, depth, scope),
+        Ty::PairOpt => pair_option_expr(rng, leaf, depth, scope),
+        Ty::Node => node_expr(rng, leaf, depth, scope),
+        Ty::NodeOpt => node_option_expr(rng, leaf, depth, scope),
+        Ty::IntOpt => int_option_expr(rng, leaf, depth, scope),
+        Ty::Holder => holder_expr(rng, leaf, depth, scope),
+        Ty::BoxInt => box_int_expr(rng, leaf, depth, scope),
+        Ty::Duo => duo_expr(rng, leaf, depth, scope),
+        Ty::BoxPair => box_pair_expr(rng, leaf, depth, scope),
+    }
+}
+
+fn wrapped(rng: &mut impl Choices, template: &str, ty: Ty, depth: usize, scope: &Scope) -> Code {
+    fill(template, vec![expr(rng, ty, depth - 1, scope)])
+}
+
+fn binary(rng: &mut impl Choices, template: &str, ty: Ty, depth: usize, scope: &Scope) -> Code {
+    fill(
+        template,
+        vec![
+            expr(rng, ty, depth - 1, scope),
+            expr(rng, ty, depth - 1, scope),
+        ],
+    )
+}
+
+fn comparison(
+    rng: &mut impl Choices,
+    ty: Ty,
+    operators: &[&str],
+    depth: usize,
+    scope: &Scope,
+) -> Code {
+    fill(
+        "({} {} {})",
+        vec![
+            expr(rng, ty, depth - 1, scope),
+            Code::text(rng.pick(operators)),
+            expr(rng, ty, depth - 1, scope),
+        ],
+    )
+}
+
+fn int_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 26, &[6, 8, 9, 10, 12, 15, 16, 21, 22, 24], scope) {
+        0 => Code::text(rng.pick(&[
+            "0",
+            "1",
+            "2",
+            "7",
+            "-3",
+            "100",
+            "-9223372036854775808",
+            "9223372036854775807",
+        ])),
+        1 => binary(rng, "({} + {})", Ty::Int, depth, scope).trapping(),
+        2 => binary(rng, "({} - {})", Ty::Int, depth, scope).trapping(),
+        3 => binary(rng, "({} * {})", Ty::Int, depth, scope).trapping(),
+        // Division and remainder trap on zero, where two backends most easily disagree.
+        4 => binary(rng, "({} / {})", Ty::Int, depth, scope).trapping(),
+        5 => binary(rng, "({} % {})", Ty::Int, depth, scope).trapping(),
+        6 => wrapped(rng, "{}.len()", Ty::Ints, depth, scope),
+        // The two ways an Int comes out of a declared type: a field, and a match over every variant.
+        9 => wrapped(rng, "{}.a", Ty::Rec, depth, scope),
+        // A closure argument is the position `check::escape` decides; `apply` only calls it, so it may capture.
+        11 => wrapped(rng, "twice({})", Ty::Int, depth, scope).trapping(),
+        12 => apply_closure(rng, depth, scope),
+        // Parenthesised: `-1.twice()` is `-(1.twice())`, which puts a negative literal's magnitude out of range.
+        13 => wrapped(rng, "({}).twice()", Ty::Int, depth, scope).trapping(),
+        10 => match_tag(rng, depth, scope),
+        7 => fill(
+            "if {} {{ {} }} else {{ {} }}",
+            vec![
+                expr(rng, Ty::Bool, depth - 1, scope),
+                expr(rng, Ty::Int, depth - 1, scope),
+                expr(rng, Ty::Int, depth - 1, scope),
+            ],
+        ),
+        8 => fill(
+            "{}({}, {})",
+            vec![
+                Code::text(rng.pick(&["min", "max"])),
+                expr(rng, Ty::Int, depth - 1, scope),
+                expr(rng, Ty::Int, depth - 1, scope),
+            ],
+        ),
+        // The recursive shapes, read back.
+        14 => wrapped(rng, "depth_of({})", Ty::PairOpt, depth, scope),
+        15 => wrapped(rng, "weigh({})", Ty::Pair, depth, scope).trapping(),
+        16 => wrapped(rng, "size({})", Ty::Node, depth, scope).trapping(),
+        17 => wrapped(rng, "({}).weight", Ty::Pair, depth, scope),
+        18 => match_option(rng, Ty::PairOpt, Ty::Pair, depth, scope),
+        19 => match_node(rng, depth, scope),
+        20 => match_option(rng, Ty::IntOpt, Ty::Int, depth, scope),
+        21 => wrapped(rng, "unbox({})", Ty::BoxInt, depth, scope),
+        22 => wrapped(rng, "({}).item", Ty::BoxInt, depth, scope),
+        23 => match_nested_option(rng, depth, scope),
+        24 => match_holder(rng, depth, scope),
+        _ => fill(
+            "({}).{}",
+            vec![
+                expr(rng, Ty::Duo, depth - 1, scope),
+                Code::text(rng.pick(&["first", "second", "second"])),
+            ],
+        ),
+    }
+}
+
+// A Float that would be infinite or NaN panics, as does division by zero.
+fn float_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    let choice = if leaf { 0 } else { rng.below(5) };
+    match choice {
+        0 => Code::text(rng.pick(&["0.0", "1.5", "-2.25", "0.1", "1e10", "-0.0"])),
+        1 => binary(rng, "({} + {})", Ty::Float, depth, scope).trapping(),
+        2 => binary(rng, "({} * {})", Ty::Float, depth, scope).trapping(),
+        3 => binary(rng, "({} / {})", Ty::Float, depth, scope).trapping(),
+        _ => wrapped(rng, "Float({})", Ty::Int, depth, scope),
+    }
+}
+
+fn bool_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    let choice = form(rng, leaf, 15, &[2, 6, 7, 8, 11, 14], scope);
+    match choice {
+        0 => Code::text(rng.pick(&["true", "false"])),
+        1 => comparison(
+            rng,
+            Ty::Int,
+            &["<", "<=", ">", ">=", "==", "!="],
+            depth,
+            scope,
+        ),
+        2 => comparison(
+            rng,
+            Ty::Float,
+            &["<", "<=", ">", ">=", "==", "!="],
+            depth,
+            scope,
+        ),
+        3 => wrapped(rng, "!{}", Ty::Bool, depth, scope),
+        4 => binary(rng, "({} && {})", Ty::Bool, depth, scope),
+        5 => binary(rng, "({} || {})", Ty::Bool, depth, scope),
+        6 => comparison(rng, Ty::Rec, &["==", "!="], depth, scope),
+        7 => comparison(rng, Ty::Tag, &["==", "!="], depth, scope),
+        8 => comparison(rng, Ty::Ints, &["==", "!="], depth, scope),
+        9..=11 => fill(
+            "({} {} None)",
+            vec![
+                expr(
+                    rng,
+                    [Ty::PairOpt, Ty::IntOpt, Ty::NodeOpt][choice - 9],
+                    depth - 1,
+                    scope,
                 ),
-                8 => fill(
-                    "{}({}, {})",
-                    vec![
-                        Code::text(rng.pick(&["min", "max"])),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                ),
-                // The recursive shapes, read back.
-                14 => fill(
-                    "depth_of({})",
-                    vec![expr(rng, Ty::PairOpt, depth - 1, scope)],
-                ),
-                15 => fill("weigh({})", vec![expr(rng, Ty::Pair, depth - 1, scope)]).trapping(),
-                16 => fill("size({})", vec![expr(rng, Ty::Node, depth - 1, scope)]).trapping(),
-                17 => fill("({}).weight", vec![expr(rng, Ty::Pair, depth - 1, scope)]),
-                18 => {
-                    let subject = expr(rng, Ty::PairOpt, depth - 1, scope);
-                    let (q, inner) = bind(scope, Ty::Pair);
-                    fill(
-                        "match ({}) {{ Some({}) => {}, None => {} }}",
-                        vec![
-                            subject,
-                            q,
-                            expr(rng, Ty::Int, depth - 1, &inner),
-                            expr(rng, Ty::Int, depth - 1, scope),
-                        ],
-                    )
-                }
-                19 => {
-                    let subject = expr(rng, Ty::Node, depth - 1, scope);
-                    let leaf = expr(rng, Ty::Int, depth - 1, scope);
-                    let (q, tip) = bind(scope, Ty::Int);
-                    let tip = expr(rng, Ty::Int, depth - 1, &tip);
-                    let (b, branch) = bind(scope, Ty::Node);
-                    fill(
-                        "match ({}) {{ Leaf => {}, Tip({}) => {}, Branch({}, _) => {} }}",
-                        vec![
-                            subject,
-                            leaf,
-                            q,
-                            tip,
-                            b,
-                            expr(rng, Ty::Int, depth - 1, &branch),
-                        ],
-                    )
-                }
-                20 => {
-                    let subject = expr(rng, Ty::IntOpt, depth - 1, scope);
-                    let (q, inner) = bind(scope, Ty::Int);
-                    fill(
-                        "match ({}) {{ Some({}) => {}, None => {} }}",
-                        vec![
-                            subject,
-                            q,
-                            expr(rng, Ty::Int, depth - 1, &inner),
-                            expr(rng, Ty::Int, depth - 1, scope),
-                        ],
-                    )
-                }
-                21 => fill("unbox({})", vec![expr(rng, Ty::BoxInt, depth - 1, scope)]),
-                22 => fill("({}).item", vec![expr(rng, Ty::BoxInt, depth - 1, scope)]),
-                // Variants three deep, built and taken apart in one place.
-                23 => {
-                    let payload = expr(rng, Ty::Int, depth - 1, scope);
-                    let (q, inner) = bind(scope, Ty::Int);
-                    fill(
-                        "match Some(Some(Some({}))) {{ Some(Some(Some({}))) => {}, _ => {} }}",
-                        vec![
-                            payload,
-                            q,
-                            expr(rng, Ty::Int, depth - 1, &inner),
-                            expr(rng, Ty::Int, depth - 1, scope),
-                        ],
-                    )
-                }
-                24 => {
-                    let subject = expr(rng, Ty::Holder, depth - 1, scope);
-                    let (q, inner) = bind(scope, Ty::Int);
-                    let deep = expr(rng, Ty::Int, depth - 1, &inner);
-                    fill(
-                        "match ({}) {{ Holder(node: Branch(Tip({}), _), ..) => {}, Holder(count: Some({}), ..) => {}, _ => {} }}",
-                        vec![
-                            subject,
-                            q.clone(),
-                            deep,
-                            q.clone(),
-                            q,
-                            expr(rng, Ty::Int, depth - 1, scope),
-                        ],
-                    )
-                }
-                _ => fill(
-                    "({}).{}",
-                    vec![
-                        expr(rng, Ty::Duo, depth - 1, scope),
-                        Code::text(rng.pick(&["first", "second", "second"])),
-                    ],
-                ),
-            }
+                Code::text(rng.pick(&["==", "!="])),
+            ],
+        ),
+        _ => {
+            let ty = [Ty::Pair, Ty::Node, Ty::Holder][choice - 12];
+            comparison(rng, ty, &["==", "!="], depth, scope)
         }
-        // A Float that would be infinite or NaN panics, as does division by zero.
-        Ty::Float => {
-            let choice = if leaf { 0 } else { rng.below(5) };
-            match choice {
-                0 => Code::text(rng.pick(&["0.0", "1.5", "-2.25", "0.1", "1e10", "-0.0"])),
-                1 => fill(
-                    "({} + {})",
-                    vec![
-                        expr(rng, Ty::Float, depth - 1, scope),
-                        expr(rng, Ty::Float, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                2 => fill(
-                    "({} * {})",
-                    vec![
-                        expr(rng, Ty::Float, depth - 1, scope),
-                        expr(rng, Ty::Float, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                3 => fill(
-                    "({} / {})",
-                    vec![
-                        expr(rng, Ty::Float, depth - 1, scope),
-                        expr(rng, Ty::Float, depth - 1, scope),
-                    ],
-                )
-                .trapping(),
-                _ => fill("Float({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-            }
+    }
+}
+
+fn str_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    let choice = if leaf { 0 } else { rng.below(8) };
+    match choice {
+        0 => Code::text(format!("\"{}\"", rng.pick(&["a", "", "x y", "\\n", "{{"]))),
+        1 => wrapped(rng, "\"<{{{}}}>\"", Ty::Int, depth, scope),
+        2 => wrapped(rng, "\"<{{{}}}>\"", Ty::Float, depth, scope),
+        // A string cannot hold a newline, so these holes are where the formatter has to find another layout.
+        3 => fill(
+            "\"<{{match {} {{ 0 => {}, _ => {} }}}}>\"",
+            vec![
+                expr(rng, Ty::Int, depth - 1, scope),
+                expr(rng, Ty::Int, depth - 1, scope),
+                expr(rng, Ty::Int, depth - 1, scope),
+            ],
+        ),
+        4 => wrapped(rng, "label({})", Ty::Rec, depth, scope),
+        // The backends share `render_debug`, so this catches a disagreement about the value that reaches it.
+        5 => fill(
+            "\"<{{{}}}|{{{}}}>\"",
+            vec![
+                expr(rng, Ty::Rec, depth - 1, scope),
+                expr(rng, Ty::Tag, depth - 1, scope),
+            ],
+        ),
+        6 => fill(
+            "\"<{{if {} {{ {} }} else {{ {} }}}}>\"",
+            vec![
+                expr(rng, Ty::Bool, depth - 1, scope),
+                expr(rng, Ty::Str, depth - 1, scope),
+                expr(rng, Ty::Str, depth - 1, scope),
+            ],
+        ),
+        _ => {
+            let shape = SHAPE[rng.below(SHAPE.len())];
+            wrapped(rng, "\"<{{{}}}>\"", shape, depth, scope)
         }
-        Ty::Bool => {
-            let choice = form(rng, leaf, 15, &[2, 6, 7, 8, 11, 14], scope);
-            match choice {
-                0 => Code::text(rng.pick(&["true", "false"])),
-                1 => fill(
-                    "({} {} {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        Code::text(rng.pick(&["<", "<=", ">", ">=", "==", "!="])),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                ),
-                2 => fill(
-                    "({} {} {})",
-                    vec![
-                        expr(rng, Ty::Float, depth - 1, scope),
-                        Code::text(rng.pick(&["<", "<=", ">", ">=", "==", "!="])),
-                        expr(rng, Ty::Float, depth - 1, scope),
-                    ],
-                ),
-                3 => fill("!{}", vec![expr(rng, Ty::Bool, depth - 1, scope)]),
-                4 => fill(
-                    "({} && {})",
-                    vec![
-                        expr(rng, Ty::Bool, depth - 1, scope),
-                        expr(rng, Ty::Bool, depth - 1, scope),
-                    ],
-                ),
-                5 => fill(
-                    "({} || {})",
-                    vec![
-                        expr(rng, Ty::Bool, depth - 1, scope),
-                        expr(rng, Ty::Bool, depth - 1, scope),
-                    ],
-                ),
-                6 => fill(
-                    "({} {} {})",
-                    vec![
-                        expr(rng, Ty::Rec, depth - 1, scope),
-                        Code::text(rng.pick(&["==", "!="])),
-                        expr(rng, Ty::Rec, depth - 1, scope),
-                    ],
-                ),
-                7 => fill(
-                    "({} {} {})",
-                    vec![
-                        expr(rng, Ty::Tag, depth - 1, scope),
-                        Code::text(rng.pick(&["==", "!="])),
-                        expr(rng, Ty::Tag, depth - 1, scope),
-                    ],
-                ),
-                8 => fill(
-                    "({} {} {})",
-                    vec![
-                        expr(rng, Ty::Ints, depth - 1, scope),
-                        Code::text(rng.pick(&["==", "!="])),
-                        expr(rng, Ty::Ints, depth - 1, scope),
-                    ],
-                ),
-                9..=11 => fill(
-                    "({} {} None)",
-                    vec![
-                        expr(
-                            rng,
-                            [Ty::PairOpt, Ty::IntOpt, Ty::NodeOpt][choice - 9],
-                            depth - 1,
-                            scope,
-                        ),
-                        Code::text(rng.pick(&["==", "!="])),
-                    ],
-                ),
-                _ => {
-                    let ty = [Ty::Pair, Ty::Node, Ty::Holder][choice - 12];
-                    fill(
-                        "({} {} {})",
-                        vec![
-                            expr(rng, ty, depth - 1, scope),
-                            Code::text(rng.pick(&["==", "!="])),
-                            expr(rng, ty, depth - 1, scope),
-                        ],
-                    )
-                }
-            }
-        }
-        Ty::Str => {
-            let choice = if leaf { 0 } else { rng.below(8) };
-            match choice {
-                0 => Code::text(format!("\"{}\"", rng.pick(&["a", "", "x y", "\\n", "{{"]))),
-                1 => fill("\"<{{{}}}>\"", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-                2 => fill("\"<{{{}}}>\"", vec![expr(rng, Ty::Float, depth - 1, scope)]),
-                // A string cannot hold a newline, so these holes are where the formatter has to find another layout.
-                3 => fill(
-                    "\"<{{match {} {{ 0 => {}, _ => {} }}}}>\"",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                ),
-                4 => fill("label({})", vec![expr(rng, Ty::Rec, depth - 1, scope)]),
-                // The backends share `render_debug`, so this catches a disagreement about the value that reaches it.
-                5 => fill(
-                    "\"<{{{}}}|{{{}}}>\"",
-                    vec![
-                        expr(rng, Ty::Rec, depth - 1, scope),
-                        expr(rng, Ty::Tag, depth - 1, scope),
-                    ],
-                ),
-                6 => fill(
-                    "\"<{{if {} {{ {} }} else {{ {} }}}}>\"",
-                    vec![
-                        expr(rng, Ty::Bool, depth - 1, scope),
-                        expr(rng, Ty::Str, depth - 1, scope),
-                        expr(rng, Ty::Str, depth - 1, scope),
-                    ],
-                ),
-                _ => {
-                    let shape = SHAPE[rng.below(SHAPE.len())];
-                    fill("\"<{{{}}}>\"", vec![expr(rng, shape, depth - 1, scope)])
-                }
-            }
-        }
-        Ty::Rec => {
-            if leaf {
-                return Code::text("P(a: 1, b: \"p\")");
-            }
+    }
+}
+
+fn rec_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    if leaf {
+        return Code::text("P(a: 1, b: \"p\")");
+    }
+    fill(
+        "P(a: {}, b: {})",
+        vec![
+            expr(rng, Ty::Int, depth - 1, scope),
+            expr(rng, Ty::Str, depth - 1, scope),
+        ],
+    )
+}
+
+fn tag_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    let choice = if leaf { 0 } else { rng.below(3) };
+    match choice {
+        0 => Code::text("E.Zero"),
+        1 => wrapped(rng, "E.One({})", Ty::Int, depth, scope),
+        _ => fill(
+            "E.Two({}, {})",
+            vec![
+                expr(rng, Ty::Int, depth - 1, scope),
+                expr(rng, Ty::Str, depth - 1, scope),
+            ],
+        ),
+    }
+}
+
+fn ints_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    let choice = if leaf { 0 } else { rng.below(3) };
+    match choice {
+        0 => Code::text("[1, 2, 3]"),
+        1 => binary(rng, "[{}, {}]", Ty::Int, depth, scope),
+        _ => {
+            let v = Code::local("v", Ty::Int);
             fill(
-                "P(a: {}, b: {})",
+                "{}.map(fn({}) {{ {} }})",
+                vec![expr(rng, Ty::Ints, depth - 1, scope), v.clone(), v],
+            )
+        }
+    }
+}
+
+// A bare `None` has no type of its own, so a leaf `Option` is a projection or a call that answers one.
+fn pair_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 6, &[4, 5], scope) {
+        0 => fill("tree({})", vec![small(rng)]),
+        1 => wrapped(rng, "tree({})", Ty::Int, depth, scope),
+        2 => fill(
+            "Pair(left: {}, right: {}, weight: {})",
+            vec![
+                optional(rng, Ty::PairOpt, depth - 1, scope),
+                optional(rng, Ty::PairOpt, depth - 1, scope),
+                expr(rng, Ty::Int, depth - 1, scope),
+            ],
+        ),
+        3 => {
+            let subject = expr(rng, Ty::PairOpt, depth - 1, scope);
+            let (q, inner) = bind(scope, Ty::Pair);
+            fill(
+                "match ({}) {{ Some({}) => {}, None => tree({}) }}",
                 vec![
-                    expr(rng, Ty::Int, depth - 1, scope),
-                    expr(rng, Ty::Str, depth - 1, scope),
+                    subject,
+                    q,
+                    expr(rng, Ty::Pair, depth - 1, &inner),
+                    small(rng),
                 ],
             )
         }
-        Ty::Tag => {
-            let choice = if leaf { 0 } else { rng.below(3) };
-            match choice {
-                0 => Code::text("E.Zero"),
-                1 => fill("E.One({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-                _ => fill(
-                    "E.Two({}, {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Str, depth - 1, scope),
-                    ],
-                ),
-            }
-        }
-        Ty::Ints => {
-            let choice = if leaf { 0 } else { rng.below(3) };
-            match choice {
-                0 => Code::text("[1, 2, 3]"),
-                1 => fill(
-                    "[{}, {}]",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                ),
-                _ => {
-                    let v = Code::local("v", Ty::Int);
-                    fill(
-                        "{}.map(fn({}) {{ {} }})",
-                        vec![expr(rng, Ty::Ints, depth - 1, scope), v.clone(), v],
-                    )
-                }
-            }
-        }
-        // A bare `None` has no type of its own, so a leaf `Option` is a projection or a call that answers one.
-        Ty::Pair => match form(rng, leaf, 6, &[4, 5], scope) {
-            0 => fill("tree({})", vec![small(rng)]),
-            1 => fill("tree({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-            2 => fill(
-                "Pair(left: {}, right: {}, weight: {})",
-                vec![
-                    optional(rng, Ty::PairOpt, depth - 1, scope),
-                    optional(rng, Ty::PairOpt, depth - 1, scope),
-                    expr(rng, Ty::Int, depth - 1, scope),
-                ],
-            ),
-            3 => {
-                let subject = expr(rng, Ty::PairOpt, depth - 1, scope);
-                let (q, inner) = bind(scope, Ty::Pair);
-                fill(
-                    "match ({}) {{ Some({}) => {}, None => tree({}) }}",
-                    vec![
-                        subject,
-                        q,
-                        expr(rng, Ty::Pair, depth - 1, &inner),
-                        small(rng),
-                    ],
-                )
-            }
-            4 => fill("unbox({})", vec![expr(rng, Ty::BoxPair, depth - 1, scope)]),
-            _ => fill("({}).item", vec![expr(rng, Ty::BoxPair, depth - 1, scope)]),
-        },
-        Ty::PairOpt => match form(rng, leaf, 6, &[], scope) {
-            0 => Code::text(rng.pick(&[
-                "tree(0).left",
-                "tree(1).right",
-                "tree(2).right",
-                "boxed(tree(0))",
-            ])),
-            1 => fill("({}).left", vec![expr(rng, Ty::Pair, depth - 1, scope)]),
-            2 => fill("({}).right", vec![expr(rng, Ty::Pair, depth - 1, scope)]),
-            3 => fill("Some({})", vec![expr(rng, Ty::Pair, depth - 1, scope)]),
-            4 => fill("boxed({})", vec![expr(rng, Ty::Pair, depth - 1, scope)]),
-            _ => {
-                let subject = expr(rng, Ty::PairOpt, depth - 1, scope);
-                let (q, inner) = bind(scope, Ty::Pair);
-                fill(
-                    "match ({}) {{ Some({}) => {}, None => None }}",
-                    vec![subject, q, expr(rng, Ty::PairOpt, depth - 1, &inner)],
-                )
-            }
-        },
-        Ty::Node => match form(rng, leaf, 6, &[3], scope) {
-            0 => match rng.below(3) {
-                0 => Code::text("Node.Leaf"),
-                1 => fill("Node.Tip({})", vec![small(rng)]),
-                _ => fill("node({})", vec![small(rng)]),
-            },
-            1 => fill("Node.Tip({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-            2 => fill(
-                "Node.Branch({}, {})",
-                vec![
-                    expr(rng, Ty::Node, depth - 1, scope),
-                    expr(rng, Ty::Node, depth - 1, scope),
-                ],
-            ),
-            3 => fill("({}).node", vec![expr(rng, Ty::Holder, depth - 1, scope)]),
-            4 => fill("node({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-            _ => {
-                let subject = expr(rng, Ty::Node, depth - 1, scope);
-                let (b, branch) = bind(scope, Ty::Node);
-                let branch = expr(rng, Ty::Node, depth - 1, &branch);
-                let (q, tip) = bind(scope, Ty::Int);
-                fill(
-                    "match ({}) {{ Branch({}, _) => {}, Tip({}) => Node.Tip({}), Leaf => {} }}",
-                    vec![
-                        subject,
-                        b,
-                        branch,
-                        q,
-                        expr(rng, Ty::Int, depth - 1, &tip),
-                        expr(rng, Ty::Node, depth - 1, scope),
-                    ],
-                )
-            }
-        },
-        Ty::NodeOpt => match form(rng, leaf, 3, &[], scope) {
-            0 => Code::text(rng.pick(&["hold(0).spare", "hold(2).spare"])),
-            1 => fill("Some({})", vec![expr(rng, Ty::Node, depth - 1, scope)]),
-            _ => fill("({}).spare", vec![expr(rng, Ty::Holder, depth - 1, scope)]),
-        },
-        Ty::IntOpt => match form(rng, leaf, 4, &[3], scope) {
-            0 => fill("number({})", vec![small(rng)]),
-            1 => fill("Some({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-            2 => fill("number({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-            _ => fill("({}).count", vec![expr(rng, Ty::Holder, depth - 1, scope)]),
-        },
-        Ty::Holder => match form(rng, leaf, 3, &[], scope) {
-            0 => fill("hold({})", vec![small(rng)]),
-            1 => fill(
-                "Holder(node: {}, spare: {}, count: {})",
-                vec![
-                    expr(rng, Ty::Node, depth - 1, scope),
-                    optional(rng, Ty::NodeOpt, depth - 1, scope),
-                    optional(rng, Ty::IntOpt, depth - 1, scope),
-                ],
-            ),
-            _ => fill("hold({})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-        },
-        Ty::BoxInt => match form(rng, leaf, 3, &[], scope) {
-            0 => fill("Box(item: {})", vec![small(rng)]),
-            1 => fill("Box(item: {})", vec![expr(rng, Ty::Int, depth - 1, scope)]),
-            _ => fill("rebox({})", vec![expr(rng, Ty::BoxInt, depth - 1, scope)]),
-        },
-        Ty::Duo => {
-            if leaf {
-                fill("Duo(first: {}, second: {})", vec![small(rng), small(rng)])
-            } else {
-                fill(
-                    "Duo(first: {}, second: {})",
-                    vec![
-                        expr(rng, Ty::Int, depth - 1, scope),
-                        expr(rng, Ty::Int, depth - 1, scope),
-                    ],
-                )
-            }
-        }
-        Ty::BoxPair => match form(rng, leaf, 3, &[], scope) {
-            0 => fill("Box(item: tree({}))", vec![small(rng)]),
-            1 => fill("Box(item: {})", vec![expr(rng, Ty::Pair, depth - 1, scope)]),
-            _ => fill("rebox({})", vec![expr(rng, Ty::BoxPair, depth - 1, scope)]),
-        },
+        4 => wrapped(rng, "unbox({})", Ty::BoxPair, depth, scope),
+        _ => wrapped(rng, "({}).item", Ty::BoxPair, depth, scope),
     }
+}
+
+fn pair_option_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 6, &[], scope) {
+        0 => Code::text(rng.pick(&[
+            "tree(0).left",
+            "tree(1).right",
+            "tree(2).right",
+            "boxed(tree(0))",
+        ])),
+        1 => wrapped(rng, "({}).left", Ty::Pair, depth, scope),
+        2 => wrapped(rng, "({}).right", Ty::Pair, depth, scope),
+        3 => wrapped(rng, "Some({})", Ty::Pair, depth, scope),
+        4 => wrapped(rng, "boxed({})", Ty::Pair, depth, scope),
+        _ => {
+            let subject = expr(rng, Ty::PairOpt, depth - 1, scope);
+            let (q, inner) = bind(scope, Ty::Pair);
+            fill(
+                "match ({}) {{ Some({}) => {}, None => None }}",
+                vec![subject, q, expr(rng, Ty::PairOpt, depth - 1, &inner)],
+            )
+        }
+    }
+}
+
+fn node_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 6, &[3], scope) {
+        0 => match rng.below(3) {
+            0 => Code::text("Node.Leaf"),
+            1 => fill("Node.Tip({})", vec![small(rng)]),
+            _ => fill("node({})", vec![small(rng)]),
+        },
+        1 => wrapped(rng, "Node.Tip({})", Ty::Int, depth, scope),
+        2 => binary(rng, "Node.Branch({}, {})", Ty::Node, depth, scope),
+        3 => wrapped(rng, "({}).node", Ty::Holder, depth, scope),
+        4 => wrapped(rng, "node({})", Ty::Int, depth, scope),
+        _ => {
+            let subject = expr(rng, Ty::Node, depth - 1, scope);
+            let (b, branch) = bind(scope, Ty::Node);
+            let branch = expr(rng, Ty::Node, depth - 1, &branch);
+            let (q, tip) = bind(scope, Ty::Int);
+            fill(
+                "match ({}) {{ Branch({}, _) => {}, Tip({}) => Node.Tip({}), Leaf => {} }}",
+                vec![
+                    subject,
+                    b,
+                    branch,
+                    q,
+                    expr(rng, Ty::Int, depth - 1, &tip),
+                    expr(rng, Ty::Node, depth - 1, scope),
+                ],
+            )
+        }
+    }
+}
+
+fn node_option_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 3, &[], scope) {
+        0 => Code::text(rng.pick(&["hold(0).spare", "hold(2).spare"])),
+        1 => wrapped(rng, "Some({})", Ty::Node, depth, scope),
+        _ => wrapped(rng, "({}).spare", Ty::Holder, depth, scope),
+    }
+}
+
+fn int_option_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 4, &[3], scope) {
+        0 => fill("number({})", vec![small(rng)]),
+        1 => wrapped(rng, "Some({})", Ty::Int, depth, scope),
+        2 => wrapped(rng, "number({})", Ty::Int, depth, scope),
+        _ => wrapped(rng, "({}).count", Ty::Holder, depth, scope),
+    }
+}
+
+fn holder_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 3, &[], scope) {
+        0 => fill("hold({})", vec![small(rng)]),
+        1 => fill(
+            "Holder(node: {}, spare: {}, count: {})",
+            vec![
+                expr(rng, Ty::Node, depth - 1, scope),
+                optional(rng, Ty::NodeOpt, depth - 1, scope),
+                optional(rng, Ty::IntOpt, depth - 1, scope),
+            ],
+        ),
+        _ => wrapped(rng, "hold({})", Ty::Int, depth, scope),
+    }
+}
+
+fn box_int_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 3, &[], scope) {
+        0 => fill("Box(item: {})", vec![small(rng)]),
+        1 => wrapped(rng, "Box(item: {})", Ty::Int, depth, scope),
+        _ => wrapped(rng, "rebox({})", Ty::BoxInt, depth, scope),
+    }
+}
+
+fn duo_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    if leaf {
+        fill("Duo(first: {}, second: {})", vec![small(rng), small(rng)])
+    } else {
+        binary(rng, "Duo(first: {}, second: {})", Ty::Int, depth, scope)
+    }
+}
+
+fn box_pair_expr(rng: &mut impl Choices, leaf: bool, depth: usize, scope: &Scope) -> Code {
+    match form(rng, leaf, 3, &[], scope) {
+        0 => fill("Box(item: tree({}))", vec![small(rng)]),
+        1 => wrapped(rng, "Box(item: {})", Ty::Pair, depth, scope),
+        _ => wrapped(rng, "rebox({})", Ty::BoxPair, depth, scope),
+    }
+}
+
+fn apply_closure(rng: &mut impl Choices, depth: usize, scope: &Scope) -> Code {
+    let n = Code::local("n", Ty::Int);
+    fill(
+        "apply({}, fn({}) {{ {} + {} }})",
+        vec![
+            expr(rng, Ty::Int, depth - 1, scope),
+            n.clone(),
+            n,
+            expr(rng, Ty::Int, depth - 1, scope),
+        ],
+    )
+    .trapping()
+}
+
+fn match_tag(rng: &mut impl Choices, depth: usize, scope: &Scope) -> Code {
+    let x = Code::local("x", Ty::Int);
+    fill(
+        "match {} {{ E.Zero => {}, E.One({}) => {}, E.Two({}, _) => {} }}",
+        vec![
+            expr(rng, Ty::Tag, depth - 1, scope),
+            expr(rng, Ty::Int, depth - 1, scope),
+            x.clone(),
+            x.clone(),
+            x.clone(),
+            x,
+        ],
+    )
+}
+
+fn match_node(rng: &mut impl Choices, depth: usize, scope: &Scope) -> Code {
+    let subject = expr(rng, Ty::Node, depth - 1, scope);
+    let leaf = expr(rng, Ty::Int, depth - 1, scope);
+    let (q, tip) = bind(scope, Ty::Int);
+    let tip = expr(rng, Ty::Int, depth - 1, &tip);
+    let (b, branch) = bind(scope, Ty::Node);
+    fill(
+        "match ({}) {{ Leaf => {}, Tip({}) => {}, Branch({}, _) => {} }}",
+        vec![
+            subject,
+            leaf,
+            q,
+            tip,
+            b,
+            expr(rng, Ty::Int, depth - 1, &branch),
+        ],
+    )
+}
+
+// Variants three deep, built and taken apart in one place.
+fn match_nested_option(rng: &mut impl Choices, depth: usize, scope: &Scope) -> Code {
+    let payload = expr(rng, Ty::Int, depth - 1, scope);
+    let (q, inner) = bind(scope, Ty::Int);
+    fill(
+        "match Some(Some(Some({}))) {{ Some(Some(Some({}))) => {}, _ => {} }}",
+        vec![
+            payload,
+            q,
+            expr(rng, Ty::Int, depth - 1, &inner),
+            expr(rng, Ty::Int, depth - 1, scope),
+        ],
+    )
+}
+
+fn match_holder(rng: &mut impl Choices, depth: usize, scope: &Scope) -> Code {
+    let subject = expr(rng, Ty::Holder, depth - 1, scope);
+    let (q, inner) = bind(scope, Ty::Int);
+    let deep = expr(rng, Ty::Int, depth - 1, &inner);
+    fill(
+        "match ({}) {{ Holder(node: Branch(Tip({}), _), ..) => {}, Holder(count: Some({}), ..) => {}, _ => {} }}",
+        vec![
+            subject,
+            q.clone(),
+            deep,
+            q.clone(),
+            q,
+            expr(rng, Ty::Int, depth - 1, scope),
+        ],
+    )
+}
+
+fn match_option(
+    rng: &mut impl Choices,
+    subject: Ty,
+    bound: Ty,
+    depth: usize,
+    scope: &Scope,
+) -> Code {
+    let subject = expr(rng, subject, depth - 1, scope);
+    let (q, inner) = bind(scope, bound);
+    fill(
+        "match ({}) {{ Some({}) => {}, None => {} }}",
+        vec![
+            subject,
+            q,
+            expr(rng, Ty::Int, depth - 1, &inner),
+            expr(rng, Ty::Int, depth - 1, scope),
+        ],
+    )
 }
 
 /// The generator's simplest value of `ty`: no name, no trap, no output.
@@ -978,183 +944,13 @@ pub(super) fn program(rng: &mut impl Choices) -> Vec<Piece> {
     let mut functions = 0;
     for _ in 0..(2 + rng.below(5)) {
         match rng.below(11) {
-            0 | 1 => {
-                let ty = ANY[rng.below(ANY.len())];
-                let name = format!("v{}", scope.names.len());
-                let value = expr(rng, ty, 2, &scope);
-                let code = fill_named(
-                    include_str!("../fixtures/embedded/templates/differential/program-01.wzi"),
-                    vec![value.clone()],
-                    &[("name", &Code::local(&name, ty))],
-                );
-                pieces.push(Piece {
-                    value: Some(value),
-                    ..Piece::statement_of(code, vec![(name.clone(), ty)], false)
-                });
-                scope.names.push((name, ty));
-            }
-            // A counted loop accumulating into a `var`, the shape both backends compile most differently.
-            2 => {
-                let name = format!("v{}", scope.names.len());
-                let bound = rng.below(4);
-                let added = expr(rng, Ty::Int, 1, &scope);
-                let code = fill_named(
-                    include_str!("../fixtures/embedded/templates/differential/program-02.wzi"),
-                    vec![added],
-                    &[
-                        ("name", &Code::local(&name, Ty::Int)),
-                        ("bound", &Code::text(bound.to_string())),
-                    ],
-                )
-                .trapping();
-                pieces.push(Piece::statement_of(
-                    code,
-                    vec![(name.clone(), Ty::Int)],
-                    false,
-                ));
-                scope.names.push((name, Ty::Int));
-            }
-            // An `inout` call on an unbound place, its argument generated first, so exclusivity holds by construction.
-            5 => {
-                let name = format!("v{}", scope.names.len());
-                let code = fill_named(
-                    include_str!("../fixtures/embedded/templates/differential/program-03.wzi"),
-                    vec![expr(rng, Ty::Int, 1, &scope), expr(rng, Ty::Int, 1, &scope)],
-                    &[("name", &Code::local(&name, Ty::Int))],
-                )
-                .trapping();
-                pieces.push(Piece::statement_of(
-                    code,
-                    vec![(name.clone(), Ty::Int)],
-                    false,
-                ));
-                scope.names.push((name, Ty::Int));
-            }
-            // A copy, mutated, with both printed: an ownership-threading VM may reuse a buffer the tree walker copies.
-            4 => {
-                let original = format!("v{}", scope.names.len());
-                let copy = format!("v{}", scope.names.len() + 1);
-                let code = fill_named(
-                    include_str!("../fixtures/embedded/templates/differential/program-04.wzi"),
-                    vec![expr(rng, Ty::Rec, 2, &scope), expr(rng, Ty::Int, 1, &scope)],
-                    &[
-                        ("original", &Code::local(&original, Ty::Rec)),
-                        ("copy", &Code::local(&copy, Ty::Rec)),
-                    ],
-                );
-                pieces.push(Piece::statement_of(
-                    code,
-                    vec![(original.clone(), Ty::Rec), (copy.clone(), Ty::Rec)],
-                    true,
-                ));
-                scope.names.push((original, Ty::Rec));
-                scope.names.push((copy, Ty::Rec));
-            }
-            // An `if` statement, so a branch not taken is compiled and not run.
-            3 => {
-                let code = fill(
-                    "    if {} {{\n        print({})\n    }} else {{\n        print({})\n    }}\n",
-                    vec![
-                        expr(rng, Ty::Bool, 2, &scope),
-                        expr(rng, Ty::Str, 2, &scope),
-                        expr(rng, Ty::Str, 2, &scope),
-                    ],
-                );
-                pieces.push(Piece::statement_of(code, Vec::new(), true));
-            }
-            // A loop rebuilding a shape each iteration, so projections land in registers the previous iteration used.
-            8 => {
-                let at = scope.names.len();
-                let (name, index, local) = (format!("v{at}"), format!("i{at}"), format!("w{at}"));
-                let ty = SHAPE[rng.below(SHAPE.len())];
-                let mut body = scope.clone();
-                body.names.push((index.clone(), Ty::Int));
-                let built = expr(rng, ty, 2, &body);
-                body.names.push((local.clone(), ty));
-                let then = expr(rng, Ty::Int, 2, &body);
-                let read = read_back(rng, ty, &local, then);
-                let bound = rng.below(4);
-                let code = fill_named(
-                    include_str!("../fixtures/embedded/templates/differential/program-06.wzi"),
-                    vec![built, read],
-                    &[
-                        ("name", &Code::local(&name, Ty::Int)),
-                        ("index", &Code::local(&index, Ty::Int)),
-                        ("local", &Code::local(&local, ty)),
-                        ("bound", &Code::text(bound.to_string())),
-                    ],
-                )
-                .trapping();
-                pieces.push(Piece::statement_of(
-                    code,
-                    vec![(name.clone(), Ty::Int)],
-                    false,
-                ));
-                scope.names.push((name, Ty::Int));
-            }
-            // Functions beside `main`, half kept to what native code calls directly, and a call from `main`.
-            9 | 10 => {
-                let name = format!("f{functions}");
-                functions += 1;
-                let direct = rng.below(2) == 0;
-                let shapes = if direct { DIRECT_SHAPE } else { SHAPE };
-                let (item, argument) = if rng.below(2) == 0 {
-                    let ty = shapes[rng.below(shapes.len())];
-                    let mut body = Scope {
-                        names: vec![("p".to_string(), Ty::Int)],
-                        direct,
-                    };
-                    let built = expr(rng, ty, 2, &body);
-                    body.names.push(("l".to_string(), ty));
-                    let start = expr(rng, Ty::Int, 2, &body);
-                    let start = read_back(rng, ty, "l", start);
-                    body.names.push(("i".to_string(), Ty::Int));
-                    let argument = expr(rng, Ty::Int, 2, &scope);
-                    let added = expr(rng, Ty::Int, 2, &body);
-                    let bound = rng.below(4);
-                    let item = fill_named(
-                        include_str!("../fixtures/embedded/templates/differential/program-07.wzi"),
-                        vec![built, start, added],
-                        &[
-                            ("name", &Code::function(&name)),
-                            ("param", &Code::local("p", Ty::Int)),
-                            ("local", &Code::local("l", ty)),
-                            ("total", &Code::local("t", Ty::Int)),
-                            ("index", &Code::local("i", Ty::Int)),
-                            ("bound", &Code::text(bound.to_string())),
-                        ],
-                    )
-                    .trapping();
-                    (item, argument)
-                } else {
-                    let ty = shapes[rng.below(shapes.len())];
-                    let body = Scope {
-                        names: vec![("p".to_string(), ty)],
-                        direct,
-                    };
-                    let argument = expr(rng, ty, 2, &scope);
-                    let item = fill_named(
-                        include_str!("../fixtures/embedded/templates/differential/program-08.wzi"),
-                        vec![expr(rng, Ty::Int, 3, &body)],
-                        &[
-                            ("name", &Code::function(&name)),
-                            ("param", &Code::local("p", ty)),
-                            ("ty", &Code::text(ty.name())),
-                        ],
-                    );
-                    (item, argument)
-                };
-                let mut call = fill(
-                    "    print(\"{{{}({})}}\")\n",
-                    vec![Code::function(&name), argument],
-                );
-                call.traps |= item.traps;
-                pieces.push(Piece {
-                    item: true,
-                    ..Piece::statement_of(item, Vec::new(), false)
-                });
-                pieces.push(Piece::statement_of(call, Vec::new(), true));
-            }
+            0 | 1 => bind_value(rng, &mut pieces, &mut scope),
+            2 => counted_loop(rng, &mut pieces, &mut scope),
+            5 => inout_call(rng, &mut pieces, &mut scope),
+            4 => mutated_copy(rng, &mut pieces, &mut scope),
+            3 => branch_statement(rng, &mut pieces, &mut scope),
+            8 => rebuilt_shape_loop(rng, &mut pieces, &mut scope),
+            9 | 10 => function_and_call(rng, &mut pieces, &mut scope, &mut functions),
             _ => pieces.push(Piece::statement_of(
                 print_any(rng, &scope.names),
                 Vec::new(),
@@ -1169,6 +965,215 @@ pub(super) fn program(rng: &mut impl Choices) -> Vec<Piece> {
         true,
     ));
     pieces
+}
+
+fn bind_value(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    let ty = ANY[rng.below(ANY.len())];
+    let name = format!("v{}", scope.names.len());
+    let value = expr(rng, ty, 2, scope);
+    let code = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/program-01.wzi"),
+        vec![value.clone()],
+        &[("name", &Code::local(&name, ty))],
+    );
+    pieces.push(Piece {
+        value: Some(value),
+        ..Piece::statement_of(code, vec![(name.clone(), ty)], false)
+    });
+    scope.names.push((name, ty));
+}
+
+// A counted loop accumulating into a `var`, the shape both backends compile most differently.
+fn counted_loop(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    let name = format!("v{}", scope.names.len());
+    let bound = rng.below(4);
+    let added = expr(rng, Ty::Int, 1, scope);
+    let code = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/program-02.wzi"),
+        vec![added],
+        &[
+            ("name", &Code::local(&name, Ty::Int)),
+            ("bound", &Code::text(bound.to_string())),
+        ],
+    )
+    .trapping();
+    pieces.push(Piece::statement_of(
+        code,
+        vec![(name.clone(), Ty::Int)],
+        false,
+    ));
+    scope.names.push((name, Ty::Int));
+}
+
+// An `inout` call on an unbound place, its argument generated first, so exclusivity holds by construction.
+fn inout_call(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    let name = format!("v{}", scope.names.len());
+    let code = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/program-03.wzi"),
+        vec![expr(rng, Ty::Int, 1, scope), expr(rng, Ty::Int, 1, scope)],
+        &[("name", &Code::local(&name, Ty::Int))],
+    )
+    .trapping();
+    pieces.push(Piece::statement_of(
+        code,
+        vec![(name.clone(), Ty::Int)],
+        false,
+    ));
+    scope.names.push((name, Ty::Int));
+}
+
+// A copy, mutated, with both printed: an ownership-threading VM may reuse a buffer the tree walker copies.
+fn mutated_copy(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    let original = format!("v{}", scope.names.len());
+    let copy = format!("v{}", scope.names.len() + 1);
+    let code = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/program-04.wzi"),
+        vec![expr(rng, Ty::Rec, 2, scope), expr(rng, Ty::Int, 1, scope)],
+        &[
+            ("original", &Code::local(&original, Ty::Rec)),
+            ("copy", &Code::local(&copy, Ty::Rec)),
+        ],
+    );
+    pieces.push(Piece::statement_of(
+        code,
+        vec![(original.clone(), Ty::Rec), (copy.clone(), Ty::Rec)],
+        true,
+    ));
+    scope.names.push((original, Ty::Rec));
+    scope.names.push((copy, Ty::Rec));
+}
+
+// An `if` statement, so a branch not taken is compiled and not run.
+fn branch_statement(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    let code = fill(
+        "    if {} {{\n        print({})\n    }} else {{\n        print({})\n    }}\n",
+        vec![
+            expr(rng, Ty::Bool, 2, scope),
+            expr(rng, Ty::Str, 2, scope),
+            expr(rng, Ty::Str, 2, scope),
+        ],
+    );
+    pieces.push(Piece::statement_of(code, Vec::new(), true));
+}
+
+// A loop rebuilding a shape each iteration, so projections land in registers the previous iteration used.
+fn rebuilt_shape_loop(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    let at = scope.names.len();
+    let (name, index, local) = (format!("v{at}"), format!("i{at}"), format!("w{at}"));
+    let ty = SHAPE[rng.below(SHAPE.len())];
+    let mut body = scope.clone();
+    body.names.push((index.clone(), Ty::Int));
+    let built = expr(rng, ty, 2, &body);
+    body.names.push((local.clone(), ty));
+    let then = expr(rng, Ty::Int, 2, &body);
+    let read = read_back(rng, ty, &local, then);
+    let bound = rng.below(4);
+    let code = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/program-06.wzi"),
+        vec![built, read],
+        &[
+            ("name", &Code::local(&name, Ty::Int)),
+            ("index", &Code::local(&index, Ty::Int)),
+            ("local", &Code::local(&local, ty)),
+            ("bound", &Code::text(bound.to_string())),
+        ],
+    )
+    .trapping();
+    pieces.push(Piece::statement_of(
+        code,
+        vec![(name.clone(), Ty::Int)],
+        false,
+    ));
+    scope.names.push((name, Ty::Int));
+}
+
+// Functions beside `main`, half kept to what native code calls directly, and a call from `main`.
+fn function_and_call(
+    rng: &mut impl Choices,
+    pieces: &mut Vec<Piece>,
+    scope: &mut Scope,
+    functions: &mut usize,
+) {
+    let name = format!("f{functions}");
+    *functions += 1;
+    let direct = rng.below(2) == 0;
+    let shapes = if direct { DIRECT_SHAPE } else { SHAPE };
+    let (item, argument) = if rng.below(2) == 0 {
+        looping_function(rng, &name, shapes, direct, scope)
+    } else {
+        plain_function(rng, &name, shapes, direct, scope)
+    };
+    let mut call = fill(
+        "    print(\"{{{}({})}}\")\n",
+        vec![Code::function(&name), argument],
+    );
+    call.traps |= item.traps;
+    pieces.push(Piece {
+        item: true,
+        ..Piece::statement_of(item, Vec::new(), false)
+    });
+    pieces.push(Piece::statement_of(call, Vec::new(), true));
+}
+
+fn looping_function(
+    rng: &mut impl Choices,
+    name: &str,
+    shapes: &[Ty],
+    direct: bool,
+    scope: &Scope,
+) -> (Code, Code) {
+    let ty = shapes[rng.below(shapes.len())];
+    let mut body = Scope {
+        names: vec![("p".to_string(), Ty::Int)],
+        direct,
+    };
+    let built = expr(rng, ty, 2, &body);
+    body.names.push(("l".to_string(), ty));
+    let start = expr(rng, Ty::Int, 2, &body);
+    let start = read_back(rng, ty, "l", start);
+    body.names.push(("i".to_string(), Ty::Int));
+    let argument = expr(rng, Ty::Int, 2, scope);
+    let added = expr(rng, Ty::Int, 2, &body);
+    let bound = rng.below(4);
+    let item = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/program-07.wzi"),
+        vec![built, start, added],
+        &[
+            ("name", &Code::function(name)),
+            ("param", &Code::local("p", Ty::Int)),
+            ("local", &Code::local("l", ty)),
+            ("total", &Code::local("t", Ty::Int)),
+            ("index", &Code::local("i", Ty::Int)),
+            ("bound", &Code::text(bound.to_string())),
+        ],
+    )
+    .trapping();
+    (item, argument)
+}
+
+fn plain_function(
+    rng: &mut impl Choices,
+    name: &str,
+    shapes: &[Ty],
+    direct: bool,
+    scope: &Scope,
+) -> (Code, Code) {
+    let ty = shapes[rng.below(shapes.len())];
+    let body = Scope {
+        names: vec![("p".to_string(), ty)],
+        direct,
+    };
+    let argument = expr(rng, ty, 2, scope);
+    let item = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/program-08.wzi"),
+        vec![expr(rng, Ty::Int, 3, &body)],
+        &[
+            ("name", &Code::function(name)),
+            ("param", &Code::local("p", ty)),
+            ("ty", &Code::text(ty.name())),
+        ],
+    );
+    (item, argument)
 }
 
 /// A program that parses and checks, or why not: the shrinker must reject a candidate that no longer compiles.
