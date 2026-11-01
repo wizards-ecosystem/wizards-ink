@@ -94,6 +94,10 @@ error[non-exhaustive]: this match is missing cases, for example: Empty
 
 Guarded arms don't count toward exhaustiveness (the compiler can't evaluate guards).
 
+Exhaustiveness looks at patterns, not at whether a type has values. A domain with no values, such as
+an empty `enum`, is matched by an arm like any other: the first `_` or `Ok(_)` over it is reachable and a second
+is not, and `Err(_)` alone on a `Result<Empty, E>` still reports `Ok(_)` as missing.
+
 Unreachable arms (already fully covered above) are compile errors rather than warnings, because dead
 patterns are bugs.
 

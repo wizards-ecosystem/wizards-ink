@@ -440,14 +440,13 @@ impl<'world> Context<'world> {
         budget.work(1)?;
         let domain = match ty {
             Ty::Bool => Domain::Finite(FiniteDomain::Bool),
-            Ty::Enum(id, _)
-                if self.world.enum_info(*id).opaque
-                    && self.world.enum_info(*id).module != self.module =>
-            {
-                Domain::Opaque
-            }
             Ty::Enum(id, _) => {
-                Domain::Finite(FiniteDomain::Enum(self.world.enum_info(*id).variants.len()))
+                let info = self.world.enum_info(*id);
+                if info.variants.is_empty() || (info.opaque && info.module != self.module) {
+                    Domain::Opaque
+                } else {
+                    Domain::Finite(FiniteDomain::Enum(info.variants.len()))
+                }
             }
             Ty::Int => Domain::Int(IntKind::I64),
             Ty::Fixed(kind) => Domain::Int(*kind),

@@ -1137,6 +1137,29 @@ fn guards_do_not_count_for_exhaustiveness() {
 }
 
 #[test]
+fn a_match_over_an_empty_enum_takes_an_arm_like_any_other() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/a_match_over_an_empty_enum_takes_an_arm_like_any_other-01.wzi"
+    ));
+    let codes = checked_codes(include_str!(
+        "fixtures/embedded/programs/check/a_match_over_an_empty_enum_takes_an_arm_like_any_other-02.wzi"
+    ));
+    assert_eq!(code_count(&codes, "unreachable-arm"), 2, "{codes:?}");
+    assert_code(
+        include_str!(
+            "fixtures/embedded/programs/check/a_match_over_an_empty_enum_takes_an_arm_like_any_other-03.wzi"
+        ),
+        "non-exhaustive",
+    );
+    assert_code(
+        include_str!(
+            "fixtures/embedded/programs/check/a_match_over_an_empty_enum_takes_an_arm_like_any_other-04.wzi"
+        ),
+        "empty-match",
+    );
+}
+
+#[test]
 fn an_unreachable_match_arm_is_refused() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/an_unreachable_match_arm_is_refused-01.wzi"),
