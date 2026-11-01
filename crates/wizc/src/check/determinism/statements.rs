@@ -147,9 +147,17 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let mut breaks = self.workspace.loop_breaks(work.state.loops);
-        self.join_continues(work)?;
+        let continues = self.workspace.loop_continues(work.state.loops);
+        let reached = !std::mem::replace(&mut work.diverged, turn.entry_diverged);
+        work.env = if reached {
+            self.workspace.env_merge(self.budget, work.env, continues)?
+        } else {
+            continues
+        };
         if iter.inout {
-            work.env = self.write_back_element(iter, iterable_value, work.env, work.module)?;
+            if reached || continues.is_some() {
+                work.env = self.write_back_element(iter, iterable_value, work.env, work.module)?;
+            }
             if breaks.is_some() {
                 breaks = self.write_back_element(iter, iterable_value, breaks, work.module)?;
             }
@@ -194,15 +202,15 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let breaks = self.workspace.loop_breaks(work.state.loops);
-        let continues = self.workspace.loop_continues(work.state.loops);
-        let head = self
-            .workspace
-            .env_merge(self.budget, work.env, turn.entry)?;
-        let head = self.workspace.env_merge(self.budget, head, continues)?;
+        let reached = !std::mem::replace(&mut work.diverged, turn.entry_diverged);
+        let head = self.loop_head(reached, turn, work)?;
         if self.loop_settled(turn, head, work)? {
-            work.env = self
-                .workspace
-                .env_merge(self.budget, work.env, after_condition)?;
+            work.env = if reached {
+                self.workspace
+                    .env_merge(self.budget, work.env, after_condition)?
+            } else {
+                after_condition
+            };
             return self.join_breaks(breaks, work);
         }
         self.while_turn(condition, body, turn.number + 1, work)
@@ -215,14 +223,13 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let breaks = self.workspace.loop_breaks(work.state.loops);
-        let continues = self.workspace.loop_continues(work.state.loops);
-        let head = self
-            .workspace
-            .env_merge(self.budget, work.env, turn.entry)?;
-        let head = self.workspace.env_merge(self.budget, head, continues)?;
+        let reached = !std::mem::replace(&mut work.diverged, turn.entry_diverged);
+        let head = self.loop_head(reached, turn, work)?;
         if self.loop_settled(turn, head, work)? {
-            if breaks.is_some() {
+            if self.workspace.loop_broke(work.state.loops) {
                 work.env = breaks;
+            } else {
+                work.diverged = true;
             }
             return Ok(());
         }
@@ -302,12 +309,20 @@ impl<'budget> Checker<'budget, '_> {
         work.expr(self.budget, condition)
     }
 
-    fn join_continues(&mut self, work: &mut Traversal<'budget>) -> Result<(), CompilerError> {
+    fn loop_head(
+        &mut self,
+        reached: bool,
+        turn: LoopTurn,
+        work: &Traversal<'budget>,
+    ) -> Result<EnvId, CompilerError> {
         let continues = self.workspace.loop_continues(work.state.loops);
-        if continues.is_some() {
-            work.env = self.workspace.env_merge(self.budget, work.env, continues)?;
-        }
-        Ok(())
+        let head = if reached {
+            self.workspace
+                .env_merge(self.budget, work.env, turn.entry)?
+        } else {
+            turn.entry
+        };
+        self.workspace.env_merge(self.budget, head, continues)
     }
 
     fn join_breaks(
@@ -485,6 +500,7 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn flow_mark(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
         LoopTurn {
             entry: work.env,
+            entry_diverged: work.diverged,
             number,
             facts: work.state.facts,
             diagnostics: self.workspace.diagnostic_log_len(),

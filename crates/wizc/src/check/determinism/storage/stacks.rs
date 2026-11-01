@@ -96,6 +96,7 @@ impl Workspace<'_> {
             .push_shallow(budget, || SiteStackNode {
                 site,
                 in_header: false,
+                broke: false,
                 breaks: None,
                 continues: None,
                 parent,
@@ -138,6 +139,7 @@ impl Workspace<'_> {
         if let Some(id) = self.exit_target(stack) {
             let merged = self.env_merge(budget, self.site_stacks.values[id].breaks, env)?;
             self.site_stacks.values[id].breaks = merged;
+            self.site_stacks.values[id].broke = true;
         }
         Ok(())
     }
@@ -159,6 +161,10 @@ impl Workspace<'_> {
         stack.and_then(|id| self.site_stacks.values[id].breaks)
     }
 
+    pub(in crate::check::determinism) fn loop_broke(&self, stack: SiteStackId) -> bool {
+        stack.is_some_and(|id| self.site_stacks.values[id].broke)
+    }
+
     pub(in crate::check::determinism) fn loop_continues(&self, stack: SiteStackId) -> EnvId {
         stack.and_then(|id| self.site_stacks.values[id].continues)
     }
@@ -166,6 +172,7 @@ impl Workspace<'_> {
     pub(in crate::check::determinism) fn loop_clear_exits(&mut self, stack: SiteStackId) {
         if let Some(id) = stack {
             let node = &mut self.site_stacks.values[id];
+            node.broke = false;
             node.breaks = None;
             node.continues = None;
         }

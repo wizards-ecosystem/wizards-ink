@@ -77,8 +77,8 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let receiver_value = self.variant_payload(work.value, self.option_variant("Some")?)?;
-        let before = work.env;
-        work.defer(self.budget, Frame::MaybeDone { before })?;
+        let (before, diverged) = (work.env, work.diverged);
+        work.defer(self.budget, Frame::MaybeDone { before, diverged })?;
         work.defer(self.budget, Frame::OptionalWrap)?;
         work.defer(
             self.budget,
@@ -437,6 +437,13 @@ impl<'budget> Checker<'budget, '_> {
             .workspace
             .return_frame_pop(self.budget, work.state.returns)?;
         work.state.returns = parent;
+        if work.diverged {
+            work.value = returned;
+            if returned_env.is_some() {
+                work.env = returned_env;
+            }
+            return Ok(());
+        }
         if returned_env.is_some() {
             work.env = self
                 .workspace

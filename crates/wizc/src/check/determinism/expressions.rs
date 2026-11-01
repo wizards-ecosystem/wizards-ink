@@ -20,13 +20,19 @@ impl<'budget> Checker<'budget, '_> {
                 work.value = self.workspace.value_unknown(self.budget)?;
             }
             ExprKind::Break => {
-                self.workspace
-                    .loop_add_break(self.budget, work.state.loops, work.env)?;
+                if !work.diverged {
+                    self.workspace
+                        .loop_add_break(self.budget, work.state.loops, work.env)?;
+                }
+                work.diverged = true;
                 work.value = None;
             }
             ExprKind::Continue => {
-                self.workspace
-                    .loop_add_continue(self.budget, work.state.loops, work.env)?;
+                if !work.diverged {
+                    self.workspace
+                        .loop_add_continue(self.budget, work.state.loops, work.env)?;
+                }
+                work.diverged = true;
                 work.value = None;
             }
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => work.value = None,
@@ -136,13 +142,16 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let reached = !std::mem::replace(&mut work.diverged, true);
         if work.state.returns.is_none() {
             return self.budget.poll();
         }
-        self.workspace
-            .return_frame_add(self.budget, work.state.returns, work.value)?;
-        self.workspace
-            .return_frame_add_env(self.budget, work.state.returns, work.env)?;
+        if reached {
+            self.workspace
+                .return_frame_add(self.budget, work.state.returns, work.value)?;
+            self.workspace
+                .return_frame_add_env(self.budget, work.state.returns, work.env)?;
+        }
         self.budget.poll()
     }
 
@@ -218,11 +227,13 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let original = work.env;
+        let diverged = work.diverged;
         work.defer(
             self.budget,
             Frame::IfThenDone {
                 else_branch,
                 original,
+                diverged,
             },
         )?;
         work.expr(self.budget, then_branch)
@@ -232,16 +243,19 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         else_branch: Option<ExprId>,
         original: EnvId,
+        diverged: bool,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let then_value = work.value;
         let then_env = work.env;
+        let then_diverged = std::mem::replace(&mut work.diverged, diverged);
         work.env = original;
         work.defer(
             self.budget,
             Frame::IfElseDone {
                 then_value,
                 then_env,
+                then_diverged,
             },
         )?;
         match else_branch {
@@ -254,12 +268,19 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         then_value: ValueId,
         then_env: EnvId,
+        then_diverged: bool,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        work.value = self
-            .workspace
-            .value_merge(self.budget, then_value, work.value)?;
-        work.env = self.workspace.env_merge(self.budget, then_env, work.env)?;
+        if work.diverged && !then_diverged {
+            work.value = then_value;
+            work.env = then_env;
+            work.diverged = false;
+        } else if !then_diverged || work.diverged {
+            work.value = self
+                .workspace
+                .value_merge(self.budget, then_value, work.value)?;
+            work.env = self.workspace.env_merge(self.budget, then_env, work.env)?;
+        }
         Ok(())
     }
 
@@ -271,18 +292,28 @@ impl<'budget> Checker<'budget, '_> {
         if state.arm == 0 {
             state.scrutinee = work.value;
             state.original = work.env;
-            state.merged = work.env;
+            state.entry_diverged = work.diverged;
         }
         let ExprKind::Match { arms, .. } = &self.ast(work.module).expr(state.expr).kind else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
         let Some(next) = arms.get(state.arm) else {
-            work.env = state.merged;
+            match state.merged {
+                Some(merged) => {
+                    work.env = merged;
+                    work.diverged = false;
+                }
+                None => {
+                    work.env = state.original;
+                    work.diverged = true;
+                }
+            }
             work.value = self.workspace.value_join_list(self.budget, state.values)?;
             return Ok(());
         };
         let (pat, guard, body) = (next.pat, next.guard, next.body);
         work.env = state.original;
+        work.diverged = state.entry_diverged;
         work.env = self.bind_pattern(
             work.module,
             pat,
@@ -309,9 +340,11 @@ impl<'budget> Checker<'budget, '_> {
         body: ExprId,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        state.original = self
-            .workspace
-            .env_merge(self.budget, state.original, work.env)?;
+        if !work.diverged {
+            state.original = self
+                .workspace
+                .env_merge(self.budget, state.original, work.env)?;
+        }
         self.enter_match_body(state, pat, body, work)
     }
 
@@ -320,12 +353,15 @@ impl<'budget> Checker<'budget, '_> {
         mut state: MatchState,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        state.values = self
-            .workspace
-            .value_list_push(self.budget, state.values, work.value)?;
-        state.merged = self
-            .workspace
-            .env_merge(self.budget, state.merged, work.env)?;
+        if !work.diverged {
+            state.values = self
+                .workspace
+                .value_list_push(self.budget, state.values, work.value)?;
+            state.merged = Some(match state.merged {
+                Some(merged) => self.workspace.env_merge(self.budget, merged, work.env)?,
+                None => work.env,
+            });
+        }
         work.defer(self.budget, Frame::MatchNext(state))
     }
 
@@ -515,6 +551,7 @@ impl<'budget> Checker<'budget, '_> {
                 arm: 0,
                 scrutinee: None,
                 original: None,
+                entry_diverged: false,
                 merged: None,
                 values: ValueListId::EMPTY,
             }),

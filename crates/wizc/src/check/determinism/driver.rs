@@ -16,6 +16,7 @@ pub(super) struct Caller {
     pub(super) module: ModuleId,
     pub(super) owner: TaskOwner,
     pub(super) env: EnvId,
+    pub(super) diverged: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -24,7 +25,8 @@ pub(super) struct MatchState {
     pub(super) arm: usize,
     pub(super) scrutinee: ValueId,
     pub(super) original: EnvId,
-    pub(super) merged: EnvId,
+    pub(super) entry_diverged: bool,
+    pub(super) merged: Option<EnvId>,
     pub(super) values: ValueListId,
 }
 
@@ -57,6 +59,7 @@ pub(super) struct CallArgs {
 #[derive(Clone, Copy)]
 pub(super) struct LoopTurn {
     pub(super) entry: EnvId,
+    pub(super) entry_diverged: bool,
     pub(super) number: u32,
     pub(super) facts: Option<ScopeFacts>,
     pub(super) diagnostics: usize,
@@ -87,6 +90,7 @@ pub(super) enum Frame<'key> {
     Maybe(ExprId),
     MaybeDone {
         before: EnvId,
+        diverged: bool,
     },
     SetUnit,
     SetUnknown,
@@ -116,10 +120,12 @@ pub(super) enum Frame<'key> {
     IfThenDone {
         else_branch: Option<ExprId>,
         original: EnvId,
+        diverged: bool,
     },
     IfElseDone {
         then_value: ValueId,
         then_env: EnvId,
+        then_diverged: bool,
     },
     MatchNext(MatchState),
     MatchGuardDone {
@@ -274,6 +280,7 @@ pub(super) struct Traversal<'pending> {
     pub(super) module: ModuleId,
     pub(super) owner: TaskOwner,
     pub(super) env: EnvId,
+    pub(super) diverged: bool,
     pub(super) state: WalkState,
     pub(super) value: ValueId,
     pub(super) actuals: ValueListId,
@@ -306,6 +313,7 @@ impl<'pending> Traversal<'pending> {
             module: std::mem::replace(&mut self.module, module),
             owner: std::mem::replace(&mut self.owner, owner),
             env: std::mem::replace(&mut self.env, env),
+            diverged: std::mem::replace(&mut self.diverged, false),
         }
     }
 
@@ -313,6 +321,7 @@ impl<'pending> Traversal<'pending> {
         self.module = caller.module;
         self.owner = caller.owner;
         self.env = caller.env;
+        self.diverged = caller.diverged;
     }
 }
 
@@ -331,6 +340,7 @@ impl<'budget> Checker<'budget, '_> {
             module,
             owner,
             env: *env,
+            diverged: false,
             state: *state,
             value: None,
             actuals: ValueListId::EMPTY,
@@ -365,12 +375,17 @@ impl<'budget> Checker<'budget, '_> {
         match frame {
             Frame::Expr(expr) => self.enter_expr(expr, work),
             Frame::Maybe(expr) => {
-                let before = work.env;
-                work.defer(self.budget, Frame::MaybeDone { before })?;
+                let (before, diverged) = (work.env, work.diverged);
+                work.defer(self.budget, Frame::MaybeDone { before, diverged })?;
                 work.expr(self.budget, expr)
             }
-            Frame::MaybeDone { before } => {
-                work.env = self.workspace.env_merge(self.budget, before, work.env)?;
+            Frame::MaybeDone { before, diverged } => {
+                work.env = if work.diverged && !diverged {
+                    before
+                } else {
+                    self.workspace.env_merge(self.budget, before, work.env)?
+                };
+                work.diverged = diverged;
                 Ok(())
             }
             Frame::SetUnit => {
@@ -394,11 +409,13 @@ impl<'budget> Checker<'budget, '_> {
             Frame::IfThenDone {
                 else_branch,
                 original,
-            } => self.finish_if_then(else_branch, original, work),
+                diverged,
+            } => self.finish_if_then(else_branch, original, diverged, work),
             Frame::IfElseDone {
                 then_value,
                 then_env,
-            } => self.finish_if_else(then_value, then_env, work),
+                then_diverged,
+            } => self.finish_if_else(then_value, then_env, then_diverged, work),
             Frame::MatchNext(state) => self.next_match_arm(state, work),
             Frame::MatchGuardDone { state, pat, body } => {
                 self.finish_match_guard(state, pat, body, work)

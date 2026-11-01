@@ -367,6 +367,7 @@ struct CaptureWrite {
 struct SiteStackNode {
     site: Site,
     in_header: bool,
+    broke: bool,
     breaks: EnvId,
     continues: EnvId,
     parent: SiteStackId,

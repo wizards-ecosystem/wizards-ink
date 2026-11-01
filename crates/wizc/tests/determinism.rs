@@ -1626,6 +1626,119 @@ fn main() {
 }
 
 #[test]
+fn a_diverged_branch_leaves_no_state_in_a_join() {
+    let accepted = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var i = 0
+        loop {
+            if i > 1 {
+                c = b
+                break
+            }
+            c.send(1)
+            i += 1
+        }
+        let t = spawn b.send(2)
+        t.join()
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let accepted_2 = r#"
+fn helper(a: Channel<Int>, d: Channel<Int>, n: Int) {
+    var c = a
+    if n > 0 {
+        c = d
+        return
+    }
+    c.send(1)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        helper(a, b, 1)
+        let t = spawn b.send(2)
+        t.join()
+    }
+}
+"#;
+    assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
+    let rejected = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var i = 0
+        loop {
+            if i > 1 {
+                c = b
+                break
+            }
+            i += 1
+        }
+        let t = spawn b.send(2)
+        c.send(1)
+        t.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+}
+
+#[test]
+fn a_match_joins_only_its_arms() {
+    let accepted = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let o: Int? = None
+        var c = a
+        match o {
+            Some(_) => {
+                c = b
+            }
+            None => {
+                c = b
+            }
+        }
+        let t = spawn c.send(1)
+        a.send(2)
+        t.join()
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let rejected = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let o: Int? = None
+        var c = a
+        match o {
+            Some(_) => {
+                c = b
+            }
+            None => {}
+        }
+        let t = spawn c.send(1)
+        a.send(2)
+        t.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"
