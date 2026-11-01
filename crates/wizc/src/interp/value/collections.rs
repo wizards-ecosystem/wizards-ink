@@ -67,19 +67,16 @@ impl WzMap {
     }
 
     pub fn insert(&mut self, key: MapKey, value: Value) -> Option<Value> {
-        match self.index.get(&key) {
-            Some(&at) => {
-                let entry = self.entries[at].as_mut().expect("an indexed entry is live");
-                let previous = std::mem::replace(&mut entry.1, value);
-                entry.0 = key;
-                Some(previous)
-            }
-            None => {
-                self.index.insert(key.clone(), self.entries.len());
-                self.entries.push(Some((key, value)));
-                self.live += 1;
-                None
-            }
+        if let Some(&at) = self.index.get(&key) {
+            let entry = self.entries[at].as_mut().expect("an indexed entry is live");
+            let previous = std::mem::replace(&mut entry.1, value);
+            entry.0 = key;
+            Some(previous)
+        } else {
+            self.index.insert(key.clone(), self.entries.len());
+            self.entries.push(Some((key, value)));
+            self.live += 1;
+            None
         }
     }
 

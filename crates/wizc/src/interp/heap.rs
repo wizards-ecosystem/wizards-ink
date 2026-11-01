@@ -666,7 +666,7 @@ impl<T: 'static> Heap<T> {
         }
         // SAFETY: the uniqueness check or replacement leaves this as the sole
         // handle to an initialized node confined to this thread.
-        unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) }
+        unsafe { &mut *(&raw mut (*self.ptr.as_ptr()).value).cast::<T>() }
     }
 
     pub(crate) fn is_unique(&self) -> bool {
@@ -706,8 +706,7 @@ impl<T: 'static> Heap<T> {
         // SAFETY: the final release leaves exclusive ownership of an initialized node.
         let drain = unsafe { this.ptr.as_ref().drain };
         // SAFETY: final ownership and thread confinement permit mutable payload access.
-        let value =
-            unsafe { &mut *(&mut (*this.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
+        let value = unsafe { &mut *(&raw mut (*this.ptr.as_ptr()).value).cast::<T>() };
         drain(value, work);
         retire(this.ptr);
     }
@@ -809,7 +808,7 @@ impl<T: 'static> Deref for Heap<T> {
         );
         // SAFETY: a positive count keeps the initialized value alive for this borrow;
         // an immortal payload is never written after publication or freed.
-        unsafe { &*(&(*self.ptr.as_ptr()).value as *const ManuallyDrop<T> as *const T) }
+        unsafe { &*(&raw const (*self.ptr.as_ptr()).value).cast::<T>() }
     }
 }
 
@@ -853,8 +852,7 @@ impl<T: 'static> Drop for Heap<T> {
         // SAFETY: the final release leaves exclusive ownership of an initialized node.
         let drain = unsafe { self.ptr.as_ref().drain };
         // SAFETY: final ownership and thread confinement permit mutable payload access.
-        let value =
-            unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
+        let value = unsafe { &mut *(&raw mut (*self.ptr.as_ptr()).value).cast::<T>() };
         let mut work = Vec::new();
         drain(value, &mut work);
         retire(self.ptr);
@@ -949,14 +947,15 @@ pub(super) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
 pub(super) fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
     let measured = tracking();
     engine(|engine| {
-        let (queue, orphaned) = match engine.orphaned.chunks.is_empty() {
-            false => (&mut engine.orphaned, true),
-            true => (
+        let (queue, orphaned) = if engine.orphaned.chunks.is_empty() {
+            (
                 engine
                     .active_task
                     .and_then(|task| engine.tasks.get_mut(&task))?,
                 false,
-            ),
+            )
+        } else {
+            (&mut engine.orphaned, true)
         };
         let chunk = queue.chunks.pop()?;
         queue.len -= chunk.len();
@@ -974,11 +973,12 @@ pub(super) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
     }
     let measured = tracking();
     let returned = engine(|engine| {
-        let Some(queue) = (match orphaned {
-            true => Some(&mut engine.orphaned),
-            false => engine
+        let Some(queue) = (if orphaned {
+            Some(&mut engine.orphaned)
+        } else {
+            engine
                 .active_task
-                .and_then(|task| engine.tasks.get_mut(&task)),
+                .and_then(|task| engine.tasks.get_mut(&task))
         }) else {
             return false;
         };
@@ -1163,7 +1163,7 @@ fn set_instrument(instrument: u8, on: bool) {
             instruments.get() | instrument
         } else {
             instruments.get() & !instrument
-        })
+        });
     });
 }
 
@@ -1218,35 +1218,7 @@ fn retire_taken<T: 'static>(ptr: NonNull<Node<T>>) {
         drop_value: drop_value::<T>,
         initialized: false,
     };
-    let measured = tracking();
-    let pooled = engine(|engine| {
-        engine.live -= 1;
-        let counters = &mut engine.counters;
-        if measured {
-            counters.logical_frees += 1;
-            counters.live -= 1;
-        }
-        let Some((_, frame)) = engine.active_frame.as_mut() else {
-            if measured {
-                counters.system_frees += 1;
-            }
-            return false;
-        };
-        if frame.put(TypeId::of::<T>(), block).is_ok() {
-            if measured {
-                counters.pooled += 1;
-                counters.peak_pooled = counters.peak_pooled.max(counters.pooled);
-            }
-            true
-        } else {
-            if measured {
-                counters.system_frees += 1;
-            }
-            false
-        }
-    })
-    .unwrap_or(false);
-    if !pooled {
+    if !offer_to_frame::<T>(block) {
         // SAFETY: the value was taken and the last handle owns this exact allocation.
         unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
     }
@@ -1259,35 +1231,7 @@ fn retire<T: 'static>(ptr: NonNull<Node<T>>) {
         drop_value: drop_value::<T>,
         initialized: true,
     };
-    let measured = tracking();
-    let pooled = engine(|engine| {
-        engine.live -= 1;
-        let counters = &mut engine.counters;
-        if measured {
-            counters.logical_frees += 1;
-            counters.live -= 1;
-        }
-        let Some((_, frame)) = engine.active_frame.as_mut() else {
-            if measured {
-                counters.system_frees += 1;
-            }
-            return false;
-        };
-        if frame.put(TypeId::of::<T>(), block).is_ok() {
-            if measured {
-                counters.pooled += 1;
-                counters.peak_pooled = counters.peak_pooled.max(counters.pooled);
-            }
-            true
-        } else {
-            if measured {
-                counters.system_frees += 1;
-            }
-            false
-        }
-    })
-    .unwrap_or(false);
-    if !pooled {
+    if !offer_to_frame::<T>(block) {
         // SAFETY: the last handle transferred exclusive ownership of this block;
         // its recorded flag and layout describe the allocation exactly.
         unsafe {
@@ -1317,7 +1261,7 @@ fn publish_literal(text: &str, candidate: UnpublishedNode<String>) -> Publicatio
                 // SAFETY: the candidate holds an initialized node, and once rooted
                 // its payload is never written or freed, so the key outlives the root.
                 let key: &'static str =
-                    unsafe { &*((*candidate.ptr.as_ptr()).value.as_str() as *const str) };
+                    unsafe { &*std::ptr::from_ref((*candidate.ptr.as_ptr()).value.as_str()) };
                 let rooted = Rooted(candidate.ptr);
                 root.insert(key, rooted);
                 Some(Publication::Published(rooted))
@@ -1365,6 +1309,38 @@ fn record_retain() {
         return;
     }
     let _ = engine(|engine| engine.counters.retains += 1);
+}
+
+#[inline]
+fn offer_to_frame<T: 'static>(block: FreeBlock) -> bool {
+    let measured = tracking();
+    engine(|engine| {
+        engine.live -= 1;
+        let counters = &mut engine.counters;
+        if measured {
+            counters.logical_frees += 1;
+            counters.live -= 1;
+        }
+        let Some((_, frame)) = engine.active_frame.as_mut() else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            return false;
+        };
+        if frame.put(TypeId::of::<T>(), block).is_ok() {
+            if measured {
+                counters.pooled += 1;
+                counters.peak_pooled = counters.peak_pooled.max(counters.pooled);
+            }
+            true
+        } else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            false
+        }
+    })
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

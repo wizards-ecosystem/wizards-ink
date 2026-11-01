@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use crate::ast::{Align, FmtKind, FormatSpec};
 use crate::check::types::{EnumId, StructId};
 use crate::check::world::World;
@@ -19,12 +21,16 @@ struct Rendering<'world, 'value> {
 }
 
 impl<'value> Rendering<'_, 'value> {
+    fn push_quoted(&mut self, text: &str) {
+        write!(self.text, "{text:?}").expect("a String accepts every write");
+    }
+
     fn render_key(&mut self, key: KeyRef<'value>) {
         let work = &mut self.work;
         match key.view() {
             KeyView::Int(value) => self.text.push_str(&value.to_string()),
             KeyView::Fixed(value) => self.text.push_str(&value.to_string()),
-            KeyView::Str(value) => self.text.push_str(&format!("{value:?}")),
+            KeyView::Str(value) => self.push_quoted(value),
             KeyView::Bytes(value) => self.text.push_str(&value.to_string()),
             KeyView::Bool(value) => self.text.push_str(&value.to_string()),
             KeyView::Tuple(items) => push_keys(work, "(", ")", key, items),
@@ -104,7 +110,7 @@ impl<'value> Rendering<'_, 'value> {
             Value::Raw(value) => self.text.push_str(&value.to_string()),
             Value::Bool(value) => self.text.push_str(&value.to_string()),
             Value::Unit => self.text.push_str("()"),
-            Value::Str(text) => self.text.push_str(&format!("{:?}", text.as_ref())),
+            Value::Str(text) => self.push_quoted(text.as_ref()),
             Value::Bytes(bytes) => self.text.push_str(&bytes.to_string()),
             Value::Tuple(elements) => push_values(work, "(", ")", elements),
             Value::List(elements) => push_values(work, "[", "]", elements),
@@ -155,13 +161,15 @@ impl<'value> Rendering<'_, 'value> {
                     Piece::Value(&payload[index])
                 });
             }
-            Value::Fn(value) => self.text.push_str(&format!(
-                "fn {}",
-                world.fn_info(world.fn_id(value.module, value.site)).name
-            )),
-            Value::Builtin(id) => self
-                .text
-                .push_str(&format!("fn {}", world.builtin(*id).name)),
+            Value::Fn(value) => {
+                self.text.push_str("fn ");
+                self.text
+                    .push_str(&world.fn_info(world.fn_id(value.module, value.site)).name);
+            }
+            Value::Builtin(id) => {
+                self.text.push_str("fn ");
+                self.text.push_str(world.builtin(*id).name);
+            }
             Value::StructCtor(id) => self.text.push_str(&world.struct_info(*id).name),
             Value::VariantCtor(id, variant) => self
                 .text

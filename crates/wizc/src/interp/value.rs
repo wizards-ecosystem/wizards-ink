@@ -714,7 +714,7 @@ impl Value {
                     window = None;
                 }
                 _ if window.is_none() => {
-                    value = value.selected_ref(std::slice::from_ref(projection))?
+                    value = value.selected_ref(std::slice::from_ref(projection))?;
                 }
                 _ => return None,
             }
@@ -906,7 +906,7 @@ impl Heap<Vec<Value>> {
 }
 
 pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static str> {
-    use BinOp::*;
+    use BinOp::{Add, Div, Mul, Rem, Sub};
 
     if b == 0.0 {
         match op {
@@ -1085,46 +1085,27 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             (Value::Str(left), Value::Str(right)) => left == right,
             (Value::Bytes(left), Value::Bytes(right)) => left == right,
             (Value::Tuple(left), Value::Tuple(right)) => {
-                left.len() == right.len() && {
-                    work.extend(left.iter().zip(right.iter()));
-                    true
-                }
+                pair_up(&mut work, left.iter(), right.iter())
             }
             (Value::List(left), Value::List(right)) => {
-                left.len() == right.len() && {
-                    work.extend(left.iter().zip(right.iter()));
-                    true
-                }
+                pair_up(&mut work, left.iter(), right.iter())
             }
             (Value::Deque(left), Value::Deque(right)) => {
-                left.len() == right.len() && {
-                    work.extend(left.iter().zip(right.iter()));
-                    true
-                }
+                pair_up(&mut work, left.iter(), right.iter())
             }
             // A heap's identity is the multiset it holds. Any one total order canonicalizes both
             // sides without changing whether they are equal, so `Desc` is not applied.
             (Value::Heap(left), Value::Heap(right)) => {
-                const CANONICAL: EnumId = EnumId(u32::MAX);
                 left.len() == right.len() && {
-                    let mut left: Vec<&Value> = left.iter().collect();
-                    let mut right: Vec<&Value> = right.iter().collect();
-                    left.sort_by(|a, b| compare_values(CANONICAL, a, b));
-                    right.sort_by(|a, b| compare_values(CANONICAL, a, b));
-                    work.extend(left.into_iter().zip(right));
+                    work.extend(
+                        canonical_order(left)
+                            .into_iter()
+                            .zip(canonical_order(right)),
+                    );
                     true
                 }
             }
-            (Value::Map(left), Value::Map(right)) => {
-                left.len() == right.len()
-                    && left.iter().all(|(key, value)| match right.get(key) {
-                        Some(other) => {
-                            work.push((value, other));
-                            true
-                        }
-                        None => false,
-                    })
-            }
+            (Value::Map(left), Value::Map(right)) => pair_up_entries(&mut work, left, right),
             (Value::Set(left), Value::Set(right)) => {
                 left.len() == right.len() && left.iter().all(|element| right.contains(element))
             }
@@ -1137,12 +1118,7 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
                     id: right_id,
                     fields: right_fields,
                 },
-            ) => {
-                left_id == right_id && left_fields.len() == right_fields.len() && {
-                    work.extend(left_fields.iter().zip(right_fields.iter()));
-                    true
-                }
-            }
+            ) => left_id == right_id && pair_up(&mut work, left_fields.iter(), right_fields.iter()),
             (
                 Value::Enum {
                     id: left_id,
@@ -1157,11 +1133,7 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             ) => {
                 left_id == right_id
                     && left_variant == right_variant
-                    && left_payload.len() == right_payload.len()
-                    && {
-                        work.extend(left_payload.iter().zip(right_payload.iter()));
-                        true
-                    }
+                    && pair_up(&mut work, left_payload.iter(), right_payload.iter())
             }
             _ => false,
         };
@@ -1307,14 +1279,16 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                 drained += 1;
                 match value {
                     Value::Str(_) | Value::Bytes(_) => {}
-                    Value::Tuple(values) => values.drain_into(work),
+                    Value::Tuple(values)
+                    | Value::Heap(values)
+                    | Value::Struct { fields: values, .. }
+                    | Value::Enum {
+                        payload: values, ..
+                    } => values.drain_into(work),
                     Value::List(list) => list.storage.drain_into(work),
                     Value::Map(map) => map.drain_into(work),
                     Value::Set(set) => set.drain_into(work),
                     Value::Deque(values) => values.drain_into(work),
-                    Value::Heap(values) => values.drain_into(work),
-                    Value::Struct { fields, .. } => fields.drain_into(work),
-                    Value::Enum { payload, .. } => payload.drain_into(work),
                     Value::Closure(closure) => closure.drain_into(work),
                     Value::Task(task) => task.drain_into(work),
                     Value::Chan(channel) => channel.drain_into(work),
@@ -1333,6 +1307,39 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
         }
     }
     drained
+}
+
+#[inline]
+fn pair_up<'value>(
+    work: &mut Vec<(&'value Value, &'value Value)>,
+    left: impl ExactSizeIterator<Item = &'value Value>,
+    right: impl ExactSizeIterator<Item = &'value Value>,
+) -> bool {
+    left.len() == right.len() && {
+        work.extend(left.zip(right));
+        true
+    }
+}
+
+fn canonical_order(values: &[Value]) -> Vec<&Value> {
+    const CANONICAL: EnumId = EnumId(u32::MAX);
+    let mut sorted: Vec<&Value> = values.iter().collect();
+    sorted.sort_by(|a, b| compare_values(CANONICAL, a, b));
+    sorted
+}
+
+fn pair_up_entries<'value>(
+    work: &mut Vec<(&'value Value, &'value Value)>,
+    left: &'value WzMap,
+    right: &'value WzMap,
+) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|(key, value)| {
+            right.get(key).is_some_and(|other| {
+                work.push((value, other));
+                true
+            })
+        })
 }
 
 #[cfg(test)]

@@ -44,47 +44,7 @@ impl Panic {
                 }
                 Step::Finish(failure) => {
                     let suppressed = values.split_off(values.len() - failure.suppressed.len());
-                    let mut value = json!({
-                        "kind": failure.cause.kind(),
-                        "message": failure.message,
-                        "module": failure.module.0,
-                        "span": span(failure.span),
-                        "stack": failure.stack.iter().map(|entry| json!({
-                            "name": entry.name,
-                            "module": entry.module.0,
-                            "span": span(entry.span),
-                        })).collect::<Vec<_>>(),
-                    });
-                    value["suppressed"] = Value::Array(suppressed);
-                    match &failure.cause {
-                        FailureCause::ResourceLimit(limit) => {
-                            value["budget"] = json!(crate::execution::ResourceLimit::BUDGET);
-                            value["limit"] = json!(limit.limit);
-                            value["attempted"] = json!(limit.attempted);
-                            value["task"] = json!({
-                                "slot": limit.task.slot(),
-                                "generation": limit.task.generation(),
-                            });
-                            value["callee"] = json!({
-                                "module": limit.callee.module.0,
-                                "name": limit.callee.name,
-                                "span": span(limit.callee.span),
-                            });
-                            value["site"] = match limit.site {
-                                FailureSite::Source { module, span: site } => json!({
-                                    "kind": "source",
-                                    "module": module.0,
-                                    "span": span(site),
-                                }),
-                                FailureSite::HostEntry => json!({ "kind": "host-entry" }),
-                            };
-                        }
-                        FailureCause::Termination(code) => value["code"] = json!(code),
-                        FailureCause::Panic
-                        | FailureCause::Deadlock
-                        | FailureCause::Cancellation => {}
-                    }
-                    values.push(value);
+                    values.push(failure_json(failure, suppressed));
                 }
             }
         }
@@ -94,6 +54,48 @@ impl Panic {
 
 fn span(span: Span) -> Value {
     json!({ "start": span.start, "end": span.end })
+}
+
+fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
+    let mut value = json!({
+        "kind": failure.cause.kind(),
+        "message": failure.message,
+        "module": failure.module.0,
+        "span": span(failure.span),
+        "stack": failure.stack.iter().map(|entry| json!({
+            "name": entry.name,
+            "module": entry.module.0,
+            "span": span(entry.span),
+        })).collect::<Vec<_>>(),
+    });
+    value["suppressed"] = Value::Array(suppressed);
+    match &failure.cause {
+        FailureCause::ResourceLimit(limit) => {
+            value["budget"] = json!(crate::execution::ResourceLimit::BUDGET);
+            value["limit"] = json!(limit.limit);
+            value["attempted"] = json!(limit.attempted);
+            value["task"] = json!({
+                "slot": limit.task.slot(),
+                "generation": limit.task.generation(),
+            });
+            value["callee"] = json!({
+                "module": limit.callee.module.0,
+                "name": limit.callee.name,
+                "span": span(limit.callee.span),
+            });
+            value["site"] = match limit.site {
+                FailureSite::Source { module, span: site } => json!({
+                    "kind": "source",
+                    "module": module.0,
+                    "span": span(site),
+                }),
+                FailureSite::HostEntry => json!({ "kind": "host-entry" }),
+            };
+        }
+        FailureCause::Termination(code) => value["code"] = json!(code),
+        FailureCause::Panic | FailureCause::Deadlock | FailureCause::Cancellation => {}
+    }
+    value
 }
 
 #[cfg(test)]

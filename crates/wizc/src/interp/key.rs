@@ -332,6 +332,7 @@ enum BuildSource<'value> {
     Node(&'value KeyArena, usize),
 }
 
+#[derive(Clone, Copy)]
 enum BuildShape {
     Tuple(usize),
     List(usize),
@@ -504,6 +505,11 @@ impl<'source> KeyBuild<'source> {
     }
 }
 
+enum CompareStep<'key_node> {
+    Nodes(&'key_node [KeyNode], usize, &'key_node [KeyNode], usize),
+    Lengths(usize, usize),
+}
+
 fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
     match node {
         KeyNode::Tuple(items)
@@ -572,98 +578,12 @@ fn compare_nodes(
     right: &[KeyNode],
     right_root: usize,
 ) -> Ordering {
-    enum Step<'key_node> {
-        Nodes(&'key_node [KeyNode], usize, &'key_node [KeyNode], usize),
-        Lengths(usize, usize),
-    }
-
-    fn sequence<'work>(
-        work: &mut Vec<Step<'work>>,
-        left: &'work [KeyNode],
-        left_items: &[usize],
-        right: &'work [KeyNode],
-        right_items: &[usize],
-    ) {
-        work.push(Step::Lengths(left_items.len(), right_items.len()));
-        for (&left_root, &right_root) in left_items.iter().zip(right_items).rev() {
-            work.push(Step::Nodes(left, left_root, right, right_root));
-        }
-    }
-
-    let mut work = vec![Step::Nodes(left, left_root, right, right_root)];
+    let mut work = vec![CompareStep::Nodes(left, left_root, right, right_root)];
     while let Some(step) = work.pop() {
         let ordering = match step {
-            Step::Lengths(left, right) => left.cmp(&right),
-            Step::Nodes(left, left_root, right, right_root) => {
-                let left_node = &left[left_root];
-                let right_node = &right[right_root];
-                let by_kind = kind(left_node).cmp(&kind(right_node));
-                if by_kind != Ordering::Equal {
-                    by_kind
-                } else {
-                    match (left_node, right_node) {
-                        (KeyNode::Int(left), KeyNode::Int(right)) => left.cmp(right),
-                        (KeyNode::Fixed(left), KeyNode::Fixed(right)) => left.compare(*right),
-                        (KeyNode::Str(left), KeyNode::Str(right)) => left.cmp(right),
-                        (KeyNode::Bytes(left), KeyNode::Bytes(right)) => left.cmp(right),
-                        (KeyNode::Bool(left), KeyNode::Bool(right)) => left.cmp(right),
-                        (KeyNode::Tuple(left_items), KeyNode::Tuple(right_items))
-                        | (KeyNode::List(left_items), KeyNode::List(right_items))
-                        | (KeyNode::Deque(left_items), KeyNode::Deque(right_items)) => {
-                            sequence(&mut work, left, left_items, right, right_items);
-                            Ordering::Equal
-                        }
-                        (
-                            KeyNode::Struct(left_id, left_fields),
-                            KeyNode::Struct(right_id, right_fields),
-                        ) => left_id.cmp(right_id).then_with(|| {
-                            sequence(&mut work, left, left_fields, right, right_fields);
-                            Ordering::Equal
-                        }),
-                        (
-                            KeyNode::Enum(left_id, left_variant, left_payload),
-                            KeyNode::Enum(right_id, right_variant, right_payload),
-                        ) => left_id
-                            .cmp(right_id)
-                            .then_with(|| left_variant.cmp(right_variant))
-                            .then_with(|| {
-                                sequence(&mut work, left, left_payload, right, right_payload);
-                                Ordering::Equal
-                            }),
-                        (
-                            KeyNode::Map {
-                                sorted: left_entries,
-                                ..
-                            },
-                            KeyNode::Map {
-                                sorted: right_entries,
-                                ..
-                            },
-                        ) => {
-                            work.push(Step::Lengths(left_entries.len(), right_entries.len()));
-                            for (&(left_key, left_value), &(right_key, right_value)) in
-                                left_entries.iter().zip(right_entries).rev()
-                            {
-                                work.push(Step::Nodes(left, left_value, right, right_value));
-                                work.push(Step::Nodes(left, left_key, right, right_key));
-                            }
-                            Ordering::Equal
-                        }
-                        (
-                            KeyNode::Set {
-                                sorted: left_items, ..
-                            },
-                            KeyNode::Set {
-                                sorted: right_items,
-                                ..
-                            },
-                        ) => {
-                            sequence(&mut work, left, left_items, right, right_items);
-                            Ordering::Equal
-                        }
-                        _ => unreachable!("equal key kinds have equal shapes"),
-                    }
-                }
+            CompareStep::Lengths(left, right) => left.cmp(&right),
+            CompareStep::Nodes(left, left_root, right, right_root) => {
+                compare_pair(&mut work, left, &left[left_root], right, &right[right_root])
             }
         };
         if ordering != Ordering::Equal {
@@ -677,6 +597,80 @@ fn hash_sequence<H: Hasher>(tag: u8, items: &[usize], work: &mut Vec<usize>, sta
     tag.hash(state);
     items.len().hash(state);
     work.extend(items.iter().rev());
+}
+
+fn compare_pair<'work>(
+    work: &mut Vec<CompareStep<'work>>,
+    left: &'work [KeyNode],
+    left_node: &KeyNode,
+    right: &'work [KeyNode],
+    right_node: &KeyNode,
+) -> Ordering {
+    let by_kind = kind(left_node).cmp(&kind(right_node));
+    if by_kind != Ordering::Equal {
+        return by_kind;
+    }
+    match (left_node, right_node) {
+        (KeyNode::Int(left), KeyNode::Int(right)) => left.cmp(right),
+        (KeyNode::Fixed(left), KeyNode::Fixed(right)) => left.compare(*right),
+        (KeyNode::Str(left), KeyNode::Str(right)) => left.cmp(right),
+        (KeyNode::Bytes(left), KeyNode::Bytes(right)) => left.cmp(right),
+        (KeyNode::Bool(left), KeyNode::Bool(right)) => left.cmp(right),
+        (KeyNode::Tuple(left_items), KeyNode::Tuple(right_items))
+        | (KeyNode::List(left_items), KeyNode::List(right_items))
+        | (KeyNode::Deque(left_items), KeyNode::Deque(right_items))
+        | (
+            KeyNode::Set {
+                sorted: left_items, ..
+            },
+            KeyNode::Set {
+                sorted: right_items,
+                ..
+            },
+        ) => {
+            push_sequence(work, left, left_items, right, right_items);
+            Ordering::Equal
+        }
+        (KeyNode::Struct(left_id, left_fields), KeyNode::Struct(right_id, right_fields)) => {
+            left_id.cmp(right_id).then_with(|| {
+                push_sequence(work, left, left_fields, right, right_fields);
+                Ordering::Equal
+            })
+        }
+        (
+            KeyNode::Enum(left_id, left_variant, left_payload),
+            KeyNode::Enum(right_id, right_variant, right_payload),
+        ) => left_id
+            .cmp(right_id)
+            .then_with(|| left_variant.cmp(right_variant))
+            .then_with(|| {
+                push_sequence(work, left, left_payload, right, right_payload);
+                Ordering::Equal
+            }),
+        (
+            KeyNode::Map {
+                sorted: left_entries,
+                ..
+            },
+            KeyNode::Map {
+                sorted: right_entries,
+                ..
+            },
+        ) => {
+            work.push(CompareStep::Lengths(
+                left_entries.len(),
+                right_entries.len(),
+            ));
+            for (&(left_key, left_value), &(right_key, right_value)) in
+                left_entries.iter().zip(right_entries).rev()
+            {
+                work.push(CompareStep::Nodes(left, left_value, right, right_value));
+                work.push(CompareStep::Nodes(left, left_key, right, right_key));
+            }
+            Ordering::Equal
+        }
+        _ => unreachable!("equal key kinds have equal shapes"),
+    }
 }
 
 fn kind(node: &KeyNode) -> u8 {
@@ -693,6 +687,19 @@ fn kind(node: &KeyNode) -> u8 {
         KeyNode::Set { .. } => 9,
         KeyNode::Fixed(_) => 10,
         KeyNode::Bytes(_) => 11,
+    }
+}
+
+fn push_sequence<'work>(
+    work: &mut Vec<CompareStep<'work>>,
+    left: &'work [KeyNode],
+    left_items: &[usize],
+    right: &'work [KeyNode],
+    right_items: &[usize],
+) {
+    work.push(CompareStep::Lengths(left_items.len(), right_items.len()));
+    for (&left_root, &right_root) in left_items.iter().zip(right_items).rev() {
+        work.push(CompareStep::Nodes(left, left_root, right, right_root));
     }
 }
 
