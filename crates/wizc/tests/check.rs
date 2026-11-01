@@ -1157,6 +1157,13 @@ fn assigning_to_a_marked_import_reports_nothing_further() {
 }
 
 #[test]
+fn a_format_spec_asks_nothing_of_an_unreached_value() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/a_format_spec_asks_nothing_of_an_unreached_value-01.wzi"
+    ));
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),

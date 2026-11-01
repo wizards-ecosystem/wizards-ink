@@ -1001,7 +1001,7 @@ impl Context<'_> {
         let is_int = matches!(ty, Ty::Int | Ty::Fixed(_));
         let is_float = matches!(ty, Ty::Float);
         let is_num = is_int || is_float;
-        if matches!(ty, Ty::Error) {
+        if matches!(ty, Ty::Error | Ty::Never) {
             return Ok(None);
         }
         let shown = display_prepaid_in(ty, self.world, self.budget)?;
