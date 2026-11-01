@@ -227,6 +227,11 @@ impl Patterns<'_, '_> {
 
         let uppercase = character(self.checker.budget, &name.text, 0)?
             .is_some_and(|first| first.is_ascii_uppercase());
+        if (uppercase || args.is_some())
+            && let Some(lookups) = self.checker.lookup_dependencies
+        {
+            lookups.pattern_name(self.checker.budget, self.checker.module_id, &name.text)?;
+        }
         let variants = if uppercase {
             self.checker
                 .world

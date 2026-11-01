@@ -18,6 +18,10 @@ pub(in crate::check) enum Lookup {
         module: ModuleId,
         name: String,
     },
+    PatternName {
+        module: ModuleId,
+        name: String,
+    },
     Qualifier {
         module: ModuleId,
         name: String,
@@ -67,6 +71,12 @@ impl Lookup {
                 let module = module_name(module)?;
                 owner
                     .create(|| StableLookup::Value { module, name })
+                    .into_inner()
+            }
+            Self::PatternName { module, name } => {
+                let module = module_name(module)?;
+                owner
+                    .create(|| StableLookup::PatternName { module, name })
                     .into_inner()
             }
             Self::Qualifier {
@@ -142,9 +152,9 @@ impl Lookup {
 impl Retirement for Lookup {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         match self {
-            Self::Value { name, .. } | Self::Receiver { name, .. } => {
-                retire::record(budget, [name])
-            }
+            Self::Value { name, .. }
+            | Self::PatternName { name, .. }
+            | Self::Receiver { name, .. } => retire::record(budget, [name]),
             Self::Qualifier { name, member, .. } => retire::record(budget, [name, member]),
             Self::Type { path, .. } | Self::Effect { path, .. } => retire::record(budget, [path]),
             Self::Interface(_) | Self::ConstantSignature(_) | Self::Suggestions { .. } => {
@@ -197,6 +207,23 @@ impl LookupRecorder {
         self.push(
             budget,
             owner.create(|| Lookup::Value { module, name }).into_inner(),
+        )
+    }
+
+    pub(in crate::check) fn pattern_name(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<(), CompilerError> {
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let name = owned_text(budget, name)?;
+        self.push(
+            budget,
+            owner
+                .create(|| Lookup::PatternName { module, name })
+                .into_inner(),
         )
     }
 
@@ -396,6 +423,10 @@ pub(super) enum StableLookup {
         module: String,
         name: String,
     },
+    PatternName {
+        module: String,
+        name: String,
+    },
     Qualifier {
         module: String,
         name: String,
@@ -433,6 +464,7 @@ impl StableLookup {
         let mut output = Outline::new(budget)?;
         let module_name = match self {
             Self::Value { module, .. }
+            | Self::PatternName { module, .. }
             | Self::Qualifier { module, .. }
             | Self::Receiver { module, .. }
             | Self::Type { module, .. }
@@ -458,6 +490,14 @@ impl StableLookup {
                 world,
                 keys,
                 module.expect("value module"),
+                name,
+            )?,
+            Self::PatternName { name, .. } => Self::pattern_name(
+                &mut output,
+                budget,
+                world,
+                keys,
+                module.expect("pattern module"),
                 name,
             )?,
             Self::Qualifier { name, member, .. } => {
@@ -622,6 +662,27 @@ impl StableLookup {
             None => output.scalar(budget, 0)?,
         }
         Ok(())
+    }
+
+    fn pattern_name(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<(), CompilerError> {
+        let variants = world.bare_variants(module, name);
+        output.scalar(
+            budget,
+            u64::try_from(variants.len()).map_err(|_| budget.overflow_error())?,
+        )?;
+        for (id, index) in &variants {
+            output.definition(budget, &keys.enums[id.0 as usize])?;
+            output.scalar(budget, u64::from(*index))?;
+        }
+        budget.lookup(name.len() as u64)?;
+        Self::type_fact(output, budget, keys, world.module(module).types.get(name))
     }
 
     fn type_fact(
@@ -927,6 +988,11 @@ impl StableLookup {
                 state.write_u8(7);
                 hash_text(budget, &mut state, module)?;
             }
+            Self::PatternName { module, name } => {
+                state.write_u8(8);
+                hash_text(budget, &mut state, module)?;
+                hash_text(budget, &mut state, name)?;
+            }
         }
         budget.poll()?;
         Ok(state.finish())
@@ -947,9 +1013,11 @@ impl StableLookup {
             Ok(true)
         };
         Ok(match (self, other) {
-            (Self::Value { module: a, name: b }, Self::Value { module: c, name: d }) => {
-                text_eq(budget, a, c)? && text_eq(budget, b, d)?
-            }
+            (Self::Value { module: a, name: b }, Self::Value { module: c, name: d })
+            | (
+                Self::PatternName { module: a, name: b },
+                Self::PatternName { module: c, name: d },
+            ) => text_eq(budget, a, c)? && text_eq(budget, b, d)?,
             (
                 Self::Qualifier {
                     module: a,
@@ -1004,6 +1072,10 @@ impl StableLookup {
                 module: owned_text(budget, module)?,
                 name: owned_text(budget, name)?,
             },
+            Self::PatternName { module, name } => Self::PatternName {
+                module: owned_text(budget, module)?,
+                name: owned_text(budget, name)?,
+            },
             Self::Qualifier {
                 module,
                 name,
@@ -1044,9 +1116,9 @@ impl StableLookup {
 impl Retirement for StableLookup {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         match self {
-            Self::Value { module, name } | Self::Receiver { module, name, .. } => {
-                retire::record(budget, [module, name])
-            }
+            Self::Value { module, name }
+            | Self::PatternName { module, name }
+            | Self::Receiver { module, name, .. } => retire::record(budget, [module, name]),
             Self::Qualifier {
                 module,
                 name,
