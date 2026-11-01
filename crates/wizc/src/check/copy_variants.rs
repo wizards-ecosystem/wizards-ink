@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::Budget;
 use crate::project::ModuleData;
 use crate::span::Span;
 
-use super::linear::{self, AnalysisResult, Drop};
+use super::linear::{self, Drop, ModuleOutput};
 use super::plan_walk::{
     Node, admits_plans, pop, push, user_module_id, user_module_index, walk, walk_body,
 };

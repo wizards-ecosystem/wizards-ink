@@ -30,7 +30,7 @@ impl Retirement for ObservedBinding {
 }
 
 impl Walk<'_> {
-    /// Records the state the first time evaluation reaches the observed offset.
+    /// A record of the state the first time evaluation reaches the observed offset.
     pub(super) fn observe_from(&mut self, at: u32) -> Result<()> {
         match self.observe {
             Some((offset, _)) if self.observed.is_none() && at >= offset => self.observe_state(),
@@ -38,7 +38,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Records the state on leaving the innermost block around the observed offset.
+    /// A record of the state on leaving the innermost block around the observed offset.
     pub(super) fn observe_within(&mut self, block: Span) -> Result<()> {
         match self.observe {
             Some((offset, _))
@@ -113,7 +113,7 @@ pub(crate) fn observe<'modules>(
         for (name, module) in modules {
             references.push(budget, name, module)?;
         }
-        let (output, observed) = analyze_observing(
+        let (module_plan, observed) = analyze_observing(
             budget,
             &checked.world,
             references.as_slice(),
@@ -122,7 +122,7 @@ pub(crate) fn observe<'modules>(
             Some(offset),
             None,
         )?;
-        retire::finish(budget, output, Ok(()))?;
+        retire::finish(budget, module_plan, Ok(()))?;
         Ok(observed)
     })();
     references.finish(budget, observed)

@@ -257,7 +257,7 @@ impl MovedPaths {
         Ok(false)
     }
 
-    /// Forgets every moved part at or below `path`, which a whole replacement restores.
+    /// The removal of every moved part at or below `path`, which a whole replacement restores.
     pub(super) fn remove_below(&mut self, budget: &dyn Budget, path: &[u32]) -> Result<()> {
         let mut index = 0;
         while index < self.entries.len() {
@@ -702,17 +702,17 @@ impl<K: PlanKey> PlanMap<K> {
         rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
         key: impl Fn(K) -> Result<K>,
     ) -> Result<Self> {
-        let mut output = Self::new(rebinding.budget)?;
+        let mut rebound = Self::new(rebinding.budget)?;
         for (old, drops) in &self.values {
             rebinding.budget.work(1)?;
             let key = key(*old)?;
             let values = rebinding.drop_plan(drops)?;
             let capacity = crate::compiler_control::logical_capacity_growth(0, values.len() as u64)
                 .ok_or_else(|| rebinding.budget.overflow_error())?;
-            output.set(rebinding.budget, key, DropList { values, capacity })?;
+            rebound.set(rebinding.budget, key, DropList { values, capacity })?;
         }
         rebinding.budget.poll()?;
-        Ok(output)
+        Ok(rebound)
     }
 
     fn merge(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
@@ -911,11 +911,11 @@ impl TempPlan {
         rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
     ) -> Result<Self> {
         let budget = rebinding.budget;
-        let mut output = Self::new(budget)?;
+        let mut rebound = Self::new(budget)?;
         reserve_map(
             budget,
-            &mut output.values,
-            &mut output.capacity,
+            &mut rebound.values,
+            &mut rebound.capacity,
             self.values.len(),
         )?;
         for (expr, slot) in &self.values {
@@ -925,26 +925,26 @@ impl TempPlan {
             budget.nodes(1)?;
             let pair = entry.create(|| (expr, *slot)).into_inner();
             budget.lookup(4)?;
-            if output.values.contains_key(&expr) {
+            if rebound.values.contains_key(&expr) {
                 return Err(budget.stop_error(CompilerError::Invalidated));
             }
             budget.poll()?;
-            output.values.insert(pair.0, pair.1);
+            rebound.values.insert(pair.0, pair.1);
         }
         for patch in &self.bodies {
             budget.work(1)?;
             let key = rebinding.expr(patch.key)?;
-            let index = output.start_body(budget, key)?;
+            let index = rebound.start_body(budget, key)?;
             for ty in &patch.slots {
                 budget.work(1)?;
-                output.bodies[index].push(budget, rebinding.ty(ty)?)?;
+                rebound.bodies[index].push(budget, rebinding.ty(ty)?)?;
             }
             for (capture, slot) in &patch.captures {
-                output.bodies[index].push_capture(budget, *capture, *slot)?;
+                rebound.bodies[index].push_capture(budget, *capture, *slot)?;
             }
         }
         budget.poll()?;
-        Ok(output)
+        Ok(rebound)
     }
 
     fn append(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {

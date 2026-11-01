@@ -6,7 +6,7 @@ fn closure_body_publication_is_total_and_rejects_partial_metadata() {
 
     let structural = CompilerControl::new(CompilerProfile::default());
     assert_eq!(
-        published_closure_body(&structural, &ModuleTables::default(), expr),
+        is_published_closure_body(&structural, &ModuleTables::default(), expr),
         Ok(false)
     );
     structural.try_publish().unwrap();
@@ -24,7 +24,10 @@ fn closure_body_publication_is_total_and_rejects_partial_metadata() {
         },
     );
     let valid = CompilerControl::new(CompilerProfile::default());
-    assert_eq!(published_closure_body(&valid, &published, expr), Ok(true));
+    assert_eq!(
+        is_published_closure_body(&valid, &published, expr),
+        Ok(true)
+    );
     valid.try_publish().unwrap();
 
     for tables in [
@@ -46,7 +49,7 @@ fn closure_body_publication_is_total_and_rejects_partial_metadata() {
     ] {
         let invalid = CompilerControl::new(CompilerProfile::default());
         assert_eq!(
-            published_closure_body(&invalid, &tables, expr),
+            is_published_closure_body(&invalid, &tables, expr),
             Err(CompilerError::Invalidated)
         );
         assert_eq!(invalid.poll(), Err(CompilerError::Invalidated));

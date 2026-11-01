@@ -6,7 +6,7 @@ use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_next, reserve_vec};
 
-use super::published_closure_body;
+use super::is_published_closure_body;
 use super::storage::{ModuleOutput, Result};
 
 struct Pending<T> {
@@ -71,12 +71,12 @@ impl Retirement for BodyTask {
     }
 }
 
-struct BodyContext<'world, 'output> {
+struct BodyContext<'world, 'plan> {
     world: &'world World,
     ast: &'world ast::Module,
     tables: &'world ModuleTables,
-    output: &'output mut ModuleOutput,
-    bodies: &'output mut Pending<BodyTask>,
+    module_plan: &'plan mut ModuleOutput,
+    bodies: &'plan mut Pending<BodyTask>,
     module: ModuleId,
 }
 
@@ -87,7 +87,7 @@ pub(super) fn allocate_temps(
     tables: &ModuleTables,
     module: ModuleId,
     roots: impl IntoIterator<Item = ExprId>,
-    output: &mut ModuleOutput,
+    module_plan: &mut ModuleOutput,
 ) -> Result<()> {
     let mut bodies = Pending::new(budget)?;
     for body in roots {
@@ -111,7 +111,7 @@ pub(super) fn allocate_temps(
             world,
             ast,
             tables,
-            output,
+            module_plan,
             bodies: &mut bodies,
             module,
         };
@@ -171,7 +171,7 @@ fn allocate_body_temps(
         .bodies
         .get(&info_key)
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-    let patch = context.output.temps.start_body(budget, info_key)?;
+    let patch = context.module_plan.temps.start_body(budget, info_key)?;
     let mut next_slot = info.slots;
     if let Some(parent) = spawned_from {
         allocate_entry_captures(budget, context, info_key, parent, patch, &mut next_slot)?;
@@ -184,14 +184,14 @@ fn allocate_body_temps(
         if let Some(ty) = context.tables.linear_exprs.get(&expr) {
             budget.lookup(4)?;
             let present = context.tables.linear_temps.contains_key(&expr)
-                || context.output.temps.get(budget, expr)?.is_some();
+                || context.module_plan.temps.get(budget, expr)?.is_some();
             if !present {
                 let slot = next_slot;
                 next_slot = next_slot
                     .checked_add(1)
                     .ok_or_else(|| budget.overflow_error())?;
                 context
-                    .output
+                    .module_plan
                     .temps
                     .insert(budget, patch, expr, slot, ty.copy_in(budget)?)?;
             }
@@ -201,7 +201,7 @@ fn allocate_body_temps(
     expressions.finish(budget)
 }
 
-/// Gives each linear capture of a spawned closure a slot of its body.
+/// The slot of its body for each linear capture of a spawned closure.
 fn allocate_entry_captures(
     budget: &dyn Budget,
     context: &mut BodyContext<'_, '_>,
@@ -223,7 +223,7 @@ fn allocate_entry_captures(
         let ty = match *source {
             crate::check::CaptureSource::Local(slot) => outer.slot_tys.get(slot as usize),
             crate::check::CaptureSource::Capture(outer_index) => context
-                .output
+                .module_plan
                 .temps
                 .entry_capture_ty(budget, parent, outer.slots, outer_index)?,
         };
@@ -242,8 +242,8 @@ fn allocate_entry_captures(
             .checked_add(1)
             .ok_or_else(|| budget.overflow_error())?;
         let ty = ty.copy_in(budget)?;
-        context.output.temps.bodies[patch].push(budget, ty)?;
-        context.output.temps.bodies[patch].push_capture(budget, capture, slot)?;
+        context.module_plan.temps.bodies[patch].push(budget, ty)?;
+        context.module_plan.temps.bodies[patch].push_capture(budget, capture, slot)?;
     }
     Ok(())
 }
@@ -346,7 +346,7 @@ fn schedule_body(
     spawned_from: Option<ExprId>,
 ) -> Result<()> {
     let (tables, module) = (context.tables, context.module);
-    if published_closure_body(budget, tables, key)? {
+    if is_published_closure_body(budget, tables, key)? {
         context.bodies.push(budget, || BodyTask {
             module,
             key,

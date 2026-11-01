@@ -589,8 +589,8 @@ impl<'budget> Walk<'budget> {
                 }
                 Ok(false)
             }
-            Ty::Tuple(elems) => {
-                for (index, element) in elems.iter().enumerate() {
+            Ty::Tuple(elements) => {
+                for (index, element) in elements.iter().enumerate() {
                     let element = element.copy_in(self.budget)?;
                     self.push_part(pending, capacity, part, Some(index), element)?;
                 }

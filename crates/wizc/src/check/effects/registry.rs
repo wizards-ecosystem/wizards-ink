@@ -189,7 +189,7 @@ impl Effects {
         )
     }
 
-    /// Declares a standard effect and its namespace ancestors.
+    /// The declaration of a standard effect and its namespace ancestors.
     pub fn declare(&mut self, path: &str) -> EffectId {
         ordinary(self.declare_for(&Ordinary, path, None))
             .expect("standard declarations accept repeated paths")

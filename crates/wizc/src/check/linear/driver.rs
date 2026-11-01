@@ -393,7 +393,7 @@ impl<'budget> Walk<'budget> {
         for (index, arg) in args.iter().enumerate() {
             self.budget.work(1)?;
             if self.argument_reads(expr, index)? {
-                if self.read_loan(arg.value)? {
+                if self.is_read_loan(arg.value)? {
                     work.push(|| Frame::EndReadLoan)?;
                 } else {
                     work.push(|| Frame::Discard(arg.value, span))?;
@@ -415,7 +415,7 @@ impl<'budget> Walk<'budget> {
             let usage = if arg.by_ref {
                 Use::Place
             } else if self.argument_reads(expr, index)? {
-                if self.read_loan(arg.value)? {
+                if self.is_read_loan(arg.value)? {
                     work.push(|| Frame::ReadLoan(arg.value))?;
                 }
                 Use::Borrow
@@ -436,7 +436,7 @@ impl<'budget> Walk<'budget> {
         work: &mut Work<'budget>,
     ) -> Result<()> {
         work.push(|| Frame::Writebacks(expr))?;
-        if self.receiver_reads(expr)? && self.read_loan(base)? {
+        if self.receiver_reads(expr)? && self.is_read_loan(base)? {
             work.push(|| Frame::EndReadLoan)?;
         } else if self.receiver_borrows(expr)? || self.receiver_reads(expr)? {
             let span = self.expr_span(expr)?;

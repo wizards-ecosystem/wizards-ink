@@ -705,7 +705,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
                 span: entry.span,
             },
             copied,
-            crate::check::linear::AnalysisResult::rebound,
+            crate::check::linear::ModuleOutput::rebound,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;

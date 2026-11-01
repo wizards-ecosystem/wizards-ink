@@ -16,7 +16,7 @@ use super::{
     identity, outline, rebind,
 };
 
-pub(super) type StoredLinear = StoredAnalysis<linear::AnalysisResult>;
+pub(super) type StoredLinear = StoredAnalysis<linear::ModuleOutput>;
 pub(super) type StoredReach = StoredAnalysis<ReachResult>;
 
 pub(in crate::check) struct ShapeFormula {
@@ -749,8 +749,8 @@ impl<'world> AnalysisPass<'world> {
         &mut self,
         budget: &dyn Budget,
         definition: Definition,
-        check: impl FnOnce() -> Result<linear::AnalysisResult, CompilerError>,
-    ) -> Result<linear::AnalysisResult, CompilerError> {
+        check: impl FnOnce() -> Result<linear::ModuleOutput, CompilerError>,
+    ) -> Result<linear::ModuleOutput, CompilerError> {
         let AnalysisSite {
             position,
             previous,
@@ -760,7 +760,7 @@ impl<'world> AnalysisPass<'world> {
             budget,
             site,
             previous.and_then(|previous| previous.linearity.as_ref()),
-            linear::AnalysisResult::rebound,
+            linear::ModuleOutput::rebound,
             &AnalysisCounters {
                 reuses: &self.counters.linearity_reuses,
                 executions: &self.counters.linearity_executions,
@@ -853,7 +853,7 @@ impl<R> Retirement for Arc<StoredAnalysis<R>> {
     }
 }
 
-impl Retirement for Arc<linear::AnalysisResult> {
+impl Retirement for Arc<linear::ModuleOutput> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
     }

@@ -99,7 +99,7 @@ pub(super) fn has_hole(
     Ok(false)
 }
 
-/// Holds each implementation's inferred authority under its requirement's ceiling, where the conformance is declared.
+/// Each implementation's inferred authority held under its requirement's ceiling, where the conformance is declared.
 pub(super) fn ceilings(
     budget: &dyn Budget,
     world: &World,

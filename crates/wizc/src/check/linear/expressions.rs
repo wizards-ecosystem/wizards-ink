@@ -4,7 +4,7 @@ use crate::span::Span;
 
 use super::driver::{BlockState, ClosureState, Frame, Use, Work};
 use super::storage::{Path, Result, State};
-use super::{Flow, PlaceRoot, Walk, owned_vec, published_closure_body};
+use super::{Flow, PlaceRoot, Walk, is_published_closure_body, owned_vec};
 
 impl<'budget> Walk<'budget> {
     pub(super) fn start_expr(
@@ -192,7 +192,7 @@ impl<'budget> Walk<'budget> {
             }
             Use::Place
         } else if self.receiver_reads(expr)? {
-            if self.read_loan(base)? {
+            if self.is_read_loan(base)? {
                 work.push(|| Frame::ReadLoan(base))?;
             }
             Use::Borrow
@@ -305,7 +305,7 @@ impl<'budget> Walk<'budget> {
         span: Span,
         work: &mut Work<'budget>,
     ) -> Result<()> {
-        if !published_closure_body(self.budget, self.tables, expr)? {
+        if !is_published_closure_body(self.budget, self.tables, expr)? {
             return Ok(());
         }
         let spawned = std::mem::replace(&mut self.in_spawn, false);

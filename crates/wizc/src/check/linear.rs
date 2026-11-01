@@ -15,7 +15,7 @@ mod statements;
 mod storage;
 
 pub(crate) use observation::{ObservedBinding, ObservedOwnership, observe, retire_observation};
-pub(super) use storage::ModuleOutput as AnalysisResult;
+pub(super) use storage::ModuleOutput;
 
 use std::collections::HashMap;
 
@@ -32,7 +32,7 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
 use publish::publish;
-use storage::{ModuleOutput, PlanMap, Result, State, TempPlan};
+use storage::{PlanMap, Result, State, TempPlan};
 
 /// What every scope exit cleans, keyed by the expression that leaves it.
 pub type Drops = HashMap<Span, Vec<Drop>>;
@@ -136,7 +136,7 @@ impl<'budget> Walk<'budget> {
         module: ModuleId,
         ast: &'budget ast::Module,
         tables: &'budget ModuleTables,
-        output: &'budget mut ModuleOutput,
+        module_plan: &'budget mut ModuleOutput,
     ) -> Result<Self> {
         let ModuleOutput {
             temps,
@@ -145,7 +145,7 @@ impl<'budget> Walk<'budget> {
             unwind_drops,
             pre_call_drops,
             writeback_drops,
-        } = output;
+        } = module_plan;
         Ok(Self {
             budget,
             world,
@@ -384,7 +384,7 @@ impl<'budget> Walk<'budget> {
     }
 }
 
-/// Plans a function's body and parameter defaults as if every type parameter had `Copy`.
+/// The plan of a function's body and parameter defaults as if every type parameter had `Copy`.
 pub(super) fn analyze_assuming_copy(
     budget: &dyn Budget,
     world: &World,
@@ -392,9 +392,9 @@ pub(super) fn analyze_assuming_copy(
     tables: &[ModuleTables],
     function: FnId,
     bounds: &[TraitSet],
-) -> Result<AnalysisResult> {
+) -> Result<ModuleOutput> {
     let definition = Definition::Function(function);
-    let (output, _) = analyze_observing(
+    let (module_plan, _) = analyze_observing(
         budget,
         world,
         modules,
@@ -403,7 +403,7 @@ pub(super) fn analyze_assuming_copy(
         None,
         Some(bounds),
     )?;
-    Ok(output)
+    Ok(module_plan)
 }
 
 /// The check of every function and test body, which exposes no partial table update.
@@ -419,40 +419,46 @@ pub(super) fn check(
     if tables.len() != modules.len() || tables.len() != table_storage.len() {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
-    let mut output = owned_vec(budget)?;
-    let mut output_capacity = 0;
-    reserve_vec(budget, &mut output, &mut output_capacity, tables.len())?;
+    let mut plans = owned_vec(budget)?;
+    let mut plans_capacity = 0;
+    reserve_vec(budget, &mut plans, &mut plans_capacity, tables.len())?;
     for _ in tables.iter() {
         budget.work(1)?;
         budget.nodes(1)?;
-        output.push(ModuleOutput::new(budget)?);
+        plans.push(ModuleOutput::new(budget)?);
     }
 
     for index in 0..world.fns.len() {
         budget.work(1)?;
         let info = &world.fns[index];
-        let module = table_index(budget, info.module, tables.len())?;
+        let module = required_table_index(budget, info.module, tables.len())?;
         let id = FnId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
         let definition = Definition::Function(id);
         let check = || analyze_definition(budget, world, modules, tables, definition);
-        let result = match &mut pass {
-            Some(pass) => pass.linearity_body(budget, definition, check)?,
-            None => check()?,
-        };
-        output[module].append(budget, result)?;
+        analyze_into(budget, &mut pass, definition, check, &mut plans[module])?;
     }
     for (index, info) in world.tests.iter().enumerate() {
         budget.work(1)?;
-        let module = table_index(budget, info.module, tables.len())?;
+        let module = required_table_index(budget, info.module, tables.len())?;
         let definition = Definition::Test(index);
         let check = || analyze_definition(budget, world, modules, tables, definition);
-        let result = match &mut pass {
-            Some(pass) => pass.linearity_body(budget, definition, check)?,
-            None => check()?,
-        };
-        output[module].append(budget, result)?;
+        analyze_into(budget, &mut pass, definition, check, &mut plans[module])?;
     }
-    publish(budget, tables, table_storage, output)
+    publish(budget, tables, table_storage, plans)
+}
+
+fn analyze_into(
+    budget: &dyn Budget,
+    pass: &mut Option<&mut crate::check::definitions::globals::AnalysisPass<'_>>,
+    definition: Definition,
+    check: impl FnOnce() -> Result<ModuleOutput>,
+    plan: &mut ModuleOutput,
+) -> Result<()> {
+    let result = match pass {
+        Some(pass) => pass.linearity_body(budget, definition, check)?,
+        None => check()?,
+    };
+    plan.append(budget, result)
 }
 
 pub(super) fn analyze_definition(
@@ -461,9 +467,10 @@ pub(super) fn analyze_definition(
     modules: &[(String, &ast::Module)],
     tables: &[ModuleTables],
     definition: Definition,
-) -> Result<AnalysisResult> {
-    let (output, _) = analyze_observing(budget, world, modules, tables, definition, None, None)?;
-    Ok(output)
+) -> Result<ModuleOutput> {
+    let (module_plan, _) =
+        analyze_observing(budget, world, modules, tables, definition, None, None)?;
+    Ok(module_plan)
 }
 
 fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
@@ -479,7 +486,7 @@ fn analyze_observing(
     definition: Definition,
     observe: Option<u32>,
     assumed: Option<&[TraitSet]>,
-) -> Result<(AnalysisResult, Option<Vec<ObservedBinding>>)> {
+) -> Result<(ModuleOutput, Option<Vec<ObservedBinding>>)> {
     let context = AnalysisContext {
         world,
         modules,
@@ -487,83 +494,86 @@ fn analyze_observing(
         assumed,
     };
     budget.nodes(1)?;
-    let mut output = ModuleOutput::new(budget)?;
-    let mut observed = None;
-    if let Definition::Function(id) = definition {
-        budget.lookup(4)?;
-        let info = world
-            .fns
-            .get(id.0 as usize)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let index = table_index(budget, info.module, tables.len())?;
-        let ast = module_ast(budget, modules, info.module)?;
-        if assumed.is_none() {
+    let mut module_plan = ModuleOutput::new(budget)?;
+    let observed = match definition {
+        Definition::Function(id) => {
+            budget.lookup(4)?;
+            let info = world
+                .fns
+                .get(id.0 as usize)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let index = required_table_index(budget, info.module, tables.len())?;
+            let ast = required_module_ast(budget, modules, info.module)?;
+            if assumed.is_none() {
+                collect::allocate_temps(
+                    budget,
+                    world,
+                    ast,
+                    &tables[index],
+                    info.module,
+                    std::iter::once(info.body)
+                        .chain(info.params.iter().filter_map(|param| param.default)),
+                    &mut module_plan,
+                )?;
+            }
+            let observed = analyze_body(
+                budget,
+                &context,
+                &mut module_plan,
+                info.module,
+                Some(id),
+                info.body,
+                observe,
+            )?;
+            for param in &info.params {
+                budget.work(1)?;
+                if let Some(default) = param.default {
+                    analyze_body(
+                        budget,
+                        &context,
+                        &mut module_plan,
+                        info.module,
+                        None,
+                        default,
+                        None,
+                    )?;
+                }
+            }
+            observed
+        }
+        Definition::Test(index) => {
+            budget.lookup(4)?;
+            let info = world
+                .tests
+                .get(index)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let index = required_table_index(budget, info.module, tables.len())?;
+            let ast = required_module_ast(budget, modules, info.module)?;
             collect::allocate_temps(
                 budget,
                 world,
                 ast,
                 &tables[index],
                 info.module,
-                std::iter::once(info.body)
-                    .chain(info.params.iter().filter_map(|param| param.default)),
-                &mut output,
+                std::iter::once(info.body),
+                &mut module_plan,
             )?;
+            analyze_body(
+                budget,
+                &context,
+                &mut module_plan,
+                info.module,
+                None,
+                info.body,
+                observe,
+            )?
         }
-        observed = analyze_body(
-            budget,
-            &context,
-            &mut output,
-            info.module,
-            Some(id),
-            info.body,
-            observe,
-        )?;
-        for param in &info.params {
-            budget.work(1)?;
-            if let Some(default) = param.default {
-                analyze_body(
-                    budget,
-                    &context,
-                    &mut output,
-                    info.module,
-                    None,
-                    default,
-                    None,
-                )?;
-            }
-        }
-    } else if let Definition::Test(index) = definition {
-        budget.lookup(4)?;
-        let info = world
-            .tests
-            .get(index)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let index = table_index(budget, info.module, tables.len())?;
-        let ast = module_ast(budget, modules, info.module)?;
-        collect::allocate_temps(
-            budget,
-            world,
-            ast,
-            &tables[index],
-            info.module,
-            std::iter::once(info.body),
-            &mut output,
-        )?;
-        observed = analyze_body(
-            budget,
-            &context,
-            &mut output,
-            info.module,
-            None,
-            info.body,
-            observe,
-        )?;
-    }
+    };
     budget.poll()?;
-    Ok((output, observed))
+    Ok((module_plan, observed))
 }
 
-fn table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Result<usize> {
+fn required_table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Result<usize> {
     budget.work(1)?;
     let id = usize::try_from(id.0).map_err(|_| budget.overflow_error())?;
     let index = id
@@ -575,12 +585,12 @@ fn table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Result<usize
     Ok(index)
 }
 
-fn module_ast<'modules>(
+fn required_module_ast<'modules>(
     budget: &dyn Budget,
     modules: &[(String, &'modules ast::Module)],
     id: ModuleId,
 ) -> Result<&'modules ast::Module> {
-    let index = table_index(budget, id, modules.len())?;
+    let index = required_table_index(budget, id, modules.len())?;
     budget.work(1)?;
     Ok(modules[index].1)
 }
@@ -588,21 +598,21 @@ fn module_ast<'modules>(
 fn analyze_body(
     budget: &dyn Budget,
     context: &AnalysisContext<'_>,
-    output: &mut ModuleOutput,
+    module_plan: &mut ModuleOutput,
     module: ModuleId,
     function: Option<FnId>,
     body: ExprId,
     observe: Option<u32>,
 ) -> Result<Option<Vec<ObservedBinding>>> {
-    let index = table_index(budget, module, context.tables.len())?;
-    let ast = module_ast(budget, context.modules, module)?;
+    let index = required_table_index(budget, module, context.tables.len())?;
+    let ast = required_module_ast(budget, context.modules, module)?;
     let mut walk = Walk::new(
         budget,
         context.world,
         module,
         ast,
         &context.tables[index],
-        output,
+        module_plan,
     )?;
     walk.assumed = context.assumed;
     walk.body = walk.expr_span(body)?;
@@ -625,7 +635,7 @@ fn analyze_body(
         ast,
         &context.tables[index],
         body,
-        &mut output.diagnostics,
+        &mut module_plan.diagnostics,
     )?;
     Ok(observed)
 }
@@ -669,7 +679,7 @@ fn pop_scalar<T: retire::FixedRetirement>(
     Ok(values.pop())
 }
 
-fn published_closure_body(
+fn is_published_closure_body(
     budget: &dyn Budget,
     tables: &ModuleTables,
     expr: ExprId,

@@ -50,7 +50,7 @@ impl Walk<'_> {
     }
 
     /// Whether a `read` argument is a linear place, which the call borrows where it stands.
-    pub(super) fn read_loan(&mut self, expr: ExprId) -> Result<bool> {
+    pub(super) fn is_read_loan(&mut self, expr: ExprId) -> Result<bool> {
         Ok(match self.linear_place(expr)? {
             Some((_, path)) => {
                 path.finish(self.budget)?;
@@ -89,13 +89,13 @@ impl Walk<'_> {
         let mut count = 0;
         if let Some(base) = receiver
             && self.receiver_reads(call)?
-            && self.read_loan(base)?
+            && self.is_read_loan(base)?
         {
             count += 1;
         }
         for (index, arg) in args.iter().enumerate() {
             self.budget.work(1)?;
-            if self.argument_reads(call, index)? && self.read_loan(arg.value)? {
+            if self.argument_reads(call, index)? && self.is_read_loan(arg.value)? {
                 count += 1;
             }
         }

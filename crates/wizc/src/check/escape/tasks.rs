@@ -20,15 +20,15 @@ enum Step<'statement> {
     Expr(ExprId),
     Stmt(&'statement ast::Stmt),
     Value(u32),
-    /// Pops this many regions and pushes the largest.
+    /// The largest of this many popped regions.
     Join(u32),
     Discard,
-    /// Exchanges the top two regions.
+    /// An exchange of the top two regions.
     Swap,
-    /// Keeps the top region only when the expression's type can hold a handle.
+    /// The top region, kept only when the expression's type can hold a handle.
     Carried(ExprId),
     Bind(PatId, Mode),
-    /// Binds a match arm's pattern to the scrutinee's region, kept on top.
+    /// A match arm's pattern, bound to the scrutinee's region, kept on top.
     BindArm(PatId),
     Assign(ExprId, Span),
     /// A tuple target's element and the tuple value's element that reaches it.
@@ -570,7 +570,7 @@ impl<'budget> Walk<'budget, '_> {
         Ok(())
     }
 
-    /// Schedules `parts` and a join of their regions, kept as `expr`'s type allows.
+    /// The schedule of `parts` and a join of their regions, kept as `expr`'s type allows.
     fn parts(
         &mut self,
         expr: ExprId,
@@ -811,7 +811,7 @@ impl<'budget> Walk<'budget, '_> {
     }
 }
 
-/// Reports every handle in `body` that outlives the scope of its task.
+/// The check of every handle in `body` that outlives the scope of its task.
 pub(in crate::check) fn check_body(
     budget: &dyn Budget,
     world: &World,

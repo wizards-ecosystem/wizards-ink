@@ -664,7 +664,7 @@ impl<'budget> Walk<'budget> {
         Ok(self.tables.fn_flows.get(&inherited).cloned())
     }
 
-    /// Holds a function value to its position's row: it exercises what fits, forwards nothing it cannot name, and nothing about it is unknown.
+    /// A function value held to its position's row: it exercises what fits, forwards nothing it cannot name, and nothing about it is unknown.
     fn hold_to_row(
         &mut self,
         expr: ExprId,

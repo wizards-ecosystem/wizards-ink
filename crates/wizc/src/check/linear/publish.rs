@@ -51,26 +51,26 @@ pub(super) fn publish(
     budget: &dyn Budget,
     tables: &mut [ModuleTables],
     storage: &[TableStorage],
-    output: Vec<ModuleOutput>,
+    plans: Vec<ModuleOutput>,
 ) -> Result<()> {
     budget.work(1)?;
-    if tables.len() != storage.len() || tables.len() != output.len() {
+    if tables.len() != storage.len() || tables.len() != plans.len() {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
     let mut prepared = owned_vec(budget)?;
     let mut prepared_capacity = 0;
-    reserve_vec(budget, &mut prepared, &mut prepared_capacity, output.len())?;
-    let mut output = output.into_iter();
+    reserve_vec(budget, &mut prepared, &mut prepared_capacity, plans.len())?;
+    let mut plans = plans.into_iter();
     for (table, storage) in tables.iter_mut().zip(storage) {
         budget.work(1)?;
-        let module = output
+        let module = plans
             .next()
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         prepared.push(prepare_module(budget, table, storage, module)?);
     }
     budget.work(2)?;
     budget.poll()?;
-    drop(output);
+    drop(plans);
     budget.poll()?;
     for module in prepared {
         commit_module(module);
@@ -82,7 +82,7 @@ fn prepare_module<'diagnostics>(
     budget: &'diagnostics dyn Budget,
     table: &'diagnostics mut ModuleTables,
     storage: &'diagnostics TableStorage,
-    output: ModuleOutput,
+    module_plan: ModuleOutput,
 ) -> Result<PreparedModule<'diagnostics>> {
     let ModuleOutput {
         temps,
@@ -91,7 +91,7 @@ fn prepare_module<'diagnostics>(
         unwind_drops,
         pre_call_drops,
         writeback_drops,
-    } = output;
+    } = module_plan;
     let ModuleTables {
         diagnostics: target_diagnostics,
         linear_temps: target_temps,
