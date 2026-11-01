@@ -10,7 +10,7 @@ use crate::check::world::World;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
-use super::components::{self, BindingContext, BodySite, Projection};
+use super::components::{BindingContext, BodySite, Projection};
 use super::{
     InferenceArchive, InferenceCounters, RetainedSemanticOwners, body, count_owner, identity,
     outline, rebind,
@@ -270,89 +270,6 @@ impl Retirement for EffectReuse {
     }
 }
 
-pub(in crate::check) struct EffectPass<'world> {
-    pub(in crate::check) counters: &'world InferenceCounters,
-    pub(in crate::check) world: &'world World,
-    pub(in crate::check) catalog: &'world outline::Catalog,
-    pub(in crate::check) coordinates: &'world components::Coordinates,
-    pub(in crate::check) bindings: &'world rebind::Bindings,
-    pub(in crate::check) current: &'world mut InferenceArchive,
-    pub(in crate::check) previous: Option<&'world InferenceArchive>,
-}
-
-impl EffectPass<'_> {
-    pub(in crate::check) fn load(
-        &self,
-        budget: &dyn Budget,
-        definition: Definition,
-    ) -> Result<Option<EffectReuse>, CompilerError> {
-        let key = definition_key(self.catalog, definition);
-        let position = self.current.required_position(budget, key)?;
-        let current = &self.current.bodies[position];
-        let Some(previous) = self.previous else {
-            return Ok(None);
-        };
-        let Some(previous) = previous.unchanged_analysis(budget, key, current)? else {
-            return Ok(None);
-        };
-        let Some(stored) = &previous.effects else {
-            return Ok(None);
-        };
-        StoredEffects::reuse_copy(stored, budget, self.context())
-    }
-
-    pub(in crate::check) fn reuse(
-        &mut self,
-        budget: &dyn Budget,
-        definition: Definition,
-        reuse: EffectReuse,
-    ) -> Result<BodyEffects, CompilerError> {
-        let position = self
-            .current
-            .required_position(budget, definition_key(self.catalog, definition))?;
-        budget.work(1)?;
-        budget.poll()?;
-        let EffectReuse {
-            result,
-            dependencies,
-            stored,
-        } = reuse;
-        retire::finish(budget, dependencies, Ok(()))?;
-        self.current.bodies[position].effects = Some(stored);
-        self.counters.effect_reuses.fetch_add(1, Ordering::Relaxed);
-        Ok(result)
-    }
-
-    pub(in crate::check) fn store(
-        &mut self,
-        budget: &dyn Budget,
-        definition: Definition,
-        result: BodyEffects,
-        dependencies: Vec<(FnId, FnEffects)>,
-    ) -> Result<BodyEffects, CompilerError> {
-        let key = definition_key(self.catalog, definition);
-        let position = self.current.required_position(budget, key)?;
-        let site = BodySite {
-            context: self.context(),
-            module: definition_module(self.world, definition),
-            key,
-            span: self.current.bodies[position].span,
-        };
-        let (assembly, stored) = StoredEffects::prepare(budget, site, result, dependencies)?;
-        self.current.bodies[position].effects = Some(stored);
-        Ok(assembly)
-    }
-
-    fn context(&self) -> BindingContext<'_> {
-        BindingContext {
-            world: self.world,
-            catalog: self.catalog,
-            coordinates: self.coordinates,
-            bindings: self.bindings,
-        }
-    }
-}
-
 pub(super) struct StoredDiagnostics {
     result: Arc<BodyDiagnostics>,
     bodies: Vec<(FnId, Arc<body::StoredBody>)>,
@@ -479,17 +396,76 @@ impl Retirement for StoredDiagnostics {
     }
 }
 
-pub(in crate::check) struct ReachPass<'world> {
-    pub(in crate::check) world: &'world World,
-    pub(in crate::check) catalog: &'world outline::Catalog,
-    pub(in crate::check) coordinates: &'world components::Coordinates,
-    pub(in crate::check) bindings: &'world rebind::Bindings,
+pub(in crate::check) struct AnalysisPass<'world> {
+    pub(in crate::check) context: BindingContext<'world>,
     pub(in crate::check) current: &'world mut InferenceArchive,
     pub(in crate::check) previous: Option<&'world InferenceArchive>,
     pub(in crate::check) counters: &'world InferenceCounters,
 }
 
-impl ReachPass<'_> {
+impl AnalysisPass<'_> {
+    pub(in crate::check) fn effects_load(
+        &self,
+        budget: &dyn Budget,
+        definition: Definition,
+    ) -> Result<Option<EffectReuse>, CompilerError> {
+        let key = definition_key(self.context.catalog, definition);
+        let position = self.current.required_position(budget, key)?;
+        let current = &self.current.bodies[position];
+        let Some(previous) = self.previous else {
+            return Ok(None);
+        };
+        let Some(previous) = previous.unchanged_analysis(budget, key, current)? else {
+            return Ok(None);
+        };
+        let Some(stored) = &previous.effects else {
+            return Ok(None);
+        };
+        StoredEffects::reuse_copy(stored, budget, self.context)
+    }
+
+    pub(in crate::check) fn effects_reuse(
+        &mut self,
+        budget: &dyn Budget,
+        definition: Definition,
+        reuse: EffectReuse,
+    ) -> Result<BodyEffects, CompilerError> {
+        let position = self
+            .current
+            .required_position(budget, definition_key(self.context.catalog, definition))?;
+        budget.work(1)?;
+        budget.poll()?;
+        let EffectReuse {
+            result,
+            dependencies,
+            stored,
+        } = reuse;
+        retire::finish(budget, dependencies, Ok(()))?;
+        self.current.bodies[position].effects = Some(stored);
+        self.counters.effect_reuses.fetch_add(1, Ordering::Relaxed);
+        Ok(result)
+    }
+
+    pub(in crate::check) fn effects_store(
+        &mut self,
+        budget: &dyn Budget,
+        definition: Definition,
+        result: BodyEffects,
+        dependencies: Vec<(FnId, FnEffects)>,
+    ) -> Result<BodyEffects, CompilerError> {
+        let key = definition_key(self.context.catalog, definition);
+        let position = self.current.required_position(budget, key)?;
+        let site = BodySite {
+            context: self.context,
+            module: definition_module(self.context.world, definition),
+            key,
+            span: self.current.bodies[position].span,
+        };
+        let (assembly, stored) = StoredEffects::prepare(budget, site, result, dependencies)?;
+        self.current.bodies[position].effects = Some(stored);
+        Ok(assembly)
+    }
+
     pub(in crate::check) fn shape_previous(
         &self,
         budget: &dyn Budget,
@@ -536,7 +512,7 @@ impl ReachPass<'_> {
         stored: &StoredShape,
         equal: impl Fn(usize, &ShapeFormula) -> Result<bool, CompilerError>,
     ) -> Result<bool, CompilerError> {
-        let Some(current) = self.catalog.find(budget, self.shape_key(shape))? else {
+        let Some(current) = self.context.catalog.find(budget, self.shape_key(shape))? else {
             return Ok(false);
         };
         if !stored.version.outline.same(budget, &current.outline)? {
@@ -544,12 +520,13 @@ impl ReachPass<'_> {
         }
         for (key, formula) in &stored.dependencies {
             budget.work(1)?;
-            let Some(current) = self.catalog.find(budget, key)? else {
+            let Some(current) = self.context.catalog.find(budget, key)? else {
                 return Ok(false);
             };
             let target = match key.kind {
                 identity::Kind::Struct => current.index as usize,
                 identity::Kind::Enum => self
+                    .context
                     .world
                     .structs
                     .len()
@@ -594,6 +571,7 @@ impl ReachPass<'_> {
         dependencies: &[(usize, Arc<ShapeFormula>)],
     ) -> Result<Arc<StoredShape>, CompilerError> {
         let version = self
+            .context
             .catalog
             .find(budget, self.shape_key(shape))?
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
@@ -676,7 +654,7 @@ impl ReachPass<'_> {
         effects: &EffectAnalysis,
         reaches: impl Fn(FnId) -> bool,
     ) -> Result<Option<BodyDiagnostics>, CompilerError> {
-        let key = definition_key(self.catalog, definition);
+        let key = definition_key(self.context.catalog, definition);
         let position = self.current.required_position(budget, key)?;
         let Some(previous) = self.previous else {
             return Ok(None);
@@ -689,9 +667,15 @@ impl ReachPass<'_> {
             return Ok(None);
         };
         let copied =
-            self.context()
+            self.context
                 .rebound(budget, &stored.projection, stored.module, |rebinding| {
-                    stored.reuse_copy(rebinding, self.current, self.catalog, effects, reaches)
+                    stored.reuse_copy(
+                        rebinding,
+                        self.current,
+                        self.context.catalog,
+                        effects,
+                        reaches,
+                    )
                 })?;
         let Some(result) = copied else {
             return Ok(None);
@@ -712,7 +696,7 @@ impl ReachPass<'_> {
         summaries: &EffectAnalysis,
         result: BodyDiagnostics,
     ) -> Result<BodyDiagnostics, CompilerError> {
-        let key = definition_key(self.catalog, definition);
+        let key = definition_key(self.context.catalog, definition);
         let position = self.current.required_position(budget, key)?;
         let mut bodies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut bodies, &mut 0, result.reads.bodies.len())?;
@@ -720,7 +704,7 @@ impl ReachPass<'_> {
             budget.work(1)?;
             budget.nodes(1)?;
             let owner = RetirementPermit::new(budget, 2)?;
-            let key = &self.catalog.keys.functions[id.0 as usize];
+            let key = &self.context.catalog.keys.functions[id.0 as usize];
             let index = self.current.required_position(budget, key)?;
             let body = body::StoredBody::share(budget, &self.current.bodies[index].result)?;
             bodies.push(owner.create(|| (*id, body)).into_inner());
@@ -735,8 +719,8 @@ impl ReachPass<'_> {
             effects.push(owner.create(|| (*id, summary)).into_inner());
         }
         let site = BodySite {
-            context: self.context(),
-            module: definition_module(self.world, definition),
+            context: self.context,
+            module: definition_module(self.context.world, definition),
             key,
             span: self.current.bodies[position].span,
         };
@@ -745,13 +729,13 @@ impl ReachPass<'_> {
         Ok(assembly)
     }
 
-    pub(in crate::check) fn body(
+    pub(in crate::check) fn reach_body(
         &mut self,
         budget: &dyn Budget,
         definition: Definition,
         check: impl FnOnce() -> Result<ReachResult, CompilerError>,
     ) -> Result<ReachResult, CompilerError> {
-        let key = definition_key(self.catalog, definition);
+        let key = definition_key(self.context.catalog, definition);
         let position = self.current.required_position(budget, key)?;
         let entry = &self.current.bodies[position];
         let previous = match self.previous {
@@ -759,8 +743,8 @@ impl ReachPass<'_> {
             None => None,
         };
         let site = BodySite {
-            context: self.context(),
-            module: definition_module(self.world, definition),
+            context: self.context,
+            module: definition_module(self.context.world, definition),
             key,
             span: entry.span,
         };
@@ -780,41 +764,20 @@ impl ReachPass<'_> {
     }
 
     fn shape_key(&self, shape: usize) -> &Arc<identity::Identity> {
-        if shape < self.world.structs.len() {
-            &self.catalog.keys.structs[shape]
+        if shape < self.context.world.structs.len() {
+            &self.context.catalog.keys.structs[shape]
         } else {
-            &self.catalog.keys.enums[shape - self.world.structs.len()]
+            &self.context.catalog.keys.enums[shape - self.context.world.structs.len()]
         }
     }
 
-    fn context(&self) -> BindingContext<'_> {
-        BindingContext {
-            world: self.world,
-            catalog: self.catalog,
-            coordinates: self.coordinates,
-            bindings: self.bindings,
-        }
-    }
-}
-
-pub(in crate::check) struct LinearityPass<'world> {
-    pub(in crate::check) world: &'world World,
-    pub(in crate::check) catalog: &'world outline::Catalog,
-    pub(in crate::check) coordinates: &'world components::Coordinates,
-    pub(in crate::check) bindings: &'world rebind::Bindings,
-    pub(in crate::check) current: &'world mut InferenceArchive,
-    pub(in crate::check) previous: Option<&'world InferenceArchive>,
-    pub(in crate::check) counters: &'world InferenceCounters,
-}
-
-impl LinearityPass<'_> {
-    pub(in crate::check) fn body(
+    pub(in crate::check) fn linearity_body(
         &mut self,
         budget: &dyn Budget,
         definition: Definition,
         check: impl FnOnce() -> Result<linear::AnalysisResult, CompilerError>,
     ) -> Result<linear::AnalysisResult, CompilerError> {
-        let key = definition_key(self.catalog, definition);
+        let key = definition_key(self.context.catalog, definition);
         let position = self.current.required_position(budget, key)?;
         let entry = &self.current.bodies[position];
         let previous = match self.previous {
@@ -822,8 +785,8 @@ impl LinearityPass<'_> {
             None => None,
         };
         let site = BodySite {
-            context: self.context(),
-            module: definition_module(self.world, definition),
+            context: self.context,
+            module: definition_module(self.context.world, definition),
             key,
             span: entry.span,
         };
@@ -840,15 +803,6 @@ impl LinearityPass<'_> {
         )?;
         self.current.bodies[position].linearity = Some(stored);
         Ok(assembly)
-    }
-
-    fn context(&self) -> BindingContext<'_> {
-        BindingContext {
-            world: self.world,
-            catalog: self.catalog,
-            coordinates: self.coordinates,
-            bindings: self.bindings,
-        }
     }
 }
 

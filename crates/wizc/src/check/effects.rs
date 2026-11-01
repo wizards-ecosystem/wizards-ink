@@ -15,8 +15,7 @@ mod walker;
 pub(in crate::check) use registry::EffectDeclarations;
 pub use set::EffectSet;
 pub use slots::SlotEffects;
-pub(crate) use solver::check;
-pub(in crate::check) use solver::{check_reusing, components as recursive_components};
+pub(in crate::check) use solver::{check, components as recursive_components};
 pub(in crate::check) use summary::OrderedSet;
 pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 

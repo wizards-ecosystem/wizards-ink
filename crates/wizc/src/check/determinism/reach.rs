@@ -1,5 +1,5 @@
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
-use crate::check::definitions::globals::ReachPass;
+use crate::check::definitions::globals::AnalysisPass;
 use crate::check::linear::Definition;
 use crate::check::transaction::retire;
 use crate::check::types::{FnId, ModuleId};
@@ -17,7 +17,7 @@ pub(super) fn deterministic_reach(
     modules: &[(String, &ast::Module)],
     tables: &[ModuleTables],
     workspace: &mut Workspace<'_>,
-    mut pass: Option<&mut ReachPass<'_>>,
+    mut pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<(), CompilerError> {
     workspace.reach_init(budget, world.fns.len())?;
     for (caller, info) in world.fns.iter().enumerate() {
@@ -25,7 +25,7 @@ pub(super) fn deterministic_reach(
         let mut collect =
             || collect_reach(budget, modules, tables, workspace, info.module, info.body);
         let result = match &mut pass {
-            Some(pass) => pass.body(budget, function_definition(budget, caller)?, collect)?,
+            Some(pass) => pass.reach_body(budget, function_definition(budget, caller)?, collect)?,
             None => collect()?,
         };
         if result.local {

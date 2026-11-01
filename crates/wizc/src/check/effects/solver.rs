@@ -1,7 +1,7 @@
 use crate::ast;
 use crate::check::ModuleTables;
 use crate::check::definitions::InferenceCounters;
-use crate::check::definitions::globals::{EffectPass, EffectReuse};
+use crate::check::definitions::globals::{AnalysisPass, EffectReuse};
 use crate::check::infer::TableStorage;
 use crate::check::linear::Definition;
 use crate::check::transaction::retire::{
@@ -298,25 +298,14 @@ pub(in crate::check) fn components<T: Copy>(
         .into_inner())
 }
 
-pub(crate) fn check(
+pub(in crate::check) fn check(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
     tables: &mut [ModuleTables],
     storage: &[TableStorage],
     report: bool,
-) -> Result<EffectAnalysis, CompilerError> {
-    check_reusing(budget, world, modules, tables, storage, report, None)
-}
-
-pub(in crate::check) fn check_reusing(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    storage: &[TableStorage],
-    report: bool,
-    mut pass: Option<&mut EffectPass<'_>>,
+    mut pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<EffectAnalysis, CompilerError> {
     validate(budget, world, modules, tables, storage)?;
     let inputs = Inputs {
@@ -724,7 +713,7 @@ fn new_analysis(
 fn load_candidates(
     budget: &dyn Budget,
     count: usize,
-    pass: Option<&EffectPass<'_>>,
+    pass: Option<&AnalysisPass<'_>>,
     candidates: &mut Vec<Option<EffectReuse>>,
     graph: &mut Vec<OrderedSet<FnId>>,
     seed: &mut EffectAnalysis,
@@ -734,7 +723,9 @@ fn load_candidates(
         budget.nodes(1)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let candidate = match pass {
-            Some(pass) => pass.load(budget, Definition::Function(function_id(budget, index)?))?,
+            Some(pass) => {
+                pass.effects_load(budget, Definition::Function(function_id(budget, index)?))?
+            }
             None => None,
         };
         let mut edges = OrderedSet::<FnId>::new_in(budget)?;
@@ -854,7 +845,7 @@ fn publish_functions(
     analysis: &EffectAnalysis,
     bodies: &mut [Option<BodyEffects>],
     candidates: &mut [Option<EffectReuse>],
-    mut pass: Option<&mut EffectPass<'_>>,
+    mut pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<bool, CompilerError> {
     let budget = inputs.budget;
     let mut erased = false;
@@ -870,7 +861,7 @@ fn publish_functions(
                     .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
                 pass.as_deref_mut()
                     .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-                    .reuse(budget, definition, candidate)?
+                    .effects_reuse(budget, definition, candidate)?
             }
         };
         erased |= publish_body(
@@ -890,7 +881,7 @@ fn publish_tests(
     storage: &[TableStorage],
     analysis: &mut EffectAnalysis,
     progress: &mut Progress<'_>,
-    mut pass: Option<&mut EffectPass<'_>>,
+    mut pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<bool, CompilerError> {
     let budget = inputs.budget;
     let mut erased = false;
@@ -898,7 +889,7 @@ fn publish_tests(
         budget.work(1)?;
         let definition = Definition::Test(index);
         let candidate = match pass.as_deref() {
-            Some(pass) => pass.load(budget, definition)?,
+            Some(pass) => pass.effects_load(budget, definition)?,
             None => None,
         };
         let retained = match candidate {
@@ -915,7 +906,7 @@ fn publish_tests(
             Some(candidate) => (
                 pass.as_deref_mut()
                     .expect("retained test pass")
-                    .reuse(budget, definition, candidate)?,
+                    .effects_reuse(budget, definition, candidate)?,
                 true,
             ),
             None => (
@@ -1008,7 +999,7 @@ fn function_id(budget: &dyn Budget, index: usize) -> Result<FnId, CompilerError>
 
 fn retain_body(
     budget: &dyn Budget,
-    pass: Option<&mut EffectPass<'_>>,
+    pass: Option<&mut AnalysisPass<'_>>,
     definition: Definition,
     body: BodyEffects,
     analysis: &EffectAnalysis,
@@ -1016,7 +1007,7 @@ fn retain_body(
     match pass {
         Some(pass) => {
             let dependencies = copy_dependencies(budget, &body.calls, analysis)?;
-            pass.store(budget, definition, body, dependencies)
+            pass.effects_store(budget, definition, body, dependencies)
         }
         None => Ok(body),
     }

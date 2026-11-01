@@ -427,17 +427,7 @@ pub(in crate::check) fn check(
     modules: &[(String, &ast::Module)],
     tables: &mut [ModuleTables],
     table_storage: &[TableStorage],
-) -> Result<()> {
-    check_reusing(budget, world, modules, tables, table_storage, None)
-}
-
-pub(in crate::check) fn check_reusing(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    table_storage: &[TableStorage],
-    mut pass: Option<&mut crate::check::definitions::globals::LinearityPass<'_>>,
+    mut pass: Option<&mut crate::check::definitions::globals::AnalysisPass<'_>>,
 ) -> Result<()> {
     budget.work(1)?;
     if tables.len() != modules.len() || tables.len() != table_storage.len() {
@@ -460,7 +450,7 @@ pub(in crate::check) fn check_reusing(
         let definition = Definition::Function(id);
         let check = || analyze_definition(budget, world, modules, tables, definition);
         let result = match &mut pass {
-            Some(pass) => pass.body(budget, definition, check)?,
+            Some(pass) => pass.linearity_body(budget, definition, check)?,
             None => check()?,
         };
         output[module].append(budget, result)?;
@@ -471,7 +461,7 @@ pub(in crate::check) fn check_reusing(
         let definition = Definition::Test(index);
         let check = || analyze_definition(budget, world, modules, tables, definition);
         let result = match &mut pass {
-            Some(pass) => pass.body(budget, definition, check)?,
+            Some(pass) => pass.linearity_body(budget, definition, check)?,
             None => check()?,
         };
         output[module].append(budget, result)?;

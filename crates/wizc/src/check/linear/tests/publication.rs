@@ -64,7 +64,7 @@ fn controlled_entry_has_exact_work_and_storage_boundaries() {
         let world = World::new();
         let ast = ast::Module::default();
         let modules = [(String::from("empty"), &ast)];
-        check(budget, &world, &modules, tables, storage)
+        check(budget, &world, &modules, tables, storage, None)
     }
 
     let measured = CompilerControl::new(CompilerProfile::default());

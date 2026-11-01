@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::check::definitions::globals::{ReachPass, ShapeFormula, StoredShape};
+use crate::check::definitions::globals::{AnalysisPass, ShapeFormula, StoredShape};
 use crate::check::effects::{OrderedSet, recursive_components};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::Ty;
@@ -330,7 +330,7 @@ impl<'world> Solver<'world> {
         &mut self,
         budget: &dyn Budget,
         world: &'world World,
-        mut pass: Option<&mut ReachPass<'_>>,
+        mut pass: Option<&mut AnalysisPass<'_>>,
     ) -> Result<(), CompilerError> {
         let count = shape_count(budget, world)?;
         let mut graph = retire::admit(budget, 1, Vec::new)?;
@@ -423,7 +423,7 @@ impl<'world> Solver<'world> {
     fn group_valid(
         &self,
         budget: &dyn Budget,
-        pass: Option<&ReachPass<'_>>,
+        pass: Option<&AnalysisPass<'_>>,
         group: &[usize],
         candidates: &[Option<Arc<StoredShape>>],
     ) -> Result<bool, CompilerError> {
@@ -446,7 +446,7 @@ impl<'world> Solver<'world> {
         &mut self,
         budget: &dyn Budget,
         world: &'world World,
-        pass: Option<&ReachPass<'_>>,
+        pass: Option<&AnalysisPass<'_>>,
         group: &[usize],
         owners: &[usize],
     ) -> Result<(), CompilerError> {
@@ -487,7 +487,7 @@ impl<'world> Solver<'world> {
         &self,
         budget: &dyn Budget,
         world: &World,
-        pass: &ReachPass<'_>,
+        pass: &AnalysisPass<'_>,
         shape: usize,
     ) -> Result<Arc<ShapeFormula>, CompilerError> {
         let range = self.word_range(budget, shape)?;
@@ -863,7 +863,7 @@ pub(super) fn solve(
     budget: &dyn Budget,
     world: &World,
     workspace: &mut Workspace<'_>,
-    pass: Option<&mut ReachPass<'_>>,
+    pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
     if !workspace.struct_shapes.values.is_empty() || !workspace.enum_shapes.values.is_empty() {
@@ -1021,7 +1021,7 @@ fn state_param(
 
 fn reuse_stored(
     budget: &dyn Budget,
-    pass: &ReachPass<'_>,
+    pass: &AnalysisPass<'_>,
     candidate: &mut Option<Arc<StoredShape>>,
 ) -> Result<Arc<StoredShape>, CompilerError> {
     pass.shape_reuse();
@@ -1034,7 +1034,7 @@ fn reuse_stored(
 
 fn store_shape(
     budget: &dyn Budget,
-    pass: &mut ReachPass<'_>,
+    pass: &mut AnalysisPass<'_>,
     shape: usize,
     edges: &OrderedSet<u32>,
     formulas: &[Option<Arc<ShapeFormula>>],

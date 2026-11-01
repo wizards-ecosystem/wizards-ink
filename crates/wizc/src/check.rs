@@ -564,6 +564,24 @@ impl<'request> Recording<'request> {
         transaction::retire::finish(budget, old, Ok(()))
     }
 
+    fn analysis_pass<'pass>(
+        &'pass self,
+        world: &'pass World,
+        current: &'pass mut InferenceArchive,
+    ) -> definitions::globals::AnalysisPass<'pass> {
+        definitions::globals::AnalysisPass {
+            context: definitions::components::BindingContext {
+                world,
+                catalog: &self.catalog,
+                coordinates: &self.coordinates,
+                bindings: &self.bindings,
+            },
+            current,
+            previous: self.request.previous,
+            counters: self.request.counters,
+        }
+    }
+
     fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
         transaction::retire::finish(budget, self.bindings, Ok(()))?;
         transaction::retire::finish(budget, self.coordinates, Ok(()))?;
@@ -759,26 +777,16 @@ impl Phase<'_> {
         &mut self,
         reuse: Option<(&Recording<'_>, &mut InferenceArchive)>,
     ) -> Result<(), CompilerError> {
-        let (budget, world, modules) = (self.budget, self.world, self.modules);
-        match reuse {
-            Some((recording, current)) => linear::check_reusing(
-                budget,
-                world,
-                modules,
-                self.tables,
-                self.table_storage,
-                Some(&mut definitions::globals::LinearityPass {
-                    world,
-                    catalog: &recording.catalog,
-                    coordinates: &recording.coordinates,
-                    bindings: &recording.bindings,
-                    current,
-                    previous: recording.request.previous,
-                    counters: recording.request.counters,
-                }),
-            ),
-            None => linear::check(budget, world, modules, self.tables, self.table_storage),
-        }
+        let mut pass =
+            reuse.map(|(recording, current)| recording.analysis_pass(self.world, current));
+        linear::check(
+            self.budget,
+            self.world,
+            self.modules,
+            self.tables,
+            self.table_storage,
+            pass.as_mut(),
+        )
     }
 
     fn infer_effects(
@@ -786,34 +794,17 @@ impl Phase<'_> {
         report: bool,
         reuse: Option<(&Recording<'_>, &mut InferenceArchive)>,
     ) -> Result<effects::EffectAnalysis, CompilerError> {
-        let (budget, world, modules) = (self.budget, self.world, self.modules);
-        match reuse {
-            Some((recording, current)) => effects::check_reusing(
-                budget,
-                world,
-                modules,
-                self.tables,
-                self.table_storage,
-                report,
-                Some(&mut definitions::globals::EffectPass {
-                    counters: recording.request.counters,
-                    world,
-                    catalog: &recording.catalog,
-                    coordinates: &recording.coordinates,
-                    bindings: &recording.bindings,
-                    current,
-                    previous: recording.request.previous,
-                }),
-            ),
-            None => effects::check(
-                budget,
-                world,
-                modules,
-                self.tables,
-                self.table_storage,
-                report,
-            ),
-        }
+        let mut pass =
+            reuse.map(|(recording, current)| recording.analysis_pass(self.world, current));
+        effects::check(
+            self.budget,
+            self.world,
+            self.modules,
+            self.tables,
+            self.table_storage,
+            report,
+            pass.as_mut(),
+        )
     }
 
     fn check_determinism(
@@ -821,34 +812,17 @@ impl Phase<'_> {
         effects: &effects::EffectAnalysis,
         reuse: Option<(&Recording<'_>, &mut InferenceArchive)>,
     ) -> Result<(), CompilerError> {
-        let (budget, world, modules) = (self.budget, self.world, self.modules);
-        match reuse {
-            Some((recording, current)) => determinism::check_reusing(
-                budget,
-                world,
-                modules,
-                self.tables,
-                self.table_storage,
-                effects,
-                Some(&mut definitions::globals::ReachPass {
-                    world,
-                    catalog: &recording.catalog,
-                    coordinates: &recording.coordinates,
-                    bindings: &recording.bindings,
-                    current,
-                    previous: recording.request.previous,
-                    counters: recording.request.counters,
-                }),
-            ),
-            None => determinism::check(
-                budget,
-                world,
-                modules,
-                self.tables,
-                self.table_storage,
-                effects,
-            ),
-        }
+        let mut pass =
+            reuse.map(|(recording, current)| recording.analysis_pass(self.world, current));
+        determinism::check(
+            self.budget,
+            self.world,
+            self.modules,
+            self.tables,
+            self.table_storage,
+            effects,
+            pass.as_mut(),
+        )
     }
 }
 

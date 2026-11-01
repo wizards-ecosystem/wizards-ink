@@ -17,7 +17,7 @@ mod structure;
 use std::cmp::Ordering;
 
 use crate::ast::{self, ExprId, ExprKind, PatId};
-use crate::check::definitions::globals::ReachPass;
+use crate::check::definitions::globals::AnalysisPass;
 use crate::check::definitions::rebind::{Bindings, Rebinding};
 use crate::check::effects::{EffectAnalysis, OrderedSet};
 use crate::check::infer::TableStorage;
@@ -154,7 +154,10 @@ impl<'budget> Checker<'budget, '_> {
         self.scan_reusing(None)
     }
 
-    fn scan_reusing(&mut self, mut pass: Option<&mut ReachPass<'_>>) -> Result<(), CompilerError> {
+    fn scan_reusing(
+        &mut self,
+        mut pass: Option<&mut AnalysisPass<'_>>,
+    ) -> Result<(), CompilerError> {
         for index in 0..self.world.fns.len() {
             self.budget.work(1)?;
             self.budget.poll()?;
@@ -171,7 +174,7 @@ impl<'budget> Checker<'budget, '_> {
     fn scan_definition(
         &mut self,
         definition: Definition,
-        pass: &mut Option<&mut ReachPass<'_>>,
+        pass: &mut Option<&mut AnalysisPass<'_>>,
     ) -> Result<(), CompilerError> {
         if let Some(pass) = pass.as_deref_mut() {
             if let Some(result) =
@@ -754,18 +757,7 @@ pub(super) fn check(
     tables: &mut [ModuleTables],
     table_storage: &[TableStorage],
     effects: &EffectAnalysis,
-) -> Result<(), CompilerError> {
-    check_reusing(budget, world, modules, tables, table_storage, effects, None)
-}
-
-pub(in crate::check) fn check_reusing(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    table_storage: &[TableStorage],
-    effects: &EffectAnalysis,
-    mut pass: Option<&mut ReachPass<'_>>,
+    mut pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<(), CompilerError> {
     let outputs = Outputs::new(budget, tables.len())?;
     let mut workspace = match Workspace::new(budget) {
@@ -793,7 +785,7 @@ pub(in crate::check) fn check_reusing(
             outputs: &mut outputs,
             reads: None,
             recorded: None,
-            bindings: pass.as_deref().map(|pass| pass.bindings),
+            bindings: pass.as_deref().map(|pass| pass.context.bindings),
         };
         checker.scan_reusing(pass)
     })();

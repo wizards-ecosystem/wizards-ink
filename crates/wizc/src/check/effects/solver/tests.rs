@@ -235,7 +235,7 @@ fn mismatched_module_tables_invalidate_the_check_before_any_walk() {
     let mut tables: [ModuleTables; 0] = [];
     let storage: [TableStorage; 0] = [];
     assert_eq!(
-        check(&budget, &world, &modules, &mut tables, &storage, true).err(),
+        check(&budget, &world, &modules, &mut tables, &storage, true, None).err(),
         Some(CompilerError::Invalidated)
     );
 }

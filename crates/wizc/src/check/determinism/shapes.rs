@@ -1,6 +1,6 @@
 mod solver;
 
-use crate::check::definitions::globals::ReachPass;
+use crate::check::definitions::globals::AnalysisPass;
 use crate::check::transaction::{TransferredVec, retire};
 use crate::check::types::Ty;
 use crate::check::types::{EnumId, StructId};
@@ -378,7 +378,7 @@ pub(super) fn solve(
     budget: &dyn Budget,
     world: &World,
     workspace: &mut Workspace<'_>,
-    pass: Option<&mut ReachPass<'_>>,
+    pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<(), CompilerError> {
     solver::solve(budget, world, workspace, pass)
 }

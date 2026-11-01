@@ -80,6 +80,7 @@ impl Fixture {
             &mut self.tables,
             &self.storage,
             &self.effects,
+            None,
         )
     }
 

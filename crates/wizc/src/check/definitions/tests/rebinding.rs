@@ -818,11 +818,13 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
                 &mut capacities,
             )?;
         }
-        let mut pass = globals::ReachPass {
-            world: checked.world(),
-            catalog,
-            coordinates,
-            bindings,
+        let mut pass = globals::AnalysisPass {
+            context: components::BindingContext {
+                world: checked.world(),
+                catalog,
+                coordinates,
+                bindings,
+            },
             current: &mut current,
             previous: Some(&archive),
             counters: &counters,

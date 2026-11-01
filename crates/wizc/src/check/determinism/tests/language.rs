@@ -237,7 +237,16 @@ fn deeply_nested_borrowed_ast_keeps_helper_owner_semantics() {
             let mut tables = tables;
             let storage = table_storage(tables.len());
             let budget = CompilerControl::new(CompilerProfile::default());
-            check(&budget, &world, &modules, &mut tables, &storage, &effects).unwrap();
+            check(
+                &budget,
+                &world,
+                &modules,
+                &mut tables,
+                &storage,
+                &effects,
+                None,
+            )
+            .unwrap();
             let found: Vec<_> = tables
                 .iter()
                 .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
