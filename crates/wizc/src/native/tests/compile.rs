@@ -2,6 +2,9 @@ use super::*;
 
 use cranelift::codegen::control::ControlPlane;
 
+use crate::numeric::{IntKind, NumKind, NumOp};
+use crate::vm::code::Numeric;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shuffle {
     Absent,
@@ -884,5 +887,54 @@ fn reports_the_exact_overflow_site() {
             pc: 1,
             kind: NativeTrapKind::AddOverflow,
         }))
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn a_64_bit_negation_or_signed_quotient_stays_on_the_vm() {
+    let wide = |code: Vec<Op>, numeric: Numeric| {
+        let stored = ScalarType::of(numeric.kind).expect("a slot representation");
+        let len = code.len();
+        let mut program = program(code, 3);
+        program.bodies[0].scalar_types = vec![Some(stored); 3];
+        program.bodies[0].scalar_results = vec![Some(stored); len];
+        program.bodies[0].result_scalar = Some(stored);
+        NativeProgram::compile(&program).expect("compile native body")
+    };
+    for kind in [IntKind::I64, IntKind::U64] {
+        let numeric = Numeric {
+            op: NumOp::Neg,
+            kind: NumKind::Int(kind),
+        };
+        let native = wide(
+            vec![
+                Op::Int(0, i64::MIN),
+                Op::NumericUnary(1, 0, numeric),
+                Op::Return(1),
+            ],
+            numeric,
+        );
+        assert!(!native.supports(BodyId(0)));
+    }
+    let binary = |op, left, right| {
+        let numeric = Numeric {
+            op,
+            kind: NumKind::Int(IntKind::I64),
+        };
+        wide(
+            vec![
+                Op::Int(0, left),
+                Op::Int(1, right),
+                Op::Numeric(2, 0, 1, numeric),
+                Op::Return(2),
+            ],
+            numeric,
+        )
+    };
+    assert!(!binary(NumOp::Div, i64::MIN, -1).supports(BodyId(0)));
+    assert_eq!(
+        binary(NumOp::Rem, i64::MIN, -1).run_scalar(BodyId(0), &[]),
+        Ok(NativeOutcome::Returned(NativeValue::Int(0)))
     );
 }

@@ -39,11 +39,13 @@ pub(in crate::native) fn native_number(program: &Program, index: u32) -> Option<
     scalar_ref(&value)
 }
 
-/// Cranelift has no raw float remainder, so that stays on the VM.
+/// Cranelift has no raw float remainder, and a 64-bit negation or signed quotient has no wider word to range-check, so those stay on the VM.
 pub(in crate::native) fn native_numeric(numeric: crate::vm::code::Numeric) -> bool {
-    match numeric.kind {
-        NumKind::Raw(_) => numeric.op != NumOp::Rem,
-        kind @ NumKind::Int(_) => ScalarType::of(kind).is_some(),
+    match (numeric.kind, numeric.op) {
+        (NumKind::Raw(_), op) => op != NumOp::Rem,
+        (NumKind::Int(kind), NumOp::Neg) if kind.bits() == 64 => false,
+        (NumKind::Int(IntKind::I64), NumOp::Div) => false,
+        (kind @ NumKind::Int(_), _) => ScalarType::of(kind).is_some(),
     }
 }
 
