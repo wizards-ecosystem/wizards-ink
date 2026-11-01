@@ -48,8 +48,8 @@ use transport::{
     read_frames, reply, reply_error, request_method, show_error, write_prepared_message,
 };
 
-struct Server<'out> {
-    out: &'out mut dyn Write,
+struct Server<'output> {
+    output: &'output mut dyn Write,
     documents: DocumentMaps,
     service: Service,
     client_capabilities: ClientCapabilities,
@@ -58,10 +58,10 @@ struct Server<'out> {
     shutting_down: bool,
 }
 
-impl<'out> Server<'out> {
-    fn new(out: &'out mut dyn Write) -> Self {
+impl<'output> Server<'output> {
+    fn new(output: &'output mut dyn Write) -> Self {
         Self {
-            out,
+            output,
             documents: DocumentMaps::default(),
             service: Service::new(),
             client_capabilities: ClientCapabilities::default(),
@@ -100,7 +100,7 @@ impl<'out> Server<'out> {
             "initialized" => self.client_sent_initialized(request)?,
             "shutdown" => {
                 self.shutting_down = true;
-                reply(self.out, id, ())?;
+                reply(self.output, id, ())?;
             }
             "exit" => {
                 return if self.shutting_down {
@@ -122,7 +122,7 @@ impl<'out> Server<'out> {
             _ => {
                 if let Some(id) = id {
                     reply_error(
-                        self.out,
+                        self.output,
                         &id,
                         METHOD_NOT_FOUND,
                         &format!("no method `{method}`"),
@@ -142,7 +142,7 @@ impl<'out> Server<'out> {
         if self.initialized {
             if let Some(id) = id {
                 reply_error(
-                    self.out,
+                    self.output,
                     &id,
                     INVALID_REQUEST,
                     "the server is already initialized",
@@ -152,11 +152,11 @@ impl<'out> Server<'out> {
         }
         let capabilities = match ClientCapabilities::from_initialize_with_request(request, params) {
             Ok(capabilities) => capabilities,
-            Err(error) => return publish_invalid_params(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.output, request, id, error),
         };
         let root = match root_path_with_request(request, params) {
             Ok(root) => root,
-            Err(error) => return publish_invalid_params(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.output, request, id, error),
         };
         let initialize_reply = initialize_result(capabilities);
         match prepare_initialize(
@@ -170,14 +170,14 @@ impl<'out> Server<'out> {
                 self.client_capabilities = capabilities;
                 self.initialized = true;
                 if let Some(body) = response {
-                    write_prepared_message(self.out, &body)?;
+                    write_prepared_message(self.output, &body)?;
                 }
                 if let Some(body) = warning {
-                    write_prepared_message(self.out, &body)?;
+                    write_prepared_message(self.output, &body)?;
                 }
                 Ok(())
             }
-            Err(error) => publish_request_failed(self.out, request, id, error),
+            Err(error) => publish_request_failed(self.output, request, id, error),
         }
     }
 
@@ -193,7 +193,7 @@ impl<'out> Server<'out> {
             );
         }
         self.client_initialized = true;
-        publish(request, &mut self.service, self.out, &mut self.documents)
+        publish(request, &mut self.service, self.output, &mut self.documents)
     }
 
     fn did_open(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
@@ -339,7 +339,7 @@ impl<'out> Server<'out> {
             prepare_documents(request, &mut self.service, change, staged, &self.documents)
         });
         match prepared {
-            Ok(prepared) => prepared.commit(self.out, &mut self.documents),
+            Ok(prepared) => prepared.commit(self.output, &mut self.documents),
             Err(error) => self.notify_failure(request, failed, error),
         }
     }
@@ -350,7 +350,7 @@ impl<'out> Server<'out> {
         context: &str,
         error: QueryError,
     ) -> std::io::Result<()> {
-        publish_notification_failure(self.out, request, context, error)
+        publish_notification_failure(self.output, request, context, error)
     }
 
     fn hover(
@@ -361,7 +361,7 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let position = match lsp_position(request, params) {
             Ok(position) => position,
-            Err(error) => return publish_invalid_params(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.output, request, id, error),
         };
         let hover =
             selected_position(request, &self.service, &position).and_then(|(session, offset)| {
@@ -370,13 +370,13 @@ impl<'out> Server<'out> {
                     .map_err(QueryError::from)
             });
         match hover {
-            Ok(None) => publish_reply(self.out, request, id, ()),
+            Ok(None) => publish_reply(self.output, request, id, ()),
             Ok(Some(hover)) => {
-                publish_temporary_reply(self.out, request, id, hover, |hover, id| {
+                publish_temporary_reply(self.output, request, id, hover, |hover, id| {
                     prepare_hover_reply(request, id, hover)
                 })
             }
-            Err(error) => publish_invalid_params(self.out, request, id, error),
+            Err(error) => publish_invalid_params(self.output, request, id, error),
         }
     }
 
@@ -388,7 +388,7 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let position = match lsp_position(request, params) {
             Ok(position) => position,
-            Err(error) => return publish_invalid_params(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.output, request, id, error),
         };
         let definition =
             selected_position(request, &self.service, &position).and_then(|(session, offset)| {
@@ -397,9 +397,9 @@ impl<'out> Server<'out> {
                     .map_err(QueryError::from)
             });
         match definition {
-            Ok(None) => publish_reply(self.out, request, id, ()),
+            Ok(None) => publish_reply(self.output, request, id, ()),
             Ok(Some(location)) => {
-                publish_temporary_reply(self.out, request, id, location, |location, id| {
+                publish_temporary_reply(self.output, request, id, location, |location, id| {
                     let reply = definition_location(
                         request,
                         &self.service,
@@ -409,7 +409,7 @@ impl<'out> Server<'out> {
                     prepare_reply(request, id, &reply)
                 })
             }
-            Err(error) => publish_invalid_params(self.out, request, id, error),
+            Err(error) => publish_invalid_params(self.output, request, id, error),
         }
     }
 
@@ -420,18 +420,20 @@ impl<'out> Server<'out> {
         params: &Value,
     ) -> std::io::Result<()> {
         match rename_at(request, &self.service, params) {
-            Ok(change) => publish_temporary_reply(self.out, request, id, change, |change, id| {
-                let edit = workspace_edit(
-                    request,
-                    &self.service,
-                    &self.documents.versions,
-                    &self.documents.document_uris,
-                    self.client_capabilities,
-                    change,
-                )?;
-                prepare_reply(request, id, &edit)
-            }),
-            Err(error) => publish_invalid_params(self.out, request, id, error),
+            Ok(change) => {
+                publish_temporary_reply(self.output, request, id, change, |change, id| {
+                    let edit = workspace_edit(
+                        request,
+                        &self.service,
+                        &self.documents.versions,
+                        &self.documents.document_uris,
+                        self.client_capabilities,
+                        change,
+                    )?;
+                    prepare_reply(request, id, &edit)
+                })
+            }
+            Err(error) => publish_invalid_params(self.output, request, id, error),
         }
     }
 
@@ -443,12 +445,12 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let position = match lsp_position(request, params) {
             Ok(position) => position,
-            Err(error) => return publish_invalid_params(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.output, request, id, error),
         };
         // A member position with no legal candidates is `Some` of nothing, not a position elsewhere.
         let member_context = match member_context(request, &self.service, &position) {
             Ok(context) => context,
-            Err(error) => return publish_invalid_params(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.output, request, id, error),
         };
         let mut owners = if let Some(symbols) = member_context {
             CompletionOwners {
@@ -460,7 +462,7 @@ impl<'out> Server<'out> {
             match nameable_completion_owners(request, &self.service, &position) {
                 Ok(owners) => owners,
                 Err(error) => {
-                    return publish_request_failed(self.out, request, id, error);
+                    return publish_request_failed(self.output, request, id, error);
                 }
             }
         };
@@ -476,10 +478,10 @@ impl<'out> Server<'out> {
                     Ok(()) => error,
                     Err(retirement) => QueryError::Compiler(retirement),
                 };
-                return publish_request_failed(self.out, request, id, error);
+                return publish_request_failed(self.output, request, id, error);
             }
         }
-        publish_temporary_reply(self.out, request, id, owners, |owners, id| {
+        publish_temporary_reply(self.output, request, id, owners, |owners, id| {
             let items = completion_items(
                 request,
                 &owners.symbols,
@@ -505,7 +507,7 @@ impl<'out> Server<'out> {
         params: &Value,
     ) -> std::io::Result<()> {
         if !self.client_capabilities.code_action_literals {
-            return publish_reply(self.out, request, id, &[] as &[CodeAction]);
+            return publish_reply(self.output, request, id, &[] as &[CodeAction]);
         }
         match code_actions(
             request,
@@ -513,8 +515,8 @@ impl<'out> Server<'out> {
             &self.documents.document_uris,
             params,
         ) {
-            Ok(actions) => publish_reply(self.out, request, id, &actions),
-            Err(error) => publish_invalid_params(self.out, request, id, error),
+            Ok(actions) => publish_reply(self.output, request, id, &actions),
+            Err(error) => publish_invalid_params(self.output, request, id, error),
         }
     }
 
@@ -526,24 +528,27 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let path = match document_with_request(request, params) {
             Ok((_, path)) => path,
-            Err(error) => return publish_invalid_params(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.output, request, id, error),
         };
         match formatted_document(request, &self.service, &path) {
             Ok(FormattedDocument::Text(text)) => {
-                publish_temporary_reply(self.out, request, id, text, |text, id| {
+                publish_temporary_reply(self.output, request, id, text, |text, id| {
                     let edit = formatted_edit(request, &self.service, &path, text)?;
                     prepare_reply(request, id, &[edit])
                 })
             }
-            Ok(FormattedDocument::Missing) => {
-                publish_failure(self.out, request, id, "the formatted document is not open")
-            }
+            Ok(FormattedDocument::Missing) => publish_failure(
+                self.output,
+                request,
+                id,
+                "the formatted document is not open",
+            ),
             Ok(FormattedDocument::Diagnostics(diagnostics)) => {
-                publish_temporary_reply(self.out, request, id, diagnostics, |_, id| {
+                publish_temporary_reply(self.output, request, id, diagnostics, |_, id| {
                     prepare_reply(request, id, &())
                 })
             }
-            Err(error) => publish_request_failed(self.out, request, id, error),
+            Err(error) => publish_request_failed(self.output, request, id, error),
         }
     }
 }
@@ -551,19 +556,19 @@ impl<'out> Server<'out> {
 #[cfg(test)]
 pub(super) fn run(
     input: impl BufRead + Send + 'static,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
 ) -> std::io::Result<()> {
-    run_with_profile(CompilerProfile::default(), input, out)
+    run_with_profile(CompilerProfile::default(), input, output)
 }
 
 pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     input: impl BufRead + Send + 'static,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
 ) -> std::io::Result<()> {
     #[cfg(feature = "stack-profile")]
     wizc::stack_profile::sample("service.lsp");
-    let mut server = Server::new(out);
+    let mut server = Server::new(output);
     let cancellations = Arc::new(Cancellations::default());
     let frames = read_frames(input, Arc::clone(&cancellations))?;
     loop {
@@ -571,16 +576,16 @@ pub(crate) fn run_with_profile(
             Frame::Message(message, _) => message,
             Frame::Eof => return Ok(()),
             Frame::Malformed(why) => {
-                reply_error(server.out, &Value::Null, PARSE_ERROR, &why)?;
+                reply_error(server.output, &Value::Null, PARSE_ERROR, &why)?;
                 continue;
             }
             Frame::Unrecoverable(why) => {
-                reply_error(server.out, &Value::Null, PARSE_ERROR, &why)?;
+                reply_error(server.output, &Value::Null, PARSE_ERROR, &why)?;
                 return Err(std::io::Error::other(why));
             }
             Frame::Overloaded => {
                 const OVERLOADED: &str = "the LSP request backlog limit was exceeded";
-                reply_error(server.out, &Value::Null, BACKLOG_EXCEEDED, OVERLOADED)?;
+                reply_error(server.output, &Value::Null, BACKLOG_EXCEEDED, OVERLOADED)?;
                 return Err(std::io::Error::other(OVERLOADED));
             }
             Frame::Io(error) => return Err(error),
@@ -588,17 +593,17 @@ pub(crate) fn run_with_profile(
         let MessageParts { id, method, params } = match message_parts(message) {
             Ok(parts) => parts,
             Err(failure) => {
-                reply_error(server.out, &failure.id, failure.code, failure.message)?;
+                reply_error(server.output, &failure.id, failure.code, failure.message)?;
                 continue;
             }
         };
         let queued = id.as_ref().map(|id| cancellations.queued(id));
-        if refuse_misshapen_message(server.out, &method, id.as_ref(), &params)? {
+        if refuse_misshapen_message(server.output, &method, id.as_ref(), &params)? {
             continue;
         }
         if let Some((code, message)) = server.lifecycle_refusal(&method) {
             if let Some(id) = &id {
-                reply_error(server.out, id, code, message)?;
+                reply_error(server.output, id, code, message)?;
             }
             continue;
         }
@@ -607,7 +612,7 @@ pub(crate) fn run_with_profile(
             Some(queued) => {
                 let Ok(in_flight) = queued.begin(request.cancel_handle()) else {
                     reply_error(
-                        server.out,
+                        server.output,
                         id.as_ref().unwrap_or(&Value::Null),
                         REQUEST_CANCELLED,
                         "the request was cancelled",
@@ -787,7 +792,7 @@ fn prepare_hover_reply(
 }
 
 fn refuse_misshapen_message(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     method: &str,
     id: Option<&Value>,
     params: &Value,
@@ -796,7 +801,7 @@ fn refuse_misshapen_message(
     let known_request = request_method(method);
     if known_notification && let Some(id) = id {
         reply_error(
-            out,
+            output,
             id,
             INVALID_REQUEST,
             &format!("`{method}` is a notification and must not carry an id"),
@@ -809,27 +814,27 @@ fn refuse_misshapen_message(
     if !params.is_object() && !params.is_array() {
         if let Some(id) = id {
             reply_error(
-                out,
+                output,
                 id,
                 INVALID_PARAMS,
                 "LSP method parameters must be structured",
             )?;
         } else if known_notification {
-            show_error(out, "notification parameters must be structured")?;
+            show_error(output, "notification parameters must be structured")?;
         }
         return Ok(true);
     }
     if params.is_array() && (known_request || known_notification) {
         if let Some(id) = id {
             reply_error(
-                out,
+                output,
                 id,
                 INVALID_PARAMS,
                 "standard LSP method parameters must be an object",
             )?;
         } else {
             show_error(
-                out,
+                output,
                 "standard LSP notification parameters must be an object",
             )?;
         }

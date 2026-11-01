@@ -48,12 +48,12 @@ pub(super) struct PreparedDocuments {
 impl PreparedDocuments {
     pub(super) fn commit(
         self,
-        out: &mut dyn Write,
+        output: &mut dyn Write,
         maps: &mut DocumentMaps,
     ) -> std::io::Result<()> {
         *maps = self.maps;
         for body in self.bodies {
-            write_prepared_message(out, &body)?;
+            write_prepared_message(output, &body)?;
         }
         Ok(())
     }
@@ -166,7 +166,7 @@ pub(super) fn remove_entry<V>(
 pub(super) fn publish(
     request: &CompilerRequest,
     service: &mut Service,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     maps: &mut DocumentMaps,
 ) -> std::io::Result<()> {
     let prepared =
@@ -174,9 +174,9 @@ pub(super) fn publish(
             prepare_documents(request, service, DocumentChange::Unchanged, staged, maps)
         });
     match prepared {
-        Ok(prepared) => prepared.commit(out, maps),
+        Ok(prepared) => prepared.commit(output, maps),
         Err(failure) => {
-            publish_notification_failure(out, request, "diagnostics were not published", failure)
+            publish_notification_failure(output, request, "diagnostics were not published", failure)
         }
     }
 }

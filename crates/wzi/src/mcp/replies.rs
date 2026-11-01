@@ -189,29 +189,29 @@ impl<W: fmt::Write + ?Sized> Write for Utf8FormatWriter<'_, W> {
 }
 
 pub(super) fn publish_legacy_tool_error(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: &Value,
     error: QueryError,
 ) -> std::io::Result<()> {
     publish_tool_error(
-        out,
+        output,
         request,
         id,
         error,
         |error| prepare_legacy_tool_error(request, id, error),
-        |out, id, result| reply_legacy(out, Some(id), result),
+        |output, id, result| reply_legacy(output, Some(id), result),
     )
 }
 
 pub(super) fn publish_modern_tool_error(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: &Value,
     error: QueryError,
 ) -> std::io::Result<()> {
     publish_tool_error(
-        out,
+        output,
         request,
         id,
         error,
@@ -270,7 +270,7 @@ pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
 }
 
 pub(super) fn reply_legacy(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Option<Value>,
     result: Value,
 ) -> std::io::Result<()> {
@@ -278,13 +278,17 @@ pub(super) fn reply_legacy(
         return Ok(());
     };
     write_line(
-        out,
+        output,
         &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
     )
 }
 
-pub(super) fn reply_modern(out: &mut dyn Write, id: Value, result: Value) -> std::io::Result<()> {
-    write_line(out, &modern_payload(&id, result)?)
+pub(super) fn reply_modern(
+    output: &mut dyn Write,
+    id: Value,
+    result: Value,
+) -> std::io::Result<()> {
+    write_line(output, &modern_payload(&id, result)?)
 }
 
 pub(super) fn modern_payload(id: &Value, mut result: Value) -> std::io::Result<Value> {
@@ -321,35 +325,39 @@ pub(super) fn server_info() -> Value {
 }
 
 pub(super) fn write_request_error(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Option<Value>,
     code: i32,
     message: impl Into<String>,
 ) -> std::io::Result<()> {
     match id {
-        Some(id) => write_error(out, id, code, message),
+        Some(id) => write_error(output, id, code, message),
         None => Ok(()),
     }
 }
 
 pub(super) fn write_error(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Value,
     code: i32,
     message: impl Into<String>,
 ) -> std::io::Result<()> {
-    write_error_object(out, id, &json!({ "code": code, "message": message.into() }))
+    write_error_object(
+        output,
+        id,
+        &json!({ "code": code, "message": message.into() }),
+    )
 }
 
 pub(super) fn write_error_data(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Value,
     code: i32,
     message: impl Into<String>,
     data: &Value,
 ) -> std::io::Result<()> {
     write_error_object(
-        out,
+        output,
         id,
         &json!({
             "code": code,
@@ -360,7 +368,7 @@ pub(super) fn write_error_data(
 }
 
 fn publish_tool_error(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: &Value,
     error: QueryError,
@@ -369,8 +377,8 @@ fn publish_tool_error(
 ) -> std::io::Result<()> {
     let prepared = publish_when_prepared(request, prepare_query_error(request, error, prepare));
     match prepared {
-        Ok(payload) => write_line(out, &payload),
-        Err(refusal) => reply(out, id.clone(), tool_error(&refusal)),
+        Ok(payload) => write_line(output, &payload),
+        Err(refusal) => reply(output, id.clone(), tool_error(&refusal)),
     }
 }
 
@@ -435,7 +443,7 @@ fn text_content<T>(text: T) -> [TextContent<T>; 1] {
     [TextContent { text, kind: "text" }]
 }
 
-fn write_error_object(out: &mut dyn Write, id: Value, error: &Value) -> std::io::Result<()> {
+fn write_error_object(output: &mut dyn Write, id: Value, error: &Value) -> std::io::Result<()> {
     let mut payload = json!({
         "jsonrpc": "2.0",
         "error": error,
@@ -443,7 +451,7 @@ fn write_error_object(out: &mut dyn Write, id: Value, error: &Value) -> std::io:
     if !id.is_null() {
         payload["id"] = id;
     }
-    write_line(out, &payload)
+    write_line(output, &payload)
 }
 
 fn tool_error(error: &QueryError) -> Value {

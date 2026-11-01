@@ -26,22 +26,22 @@ pub(super) enum ModernMetadataError {
 
 pub(super) fn dispatch_modern(
     profile: CompilerProfile,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Value,
     method: &str,
     params: Option<&serde_json::Map<String, Value>>,
     workspaces: &mut Workspaces,
 ) -> std::io::Result<()> {
     match method {
-        "server/discover" => reply_modern(out, id, discover_result()),
+        "server/discover" => reply_modern(output, id, discover_result()),
         "tools/list" if has_cursor(params) => write_error(
-            out,
+            output,
             id,
             INVALID_PARAMS,
             "the tool list has no continuation cursor",
         ),
         "tools/list" => reply_modern(
-            out,
+            output,
             id,
             json!({
                 "tools": tools(true),
@@ -49,8 +49,13 @@ pub(super) fn dispatch_modern(
                 "cacheScope": "public",
             }),
         ),
-        "tools/call" => dispatch_modern_tool_call(profile, out, id, params, workspaces),
-        _ => write_error(out, id, METHOD_NOT_FOUND, format!("no method `{method}`")),
+        "tools/call" => dispatch_modern_tool_call(profile, output, id, params, workspaces),
+        _ => write_error(
+            output,
+            id,
+            METHOD_NOT_FOUND,
+            format!("no method `{method}`"),
+        ),
     }
 }
 
@@ -156,20 +161,20 @@ fn discover_result() -> Value {
 
 fn dispatch_modern_tool_call(
     profile: CompilerProfile,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Value,
     params: Option<&serde_json::Map<String, Value>>,
     workspaces: &mut Workspaces,
 ) -> std::io::Result<()> {
     let Some(params) = params else {
-        return write_error(out, id, INVALID_PARAMS, "tools/call needs parameters");
+        return write_error(output, id, INVALID_PARAMS, "tools/call needs parameters");
     };
     if params.contains_key("task")
         || params.contains_key("requestState")
         || params.contains_key("inputResponses")
     {
         return write_error(
-            out,
+            output,
             id,
             INVALID_PARAMS,
             "continued or task-augmented tool calls are not supported",
@@ -177,10 +182,10 @@ fn dispatch_modern_tool_call(
     }
     let (name, arguments) = match tool_invocation(params) {
         Ok(invocation) => invocation,
-        Err(message) => return write_error(out, id, INVALID_PARAMS, message),
+        Err(message) => return write_error(output, id, INVALID_PARAMS, message),
     };
     if name != CLOSE_WORKSPACE && !QUERIES.iter().any(|query| query.name == name) {
-        return write_error(out, id, INVALID_PARAMS, format!("unknown tool `{name}`"));
+        return write_error(output, id, INVALID_PARAMS, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
     let request = CompilerRequest::new(profile);
@@ -191,8 +196,8 @@ fn dispatch_modern_tool_call(
         |value| prepare_modern_tool_response(&request, &id, value),
     );
     match outcome {
-        Ok(payload) => write_line(out, &payload),
-        Err(error) => publish_modern_tool_error(out, &request, &id, error),
+        Ok(payload) => write_line(output, &payload),
+        Err(error) => publish_modern_tool_error(output, &request, &id, error),
     }
 }
 

@@ -82,10 +82,10 @@ impl Connection {
         }
     }
 
-    fn answer(&mut self, out: &mut dyn Write, incoming: Incoming<'_>) -> std::io::Result<()> {
+    fn answer(&mut self, output: &mut dyn Write, incoming: Incoming<'_>) -> std::io::Result<()> {
         if incoming.method == "notifications/cancelled" {
             return write_request_error(
-                out,
+                output,
                 incoming.id,
                 INVALID_REQUEST,
                 "cancelled is a notification",
@@ -94,29 +94,29 @@ impl Connection {
         let modern_attempt = is_modern_attempt(&incoming);
         if self.era != WireEra::Modern && !modern_attempt {
             if incoming.method == "initialize" {
-                if initialize_legacy(out, incoming, &mut self.phase)? {
+                if initialize_legacy(output, incoming, &mut self.phase)? {
                     self.era = WireEra::Legacy;
                 }
                 return Ok(());
             }
             if incoming.method == "notifications/initialized" {
-                return initialized_legacy(out, incoming, &mut self.phase);
+                return initialized_legacy(output, incoming, &mut self.phase);
             }
         }
         if self.era == WireEra::Legacy && modern_attempt {
             return write_request_error(
-                out,
+                output,
                 incoming.id,
                 INVALID_REQUEST,
                 "the stdio process uses the legacy MCP era",
             );
         }
         if self.era == WireEra::Modern || modern_attempt {
-            return self.answer_modern(out, incoming);
+            return self.answer_modern(output, incoming);
         }
         dispatch_legacy(
             self.profile,
-            out,
+            output,
             incoming,
             self.phase,
             &mut self.legacy_service,
@@ -125,7 +125,7 @@ impl Connection {
 
     fn answer_modern(
         &mut self,
-        out: &mut dyn Write,
+        output: &mut dyn Write,
         incoming: Incoming<'_>,
     ) -> std::io::Result<()> {
         let Incoming { id, method, params } = incoming;
@@ -135,18 +135,25 @@ impl Connection {
         match validate_modern_metadata(params) {
             Ok(()) => {
                 self.era = WireEra::Modern;
-                dispatch_modern(self.profile, out, id, method, params, &mut self.workspaces)
+                dispatch_modern(
+                    self.profile,
+                    output,
+                    id,
+                    method,
+                    params,
+                    &mut self.workspaces,
+                )
             }
             Err(ModernMetadataError::Invalid(message)) => {
                 if has_modern_protocol_field(params) {
                     self.era = WireEra::Modern;
                 }
-                write_error(out, id, INVALID_PARAMS, message)
+                write_error(output, id, INVALID_PARAMS, message)
             }
             Err(ModernMetadataError::Unsupported(requested)) => {
                 self.era = WireEra::Modern;
                 write_error_data(
-                    out,
+                    output,
                     id,
                     UNSUPPORTED_PROTOCOL_VERSION,
                     "Unsupported protocol version",
@@ -394,7 +401,7 @@ pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     root: &Path,
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
 ) -> std::io::Result<()> {
     #[cfg(feature = "stack-profile")]
     wizc::stack_profile::sample("service.mcp");
@@ -402,13 +409,13 @@ pub(crate) fn run_with_profile(
         profile,
         Workspaces::confined(root)?,
         input,
-        out,
+        output,
         MAX_MESSAGE_BYTES,
     )
 }
 
 fn initialize_legacy(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     incoming: Incoming<'_>,
     phase: &mut Phase,
 ) -> std::io::Result<bool> {
@@ -417,7 +424,7 @@ fn initialize_legacy(
     };
     if *phase != Phase::AwaitingInitialize {
         write_error(
-            out,
+            output,
             id,
             INVALID_REQUEST,
             "initialize may be sent exactly once",
@@ -427,7 +434,7 @@ fn initialize_legacy(
     let asked = match initialize_version(incoming.params) {
         Ok(version) => version,
         Err(message) => {
-            write_error(out, id, INVALID_PARAMS, message)?;
+            write_error(output, id, INVALID_PARAMS, message)?;
             return Ok(false);
         }
     };
@@ -436,13 +443,13 @@ fn initialize_legacy(
     } else {
         LEGACY_PROTOCOL
     };
-    reply_legacy(out, Some(id), legacy_initialize_result(speaking))?;
+    reply_legacy(output, Some(id), legacy_initialize_result(speaking))?;
     *phase = Phase::AwaitingInitialized;
     Ok(true)
 }
 
 fn initialized_legacy(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     incoming: Incoming<'_>,
     phase: &mut Phase,
 ) -> std::io::Result<()> {
@@ -451,7 +458,7 @@ fn initialized_legacy(
         return Ok(());
     }
     write_request_error(
-        out,
+        output,
         incoming.id,
         INVALID_REQUEST,
         "initialized is a notification",
@@ -460,17 +467,17 @@ fn initialized_legacy(
 
 fn dispatch_legacy(
     profile: CompilerProfile,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     incoming: Incoming<'_>,
     phase: Phase,
     service: &mut Service,
 ) -> std::io::Result<()> {
     if incoming.method == "ping" {
-        return reply_legacy(out, incoming.id, json!({}));
+        return reply_legacy(output, incoming.id, json!({}));
     }
     if phase != Phase::Ready {
         return write_request_error(
-            out,
+            output,
             incoming.id,
             NOT_INITIALIZED,
             "server is not initialized",
@@ -478,16 +485,16 @@ fn dispatch_legacy(
     }
     match incoming.method {
         "tools/list" if has_cursor(incoming.params) => write_request_error(
-            out,
+            output,
             incoming.id,
             INVALID_PARAMS,
             "the tool list has no continuation cursor",
         ),
-        "tools/list" => reply_legacy(out, incoming.id, json!({ "tools": tools(false) })),
-        "tools/call" => dispatch_legacy_tool_call(profile, out, incoming, service),
+        "tools/list" => reply_legacy(output, incoming.id, json!({ "tools": tools(false) })),
+        "tools/call" => dispatch_legacy_tool_call(profile, output, incoming, service),
         _ => match incoming.id {
             Some(id) => write_error(
-                out,
+                output,
                 id,
                 METHOD_NOT_FOUND,
                 format!("no method `{}`", incoming.method),
@@ -566,7 +573,7 @@ fn run_with_limits(
     profile: CompilerProfile,
     workspaces: Workspaces,
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     message_limit: usize,
 ) -> std::io::Result<()> {
     let mut connection = Connection::new(profile, workspaces);
@@ -576,7 +583,7 @@ fn run_with_limits(
             Line::Eof => return Ok(()),
             Line::TooLong => {
                 write_error(
-                    out,
+                    output,
                     Value::Null,
                     PARSE_ERROR,
                     format!("message exceeds the {message_limit}-byte limit"),
@@ -591,7 +598,7 @@ fn run_with_limits(
             Ok(message) => message,
             Err(error) => {
                 write_error(
-                    out,
+                    output,
                     Value::Null,
                     PARSE_ERROR,
                     format!("parse error: {error}"),
@@ -603,11 +610,11 @@ fn run_with_limits(
         let incoming = match parse_incoming(&message) {
             Ok(incoming) => incoming,
             Err(message) => {
-                write_error(out, error_id, INVALID_REQUEST, message)?;
+                write_error(output, error_id, INVALID_REQUEST, message)?;
                 continue;
             }
         };
-        connection.answer(out, incoming)?;
+        connection.answer(output, incoming)?;
     }
 }
 
@@ -669,7 +676,7 @@ fn tools(modern: bool) -> Vec<Value> {
 
 fn dispatch_legacy_tool_call(
     profile: CompilerProfile,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     incoming: Incoming<'_>,
     service: &mut Service,
 ) -> std::io::Result<()> {
@@ -677,11 +684,11 @@ fn dispatch_legacy_tool_call(
         return Ok(());
     };
     let Some(params) = incoming.params else {
-        return write_error(out, id, INVALID_PARAMS, "tools/call needs parameters");
+        return write_error(output, id, INVALID_PARAMS, "tools/call needs parameters");
     };
     if params.contains_key("task") {
         return write_error(
-            out,
+            output,
             id,
             INVALID_PARAMS,
             "task-augmented tool calls are not supported",
@@ -689,10 +696,10 @@ fn dispatch_legacy_tool_call(
     }
     let (name, arguments) = match tool_invocation(params) {
         Ok(invocation) => invocation,
-        Err(message) => return write_error(out, id, INVALID_PARAMS, message),
+        Err(message) => return write_error(output, id, INVALID_PARAMS, message),
     };
     if !QUERIES.iter().any(|query| query.name == name) {
-        return write_error(out, id, INVALID_PARAMS, format!("unknown tool `{name}`"));
+        return write_error(output, id, INVALID_PARAMS, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
     let request = CompilerRequest::new(profile);
@@ -704,8 +711,8 @@ fn dispatch_legacy_tool_call(
         |value| prepare_legacy_tool_response(&request, &id, value),
     );
     match outcome {
-        Ok(payload) => write_line(out, &payload),
-        Err(error) => publish_legacy_tool_error(out, &request, &id, error),
+        Ok(payload) => write_line(output, &payload),
+        Err(error) => publish_legacy_tool_error(output, &request, &id, error),
     }
 }
 

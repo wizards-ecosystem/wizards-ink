@@ -636,16 +636,16 @@ pub(super) fn read_message_with_limits(
 }
 
 pub(super) fn publish_reply<T: serde::Serialize>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: Option<Value>,
     result: T,
 ) -> std::io::Result<()> {
     let prepared = publish_when_prepared(request, prepare_reply(request, id.as_ref(), &result));
     match prepared {
-        Ok(Some(body)) => write_prepared_message(out, &body),
+        Ok(Some(body)) => write_prepared_message(output, &body),
         Ok(None) => Ok(()),
-        Err(error) => write_request_failed(out, id, &error),
+        Err(error) => write_request_failed(output, id, &error),
     }
 }
 
@@ -669,7 +669,7 @@ pub(super) fn prepare_reply<T: serde::Serialize + ?Sized>(
 }
 
 pub(super) fn publish_temporary_reply<T: RetireWithRequest>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: Option<Value>,
     value: T,
@@ -684,14 +684,14 @@ pub(super) fn publish_temporary_reply<T: RetireWithRequest>(
             .and(response),
     );
     match prepared {
-        Ok(Some(body)) => write_prepared_message(out, &body),
+        Ok(Some(body)) => write_prepared_message(output, &body),
         Ok(None) => Ok(()),
-        Err(error) => publish_request_failed(out, request, id, error),
+        Err(error) => publish_request_failed(output, request, id, error),
     }
 }
 
 pub(super) fn reply<T: serde::Serialize>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Option<Value>,
     result: T,
 ) -> std::io::Result<()> {
@@ -699,7 +699,7 @@ pub(super) fn reply<T: serde::Serialize>(
         return Ok(());
     };
     write_message(
-        out,
+        output,
         &Reply {
             id: &id,
             jsonrpc: "2.0",
@@ -709,7 +709,7 @@ pub(super) fn reply<T: serde::Serialize>(
 }
 
 pub(super) fn publish_failure<E: LspFailure + ?Sized>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: Option<Value>,
     failure: &E,
@@ -725,31 +725,31 @@ pub(super) fn publish_failure<E: LspFailure + ?Sized>(
         Ok(body)
     })();
     match prepared {
-        Ok(body) => write_prepared_message(out, &body),
-        Err(error) => write_request_failed(out, Some(id), &error),
+        Ok(body) => write_prepared_message(output, &body),
+        Err(error) => write_request_failed(output, Some(id), &error),
     }
 }
 
 pub(super) fn write_request_failed<E: LspFailure + ?Sized>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: Option<Value>,
     failure: &E,
 ) -> std::io::Result<()> {
     let Some(id) = id else { return Ok(()) };
     write_message(
-        out,
+        output,
         &error_reply(failure.response_code(REQUEST_FAILED), failure, &id),
     )
 }
 
 pub(super) fn reply_error(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: &Value,
     code: i32,
     message: &str,
 ) -> std::io::Result<()> {
     write_message(
-        out,
+        output,
         &PlainErrorReply {
             error: PlainError { code, message },
             id,
@@ -759,25 +759,25 @@ pub(super) fn reply_error(
 }
 
 pub(super) fn publish_invalid_params(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: Option<Value>,
     failure: QueryError,
 ) -> std::io::Result<()> {
-    publish_owned_query_failure(out, request, id, INVALID_PARAMS, failure)
+    publish_owned_query_failure(output, request, id, INVALID_PARAMS, failure)
 }
 
 pub(super) fn publish_request_failed(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: Option<Value>,
     failure: QueryError,
 ) -> std::io::Result<()> {
-    publish_owned_query_failure(out, request, id, REQUEST_FAILED, failure)
+    publish_owned_query_failure(output, request, id, REQUEST_FAILED, failure)
 }
 
 pub(super) fn publish_notification_failure(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     context: &str,
     failure: QueryError,
@@ -801,25 +801,25 @@ pub(super) fn publish_notification_failure(
         .map_err(QueryError::from)
         .and(prepared);
     match prepared {
-        Ok(body) => write_prepared_message(out, &body),
+        Ok(body) => write_prepared_message(output, &body),
         Err(failure) => {
             let message = ContextualQueryFailure {
                 context,
                 failure: &failure,
             };
-            show_message(out, &message)
+            show_message(output, &message)
         }
     }
 }
 
-pub(super) fn write_prepared_message(out: &mut dyn Write, body: &str) -> std::io::Result<()> {
-    write!(out, "Content-Length: {}\r\n\r\n", body.len())?;
-    out.write_all(body.as_bytes())?;
-    out.flush()
+pub(super) fn write_prepared_message(output: &mut dyn Write, body: &str) -> std::io::Result<()> {
+    write!(output, "Content-Length: {}\r\n\r\n", body.len())?;
+    output.write_all(body.as_bytes())?;
+    output.flush()
 }
 
-pub(super) fn show_error(out: &mut dyn Write, message: &str) -> std::io::Result<()> {
-    show_message(out, &format!("Wizzy: {message}"))
+pub(super) fn show_error(output: &mut dyn Write, message: &str) -> std::io::Result<()> {
+    show_message(output, &format!("Wizzy: {message}"))
 }
 
 fn valid_request_id(id: &Value) -> bool {
@@ -952,11 +952,11 @@ fn discard_malformed(input: &mut dyn BufRead, length: u64, why: String) -> Frame
 }
 
 fn write_message<T: serde::Serialize + ?Sized>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     payload: &T,
 ) -> std::io::Result<()> {
     let body = serde_json::to_string(payload).map_err(std::io::Error::other)?;
-    write_prepared_message(out, &body)
+    write_prepared_message(output, &body)
 }
 
 fn error_reply<'error, E: LspFailure + ?Sized>(
@@ -976,7 +976,7 @@ fn error_reply<'error, E: LspFailure + ?Sized>(
 }
 
 fn publish_owned_query_failure(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: Option<Value>,
     request_code: i32,
@@ -999,17 +999,17 @@ fn publish_owned_query_failure(
         }),
     );
     match prepared {
-        Ok(body) => write_prepared_message(out, &body),
-        Err(error) => write_request_failed(out, Some(id), &error),
+        Ok(body) => write_prepared_message(output, &body),
+        Err(error) => write_request_failed(output, Some(id), &error),
     }
 }
 
 fn show_message<E: std::fmt::Display + ?Sized>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     message: &E,
 ) -> std::io::Result<()> {
     write_message(
-        out,
+        output,
         &Notification {
             jsonrpc: "2.0",
             method: "window/showMessage",
