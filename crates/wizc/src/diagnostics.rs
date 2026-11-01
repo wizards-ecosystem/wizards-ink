@@ -193,7 +193,7 @@ impl SourceIndex {
                 .ok_or_else(|| budget.overflow_error())?;
             let end = u32::try_from(offset).map_err(|_| budget.overflow_error())?;
             if character == '\n' {
-                push_index_entry(budget, &mut index.newlines, &mut newline_capacity, end)?;
+                push_prepaid(budget, &mut index.newlines, &mut newline_capacity, end)?;
             } else if !character.is_ascii() {
                 excess_utf16 = excess_utf16
                     .checked_add(character.len_utf8() as u32 - character.len_utf16() as u32)
@@ -202,7 +202,7 @@ impl SourceIndex {
                     .checked_add(character.len_utf8() as u32 - 1)
                     .ok_or_else(|| budget.overflow_error())?;
                 budget.nodes(1)?;
-                push_index_entry(
+                push_prepaid(
                     budget,
                     &mut index.wide,
                     &mut wide_capacity,
@@ -279,16 +279,15 @@ impl SourceIndex {
                 break;
             }
             let relative = character.start - start;
-            if narrow > relative {
-                let extra = (character.end - character.start)
-                    .checked_sub(character.width(columns))
-                    .ok_or_else(|| budget.overflow_error())?;
-                narrow = narrow
-                    .checked_add(extra)
-                    .ok_or_else(|| budget.overflow_error())?;
-            } else {
+            if narrow <= relative {
                 break;
             }
+            let extra = (character.end - character.start)
+                .checked_sub(character.width(columns))
+                .ok_or_else(|| budget.overflow_error())?;
+            narrow = narrow
+                .checked_add(extra)
+                .ok_or_else(|| budget.overflow_error())?;
         }
         let offset = start
             .checked_add(narrow)
@@ -383,14 +382,14 @@ impl<'path> Source<'path> {
     pub fn render_into(
         &self,
         diagnostic: &Diagnostic,
-        out: &mut impl fmt::Write,
+        sink: &mut impl fmt::Write,
     ) -> Result<(), RenderError> {
         let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
         let rendered = self.render_to_answer(&request, diagnostic)?;
-        let result = out.write_str(&rendered);
+        let written = sink.write_str(&rendered);
         retire_owned_text(request.control(), rendered)?;
         request.try_publish()?;
-        result.map_err(RenderError::Write)
+        written.map_err(RenderError::Write)
     }
 
     fn new_controlled(
@@ -432,14 +431,7 @@ impl<'path> Source<'path> {
         output.push_str("]: ")?;
         push_visible(request.control(), output, &diagnostic.message)?;
         output.push_str("\n")?;
-        push_repeated(request.control(), output, " ", primary.gutter_width)?;
-        output.push_str("--> ")?;
-        push_visible(request.control(), output, self.path)?;
-        output.push_str(":")?;
-        push_decimal(request.control(), output, primary.line_number)?;
-        output.push_str(":")?;
-        push_decimal(request.control(), output, primary.column_number)?;
-        output.push_str("\n")?;
+        self.push_location(request.control(), output, &primary)?;
         let primary_gutter = primary.gutter_width;
         primary.render(request.control(), output)?;
         primary.retire(request.control())?;
@@ -452,14 +444,7 @@ impl<'path> Source<'path> {
             output.push_str(" note: ")?;
             push_visible(request.control(), output, &label.message)?;
             output.push_str("\n")?;
-            push_repeated(request.control(), output, " ", note.gutter_width)?;
-            output.push_str("--> ")?;
-            push_visible(request.control(), output, self.path)?;
-            output.push_str(":")?;
-            push_decimal(request.control(), output, note.line_number)?;
-            output.push_str(":")?;
-            push_decimal(request.control(), output, note.column_number)?;
-            output.push_str("\n")?;
+            self.push_location(request.control(), output, &note)?;
             note.render(request.control(), output)?;
             note.retire(request.control())?;
         }
@@ -472,12 +457,25 @@ impl<'path> Source<'path> {
         }
         request.poll()
     }
+
+    fn push_location(
+        &self,
+        budget: &dyn Budget,
+        output: &mut CompilerAnswer<'_>,
+        excerpt: &Excerpt,
+    ) -> Result<(), CompilerError> {
+        push_repeated(budget, output, " ", excerpt.gutter_width)?;
+        output.push_str("--> ")?;
+        push_visible(budget, output, self.path)?;
+        output.push_str(":")?;
+        push_decimal(budget, output, excerpt.line_number)?;
+        output.push_str(":")?;
+        push_decimal(budget, output, excerpt.column_number)?;
+        output.push_str("\n")
+    }
 }
 
 /// One prepared source whose work remains bound to its compiler request.
-///
-/// Call [`SourceWithRequest::retire_with_request`] after rendering and before
-/// publishing the request that created this handle.
 #[must_use = "retire the prepared source before publishing its compiler request"]
 #[derive(Debug)]
 pub struct SourceWithRequest<'request, 'source> {
@@ -509,8 +507,8 @@ impl SourceWithRequest<'_, '_> {
     }
 }
 
-#[derive(Debug)]
 /// Failure while rendering into a caller-owned text sink.
+#[derive(Debug)]
 pub enum RenderError {
     Compiler(CompilerError),
     Write(fmt::Error),
@@ -542,6 +540,38 @@ impl std::error::Error for RenderError {
         match self {
             Self::Compiler(error) => Some(error),
             Self::Write(error) => Some(error),
+        }
+    }
+}
+
+struct ExcerptWindow {
+    from: usize,
+    to: usize,
+    shown_column: usize,
+    shown_width: usize,
+}
+
+impl ExcerptWindow {
+    fn around(characters: usize, column: usize, width: usize) -> Self {
+        if characters <= EXCERPT_WIDTH {
+            return Self {
+                from: 0,
+                to: characters,
+                shown_column: column,
+                shown_width: width,
+            };
+        }
+        let wanted = width.min(EXCERPT_WIDTH / 2);
+        let from = column
+            .saturating_sub((EXCERPT_WIDTH - wanted) / 2)
+            .min(characters);
+        let to = from.saturating_add(EXCERPT_WIDTH).min(characters);
+        let head = usize::from(from > 0) * 3;
+        Self {
+            from,
+            to,
+            shown_column: column.saturating_sub(from).saturating_add(head),
+            shown_width: wanted.min(to.saturating_sub(column.min(to))).max(1),
         }
     }
 }
@@ -583,22 +613,12 @@ impl Excerpt {
         )?
         .max(1);
         let characters = chars_in_with_budget(budget, line, line.len(), ascii)?;
-        let (from, to, shown_column, shown_width) = if characters <= EXCERPT_WIDTH {
-            (0, characters, column, width)
-        } else {
-            let wanted = width.min(EXCERPT_WIDTH / 2);
-            let from = column
-                .saturating_sub((EXCERPT_WIDTH - wanted) / 2)
-                .min(characters);
-            let to = from.saturating_add(EXCERPT_WIDTH).min(characters);
-            let head = usize::from(from > 0) * 3;
-            (
-                from,
-                to,
-                column.saturating_sub(from).saturating_add(head),
-                wanted.min(to.saturating_sub(column.min(to))).max(1),
-            )
-        };
+        let ExcerptWindow {
+            from,
+            to,
+            shown_column,
+            shown_width,
+        } = ExcerptWindow::around(characters, column, width);
         let from_byte = byte_of_with_budget(budget, line, from, ascii)?;
         let to_byte = byte_of_with_budget(budget, line, to, ascii)?;
         let mut shown = OwnedText::default();
@@ -663,17 +683,7 @@ impl Excerpt {
     }
 }
 
-/// Applies a set of edits to a source file, or `Ok(None)` if they cannot be.
-///
-/// `None` for two overlapping edits (which of them wins would be a coin toss)
-/// and for any span that is not a character boundary of this text, since a fix
-/// for one file cannot be applied to another. Rightmost first, so earlier spans
-/// still index the text they were measured against.
-///
-/// It lives here rather than in a frontend because which text a fix-it produces
-/// is the compiler's answer, and every frontend is a thin client of those
-/// ([docs/design/compiler-architecture.md]). `wzi fix` was the only caller, and
-/// the next one would have written it again.
+/// The source with the edits applied; `Ok(None)` when two overlap or a span is not a character boundary.
 pub fn apply(source: &str, edits: &[TextEdit]) -> Result<Option<String>, CompilerError> {
     let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
     let output = apply_with_request(&request, source, edits)?;
@@ -728,19 +738,19 @@ pub(crate) fn apply_selected_with_request(
         }
     }
 
-    let mut out = request.answer()?;
+    let mut edited = request.answer()?;
     let mut copied = 0;
     for edit in &edits.values {
         request.work(1)?;
         let (start, end) = (edit.span.start as usize, edit.span.end as usize);
-        out.push_str(&source[copied..start])?;
-        out.push_str(&edit.replacement)?;
+        edited.push_str(&source[copied..start])?;
+        edited.push_str(&edit.replacement)?;
         copied = end;
     }
-    out.push_str(&source[copied..])?;
-    let out = out.finish()?;
+    edited.push_str(&source[copied..])?;
+    let edited = edited.finish()?;
     edits.retire(request)?;
-    Ok(Some(out))
+    Ok(Some(edited))
 }
 
 #[doc(hidden)]
@@ -767,15 +777,6 @@ pub(crate) fn retire_diagnostic(
 /// One diagnostic against one file. A run of them wants a [Source].
 pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> Result<String, CompilerError> {
     Source::new(path, source)?.render(diagnostic)
-}
-
-fn push_index_entry<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    push_prepaid(budget, values, capacity, value)
 }
 
 fn partition_index<T>(
@@ -987,20 +988,6 @@ fn retire_diagnostic_fields(
             )
         },
     )
-}
-
-#[cfg(test)]
-fn chars_in(text: &str, bytes: usize) -> usize {
-    let mut bytes = bytes.min(text.len());
-    while !text.is_char_boundary(bytes) {
-        bytes -= 1;
-    }
-    text[..bytes].chars().count()
-}
-
-#[cfg(test)]
-fn display_width(text: &str) -> usize {
-    unicode_width::UnicodeWidthStr::width(text)
 }
 
 #[cfg(test)]

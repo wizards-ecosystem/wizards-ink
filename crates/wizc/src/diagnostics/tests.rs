@@ -2,9 +2,20 @@ use super::*;
 
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 
-/// `é` is two bytes, so a column counted in bytes lands one past the
-/// thing it points at, and further with every character before it.
+/// `é` is two bytes, so a column counted in bytes lands past the thing it points at.
 const LINE: &str = "let s = \"hé\" + wrong";
+
+fn chars_in(text: &str, bytes: usize) -> usize {
+    let mut bytes = bytes.min(text.len());
+    while !text.is_char_boundary(bytes) {
+        bytes -= 1;
+    }
+    text[..bytes].chars().count()
+}
+
+fn display_width(text: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(text)
+}
 
 fn at_wrong() -> Span {
     let start = LINE.find("wrong").expect("in the line") as u32;
@@ -327,17 +338,13 @@ fn the_caret_lands_under_the_span() {
         .lines()
         .find(|l| l.contains(LINE))
         .expect("the source line");
-    // Characters on both sides: the caret line is ASCII and the source
-    // line is not, so their byte offsets are not comparable.
+    // Characters on both sides: the caret line is ASCII and the source line is not.
     let carets = chars_in(caret_line, caret_line.find('^').expect("carets"));
     let word = chars_in(source_line, source_line.find("wrong").expect("the word"));
     assert_eq!(carets, word, "\n{rendered}");
     assert_eq!(caret_line.matches('^').count(), "wrong".len());
 }
 
-/// Byte-checked rather than eyeballed: a terminal renders an escape
-/// sequence as nothing, which is exactly why one in the output is a
-/// problem.
 #[test]
 fn a_control_character_in_the_source_is_spelled_out_not_emitted() {
     let line = "let s = \"\u{1b}[2K\u{1b}[Gspoof.wzi: ok\" + wrong";
@@ -355,8 +362,7 @@ fn a_control_character_in_the_source_is_spelled_out_not_emitted() {
     );
     assert!(rendered.contains("<U+001B>[2K"), "{rendered}");
     assert!(rendered.contains("ma<U+001B>in.wzi"), "{rendered}");
-    // And the caret still lands under the span, counting the spelled-out
-    // form's columns rather than the invisible original's.
+    // The caret counts the spelled-out form's columns, not the invisible original's.
     let caret_line = rendered.lines().last().expect("a caret line");
     let source_line = rendered
         .lines()
@@ -393,11 +399,6 @@ fn a_caret_is_as_wide_as_the_characters_it_covers() {
     assert_eq!(caret_line.matches('^').count(), 4, "\n{rendered}");
 }
 
-/// A diagnostic is the size of the mistake, not the size of the line.
-///
-/// Every diagnostic reprints its line and pads a caret across to it, so a
-/// file of long lines with a diagnostic on each rendered to roughly the
-/// square of its own size: 105 KB of source became a gigabyte of output.
 #[test]
 fn a_long_line_is_windowed_around_the_span() {
     let line = format!("let x = {}wrong", " ".repeat(4000));
@@ -415,7 +416,6 @@ fn a_long_line_is_windowed_around_the_span() {
             shown.chars().count()
         );
     }
-    // Windowed, and still pointing at the thing.
     let source_line = rendered.lines().nth(2).expect("the source line");
     let caret_line = rendered.lines().nth(3).expect("the caret line");
     assert!(
@@ -437,8 +437,6 @@ fn a_long_line_is_windowed_around_the_span() {
     );
 }
 
-/// A caret run as wide as the span is as long as the span, and a span can
-/// cover the whole file.
 #[test]
 fn a_caret_run_is_bounded_too() {
     let line = format!("let x = {}", "a".repeat(50_000));
@@ -456,8 +454,6 @@ fn a_caret_run_is_bounded_too() {
     );
 }
 
-/// `render` is public and takes whatever span it is given. Answering about
-/// the wrong place is a poor diagnostic; aborting is not a diagnostic.
 #[test]
 fn a_span_from_somewhere_else_does_not_abort() {
     let source = "let a = 1
@@ -473,7 +469,6 @@ let bcd = 2
         let rendered = render(&Diagnostic::error("probe", span, "boom"), "f.wzi", source).unwrap();
         assert!(rendered.contains("probe"), "{span:?}");
     }
-    // The same, mid-character.
     let unicode = "let s = \"héllo\"
 ";
     for start in 0..unicode.len() as u32 + 4 {
@@ -486,11 +481,6 @@ let bcd = 2
     }
 }
 
-/// A caret lands under the thing it points at, on a terminal.
-///
-/// Padding was counted in characters, so a line of four CJK ideographs (
-/// two columns each) put the caret four columns to the left of what it
-/// pointed at.
 #[test]
 fn a_caret_is_padded_in_columns() {
     let line = "let s = \"漢字漢字\" ; ok";
@@ -503,8 +493,7 @@ fn a_caret_is_padded_in_columns() {
     .unwrap();
     let source_line = rendered.lines().nth(2).expect("the source line");
     let caret_line = rendered.lines().nth(3).expect("the caret line");
-    // Columns before the mark, which is not the byte offset of it: the
-    // source line is where those two differ, and that is the whole point.
+    // Columns before the mark, which differ from its byte offset on this source line.
     let columns_before =
         |text: &str, mark: char| display_width(&text[..text.find(mark).expect("the mark")]);
     assert_eq!(
