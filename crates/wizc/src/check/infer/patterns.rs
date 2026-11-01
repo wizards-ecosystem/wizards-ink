@@ -462,7 +462,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 std::mem::take(parts)
             }
             Ty::Never => materialize::sequence(budget, items, |_| materialize::never_type(budget))?,
-            Ty::Var(_) | Ty::Error | Ty::Tuple(_) => {
+            Ty::Tuple(parts) => std::mem::take(parts),
+            Ty::Var(_) | Ty::Error => {
                 let types = self.checker.fresh_many(items.len())?;
                 let copied = materialize::copy_tys(budget, &types)?;
                 let found = materialize::tuple_type(budget, copied)?;

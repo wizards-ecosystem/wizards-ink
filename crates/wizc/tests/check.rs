@@ -1247,6 +1247,13 @@ fn a_rejected_tuple_pattern_owes_no_coverage() {
 }
 
 #[test]
+fn an_unreached_tuple_element_matches_any_pattern() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/an_unreached_tuple_element_matches_any_pattern-01.wzi"
+    ));
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),
