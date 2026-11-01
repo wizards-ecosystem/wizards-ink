@@ -8,7 +8,9 @@ use crate::native::{
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
     SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarKind,
 };
-use crate::vm::code::{Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root};
+use crate::vm::code::{
+    Mode as OperandMode, Op, Proj, Reg, Root, local_operand, local_place, operand,
+};
 
 use super::collections::{
     borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read, emit_int_list_write,
@@ -34,63 +36,22 @@ pub(super) fn emit_place_op(
         return targets.next(builder, pc);
     }
     match op {
-        Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Capture(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => {}
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) => emit_borrow_load(builder, context, pc, dst, src),
+        Op::Load(_, operand!(Root::Capture(_), 0, OperandMode::Copy)) => {}
+        Op::Load(dst, local_operand!(src, OperandMode::Borrow)) => {
+            emit_borrow_load(builder, context, pc, dst, src)
+        }
         Op::CheckPlace(Root::Local(_), path) if path_is_empty(program, path) => {}
         Op::CheckPlace(Root::Local(root), path) => {
             let index = list_index(program, path)
                 .ok_or_else(|| format!("instruction {pc} lost list-place eligibility"))?;
             emit_int_list_check(builder, context, pc, root, index);
         }
-        Op::ReadPath(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => {
+        Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
             emit_read_path(builder, context, pc, dst, src, path)?;
             let covered = if context.fused_list_reads[pc] { 2 } else { 1 };
             return targets.continue_at(builder, pc, pc + covered);
         }
-        Op::WritePath(
-            Place {
-                root: Root::Local(root),
-                path,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(value),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => {
+        Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move)) => {
             if let Some(index) = list_index(program, path) {
                 emit_int_list_write(builder, context, pc, root, index, value);
             } else {
@@ -101,29 +62,18 @@ pub(super) fn emit_place_op(
         }
         Op::Load(
             dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-            },
+            local_operand!(
+                src,
+                path,
+                OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
+            ),
         ) if list_index(program, path).is_some() => {
             let index = list_index(program, path).expect("an eligible list element");
             emit_list_element_load(builder, context, pc, dst, src, index);
         }
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                mode,
-            },
-        ) if path != 0 => emit_field_load(builder, context, pc, dst, src, path, mode)?,
+        Op::Load(dst, local_operand!(src, path, mode)) if path != 0 => {
+            emit_field_load(builder, context, pc, dst, src, path, mode)?
+        }
         _ => return Err(lost_scalar_eligibility(pc)),
     }
     targets.next(builder, pc)
@@ -143,41 +93,11 @@ pub(super) fn emit_scalar_shuffle(
 
 fn register_copy(op: Op) -> Option<(Reg, Reg, bool)> {
     match op {
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: mode @ (OperandMode::Copy | OperandMode::Move),
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: mode @ (OperandMode::Copy | OperandMode::Move),
-            },
-        )
+        Op::Assign(dst, local_operand!(src, mode @ (OperandMode::Copy | OperandMode::Move)))
+        | Op::Load(dst, local_operand!(src, mode @ (OperandMode::Copy | OperandMode::Move)))
         | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: mode @ (OperandMode::Copy | OperandMode::Move),
-            },
+            local_place!(dst),
+            local_operand!(src, mode @ (OperandMode::Copy | OperandMode::Move)),
         ) => Some((dst, src, mode == OperandMode::Move)),
         _ => None,
     }

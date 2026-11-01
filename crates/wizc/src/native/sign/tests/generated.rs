@@ -83,26 +83,8 @@ impl Generator<'_> {
         let immediate = self.rng.pick(&IMMEDIATES);
         let op = match self.rng.below(19) {
             0 => Op::Int(dst, value),
-            1 => Op::Assign(
-                dst,
-                Operand {
-                    place: Place {
-                        root: Root::Local(a),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            2 => Op::Assign(
-                dst,
-                Operand {
-                    place: Place {
-                        root: Root::Local(a),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            1 => Op::Assign(dst, Operand::local(a, OperandMode::Copy)),
+            2 => Op::Assign(dst, Operand::local(a, OperandMode::Move)),
             3 => Op::AddInt(dst, a, b),
             4 => Op::SubInt(dst, a, b),
             5 => Op::MulInt(dst, a, b),
@@ -113,62 +95,23 @@ impl Generator<'_> {
             10 => Op::RemIntImm(dst, a, immediate),
             11 => Op::NegInt(dst, a),
             12 => Op::Release(dst),
-            13 => Op::Load(
-                dst,
-                Operand {
-                    place: Place {
-                        root: Root::Local(a),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            13 => Op::Load(dst, Operand::local(a, OperandMode::Copy)),
             14 => Op::Store(
                 Place {
                     root: Root::Local(dst),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(a),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(a, OperandMode::Copy),
             ),
-            15 => Op::Load(
-                dst,
-                Operand {
-                    place: Place {
-                        root: Root::Local(a),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            15 => Op::Load(dst, Operand::local(a, OperandMode::Move)),
             16 => Op::Store(
                 Place {
                     root: Root::Local(dst),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(a),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
+                Operand::local(a, OperandMode::Move),
             ),
-            17 => Op::Load(
-                dst,
-                Operand {
-                    place: Place {
-                        root: Root::Local(a),
-                        path: 0,
-                    },
-                    mode: OperandMode::Borrow,
-                },
-            ),
+            17 => Op::Load(dst, Operand::local(a, OperandMode::Borrow)),
             _ => return self.call(dst),
         };
         self.code.push(op);
@@ -223,16 +166,8 @@ impl Generator<'_> {
         self.code.push(Op::Int(index, start));
         if self.rng.below(4) == 0 {
             let from = self.int();
-            self.code.push(Op::Assign(
-                limit,
-                Operand {
-                    place: Place {
-                        root: Root::Local(from),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ));
+            self.code
+                .push(Op::Assign(limit, Operand::local(from, OperandMode::Copy)));
         } else {
             let end = self.rng.below(5) as i64;
             self.code.push(Op::Int(limit, end));

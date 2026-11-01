@@ -16,7 +16,7 @@ use crate::native::state::{
     TREE_SCHEMA_VARIANT, TREE_SCHEMAS,
 };
 use crate::native::{SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, ScalarKind};
-use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::collections::resize_integer;
 use super::{
@@ -368,46 +368,16 @@ pub(crate) fn direct_scalar_kind_at(
                     .result_scalar
                     .map(ScalarKind::from);
             }
-            Op::Assign(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => {
+            Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
                 before = pc;
                 reg = src;
             }
-            Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(local),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => {
+            Op::Load(_, local_operand!(local, OperandMode::Copy | OperandMode::Move)) => {
                 let (store, op) =
                     unique_reaching_assignment(context.body, context.program, pc, local)?;
                 let Op::Store(
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(source),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
+                    local_place!(_),
+                    local_operand!(source, OperandMode::Copy | OperandMode::Move),
                 ) = op
                 else {
                     return None;

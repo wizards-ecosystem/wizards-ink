@@ -1,47 +1,9 @@
-macro_rules! local_operand {
-    ($reg:pat, $mode:pat) => {
-        $crate::vm::code::Operand {
-            place: $crate::vm::code::Place {
-                root: $crate::vm::code::Root::Local($reg),
-                path: 0,
-            },
-            mode: $mode,
-        }
-    };
-    ($reg:pat, $path:pat, $mode:pat) => {
-        $crate::vm::code::Operand {
-            place: $crate::vm::code::Place {
-                root: $crate::vm::code::Root::Local($reg),
-                path: $path,
-            },
-            mode: $mode,
-        }
-    };
-}
-
-macro_rules! local_place {
-    ($reg:pat) => {
-        $crate::vm::code::Place {
-            root: $crate::vm::code::Root::Local($reg),
-            path: 0,
-        }
-    };
-    ($reg:pat, $path:pat) => {
-        $crate::vm::code::Place {
-            root: $crate::vm::code::Root::Local($reg),
-            path: $path,
-        }
-    };
-}
-
 mod kills;
 
 pub(super) use kills::kills;
-pub(super) use local_operand;
-pub(super) use local_place;
 
 use crate::vm::Program;
-use crate::vm::code::{Body, Op, Reg};
+use crate::vm::code::{Body, Op, Reg, binary, constant, unary};
 
 use kills::each_kill;
 
@@ -215,52 +177,17 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
             vec![pc + 1, target as usize]
         }
         Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
-        Op::Int(..)
-        | Op::Float(..)
-        | Op::Number(..)
-        | Op::Bool(..)
-        | Op::Str(..)
-        | Op::Unit(..)
+        constant!(_)
         | Op::Assign(..)
         | Op::Release(..)
-        | Op::FnRef(..)
-        | Op::BuiltinRef(..)
-        | Op::StructCtorRef(..)
-        | Op::VariantRef(..)
         | Op::ConstRef(..)
         | Op::Load(..)
         | Op::Store(..)
-        | Op::AddInt(..)
-        | Op::SubInt(..)
-        | Op::MulInt(..)
-        | Op::DivInt(..)
-        | Op::RemInt(..)
-        | Op::AddIntImm(..)
-        | Op::SubIntImm(..)
-        | Op::MulIntImm(..)
-        | Op::DivIntImm(..)
-        | Op::RemIntImm(..)
-        | Op::NegInt(..)
-        | Op::AddFloat(..)
-        | Op::SubFloat(..)
-        | Op::MulFloat(..)
-        | Op::DivFloat(..)
-        | Op::RemFloat(..)
-        | Op::Numeric(..)
-        | Op::NegFloat(..)
-        | Op::NumericUnary(..)
-        | Op::Not(..)
-        | Op::Eq(..)
-        | Op::Ne(..)
-        | Op::Lt(..)
-        | Op::Le(..)
-        | Op::Gt(..)
-        | Op::Ge(..)
+        | binary!(_, _, _)
+        | unary!(_, _)
         | Op::Cleanup(..)
         | Op::List(..)
         | Op::Tuple(..)
-        | Op::Set(..)
-        | Op::Deque(..)
         | Op::MapLit(..)
         | Op::Closure(..)
         | Op::ReadPath(..)
@@ -274,7 +201,6 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::Format(..)
         | Op::IsVariant(..)
         | Op::Some(..)
-        | Op::None(..)
         | Op::IterLen(..)
         | Op::IterAdvance(..)
         | Op::IterElem(..)

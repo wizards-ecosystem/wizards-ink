@@ -115,16 +115,7 @@ fn a_kind_proof_stops_at_a_consumed_register() {
             Op::Int(0, 5),
             Op::Assign(1, Operand::local(0, OperandMode::Move)),
             Op::Int(2, 1),
-            Op::Load(
-                0,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 1,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Load(0, Operand::at(Root::Local(2), 1, OperandMode::Move)),
             Op::Return(0),
         ],
         3,

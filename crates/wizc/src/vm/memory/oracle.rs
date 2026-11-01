@@ -6,7 +6,9 @@ use serde_json::{Value as Json, json};
 
 use crate::check::types::ModuleId;
 use crate::span::Span;
-use crate::vm::code::{Body, CleanupDrop, CleanupPlan, Op, PlanKind, Program, Proj, Root};
+use crate::vm::code::{
+    Body, CleanupDrop, CleanupPlan, Op, PlanKind, Program, Proj, Root, local_operand,
+};
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use reference::{Aggregate, Datum, Instruction, Observation, Run, Selector};
@@ -113,26 +115,8 @@ fn snapshot(flag: bool, index: usize, data: usize) -> Case {
     };
     let mut code = vec![
         Op::Int(2, index as i64),
-        Op::Load(
-            3,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
-        Op::Assign(
-            4,
-            Operand {
-                place: Place {
-                    root: Root::Local(3),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::Load(3, Operand::local(0, OperandMode::Copy)),
+        Op::Assign(4, Operand::local(3, OperandMode::Copy)),
         Op::JumpIfFalse(1, 9),
         Op::Int(5, 101 + data as i64 * 5),
         Op::Int(6, 102 + data as i64 * 5),
@@ -142,13 +126,7 @@ fn snapshot(flag: bool, index: usize, data: usize) -> Case {
                 root: Root::Local(3),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(7),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
+            Operand::local(7, OperandMode::Copy),
         ),
         Op::Jump(13),
         Op::Int(5, 201 + data as i64 * 5),
@@ -159,36 +137,12 @@ fn snapshot(flag: bool, index: usize, data: usize) -> Case {
                 root: Root::Local(3),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(7),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
+            Operand::local(7, OperandMode::Copy),
         ),
     ];
     code.extend([
-        Op::Load(
-            5,
-            Operand {
-                place: Place {
-                    root: Root::Local(4),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
-        Op::Load(
-            6,
-            Operand {
-                place: Place {
-                    root: Root::Local(3),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::Load(5, Operand::local(4, OperandMode::Copy)),
+        Op::Load(6, Operand::local(3, OperandMode::Copy)),
         Op::Tuple(8, 5, 2),
         Op::Return(8),
     ]);
@@ -217,60 +171,18 @@ fn transfers(index: usize, data: usize) -> Case {
             14,
             1,
             vec![
-                Op::Load(
-                    1,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(0),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
-                Op::Assign(
-                    2,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Load(1, Operand::local(0, OperandMode::Copy)),
+                Op::Assign(2, Operand::local(1, OperandMode::Copy)),
                 Op::Store(
                     Place {
                         root: Root::Local(3),
                         path: 0,
                     },
-                    Operand {
-                        place: Place {
-                            root: Root::Local(2),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
+                    Operand::local(2, OperandMode::Copy),
                 ),
-                Op::Load(
-                    4,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(3),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Load(4, Operand::local(3, OperandMode::Copy)),
                 Op::Int(5, index as i64),
-                Op::ReadPath(
-                    6,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(4),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::ReadPath(6, Operand::local(4, OperandMode::Copy)),
                 Op::Int(7, 50 + data as i64),
                 Op::Int(8, 0),
                 Op::WritePath(
@@ -278,46 +190,13 @@ fn transfers(index: usize, data: usize) -> Case {
                         root: Root::Local(6),
                         path: 1,
                     },
-                    Operand {
-                        place: Place {
-                            root: Root::Local(7),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
+                    Operand::local(7, OperandMode::Copy),
                 ),
-                Op::Assign(
-                    9,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(6),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Assign(9, Operand::local(6, OperandMode::Copy)),
                 Op::Int(10, 999),
                 Op::Tuple(11, 9, 2),
-                Op::Load(
-                    12,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(11),
-                            path: 2,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
-                Op::Some(
-                    13,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(12),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Load(12, Operand::at(Root::Local(11), 2, OperandMode::Copy)),
+                Op::Some(13, Operand::local(12, OperandMode::Copy)),
                 Op::Return(13),
             ],
             vec![
@@ -332,16 +211,7 @@ fn transfers(index: usize, data: usize) -> Case {
 fn projection_owner(replaced: bool, index: usize) -> Case {
     let original = rows(0);
     let mut code = vec![
-        Op::Load(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::Load(2, Operand::local(0, OperandMode::Copy)),
         Op::Int(3, index as i64),
     ];
     if replaced {
@@ -350,26 +220,11 @@ fn projection_owner(replaced: bool, index: usize) -> Case {
                 root: Root::Local(0),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
+            Operand::local(1, OperandMode::Copy),
         ));
     }
     code.extend([
-        Op::ReadPath(
-            4,
-            Operand {
-                place: Place {
-                    root: Root::Local(2),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::ReadPath(4, Operand::local(2, OperandMode::Copy)),
         Op::Return(4),
     ]);
     Case {
@@ -396,50 +251,17 @@ fn a_snapshot_used_after_owner_replacement_is_never_a_projection_borrow() {
         6,
         2,
         vec![
-            Op::Load(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(2, Operand::local(0, OperandMode::Copy)),
             Op::Int(3, 0),
-            Op::ReadPath(
-                4,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::ReadPath(4, Operand::local(2, OperandMode::Copy)),
             Op::Store(
                 Place {
                     root: Root::Local(0),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(1, OperandMode::Copy),
             ),
-            Op::ReadPath(
-                5,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::ReadPath(5, Operand::local(2, OperandMode::Copy)),
             Op::Return(5),
         ],
         vec![vec![Proj::Index(3)]],
@@ -474,48 +296,12 @@ fn diamond(flag: bool, inverted: bool) -> Case {
             6,
             3,
             vec![
-                Op::Load(
-                    3,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(0),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
-                Op::Load(
-                    4,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Load(3, Operand::local(0, OperandMode::Copy)),
+                Op::Load(4, Operand::local(1, OperandMode::Copy)),
                 branch,
-                Op::Assign(
-                    5,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(fallthrough),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Assign(5, Operand::local(fallthrough, OperandMode::Copy)),
                 Op::Return(5),
-                Op::Assign(
-                    5,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(target),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Assign(5, Operand::local(target, OperandMode::Copy)),
                 Op::Return(5),
             ],
             Vec::new(),
@@ -529,36 +315,9 @@ fn cleanup(flag: bool, reverse: bool) -> Case {
         10,
         4,
         vec![
-            Op::Assign(
-                4,
-                Operand {
-                    place: Place {
-                        root: Root::Local(acquisition[0]),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
-            Op::Assign(
-                5,
-                Operand {
-                    place: Place {
-                        root: Root::Local(acquisition[1]),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
-            Op::Load(
-                6,
-                Operand {
-                    place: Place {
-                        root: Root::Local(3),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Assign(4, Operand::local(acquisition[0], OperandMode::Move)),
+            Op::Assign(5, Operand::local(acquisition[1], OperandMode::Move)),
+            Op::Load(6, Operand::local(3, OperandMode::Copy)),
             Op::Unit(9),
             Op::JumpIfFalse(2, 9),
             Op::Int(7, 11),
@@ -577,31 +336,13 @@ fn cleanup(flag: bool, reverse: bool) -> Case {
     program.bodies[0].params[2].ownership = crate::vm::code::OwnershipClass::None;
     program.bodies[0].result_ownership[0] = crate::vm::code::OwnershipClass::Linear;
     program.bodies[0].result_ownership[1] = crate::vm::code::OwnershipClass::Linear;
-    program.cleanups.push(CleanupPlan {
-        retiring: None,
-        vacancies: Vec::new(),
-        entries: [5, 4]
-            .into_iter()
-            .map(|slot| CleanupDrop {
-                slot,
-                moved: Vec::new(),
-            })
-            .collect(),
-        kind: PlanKind::Scope,
-    });
+    program.cleanups.push(CleanupPlan::scope(
+        [5, 4].into_iter().map(CleanupDrop::intact).collect(),
+    ));
     for slots in [vec![1, 0], vec![4, acquisition[1]]] {
-        program.cleanups.push(CleanupPlan {
-            retiring: None,
-            vacancies: Vec::new(),
-            entries: slots
-                .into_iter()
-                .map(|slot| CleanupDrop {
-                    slot,
-                    moved: Vec::new(),
-                })
-                .collect(),
-            kind: PlanKind::Scope,
-        });
+        program.cleanups.push(CleanupPlan::scope(
+            slots.into_iter().map(CleanupDrop::intact).collect(),
+        ));
     }
     let mut pending = program.cleanups[1].clone();
     pending.kind = PlanKind::PendingCall { resume: 0 };
@@ -668,90 +409,28 @@ fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
                 Op::Int(dst, value) => Instruction::Literal(dst as usize, Datum::Int(value)),
                 Op::Bool(dst, value) => Instruction::Literal(dst as usize, Datum::Bool(value)),
                 Op::Unit(dst) => Instruction::Literal(dst as usize, Datum::Unit),
-                Op::Assign(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                )
-                | Op::Load(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                )
+                Op::Assign(dst, local_operand!(src, OperandMode::Copy))
+                | Op::Load(dst, local_operand!(src, OperandMode::Copy))
                 | Op::Store(
                     Place {
                         root: Root::Local(dst),
                         path: 0,
                     },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
+                    local_operand!(src, OperandMode::Copy),
                 ) => Instruction::Copy(dst as usize, src as usize),
-                Op::Assign(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    },
-                )
-                | Op::Load(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    },
-                )
+                Op::Assign(dst, local_operand!(src, OperandMode::Move))
+                | Op::Load(dst, local_operand!(src, OperandMode::Move))
                 | Op::Store(
                     Place {
                         root: Root::Local(dst),
                         path: 0,
                     },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    },
+                    local_operand!(src, OperandMode::Move),
                 ) => Instruction::Move(dst as usize, src as usize),
                 Op::Release(register) => Instruction::Release(register as usize),
-                Op::Load(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(owner),
-                                path: 0,
-                            },
-                        mode: OperandMode::Borrow,
-                    },
-                ) => Instruction::Borrow(dst as usize, owner as usize),
+                Op::Load(dst, local_operand!(owner, OperandMode::Borrow)) => {
+                    Instruction::Borrow(dst as usize, owner as usize)
+                }
                 Op::List(dst, start, count) => Instruction::Pack(
                     dst as usize,
                     start as usize,
@@ -764,65 +443,44 @@ fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
                     count as usize,
                     Aggregate::Tuple,
                 ),
-                Op::Some(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                ) => Instruction::Some(
-                    dst as usize,
-                    src as usize,
-                    matches!(
-                        op,
-                        Op::Some(
-                            _,
-                            Operand {
-                                mode: OperandMode::Move,
-                                ..
-                            }
-                        )
-                    ),
-                ),
-                Op::Load(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                ) if path != 0 => Instruction::Project(
-                    dst as usize,
-                    src as usize,
-                    selector(path)?,
-                    matches!(
-                        op,
-                        Op::Load(
-                            _,
-                            Operand {
-                                mode: OperandMode::Move,
-                                ..
-                            }
-                        )
-                    ),
-                ),
+                Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
+                    Instruction::Some(
+                        dst as usize,
+                        src as usize,
+                        matches!(
+                            op,
+                            Op::Some(
+                                _,
+                                Operand {
+                                    mode: OperandMode::Move,
+                                    ..
+                                }
+                            )
+                        ),
+                    )
+                }
+                Op::Load(dst, local_operand!(src, path, OperandMode::Copy | OperandMode::Move))
+                    if path != 0 =>
+                {
+                    Instruction::Project(
+                        dst as usize,
+                        src as usize,
+                        selector(path)?,
+                        matches!(
+                            op,
+                            Op::Load(
+                                _,
+                                Operand {
+                                    mode: OperandMode::Move,
+                                    ..
+                                }
+                            )
+                        ),
+                    )
+                }
                 Op::ReadPath(
                     dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
+                    local_operand!(src, path, OperandMode::Copy | OperandMode::Move),
                 ) => Instruction::Project(
                     dst as usize,
                     src as usize,
@@ -843,14 +501,7 @@ fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
                         root: Root::Local(root),
                         path,
                     },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
+                    local_operand!(src, OperandMode::Copy | OperandMode::Move),
                 ) => Instruction::Write(
                     root as usize,
                     selector(path)?,

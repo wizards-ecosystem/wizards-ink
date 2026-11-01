@@ -1,7 +1,7 @@
 use crate::vm::Program;
-use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Reg};
+use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
-use super::dataflow::{kills, local_operand, local_place, op_successors};
+use super::dataflow::{kills, op_successors};
 use super::eligibility::list_index;
 use super::preparation::borrowed_list_origin;
 use super::regions::loop_regions;

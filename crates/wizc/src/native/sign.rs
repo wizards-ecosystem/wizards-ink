@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::vm::Program;
-use crate::vm::code::{Body, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::dataflow::{forward, kills};
 
@@ -159,78 +159,14 @@ fn transfer(body: &Body, program: &Program, pc: usize, input: &[u64]) -> Vec<u64
     let op = body.code[pc];
     match op {
         Op::Int(dst, value) => state[dst as usize] = u64::try_from(value).unwrap_or(UNKNOWN),
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Borrow,
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => state[dst as usize] = input[src as usize],
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => {
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy))
+        | Op::Load(dst, local_operand!(src, OperandMode::Copy | OperandMode::Borrow))
+        | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Copy)) => {
+            state[dst as usize] = input[src as usize]
+        }
+        Op::Assign(dst, local_operand!(src, OperandMode::Move))
+        | Op::Load(dst, local_operand!(src, OperandMode::Move))
+        | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
             state[dst as usize] = input[src as usize];
             state[src as usize] = UNKNOWN;
         }

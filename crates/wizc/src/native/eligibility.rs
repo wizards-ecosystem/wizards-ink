@@ -2,15 +2,15 @@ use crate::check::types::{BuiltinId, EnumId};
 use crate::check::world::Builtin;
 use crate::vm::Program;
 use crate::vm::code::{
-    Body, BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, OwnershipClass, Place,
-    PlanKind, Proj, Reg, Root,
+    Body, BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, OwnershipClass, PlanKind, Proj, Reg,
+    Root, local_operand, local_place, operand,
 };
 
 use super::ScalarKind;
 use super::aggregates::{PackedKind, TreeSchema};
 use super::dataflow::{
-    entry_reaches_without_write, forward, kills, local_operand, local_place, op_successors,
-    reaching_writes, unique_reaching_assignment,
+    entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
+    unique_reaching_assignment,
 };
 use super::emit::{native_number, native_numeric};
 use super::fusion::aggregate_construction;
@@ -429,17 +429,7 @@ pub(super) fn call_retains_linear_cleanup(
 
 fn capture_copy(op: Op) -> Option<(Reg, u32)> {
     match op {
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Capture(index),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => Some((dst, index)),
+        Op::Load(dst, operand!(Root::Capture(index), 0, OperandMode::Copy)) => Some((dst, index)),
         _ => None,
     }
 }
@@ -594,13 +584,7 @@ fn plain_op_is_native(op: Op, program: &Program) -> bool {
         | Op::Float(..)
         | Op::Bool(..)
         | Op::Unit(..)
-        | Op::Assign(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-        )
+        | Op::Assign(_, operand!(_, _, OperandMode::Copy | OperandMode::Move))
         | Op::Release(..)
         | Op::AddInt(..)
         | Op::SubInt(..)

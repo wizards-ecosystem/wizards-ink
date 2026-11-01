@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::vm::code::{Mode, Operand, Place, Writeback};
+use crate::vm::code::{Mode, Place, Writeback, binary, constant, local_operand, operand, unary};
 
 use super::{Callee, CaptureSrc, ExecutionError, Op, Program, Proj, Reg, Root, Site};
 
@@ -135,22 +135,22 @@ impl Places {
                 self.shared(slots, site)?;
                 self.overwrite(dst);
             }
-            Op::Assign(dst, operand!(Root::Local(src), 0, Mode::Copy)) => {
+            Op::Assign(dst, local_operand!(src, Mode::Copy)) => {
                 let holes = self.get(Owner::Local(src));
                 self.define(dst, holes);
             }
-            Op::Assign(dst, operand!(Root::Local(src), 0, Mode::Move)) => {
+            Op::Assign(dst, local_operand!(src, Mode::Move)) => {
                 let holes = self.get(Owner::Local(src));
                 self.consume(src, slots);
                 self.define(dst, holes);
             }
             unary!(dst, src)
             | Op::Format(dst, src, _)
-            | Op::Some(dst, operand!(Root::Local(src), 0, Mode::Copy)) => {
+            | Op::Some(dst, local_operand!(src, Mode::Copy)) => {
                 self.read(Owner::Local(src), site)?;
                 self.overwrite(dst);
             }
-            Op::Some(dst, operand!(Root::Local(src), 0, Mode::Move)) => {
+            Op::Some(dst, local_operand!(src, Mode::Move)) => {
                 self.read(Owner::Local(src), site)?;
                 self.consume(src, slots);
                 self.overwrite(dst);
@@ -198,11 +198,11 @@ impl Places {
                 };
                 self.define(dst, holes);
             }
-            Op::Store(Place { root, path: 0 }, operand!(Root::Local(src), 0, Mode::Copy)) => {
+            Op::Store(Place { root, path: 0 }, local_operand!(src, Mode::Copy)) => {
                 let holes = self.get(Owner::Local(src));
                 self.store(root, holes);
             }
-            Op::Store(Place { root, path: 0 }, operand!(Root::Local(src), 0, Mode::Move)) => {
+            Op::Store(Place { root, path: 0 }, local_operand!(src, Mode::Move)) => {
                 let holes = self.get(Owner::Local(src));
                 self.consume(src, slots);
                 self.store(root, holes);
@@ -212,13 +212,13 @@ impl Places {
                 self.read(Owner::Local(right), site)?;
                 self.overwrite(dst);
             }
-            Op::IterElem(dst, operand!(Root::Local(src), 0, Mode::Copy), index) => {
+            Op::IterElem(dst, local_operand!(src, Mode::Copy), index) => {
                 self.read(Owner::Local(index), site)?;
                 let access = [Step::Element(Some(index))];
                 let holes = self.project(Owner::Local(src), &access, site)?;
                 self.define(dst, holes);
             }
-            Op::IterElem(dst, operand!(Root::Local(src), 0, Mode::Move), index) => {
+            Op::IterElem(dst, local_operand!(src, Mode::Move), index) => {
                 self.read(Owner::Local(index), site)?;
                 let holes = self.iterate(src, index, site)?;
                 self.define(dst, holes);
@@ -292,10 +292,7 @@ impl Places {
                 }
                 self.overwrite(dst);
             }
-            Op::ReadPath(
-                dst,
-                operand!(Root::Local(src), path, mode @ (Mode::Copy | Mode::Move)),
-            ) => {
+            Op::ReadPath(dst, local_operand!(src, path, mode @ (Mode::Copy | Mode::Move))) => {
                 self.operands(program, path, site)?;
                 let path = &program.paths[path as usize];
                 let holes = self.project(Owner::Local(src), &steps(path), site)?;
@@ -307,7 +304,7 @@ impl Places {
             }
             Op::WritePath(
                 Place { root, path },
-                operand!(Root::Local(src), 0, mode @ (Mode::Copy | Mode::Move)),
+                local_operand!(src, mode @ (Mode::Copy | Mode::Move)),
             ) => {
                 self.operands(program, path, site)?;
                 let holes = self.get(Owner::Local(src));
@@ -531,10 +528,10 @@ impl Places {
         match capture {
             CaptureSrc::Shared(Root::Local(reg))
             | CaptureSrc::Boxed(Root::Local(reg))
-            | CaptureSrc::Snapshot(operand!(Root::Local(reg), 0, Mode::Copy)) => {
+            | CaptureSrc::Snapshot(local_operand!(reg, Mode::Copy)) => {
                 self.read(Owner::Local(reg), site)
             }
-            CaptureSrc::Snapshot(operand!(Root::Local(reg), 0, Mode::Move)) => {
+            CaptureSrc::Snapshot(local_operand!(reg, Mode::Move)) => {
                 self.read(Owner::Local(reg), site)?;
                 self.consume(reg, slots);
                 Ok(())
@@ -630,21 +627,9 @@ impl Places {
 fn opens_hole(op: Op) -> bool {
     matches!(
         op,
-        Op::Load(
-            _,
-            Operand {
-                mode: Mode::Move,
-                ..
-            }
-        ) | Op::TupleWrite(..)
-            | Op::IterElem(
-                _,
-                Operand {
-                    mode: Mode::Move,
-                    ..
-                },
-                _
-            )
+        Op::Load(_, operand!(_, _, Mode::Move))
+            | Op::TupleWrite(..)
+            | Op::IterElem(_, operand!(_, _, Mode::Move), _)
     )
 }
 

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::numeric::{IntKind, NumKind, NumOp};
-use crate::vm::code::{Mode, Operand, Place, ScalarType};
+use crate::vm::code::{Mode, Operand, ScalarType, local_place, unary};
 
 use super::{Body, Callee, ExecutionError, Op, Program, Reg, Root, Site, successors};
 
@@ -61,18 +61,10 @@ fn watched_registers(program: &Program, body: &Body) -> BTreeSet<Reg> {
             | Op::Numeric(_, left, right, _) => {
                 watched.extend([left, right]);
             }
-            Op::NumericUnary(_, src, _)
-            | Op::AddIntImm(_, src, _)
-            | Op::SubIntImm(_, src, _)
-            | Op::MulIntImm(_, src, _)
-            | Op::DivIntImm(_, src, _)
-            | Op::RemIntImm(_, src, _)
-            | Op::NegInt(_, src)
+            unary!(_, src)
             | Op::IncrementInt(src, _)
             | Op::IterAdvance(src, _)
             | Op::IterElem(_, _, src)
-            | Op::NegFloat(_, src)
-            | Op::Not(_, src)
             | Op::JumpIfFalse(src, _)
             | Op::JumpIfTrue(src, _) => {
                 watched.insert(src);
@@ -316,10 +308,7 @@ fn transfer(program: &Program, body: &Body, watched: &BTreeSet<Reg>, state: &mut
 
 fn whole_local(source: Operand) -> Option<Reg> {
     match source.place {
-        Place {
-            root: Root::Local(reg),
-            path: 0,
-        } => Some(reg),
+        local_place!(reg) => Some(reg),
         _ => None,
     }
 }

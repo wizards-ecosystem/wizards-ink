@@ -23,16 +23,7 @@ fn a_range_guard_licenses_the_step_of_an_untouched_loop() {
     assert!(!guards(&program).step_fits(step_of(&program), 0));
     let program = counting_loop(vec![
         Op::AddIntImm(2, 0, 1),
-        Op::Assign(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::Assign(2, Operand::local(1, OperandMode::Copy)),
     ]);
     let guards = guards(&program);
     assert!(guards.step_fits(step_of(&program), 0));
@@ -47,26 +38,8 @@ fn range_guards_die_when_the_index_or_limit_is_written_in_the_body() {
     for body in [
         vec![Op::AddIntImm(0, 0, 1)],
         vec![Op::Int(1, 7)],
-        vec![Op::Assign(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        )],
-        vec![Op::Load(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        )],
+        vec![Op::Assign(2, Operand::local(0, OperandMode::Move))],
+        vec![Op::Load(2, Operand::local(1, OperandMode::Move))],
         vec![Op::Release(1)],
         vec![Op::Call(2, Callee::Fn(FnId(0)), 3, 0, 1)],
         vec![Op::Call(2, Callee::Fn(FnId(0)), 3, 0, 2)],

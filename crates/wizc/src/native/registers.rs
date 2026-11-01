@@ -8,7 +8,8 @@ use crate::check::types::BuiltinId;
 use crate::check::world::Builtin;
 use crate::vm::Program;
 use crate::vm::code::{
-    Body, BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
+    Body, BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, Place, Proj, Reg, Root, binary,
+    local_operand, local_place, operand, unary,
 };
 
 use super::dataflow::{forward, kills};
@@ -325,15 +326,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             )
             .collect(),
         Op::Int(dst, _) | Op::Float(dst, _) | Op::Bool(dst, _) | Op::Unit(dst) => vec![dst],
-        Op::AddIntImm(dst, src, _)
-        | Op::SubIntImm(dst, src, _)
-        | Op::MulIntImm(dst, src, _)
-        | Op::DivIntImm(dst, src, _)
-        | Op::RemIntImm(dst, src, _)
-        | Op::NegInt(dst, src)
-        | Op::NegFloat(dst, src)
-        | Op::NumericUnary(dst, src, _)
-        | Op::Not(dst, src) => vec![dst, src],
+        unary!(dst, src) => vec![dst, src],
         Op::Release(reg) => vec![reg],
         Op::List(dst, _, 0) => vec![dst],
         Op::Closure(dst, _, captures) => std::iter::once(dst)
@@ -341,18 +334,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             .collect(),
         Op::Spawn(dst, src) => vec![dst, src],
         Op::IterLen(dst, src) => vec![dst, src],
-        Op::IterElem(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-            at,
-        ) => vec![dst, src, at],
+        Op::IterElem(dst, local_operand!(src, OperandMode::Copy), at) => vec![dst, src, at],
         Op::VariantRef(dst, _, _) => vec![dst],
         Op::IsVariant(dst, src, _, _) => vec![dst, src],
         Op::AddInt(dst, a, b)
@@ -503,101 +485,38 @@ pub(super) fn abnormal_cleanup_publication(
 
 fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                ..
-            },
-        ) if path != 0 => std::iter::once(dst)
+        Op::Load(dst, local_operand!(src, path, _)) if path != 0 => std::iter::once(dst)
             .chain(std::iter::once(src))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        ) => vec![dst, src],
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
+            vec![dst, src]
+        }
         Op::Load(
             dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-            },
+            local_operand!(
+                src,
+                OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
+            ),
         ) => vec![dst, src],
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Capture(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => vec![dst],
+        Op::Load(dst, operand!(Root::Capture(_), 0, OperandMode::Copy)) => vec![dst],
         Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
+            local_place!(dst),
+            local_operand!(src, OperandMode::Copy | OperandMode::Move),
         ) => vec![dst, src],
         Op::CheckPlace(Root::Local(root), path) => std::iter::once(root)
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::ReadPath(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => std::iter::once(dst)
+        Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => std::iter::once(dst)
             .chain(std::iter::once(src))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::WritePath(
-            Place {
-                root: Root::Local(root),
-                path,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(value),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => std::iter::once(root)
-            .chain(std::iter::once(value))
-            .chain(path_regs(program, path).into_iter().flatten())
-            .collect(),
+        Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move)) => {
+            std::iter::once(root)
+                .chain(std::iter::once(value))
+                .chain(path_regs(program, path).into_iter().flatten())
+                .collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -633,22 +552,8 @@ fn closure_snapshot_regs(program: &Program, captures: u32) -> impl Iterator<Item
         .into_iter()
         .flatten()
         .filter_map(|source| match source {
-            CaptureSrc::Snapshot(Operand {
-                place:
-                    Place {
-                        root: Root::Local(reg),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            })
-            | CaptureSrc::Snapshot(Operand {
-                place:
-                    Place {
-                        root: Root::Local(reg),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            }) => Some(*reg),
+            CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Copy))
+            | CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Move)) => Some(*reg),
             _ => None,
         })
 }
@@ -681,113 +586,25 @@ fn assignment_owns(body: &Body, op: Op, dst: Reg, input: &[bool]) -> bool {
         | Op::Float(..)
         | Op::Bool(..)
         | Op::Unit(..)
-        | Op::AddInt(..)
-        | Op::SubInt(..)
-        | Op::MulInt(..)
-        | Op::DivInt(..)
-        | Op::RemInt(..)
-        | Op::AddIntImm(..)
-        | Op::SubIntImm(..)
-        | Op::MulIntImm(..)
-        | Op::DivIntImm(..)
-        | Op::RemIntImm(..)
-        | Op::NegInt(..)
-        | Op::AddFloat(..)
-        | Op::SubFloat(..)
-        | Op::MulFloat(..)
-        | Op::DivFloat(..)
-        | Op::RemFloat(..)
-        | Op::NegFloat(..)
-        | Op::Numeric(..)
-        | Op::NumericUnary(..)
-        | Op::Not(..)
-        | Op::Eq(..)
-        | Op::Ne(..)
-        | Op::Lt(..)
-        | Op::Le(..)
-        | Op::Gt(..)
-        | Op::Ge(..)
+        | binary!(_, _, _)
+        | unary!(_, _)
         | Op::IncrementInt(..)
         | Op::IterLen(..) => false,
-        Op::Assign(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::Store(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        ) => input[src as usize],
-        Op::Load(
-            _,
-            Operand {
-                place: Place { path: 0, .. },
-                mode: OperandMode::Borrow,
-            },
-        ) => false,
+        Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+        | Op::Load(_, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+        | Op::Store(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
+            input[src as usize]
+        }
+        Op::Load(_, operand!(_, 0, OperandMode::Borrow)) => false,
         _ => !body.scalar[dst as usize],
     }
 }
 
 fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) {
     match op {
-        Op::Assign(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Store(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => state[src as usize] = false,
+        Op::Assign(_, local_operand!(src, OperandMode::Move))
+        | Op::Load(_, local_operand!(src, OperandMode::Move))
+        | Op::Store(_, local_operand!(src, OperandMode::Move)) => state[src as usize] = false,
         Op::Release(reg) => state[reg as usize] = false,
         Op::List(_, start, count) | Op::Tuple(_, start, count) => {
             for reg in start..start + count {
@@ -801,44 +618,18 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
         }
         Op::Closure(_, _, captures) => {
             for source in &program.captures[captures as usize] {
-                if let CaptureSrc::Snapshot(Operand {
-                    place:
-                        Place {
-                            root: Root::Local(reg),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                }) = *source
-                {
+                if let CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Move)) = *source {
                     state[reg as usize] = false;
                 }
             }
         }
         Op::Spawn(_, src) => state[src as usize] = false,
-        Op::Some(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => {
+        Op::Some(_, local_operand!(src, OperandMode::Move)) => {
             state[src as usize] = false;
         }
-        Op::WritePath(
-            Place { root: _, path: _ },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => state[src as usize] = false,
+        Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move)) => {
+            state[src as usize] = false
+        }
         Op::Call(_, Callee::Builtin(id), _, 1, 0)
             if is_builtin(program, id, &Builtin::TaskJoin) => {}
         Op::Call(_, _, start, count, writebacks) => {

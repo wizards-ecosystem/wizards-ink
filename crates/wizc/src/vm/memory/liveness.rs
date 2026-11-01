@@ -1,7 +1,8 @@
 #[cfg(not(target_family = "wasm"))]
 use crate::vm::code::Program;
 use crate::vm::code::{
-    Body, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
+    Body, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root, binary,
+    constant, local_operand, operand, unary,
 };
 use crate::vm::verify;
 
@@ -123,47 +124,20 @@ pub(super) fn solve_liveness(
 pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
     let mut flow = Flow::default();
     match *op {
-        Op::Int(dst, _)
-        | Op::Float(dst, _)
-        | Op::Number(dst, _)
-        | Op::Bool(dst, _)
-        | Op::Str(dst, _)
-        | Op::Unit(dst)
-        | Op::FnRef(dst, _)
-        | Op::BuiltinRef(dst, _)
-        | Op::StructCtorRef(dst, _)
-        | Op::VariantRef(dst, _, _)
-        | Op::ConstRef(dst, _)
-        | Op::Set(dst)
-        | Op::Deque(dst)
-        | Op::None(dst)
-        | Op::CallDefault(dst, _) => flow.define(dst),
+        constant!(dst) | Op::ConstRef(dst, _) | Op::CallDefault(dst, _) => flow.define(dst),
 
         Op::Release(reg) | Op::IncrementInt(reg, _) => {
             flow.read(reg);
             flow.define(reg);
         }
 
-        Op::Decompose(
-            dst,
-            Operand {
-                place: Place { root, path: 0 },
-                ..
-            },
-            _,
-        ) => {
+        Op::Decompose(dst, operand!(root, 0, _), _) => {
             flow.read_root(root);
             flow.define_root(root);
             flow.define(dst);
         }
 
-        Op::Load(
-            dst,
-            Operand {
-                place: Place { root, path },
-                mode,
-            },
-        ) => {
+        Op::Load(dst, operand!(root, path, mode)) => {
             flow.read_root(root);
             if path != 0 {
                 flow.read_path(&tables.paths[path as usize]);
@@ -178,17 +152,9 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.define(dst);
         }
 
-        Op::NegInt(dst, src)
-        | Op::NegFloat(dst, src)
-        | Op::NumericUnary(dst, src, _)
-        | Op::Not(dst, src)
+        unary!(dst, src)
         | Op::Format(dst, src, _)
         | Op::IterLen(dst, src)
-        | Op::AddIntImm(dst, src, _)
-        | Op::SubIntImm(dst, src, _)
-        | Op::MulIntImm(dst, src, _)
-        | Op::DivIntImm(dst, src, _)
-        | Op::RemIntImm(dst, src, _)
         | Op::IsVariant(dst, src, _, _)
         | Op::Spawn(dst, src) => {
             flow.read(src);
@@ -207,23 +173,7 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.define_root(root);
         }
 
-        Op::AddInt(dst, a, b)
-        | Op::SubInt(dst, a, b)
-        | Op::MulInt(dst, a, b)
-        | Op::DivInt(dst, a, b)
-        | Op::RemInt(dst, a, b)
-        | Op::AddFloat(dst, a, b)
-        | Op::SubFloat(dst, a, b)
-        | Op::MulFloat(dst, a, b)
-        | Op::DivFloat(dst, a, b)
-        | Op::RemFloat(dst, a, b)
-        | Op::Numeric(dst, a, b, _)
-        | Op::Eq(dst, a, b)
-        | Op::Ne(dst, a, b)
-        | Op::Lt(dst, a, b)
-        | Op::Le(dst, a, b)
-        | Op::Gt(dst, a, b)
-        | Op::Ge(dst, a, b) => {
+        binary!(dst, a, b) => {
             flow.read(a);
             flow.read(b);
             flow.define(dst);
@@ -263,17 +213,7 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.define(dst);
         }
 
-        Op::ReadPath(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        ) => {
+        Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy | OperandMode::Move)) => {
             flow.read(src);
             flow.read_path(&tables.paths[path as usize]);
             flow.define(dst);
@@ -363,14 +303,7 @@ fn read_call(
 
 fn whole_local(operand: Operand) -> Reg {
     match operand {
-        Operand {
-            place:
-                Place {
-                    root: Root::Local(src),
-                    path: 0,
-                },
-            mode: OperandMode::Copy | OperandMode::Move,
-        } => src,
+        local_operand!(src, OperandMode::Copy | OperandMode::Move) => src,
         _ => unreachable!("verified operand domain"),
     }
 }
@@ -378,10 +311,9 @@ fn whole_local(operand: Operand) -> Reg {
 fn captured_local(source: &CaptureSrc) -> Option<Reg> {
     match *source {
         CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => root_local(root),
-        CaptureSrc::Snapshot(Operand {
-            place: Place { root, path: 0 },
-            mode: OperandMode::Copy | OperandMode::Move,
-        }) => root_local(root),
+        CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Copy | OperandMode::Move)) => {
+            root_local(root)
+        }
         CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
     }
 }

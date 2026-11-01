@@ -1,71 +1,5 @@
 //! Structural and slot dataflow checks at the lowering and ownership boundaries.
 
-macro_rules! operand {
-    ($root:pat, $path:pat, $mode:pat) => {
-        Operand {
-            place: Place {
-                root: $root,
-                path: $path,
-            },
-            mode: $mode,
-        }
-    };
-}
-
-macro_rules! constant {
-    ($dst:pat) => {
-        Op::Int($dst, _)
-            | Op::Float($dst, _)
-            | Op::Number($dst, _)
-            | Op::Bool($dst, _)
-            | Op::Str($dst, _)
-            | Op::Unit($dst)
-            | Op::FnRef($dst, _)
-            | Op::BuiltinRef($dst, _)
-            | Op::StructCtorRef($dst, _)
-            | Op::VariantRef($dst, _, _)
-            | Op::Set($dst)
-            | Op::Deque($dst)
-            | Op::None($dst)
-    };
-}
-
-macro_rules! unary {
-    ($dst:pat, $src:pat) => {
-        Op::NegInt($dst, $src)
-            | Op::NegFloat($dst, $src)
-            | Op::NumericUnary($dst, $src, _)
-            | Op::Not($dst, $src)
-            | Op::AddIntImm($dst, $src, _)
-            | Op::SubIntImm($dst, $src, _)
-            | Op::MulIntImm($dst, $src, _)
-            | Op::DivIntImm($dst, $src, _)
-            | Op::RemIntImm($dst, $src, _)
-    };
-}
-
-macro_rules! binary {
-    ($dst:pat, $left:pat, $right:pat) => {
-        Op::AddInt($dst, $left, $right)
-            | Op::SubInt($dst, $left, $right)
-            | Op::MulInt($dst, $left, $right)
-            | Op::DivInt($dst, $left, $right)
-            | Op::RemInt($dst, $left, $right)
-            | Op::AddFloat($dst, $left, $right)
-            | Op::SubFloat($dst, $left, $right)
-            | Op::MulFloat($dst, $left, $right)
-            | Op::DivFloat($dst, $left, $right)
-            | Op::RemFloat($dst, $left, $right)
-            | Op::Numeric($dst, $left, $right, _)
-            | Op::Eq($dst, $left, $right)
-            | Op::Ne($dst, $left, $right)
-            | Op::Lt($dst, $left, $right)
-            | Op::Le($dst, $left, $right)
-            | Op::Gt($dst, $left, $right)
-            | Op::Ge($dst, $left, $right)
-    };
-}
-
 mod borrows;
 mod initialization;
 mod ownership;
@@ -80,8 +14,9 @@ use crate::interp::ExecutionError;
 use crate::vm::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
     FailureOrigin, FailureProbe, FailureProbePhase as Phase, FailureSiteKind as Kind, Mode, Op,
-    Operand, OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root,
-    Writeback, cleanup_boundaries, host_error, panic_boundary, resource_limit,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Writeback,
+    binary, cleanup_boundaries, host_error, local_operand, operand, panic_boundary, resource_limit,
+    unary,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -594,9 +529,7 @@ impl BodyVerifier<'_> {
         let mut held = vec![owner];
         for (offset, op) in self.body.code[pc as usize + 1..].iter().enumerate() {
             match *op {
-                Op::Load(dst, operand!(Root::Local(src), 0, Mode::Borrow))
-                    if held.contains(&src) =>
-                {
+                Op::Load(dst, local_operand!(src, Mode::Borrow)) if held.contains(&src) => {
                     held.push(dst);
                 }
                 Op::Call(_, callee, start, count, _)
@@ -688,22 +621,19 @@ impl BodyVerifier<'_> {
                     )?;
                 }
             }
-            Op::Store(
-                Place { root, path: 0 },
-                operand!(Root::Local(src), 0, Mode::Copy | Mode::Move),
-            ) => {
+            Op::Store(Place { root, path: 0 }, local_operand!(src, Mode::Copy | Mode::Move)) => {
                 self.root(root)?;
                 self.reg(src)?;
             }
-            Op::Assign(dst, operand!(Root::Local(src), 0, Mode::Copy | Mode::Move))
+            Op::Assign(dst, local_operand!(src, Mode::Copy | Mode::Move))
             | unary!(dst, src)
-            | Op::Some(dst, operand!(Root::Local(src), 0, Mode::Copy | Mode::Move))
+            | Op::Some(dst, local_operand!(src, Mode::Copy | Mode::Move))
             | Op::IterLen(dst, src)
             | Op::IterAdvance(dst, src)
             | Op::Spawn(dst, src)
             | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
             binary!(dst, left, right)
-            | Op::IterElem(dst, operand!(Root::Local(left), 0, Mode::Copy | Mode::Move), right) => {
+            | Op::IterElem(dst, local_operand!(left, Mode::Copy | Mode::Move), right) => {
                 self.regs(&[dst, left, right])?;
             }
             Op::Jump(target) => self.target(target)?,
@@ -743,14 +673,11 @@ impl BodyVerifier<'_> {
                 self.reg(dst)?;
                 self.closure(target, index)?;
             }
-            Op::ReadPath(dst, operand!(Root::Local(src), path, Mode::Copy | Mode::Move)) => {
+            Op::ReadPath(dst, local_operand!(src, path, Mode::Copy | Mode::Move)) => {
                 self.regs(&[dst, src])?;
                 self.path(path)?;
             }
-            Op::WritePath(
-                Place { root, path },
-                operand!(Root::Local(src), 0, Mode::Copy | Mode::Move),
-            ) => {
+            Op::WritePath(Place { root, path }, local_operand!(src, Mode::Copy | Mode::Move)) => {
                 self.root(root)?;
                 self.reg(src)?;
                 self.path(path)?;

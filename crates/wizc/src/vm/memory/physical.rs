@@ -33,10 +33,7 @@ impl PhysicalState {
                 .rev()
                 .filter(|(reg, param)| param.owns_linear() && retiring != Some(*reg as Reg))
                 .map(|(reg, _)| PhysicalOwner {
-                    drop: CleanupDrop {
-                        slot: reg as Reg,
-                        moved: Vec::new(),
-                    },
+                    drop: CleanupDrop::intact(reg as Reg),
                     acquired: reg,
                 })
                 .collect(),
@@ -54,10 +51,7 @@ impl PhysicalState {
     fn acquire(&mut self, reg: Reg, acquired: usize) {
         self.take(reg);
         self.owners.push(PhysicalOwner {
-            drop: CleanupDrop {
-                slot: reg,
-                moved: Vec::new(),
-            },
+            drop: CleanupDrop::intact(reg),
             acquired,
         });
         self.sort();

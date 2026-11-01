@@ -1,5 +1,92 @@
 //! The bytecode: a register machine whose arithmetic opcodes are chosen from the checked type.
 
+macro_rules! operand {
+    ($root:pat, $path:pat, $mode:pat) => {
+        $crate::vm::code::Operand {
+            place: $crate::vm::code::Place {
+                root: $root,
+                path: $path,
+            },
+            mode: $mode,
+        }
+    };
+}
+
+macro_rules! local_operand {
+    ($reg:pat, $mode:pat) => {
+        $crate::vm::code::operand!($crate::vm::code::Root::Local($reg), 0, $mode)
+    };
+    ($reg:pat, $path:pat, $mode:pat) => {
+        $crate::vm::code::operand!($crate::vm::code::Root::Local($reg), $path, $mode)
+    };
+}
+
+macro_rules! local_place {
+    ($reg:pat) => {
+        $crate::vm::code::local_place!($reg, 0)
+    };
+    ($reg:pat, $path:pat) => {
+        $crate::vm::code::Place {
+            root: $crate::vm::code::Root::Local($reg),
+            path: $path,
+        }
+    };
+}
+
+macro_rules! constant {
+    ($dst:pat) => {
+        $crate::vm::code::Op::Int($dst, _)
+            | $crate::vm::code::Op::Float($dst, _)
+            | $crate::vm::code::Op::Number($dst, _)
+            | $crate::vm::code::Op::Bool($dst, _)
+            | $crate::vm::code::Op::Str($dst, _)
+            | $crate::vm::code::Op::Unit($dst)
+            | $crate::vm::code::Op::FnRef($dst, _)
+            | $crate::vm::code::Op::BuiltinRef($dst, _)
+            | $crate::vm::code::Op::StructCtorRef($dst, _)
+            | $crate::vm::code::Op::VariantRef($dst, _, _)
+            | $crate::vm::code::Op::Set($dst)
+            | $crate::vm::code::Op::Deque($dst)
+            | $crate::vm::code::Op::None($dst)
+    };
+}
+
+macro_rules! unary {
+    ($dst:pat, $src:pat) => {
+        $crate::vm::code::Op::NegInt($dst, $src)
+            | $crate::vm::code::Op::NegFloat($dst, $src)
+            | $crate::vm::code::Op::NumericUnary($dst, $src, _)
+            | $crate::vm::code::Op::Not($dst, $src)
+            | $crate::vm::code::Op::AddIntImm($dst, $src, _)
+            | $crate::vm::code::Op::SubIntImm($dst, $src, _)
+            | $crate::vm::code::Op::MulIntImm($dst, $src, _)
+            | $crate::vm::code::Op::DivIntImm($dst, $src, _)
+            | $crate::vm::code::Op::RemIntImm($dst, $src, _)
+    };
+}
+
+macro_rules! binary {
+    ($dst:pat, $left:pat, $right:pat) => {
+        $crate::vm::code::Op::AddInt($dst, $left, $right)
+            | $crate::vm::code::Op::SubInt($dst, $left, $right)
+            | $crate::vm::code::Op::MulInt($dst, $left, $right)
+            | $crate::vm::code::Op::DivInt($dst, $left, $right)
+            | $crate::vm::code::Op::RemInt($dst, $left, $right)
+            | $crate::vm::code::Op::AddFloat($dst, $left, $right)
+            | $crate::vm::code::Op::SubFloat($dst, $left, $right)
+            | $crate::vm::code::Op::MulFloat($dst, $left, $right)
+            | $crate::vm::code::Op::DivFloat($dst, $left, $right)
+            | $crate::vm::code::Op::RemFloat($dst, $left, $right)
+            | $crate::vm::code::Op::Numeric($dst, $left, $right, _)
+            | $crate::vm::code::Op::Eq($dst, $left, $right)
+            | $crate::vm::code::Op::Ne($dst, $left, $right)
+            | $crate::vm::code::Op::Lt($dst, $left, $right)
+            | $crate::vm::code::Op::Le($dst, $left, $right)
+            | $crate::vm::code::Op::Gt($dst, $left, $right)
+            | $crate::vm::code::Op::Ge($dst, $left, $right)
+    };
+}
+
 mod failures;
 
 pub use failures::{
@@ -7,6 +94,7 @@ pub use failures::{
     FailureSiteKind,
 };
 pub(crate) use failures::{cleanup_boundaries, host_error, panic_boundary, resource_limit};
+pub(crate) use {binary, constant, local_operand, local_place, operand, unary};
 
 use std::sync::Arc;
 

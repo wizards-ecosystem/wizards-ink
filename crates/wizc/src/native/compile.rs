@@ -14,7 +14,7 @@ use cranelift::prelude::{
 
 use crate::vm::Program;
 use crate::vm::code::{
-    Body, BodyId, Callee, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
+    Body, BodyId, Callee, Mode as OperandMode, Op, Proj, Reg, local_operand, operand,
 };
 
 use super::aggregates::TreeSchema;
@@ -377,14 +377,7 @@ fn declare_field_paths(
     } = *plan;
     let mut field_paths = HashMap::new();
     for (pc, op) in body.code.iter().enumerate() {
-        let Op::Load(
-            _,
-            Operand {
-                place: Place { path, .. },
-                ..
-            },
-        ) = op
-        else {
+        let Op::Load(_, operand!(_, path, _)) = op else {
             continue;
         };
         if !native[pc] || field_paths.contains_key(path) {
@@ -609,18 +602,7 @@ fn aliasable_registers(body: &Body) -> Vec<bool> {
     let mut aliasable = vec![false; body.registers as usize];
     aliasable[..body.param_count() as usize].fill(true);
     for op in &body.code {
-        if let Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(owner),
-                        path: 0,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) = *op
-        {
+        if let Op::Load(dst, local_operand!(owner, OperandMode::Borrow)) = *op {
             aliasable[dst as usize] = true;
             aliasable[owner as usize] = true;
         }
@@ -1020,18 +1002,7 @@ fn fuse_list_reads(
     } = *plan;
     let mut fused_list_reads = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(1) {
-        let Op::ReadPath(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) = body.code[pc]
-        else {
+        let Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) = body.code[pc] else {
             continue;
         };
         if native[pc]
@@ -1044,16 +1015,7 @@ fn fuse_list_reads(
             && dst != src
             && matches!(
                 unique_reaching_assignment(body, program, pc, src),
-                Some((
-                    _,
-                    Op::Load(
-                        _,
-                        Operand {
-                            place: Place { path: 0, .. },
-                            mode: OperandMode::Move
-                        }
-                    )
-                ))
+                Some((_, Op::Load(_, operand!(_, 0, OperandMode::Move))))
             )
         {
             fused_list_reads[pc] = true;

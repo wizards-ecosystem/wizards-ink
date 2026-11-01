@@ -1,11 +1,10 @@
 use crate::vm::Program;
 use crate::vm::code::{
-    Body, BodyId, Callee, Mode as OperandMode, Op, OwnershipClass, ParamMode, Reg,
+    Body, BodyId, Callee, Mode as OperandMode, Op, OwnershipClass, ParamMode, Reg, local_operand,
+    local_place,
 };
 
-use super::dataflow::{
-    kills, local_operand, local_place, op_successors, unique_reaching_assignment,
-};
+use super::dataflow::{kills, op_successors, unique_reaching_assignment};
 use super::eligibility::path_is_empty;
 
 pub(super) fn native_cycle_entries(body: &Body, supported: &[bool]) -> Vec<bool> {

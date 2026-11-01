@@ -150,16 +150,7 @@ fn borrowed_component(mode: OperandMode, dictionary: bool) -> Program {
     target.params.push(param);
     let mut caller = program(
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode,
-                },
-            ),
+            Op::Load(1, Operand::local(0, mode)),
             Op::Call(
                 2,
                 if dictionary {
@@ -411,16 +402,7 @@ fn direct_helpers_return_without_replaying_the_parent_call() {
     let root = depth.admit().expect("root admission");
     let mut target = program(
         vec![
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Copy)),
             Op::Return(1),
         ],
         2,
@@ -531,16 +513,7 @@ fn direct_tree_parameters_guard_a_vm_imported_representation() {
             Op::Int(0, 42),
             Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
             Op::Str(2, 0),
-            Op::Assign(
-                3,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(3, Operand::local(1, OperandMode::Move)),
             Op::Call(4, Callee::Fn(FnId(0)), 3, 1, 0),
             Op::Return(4),
         ],
@@ -788,10 +761,9 @@ fn retained_linear_call_entries_require_an_after_dispatch_owner() {
             unreachable!()
         };
         classes[start as usize] = OwnershipClass::Linear;
-        program.cleanups[scope].entries.push(CleanupDrop {
-            slot: start,
-            moved: Vec::new(),
-        });
+        program.cleanups[scope]
+            .entries
+            .push(CleanupDrop::intact(start));
         assert!(!call_retains_linear_cleanup(
             program.body(root),
             &program,
@@ -1215,16 +1187,7 @@ fn internal_borrowed_calls_keep_refused_and_guarded_owners() {
 fn component_entries_require_a_known_capture_preload_layout() {
     let mut program = program(
         vec![
-            Op::Load(
-                0,
-                Operand {
-                    place: Place {
-                        root: Root::Capture(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(0, Operand::new(Root::Capture(0), OperandMode::Copy)),
             Op::Int(1, 2),
             Op::AddInt(2, 0, 1),
             Op::Str(3, 0),
@@ -1365,19 +1328,9 @@ fn counted_parameter_boundaries_move_every_declared_owner() {
         }
         let mut local = parameter_boundary(vec![counted, counted], dictionary);
         local.bodies[0].params.pop();
-        local.bodies[0].code.insert(
-            0,
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-        );
+        local.bodies[0]
+            .code
+            .insert(0, Op::Load(1, Operand::local(0, OperandMode::Copy)));
         local.bodies[0].spans.insert(0, Span::new(0, 0));
         local.bodies[0].unwind.insert(0, 0);
         local.bodies[0]

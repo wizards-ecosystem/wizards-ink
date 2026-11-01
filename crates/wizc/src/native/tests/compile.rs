@@ -33,38 +33,17 @@ fn fused_projection_before_a_jump_target(shuffle: Shuffle, cell_source: bool) ->
                 root: Root::Local(2),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
+            Operand::local(1, OperandMode::Move),
         ),
     ]);
     if shuffle != Shuffle::Absent {
         code.push(Op::Assign(
             shuffle.destination(),
-            Operand {
-                place: Place {
-                    root: Root::Local(6),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
+            Operand::local(6, OperandMode::Move),
         ));
     }
     code.extend([
-        Op::Load(
-            4,
-            Operand {
-                place: Place {
-                    root: Root::Local(2),
-                    path: 1,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Load(4, Operand::at(Root::Local(2), 1, OperandMode::Move)),
         Op::Release(2),
     ]);
     let after = code.len();
@@ -175,16 +154,7 @@ fn fused_packed_wrappers_preserve_an_interior_logical_root() {
     let root = depth.admit().expect("root admission");
     let code = vec![
         Op::Call(1, Callee::Struct(StructId(12)), 0, 1, 0),
-        Op::Assign(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Assign(2, Operand::local(1, OperandMode::Move)),
         Op::Call(3, Callee::Struct(StructId(13)), 2, 1, 0),
         Op::JumpIfTrue(4, 5),
         Op::Jump(0),
@@ -395,13 +365,7 @@ fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
         vec![crate::vm::code::Writeback {
             param: 0,
             ownership: crate::vm::code::OwnershipClass::Counted,
-            source: crate::vm::code::Operand {
-                place: crate::vm::code::Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: crate::vm::code::Mode::Move,
-            },
+            source: crate::vm::code::Operand::local(0, crate::vm::code::Mode::Move),
             span: Span::new(0, 0),
             return_plan: 0,
         }],
@@ -679,28 +643,10 @@ fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
     let node = &mut program.bodies[1];
     node.code = vec![
         Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
-        Op::Assign(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Assign(1, Operand::local(0, OperandMode::Move)),
         Op::Call(3, Callee::Struct(StructId(77)), 1, 1, 0),
         Op::Int(2, 7),
-        Op::Load(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(3),
-                    path,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Load(2, Operand::at(Root::Local(3), path, OperandMode::Move)),
         Op::Return(2),
     ];
     node.registers = 4;
@@ -744,16 +690,7 @@ fn tree_proofs_stop_at_native_region_entries() {
     let mut constructed = program(
         vec![
             Op::VariantRef(0, EnumId(0), 1),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Move)),
             Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
             Op::Return(2),
         ],

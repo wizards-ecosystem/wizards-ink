@@ -635,16 +635,7 @@ fn borrowing_a_packed_aggregate_does_not_steal_its_owner() {
     let root = depth.admit().expect("root admission");
     let mut program = program(
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Borrow,
-                },
-            ),
+            Op::Load(1, Operand::local(0, OperandMode::Borrow)),
             Op::Release(1),
             Op::Jump(0),
         ],

@@ -1,6 +1,6 @@
 use crate::vm::code::{
     Body, BodyId, Callee, DictionaryCallDecl, Mode as OperandMode, Op, Operand, OwnershipClass,
-    Place, Reg, Root, Writeback, resume_plan,
+    Reg, Writeback, local_operand, resume_plan,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
@@ -36,13 +36,7 @@ impl CallBorrows<'_> {
                         op,
                         Op::Load(
                             _,
-                            Operand {
-                                place: Place {
-                                    root: Root::Local(_),
-                                    path: 0
-                                },
-                                mode: OperandMode::Copy | OperandMode::Borrow
-                            }
+                            local_operand!(_, OperandMode::Copy | OperandMode::Borrow)
                         )
                     ))
             {
@@ -81,19 +75,10 @@ impl CallBorrows<'_> {
             }
             if flow.uses.contains(&value) {
                 match op {
-                    Op::Assign(
-                        dst,
-                        Operand {
-                            place:
-                                Place {
-                                    root: Root::Local(src),
-                                    path: 0,
-                                },
-                            mode: OperandMode::Copy | OperandMode::Move,
-                        },
-                    ) if src == value
-                        && !self.live_out[pc][value as usize]
-                        && !body.cells.contains(&dst) =>
+                    Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+                        if src == value
+                            && !self.live_out[pc][value as usize]
+                            && !body.cells.contains(&dst) =>
                     {
                         value = dst;
                     }
@@ -259,32 +244,13 @@ fn branch_entries(code: &[Op]) -> Vec<bool> {
 
 fn copy_of_whole_local(op: Op) -> Option<(Reg, Reg)> {
     match op {
-        Op::Load(
-            value,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(owner),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => Some((value, owner)),
+        Op::Load(value, local_operand!(owner, OperandMode::Copy)) => Some((value, owner)),
         _ => None,
     }
 }
 
 fn borrowing_load(value: Reg, owner: Reg) -> Op {
-    Op::Load(
-        value,
-        Operand {
-            place: Place {
-                root: Root::Local(owner),
-                path: 0,
-            },
-            mode: OperandMode::Borrow,
-        },
-    )
+    Op::Load(value, Operand::local(owner, OperandMode::Borrow))
 }
 
 fn ends_owner_scan(op: Op, flow: &Flow, owner: Reg, tables: Tables<'_>) -> bool {
@@ -298,7 +264,7 @@ fn ends_owner_scan(op: Op, flow: &Flow, owner: Reg, tables: Tables<'_>) -> bool 
             | Op::Return(_)
     ) || flow.defs.contains(&owner)
         || consumes(op, owner, tables.captures)
-        || matches!(op, Op::IterElem(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _) if src == owner)
+        || matches!(op, Op::IterElem(_, local_operand!(src, OperandMode::Move), _) if src == owner)
         || matches!(op, Op::Cleanup(_, plan)
             if tables.cleanups[plan as usize].entries.iter().any(|drop| drop.slot == owner))
 }
@@ -306,7 +272,7 @@ fn ends_owner_scan(op: Op, flow: &Flow, owner: Reg, tables: Tables<'_>) -> bool 
 fn projects_from(op: Op, value: Reg) -> bool {
     matches!(
         op,
-        Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: _ }, mode: OperandMode::Copy | OperandMode::Move })
+        Op::ReadPath(_, local_operand!(src, _, OperandMode::Copy | OperandMode::Move))
             if src == value
     )
 }

@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 
 use crate::vm::code::{
-    BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj, resume_plan,
+    BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj, binary,
+    constant, local_operand, operand, resume_plan, unary,
 };
 
 use super::places::Cursor;
@@ -1116,8 +1117,8 @@ fn entry_instruction(op: Op) -> bool {
             | Op::BuiltinRef(..)
             | Op::StructCtorRef(..)
             | Op::VariantRef(..)
-            | Op::Assign(_, operand!(Root::Local(_), 0, _))
-            | Op::Store(Place { path: 0, .. }, operand!(Root::Local(_), 0, _))
+            | Op::Assign(_, local_operand!(_, _))
+            | Op::Store(Place { path: 0, .. }, local_operand!(_, _))
     )
 }
 

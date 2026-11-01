@@ -15,7 +15,7 @@ pub(crate) use physical::{annotate_disposition, annotate_vacancies};
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use crate::vm::code::{Mode as OperandMode, Operand, Place, local_operand, local_place, operand};
 
 use super::code::{
     Body, BodyId, CaptureSrc, CleanupPlan, DictionaryCallDecl, Op, OwnershipClass, ParamMode,
@@ -96,13 +96,9 @@ impl OwnershipFlow {
         let op = body.code[pc];
         let stored = match op {
             Op::TupleWrite(Root::Local(dst), 0, _, _, ownership) => Some((dst, ownership)),
-            Op::Store(
-                Place {
-                    root: Root::Local(dst),
-                    path: 0,
-                },
-                operand,
-            ) => Some((dst, root_class(body, state, operand.place.root))),
+            Op::Store(local_place!(dst), operand) => {
+                Some((dst, root_class(body, state, operand.place.root)))
+            }
             _ => None,
         };
         let restored: Vec<_> = match op {
@@ -178,15 +174,7 @@ struct RetainedRegisters<'body> {
 
 impl RetainedRegisters<'_> {
     fn load_moves(&self, source: Operand, live: &[bool]) -> bool {
-        let Operand {
-            place:
-                Place {
-                    root: Root::Local(src),
-                    path,
-                },
-            mode: OperandMode::Copy,
-        } = source
-        else {
+        let local_operand!(src, path, OperandMode::Copy) = source else {
             return false;
         };
         !live[src as usize]
@@ -236,17 +224,7 @@ pub(crate) fn optimize(program: &mut Program) {
 
 fn borrowed_roots(code: &[Op]) -> impl Iterator<Item = Reg> {
     code.iter().filter_map(|op| match op {
-        Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(root),
-                        ..
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) => Some(*root),
+        Op::Load(_, local_operand!(root, _, OperandMode::Borrow)) => Some(*root),
         _ => None,
     })
 }
@@ -257,49 +235,12 @@ fn borrowed_values(code: &[Op], registers: usize) -> Vec<bool> {
     let mut pending_borrows = Vec::new();
     for op in code {
         match *op {
-            Op::Load(
-                dst,
-                Operand {
-                    mode: OperandMode::Borrow,
-                    ..
-                },
-            ) => pending_borrows.push(dst),
-            Op::Assign(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    ..
-                },
-            )
-            | Op::Load(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            )
-            | Op::Store(
-                Place {
-                    root: Root::Local(dst),
-                    path: 0,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) => transfers[src as usize].push(dst),
+            Op::Load(dst, operand!(_, _, OperandMode::Borrow)) => pending_borrows.push(dst),
+            Op::Assign(dst, local_operand!(src, _))
+            | Op::Load(dst, local_operand!(src, OperandMode::Move))
+            | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
+                transfers[src as usize].push(dst)
+            }
             _ => {}
         }
     }
@@ -395,15 +336,7 @@ fn strengthen_inout_seating(program: &mut Program) {
             let mut entries = program.writebacks[table as usize].clone();
             let mut changed = false;
             for entry in &mut entries {
-                let Operand {
-                    place:
-                        Place {
-                            root: Root::Local(root),
-                            path,
-                        },
-                    mode: OperandMode::Copy,
-                } = entry.source
-                else {
+                let local_operand!(root, path, OperandMode::Copy) = entry.source else {
                     continue;
                 };
                 if !program.paths[path as usize]
@@ -457,18 +390,7 @@ fn copy_load_classes(program: &Program, body: &Body) -> Vec<OwnershipClass> {
     let classes = OwnershipFlow::new(program, body);
     let mut loads = vec![OwnershipClass::None; body.code.len()];
     classes.walk(program, body, |pc, state| {
-        if let Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(owner),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) = body.code[pc]
-        {
+        if let Op::Load(_, local_operand!(owner, OperandMode::Copy)) = body.code[pc] {
             loads[pc] = state[owner as usize];
         }
     });
@@ -565,14 +487,7 @@ fn strengthen_copy(op: Op, live: &[bool], retained: &RetainedRegisters<'_>) -> O
 
 fn dead_copy(source: Operand, live: &[bool]) -> Option<Reg> {
     match source {
-        Operand {
-            place:
-                Place {
-                    root: Root::Local(src),
-                    path: 0,
-                },
-            mode: OperandMode::Copy,
-        } if !live[src as usize] => Some(src),
+        local_operand!(src, OperandMode::Copy) if !live[src as usize] => Some(src),
         _ => None,
     }
 }

@@ -3,7 +3,7 @@ use super::*;
 use crate::check::types::ModuleId;
 use crate::span::Span;
 use crate::vm::code::Body;
-use crate::vm::code::{Callee, CleanupPlan, PlanKind, Writeback};
+use crate::vm::code::{Callee, CleanupPlan, PlanKind, Writeback, local_operand, operand};
 
 fn body(registers: u32, code: Vec<Op>) -> Body {
     Body {
@@ -47,28 +47,10 @@ fn body(registers: u32, code: Vec<Op>) -> Body {
 }
 
 fn argument_program(between: Vec<Op>) -> Program {
-    let mut code = vec![Op::Load(
-        1,
-        Operand {
-            place: Place {
-                root: Root::Local(0),
-                path: 0,
-            },
-            mode: OperandMode::Copy,
-        },
-    )];
+    let mut code = vec![Op::Load(1, Operand::local(0, OperandMode::Copy))];
     code.extend(between);
     code.extend([
-        Op::Assign(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::Assign(2, Operand::local(1, OperandMode::Copy)),
         Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 2, 1, 0),
         Op::Return(3),
     ]);
@@ -125,13 +107,7 @@ fn copy_inout_strengthening_uses_unobserved_non_linear_roots() {
         };
         program.writebacks[0] = vec![Writeback {
             param: 0,
-            source: Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path,
-                },
-                mode: OperandMode::Copy,
-            },
+            source: Operand::at(Root::Local(0), path, OperandMode::Copy),
             ownership: OwnershipClass::Counted,
             span: Span::new(0, 0),
             return_plan: 0,
@@ -188,15 +164,9 @@ fn vacancy_claims_follow_cleanup_transfer_and_call_delivery_prefixes() {
             paths: vec![Vec::new(), vec![Proj::Index(1)]],
             ..Program::default()
         };
-        program.cleanups.push(CleanupPlan {
-            retiring: None,
-            entries: vec![CleanupDrop {
-                slot: 0,
-                moved: Vec::new(),
-            }],
-            kind: PlanKind::Scope,
-            vacancies: Vec::new(),
-        });
+        program
+            .cleanups
+            .push(CleanupPlan::scope(vec![CleanupDrop::intact(0)]));
         if call {
             program.writebacks.push(vec![Writeback {
                 param: 0,
@@ -290,15 +260,9 @@ fn cleanup_callback_scratch_is_not_an_owner_to_release() {
         bodies: vec![b],
         ..Program::default()
     };
-    program.cleanups.push(CleanupPlan {
-        retiring: None,
-        entries: vec![crate::vm::code::CleanupDrop {
-            slot: 0,
-            moved: Vec::new(),
-        }],
-        vacancies: Vec::new(),
-        kind: PlanKind::Scope,
-    });
+    program.cleanups.push(CleanupPlan::scope(vec![
+        crate::vm::code::CleanupDrop::intact(0),
+    ]));
     optimize(&mut program);
     assert!(!program.bodies[0].code.contains(&Op::Release(1)));
 }
@@ -328,15 +292,9 @@ fn ownership_flow_keeps_only_block_entries_and_replays_moves_and_cleanup() {
         bodies: vec![b],
         ..Program::default()
     };
-    program.cleanups.push(CleanupPlan {
-        retiring: None,
-        vacancies: Vec::new(),
-        entries: vec![crate::vm::code::CleanupDrop {
-            slot: 1,
-            moved: Vec::new(),
-        }],
-        kind: PlanKind::Scope,
-    });
+    program.cleanups.push(CleanupPlan::scope(vec![
+        crate::vm::code::CleanupDrop::intact(1),
+    ]));
     let body = &program.bodies[0];
     let flow = OwnershipFlow::new(&program, body);
     assert_eq!(flow.starts.len(), 1);
@@ -419,26 +377,8 @@ fn only_the_last_use_moves() {
         bodies: vec![body(
             3,
             vec![
-                Op::Load(
-                    1,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(0),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
-                Op::Assign(
-                    2,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Load(1, Operand::local(0, OperandMode::Copy)),
+                Op::Assign(2, Operand::local(1, OperandMode::Copy)),
                 Op::Return(2),
             ],
         )],
@@ -448,26 +388,11 @@ fn only_the_last_use_moves() {
 
     assert!(matches!(
         program.bodies[0].code[0],
-        Op::Load(
-            1,
-            Operand {
-                place: Place { root: _, path: 0 },
-                mode: OperandMode::Move
-            }
-        )
+        Op::Load(1, operand!(_, 0, OperandMode::Move))
     ));
     assert!(matches!(
         program.bodies[0].code[1],
-        Op::Assign(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0
-                },
-                mode: OperandMode::Move
-            }
-        )
+        Op::Assign(2, local_operand!(1, OperandMode::Move))
     ));
 }
 
@@ -525,27 +450,9 @@ fn a_projection_borrows_a_stable_local_base() {
         bodies: vec![body(
             4,
             vec![
-                Op::Load(
-                    1,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(0),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Load(1, Operand::local(0, OperandMode::Copy)),
                 Op::Int(2, 0),
-                Op::ReadPath(
-                    3,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::ReadPath(3, Operand::local(1, OperandMode::Copy)),
                 Op::Return(3),
             ],
         )],
@@ -564,16 +471,7 @@ fn a_projection_borrows_a_stable_local_base() {
 
     assert!(matches!(
         program.bodies[0].code[0],
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0
-                },
-                mode: OperandMode::Borrow
-            }
-        )
+        Op::Load(1, local_operand!(0, OperandMode::Borrow))
     ));
 }
 
@@ -581,43 +479,15 @@ fn a_projection_borrows_a_stable_local_base() {
 fn projection_borrowing_refuses_consumed_and_mutated_owners() {
     for change in [
         Op::Call(4, Callee::Fn(crate::check::types::FnId(0)), 0, 1, 0),
-        Op::IterElem(
-            4,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-            2,
-        ),
+        Op::IterElem(4, Operand::local(0, OperandMode::Move), 2),
     ] {
         let mut caller = body(
             5,
             vec![
-                Op::Load(
-                    1,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(0),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::Load(1, Operand::local(0, OperandMode::Copy)),
                 Op::Int(2, 0),
                 change,
-                Op::ReadPath(
-                    3,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
+                Op::ReadPath(3, Operand::local(1, OperandMode::Copy)),
                 Op::Return(3),
             ],
         );
@@ -653,27 +523,13 @@ fn a_call_argument_borrows_its_stable_owner_through_seating() {
     optimize(&mut program);
     assert_eq!(
         program.bodies[0].code[0],
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0
-                },
-                mode: OperandMode::Borrow
-            }
-        )
+        Op::Load(1, Operand::local(0, OperandMode::Borrow))
     );
-    assert!(program.bodies[0].code.contains(&Op::Assign(
-        2,
-        Operand {
-            place: Place {
-                root: Root::Local(1),
-                path: 0
-            },
-            mode: OperandMode::Move
-        }
-    )));
+    assert!(
+        program.bodies[0]
+            .code
+            .contains(&Op::Assign(2, Operand::local(1, OperandMode::Move)))
+    );
     assert!(!program.bodies[0].code.contains(&Op::Release(0)));
 }
 
@@ -686,35 +542,11 @@ fn call_argument_borrowing_refuses_owner_changes_and_unknown_intervals() {
                 root: Root::Local(0),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(4),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
+            Operand::local(4, OperandMode::Copy),
         )],
         vec![Op::Release(0)],
-        vec![Op::Assign(
-            4,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        )],
-        vec![Op::Load(
-            4,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        )],
+        vec![Op::Assign(4, Operand::local(0, OperandMode::Copy))],
+        vec![Op::Load(4, Operand::local(0, OperandMode::Move))],
         vec![Op::Call(
             4,
             Callee::Fn(crate::check::types::FnId(0)),
@@ -776,66 +608,21 @@ fn call_argument_borrowing_checks_the_complete_call_boundary() {
     let call = Callee::Fn(crate::check::types::FnId(0));
     for code in [
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(1, Operand::local(0, OperandMode::Copy)),
             Op::Call(3, call, 0, 2, 0),
         ],
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(1, Operand::local(0, OperandMode::Copy)),
             Op::Call(0, call, 1, 1, 0),
         ],
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(1, Operand::local(0, OperandMode::Copy)),
             Op::Call(3, call, 1, 1, 1),
         ],
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(1, Operand::local(0, OperandMode::Copy)),
             Op::Call(3, call, 1, 1, 0),
-            Op::Assign(
-                4,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Assign(4, Operand::local(1, OperandMode::Copy)),
         ],
     ] {
         let mut program = argument_program(Vec::new());
@@ -860,13 +647,7 @@ fn call_argument_borrowing_checks_the_complete_call_boundary() {
         program.writebacks.push(vec![crate::vm::code::Writeback {
             param: 0,
             ownership: crate::vm::code::OwnershipClass::Counted,
-            source: crate::vm::code::Operand {
-                place: crate::vm::code::Place {
-                    root: Root::Local(4),
-                    path: 0,
-                },
-                mode: crate::vm::code::Mode::Move,
-            },
+            source: crate::vm::code::Operand::local(4, crate::vm::code::Mode::Move),
             span: Span::new(0, 0),
             return_plan: 0,
         }]);

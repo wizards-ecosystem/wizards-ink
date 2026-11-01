@@ -11,8 +11,8 @@ use crate::native::tests::program;
 use crate::native::{NativeOutcome, NativeProgram, NativeTrap, NativeTrapKind, NativeValue};
 use crate::span::Span;
 use crate::vm::code::{
-    BodyId, Callee, CleanupDrop, CleanupPlan, Mode as OperandMode, Operand, Place, PlanKind, Proj,
-    ScalarType, Writeback,
+    BodyId, Callee, CleanupDrop, CleanupPlan, Mode as OperandMode, Operand, Place, Proj, Root,
+    ScalarType, Writeback, local_operand,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,13 +109,7 @@ pub(super) fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
     vec![Writeback {
         param: 0,
         ownership: crate::vm::code::OwnershipClass::None,
-        source: crate::vm::code::Operand {
-            place: crate::vm::code::Place {
-                root: Root::Local(root),
-                path,
-            },
-            mode: crate::vm::code::Mode::Move,
-        },
+        source: crate::vm::code::Operand::at(Root::Local(root), path, crate::vm::code::Mode::Move),
         span: Span::new(0, 0),
         return_plan: 0,
     }]
@@ -135,16 +129,7 @@ pub(super) fn loop_review() -> Program {
             Op::Int(5, 2),
             Op::JumpIfIntGe(4, 5, 13),
             Op::JumpIfFalse(0, 8),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Assign(1, Operand::local(2, OperandMode::Copy)),
             Op::Jump(9),
             Op::AddIntImm(2, 1, 1),
             Op::RemIntImm(3, 1, 8),
@@ -202,77 +187,23 @@ pub(super) fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u3
     match op {
         Op::Int(dst, value) => regs[dst as usize] = Slot::Int(value),
         Op::Bool(dst, value) => regs[dst as usize] = Slot::Bool(value),
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Borrow,
-            },
-        )
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy))
+        | Op::Load(dst, local_operand!(src, OperandMode::Copy | OperandMode::Borrow))
         | Op::Store(
             Place {
                 root: Root::Local(dst),
                 path: 0,
             },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
+            local_operand!(src, OperandMode::Copy),
         ) => regs[dst as usize] = read(regs, src)?,
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
+        Op::Assign(dst, local_operand!(src, OperandMode::Move))
+        | Op::Load(dst, local_operand!(src, OperandMode::Move))
         | Op::Store(
             Place {
                 root: Root::Local(dst),
                 path: 0,
             },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
+            local_operand!(src, OperandMode::Move),
         ) => {
             let value = read(regs, src)?;
             regs[src as usize] = Slot::Uninit;

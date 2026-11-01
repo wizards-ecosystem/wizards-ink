@@ -1,13 +1,10 @@
 use std::collections::HashSet;
 
 use crate::vm::Program;
-use crate::vm::code::{Body, Mode as OperandMode, Op, Reg};
+use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::ScalarKind;
-use super::dataflow::{
-    entry_reaches_without_write, local_operand, local_place, reaching_writes,
-    unique_reaching_assignment,
-};
+use super::dataflow::{entry_reaches_without_write, reaching_writes, unique_reaching_assignment};
 
 type Query = (usize, Reg);
 

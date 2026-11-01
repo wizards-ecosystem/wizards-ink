@@ -13,30 +13,13 @@ fn loop_list_accesses(program: &Program, index: usize, guards: &ListGuards) -> V
         .iter()
         .enumerate()
         .filter(|(pc, op)| {
-            let (Op::ReadPath(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(_),
-                            path,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            )
+            let (Op::ReadPath(_, local_operand!(_, path, OperandMode::Copy))
             | Op::WritePath(
                 Place {
                     root: Root::Local(_),
                     path,
                 },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(_),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
+                local_operand!(_, OperandMode::Move),
             )) = **op
             else {
                 return false;
@@ -69,28 +52,9 @@ fn unguarded_access(program: &Program, compiled: &NativeProgram, index: usize) -
         .enumerate()
         .filter_map(|(pc, owner)| owner.map(|owner| (pc, owner)))
     {
-        let (Op::ReadPath(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::WritePath(
-            Place { root: _, path },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )) = body.code[access]
+        let (Op::ReadPath(_, local_operand!(_, path, OperandMode::Copy))
+        | Op::WritePath(Place { root: _, path }, local_operand!(_, OperandMode::Move))) =
+            body.code[access]
         else {
             return Some(access);
         };
@@ -355,27 +319,9 @@ fn loop_derived_remainders_keep_finite_bounds() {
 fn borrowed_list_origins_merge_control_flow_predecessors() {
     let program = program(
         vec![
-            Op::Load(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Borrow,
-                },
-            ),
+            Op::Load(2, Operand::local(0, OperandMode::Borrow)),
             Op::JumpIfTrue(3, 4),
-            Op::Load(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Borrow,
-                },
-            ),
+            Op::Load(2, Operand::local(1, OperandMode::Borrow)),
             Op::Jump(4),
             Op::Return(2),
         ],
@@ -511,202 +457,73 @@ fn loop_regions_are_the_strongly_connected_components() {
 fn only_borrows_place_checks_and_element_stores_keep_a_list_guard() {
     let mut program = program(Vec::new(), 4);
     program.paths = vec![Vec::new(), vec![Proj::Index(1)], vec![Proj::Index(0)]];
-    program.captures = vec![vec![CaptureSrc::Snapshot(Operand {
-        place: Place {
-            root: Root::Local(0),
-            path: 0,
-        },
-        mode: OperandMode::Copy,
-    })]];
+    program.captures = vec![vec![CaptureSrc::Snapshot(Operand::local(
+        0,
+        OperandMode::Copy,
+    ))]];
     program.writebacks = vec![Vec::new()];
     let kept = [
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Borrow,
-            },
-        ),
+        Op::Load(1, Operand::local(0, OperandMode::Borrow)),
         Op::CheckPlace(Root::Local(0), 1),
         Op::WritePath(
             Place {
                 root: Root::Local(0),
                 path: 1,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(2),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
+            Operand::local(2, OperandMode::Move),
         ),
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(2),
-                    path: 0,
-                },
-                mode: OperandMode::Borrow,
-            },
-        ),
+        Op::Load(1, Operand::local(2, OperandMode::Borrow)),
         Op::AddInt(1, 2, 3),
-        Op::ReadPath(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(2),
-                    path: 1,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::ReadPath(1, Operand::at(Root::Local(2), 1, OperandMode::Copy)),
     ];
     for op in kept {
         assert!(!invalidates_list_root(op, 0, &program), "{op:?}");
     }
     let ended = [
-        Op::Assign(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
+        Op::Assign(1, Operand::local(0, OperandMode::Copy)),
+        Op::Load(1, Operand::local(0, OperandMode::Copy)),
         Op::Store(
             Place {
                 root: Root::Local(1),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
+            Operand::local(0, OperandMode::Copy),
         ),
         Op::Closure(1, BodyId(0), 0),
-        Op::Assign(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
-        Op::Assign(
-            0,
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
-        Op::Load(
-            0,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Borrow,
-            },
-        ),
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Assign(1, Operand::local(0, OperandMode::Move)),
+        Op::Assign(0, Operand::local(1, OperandMode::Move)),
+        Op::Load(0, Operand::local(0, OperandMode::Borrow)),
+        Op::Load(1, Operand::local(0, OperandMode::Move)),
         Op::Store(
             Place {
                 root: Root::Local(0),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
+            Operand::local(1, OperandMode::Move),
         ),
         Op::List(0, 1, 0),
         Op::Release(0),
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 1,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Load(1, Operand::at(Root::Local(0), 1, OperandMode::Move)),
         Op::WritePath(
             Place {
                 root: Root::Local(0),
                 path: 0,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(2),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
+            Operand::local(2, OperandMode::Move),
         ),
         Op::WritePath(
             Place {
                 root: Root::Local(0),
                 path: 2,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
+            Operand::local(1, OperandMode::Move),
         ),
         Op::WritePath(
             Place {
                 root: Root::Local(0),
                 path: 1,
             },
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
+            Operand::local(0, OperandMode::Move),
         ),
         Op::IterLen(1, 0),
         Op::Call(1, Callee::Struct(StructId(0)), 0, 1, 0),

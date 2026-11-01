@@ -21,7 +21,7 @@ use crate::native::{
     SLOT_INT_MAP_OBJECT, SLOT_PACKED_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_PACKED_BORROWED, continuation,
 };
-use crate::vm::code::{BodyId, Mode as OperandMode, Op, Operand, Place, Proj, Root, ScalarType};
+use crate::vm::code::{BodyId, Mode as OperandMode, Op, Operand, Proj, Root, ScalarType};
 
 pub(super) const BOX: StructId = StructId(77);
 pub(super) const WRAPPER: StructId = StructId(78);
@@ -404,16 +404,7 @@ fn every_helper_refuses_a_null_state() {
 fn every_reference_out_of_a_function_is_absolute() {
     let mut program = crate::native::tests::program(
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 1,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(1, Operand::at(Root::Local(0), 1, OperandMode::Copy)),
             Op::Return(1),
         ],
         2,

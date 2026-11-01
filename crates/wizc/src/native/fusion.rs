@@ -1,9 +1,8 @@
 use crate::check::types::{EnumId, StructId};
 use crate::vm::Program;
-use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Reg};
+use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::aggregates::{PackedKind, TreeAggregate, TreeSchema};
-use super::dataflow::{local_operand, local_place};
 use super::eligibility::{fallthrough_only, selected_field};
 use super::helpers::construction_tags;
 use super::preparation::scalar_kind_at;

@@ -112,81 +112,24 @@ fn every_copy_form_carries_the_bound_and_a_parameter_carries_none() {
     let mut code = vec![Op::Int(0, 5)];
     for reg in 1..=DEPTH {
         code.push(match reg % 7 {
-            0 => Op::Assign(
-                reg,
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            1 => Op::Assign(
-                reg,
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
-            2 => Op::Load(
-                reg,
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            3 => Op::Load(
-                reg,
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Borrow,
-                },
-            ),
-            4 => Op::Load(
-                reg,
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            0 => Op::Assign(reg, Operand::local(reg - 1, OperandMode::Copy)),
+            1 => Op::Assign(reg, Operand::local(reg - 1, OperandMode::Move)),
+            2 => Op::Load(reg, Operand::local(reg - 1, OperandMode::Copy)),
+            3 => Op::Load(reg, Operand::local(reg - 1, OperandMode::Borrow)),
+            4 => Op::Load(reg, Operand::local(reg - 1, OperandMode::Move)),
             5 => Op::Store(
                 Place {
                     root: Root::Local(reg),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(reg - 1, OperandMode::Copy),
             ),
             _ => Op::Store(
                 Place {
                     root: Root::Local(reg),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
+                Operand::local(reg - 1, OperandMode::Move),
             ),
         });
     }
@@ -198,39 +141,12 @@ fn every_copy_form_carries_the_bound_and_a_parameter_carries_none() {
     assert_eq!(chain.upper_bound_at(before, DEPTH), Some(5));
     assert_eq!(chain.sweeps, 1);
 
-    let mut code = vec![Op::Load(
-        1,
-        Operand {
-            place: Place {
-                root: Root::Local(0),
-                path: 0,
-            },
-            mode: OperandMode::Borrow,
-        },
-    )];
+    let mut code = vec![Op::Load(1, Operand::local(0, OperandMode::Borrow))];
     for reg in 2..=DEPTH {
         code.push(if reg % 2 == 0 {
-            Op::Assign(
-                reg,
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            )
+            Op::Assign(reg, Operand::local(reg - 1, OperandMode::Copy))
         } else {
-            Op::Assign(
-                reg,
-                Operand {
-                    place: Place {
-                        root: Root::Local(reg - 1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            )
+            Op::Assign(reg, Operand::local(reg - 1, OperandMode::Move))
         });
     }
     let before = code.len();
@@ -246,16 +162,7 @@ fn a_join_takes_the_larger_bound_and_loses_it_to_any_unknown_predecessor() {
     let mut program = integer_program(
         vec![
             Op::Int(0, 2),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Copy)),
             Op::Bool(3, true),
             Op::JumpIfTrue(3, 6),
             Op::AddIntImm(2, 1, 1),
@@ -345,29 +252,14 @@ fn tuple_writes_kill_places_and_whole_moves_preserve_scalar_facts() {
                 crate::vm::code::OwnershipClass::Counted,
             ),
             Op::Int(2, 5),
-            Op::Load(
-                3,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Load(3, Operand::local(2, OperandMode::Move)),
             Op::Int(4, 5),
             Op::WritePath(
                 Place {
                     root: Root::Local(4),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(3),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(3, OperandMode::Copy),
             ),
             Op::Return(3),
         ],
@@ -401,15 +293,7 @@ fn cleanup_and_release_kill_their_slots() {
     );
     program.cleanups = vec![
         CleanupPlan::EMPTY_SCOPE,
-        CleanupPlan {
-            retiring: None,
-            vacancies: Vec::new(),
-            entries: vec![CleanupDrop {
-                slot: 0,
-                moved: Vec::new(),
-            }],
-            kind: PlanKind::Scope,
-        },
+        CleanupPlan::scope(vec![CleanupDrop::intact(0)]),
     ];
     let facts = facts(&program);
     assert_eq!(facts.upper_bound_at(3, 0), Some(5));
@@ -457,16 +341,7 @@ fn cells_are_never_proven() {
     let mut program = integer_program(
         vec![
             Op::Int(0, 5),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Copy)),
             Op::RemIntImm(2, 0, 8),
             Op::Return(2),
         ],
@@ -485,38 +360,14 @@ fn taken_sources_lose_their_facts() {
     let program = integer_program(
         vec![
             Op::Int(0, 5),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
-            Op::Load(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Move)),
+            Op::Load(2, Operand::local(1, OperandMode::Move)),
             Op::Store(
                 Place {
                     root: Root::Local(3),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
+                Operand::local(2, OperandMode::Move),
             ),
             Op::Return(3),
         ],

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::vm::code::{Mode, Operand, Place};
+use crate::vm::code::{Mode, Operand, Place, binary, constant, local_operand, operand, unary};
 
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
@@ -290,21 +290,21 @@ impl State {
                 self.invalidate_cells();
                 self.write(dst);
             }
-            Op::Assign(dst, operand!(Root::Local(src), 0, Mode::Copy))
+            Op::Assign(dst, local_operand!(src, Mode::Copy))
             | unary!(dst, src)
             | Op::Format(dst, src, _)
             | Op::IsVariant(dst, src, _, _)
-            | Op::Some(dst, operand!(Root::Local(src), 0, Mode::Copy))
+            | Op::Some(dst, local_operand!(src, Mode::Copy))
             | Op::IterLen(dst, src) => {
                 self.read(src, site)?;
                 self.write(dst);
             }
-            Op::Assign(dst, operand!(Root::Local(src), 0, Mode::Move)) => {
+            Op::Assign(dst, local_operand!(src, Mode::Move)) => {
                 let borrowed = Self::contains(&self.borrowed, src);
                 let provenance = self.transfer(src, site)?;
                 self.assign(dst, borrowed, provenance, site)?;
             }
-            Op::Some(dst, operand!(Root::Local(src), 0, Mode::Move)) => {
+            Op::Some(dst, local_operand!(src, Mode::Move)) => {
                 self.take(src, site)?;
                 self.write(dst);
             }
@@ -325,10 +325,10 @@ impl State {
             }
             Op::Store(
                 Place { root, path: 0 },
-                operand!(Root::Local(src), 0, mode @ (Mode::Copy | Mode::Move)),
+                local_operand!(src, mode @ (Mode::Copy | Mode::Move)),
             ) => self.store_local(body, root, src, mode, site)?,
             binary!(dst, left, right)
-            | Op::IterElem(dst, operand!(Root::Local(left), 0, Mode::Copy), right) => {
+            | Op::IterElem(dst, local_operand!(left, Mode::Copy), right) => {
                 self.read(left, site)?;
                 self.read(right, site)?;
                 self.write(dst);
@@ -345,7 +345,7 @@ impl State {
                 self.invalidate_cells();
                 self.write(dst);
             }
-            Op::IterElem(dst, operand!(Root::Local(src), 0, Mode::Move), index) => {
+            Op::IterElem(dst, local_operand!(src, Mode::Move), index) => {
                 self.read(index, site)?;
                 self.read_owned(src, site, summary)?;
                 self.invalidate(src);
@@ -393,16 +393,10 @@ impl State {
                 }
                 self.write(dst);
             }
-            Op::ReadPath(
-                dst,
-                operand!(Root::Local(src), path, mode @ (Mode::Copy | Mode::Move)),
-            ) => {
+            Op::ReadPath(dst, local_operand!(src, path, mode @ (Mode::Copy | Mode::Move))) => {
                 self.read_path(context, dst, src, path, mode, site)?;
             }
-            Op::WritePath(
-                place,
-                operand!(Root::Local(src), 0, mode @ (Mode::Copy | Mode::Move)),
-            ) => {
+            Op::WritePath(place, local_operand!(src, mode @ (Mode::Copy | Mode::Move))) => {
                 self.read(src, site)?;
                 if mode == Mode::Move {
                     self.take(src, site)?;
@@ -578,10 +572,8 @@ impl State {
         match capture {
             CaptureSrc::Shared(Root::Local(reg)) => self.read_owned(reg, site, summary),
             CaptureSrc::Boxed(Root::Local(reg))
-            | CaptureSrc::Snapshot(operand!(Root::Local(reg), 0, Mode::Copy)) => {
-                self.read(reg, site)
-            }
-            CaptureSrc::Snapshot(operand!(Root::Local(reg), 0, Mode::Move)) => self.take(reg, site),
+            | CaptureSrc::Snapshot(local_operand!(reg, Mode::Copy)) => self.read(reg, site),
+            CaptureSrc::Snapshot(local_operand!(reg, Mode::Move)) => self.take(reg, site),
             CaptureSrc::Shared(Root::Capture(_))
             | CaptureSrc::Boxed(Root::Capture(_))
             | CaptureSrc::Snapshot(operand!(Root::Capture(_), 0, Mode::Copy | Mode::Move)) => {

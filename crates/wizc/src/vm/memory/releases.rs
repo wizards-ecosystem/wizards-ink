@@ -1,7 +1,7 @@
 use crate::span::Span;
 use crate::vm::code::{
-    Body, CaptureSrc, FailureProbe, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Reg,
-    Root,
+    Body, CaptureSrc, FailureProbe, Mode as OperandMode, Op, OwnershipClass, Place, Reg,
+    local_operand,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
@@ -71,19 +71,19 @@ pub(super) fn insert_releases(body: &mut Body, tables: Tables<'_>, unwound: &[Re
 
 pub(super) fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
     match op {
-        Op::Assign(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
-        | Op::Store(Place { root: _, path: 0 }, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
-        | Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
-        | Op::WritePath(Place { root: _, path: _ }, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
+        Op::Assign(_, local_operand!(src, OperandMode::Move))
+        | Op::Store(Place { root: _, path: 0 }, local_operand!(src, OperandMode::Move))
+        | Op::ReadPath(_, local_operand!(src, OperandMode::Move))
+        | Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move))
 
-        | Op::Some(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }) => src == reg,
-        Op::Load(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
-        | Op::Decompose(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _) => src == reg,
+        | Op::Some(_, local_operand!(src, OperandMode::Move)) => src == reg,
+        Op::Load(_, local_operand!(src, OperandMode::Move))
+        | Op::Decompose(_, local_operand!(src, OperandMode::Move), _) => src == reg,
         Op::List(_, start, count) | Op::Tuple(_, start, count) => in_range(reg, start, count),
         Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
         Op::Closure(_, _, capture) => captures[capture as usize]
             .iter()
-            .any(|source| matches!(source, CaptureSrc::Snapshot(Operand { place: Place { root: Root::Local(source), path: 0 }, mode: OperandMode::Move }) if *source == reg)),
+            .any(|source| matches!(source, CaptureSrc::Snapshot(local_operand!(source, OperandMode::Move)) if *source == reg)),
         Op::Call(_, _, start, count, _) => in_range(reg, start, count),
         Op::Spawn(_, src) => src == reg,
         _ => false,
@@ -92,17 +92,7 @@ pub(super) fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
 
 pub(super) fn clears(op: Op, reg: Reg) -> bool {
     match op {
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => src == reg && dst != reg,
+        Op::Load(dst, local_operand!(src, OperandMode::Move)) => src == reg && dst != reg,
         Op::Release(cleared) => cleared == reg,
         _ => false,
     }

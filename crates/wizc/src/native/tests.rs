@@ -19,7 +19,9 @@ use crate::check::world::Builtin;
 use crate::execution::CallOwnership;
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue, WzList};
 use crate::span::Span;
-use crate::vm::code::{Body, CaptureSrc, Mode as OperandMode, Operand, Place, Proj, Root};
+use crate::vm::code::{
+    Body, CaptureSrc, Mode as OperandMode, Operand, Place, Proj, Root, local_operand,
+};
 
 use super::aggregates::{
     NativeIntMap, NativeIntMapData, PackedAggregate, PackedKind, TreeAggregate, TreeField,
@@ -114,16 +116,7 @@ pub(super) fn wrapped_call_result() -> Program {
     let mut node = program(
         vec![
             Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Move)),
             Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
             Op::Return(2),
         ],

@@ -380,16 +380,7 @@ fn full_field_paths_are_native_for_all_modes_and_keep_module_owned_constants() {
     for mode in [OperandMode::Copy, OperandMode::Borrow, OperandMode::Move] {
         let mut program = crate::native::tests::program(
             vec![
-                Op::Load(
-                    1,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(0),
-                            path: 1,
-                        },
-                        mode,
-                    },
-                ),
+                Op::Load(1, Operand::at(Root::Local(0), 1, mode)),
                 Op::Bool(2, false),
                 Op::JumpIfTrue(2, 0),
                 Op::Return(1),

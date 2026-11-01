@@ -1,5 +1,8 @@
 use crate::vm::Program;
-use crate::vm::code::{CaptureSrc, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+use crate::vm::code::{
+    CaptureSrc, Mode as OperandMode, Op, Place, Reg, Root, binary, constant, local_operand,
+    operand, unary,
+};
 
 /// Every register the instruction may change; `Spawn`'s thunk and `Concat`'s window are killed though only read.
 pub(crate) fn kills(op: Op, program: &Program) -> Vec<Reg> {
@@ -10,26 +13,13 @@ pub(crate) fn kills(op: Op, program: &Program) -> Vec<Reg> {
 
 pub(super) fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
     match op {
-        Op::Decompose(
-            dst,
-            Operand {
-                place: Place { root, .. },
-                ..
-            },
-            _,
-        ) => {
+        Op::Decompose(dst, operand!(root, _, _), _) => {
             if let Some(reg) = local(root) {
                 kill(reg);
             }
             kill(dst);
         }
-        Op::Load(
-            dst,
-            Operand {
-                place: Place { root, path },
-                mode,
-            },
-        ) if path != 0 => {
+        Op::Load(dst, operand!(root, path, mode)) if path != 0 => {
             if mode == OperandMode::Move
                 && let Some(reg) = local(root)
             {
@@ -37,60 +27,18 @@ pub(super) fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             }
             kill(dst);
         }
-        Op::Int(dst, _)
-        | Op::Float(dst, _)
-        | Op::Number(dst, _)
-        | Op::Bool(dst, _)
-        | Op::Str(dst, _)
-        | Op::Unit(dst)
+        constant!(dst)
         | Op::Assign(dst, local_operand!(_, OperandMode::Copy))
-        | Op::FnRef(dst, _)
-        | Op::BuiltinRef(dst, _)
-        | Op::StructCtorRef(dst, _)
-        | Op::VariantRef(dst, _, _)
         | Op::ConstRef(dst, _)
-        | Op::Load(
-            dst,
-            Operand {
-                place: Place { root: _, path: 0 },
-                mode: OperandMode::Copy | OperandMode::Borrow,
-            },
-        )
-        | Op::AddInt(dst, _, _)
-        | Op::SubInt(dst, _, _)
-        | Op::MulInt(dst, _, _)
-        | Op::DivInt(dst, _, _)
-        | Op::RemInt(dst, _, _)
-        | Op::AddIntImm(dst, _, _)
-        | Op::SubIntImm(dst, _, _)
-        | Op::MulIntImm(dst, _, _)
-        | Op::DivIntImm(dst, _, _)
-        | Op::RemIntImm(dst, _, _)
-        | Op::NegInt(dst, _)
-        | Op::AddFloat(dst, _, _)
-        | Op::SubFloat(dst, _, _)
-        | Op::MulFloat(dst, _, _)
-        | Op::DivFloat(dst, _, _)
-        | Op::RemFloat(dst, _, _)
-        | Op::Numeric(dst, _, _, _)
-        | Op::NegFloat(dst, _)
-        | Op::NumericUnary(dst, _, _)
-        | Op::Not(dst, _)
-        | Op::Eq(dst, _, _)
-        | Op::Ne(dst, _, _)
-        | Op::Lt(dst, _, _)
-        | Op::Le(dst, _, _)
-        | Op::Gt(dst, _, _)
-        | Op::Ge(dst, _, _)
+        | Op::Load(dst, operand!(_, 0, OperandMode::Copy | OperandMode::Borrow))
+        | binary!(dst, _, _)
+        | unary!(dst, _)
         | Op::IncrementInt(dst, _)
-        | Op::Set(dst)
-        | Op::Deque(dst)
         | Op::ReadPath(dst, local_operand!(_, _, OperandMode::Copy))
         | Op::CallDefault(dst, _)
         | Op::Format(dst, _, _)
         | Op::IsVariant(dst, _, _, _)
         | Op::Some(dst, local_operand!(_, OperandMode::Copy))
-        | Op::None(dst)
         | Op::IterLen(dst, _)
         | Op::IterAdvance(dst, _)
         | Op::IterElem(dst, local_operand!(_, OperandMode::Copy), _) => kill(dst),
@@ -103,13 +51,7 @@ pub(super) fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             kill(src);
         }
         Op::Release(reg) | Op::Return(reg) | Op::Panic(reg) => kill(reg),
-        Op::Load(
-            dst,
-            Operand {
-                place: Place { root, path: 0 },
-                mode: OperandMode::Move,
-            },
-        ) => {
+        Op::Load(dst, operand!(root, 0, OperandMode::Move)) => {
             kill(dst);
             if let Some(reg) = local(root) {
                 kill(reg);
