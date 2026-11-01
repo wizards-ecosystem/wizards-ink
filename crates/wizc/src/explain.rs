@@ -1,12 +1,7 @@
-//! Long-form explanations, one per diagnostic code.
-//!
-//! A diagnostic says what is wrong at a place; an explanation says why the
-//! language is like that, which is the part that stops the mistake happening
-//! again. Wizzy's rarest errors are the ones where a habit from another
-//! language is simply not how this one works, so those are explained first.
-//!
-//! Codes with no long form yet answer honestly rather than guessing:
-//! `wzi explain --list` says which have one.
+//! Long-form explanations, one per diagnostic code: why the language is like that.
+
+use crate::compiler_control::materialize::{Budget, push_prepaid, text_eq};
+use crate::compiler_control::{CompilerError, CompilerRequest};
 
 const EXPLANATIONS: &[(&str, &str)] = &[
     (
@@ -2470,7 +2465,6 @@ See docs/spec/01-lexical.md and docs/decisions/0124-source-is-what-it-renders.md
     ),
 ];
 
-/// The explanation for a diagnostic code, if one is written.
 pub fn explain(code: &str) -> Option<&'static str> {
     EXPLANATIONS
         .iter()
@@ -2478,13 +2472,10 @@ pub fn explain(code: &str) -> Option<&'static str> {
         .map(|(_, text)| *text)
 }
 
-/// The explanation for a diagnostic code under the selected compiler request.
 pub fn explain_with_request(
-    request: &crate::compiler_control::CompilerRequest,
+    request: &CompilerRequest,
     code: &str,
-) -> Result<Option<&'static str>, crate::compiler_control::CompilerError> {
-    use crate::compiler_control::materialize::text_eq;
-
+) -> Result<Option<&'static str>, CompilerError> {
     let meter = request.control();
     for (name, text) in EXPLANATIONS {
         if text_eq(meter, name, code)? {
@@ -2497,16 +2488,13 @@ pub fn explain_with_request(
 }
 
 /// Every code that has a long-form explanation, sorted.
-pub fn explained() -> Result<Vec<&'static str>, crate::compiler_control::CompilerError> {
+pub fn explained() -> Result<Vec<&'static str>, CompilerError> {
     crate::api::publish_unbounded(explained_with_request)
 }
 
-/// Every explained diagnostic code under the selected compiler request.
 pub fn explained_with_request(
-    request: &crate::compiler_control::CompilerRequest,
-) -> Result<Vec<&'static str>, crate::compiler_control::CompilerError> {
-    use crate::compiler_control::materialize::{Budget, push_prepaid};
-
+    request: &CompilerRequest,
+) -> Result<Vec<&'static str>, CompilerError> {
     let meter = request.control();
     meter.work(1)?;
     let mut codes = Vec::new();
@@ -2529,96 +2517,4 @@ pub fn explained_with_request(
 }
 
 #[cfg(test)]
-mod request_tests {
-    use super::*;
-    use crate::compiler_control::{
-        CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
-    };
-
-    #[test]
-    fn explained_has_exact_selected_request_boundaries_and_sticky_refusal() {
-        let baseline = CompilerRequest::new(CompilerProfile::default());
-        let expected = explained_with_request(&baseline).unwrap();
-        assert_eq!(Ok(expected.clone()), explained());
-        let usage = baseline.usage();
-        assert!(usage.work > 0);
-        assert!(usage.storage > 0);
-
-        let exact = CompilerRequest::new(
-            CompilerLimits {
-                work: usage.work,
-                storage: usage.storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        assert_eq!(explained_with_request(&exact).unwrap(), expected);
-        assert_eq!(exact.usage(), usage);
-        exact.try_publish().unwrap();
-
-        for (work, storage) in [
-            (usage.work - 1, CompilerLimits::V1.storage),
-            (CompilerLimits::V1.work, usage.storage - 1),
-        ] {
-            let request = CompilerRequest::new(
-                CompilerLimits {
-                    work,
-                    storage,
-                    ..CompilerLimits::V1
-                }
-                .validate()
-                .unwrap(),
-            );
-            let error = explained_with_request(&request).err().unwrap();
-            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-            let stopped = request.usage();
-            assert!(stopped.work <= work);
-            assert!(stopped.storage <= storage);
-            assert_eq!(explained_with_request(&request).err(), Some(error.clone()));
-            assert_eq!(request.usage(), stopped);
-            assert_eq!(request.try_publish(), Err(error));
-        }
-    }
-
-    #[test]
-    fn explanation_lookup_has_an_exact_work_boundary_and_sticky_refusal() {
-        let baseline = CompilerRequest::new(CompilerProfile::default());
-        let expected = explain_with_request(&baseline, "not-iterable").unwrap();
-        assert_eq!(expected, explain("not-iterable"));
-        let usage = baseline.usage();
-        assert!(usage.work > 0);
-        assert_eq!(usage.storage, 0);
-
-        let exact = CompilerRequest::new(
-            CompilerLimits {
-                work: usage.work,
-                storage: 0,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        assert_eq!(explain_with_request(&exact, "not-iterable"), Ok(expected));
-        assert_eq!(exact.usage(), usage);
-        exact.try_publish().unwrap();
-
-        let limits = CompilerLimits {
-            work: usage.work - 1,
-            storage: 0,
-            ..CompilerLimits::V1
-        };
-        let refused = CompilerRequest::new(limits.validate().unwrap());
-        let error = explain_with_request(&refused, "not-iterable")
-            .err()
-            .unwrap();
-        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-        let stopped = refused.usage();
-        assert_eq!(
-            explain_with_request(&refused, "not-iterable").err(),
-            Some(error.clone())
-        );
-        assert_eq!(refused.usage(), stopped);
-        assert_eq!(refused.try_publish(), Err(error));
-    }
-}
+mod tests;
