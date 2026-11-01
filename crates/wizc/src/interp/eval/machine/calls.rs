@@ -2,14 +2,16 @@ use crate::ast::{self, ExprId, PatId};
 use crate::check::types::{BuiltinId, ConformanceId, ModuleId};
 use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallTarget, InoutMode};
-use crate::execution::{CallOwnership, CallableIdentity, DepthRefusal, FailureSite, TaskKey};
+use crate::execution::{
+    CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureSite, TaskKey,
+};
 use crate::interp::eval::{Frame, Signal};
 use crate::interp::value::{ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
-use crate::interp::{CallAdmission, Panic, StackEntry};
+use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
 
 use super::{
-    Abandon, Action, AfterCleanup, Bound, CallBoundary, Cont, Machine, NamedCall, OwnedDrop,
+    Action, AfterCleanup, Bound, CallBoundary, Cleanup, Cont, Machine, NamedCall, OwnedDrop,
     ResolvedCall, Resume, ValueCall,
 };
 
@@ -332,15 +334,11 @@ impl Machine<'_, '_> {
                     call.expr.expect("named writeback has its checked call"),
                     ordinal as u32,
                 );
-                return self.next_abandon(Abandon {
-                    drops: Vec::new(),
-                    next: 0,
+                return self.next_cleanup(Cleanup {
                     leaves: cleanup_values(owned, self.interp.world()),
                     tail: cleanup_plan(value, self.interp.world(), &[]),
-                    module: call.module,
-                    span: call.span,
-                    after: AfterCleanup::Signal(*signal),
                     retire: Some(call.ownership),
+                    ..Cleanup::new(call.module, call.span, AfterCleanup::Signal(*signal))
                 });
             }
         }

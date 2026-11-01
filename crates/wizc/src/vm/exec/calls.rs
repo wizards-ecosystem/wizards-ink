@@ -2,10 +2,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::check::world;
-use crate::execution::CallOwnership;
+use crate::execution::{CallAdmission, CallOwnership};
 use crate::interp::builtins::{Host, RetainMask};
 use crate::interp::value::{Capture, ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
-use crate::interp::{CallAdmission, Panic, StackEntry};
+use crate::interp::{Panic, StackEntry};
 use crate::vm::code::{
     BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Reg, Root, Writeback,
 };

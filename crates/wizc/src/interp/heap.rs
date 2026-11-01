@@ -270,7 +270,7 @@ impl Engine {
     }
 }
 
-/// Marks a machine as running, so identities that retire meanwhile hand it what they own.
+/// The mark of a running machine, so identities that retire meanwhile hand it what they own.
 pub(crate) struct RunningMachine(PhantomData<Rc<()>>);
 
 impl RunningMachine {
@@ -324,7 +324,7 @@ impl SeparationWatch {
     }
 }
 
-/// Records separations while an observed machine executes, keeping an enclosing span's apart.
+/// The recording of separations while an observed machine executes, keeping an enclosing span's apart.
 pub(crate) struct SeparationSpan {
     armed: bool,
     span: u64,
@@ -376,7 +376,7 @@ impl Drop for SeparationSpan {
     }
 }
 
-/// Stops recording while an unobserved machine lives inside an observed span, resuming if open.
+/// The pause in recording while an unobserved machine lives inside an observed span, resuming if open.
 pub(crate) struct SeparationPause {
     paused: Option<u64>,
     _confined: PhantomData<Rc<()>>,
@@ -860,7 +860,7 @@ impl<T: 'static> Drop for Heap<T> {
     }
 }
 
-/// Hands what a retiring identity owns to the running machine, or to `work` when none runs.
+/// The hand-over of what a retiring identity owns to the running machine, or to `work` when none runs.
 pub(crate) fn retire_owned(values: impl Iterator<Item = Value>, work: &mut Vec<Value>) {
     let mut values = values.peekable();
     if values.peek().is_none() {
@@ -1249,7 +1249,7 @@ fn literal_root() -> MutexGuard<'static, HashMap<&'static str, Rooted>> {
         .expect("the literal root's critical sections cannot panic")
 }
 
-/// Roots `candidate` under `text` unless a load rooted that text first, in which case the candidate
+/// The root of `text`: `candidate`, unless a load rooted that text first, in which case the candidate
 /// is freed once the lock is released.
 fn publish_literal(text: &str, candidate: UnpublishedNode<String>) -> Publication {
     let outcome = {

@@ -125,7 +125,7 @@ impl WzMap {
         self.entries[at].as_ref().expect("a live position")
     }
 
-    /// Amortizes removal by bounding the physical length at about twice the live count.
+    /// The compaction that amortizes removal, bounding the physical length at about twice the live count.
     fn compact_if_mostly_dead(&mut self) {
         // `len > 2 * live` is exactly `dead > live`.
         if self.entries.len() <= self.live.saturating_mul(2) {

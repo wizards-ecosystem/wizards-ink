@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 
 use crate::check::types::{FnId, ModuleId};
-use crate::interp::CallAdmission;
+use crate::execution::CallAdmission;
 use crate::interp::eval::Signal;
 use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values};
 use crate::span::Span;
 
-use super::{Abandon, Action, AfterCleanup, Cont, LoopState, Machine, NamedCall, OwnedDrop};
+use super::{Action, AfterCleanup, Cleanup, Cont, LoopState, Machine, NamedCall, OwnedDrop};
 
 impl Machine<'_, '_> {
     pub(super) fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
@@ -49,15 +49,9 @@ impl Machine<'_, '_> {
         after: AfterCleanup,
     ) -> Action {
         let module = self.module();
-        self.next_abandon(Abandon {
+        self.next_cleanup(Cleanup {
             drops,
-            next: 0,
-            leaves: VecDeque::new(),
-            tail: VecDeque::new(),
-            module,
-            span,
-            after,
-            retire: None,
+            ..Cleanup::new(module, span, after)
         })
     }
 
@@ -68,15 +62,9 @@ impl Machine<'_, '_> {
         span: Span,
         after: AfterCleanup,
     ) -> Action {
-        self.next_abandon(Abandon {
-            drops: Vec::new(),
-            next: 0,
+        self.next_cleanup(Cleanup {
             leaves: cleanup_values(values, self.interp.world()),
-            tail: VecDeque::new(),
-            module,
-            span,
-            after,
-            retire: None,
+            ..Cleanup::new(module, span, after)
         })
     }
 
@@ -88,17 +76,12 @@ impl Machine<'_, '_> {
         span: Span,
         signal: Signal,
     ) -> Action {
-        self.next_abandon(Abandon {
-            drops: Vec::new(),
-            next: 0,
+        self.next_cleanup(Cleanup {
             leaves: cleanup_values(values, self.interp.world()),
             tail: pending.map_or_else(VecDeque::new, |value| {
                 cleanup_plan(value, self.interp.world(), &[])
             }),
-            module,
-            span,
-            after: AfterCleanup::Signal(signal),
-            retire: None,
+            ..Cleanup::new(module, span, AfterCleanup::Signal(signal))
         })
     }
 
@@ -137,19 +120,14 @@ impl Machine<'_, '_> {
                     .map(OwnedDrop::from)
                     .collect()
             });
-        self.next_abandon(Abandon {
+        let span = panic.unwind_span;
+        self.next_cleanup(Cleanup {
             drops,
-            next: 0,
-            leaves: VecDeque::new(),
-            tail: VecDeque::new(),
-            module,
-            span: panic.unwind_span,
-            after: AfterCleanup::Signal(signal),
-            retire: None,
+            ..Cleanup::new(module, span, AfterCleanup::Signal(signal))
         })
     }
 
-    pub(super) fn next_abandon(&mut self, mut state: Abandon) -> Action {
+    pub(super) fn next_cleanup(&mut self, mut state: Cleanup) -> Action {
         loop {
             if let Some((close, value)) = state.leaves.pop_front() {
                 return self.close_value(state, close, value);
@@ -204,10 +182,10 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    fn close_value(&mut self, state: Abandon, close: FnId, value: Value) -> Action {
+    fn close_value(&mut self, state: Cleanup, close: FnId, value: Value) -> Action {
         let caller_module = state.module;
         let span = state.span;
-        self.conts.push(Cont::Abandon(state));
+        self.conts.push(Cont::Cleanup(state));
         self.enter_named(NamedCall {
             id: close,
             args: vec![value],

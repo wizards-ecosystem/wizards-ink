@@ -2,7 +2,7 @@ use crate::interp::Panic;
 use crate::interp::eval::{Flow, Signal, Slot};
 use crate::interp::value::{Value, cleanup_plan};
 
-use super::{Abandon, Action, AfterCleanup, Cont, LoopState, Machine, OwnedDrop, ResolvedCall};
+use super::{Action, AfterCleanup, Cleanup, Cont, LoopState, Machine, OwnedDrop, ResolvedCall};
 
 impl Machine<'_, '_> {
     pub(super) fn unwind(&mut self, mut signal: Signal) -> Flow<Action> {
@@ -45,9 +45,9 @@ impl Machine<'_, '_> {
                     panic.unwind_span = boundary.span;
                     boundary.ownership.retire(&mut self.interp.depth);
                 }
-                Cont::Abandon(state) => {
+                Cont::Cleanup(state) => {
                     if let Signal::Panic(failure) = signal {
-                        return Ok(self.fail_abandon(state, failure));
+                        return Ok(self.fail_cleanup(state, failure));
                     }
                 }
                 // The jump's cleanup already closed every live owner, so what an abandoned expression lists is moved-from.
@@ -103,7 +103,7 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn fail_abandon(&mut self, mut state: Abandon, failure: Panic) -> Action {
+    fn fail_cleanup(&mut self, mut state: Cleanup, failure: Panic) -> Action {
         match &mut state.after {
             AfterCleanup::Signal(Signal::Panic(primary)) => {
                 primary.suppressed.push(failure);
@@ -134,7 +134,7 @@ impl Machine<'_, '_> {
                 state.after = AfterCleanup::Signal(Signal::Panic(failure));
             }
         }
-        self.next_abandon(state)
+        self.next_cleanup(state)
     }
 
     fn abandon_temps(&mut self, mark: usize) {

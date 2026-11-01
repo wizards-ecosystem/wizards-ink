@@ -5,8 +5,6 @@ pub(super) mod heap;
 mod key;
 pub mod value;
 
-pub(super) use crate::execution::CallAdmission;
-
 use std::fmt::{self, Write as _};
 use std::io::Write;
 
@@ -152,15 +150,16 @@ pub struct Panic {
 }
 
 impl Panic {
-    pub(super) fn resource_limit(
-        limit: ResourceLimit,
+    pub(super) fn new(
+        message: String,
+        cause: FailureCause,
         module: ModuleId,
         span: Span,
         stack: Vec<StackEntry>,
     ) -> Self {
         Self {
-            message: limit.to_string(),
-            cause: FailureCause::ResourceLimit(limit),
+            message,
+            cause,
             module,
             span,
             stack,
@@ -168,6 +167,21 @@ impl Panic {
             unwind_module: module,
             unwind_span: span,
         }
+    }
+
+    pub(super) fn resource_limit(
+        limit: ResourceLimit,
+        module: ModuleId,
+        span: Span,
+        stack: Vec<StackEntry>,
+    ) -> Self {
+        Self::new(
+            limit.to_string(),
+            FailureCause::ResourceLimit(limit),
+            module,
+            span,
+            stack,
+        )
     }
 }
 
@@ -212,12 +226,27 @@ pub struct RunOutcome {
 
 impl RunOutcome {
     pub fn configuration_refusal(error: ConfigurationError) -> Self {
+        let failure = format!("error: {error}");
         Self {
-            code: 1,
-            entry_error: None,
-            failure: Some(format!("error: {error}")),
-            failure_detail: None,
             configuration_error: Some(error),
+            ..Self::failed(failure)
+        }
+    }
+
+    fn exited(code: u8) -> Self {
+        Self {
+            code,
+            entry_error: None,
+            failure: None,
+            failure_detail: None,
+            configuration_error: None,
+        }
+    }
+
+    fn failed(text: String) -> Self {
+        Self {
+            failure: Some(text),
+            ..Self::exited(1)
         }
     }
 }
@@ -277,37 +306,20 @@ pub fn run_main_with_profile(
 ) -> RunOutcome {
     if let Err(error) = validate_execution(checked, units) {
         driver.finish();
-        return RunOutcome {
-            code: 1,
-            entry_error: None,
-            failure: Some(format!("error: {error}")),
-            failure_detail: None,
-            configuration_error: None,
-        };
+        return RunOutcome::failed(format!("error: {error}"));
     }
     let entry = checked.entry;
     let Some(main) = checked.main_entry() else {
         driver.finish();
-        return RunOutcome {
-            code: 1,
-            entry_error: None,
-            failure: Some(format!(
-                "error: `{}` has no `fn main()`",
-                unit_of(units, entry).path
-            )),
-            failure_detail: None,
-            configuration_error: None,
-        };
+        return RunOutcome::failed(format!(
+            "error: `{}` has no `fn main()`",
+            unit_of(units, entry).path
+        ));
     };
-    let result = {
-        match Interp::with_profile(checked, units, driver, profile) {
-            Ok(mut interp) => {
-                let args = entry_args(checked, main, launch);
-                Ok(interp.call_named_fn_with(main.function, args))
-            }
-            Err(error) => Err(error),
-        }
-    };
+    let result = Interp::with_profile(checked, units, driver, profile).map(|mut interp| {
+        let args = entry_args(checked, main, launch);
+        interp.call_named_fn_with(main.function, args)
+    });
     let result = match result {
         Ok(result) => result,
         Err(ExecutionError::Configuration(error)) => {
@@ -330,7 +342,7 @@ pub(super) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -
         MainAbi::RootCaps => {
             let granted = launch.root().effects().iter().cloned().map(Value::str);
             vec![Value::Struct {
-                id: checked.world().caps,
+                id: checked.world.caps,
                 fields: heap::Heap::new(vec![Value::List(WzList::from_values(granted))]),
             }]
         }
@@ -338,33 +350,24 @@ pub(super) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -
 }
 
 pub(super) fn main_outcome(
-    result: Result<value::Value, Box<Panic>>,
+    result: Result<Value, Box<Panic>>,
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
     let outcome = match result {
-        Ok(value::Value::Enum {
+        Ok(Value::Enum {
             id,
             variant: 1,
             payload,
         }) if id == checked.world.result => {
             let text = value::render_display(&payload[0], &checked.world);
             RunOutcome {
-                code: 1,
                 entry_error: Some(text),
-                failure: None,
-                failure_detail: None,
-                configuration_error: None,
+                ..RunOutcome::exited(1)
             }
         }
-        Ok(_) => RunOutcome {
-            code: 0,
-            entry_error: None,
-            failure: None,
-            failure_detail: None,
-            configuration_error: None,
-        },
+        Ok(_) => RunOutcome::exited(0),
         Err(panic) => match panic.cause.termination() {
             Some(requested) => {
                 let cleanup_failed = suppressed_causes(&panic).any(|failure| {
@@ -379,20 +382,18 @@ pub(super) fn main_outcome(
                 };
                 let failure = has_suppressed.then(|| render_suppressed(&panic, units));
                 RunOutcome {
-                    code,
-                    entry_error: None,
                     failure,
                     failure_detail: Some(*panic),
-                    configuration_error: None,
+                    ..RunOutcome::exited(code)
                 }
             }
-            None => RunOutcome {
-                code: 1,
-                entry_error: None,
-                failure: Some(render_panic(&panic, units)),
-                failure_detail: Some(*panic),
-                configuration_error: None,
-            },
+            None => {
+                let failure = render_panic(&panic, units);
+                RunOutcome {
+                    failure_detail: Some(*panic),
+                    ..RunOutcome::failed(failure)
+                }
+            }
         },
     };
     driver.finish();
@@ -424,10 +425,8 @@ pub fn run_tests_with_profile(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let result = match Interp::with_profile(checked, units, &mut driver, profile) {
-            Ok(mut interp) => Ok(interp.call_test(index)),
-            Err(error) => Err(error),
-        };
+        let result = Interp::with_profile(checked, units, &mut driver, profile)
+            .map(|mut interp| interp.call_test(index));
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         let failure_detail = match result? {

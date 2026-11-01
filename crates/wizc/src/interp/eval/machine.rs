@@ -2,6 +2,7 @@
 
 mod calls;
 mod cleanup;
+mod places;
 mod statements;
 mod unwind;
 
@@ -11,13 +12,13 @@ use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
 use crate::check::linear::Drop;
 use crate::check::types::{FnId, ModuleId};
 use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes};
-use crate::execution::CallOwnership;
+use crate::execution::{CallAdmission, CallOwnership};
+use crate::interp::Panic;
 use crate::interp::eval::{Flow, Frame, Interp, Place, Proj, Signal, Slot, hole_message};
 use crate::interp::value::{
     Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_values, format_value, numeric_unary,
     render_display, slice_sequence, take_list_slice,
 };
-use crate::interp::{CallAdmission, Panic};
 use crate::numeric::NumOp;
 use crate::span::Span;
 
@@ -245,7 +246,7 @@ enum LoopState {
     },
 }
 
-struct Abandon {
+struct Cleanup {
     drops: Vec<OwnedDrop>,
     next: usize,
     leaves: VecDeque<(FnId, Value)>,
@@ -254,6 +255,22 @@ struct Abandon {
     span: Span,
     after: AfterCleanup,
     retire: Option<CallOwnership>,
+}
+
+impl Cleanup {
+    #[inline]
+    fn new(module: ModuleId, span: Span, after: AfterCleanup) -> Self {
+        Self {
+            drops: Vec::new(),
+            next: 0,
+            leaves: VecDeque::new(),
+            tail: VecDeque::new(),
+            module,
+            span,
+            after,
+            retire: None,
+        }
+    }
 }
 
 enum AfterCleanup {
@@ -457,7 +474,7 @@ enum Cont {
         expr: ExprId,
     },
     Call(CallBoundary),
-    Abandon(Abandon),
+    Cleanup(Cleanup),
     UnwindFrame(Option<CallBoundary>),
 }
 
@@ -474,11 +491,6 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             frames: vec![root],
             conts: Vec::new(),
         }
-    }
-
-    fn run(mut self, expr: ExprId) -> (Flow<Value>, Frame) {
-        let action = self.scoped_expr(expr);
-        self.run_action(action)
     }
 
     fn run_action(mut self, mut action: Action) -> (Flow<Value>, Frame) {
@@ -964,7 +976,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 Action::Value(self.interp.rewrap_optional(module, expr, value))
             }
             Cont::Call(call) => self.finish_call(call, value),
-            Cont::Abandon(state) => self.next_abandon(state),
+            Cont::Cleanup(state) => self.next_cleanup(state),
             Cont::UnwindFrame(_) | Cont::DefaultUnwind(_) => {
                 unreachable!("frame unwind received a value")
             }
@@ -1318,15 +1330,9 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             return Action::Value(Value::unit());
         }
         let module = self.module();
-        self.next_abandon(Abandon {
-            drops: Vec::new(),
-            next: 0,
+        self.next_cleanup(Cleanup {
             leaves,
-            tail: VecDeque::new(),
-            module,
-            span,
-            after: AfterCleanup::Value(Value::unit()),
-            retire: None,
+            ..Cleanup::new(module, span, AfterCleanup::Value(Value::unit()))
         })
     }
 
@@ -1611,15 +1617,10 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             .cloned()
             .map(OwnedDrop::from)
             .collect();
-        self.next_abandon(Abandon {
+        self.next_cleanup(Cleanup {
             drops,
-            next: 0,
             leaves: cleanup_values(values, self.interp.world()),
-            tail: VecDeque::new(),
-            module,
-            span,
-            after: AfterCleanup::Value(value),
-            retire: None,
+            ..Cleanup::new(module, span, AfterCleanup::Value(value))
         })
     }
 
@@ -1681,34 +1682,39 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
 }
 
 pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
-    let placeholder = Frame::for_constant(frame.module);
-    let root = std::mem::replace(frame, placeholder);
-    let (result, root) = Machine::new(interp, root).run(expr);
-    *frame = root;
-    result
+    run_on_root(interp, frame, |machine| machine.scoped_expr(expr))
 }
 
-/// Abandons what the parameter patterns left unbound, then evaluates the body.
+/// The body's value, once what the parameter patterns left unbound is abandoned.
 pub(super) fn evaluate_after(
     interp: &mut Interp<'_>,
     frame: &mut Frame,
     bound: Vec<Bound>,
     expr: ExprId,
 ) -> Flow<Value> {
+    run_on_root(interp, frame, |machine| {
+        machine.after_bindings(bound, Resume::Scoped(expr))
+    })
+}
+
+pub(super) fn evaluate_refused(
+    interp: &mut Interp<'_>,
+    frame: &mut Frame,
+    panic: Panic,
+) -> Flow<Value> {
+    run_on_root(interp, frame, |_| Action::Signal(Signal::Panic(panic)))
+}
+
+fn run_on_root<'checked>(
+    interp: &mut Interp<'checked>,
+    frame: &mut Frame,
+    start: impl FnOnce(&mut Machine<'_, 'checked>) -> Action,
+) -> Flow<Value> {
     let placeholder = Frame::for_constant(frame.module);
     let root = std::mem::replace(frame, placeholder);
     let mut machine = Machine::new(interp, root);
-    let action = machine.after_bindings(bound, Resume::Scoped(expr));
+    let action = start(&mut machine);
     let (result, root) = machine.run_action(action);
-    *frame = root;
-    result
-}
-
-pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -> Flow<Value> {
-    let placeholder = Frame::for_constant(frame.module);
-    let root = std::mem::replace(frame, placeholder);
-    let (result, root) =
-        Machine::new(interp, root).run_action(Action::Signal(Signal::Panic(panic)));
     *frame = root;
     result
 }

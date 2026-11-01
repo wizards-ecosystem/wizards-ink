@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 
 use crate::check::types::FnId;
-use crate::execution::{CallOwnership, FailureCause};
+use crate::execution::{CallAdmission, CallOwnership, FailureCause};
 use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred};
-use crate::interp::{CallAdmission, Panic, heap};
+use crate::interp::{Panic, heap};
 use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
 
 use super::tasks::WaitReason;

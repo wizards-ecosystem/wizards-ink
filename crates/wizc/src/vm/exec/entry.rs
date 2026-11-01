@@ -4,10 +4,10 @@ use std::rc::Rc;
 
 use crate::check::Checked;
 use crate::check::types::FnId;
-use crate::execution::{CallDepth, ExecutionProfile, FailureSite};
+use crate::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
+use crate::interp::StackEntry;
 use crate::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
 use crate::interp::value::{Heap, TaskKey, TaskResult, Value};
-use crate::interp::{CallAdmission, StackEntry};
 use crate::vm::code::{BodyId, Program};
 
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};

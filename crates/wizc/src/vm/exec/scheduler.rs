@@ -1,6 +1,7 @@
 use crate::check::world;
+use crate::execution::CallAdmission;
+use crate::interp::heap;
 use crate::interp::value::{TaskKey, Value, drain_deferred};
-use crate::interp::{CallAdmission, heap};
 use crate::runtime::RuntimeDriver;
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, Callee, Op};

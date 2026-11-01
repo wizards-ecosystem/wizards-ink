@@ -181,7 +181,7 @@ impl<'value> Rendering<'_, 'value> {
     }
 }
 
-/// Applies a `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
+/// The text of a `{expr:spec}` hole, with spec `[align][sign][0][width][,][.prec][type]`.
 pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
     let (mut core, suffix, negative, numeric) = match value {
         Value::Int(_) | Value::Fixed(_) => {
@@ -365,7 +365,7 @@ fn render_percent(magnitude: f64, precision: Option<u32>) -> String {
     }
 }
 
-/// Inserts `,` every three digits of the integer part.
+/// A number with `,` every three digits of its integer part.
 fn group_thousands(core: &str) -> String {
     if core.contains(['e', 'E']) {
         return core.to_string();

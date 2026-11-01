@@ -3,10 +3,12 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::check::types::ConstId;
-use crate::execution::{CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite};
+use crate::execution::{
+    CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite,
+};
 use crate::interp::heap::FrameContext;
 use crate::interp::value::{Capture, Heap, TaskKey, Value};
-use crate::interp::{CallAdmission, Panic, heap};
+use crate::interp::{Panic, heap};
 use crate::vm::code::{BodyId, Reg, Root};
 
 use super::{Frame, MainState, Ret, Site, Slot, Trap, Vm};

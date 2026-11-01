@@ -20,7 +20,7 @@ use std::rc::Rc;
 use crate::ast::BinOp;
 use crate::check::types::{ConstId, ModuleId};
 use crate::check::{Checked, world};
-use crate::execution::{CallOwnership, FailureCause, FailureSite};
+use crate::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite};
 use crate::interp::builtins::Host;
 use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
@@ -28,7 +28,7 @@ use crate::interp::value::{
     drain_deferred, float_binary, format_value, iter_advance, iter_element, iter_len,
     render_display, take_iter_element, values_equal,
 };
-use crate::interp::{CallAdmission, Panic, StackEntry};
+use crate::interp::{Panic, StackEntry};
 use crate::runtime::RuntimeDriver;
 use crate::span::Span;
 use crate::vm::code::{

@@ -8,14 +8,14 @@ use crate::ast::{self, BinOp, ExprId, PatId};
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
 use crate::execution::{
-    CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureCause, FailureSite,
-    TaskKey,
+    CallAdmission, CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureCause,
+    FailureSite, TaskKey,
 };
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, cleanup_plan,
     compare_values, float_binary, numeric_binary, range_slice_bounds, values_equal,
 };
-use crate::interp::{CallAdmission, ModuleUnit, Panic, StackEntry};
+use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
 
 /// The seed a test runs on ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
@@ -81,16 +81,13 @@ impl<'checked> Interp<'checked> {
         span: Span,
         message: impl Into<String>,
     ) -> Box<Signal> {
-        Box::new(Signal::Panic(Panic {
-            message: message.into(),
-            cause: FailureCause::Panic,
+        Box::new(Signal::Panic(Panic::new(
+            message.into(),
+            FailureCause::Panic,
             module,
             span,
-            stack: self.stack.clone(),
-            suppressed: Vec::new(),
-            unwind_module: module,
-            unwind_span: span,
-        }))
+            self.stack.clone(),
+        )))
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Flow<Value> {
@@ -257,7 +254,10 @@ impl<'checked> Interp<'checked> {
                     body_span,
                     self.stack.clone(),
                 );
-                (CallOwnership::Refused, machine::refuse(self, frame, panic))
+                (
+                    CallOwnership::Refused,
+                    machine::evaluate_refused(self, frame, panic),
+                )
             }
         };
         ownership.retire(&mut self.depth);
@@ -892,7 +892,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    /// Transfers a checked Move place, leaving a hole until successful writeback.
+    /// The value a checked Move place held, leaving a hole until successful writeback.
     fn take_place(&mut self, frame: &mut Frame, place: &Place) -> Flow<Value> {
         let module = frame.module;
         let mut new = None;
@@ -971,7 +971,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    /// Swaps a value into a place and hands back what was there; `new` is `None` for a take.
+    /// What a place held before `new` went into it; `new` is `None` for a take.
     fn swap_projected(
         &self,
         target: &mut Value,
@@ -994,18 +994,9 @@ impl<'checked> Interp<'checked> {
                 module,
                 span,
             ),
-            (Proj::ListIdx(i), Value::List(items)) => {
-                let len = items.len();
-                match usize::try_from(*i).ok().filter(|&index| index < len) {
-                    Some(at) => {
-                        self.swap_projected(&mut items.as_mut_slice()[at], rest, new, module, span)
-                    }
-                    None => Err(self.panic_at(
-                        module,
-                        span,
-                        format!("index {i} is out of bounds (length {len})"),
-                    )),
-                }
+            (Proj::ListIdx(index), Value::List(items)) => {
+                let at = self.checked_index(*index, items.len(), module, span)?;
+                self.swap_projected(&mut items.as_mut_slice()[at], rest, new, module, span)
             }
             (Proj::Key(key), Value::Map(map)) => {
                 let map = map.make_mut();
@@ -1057,17 +1048,10 @@ impl<'checked> Interp<'checked> {
                 None => Ok(Some(Value::Bytes(bytes.slice(start, end)))),
             },
             [Proj::ListIdx(index)] => {
-                let len = end - start;
-                let Some(index) = usize::try_from(*index).ok().filter(|&index| index < len) else {
-                    return Err(self.panic_at(
-                        module,
-                        span,
-                        format!("index {index} is out of bounds (length {len})"),
-                    ));
-                };
-                let old = bytes.as_slice()[start + index];
+                let at = self.checked_index(*index, end - start, module, span)?;
+                let old = bytes.as_slice()[start + at];
                 if let Some(value) = new.take() {
-                    bytes.as_mut_slice()[start + index] = value.as_byte();
+                    bytes.as_mut_slice()[start + at] = value.as_byte();
                 }
                 Ok(Some(Value::byte(old)))
             }
@@ -1104,16 +1088,9 @@ impl<'checked> Interp<'checked> {
         };
         match first {
             Proj::ListIdx(index) => {
-                let len = end - start;
-                let Some(index) = usize::try_from(*index).ok().filter(|&index| index < len) else {
-                    return Err(self.panic_at(
-                        module,
-                        span,
-                        format!("index {index} is out of bounds (length {len})"),
-                    ));
-                };
+                let at = self.checked_index(*index, end - start, module, span)?;
                 self.swap_projected(
-                    &mut items.as_mut_slice()[start + index],
+                    &mut items.as_mut_slice()[start + at],
                     rest,
                     new,
                     module,
@@ -1145,16 +1122,13 @@ impl crate::interp::builtins::Host for Interp<'_> {
     }
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
-        Box::new(Panic {
+        Box::new(Panic::new(
             message,
-            cause: FailureCause::Panic,
+            FailureCause::Panic,
             module,
             span,
-            stack: self.stack.clone(),
-            suppressed: Vec::new(),
-            unwind_module: module,
-            unwind_span: span,
-        })
+            self.stack.clone(),
+        ))
     }
 }
 
@@ -1167,16 +1141,13 @@ struct ConstFailure {
 
 impl ConstFailure {
     fn panic(&self, stack: Vec<StackEntry>) -> Panic {
-        Panic {
-            message: self.message.clone(),
-            cause: FailureCause::Panic,
-            module: self.module,
-            span: self.span,
+        Panic::new(
+            self.message.clone(),
+            FailureCause::Panic,
+            self.module,
+            self.span,
             stack,
-            suppressed: Vec::new(),
-            unwind_module: self.module,
-            unwind_span: self.span,
-        }
+        )
     }
 }
 
