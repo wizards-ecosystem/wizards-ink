@@ -1978,3 +1978,28 @@ fn authority_transition_refuses_a_directory_as_the_source_file() {
     assert!(text.contains("is not a source file"), "{text}");
     assert!(!text.contains("compiler-invalidated"), "{text}");
 }
+
+#[test]
+fn authority_transition_rows_share_one_indent() {
+    let root = std::env::temp_dir().join(format!(
+        "wizzy-authority-transition-rows-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("before.wzi"), "pub fn answer() -> Int { 1 }\n").unwrap();
+    std::fs::write(root.join("after.wzi"), "pub fn answer() -> Int { 2 }\n").unwrap();
+    let output = wzi(&root, &transition_args_at_line("1"));
+    assert!(output.status.success(), "{}", combined_output(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    for label in [
+        "Inferred authority:",
+        "Declared authority:",
+        "Reserved headroom:",
+        "Behavior:",
+    ] {
+        assert!(
+            stdout.contains(&format!("\n  {label}")),
+            "{label}: {stdout}"
+        );
+    }
+}

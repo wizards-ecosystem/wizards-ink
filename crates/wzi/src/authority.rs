@@ -14,6 +14,9 @@ use super::{
     open_session_with_request, queries, report_diagnostics,
 };
 
+const CAPABILITY_ROW: &str = "      ";
+const TRANSITION_ROW: &str = "  ";
+
 pub(super) fn authority_transition(
     file: &Path,
     replacement: &Path,
@@ -269,13 +272,31 @@ fn render_manifest_category(
         if facts.unknown {
             output.push_str("      Callable facts incomplete; inferred authority and behavior are known lower bounds.\n")?;
         }
-        render_manifest_row(request, output, "Inferred authority", &facts.inferred)?;
+        render_manifest_row(
+            request,
+            output,
+            CAPABILITY_ROW,
+            "Inferred authority",
+            &facts.inferred,
+        )?;
         match &facts.declared {
-            Some(declared) => render_manifest_row(request, output, "Declared authority", declared)?,
+            Some(declared) => render_manifest_row(
+                request,
+                output,
+                CAPABILITY_ROW,
+                "Declared authority",
+                declared,
+            )?,
             None => output.push_str("      Declared authority: not declared\n")?,
         }
-        render_manifest_row(request, output, "Reserved headroom", &facts.reserved)?;
-        render_manifest_row(request, output, "Behavior", &facts.behavior)?;
+        render_manifest_row(
+            request,
+            output,
+            CAPABILITY_ROW,
+            "Reserved headroom",
+            &facts.reserved,
+        )?;
+        render_manifest_row(request, output, CAPABILITY_ROW, "Behavior", &facts.behavior)?;
         for origin in &facts.origins {
             request.work(1)?;
             output.push_format(format_args!(
@@ -283,8 +304,14 @@ fn render_manifest_category(
                 origin.module, origin.effect, origin.provenance
             ))?;
         }
-        render_manifest_row(request, output, "Forwards", &facts.forwards)?;
-        render_manifest_row(request, output, "Cleanup forwards", &facts.cleanup_forwards)?;
+        render_manifest_row(request, output, CAPABILITY_ROW, "Forwards", &facts.forwards)?;
+        render_manifest_row(
+            request,
+            output,
+            CAPABILITY_ROW,
+            "Cleanup forwards",
+            &facts.cleanup_forwards,
+        )?;
     }
     Ok(())
 }
@@ -391,12 +418,14 @@ fn render_transition_comparisons(
     render_manifest_row(
         request,
         output,
+        CAPABILITY_ROW,
         "Added behavior",
         &transition.behavior.added,
     )?;
     render_manifest_row(
         request,
         output,
+        CAPABILITY_ROW,
         "Removed behavior",
         &transition.behavior.removed,
     )?;
@@ -422,10 +451,11 @@ fn render_transition_comparisons(
 fn render_manifest_row(
     request: &CompilerRequest,
     output: &mut CompilerAnswer<'_>,
+    indent: &str,
     label: &str,
     values: &[String],
 ) -> Result<(), CompilerError> {
-    output.push_format(format_args!("      {label}: "))?;
+    output.push_format(format_args!("{indent}{label}: "))?;
     if values.is_empty() {
         output.push_str("none")?;
     }
@@ -455,17 +485,25 @@ fn render_transition_declaration(
     render_manifest_row(
         request,
         output,
+        TRANSITION_ROW,
         "Inferred authority",
         &declaration.callable.inferred,
     )?;
     if let Some(declared) = &declaration.callable.declared {
-        render_manifest_row(request, output, "Declared authority", declared)?;
+        render_manifest_row(
+            request,
+            output,
+            TRANSITION_ROW,
+            "Declared authority",
+            declared,
+        )?;
     } else {
         output.push_str("  Declared authority: absent (effective bound is inferred)\n")?;
     }
     render_manifest_row(
         request,
         output,
+        TRANSITION_ROW,
         "Reserved headroom",
         &declaration.callable.reserved,
     )?;
@@ -485,16 +523,24 @@ fn render_transition_declaration(
         "  Unknown callable facts: {}; nonescaping fn parameter positions (zero-based): {:?}\n",
         declaration.callable.unknown, declaration.nonescaping_positions
     ))?;
-    render_manifest_row(request, output, "Behavior", &declaration.callable.behavior)?;
     render_manifest_row(
         request,
         output,
+        TRANSITION_ROW,
+        "Behavior",
+        &declaration.callable.behavior,
+    )?;
+    render_manifest_row(
+        request,
+        output,
+        TRANSITION_ROW,
         "Forwarded parameters",
         &declaration.callable.forwards,
     )?;
     render_manifest_row(
         request,
         output,
+        TRANSITION_ROW,
         "Cleanup type parameters",
         &declaration.callable.cleanup_forwards,
     )?;
