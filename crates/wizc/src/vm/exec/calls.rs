@@ -10,7 +10,8 @@ use crate::vm::code::{
     BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Reg, Root, Writeback,
 };
 
-use super::{Cleanup, CleanupAfter, DeliveryTarget, Invocation, Ret, Site, Slot, Trap, Vm};
+use super::unwind::{Cleanup, CleanupAfter};
+use super::{DeliveryTarget, Invocation, Ret, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
     pub(super) fn finish_delivery(
@@ -109,32 +110,13 @@ impl Vm<'_> {
                 let retain = self.retained_call_args(frame, callee, start, count, writebacks);
                 let args = self.collect(base, start, count, blocking(kind));
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
-                    let finished = !matches!(outcome, Ok(None));
-                    if finished {
-                        for offset in 0..count {
-                            let at = base + (start + offset) as usize;
-                            if !matches!(self.regs[at], Slot::Cell(_)) {
-                                self.regs[at] = Slot::Uninit;
-                            }
-                        }
-                    }
-                    return match outcome {
-                        Ok(Some(value)) => {
-                            self.set_reg(base, dst, value);
-                            Ok(None)
-                        }
-                        Ok(None) => Ok(None),
-                        Err(panic) => self.fail_handoff(
-                            DeliveryTarget {
-                                frame,
-                                base,
-                                dst,
-                                site,
-                            },
-                            args,
-                            panic,
-                        ),
+                    let target = DeliveryTarget {
+                        frame,
+                        base,
+                        dst,
+                        site,
                     };
+                    return self.finish_concurrency(outcome, args, target, start, count);
                 }
                 let host: &mut dyn Host = self;
                 let called = host.builtin(kind, args, retain.as_slice(), module, span);
@@ -173,12 +155,7 @@ impl Vm<'_> {
                 let args = self.collect(base, start, count, restartable);
                 if let Some(result) = self.enter_value(value, args, retain, dst, base, site)? {
                     if restartable {
-                        for offset in 0..count {
-                            let at = base + (start + offset) as usize;
-                            if !matches!(self.regs[at], Slot::Cell(_)) {
-                                self.regs[at] = Slot::Uninit;
-                            }
-                        }
+                        self.clear_argument_window(base, start, count);
                     }
                     self.set_reg(base, dst, result);
                 }
@@ -342,23 +319,40 @@ impl Vm<'_> {
         retain
     }
 
-    /// Empties the argument window into the call.
-    ///
-    /// A window register is dead the moment the call reads it (writebacks
-    /// read the *callee's* parameters) so moving keeps an argument uniquely
-    /// held all the way to the callee, which is what makes `inout` free. A
-    /// blocking op is the exception: it parks by rewinding onto its own
-    /// instruction, so its window has to survive to be read again.
+    /// Empties the argument window into the call, which keeps an argument uniquely held and `inout`
+    /// free. A blocking op parks by rewinding onto its own instruction, so its window survives to
+    /// be read again.
     fn collect(&mut self, base: usize, start: Reg, count: u32, restartable: bool) -> Vec<Value> {
         (0..count)
-            .map(|i| {
+            .map(|offset| {
                 if restartable {
-                    self.read_reg(base, start + i)
+                    self.read_reg(base, start + offset)
                 } else {
-                    self.take_reg(base, start + i)
+                    self.take_reg(base, start + offset)
                 }
             })
             .collect()
+    }
+
+    fn finish_concurrency(
+        &mut self,
+        outcome: Trap<Option<Value>>,
+        args: Vec<Value>,
+        target: DeliveryTarget,
+        start: Reg,
+        count: u32,
+    ) -> Trap<Option<Value>> {
+        if !matches!(outcome, Ok(None)) {
+            self.clear_argument_window(target.base, start, count);
+        }
+        match outcome {
+            Ok(Some(value)) => {
+                self.set_reg(target.base, target.dst, value);
+                Ok(None)
+            }
+            Ok(None) => Ok(None),
+            Err(panic) => self.fail_handoff(target, args, panic),
+        }
     }
 
     fn finish_builtin(
@@ -414,9 +408,7 @@ impl Vm<'_> {
         )
     }
 
-    /// Calls whatever a function value turns out to be. `Some(value)` means it
-    /// finished immediately; `None` means a frame was pushed and the loop must
-    /// keep running.
+    /// `Some(value)` means the call finished immediately; `None` that a frame was pushed.
     fn enter_value(
         &mut self,
         value: Value,
@@ -506,6 +498,15 @@ impl Vm<'_> {
         }
     }
 
+    fn clear_argument_window(&mut self, base: usize, start: Reg, count: u32) {
+        for offset in 0..count {
+            let at = base + (start + offset) as usize;
+            if !matches!(self.regs[at], Slot::Cell(_)) {
+                self.regs[at] = Slot::Uninit;
+            }
+        }
+    }
+
     fn finish_frame_slot_inner(&mut self, value: Slot) -> Trap<(Value, Option<usize>)> {
         let frame = self.frames.last().expect("a frame");
         let (base, dst, caller_base, writebacks, cache_const) = (
@@ -518,7 +519,7 @@ impl Vm<'_> {
         let entries = self.program.writebacks[writebacks as usize].clone();
         let finals: Vec<(Writeback, Value)> = entries
             .into_iter()
-            .map(|w| (w, self.take_cleanup_reg(base, w.param)))
+            .map(|writeback| (writeback, self.take_cleanup_reg(base, writeback.param)))
             .collect();
         let retired = self.pop_frame();
         if let Some(id) = cache_const {
@@ -538,9 +539,7 @@ impl Vm<'_> {
             let caller = caller_frame.base;
             let module = self.program.body(caller_frame.body).module;
             let at = writeback.span;
-            // The callee can invalidate the place it was handed (shortening
-            // the list the inout argument pointed into) so writing back is a
-            // second chance to trap, not a formality.
+            // The callee can shorten the list an inout argument pointed into, so this can trap.
             if let Err(failure) = self.write_place(
                 frame,
                 writeback.source.place.root,
@@ -577,11 +576,8 @@ impl Vm<'_> {
     }
 }
 
-/// Whether a builtin can park, and so can be run more than once.
-///
-/// Every one of these is written to be restartable: waking up re-runs the
-/// instruction rather than resuming inside it, so a spurious wake-up costs
-/// nothing and the scheduler needs no resume points.
+/// Whether a builtin can park; waking re-runs the instruction, so each is written to be
+/// restartable.
 pub(super) fn blocking(kind: world::Builtin) -> bool {
     use world::Builtin as B;
     matches!(

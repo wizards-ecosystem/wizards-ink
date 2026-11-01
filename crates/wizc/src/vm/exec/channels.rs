@@ -10,15 +10,15 @@ use crate::runtime::observations::CrossingSite;
 use crate::span::Span;
 
 use super::calls::blocking;
-use super::{DeliveryTarget, Site, TaskResume, Trap, Vm, WaitReason, WaitToken};
+use super::tasks::{TaskResume, WaitReason, WaitToken};
+use super::{DeliveryTarget, Site, Trap, Vm};
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
 
 impl Vm<'_> {
-    /// `Some` when the builtin is a scheduling primitive: the machine runs
-    /// those itself, because only the machine can park the caller. `Ok(None)`
-    /// inside means the thread parked and the instruction will run again.
+    /// `Some` when the builtin is a scheduling primitive; `Ok(None)` inside means the thread parked
+    /// and the instruction will run again.
     pub(super) fn concurrency(
         &mut self,
         kind: world::Builtin,
@@ -42,9 +42,8 @@ impl Vm<'_> {
         }
     }
 
-    /// A scheduling operation that fails hands back what it still owns: its
-    /// arguments, unless a completed send already gave its value away, and a
-    /// value delivered to it that it never took.
+    /// A failed scheduling operation hands back its arguments, unless a completed send already gave
+    /// its value away, and a value delivered to it that it never took.
     pub(super) fn fail_handoff(
         &mut self,
         target: DeliveryTarget,
@@ -192,11 +191,14 @@ impl Vm<'_> {
         const SENDING: usize = 3;
         if let Some(receiver) = receiver {
             self.observe_crossing(CrossingSite::Send, &value, SENDING);
-            assert!(self.wake_with(
-                receiver,
-                WaitToken::ChannelReceive(id),
-                Some(TaskResume::ChannelReceived(id, Some(value))),
-            ));
+            assert!(
+                self.wake_with(
+                    receiver,
+                    WaitToken::ChannelReceive(id),
+                    Some(TaskResume::ChannelReceived(id, Some(value))),
+                ),
+                "a queued receiver is parked on this channel"
+            );
             return Ok(Some(Value::unit()));
         }
         let room = {
@@ -259,11 +261,14 @@ impl Vm<'_> {
                 // The parked sender's register and its entry hold it.
                 self.observe_crossing(CrossingSite::Send, &sender.value, 2);
                 chan.borrow_mut().queue.push_back(sender.value);
-                assert!(self.wake_with(
-                    sender.task,
-                    WaitToken::ChannelSend(id),
-                    Some(TaskResume::ChannelSent(id)),
-                ));
+                assert!(
+                    self.wake_with(
+                        sender.task,
+                        WaitToken::ChannelSend(id),
+                        Some(TaskResume::ChannelSent(id)),
+                    ),
+                    "a queued sender is parked on this channel"
+                );
             }
             return Ok(Some(self.some(value)));
         }
@@ -280,10 +285,12 @@ impl Vm<'_> {
             }
         };
         if let Some(sender) = sender {
-            // A rendezvous completes the send first: the sender re-runs, hands
-            // its value over, and only then does this receive resume. Its
-            // parked copy of the value is dropped with the entry.
-            assert!(self.wake(sender.task, WaitToken::ChannelSend(id)));
+            // A rendezvous completes the send first; the parked copy of its value drops with the
+            // entry.
+            assert!(
+                self.wake(sender.task, WaitToken::ChannelSend(id)),
+                "a queued sender is parked on this channel"
+            );
         } else if chan.borrow().closed {
             return Ok(Some(self.none()));
         }
@@ -326,11 +333,14 @@ impl Vm<'_> {
             (receivers, senders)
         };
         for (receiver, value) in receivers {
-            assert!(self.wake_with(
-                receiver,
-                WaitToken::ChannelReceive(id),
-                Some(TaskResume::ChannelReceived(id, value)),
-            ));
+            assert!(
+                self.wake_with(
+                    receiver,
+                    WaitToken::ChannelReceive(id),
+                    Some(TaskResume::ChannelReceived(id, value)),
+                ),
+                "a queued receiver is parked on this channel"
+            );
         }
         for sender in senders {
             self.wake(sender, WaitToken::ChannelSend(id));

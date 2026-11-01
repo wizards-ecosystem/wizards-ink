@@ -410,7 +410,7 @@ fn native_readonly_iteration_keeps_consuming_materialization_and_holes() {
     info.reuse_capacity = 0;
     info.cells.clear();
     info.failure_metadata = None;
-    let mut metadata = super::super::super::code::FailureMetadata {
+    let mut metadata = crate::vm::code::FailureMetadata {
         instructions: vec![Vec::new(); program.body(root).code.len()],
         ..Default::default()
     };
@@ -1079,9 +1079,8 @@ fn native_map_projection_preserves_real_aliases_and_failed_temporaries() {
     crate::memory::stop_runtime_counters();
 }
 
-/// The native path is entered per region, and an aggregate register is
-/// opaque to it, so a root that is copied, forwarded, stored in a struct
-/// and read back out is the case that would break if the fallback lost it.
+/// An aggregate register is opaque to a native region, so a fallback that lost this root would
+/// break here.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
@@ -1101,7 +1100,7 @@ fn native_execution_carries_the_root_capability() {
             .all(|tables| tables.diagnostics.is_empty()),
         "fixture must check"
     );
-    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
     let native = crate::native::NativeProgram::compile(&program).expect("native program");
     let entry = checked.main_entry().expect("a capability entry");
@@ -1109,12 +1108,12 @@ fn native_execution_carries_the_root_capability() {
 
     let mut outputs = Vec::new();
     for use_native in [false, true] {
-        let mut out = Vec::new();
+        let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = crate::runtime::ProductionDriver::new(
             Vec::new(),
             crate::interp::eval::TEST_SEED,
-            &mut out,
+            &mut stdout,
             &mut stderr,
         );
         let args = crate::interp::entry_args(&checked, entry, &launch);
@@ -1129,7 +1128,7 @@ fn native_execution_carries_the_root_capability() {
         };
         assert!(result.is_ok(), "native = {use_native}");
         drop(driver);
-        outputs.push(String::from_utf8(out).expect("guest stdout is UTF-8"));
+        outputs.push(String::from_utf8(stdout).expect("guest stdout is UTF-8"));
     }
     assert_eq!(outputs[0], outputs[1]);
     assert_eq!(outputs[0], "3\n");

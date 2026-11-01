@@ -116,7 +116,10 @@ impl Vm<'_> {
             }
             (Proj::Index(reg), Value::List(items)) => {
                 let at = self.read_int(base, *reg);
-                match usize::try_from(at).ok().filter(|i| *i < items.len()) {
+                match usize::try_from(at)
+                    .ok()
+                    .filter(|index| *index < items.len())
+                {
                     Some(index) => self.project_ref(&items[index], rest, base, site, as_place),
                     None => Err(self.raise_boxed(
                         module,
@@ -196,7 +199,10 @@ impl Vm<'_> {
                 ) => fields[*index as usize].clone(),
                 (Proj::Index(reg), Value::List(items)) => {
                     let at = self.read_int(base, *reg);
-                    match usize::try_from(at).ok().filter(|i| *i < items.len()) {
+                    match usize::try_from(at)
+                        .ok()
+                        .filter(|index| *index < items.len())
+                    {
                         Some(index) => items[index].clone(),
                         None => {
                             return Err(self.raise_boxed(
@@ -245,13 +251,8 @@ impl Vm<'_> {
         Ok(value)
     }
 
-    /// Rewrites the value at a place.
-    ///
-    /// The value comes out of its root first, so what the walk uniquifies is
-    /// held nowhere else and each hop costs nothing: writing through a place
-    /// is the same ownership threading a `&` argument gets. The root is put
-    /// back even when the walk traps, because a trap can be caught by a scope
-    /// above and the place still has to hold a value.
+    /// Rewrites the value at a place. The value leaves its root first, so what the walk uniquifies
+    /// is held nowhere else; the root is put back even on a trap, since a scope above can catch it.
     pub(super) fn write_place(
         &mut self,
         frame: usize,
@@ -290,11 +291,8 @@ impl Vm<'_> {
         previous
     }
 
-    /// Moves the value at a path out of `target`, leaving a hole behind.
-    ///
-    /// Every hop on the way is uniquified exactly once (the design's
-    /// uniquify-chain) so a nested `&a.b[i].c` costs one clone per shared
-    /// hop rather than a copy-out and copy-in of every level.
+    /// Moves the value at a path out of `target`, leaving a hole; each hop is uniquified exactly
+    /// once.
     pub(super) fn take_rvalue_projected(
         &mut self,
         value: &mut Value,
@@ -350,7 +348,7 @@ impl Vm<'_> {
             (Proj::Index(reg), Value::List(items)) => {
                 let at = self.read_int(base, *reg);
                 let len = items.len();
-                match usize::try_from(at).ok().filter(|i| *i < len) {
+                match usize::try_from(at).ok().filter(|index| *index < len) {
                     Some(index) => {
                         let items = items.as_mut_slice();
                         self.take_projected(&mut items[index], rest, base, site)
@@ -404,7 +402,7 @@ impl Vm<'_> {
                 let mut inner = Value::List(WzList::new(selected));
                 let taken = self.take_projected(&mut inner, rest, base, site);
                 let Value::List(segment) = inner else {
-                    unreachable!()
+                    unreachable!("a slice window stays a list")
                 };
                 items.replace_range(a..b, segment);
                 taken
@@ -515,7 +513,7 @@ impl Vm<'_> {
         }
         if matches!(self.regs[slot], Slot::Native(_)) {
             let Slot::Native(value) = std::mem::replace(&mut self.regs[slot], Slot::Uninit) else {
-                unreachable!()
+                unreachable!("the slot just matched as native")
             };
             self.regs[slot] = Slot::Direct(value.into_value());
         }
@@ -523,7 +521,10 @@ impl Vm<'_> {
 
     fn read_byte(&self, bytes: &WzBytes, index: Reg, base: usize, site: Site) -> Trap<Value> {
         let at = self.read_int(base, index);
-        match usize::try_from(at).ok().filter(|i| *i < bytes.len()) {
+        match usize::try_from(at)
+            .ok()
+            .filter(|index| *index < bytes.len())
+        {
             Some(index) => Ok(Value::byte(bytes.as_slice()[index])),
             None => Err(self.raise_boxed(
                 site.module,
@@ -561,7 +562,7 @@ impl Vm<'_> {
             (Proj::Index(reg), Value::List(items)) => {
                 let at = self.read_int(base, *reg);
                 let len = items.len();
-                match usize::try_from(at).ok().filter(|i| *i < len) {
+                match usize::try_from(at).ok().filter(|index| *index < len) {
                     Some(index) => {
                         let items = items.as_mut_slice();
                         self.write_projected(&mut items[index], rest, new, base, site)
@@ -610,7 +611,7 @@ impl Vm<'_> {
                 let mut inner = Value::List(items.slice(a, b));
                 self.write_projected(&mut inner, rest, new, base, site)?;
                 let Value::List(segment) = inner else {
-                    unreachable!()
+                    unreachable!("a slice window stays a list")
                 };
                 items.replace_range(a..b, segment);
                 Ok(())
@@ -645,8 +646,7 @@ impl Vm<'_> {
             .map_err(|message| self.raise_boxed(module, span, message))
     }
 
-    /// Writes `new` through the rest of a path into `bytes`, whose visible
-    /// window is `window`. A byte is the last step of any path.
+    /// Writes `new` through the rest of a path into the visible `window` of `bytes`.
     fn write_bytes(
         &self,
         bytes: &mut WzBytes,
@@ -668,7 +668,7 @@ impl Vm<'_> {
             [Proj::Index(reg)] => {
                 let at = self.read_int(base, *reg);
                 let len = end - start;
-                let Some(index) = usize::try_from(at).ok().filter(|i| *i < len) else {
+                let Some(index) = usize::try_from(at).ok().filter(|index| *index < len) else {
                     return Err(self.raise_boxed(
                         site.module,
                         site.span,

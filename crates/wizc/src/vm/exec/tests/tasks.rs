@@ -1,6 +1,5 @@
 use super::*;
 
-/// Runs a program and reports how many scheduler slots it ever needed.
 fn slots(source: &str) -> (usize, usize) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
@@ -12,9 +11,9 @@ fn slots(source: &str) -> (usize, usize) {
         "{:?}",
         checked.module_tables[0].diagnostics
     );
-    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
-    let mut out = Vec::new();
+    let mut stdout = Vec::new();
     let main = match checked.world.module(checked.entry).values.get("main") {
         Some(def) if def.sole_fn().is_some() => def.sole_fn().expect("checked"),
         _ => unreachable!("a main"),
@@ -23,7 +22,7 @@ fn slots(source: &str) -> (usize, usize) {
     let mut driver = crate::runtime::ProductionDriver::new(
         Vec::new(),
         crate::interp::eval::TEST_SEED,
-        &mut out,
+        &mut stdout,
         &mut stderr,
     );
     let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
@@ -33,8 +32,6 @@ fn slots(source: &str) -> (usize, usize) {
 
 #[test]
 fn a_retired_thread_gives_its_slot_back() {
-    // Two hundred spawns, one at a time: `main` plus one child is all the
-    // scheduler should ever have needed.
     let (tasks, scopes) = slots(
         "fn main() {\n    var total = 0\n    for i in 1..=200 {\n        scope {\n            let t = spawn i\n            total += t.join()\n        }\n    }\n}\n",
     );
@@ -44,9 +41,8 @@ fn a_retired_thread_gives_its_slot_back() {
 
 #[test]
 fn a_ledger_with_holes_still_finds_its_threads() {
-    // A thread that retires mid-scope leaves a hole in its scope's ledger,
-    // and the spawn after it lands past that hole. Compaction moves the
-    // survivors, so their recorded places have to move with them.
+    // Compaction moves the survivors past a retired thread's hole, and their recorded places with
+    // them.
     let (tasks, scopes) = slots(
         "fn main() {
     scope {
@@ -81,12 +77,12 @@ fn deep_task_trees_cancel_without_host_recursion() {
     assert!(checked.module_tables[0].diagnostics.is_empty());
     let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
-    let mut out = Vec::new();
+    let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut driver = crate::runtime::ProductionDriver::new(
         Vec::new(),
         crate::interp::eval::TEST_SEED,
-        &mut out,
+        &mut stdout,
         &mut stderr,
     );
     let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
@@ -199,7 +195,7 @@ fn main() {
         "{:?}",
         checked.module_tables[0].diagnostics
     );
-    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
     let main = checked
         .world
@@ -208,12 +204,12 @@ fn main() {
         .get("main")
         .and_then(|def| def.sole_fn())
         .expect("a main");
-    let mut out = Vec::new();
+    let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut driver = crate::runtime::ProductionDriver::new(
         Vec::new(),
         crate::interp::eval::TEST_SEED,
-        &mut out,
+        &mut stdout,
         &mut stderr,
     );
     let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
@@ -225,7 +221,7 @@ fn main() {
     let suppressed: Vec<&str> = failure
         .suppressed
         .iter()
-        .map(|f| f.message.as_str())
+        .map(|failure| failure.message.as_str())
         .collect();
     assert_eq!(suppressed, ["boom"]);
 }

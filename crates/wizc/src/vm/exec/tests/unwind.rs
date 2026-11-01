@@ -506,10 +506,7 @@ fn raw_linear_host_entry_reports_real_cleanup_without_a_source_pc() {
                         .collect();
                     assert_eq!(cleanups.len(), usize::from(limit == 0));
                     for cleanup in cleanups {
-                        assert_eq!(
-                            cleanup.mode,
-                            super::super::super::coverage::CleanupMode::Unwind
-                        );
+                        assert_eq!(cleanup.mode, crate::vm::coverage::CleanupMode::Unwind);
                         assert!(cleanup.entered && cleanup.completed && cleanup.failed.is_none());
                     }
                     assert!(report.observations.iter().any(|event| {

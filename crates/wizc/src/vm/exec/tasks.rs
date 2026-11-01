@@ -4,16 +4,292 @@ use std::rc::Rc;
 
 use crate::execution::{CallDepth, CallOwnership};
 use crate::interp::heap::TaskContext;
-use crate::interp::value::{Capture, Heap, TaskKey, TaskResult, Value, drain_deferred};
-use crate::interp::{Panic, heap};
+use crate::interp::value::{Capture, ChanState, Heap, TaskKey, TaskResult, Value, drain_deferred};
+use crate::interp::{Panic, StackEntry, heap};
 use crate::runtime::observations::CrossingSite;
-use crate::vm::code::{BodyId, OwnershipClass};
+use crate::vm::code::{BodyId, OwnershipClass, Reg};
 
-use super::unwind::attach_failure;
-use super::{
-    DEFERRED_DROP_BUDGET, PendingTask, PreparedTask, Ret, SchedulerTaskHandle, Scope, ScopeResult,
-    Site, Task, TaskExit, TaskState, Trap, Vm, WaitReason, WaitToken,
-};
+use super::unwind::{Unwind, attach_failure};
+use super::{DEFERRED_DROP_BUDGET, Frame, Ret, Site, Slot, Trap, Vm};
+
+/// The result count below which a scope does not look for settled results.
+pub(super) const SETTLE_FLOOR: usize = 16;
+
+/// What a parked green thread remembers.
+pub(super) struct Saved {
+    pub(super) frames: Vec<Frame>,
+    pub(super) regs: Vec<Slot>,
+    pub(super) stack: Rc<Vec<StackEntry>>,
+    pub(super) fuel: u32,
+    pub(super) unwind: Option<Unwind>,
+}
+
+pub(super) struct PendingTask {
+    pub(super) body: BodyId,
+    pub(super) captures: Vec<Capture>,
+    pub(super) site: Site,
+    pub(super) stack: Rc<Vec<StackEntry>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) struct PendingNativeTask {
+    pub(super) body: BodyId,
+    pub(super) captures: Vec<crate::native::NativeValue>,
+    pub(super) site: Site,
+    pub(super) stack: Rc<Vec<StackEntry>>,
+}
+
+/// Where a live scheduler slot is; a finished thread's answer moved into the handle callers hold.
+pub(super) enum TaskState {
+    Running,
+    ReadyStart(PendingTask),
+    #[cfg(not(target_family = "wasm"))]
+    ReadyNative(PendingNativeTask),
+    Ready(Saved),
+    Blocked(Saved, WaitReason),
+    Waiting(Saved, WaitReason),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum WaitToken {
+    Join(TaskKey),
+    Scope(usize),
+    ScopeFailure(usize),
+    ChannelSend(u64),
+    ChannelReceive(u64),
+}
+
+impl WaitToken {
+    pub(super) fn observation(self) -> crate::runtime::observations::Wait {
+        use crate::runtime::observations::{Task, Wait};
+        match self {
+            Self::Join(task) => Wait::Join {
+                task: Task {
+                    slot: task.slot,
+                    generation: task.generation,
+                },
+            },
+            Self::Scope(id) => Wait::Scope { id: id as u64 },
+            Self::ScopeFailure(id) => Wait::ScopeFailure { id: id as u64 },
+            Self::ChannelSend(id) => Wait::ChannelSend { id },
+            Self::ChannelReceive(id) => Wait::ChannelReceive { id },
+        }
+    }
+}
+
+pub(super) enum WaitReason {
+    Join(TaskKey),
+    Scope(usize),
+    ScopeFailure(usize),
+    ChannelSend {
+        id: u64,
+        channel: Heap<RefCell<ChanState>>,
+    },
+    ChannelReceive {
+        id: u64,
+        channel: Heap<RefCell<ChanState>>,
+    },
+}
+
+impl WaitReason {
+    pub(super) fn token(&self) -> WaitToken {
+        match self {
+            Self::Join(task) => WaitToken::Join(*task),
+            Self::Scope(scope) => WaitToken::Scope(*scope),
+            Self::ScopeFailure(scope) => WaitToken::ScopeFailure(*scope),
+            Self::ChannelSend { id, .. } => WaitToken::ChannelSend(*id),
+            Self::ChannelReceive { id, .. } => WaitToken::ChannelReceive(*id),
+        }
+    }
+}
+
+pub(super) enum TaskResume {
+    ChannelSent(u64),
+    ChannelReceived(u64, Option<Value>),
+}
+
+impl TaskResume {
+    pub(super) fn token(&self) -> WaitToken {
+        match self {
+            Self::ChannelSent(id) => WaitToken::ChannelSend(*id),
+            Self::ChannelReceived(id, _) => WaitToken::ChannelReceive(*id),
+        }
+    }
+}
+
+pub(super) enum TaskExit {
+    Root(Box<Panic>),
+    GlobalRoot,
+    Child,
+}
+
+pub(super) struct Task {
+    pub(super) key: TaskKey,
+    pub(super) depth: CallDepth,
+    pub(super) entry: Option<CallOwnership>,
+    pub(super) heap: Option<TaskContext>,
+    pub(super) state: TaskState,
+    /// The scope that waits for it. `main` is the one task without one.
+    pub(super) scope: Option<usize>,
+    /// Scopes this task has opened, innermost last.
+    pub(super) open: Vec<usize>,
+    /// Threads parked in `join()` on this one.
+    pub(super) joiners: VecDeque<TaskKey>,
+    /// This thread's place in its scope's ledger.
+    pub(super) child_slot: usize,
+    pub(super) resume: Option<TaskResume>,
+    pub(super) observation_wait: u64,
+    /// The handle callers hold, which outlives this slot.
+    pub(super) handle: SchedulerTaskHandle,
+    pub(super) cancelling: bool,
+    pub(super) global_cancel: bool,
+    /// A deadlock woke it from a scope-failure wait; it takes the deadlock on resuming.
+    pub(super) deadlocked: bool,
+}
+
+pub(super) struct PreparedTask {
+    pub(super) key: TaskKey,
+    pub(super) depth: CallDepth,
+    pub(super) ownership: CallOwnership,
+}
+
+#[derive(Clone)]
+pub(super) enum SchedulerTaskHandle {
+    Heap(Heap<RefCell<TaskResult>>),
+    #[cfg(not(target_family = "wasm"))]
+    Compact(crate::native::NativeScalarTask),
+}
+
+impl SchedulerTaskHandle {
+    pub(super) fn set_running(&self, key: TaskKey) {
+        match self {
+            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(key),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.set_running(key),
+        }
+    }
+
+    pub(super) fn set_done(&self, value: Value) {
+        match self {
+            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.set_done(
+                crate::native::scalar_ref(&value)
+                    .unwrap_or_else(|| unreachable!("a compact scalar task returned {value:?}")),
+            ),
+        }
+    }
+
+    pub(super) fn set_cancelled(&self) {
+        match self {
+            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Cancelled,
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.set_cancelled(),
+        }
+    }
+
+    /// Marks the result as its exited scope's, and takes what no join took.
+    pub(super) fn exit(&self) -> Option<Value> {
+        match self {
+            Self::Heap(handle) => {
+                match std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Exited) {
+                    TaskResult::Done(value) => Some(value),
+                    _ => None,
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => {
+                handle.set_exited();
+                None
+            }
+        }
+    }
+
+    pub(super) fn is_done(&self) -> bool {
+        match self {
+            Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Done(_)),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => {
+                matches!(handle.status(), crate::native::NativeTaskStatus::Done(_))
+            }
+        }
+    }
+
+    pub(super) fn is_unique(&self) -> bool {
+        match self {
+            Self::Heap(handle) => handle.is_unique(),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.is_unique(),
+        }
+    }
+}
+
+/// A child's result, which its scope closes at exit unless a join took it.
+pub(super) struct ScopeResult {
+    pub(super) handle: SchedulerTaskHandle,
+    pub(super) linear: bool,
+}
+
+impl ScopeResult {
+    /// Nothing is left to close and no handle can reach it.
+    pub(super) fn settled(&self) -> bool {
+        self.handle.is_unique() && !(self.linear && self.handle.is_done())
+    }
+}
+
+/// One `scope { }` block. A retiring child clears its own place, and holes are compacted once they
+/// outnumber the threads still in the ledger, which keeps cancellation's order and the memory
+/// bounded.
+pub(super) struct Scope {
+    pub(super) owner: TaskKey,
+    /// The frame whose unwinding retires it; a deadlock leaves it to the task's last frame.
+    pub(super) frame: Option<usize>,
+    /// The owners that frame held on entry, which it closes only after the scope.
+    pub(super) entry: Vec<Reg>,
+    pub(super) children: Vec<Option<TaskKey>>,
+    pub(super) retired: usize,
+    pub(super) live: usize,
+    pub(super) failure: Option<Box<Panic>>,
+    /// Every child's result in spawn order, less those already settled.
+    pub(super) results: Vec<ScopeResult>,
+    pub(super) settled_at: usize,
+}
+
+impl Scope {
+    pub(super) fn living_children(&self) -> Vec<TaskKey> {
+        self.children.iter().flatten().copied().collect()
+    }
+
+    pub(super) fn keep_result(&mut self, result: ScopeResult) {
+        self.results.push(result);
+        if self.results.len() > (2 * self.settled_at).max(SETTLE_FLOOR) {
+            self.results.retain(|result| !result.settled());
+            self.settled_at = self.results.len();
+        }
+    }
+
+    /// Takes the delivered results no join took, in spawn order.
+    pub(super) fn finished_results(&mut self) -> Vec<Value> {
+        let mut finished = Vec::new();
+        self.results.retain(|result| {
+            if result.handle.is_done() {
+                finished.extend(result.handle.exit());
+                false
+            } else {
+                true
+            }
+        });
+        finished
+    }
+
+    /// Takes every result no join took, in spawn order; a join after this fails.
+    pub(super) fn exit_results(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.results)
+            .iter()
+            .filter_map(|result| result.handle.exit())
+            .collect()
+    }
+}
 
 impl Vm<'_> {
     pub(super) fn start_task(&mut self, thunk: Value, site: Site) -> Trap<Value> {
@@ -77,7 +353,6 @@ impl Vm<'_> {
         }
     }
 
-    /// Takes a free task slot, or a new one, under its next generation.
     pub(super) fn task_slot(&mut self) -> TaskKey {
         let (id, generation) = match self.free_tasks.pop_first() {
             Some(id) => {
@@ -100,8 +375,7 @@ impl Vm<'_> {
         }
     }
 
-    /// Registers a prepared task. A native closure task gets its heap context
-    /// only if it comes to need a frame.
+    /// A native closure task gets its heap context only if it comes to need a frame.
     pub(super) fn register_task_state(
         &mut self,
         prepared: PreparedTask,
@@ -150,7 +424,6 @@ impl Vm<'_> {
         self.enqueue_ready(id);
     }
 
-    /// Pushes a spawned thunk's frame as the root of a fresh green thread.
     pub(super) fn enter_task(&mut self, body: BodyId, captures: Vec<Capture>, site: Site) {
         let ret = Ret {
             dst: 0,
@@ -203,8 +476,8 @@ impl Vm<'_> {
         self.free_scopes.insert(id);
     }
 
-    /// Leaves the innermost scope, once every task it started has finished.
-    /// `false` means the thread parked and the op will run again.
+    /// Leaves the innermost scope once its tasks finish; `false` means the thread parked and the op
+    /// will run again.
     pub(super) fn close_scope(&mut self, site: Site) -> Trap<bool> {
         if let Some(panic) = self.pending_failure(site) {
             return Err(panic);
@@ -223,9 +496,8 @@ impl Vm<'_> {
         Ok(true)
     }
 
-    /// Whether the current task has a cancellation or a failed scope to take
-    /// at a checkpoint: a continuation that yields now unwinds rather than
-    /// resumes.
+    /// Whether the current task has a cancellation or failed scope to take, so a yielding
+    /// continuation unwinds.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn failure_pending(&self) -> bool {
         let task = self.task(self.current);
@@ -236,9 +508,8 @@ impl Vm<'_> {
                 .any(|scope| self.scope(*scope).failure.is_some())
     }
 
-    /// Cancellation is level-triggered: a scope whose child failed raises in
-    /// its owner at the owner's *next* checkpoint, not only at scope exit, so
-    /// a thread parked somewhere else still learns about it.
+    /// A scope whose child failed raises at its owner's next checkpoint, so a thread parked
+    /// elsewhere learns of it.
     pub(super) fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
         if std::mem::take(&mut self.task_mut(self.current).deadlocked) {
             return Some(self.deadlock(site));
@@ -270,7 +541,7 @@ impl Vm<'_> {
             }
             return None;
         }
-        let hit = floor + hit.expect("failed scope");
+        let hit = floor + hit.expect("the index of a failed scope");
         // Leaving through a failed scope abandons everything nested in it.
         for scope in &open[hit..] {
             for child in self.scope(*scope).living_children() {
@@ -378,8 +649,7 @@ impl Vm<'_> {
         }
     }
 
-    /// Makes a parked task ready without what it waits for; `false` when it
-    /// was not parked.
+    /// Makes a parked task ready without what it waits for; `false` when it was not parked.
     pub(super) fn abandon_wait(&mut self, key: TaskKey) -> bool {
         let state = {
             let task = self.task_by_key_mut(key).expect("the task stays live");
@@ -528,8 +798,6 @@ impl Vm<'_> {
             .unwrap_or(0)
     }
 
-    /// Takes a finished thread out of its scope's ledger and wakes whoever is
-    /// waiting on that scope.
     fn retire_from_scope(&mut self, key: TaskKey) {
         let Some((scope, slot)) = self
             .task_by_key(key)
@@ -599,9 +867,7 @@ impl Vm<'_> {
             ),
             other => (other, None, false),
         };
-        // A resume already delivered stays with the owner: it wakes into the
-        // failure at the same operation, which hands the delivered value to
-        // its cleanup.
+        // A resume already delivered stays: the owner wakes into the failure at the same operation.
         self.task_by_key_mut(key)
             .expect("the owner stays live")
             .state = state;
@@ -643,8 +909,6 @@ impl Vm<'_> {
         }
     }
 
-    /// Closes the holes retired threads left, and tells the survivors where
-    /// they moved to.
     fn compact_children(&mut self, scope: usize) {
         let children = std::mem::take(&mut self.scope_mut(scope).children);
         let kept: Vec<TaskKey> = children.into_iter().flatten().collect();
@@ -659,8 +923,8 @@ impl Vm<'_> {
     }
 }
 
-/// Hands the results a scope exit took to the machine, which closes them in
-/// the exiting task, in the given order, before its next step.
+/// Hands a scope exit's results to the machine, which closes them in order before the task's next
+/// step.
 pub(super) fn retire_results(results: Vec<Value>) {
     let mut uncollected = Vec::new();
     heap::retire_owned(results.into_iter(), &mut uncollected);

@@ -5,14 +5,10 @@ use crate::runtime::RuntimeDriver;
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, Callee, Op};
 
-use super::{
-    DEFERRED_DROP_BUDGET, FUEL, Ret, Saved, Scope, Site, Task, TaskExit, TaskResume, TaskState,
-    Trap, Vm, WaitReason, WaitToken,
-};
+use super::tasks::{Saved, Scope, Task, TaskExit, TaskResume, TaskState, WaitReason, WaitToken};
+use super::{DEFERRED_DROP_BUDGET, FUEL, Ret, Site, Trap, Vm};
 
 impl Vm<'_> {
-    /// Runs one body as the program's first green thread, and keeps the
-    /// scheduler turning until that thread is done.
     pub(super) fn run_root(&mut self, body: BodyId, args: Vec<Value>) -> Trap<Value> {
         let info = self.program.body(body);
         let (module, span) = (info.module, info.span);
@@ -148,9 +144,7 @@ impl Vm<'_> {
         self.scopes[id].as_mut().expect("an open scope")
     }
 
-    /// Re-runs the current instruction when this thread wakes. Every blocking
-    /// op is written to be restartable, so a wake-up needs no resume point and
-    /// a spurious one costs nothing.
+    /// Re-runs the current instruction when this thread wakes.
     pub(super) fn retry(&mut self) {
         self.frames.last_mut().expect("a frame").pc -= 1;
     }
@@ -410,8 +404,7 @@ impl Vm<'_> {
         Err(self.deadlock(site))
     }
 
-    /// Records one cancellation checkpoint of the current task; `true` when
-    /// it delivers the cancellation.
+    /// `true` when this checkpoint of the current task delivers the cancellation.
     pub(super) fn cancellation_checkpoint(
         &mut self,
         site: Site,
@@ -604,8 +597,8 @@ impl Vm<'_> {
         }
     }
 
-    /// Makes the chosen ready task the running one. False when a native task's
-    /// first chunk finished it without a frame, so the scheduler chooses again.
+    /// `false` when a native task's first chunk finished it without a frame, so the scheduler
+    /// chooses again.
     fn run_ready(&mut self, id: usize, task_state: TaskState) -> bool {
         match task_state {
             TaskState::Ready(saved) => self.install(saved),

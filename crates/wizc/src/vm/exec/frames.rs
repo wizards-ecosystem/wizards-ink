@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::check::types::ConstId;
 use crate::execution::{CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite};
 use crate::interp::heap::FrameContext;
 use crate::interp::value::{Capture, Heap, TaskKey, Value};
@@ -11,6 +12,29 @@ use crate::vm::code::{BodyId, Reg, Root};
 use super::{Frame, MainState, Ret, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
+    pub(super) fn enter_const(
+        &mut self,
+        id: ConstId,
+        dst: Reg,
+        caller_base: usize,
+        site: Site,
+    ) -> Trap<()> {
+        self.push_frame(
+            self.program.consts[id.0 as usize],
+            Vec::new(),
+            Vec::new(),
+            Ret {
+                dst,
+                caller_base,
+                writebacks: 0,
+                named: false,
+                cache_const: Some(id),
+            },
+            site,
+            CallAdmission::Synthetic,
+        )
+    }
+
     pub(super) fn push_frame(
         &mut self,
         body: BodyId,
@@ -423,7 +447,7 @@ impl Vm<'_> {
         if matches!(self.regs[at], Slot::Cell(_)) {
             let value = self.materialize(slot);
             let Slot::Cell(cell) = &self.regs[at] else {
-                unreachable!()
+                unreachable!("the slot just matched as a cell")
             };
             *cell.borrow_mut() = value;
         } else {
@@ -487,19 +511,14 @@ impl Vm<'_> {
         }
     }
 
-    /// Moves a register's value out, leaving a hole.
-    ///
-    /// Only for a register the compiler knows is dead: an argument window
-    /// after the call reads it, a place after ownership passes to the callee.
+    /// Moves a value out of a register the compiler knows is dead, leaving a hole.
     pub(super) fn take_reg(&mut self, base: usize, reg: Reg) -> Value {
         let slot = self.move_reg(base, reg);
         self.materialize(slot)
     }
 
-    /// Takes a cleanup owner out of its place, emptying a captured cell rather
-    /// than copying out of it. The checker's drop tables name owners, so both
-    /// backends must consume them alike: a copy left beside the value would
-    /// hand `close` a second reference the interpreter never makes.
+    /// Takes a cleanup owner out of its place, emptying a captured cell: a copy left beside the
+    /// value would hand `close` a second reference the interpreter never makes.
     pub(super) fn take_cleanup_reg(&mut self, base: usize, reg: Reg) -> Value {
         let at = base + reg as usize;
         match std::mem::replace(&mut self.regs[at], Slot::Uninit) {

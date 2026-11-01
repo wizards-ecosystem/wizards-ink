@@ -1,15 +1,88 @@
 use std::collections::VecDeque;
 
 use crate::check::types::FnId;
-use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values};
+use crate::execution::{CallOwnership, FailureCause};
+use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred};
 use crate::interp::{CallAdmission, Panic, heap};
-use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Reg, Root, resume_plan};
+use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
 
+use super::tasks::WaitReason;
 use super::tasks::retire_results;
-use super::{
-    Cleanup, CleanupAfter, FrameUnwind, Invocation, ObservedFailure, Site, Slot, Trap, Unwind,
-    UnwindContext, UnwindResume, Vm, WaitReason, parameter_drops,
-};
+use super::{DEFERRED_DROP_BUDGET, Invocation, Site, Slot, Trap, Vm, parameter_drops};
+
+pub(super) struct Cleanup {
+    pub(super) pc: usize,
+    pub(super) leaves: VecDeque<(FnId, Value)>,
+    pub(super) observations: VecDeque<Option<u64>>,
+    pub(super) pending_call: Option<crate::vm::coverage::CodeAnchor>,
+    pub(super) pending_signal: Option<crate::vm::coverage::CodeAnchor>,
+    pub(super) shield_depth: usize,
+    pub(super) site: Site,
+    pub(super) arg: Reg,
+    pub(super) after: CleanupAfter,
+}
+
+pub(super) enum CleanupAfter {
+    Instruction,
+    /// Closes what retiring identities left, then runs the instruction the frame stopped before.
+    Retirement {
+        end: usize,
+    },
+    Delivery {
+        dst: Reg,
+        value: Option<Value>,
+        ownership: CallOwnership,
+    },
+}
+
+pub(super) struct Unwind {
+    pub(super) primary: Box<Panic>,
+    pub(super) contexts: Vec<UnwindContext>,
+    pub(super) waiting: Option<usize>,
+    pub(super) shield_depth: usize,
+}
+
+pub(super) struct UnwindContext {
+    pub(super) observed_failure: Option<ObservedFailure>,
+    pub(super) target_depth: usize,
+    pub(super) resume: UnwindResume,
+    pub(super) cursor: FrameUnwind,
+}
+
+/// A cleanup failure as coverage reports it; suppressing it on the chain may drop its deadlock
+/// entry.
+pub(super) struct ObservedFailure {
+    pub(super) cause: FailureCause,
+    pub(super) message: String,
+}
+
+impl ObservedFailure {
+    pub(super) fn of(failure: &Panic) -> Self {
+        Self {
+            cause: failure.cause.clone(),
+            message: failure.message.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum UnwindResume {
+    Escape,
+    CleanupOp,
+    Cursor,
+}
+
+pub(super) struct FrameUnwind {
+    pub(super) site: Site,
+    pub(super) anchor: Option<crate::vm::coverage::CodeAnchor>,
+    pub(super) vacancies: Vec<Place>,
+    pub(super) drops: Vec<CleanupDrop>,
+    pub(super) next: usize,
+    pub(super) retiring: Option<Reg>,
+    pub(super) leaves: VecDeque<(FnId, Value)>,
+    pub(super) observations: VecDeque<Option<u64>>,
+    pub(super) arg: u32,
+}
 
 impl Vm<'_> {
     pub(super) fn unwind_frames(&mut self) {
@@ -106,92 +179,17 @@ impl Vm<'_> {
                     self.unwind.as_mut().expect("active unwind").waiting = None;
                     continue;
                 }
-                return match self.step_instruction() {
-                    Ok(_) => Ok(None),
-                    Err(failure) => {
-                        if self
-                            .matrix_refusal()
-                            .is_some_and(|refusal| refusal.cleanup_incomplete)
-                        {
-                            return Err(failure);
-                        }
-                        self.suppress_unwind(*failure, owner_depth);
-                        Ok(None)
-                    }
-                };
+                return self.step_awaited_close(owner_depth);
             }
-
-            let leaf = self
-                .unwind
-                .as_mut()
-                .expect("active unwind")
-                .contexts
-                .last_mut()
-                .expect("unwind context")
-                .cursor
-                .leaves
-                .pop_front();
+            let leaf = self.active_cursor_mut().leaves.pop_front();
             if let Some((close, value)) = leaf {
-                let observation = self
-                    .unwind
-                    .as_mut()
-                    .expect("unwind")
-                    .contexts
-                    .last_mut()
-                    .expect("cursor")
-                    .cursor
-                    .observations
-                    .pop_front()
-                    .flatten();
-                let context = self
-                    .unwind
-                    .as_ref()
-                    .expect("active unwind")
-                    .contexts
-                    .last()
-                    .expect("unwind context");
-                let arg = context.cursor.arg;
-                let site = context.cursor.site;
-                let owner = self.frames.len();
-                let frame = owner - 1;
-                let base = self.frames[frame].base;
-                self.set_reg(base, arg, value);
-                self.unwind.as_mut().expect("active unwind").waiting = Some(owner);
-                match self.call_cleanup(
-                    frame,
-                    base,
-                    Invocation {
-                        dst: arg,
-                        callee: Callee::Fn(close),
-                        start: arg,
-                        count: 1,
-                        writebacks: 0,
-                        copy: false,
-                    },
-                    site,
-                    observation,
-                ) {
-                    Ok(_) => return Ok(None),
-                    Err(failure) => {
-                        self.unwind.as_mut().expect("active unwind").waiting = None;
-                        attach_failure(
-                            &mut self.unwind.as_mut().expect("active unwind").primary,
-                            *failure,
-                        );
-                        continue;
-                    }
+                if self.close_unwound_leaf(close, value) {
+                    return Ok(None);
                 }
+                continue;
             }
-
             if let Some(scope) = self.unwinding_scope() {
-                let cursor = &self
-                    .unwind
-                    .as_ref()
-                    .expect("active unwind")
-                    .contexts
-                    .last()
-                    .expect("unwind context")
-                    .cursor;
+                let cursor = self.active_cursor();
                 let site = cursor.site;
                 if cursor
                     .drops
@@ -204,189 +202,14 @@ impl Vm<'_> {
                     continue;
                 }
             }
-
-            let drop = {
-                let cursor = &mut self
-                    .unwind
-                    .as_mut()
-                    .expect("active unwind")
-                    .contexts
-                    .last_mut()
-                    .expect("unwind context")
-                    .cursor;
-                let drop = cursor.drops.get(cursor.next).cloned();
-                if let Some(drop) = &drop {
-                    cursor.next += 1;
-                    cursor.arg = drop.slot;
-                }
-                drop
-            };
-            if let Some(drop) = drop {
-                let base = self.frames.last().expect("frame being unwound").base;
-                let (vacancies, site) = {
-                    let cursor = &mut self
-                        .unwind
-                        .as_mut()
-                        .expect("active unwind")
-                        .contexts
-                        .last_mut()
-                        .expect("unwind context")
-                        .cursor;
-                    let mut selected = Vec::new();
-                    cursor.vacancies.retain(|place| {
-                        if place.root == Root::Local(drop.slot) {
-                            selected.push(*place);
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    (selected, cursor.site)
-                };
-                for vacancy in vacancies {
-                    if let Err(failure) = self.retire_vacancy(vacancy, site) {
-                        attach_failure(
-                            &mut self.unwind.as_mut().expect("active unwind").primary,
-                            *failure,
-                        );
-                    }
-                }
-                let value = self.take_cleanup_reg(base, drop.slot);
-                let leaves = cleanup_plan(value, &self.checked.world, &drop.moved);
-                let anchor = self
-                    .unwind
-                    .as_ref()
-                    .expect("unwind")
-                    .contexts
-                    .last()
-                    .expect("cursor")
-                    .cursor
-                    .anchor;
-                let observations = self.cleanup_observations(
-                    anchor,
-                    crate::vm::coverage::CleanupMode::Unwind,
-                    &leaves,
-                );
-                self.unwind
-                    .as_mut()
-                    .expect("unwind")
-                    .contexts
-                    .last_mut()
-                    .expect("cursor")
-                    .cursor
-                    .observations = observations;
-                self.unwind
-                    .as_mut()
-                    .expect("active unwind")
-                    .contexts
-                    .last_mut()
-                    .expect("unwind context")
-                    .cursor
-                    .leaves = leaves;
+            if self.unwind_next_drop() || self.unwind_retiring_register() {
                 continue;
             }
-
-            let retiring = self
-                .unwind
-                .as_mut()
-                .expect("active unwind")
-                .contexts
-                .last_mut()
-                .expect("unwind context")
-                .cursor
-                .retiring
-                .take();
-            if let Some(reg) = retiring {
-                let base = self.frames.last().expect("frame being unwound").base;
-                let value = self.take_cleanup_reg(base, reg);
-                let leaves = argument_plan(value, &self.checked.world);
-                let anchor = self
-                    .unwind
-                    .as_ref()
-                    .expect("unwind")
-                    .contexts
-                    .last()
-                    .expect("cursor")
-                    .cursor
-                    .anchor;
-                let observations = self.cleanup_observations(
-                    anchor,
-                    crate::vm::coverage::CleanupMode::Unwind,
-                    &leaves,
-                );
-                let cursor = &mut self
-                    .unwind
-                    .as_mut()
-                    .expect("active unwind")
-                    .contexts
-                    .last_mut()
-                    .expect("unwind context")
-                    .cursor;
-                cursor.observations = observations;
-                cursor.leaves = leaves;
-                cursor.arg = reg;
+            let cursor = self.active_cursor_mut();
+            let (vacancies, site) = (std::mem::take(&mut cursor.vacancies), cursor.site);
+            self.retire_vacancies(vacancies, site);
+            if self.close_unwinding_retirements() {
                 continue;
-            }
-
-            let (vacancies, site) = {
-                let cursor = &mut self
-                    .unwind
-                    .as_mut()
-                    .expect("active unwind")
-                    .contexts
-                    .last_mut()
-                    .expect("unwind context")
-                    .cursor;
-                (std::mem::take(&mut cursor.vacancies), cursor.site)
-            };
-            for vacancy in vacancies {
-                if let Err(failure) = self.retire_vacancy(vacancy, site) {
-                    attach_failure(
-                        &mut self.unwind.as_mut().expect("active unwind").primary,
-                        *failure,
-                    );
-                }
-            }
-            let base = self.frames.last().expect("frame being unwound").base;
-            if self
-                .frames
-                .last()
-                .is_some_and(|frame| frame.persistent_slots.is_none())
-            {
-                // An unwinding frame closes what it retires before it goes.
-                self.release_window(base);
-                let leaves = self.retired_leaves();
-                if !leaves.is_empty() {
-                    if self.regs.len() == base {
-                        self.regs.push(Slot::Uninit);
-                    }
-                    let anchor = self
-                        .unwind
-                        .as_ref()
-                        .expect("unwind")
-                        .contexts
-                        .last()
-                        .expect("cursor")
-                        .cursor
-                        .anchor;
-                    let observations = self.cleanup_observations(
-                        anchor,
-                        crate::vm::coverage::CleanupMode::Unwind,
-                        &leaves,
-                    );
-                    let cursor = &mut self
-                        .unwind
-                        .as_mut()
-                        .expect("active unwind")
-                        .contexts
-                        .last_mut()
-                        .expect("unwind context")
-                        .cursor;
-                    cursor.observations = observations;
-                    cursor.leaves = leaves;
-                    cursor.arg = 0;
-                    continue;
-                }
             }
             // The last frame waits for its detached scopes once its owners are clean.
             if self.frames.len() == 1 {
@@ -396,60 +219,8 @@ impl Vm<'_> {
                     None => {}
                 }
             }
-            let (target_depth, resume) = {
-                let context = self
-                    .unwind
-                    .as_ref()
-                    .expect("active unwind")
-                    .contexts
-                    .last()
-                    .expect("unwind context");
-                (context.target_depth, context.resume)
-            };
-            let frame = self.pop_frame();
-            if let Some(collector) = &mut self.coverage {
-                let unwind = self.unwind.as_ref().expect("unwind");
-                let context = unwind.contexts.last().expect("unwind context");
-                let (cause, message) = context.observed_failure.as_ref().map_or_else(
-                    || (&unwind.primary.cause, unwind.primary.message.as_str()),
-                    |observed| (&observed.cause, observed.message.as_str()),
-                );
-                if let Some(anchor) = frame.observed_call {
-                    collector.observe_panic(anchor, "boundary", Some(cause));
-                }
-                if let Some(id) = frame.cleanup_observation {
-                    collector.cleanup_failed(id, message.to_string());
-                }
-            }
-            frame
-                .ownership
-                .retire(&mut self.task_mut(self.current).depth);
-            if self.frames.len() > target_depth {
-                let cursor = self.unwind_cursor(frame.call_site);
-                self.unwind
-                    .as_mut()
-                    .expect("active unwind")
-                    .contexts
-                    .last_mut()
-                    .expect("unwind context")
-                    .cursor = cursor;
-                continue;
-            }
-            self.unwind.as_mut().expect("active unwind").contexts.pop();
-            match resume {
-                UnwindResume::Cursor => continue,
-                UnwindResume::CleanupOp => {
-                    let unwind = self.unwind.take().expect("active unwind");
-                    let mut primary = unwind.primary;
-                    primary.unwind_module = frame.call_site.module;
-                    primary.unwind_span = frame.call_site.span;
-                    self.frames.last_mut().expect("cleanup owner").deferred = Some(primary);
-                    return Ok(None);
-                }
-                UnwindResume::Escape => {
-                    let unwind = self.unwind.take().expect("active unwind");
-                    return Err(unwind.primary);
-                }
+            if let Some(result) = self.pop_unwound_frame() {
+                return result;
             }
         }
     }
@@ -479,113 +250,86 @@ impl Vm<'_> {
             }
             let base = self.frames[index].base;
             self.set_reg(base, arg, value);
-            return self.call_cleanup(
-                index,
-                base,
-                Invocation {
-                    dst: arg,
-                    callee: Callee::Fn(close),
-                    start: arg,
-                    count: 1,
-                    writebacks: 0,
-                    copy: false,
-                },
-                site,
-                observation,
-            );
+            return self.call_cleanup(index, base, close_call(close, arg), site, observation);
         }
-        if self.frames[index].deferred.is_some() {
-            let pending = match &mut self.frames[index]
-                .cleanup
-                .as_mut()
-                .expect("active frame cleanup")
-                .after
-            {
-                CleanupAfter::Delivery { value, .. } => value.take(),
-                CleanupAfter::Instruction | CleanupAfter::Retirement { .. } => None,
-            };
-            if let Some(value) = pending {
-                let leaves = cleanup_values(vec![value], &self.checked.world);
-                if !leaves.is_empty() {
-                    let observations = self.cleanup_observations(
-                        self.frames[index].observed_anchor,
-                        crate::vm::coverage::CleanupMode::Delivery,
-                        &leaves,
-                    );
-                    self.frames[index]
-                        .cleanup
-                        .as_mut()
-                        .expect("cleanup")
-                        .observations = observations;
-                    self.frames[index]
-                        .cleanup
-                        .as_mut()
-                        .expect("active frame cleanup")
-                        .leaves = leaves;
-                    return self.drive_frame_cleanup(index);
-                }
-            }
+        if self.frames[index].deferred.is_some() && self.queue_undelivered_value(index) {
+            return self.drive_frame_cleanup(index);
         }
         let cleanup = self.frames[index]
             .cleanup
             .take()
             .expect("active frame cleanup");
-        if let Some(collector) = &mut self.coverage {
-            let failed = self.frames[index].deferred.is_some();
-            if let Some(anchor) = cleanup.pending_call {
-                collector.observe_panic(
-                    anchor,
-                    "boundary",
-                    self.frames[index]
-                        .deferred
-                        .as_ref()
-                        .map(|failure| &failure.cause),
-                );
-            }
-            if !failed && let Some(anchor) = cleanup.pending_signal {
-                collector.observe(
-                    anchor,
-                    crate::vm::code::FailureSiteKind::TryPropagation,
-                    "signal",
-                    "failed",
-                );
-            }
-        }
-        if let Some(panic) = self.frames[index].deferred.take() {
-            match cleanup.after {
-                CleanupAfter::Delivery { ownership, .. } => {
-                    ownership.retire(&mut self.task_mut(self.current).depth)
-                }
-                CleanupAfter::Retirement { end } => self.regs.truncate(end),
-                CleanupAfter::Instruction => {}
-            }
-            return Err(panic);
-        }
-        match cleanup.after {
-            CleanupAfter::Instruction => Ok(None),
-            CleanupAfter::Retirement { end } => {
-                self.regs.truncate(end);
-                Ok(None)
-            }
-            CleanupAfter::Delivery {
-                dst,
-                value: Some(value),
-                ownership,
-            } => {
-                let base = self.frames[index].base;
-                self.set_reg(base, dst, value);
-                ownership.retire(&mut self.task_mut(self.current).depth);
-                Ok(None)
-            }
-            CleanupAfter::Delivery { value: None, .. } => {
-                unreachable!("a failed delivery cleanup retains its panic")
-            }
-        }
+        self.observe_cleanup_end(index, &cleanup);
+        self.finish_frame_cleanup(index, cleanup.after)
     }
 
     pub(super) fn release_window(&mut self, base: usize) {
         for slot in &mut self.regs[base..] {
             *slot = Slot::Uninit;
+        }
+    }
+
+    pub(super) fn begin_frame_cleanup(
+        &mut self,
+        index: usize,
+        base: usize,
+        arg: Reg,
+        pc: usize,
+        cleanup: u32,
+        site: Site,
+    ) {
+        let mut leaves = VecDeque::new();
+        let program = self.program;
+        for drop in &program.cleanups[cleanup as usize].entries {
+            let value = self.take_cleanup_reg(base, drop.slot);
+            leaves.extend(cleanup_plan(value, &self.checked.world, &drop.moved));
+        }
+        let shield_depth = self.task(self.current).open.len();
+        let observations = self.cleanup_observations(
+            self.frames[index].observed_anchor,
+            crate::vm::coverage::CleanupMode::Normal,
+            &leaves,
+        );
+        self.frames[index].cleanup = Some(Cleanup {
+            pc,
+            leaves,
+            observations,
+            pending_call: None,
+            pending_signal: None,
+            shield_depth,
+            site,
+            arg,
+            after: CleanupAfter::Instruction,
+        });
+        self.resume_plan(index);
+    }
+
+    /// A task's last frame closes what it retires before it goes; the program's last frame first
+    /// drains every drop left, a budget at a time, as teardown would. `Err` is the step's result.
+    pub(super) fn retire_last_frame(
+        &mut self,
+        index: usize,
+        base: usize,
+        src: Reg,
+        pc: usize,
+        mut value: Slot,
+        site: Site,
+    ) -> Result<Slot, Trap<Option<Value>>> {
+        self.release_window(base);
+        loop {
+            if heap::retirements_pending() {
+                self.set_slot(base, src, value);
+                self.frames[index].pc = pc;
+                if let Some(result) = self.begin_retirement(index, site) {
+                    return Err(result);
+                }
+                self.frames[index].pc = pc + 1;
+                value = self.move_reg(base, src);
+            }
+            if self.current != 0 || !heap::deferred_pending() {
+                return Ok(value);
+            }
+            drain_deferred(DEFERRED_DROP_BUDGET);
         }
     }
 
@@ -663,26 +407,240 @@ impl Vm<'_> {
         }
     }
 
-    fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {
-        let site = Site {
-            module: failure.unwind_module,
-            span: failure.unwind_span,
+    /// Runs one instruction of a close call the unwind is waiting for.
+    fn step_awaited_close(&mut self, owner_depth: usize) -> Trap<Option<Value>> {
+        match self.step_instruction() {
+            Ok(_) => Ok(None),
+            Err(failure) => {
+                if self
+                    .matrix_refusal()
+                    .is_some_and(|refusal| refusal.cleanup_incomplete)
+                {
+                    return Err(failure);
+                }
+                self.suppress_unwind(*failure, owner_depth);
+                Ok(None)
+            }
+        }
+    }
+
+    fn active_cursor_mut(&mut self) -> &mut FrameUnwind {
+        let unwind = self.unwind.as_mut().expect("active unwind");
+        &mut unwind.contexts.last_mut().expect("unwind context").cursor
+    }
+
+    /// Calls one close in the top frame. `false` means it failed at once, onto the primary.
+    fn close_unwound_leaf(&mut self, close: FnId, value: Value) -> bool {
+        let cursor = self.active_cursor_mut();
+        let observation = cursor.observations.pop_front().flatten();
+        let (arg, site) = (cursor.arg, cursor.site);
+        let owner = self.frames.len();
+        let frame = owner - 1;
+        let base = self.frames[frame].base;
+        self.set_reg(base, arg, value);
+        self.unwind.as_mut().expect("active unwind").waiting = Some(owner);
+        match self.call_cleanup(frame, base, close_call(close, arg), site, observation) {
+            Ok(_) => true,
+            Err(failure) => {
+                self.unwind.as_mut().expect("active unwind").waiting = None;
+                self.suppress_on_primary(*failure);
+                false
+            }
+        }
+    }
+
+    /// The innermost scope the unwinding frame opened and has not left.
+    fn unwinding_scope(&self) -> Option<usize> {
+        let frame = self.frames.len().checked_sub(1)?;
+        self.task(self.current)
+            .open
+            .iter()
+            .rev()
+            .copied()
+            .find(|scope| self.scope(*scope).frame == Some(frame))
+    }
+
+    fn active_cursor(&self) -> &FrameUnwind {
+        let unwind = self.unwind.as_ref().expect("active unwind");
+        &unwind.contexts.last().expect("unwind context").cursor
+    }
+
+    /// Waits for every child to retire, then closes the results no join took before the frame's
+    /// older owners. `false` means the thread parked.
+    fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
+        if self.scope(scope).live > 0 {
+            let parked = if self.nothing_can_run(Some(self.current_key())) {
+                Err(self.deadlock(site))
+            } else {
+                self.park(Some(WaitReason::Scope(scope)), site)
+            };
+            match parked {
+                Ok(()) => return false,
+                // Every task is blocked, so no child retires.
+                Err(failure) => {
+                    self.suppress_on_primary(*failure);
+                    self.scope_mut(scope).frame = None;
+                    let results = self.scope_mut(scope).finished_results();
+                    self.close_unwound_results(results);
+                    return true;
+                }
+            }
+        }
+        let current = self.current;
+        let at = self
+            .task(current)
+            .open
+            .iter()
+            .rposition(|open| *open == scope)
+            .expect("an unwound scope is open");
+        self.leave_unwound_scope(at);
+        self.free_left_scope(scope);
+        true
+    }
+
+    /// Takes the plan's next owner, with the vacancies it holds. `false` means none is left.
+    fn unwind_next_drop(&mut self) -> bool {
+        let cursor = self.active_cursor_mut();
+        let Some(drop) = cursor.drops.get(cursor.next).cloned() else {
+            return false;
         };
-        let observed_failure = self
-            .coverage
-            .as_ref()
-            .map(|_| ObservedFailure::of(&failure));
-        let unwind = self.unwind.as_mut().expect("active unwind");
-        attach_failure(&mut unwind.primary, failure);
-        let cursor = self.entry_unwind_cursor(site);
-        let unwind = self.unwind.as_mut().expect("active unwind");
-        unwind.contexts.push(UnwindContext {
-            observed_failure,
-            target_depth,
-            resume: UnwindResume::Cursor,
-            cursor,
+        cursor.next += 1;
+        let site = cursor.site;
+        let mut vacancies = Vec::new();
+        cursor.vacancies.retain(|place| {
+            if place.root == Root::Local(drop.slot) {
+                vacancies.push(*place);
+                false
+            } else {
+                true
+            }
         });
-        unwind.waiting = None;
+        let base = self.frames.last().expect("frame being unwound").base;
+        self.retire_vacancies(vacancies, site);
+        let value = self.take_cleanup_reg(base, drop.slot);
+        let leaves = cleanup_plan(value, &self.checked.world, &drop.moved);
+        self.queue_unwind_leaves(leaves, drop.slot);
+        true
+    }
+
+    fn unwind_retiring_register(&mut self) -> bool {
+        let Some(reg) = self.active_cursor_mut().retiring.take() else {
+            return false;
+        };
+        let base = self.frames.last().expect("frame being unwound").base;
+        let value = self.take_cleanup_reg(base, reg);
+        let leaves = argument_plan(value, &self.checked.world);
+        self.queue_unwind_leaves(leaves, reg);
+        true
+    }
+
+    fn retire_vacancies(&mut self, vacancies: Vec<Place>, site: Site) {
+        for vacancy in vacancies {
+            if let Err(failure) = self.retire_vacancy(vacancy, site) {
+                self.suppress_on_primary(*failure);
+            }
+        }
+    }
+
+    /// An unwinding frame closes what it retires before it goes.
+    fn close_unwinding_retirements(&mut self) -> bool {
+        let frame = self.frames.last().expect("frame being unwound");
+        if frame.persistent_slots.is_some() {
+            return false;
+        }
+        let base = frame.base;
+        self.release_window(base);
+        let leaves = self.retired_leaves();
+        if leaves.is_empty() {
+            return false;
+        }
+        if self.regs.len() == base {
+            self.regs.push(Slot::Uninit);
+        }
+        self.queue_unwind_leaves(leaves, 0);
+        true
+    }
+
+    /// Before a task's last frame goes, waits for a scope a deadlock detached while any task can
+    /// run; children that still cannot run pass to this task's own scope. `None` means no detached
+    /// scope, `Some(false)` that the thread parked.
+    fn retire_detached_scope(&mut self, site: Site) -> Option<bool> {
+        let current = self.current;
+        let at = self
+            .task(current)
+            .open
+            .iter()
+            .rposition(|scope| self.scope(*scope).frame.is_none())?;
+        let scope = self.task(current).open[at];
+        if self.scope(scope).live > 0 && !self.nothing_can_run(Some(self.current_key())) {
+            if let Err(failure) = self.park(Some(WaitReason::Scope(scope)), site) {
+                self.suppress_on_primary(*failure);
+                return Some(true);
+            }
+            return Some(false);
+        }
+        if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
+            let results = self.scope_mut(scope).finished_results();
+            if !results.is_empty() {
+                self.close_unwound_results(results);
+                return Some(true);
+            }
+        }
+        self.leave_unwound_scope(at);
+        if self.scope(scope).live > 0 {
+            let Some(parent) = self.task(current).scope else {
+                return Some(true);
+            };
+            self.hand_over_children(scope, parent);
+        }
+        self.free_left_scope(scope);
+        Some(true)
+    }
+
+    /// Pops a frame with nothing left to close. `Some` is the step's result when the context ended.
+    fn pop_unwound_frame(&mut self) -> Option<Trap<Option<Value>>> {
+        let unwind = self.unwind.as_ref().expect("active unwind");
+        let context = unwind.contexts.last().expect("unwind context");
+        let (target_depth, resume) = (context.target_depth, context.resume);
+        let frame = self.pop_frame();
+        if let Some(collector) = &mut self.coverage {
+            let unwind = self.unwind.as_ref().expect("active unwind");
+            let context = unwind.contexts.last().expect("unwind context");
+            let (cause, message) = context.observed_failure.as_ref().map_or_else(
+                || (&unwind.primary.cause, unwind.primary.message.as_str()),
+                |observed| (&observed.cause, observed.message.as_str()),
+            );
+            if let Some(anchor) = frame.observed_call {
+                collector.observe_panic(anchor, "boundary", Some(cause));
+            }
+            if let Some(id) = frame.cleanup_observation {
+                collector.cleanup_failed(id, message.to_string());
+            }
+        }
+        frame
+            .ownership
+            .retire(&mut self.task_mut(self.current).depth);
+        if self.frames.len() > target_depth {
+            let cursor = self.unwind_cursor(frame.call_site);
+            *self.active_cursor_mut() = cursor;
+            return None;
+        }
+        self.unwind.as_mut().expect("active unwind").contexts.pop();
+        match resume {
+            UnwindResume::Cursor => None,
+            UnwindResume::CleanupOp => {
+                let unwind = self.unwind.take().expect("active unwind");
+                let mut primary = unwind.primary;
+                primary.unwind_module = frame.call_site.module;
+                primary.unwind_span = frame.call_site.span;
+                self.frames.last_mut().expect("cleanup owner").deferred = Some(primary);
+                Some(Ok(None))
+            }
+            UnwindResume::Escape => {
+                let unwind = self.unwind.take().expect("active unwind");
+                Some(Err(unwind.primary))
+            }
+        }
     }
 
     fn call_cleanup(
@@ -712,57 +670,98 @@ impl Vm<'_> {
         result
     }
 
-    /// The innermost scope the unwinding frame opened and has not left.
-    fn unwinding_scope(&self) -> Option<usize> {
-        let frame = self.frames.len().checked_sub(1)?;
-        self.task(self.current)
-            .open
-            .iter()
-            .rev()
-            .copied()
-            .find(|scope| self.scope(*scope).frame == Some(frame))
-    }
-
-    /// Leaves a scope its frame is unwinding out of: waits for every child to
-    /// retire, then closes the results no join took before the frame's older
-    /// owners. `false` means the thread parked.
-    fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
-        if self.scope(scope).live > 0 {
-            let parked = if self.nothing_can_run(Some(self.current_key())) {
-                Err(self.deadlock(site))
-            } else {
-                self.park(Some(WaitReason::Scope(scope)), site)
-            };
-            match parked {
-                Ok(()) => return false,
-                // Every task is blocked, so no child retires.
-                Err(failure) => {
-                    attach_failure(
-                        &mut self.unwind.as_mut().expect("active unwind").primary,
-                        *failure,
-                    );
-                    self.scope_mut(scope).frame = None;
-                    let results = self.scope_mut(scope).finished_results();
-                    self.close_unwound_results(results);
-                    return true;
-                }
-            }
+    /// A failed delivery closes the value it was to deliver. `false` means there is nothing to
+    /// close.
+    fn queue_undelivered_value(&mut self, index: usize) -> bool {
+        let pending = match &mut self.frames[index]
+            .cleanup
+            .as_mut()
+            .expect("active frame cleanup")
+            .after
+        {
+            CleanupAfter::Delivery { value, .. } => value.take(),
+            CleanupAfter::Instruction | CleanupAfter::Retirement { .. } => None,
+        };
+        let Some(value) = pending else {
+            return false;
+        };
+        let leaves = cleanup_values(vec![value], &self.checked.world);
+        if leaves.is_empty() {
+            return false;
         }
-        let current = self.current;
-        let at = self
-            .task(current)
-            .open
-            .iter()
-            .rposition(|open| *open == scope)
-            .expect("an unwound scope is open");
-        self.leave_unwound_scope(at);
-        self.free_left_scope(scope);
+        let observations = self.cleanup_observations(
+            self.frames[index].observed_anchor,
+            crate::vm::coverage::CleanupMode::Delivery,
+            &leaves,
+        );
+        let cleanup = self.frames[index]
+            .cleanup
+            .as_mut()
+            .expect("active frame cleanup");
+        cleanup.observations = observations;
+        cleanup.leaves = leaves;
         true
     }
 
-    /// What identities that retired since the last step still owned, as
-    /// close calls in the order they were handed over: a scope's results in
-    /// spawn order, a channel's buffer oldest first.
+    fn observe_cleanup_end(&mut self, index: usize, cleanup: &Cleanup) {
+        let Some(collector) = &mut self.coverage else {
+            return;
+        };
+        let failed = self.frames[index].deferred.is_some();
+        if let Some(anchor) = cleanup.pending_call {
+            collector.observe_panic(
+                anchor,
+                "boundary",
+                self.frames[index]
+                    .deferred
+                    .as_ref()
+                    .map(|failure| &failure.cause),
+            );
+        }
+        if !failed && let Some(anchor) = cleanup.pending_signal {
+            collector.observe(
+                anchor,
+                crate::vm::code::FailureSiteKind::TryPropagation,
+                "signal",
+                "failed",
+            );
+        }
+    }
+
+    fn finish_frame_cleanup(&mut self, index: usize, after: CleanupAfter) -> Trap<Option<Value>> {
+        if let Some(panic) = self.frames[index].deferred.take() {
+            match after {
+                CleanupAfter::Delivery { ownership, .. } => {
+                    ownership.retire(&mut self.task_mut(self.current).depth)
+                }
+                CleanupAfter::Retirement { end } => self.regs.truncate(end),
+                CleanupAfter::Instruction => {}
+            }
+            return Err(panic);
+        }
+        match after {
+            CleanupAfter::Instruction => Ok(None),
+            CleanupAfter::Retirement { end } => {
+                self.regs.truncate(end);
+                Ok(None)
+            }
+            CleanupAfter::Delivery {
+                dst,
+                value: Some(value),
+                ownership,
+            } => {
+                let base = self.frames[index].base;
+                self.set_reg(base, dst, value);
+                ownership.retire(&mut self.task_mut(self.current).depth);
+                Ok(None)
+            }
+            CleanupAfter::Delivery { value: None, .. } => {
+                unreachable!("a failed delivery cleanup retains its panic")
+            }
+        }
+    }
+
+    /// What identities retired since the last step still owned, as close calls in handover order.
     fn retired_leaves(&mut self) -> VecDeque<(FnId, Value)> {
         let mut leaves = VecDeque::new();
         while heap::retirements_pending() {
@@ -773,49 +772,20 @@ impl Vm<'_> {
         leaves
     }
 
-    /// Before a task's last frame goes, waits again for a scope a deadlock
-    /// detached while any task can run. Children that still cannot run pass
-    /// to the scope whose child this task is, so its owner waits for them and
-    /// takes their failures; the root leaves them with their scope. `None`
-    /// means there is no detached scope, `Some(false)` that the thread parked.
-    fn retire_detached_scope(&mut self, site: Site) -> Option<bool> {
-        let current = self.current;
-        let at = self
-            .task(current)
-            .open
-            .iter()
-            .rposition(|scope| self.scope(*scope).frame.is_none())?;
-        let scope = self.task(current).open[at];
-        if self.scope(scope).live > 0 && !self.nothing_can_run(Some(self.current_key())) {
-            if let Err(failure) = self.park(Some(WaitReason::Scope(scope)), site) {
-                attach_failure(
-                    &mut self.unwind.as_mut().expect("active unwind").primary,
-                    *failure,
-                );
-                return Some(true);
-            }
-            return Some(false);
-        }
-        if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
-            let results = self.scope_mut(scope).finished_results();
-            if !results.is_empty() {
-                self.close_unwound_results(results);
-                return Some(true);
+    fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
+        let frame = self.frames.last_mut().expect("an unstarted frame");
+        let declared = &self.program.body(frame.body).captures;
+        let mut leaves = VecDeque::new();
+        for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
+            if declaration.ownership == OwnershipClass::Linear {
+                leaves.extend(cleanup_plan(capture.take(), &self.checked.world, &[]));
             }
         }
-        self.leave_unwound_scope(at);
-        if self.scope(scope).live > 0 {
-            let Some(parent) = self.task(current).scope else {
-                return Some(true);
-            };
-            self.hand_over_children(scope, parent);
-        }
-        self.free_left_scope(scope);
-        Some(true)
+        leaves
     }
 
-    /// The unwinding frame's current plan: the argument owners it has taken,
-    /// newest first, then the plan's entries.
+    /// The frame's current plan: the argument owners it has taken, newest first, then the plan's
+    /// entries.
     fn unwind_cursor(&mut self, site: Site) -> FrameUnwind {
         let frame = self.frames.last_mut().expect("frame being unwound");
         let drops = std::mem::take(&mut frame.taken)
@@ -852,16 +822,33 @@ impl Vm<'_> {
         }
     }
 
-    fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
-        let frame = self.frames.last_mut().expect("an unstarted frame");
-        let declared = &self.program.body(frame.body).captures;
-        let mut leaves = VecDeque::new();
-        for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
-            if declaration.ownership == OwnershipClass::Linear {
-                leaves.extend(cleanup_plan(capture.take(), &self.checked.world, &[]));
-            }
-        }
-        leaves
+    fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {
+        let site = Site {
+            module: failure.unwind_module,
+            span: failure.unwind_span,
+        };
+        let observed_failure = self
+            .coverage
+            .as_ref()
+            .map(|_| ObservedFailure::of(&failure));
+        let unwind = self.unwind.as_mut().expect("active unwind");
+        attach_failure(&mut unwind.primary, failure);
+        let cursor = self.entry_unwind_cursor(site);
+        let unwind = self.unwind.as_mut().expect("active unwind");
+        unwind.contexts.push(UnwindContext {
+            observed_failure,
+            target_depth,
+            resume: UnwindResume::Cursor,
+            cursor,
+        });
+        unwind.waiting = None;
+    }
+
+    fn suppress_on_primary(&mut self, failure: Panic) {
+        attach_failure(
+            &mut self.unwind.as_mut().expect("active unwind").primary,
+            failure,
+        );
     }
 
     /// Closes the results an unwound scope left before the frame's next owner.
@@ -872,36 +859,11 @@ impl Vm<'_> {
             let base = self.frames.last().expect("frame being unwound").base;
             let arg = (self.regs.len() - base) as u32;
             self.regs.push(Slot::Uninit);
-            let anchor = self
-                .unwind
-                .as_ref()
-                .expect("unwind")
-                .contexts
-                .last()
-                .expect("cursor")
-                .cursor
-                .anchor;
-            let observations = self.cleanup_observations(
-                anchor,
-                crate::vm::coverage::CleanupMode::Unwind,
-                &leaves,
-            );
-            let cursor = &mut self
-                .unwind
-                .as_mut()
-                .expect("active unwind")
-                .contexts
-                .last_mut()
-                .expect("unwind context")
-                .cursor;
-            cursor.observations = observations;
-            cursor.leaves = leaves;
-            cursor.arg = arg;
+            self.queue_unwind_leaves(leaves, arg);
         }
     }
 
-    /// Takes the open scope at `at` off the unwinding task, suppressing the
-    /// failure it stored on the primary.
+    /// Takes the open scope at `at` off the unwinding task, suppressing its failure on the primary.
     fn leave_unwound_scope(&mut self, at: usize) {
         let current = self.current;
         let scope = self.task_mut(current).open.remove(at);
@@ -916,16 +878,24 @@ impl Vm<'_> {
         }
     }
 
-    /// Frees a scope its task has left, closing the results no join took
-    /// before the frame's next owner.
+    /// Frees a left scope, closing the results no join took before the frame's next owner.
     fn free_left_scope(&mut self, scope: usize) {
         let results = self.scope_mut(scope).exit_results();
         self.free_scope(scope);
         self.close_unwound_results(results);
     }
 
-    /// Moves the living children of scope `from`, with every result it keeps,
-    /// to scope `to`.
+    /// Queues the closes of `leaves`, with `arg` as the register their value passes through.
+    fn queue_unwind_leaves(&mut self, leaves: VecDeque<(FnId, Value)>, arg: Reg) {
+        let anchor = self.active_cursor().anchor;
+        let observations =
+            self.cleanup_observations(anchor, crate::vm::coverage::CleanupMode::Unwind, &leaves);
+        let cursor = self.active_cursor_mut();
+        cursor.observations = observations;
+        cursor.leaves = leaves;
+        cursor.arg = arg;
+    }
+
     fn hand_over_children(&mut self, from: usize, to: usize) {
         for child in self.scope(from).living_children() {
             let target = self.scope_mut(to);
@@ -955,6 +925,17 @@ pub(super) fn attach_failure(primary: &mut Panic, mut failure: Panic) {
         }
     }
     primary.suppressed.push(failure);
+}
+
+fn close_call(close: FnId, arg: Reg) -> Invocation {
+    Invocation {
+        dst: arg,
+        callee: Callee::Fn(close),
+        start: arg,
+        count: 1,
+        writebacks: 0,
+        copy: false,
+    }
 }
 
 fn carries_deadlock(failure: &Panic) -> bool {

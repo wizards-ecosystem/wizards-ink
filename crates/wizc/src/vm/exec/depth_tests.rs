@@ -3,8 +3,11 @@ mod plans;
 
 use super::*;
 
+use crate::check::types::FnId;
+use crate::execution::ExecutionProfile;
 use crate::execution::{ExecutionOptions, ResourceLimit};
 use crate::project::{self, ModuleData};
+use crate::vm::code::{OwnershipClass, resume_plan};
 
 const ENTRY: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
@@ -493,8 +496,6 @@ fn a_zero_limit_cleanup_spawn_has_an_unpublished_child_identity() {
     }
 }
 
-/// A spawn refused admission never had a task to own what it captured by
-/// move: the spawning frame keeps it and closes it as the refusal unwinds.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_refused_spawn_closes_what_it_would_have_moved() {

@@ -7,8 +7,13 @@ mod unwind;
 
 use super::*;
 
+use crate::check::types::FnId;
+use crate::execution::{CallDepth, ExecutionProfile};
 use crate::interp::ModuleUnit;
+use crate::interp::value::TaskResult;
 use crate::project;
+
+use super::tasks::{SchedulerTaskHandle, TaskState};
 
 #[test]
 fn coverage_sessions_require_quiescence_and_allow_completed_session_reuse() {
@@ -28,7 +33,7 @@ fn coverage_sessions_require_quiescence_and_allow_completed_session_reuse() {
         let mut driver = crate::runtime::SimulationDriver::new(41);
         let mut vm = Vm::new(&program, &checked, &mut driver).unwrap();
         if unfinished {
-            vm.bound_matrix(super::super::fault_matrix::MatrixOptions {
+            vm.bound_matrix(crate::vm::fault_matrix::MatrixOptions {
                 steps_per_phase: 200,
                 ..Default::default()
             })
