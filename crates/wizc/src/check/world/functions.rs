@@ -51,13 +51,13 @@ impl FunctionSet {
     }
 
     pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
-        let mut result = Self::new_for(meter)?;
+        let mut copy = Self::new_for(meter)?;
         for id in &self.ids {
             meter.work(1)?;
-            result.push_for(meter, || *id)?;
+            copy.push_for(meter, || *id)?;
         }
         meter.poll()?;
-        Ok(result)
+        Ok(copy)
     }
 
     pub(in crate::check) fn prepare_drop<M: Materializer>(
@@ -124,11 +124,11 @@ impl<'functions> IntoIterator for &'functions FunctionSet {
 
 impl FromIterator<FnId> for FunctionSet {
     fn from_iter<T: IntoIterator<Item = FnId>>(iter: T) -> Self {
-        let mut result = Self::new();
+        let mut set = Self::new();
         for id in iter {
-            result.push(id);
+            set.push(id);
         }
-        result
+        set
     }
 }
 

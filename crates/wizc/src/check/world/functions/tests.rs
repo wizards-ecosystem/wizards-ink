@@ -37,11 +37,11 @@ fn overload_capacity_grows_with_the_owned_sequence() {
             let control = control(limit_work, limit_storage);
             let meter = Controlled(&control);
             let build = || {
-                let mut result = FunctionSet::new_for(&meter)?;
+                let mut set = FunctionSet::new_for(&meter)?;
                 for id in 0..count {
-                    result.push_for(&meter, || FnId(id))?;
+                    set.push_for(&meter, || FnId(id))?;
                 }
-                Ok::<_, CompilerError>(result)
+                Ok::<_, CompilerError>(set)
             };
             if success {
                 let result = build().unwrap();

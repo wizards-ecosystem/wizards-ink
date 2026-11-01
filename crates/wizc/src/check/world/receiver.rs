@@ -444,9 +444,9 @@ impl World {
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
         budget.work(1)?;
-        let mut out = UfcsCandidates::new_in(budget)?;
+        let mut candidates = UfcsCandidates::new_in(budget)?;
         if matches!(receiver, Ty::Error) {
-            return Ok(out);
+            return Ok(candidates);
         }
         let result = (|| {
             for id in set {
@@ -464,13 +464,13 @@ impl World {
                     budget,
                 )? {
                     ReceiverViability::Mismatch => {}
-                    ReceiverViability::MissingBound => out.function(budget, id, true)?,
-                    ReceiverViability::Viable => out.function(budget, id, false)?,
+                    ReceiverViability::MissingBound => candidates.function(budget, id, true)?,
+                    ReceiverViability::Viable => candidates.function(budget, id, false)?,
                 }
             }
             Ok(())
         })();
-        out.finish_build_in(budget, result)
+        candidates.finish_build_in(budget, result)
     }
 
     pub(crate) fn builtin_param_bounds_in(
@@ -482,25 +482,25 @@ impl World {
         let info = self.builtin(id);
         budget.work(1)?;
         budget.nodes(1)?;
-        let mut out = RetirementPermit::new(budget, 1)?
+        let mut param_bounds = RetirementPermit::new(budget, 1)?
             .create(Vec::new)
             .into_inner();
         let mut capacity = 0;
         for _ in 0..info.generics {
             budget.work(1)?;
             let bounds = TraitSet::new_in(budget)?;
-            let required = out
+            let required = param_bounds
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut out, &mut capacity, required)?;
+            reserve_vec(budget, &mut param_bounds, &mut capacity, required)?;
             budget.work(1)?;
-            out.push(bounds);
+            param_bounds.push(bounds);
         }
         budget.work(1)?;
         for &(index, wanted) in builtin_bounds(info.kind) {
             budget.work(2)?;
-            if let Some(slot) = out.get_mut(index as usize) {
+            if let Some(slot) = param_bounds.get_mut(index as usize) {
                 let closed = traits::close_in(budget, &[wanted])?;
                 let copied = (|| {
                     for value in &closed {
@@ -513,7 +513,7 @@ impl World {
             }
         }
         budget.poll()?;
-        Ok(out)
+        Ok(param_bounds)
     }
 
     fn receiver_candidates(
@@ -773,7 +773,12 @@ impl World {
     ) -> Result<()> {
         for functions in [&mut found.functions, &mut found.rejected_functions] {
             retain_candidates(budget, functions, |id| {
-                receiver_use.accepts(self.fn_info(*id).params.first().is_some_and(|p| p.inout))
+                receiver_use.accepts(
+                    self.fn_info(*id)
+                        .params
+                        .first()
+                        .is_some_and(|param| param.inout),
+                )
             })?;
         }
         for builtins in [&mut found.builtins, &mut found.rejected_builtins] {

@@ -332,7 +332,10 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
     ordinary.resolve_imports(ordinary_main, &ast, &ordinary_users, &mut expected);
     assert_eq!(diagnostics, expected);
     assert_eq!(
-        diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
         ["unknown-module", "duplicate-import"]
     );
     assert_eq!(
@@ -371,7 +374,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
         assert_eq!(
             diagnostics
                 .iter()
-                .map(|d| d.message.as_str())
+                .map(|diagnostic| diagnostic.message.as_str())
                 .collect::<Vec<_>>(),
             [
                 "this module declares `a`, so the import cannot bind it: give the import its own name with `as`",
@@ -401,7 +404,10 @@ fn an_implicit_binding_is_ordinary_and_only_a_failed_target_is_marked() {
     assert_eq!(resolved.module(main).imports["x"], users["x"]);
     assert!(resolved.module(main).marked_imports.is_empty());
     assert_eq!(
-        diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
         ["duplicate-import"]
     );
 

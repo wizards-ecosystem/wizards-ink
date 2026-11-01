@@ -159,7 +159,11 @@ impl World {
     pub fn param_is_read(&self, target: &crate::check::CallTarget, param: usize) -> bool {
         use crate::check::CallTarget as T;
         match target {
-            T::Fn(id) => self.fn_info(*id).params.get(param).is_some_and(|p| p.read),
+            T::Fn(id) => self
+                .fn_info(*id)
+                .params
+                .get(param)
+                .is_some_and(|param| param.read),
             T::Builtin(id) => param == 0 && self.builtin(*id).first_read,
             T::Requirement {
                 interface,
@@ -168,7 +172,7 @@ impl World {
             } => self.interface_info(*interface).requirements[*requirement as usize]
                 .params
                 .get(param)
-                .is_some_and(|p| p.read),
+                .is_some_and(|param| param.read),
             T::StructCtor(_) | T::StructUpdate(_) | T::Variant(..) | T::Value => false,
         }
     }
@@ -326,13 +330,13 @@ impl World {
 
     pub fn builtin_param_bounds(&self, id: BuiltinId) -> Vec<TraitSet> {
         let sig = self.builtin(id);
-        let mut out = vec![TraitSet::new(); sig.generics as usize];
+        let mut bounds = vec![TraitSet::new(); sig.generics as usize];
         for &(index, wanted) in builtin_bounds(sig.kind) {
-            if let Some(slot) = out.get_mut(index as usize) {
+            if let Some(slot) = bounds.get_mut(index as usize) {
                 slot.extend(traits::close([wanted]));
             }
         }
-        out
+        bounds
     }
 
     pub fn bare_variants(&self, module: ModuleId, name: &str) -> Vec<(EnumId, u32)> {
@@ -348,7 +352,11 @@ impl World {
             if info.module == module || info.opaque {
                 continue;
             }
-            if let Some(index) = info.variants.iter().position(|(n, _)| n == name) {
+            if let Some(index) = info
+                .variants
+                .iter()
+                .position(|(variant, _)| variant == name)
+            {
                 found.push((*id, index as u32));
             }
         }
@@ -618,8 +626,8 @@ impl EnumInfo {
     pub fn variant(&self, name: &str) -> Option<u32> {
         self.variants
             .iter()
-            .position(|(v, _)| v == name)
-            .map(|i| i as u32)
+            .position(|(variant, _)| variant == name)
+            .map(|index| index as u32)
     }
 
     pub fn variant_labels(&self, variant: u32) -> &[String] {

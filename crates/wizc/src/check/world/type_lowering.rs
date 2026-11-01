@@ -84,7 +84,10 @@ impl Lowering {
     fn finish<M: Materializer>(mut self, meter: &M) -> Result<Ty, M::Error> {
         meter.work(2)?;
         meter.poll()?;
-        assert!(self.pending.is_empty());
+        assert!(
+            self.pending.is_empty(),
+            "a finished lowering has no pending step"
+        );
         assert_eq!(self.values.len(), 1);
         Ok(self.values.pop().expect("a lowered type"))
     }

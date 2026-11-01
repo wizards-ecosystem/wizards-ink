@@ -893,9 +893,11 @@ fn overlap_matches_ground_instantiation_for_small_signatures() {
                 .collect()
         })
         .collect();
-    for (i, left) in signatures.iter().enumerate() {
-        for (j, right) in signatures.iter().enumerate() {
-            let expected = instances[i].iter().any(|ty| instances[j].contains(ty));
+    for (left_index, left) in signatures.iter().enumerate() {
+        for (right_index, right) in signatures.iter().enumerate() {
+            let expected = instances[left_index]
+                .iter()
+                .any(|ty| instances[right_index].contains(ty));
             assert_eq!(overlaps(left, right), expected, "{left:?} / {right:?}");
         }
     }
@@ -1184,7 +1186,7 @@ fn type_lowering_reports_a_row_after_the_types_it_follows() {
     let found: Vec<_> = diagnostics
         .as_ref()
         .iter()
-        .map(|d| (d.code, d.span.start))
+        .map(|diagnostic| (diagnostic.code, diagnostic.span.start))
         .collect();
     assert_eq!(
         found,

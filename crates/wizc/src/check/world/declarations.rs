@@ -23,13 +23,13 @@ pub(super) fn resolve_bounds_after_with<M: Policy>(
     meter.work(1)?;
     meter.nodes(1)?;
     meter.prepay_retirement(1)?;
-    let mut result = Vec::new();
+    let mut bounds = Vec::new();
     let mut capacity = 0;
     for set in leading {
         meter.work(1)?;
         let copy = set.copy_with(meter)?;
-        meter.grow(&mut result, &mut capacity, 1)?;
-        result.push(copy);
+        meter.grow(&mut bounds, &mut capacity, 1)?;
+        bounds.push(copy);
     }
     for param in generics {
         meter.work(1)?;
@@ -65,11 +65,11 @@ pub(super) fn resolve_bounds_after_with<M: Policy>(
         meter.work(meter.add(named.len(), 1)?)?;
         drop(named);
         meter.work(1)?;
-        meter.grow(&mut result, &mut capacity, 1)?;
-        result.push(closed);
+        meter.grow(&mut bounds, &mut capacity, 1)?;
+        bounds.push(closed);
     }
     meter.poll()?;
-    Ok(result)
+    Ok(bounds)
 }
 
 /// The key an item is registered under: its name, or for a name the parser could not read, a key no identifier can spell (ADR-0029).

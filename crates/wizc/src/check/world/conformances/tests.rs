@@ -841,9 +841,9 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
         .unwrap();
     let polls = counting.polls.get();
     assert!(polls > 1);
-    for at in 1..=polls {
+    for stop_at in 1..=polls {
         for stop in [Halt::Error, Halt::Cancel, Halt::Panic] {
-            let budget = PollStop::new(Some((at, stop)));
+            let budget = PollStop::new(Some((stop_at, stop)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 world.entails_in(&budget, &ty, describe, &arguments, EMPTY)
             }));
@@ -851,7 +851,7 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
                 (Halt::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
                 (Halt::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
                 (Halt::Panic, Err(_)) => {}
-                _ => panic!("an unexpected outcome at poll {at}"),
+                _ => panic!("an unexpected outcome at poll {stop_at}"),
             }
         }
     }

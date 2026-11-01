@@ -43,9 +43,9 @@ impl World {
                 if set.len() < 2 {
                     continue;
                 }
-                for (at, later) in set.iter().enumerate().skip(1) {
+                for (position, later) in set.iter().enumerate().skip(1) {
                     meter.work(1)?;
-                    for earlier in &set[..at] {
+                    for earlier in &set[..position] {
                         meter.work(1)?;
                         let (a, b) = (&self.fns[earlier.0 as usize], &self.fns[later.0 as usize]);
                         // Two functions one block names alike are reported as a duplicate implementation.
@@ -189,7 +189,12 @@ pub(super) fn overlaps_with<M: Producer>(meter: &M, a: &Ty, b: &Ty) -> Result<bo
             }
             (Ty::Tuple(x), Ty::Tuple(y)) if x.len() == y.len() => {
                 meter.grow(&mut pending, &mut pending_capacity, x.len())?;
-                pending.extend(x.iter().zip(y).rev().map(|(x, y)| ((sa, x), (sb, y))));
+                pending.extend(
+                    x.iter()
+                        .zip(y)
+                        .rev()
+                        .map(|(left, right)| ((sa, left), (sb, right))),
+                );
             }
             (Ty::Fn(p1, r1, row1), Ty::Fn(p2, r2, row2))
                 if p1.len() == p2.len() && row1 == row2 =>
@@ -197,15 +202,30 @@ pub(super) fn overlaps_with<M: Producer>(meter: &M, a: &Ty, b: &Ty) -> Result<bo
                 let additional = meter.add(p1.len(), 1)?;
                 meter.grow(&mut pending, &mut pending_capacity, additional)?;
                 pending.push(((sa, r1), (sb, r2)));
-                pending.extend(p1.iter().zip(p2).rev().map(|(x, y)| ((sa, x), (sb, y))));
+                pending.extend(
+                    p1.iter()
+                        .zip(p2)
+                        .rev()
+                        .map(|(left, right)| ((sa, left), (sb, right))),
+                );
             }
             (Ty::Struct(i, x), Ty::Struct(j, y)) if i == j && x.len() == y.len() => {
                 meter.grow(&mut pending, &mut pending_capacity, x.len())?;
-                pending.extend(x.iter().zip(y).rev().map(|(x, y)| ((sa, x), (sb, y))));
+                pending.extend(
+                    x.iter()
+                        .zip(y)
+                        .rev()
+                        .map(|(left, right)| ((sa, left), (sb, right))),
+                );
             }
             (Ty::Enum(i, x), Ty::Enum(j, y)) if i == j && x.len() == y.len() => {
                 meter.grow(&mut pending, &mut pending_capacity, x.len())?;
-                pending.extend(x.iter().zip(y).rev().map(|(x, y)| ((sa, x), (sb, y))));
+                pending.extend(
+                    x.iter()
+                        .zip(y)
+                        .rev()
+                        .map(|(left, right)| ((sa, left), (sb, right))),
+                );
             }
             _ if a == b => {}
             _ => {

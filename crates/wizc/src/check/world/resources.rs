@@ -447,7 +447,7 @@ impl World {
                     if close.params.len() == 1
                         && !close.params[0].inout
                         && !close.params[0].read
-                        && matches!(close.params[0].ty, Ty::Struct(got, _) if got == id)
+                        && matches!(close.params[0].ty, Ty::Struct(owner, _) if owner == id)
                     {
                         named = Some(fn_id);
                         break;

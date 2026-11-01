@@ -177,7 +177,7 @@ impl World {
                     let owner = self
                         .effects
                         .owner(id)
-                        .map(|m| self.module(m).name.as_str())
+                        .map(|module| self.module(module).name.as_str())
                         .unwrap_or_default();
                     let declared_path = self.effects.path(id);
                     report_error(

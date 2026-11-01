@@ -55,8 +55,8 @@ impl World {
     }
 
     #[cfg(test)]
-    pub(super) fn private_types_in(&self, module_id: ModuleId, ty: &Ty, out: &mut Vec<String>) {
-        out.extend(ordinary(
+    pub(super) fn private_types_in(&self, module_id: ModuleId, ty: &Ty, names: &mut Vec<String>) {
+        names.extend(ordinary(
             self.private_types_in_with(&Ordinary, module_id, ty),
         ));
     }
@@ -142,8 +142,8 @@ impl World {
         module_id: ModuleId,
         ty: &Ty,
     ) -> Result<Vec<String>, M::Error> {
-        let mut out: Vec<String> = bootstrap::materialize::vector(meter)?;
-        let mut out_capacity = 0;
+        let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
+        let mut names_capacity = 0;
         let mut pending = bootstrap::materialize::vector(meter)?;
         let mut pending_capacity = 0;
         meter.grow(&mut pending, &mut pending_capacity, 1)?;
@@ -168,7 +168,7 @@ impl World {
                 && !public
             {
                 let mut present = false;
-                for found in &out {
+                for found in &names {
                     if meter.text_eq(found, name)? {
                         present = true;
                         break;
@@ -176,8 +176,8 @@ impl World {
                 }
                 if !present {
                     let name = bootstrap::materialize::text_record(meter, name)?;
-                    meter.grow(&mut out, &mut out_capacity, 1)?;
-                    out.push(name);
+                    meter.grow(&mut names, &mut names_capacity, 1)?;
+                    names.push(name);
                 }
             }
             for child in ty.children().rev() {
@@ -187,7 +187,7 @@ impl World {
             }
         }
         meter.poll()?;
-        Ok(out)
+        Ok(names)
     }
 
     fn check_public_values<M: Policy>(

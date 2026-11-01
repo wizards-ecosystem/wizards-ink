@@ -62,9 +62,9 @@ pub(in crate::check::world) fn text<M: Producer>(
     text: &str,
 ) -> Result<String, M::Error> {
     meter.prepay_retirement(1)?;
-    let mut result = String::new();
-    meter.append(&mut result, &mut 0, text)?;
-    Ok(result)
+    let mut owned = String::new();
+    meter.append(&mut owned, &mut 0, text)?;
+    Ok(owned)
 }
 
 pub(in crate::check::world) fn leaf<M: Producer>(

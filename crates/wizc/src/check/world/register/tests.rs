@@ -455,7 +455,7 @@ fn interleaved_overload_groups_keep_independent_growth_and_source_order() {
                 world
                     .fns
                     .iter()
-                    .map(|f| f.name.as_str())
+                    .map(|function| function.name.as_str())
                     .collect::<Vec<_>>(),
                 ["f", "g", "f", "f", "f", "f"]
             );
@@ -755,7 +755,10 @@ fn registration_preserves_diagnostic_prefixes_and_malformed_type_identities() {
         .unwrap();
     assert_eq!(diagnostics[0], prefix);
     assert_eq!(
-        diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
         ["prefix", "duplicate-name", "reserved-type-name"]
     );
     assert_eq!(
