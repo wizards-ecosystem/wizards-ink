@@ -983,6 +983,14 @@ fn a_panicking_operation_frees_its_thread_and_its_database() {
 }
 
 #[test]
+fn a_published_request_polls_invalidated_while_its_control_reads_no_stop() {
+    let request = Request::new(CompilerProfile::default());
+    request.try_publish().unwrap();
+    assert_eq!(request.poll(), Err(CompilerError::Invalidated));
+    assert_eq!(request.control().poll(), Ok(()));
+}
+
+#[test]
 fn a_published_request_cannot_start_another_analysis() {
     let db = Database::default();
     let request = Request::new(CompilerProfile::default());

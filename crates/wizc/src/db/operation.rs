@@ -85,6 +85,7 @@ impl Request {
         self.control.cancel_handle()
     }
 
+    /// The request's stop, or `Invalidated` once published, where `CompilerControl::poll` stays `Ok`.
     pub fn poll(&self) -> Result<(), CompilerError> {
         self.control.charge(CompilerUsage::default())
     }
