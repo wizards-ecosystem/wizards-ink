@@ -1957,3 +1957,118 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
         Some(CALLABLE_TARGETS)
     );
 }
+
+const COMPLETION_LINE: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    let n = 3\n    let total: Int = \n    print(\"{total}{n}\")\n}\n";
+
+fn completion_at(id: i64, path: &str, line: u32, character: u32) -> Value {
+    json!({
+        "jsonrpc": "2.0", "id": id, "method": "textDocument/completion",
+        "params": {
+            "textDocument": { "uri": to_uri(path) },
+            "position": { "line": line, "character": character },
+        },
+    })
+}
+
+#[test]
+fn a_position_past_a_line_end_defaults_to_the_line_length() {
+    let crlf = COMPLETION_LINE.replace('\n', "\r\n");
+    for (name, source) in [
+        ("lsp_past_line_end.wzi", COMPLETION_LINE),
+        ("lsp_past_line_end_crlf.wzi", crlf.as_str()),
+    ] {
+        let path = scratch(name, source);
+        let out = talk(&script(&[
+            &opened(&path, source),
+            &[
+                completion_at(2, &path, 6, 21),
+                completion_at(3, &path, 6, 999),
+            ],
+            &bye(),
+        ]));
+        let exact = reply(&out, 2);
+        assert!(exact.get("error").is_none(), "{exact}");
+        assert_eq!(exact["result"], reply(&out, 3)["result"], "{name}");
+    }
+}
+
+#[test]
+fn a_position_past_an_unterminated_last_line_defaults_to_the_document_end() {
+    let source = "fn main() {\n    let total = 1\n}";
+    let path = scratch("lsp_past_document_end.wzi", source);
+    let hover = |id: i64, character: u32| {
+        json!({
+            "jsonrpc": "2.0", "id": id, "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": to_uri(&path) },
+                "position": { "line": 2, "character": character },
+            },
+        })
+    };
+    let out = talk(&script(&[
+        &opened(&path, source),
+        &[hover(2, 1), hover(3, 500)],
+        &bye(),
+    ]));
+    assert!(reply(&out, 2).get("error").is_none());
+    assert_eq!(reply(&out, 2)["result"], reply(&out, 3)["result"]);
+}
+
+#[test]
+fn only_a_split_surrogate_pair_or_a_missing_line_refuses_a_position() {
+    let source = "fn main() {\n    let s = \"\u{1F600}\"\n}\n";
+    let path = scratch("lsp_surrogate_position.wzi", source);
+    let out = talk(&script(&[
+        &opened(&path, source),
+        &[
+            completion_at(2, &path, 1, 14),
+            completion_at(3, &path, 99, 0),
+        ],
+        &bye(),
+    ]));
+    for id in [2, 3] {
+        let refusal = reply(&out, id);
+        assert_eq!(refusal["error"]["code"], -32602, "{refusal}");
+        assert_eq!(
+            refusal["error"]["message"],
+            "position is outside the document or inside a UTF-16 surrogate pair"
+        );
+    }
+}
+
+#[test]
+fn a_code_action_range_may_end_on_the_line_after_an_unterminated_last_line() {
+    let source = "fn main() {\n}";
+    let path = scratch("lsp_range_after_last_line.wzi", source);
+    let action = |id: i64, end_line: u32, end_character: u32| {
+        json!({
+            "jsonrpc": "2.0", "id": id, "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": { "uri": to_uri(&path) },
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": end_line, "character": end_character },
+                },
+                "context": { "diagnostics": [] },
+            },
+        })
+    };
+    let out = talk(&script(&[
+        &opened(&path, source),
+        &[
+            action(2, 2, 0),
+            action(3, 1, 999),
+            action(4, 3, 0),
+            action(5, 2, 1),
+        ],
+        &bye(),
+    ]));
+    assert_eq!(reply(&out, 2)["result"], json!([]));
+    assert_eq!(reply(&out, 3)["result"], json!([]));
+    for id in [4, 5] {
+        assert_eq!(
+            reply(&out, id)["error"]["message"],
+            "range.end is outside the document"
+        );
+    }
+}

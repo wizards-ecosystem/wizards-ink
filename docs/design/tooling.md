@@ -610,8 +610,9 @@ CLI surface), and fuzzing.
    queue lock protects only queue state, never parsing, input, cancellation, or compiler
    work
    ([ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md)).
-   The LSP boundary also validates JSON-RPC lifecycle and positions before dispatch,
-   retains each client's exact document URI spelling separately from compiler path
+   The LSP boundary also validates JSON-RPC lifecycle and positions before dispatch (a
+   character past a line end means the line end, and only a missing line or a split
+   surrogate pair is refused), retains each client's exact document URI spelling separately from compiler path
    identity, publishes document versions, and chooses `changes`, `documentChanges`, and
    file operations only from advertised client capabilities. Extensible capability enums
    accept well-formed vendor values while selecting only representations the server emits

@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde_json::Value;
 use wizc::api::{
-    FileDiagnostic, FileRename, Fit, Location, PrefixTypability, RetireWithRequest,
+    FileDiagnostic, FileRename, Fit, Location, PrefixTypability, RetireWithRequest, Session,
     SourcePositions, Symbol, SymbolKind, WorkspaceChange, WorkspaceEdits,
 };
 use wizc::compiler_control::{CompilerError, CompilerRequest};
@@ -291,7 +291,7 @@ pub(super) fn code_actions(
         .positions_with_request(request, &path)?
         .ok_or_else(|| request_error(request, format_args!("code action file is not open")))?;
     let actions = (|| {
-        let (start, end) = requested_offsets(request, params, &positions)?;
+        let (start, end) = requested_offsets(request, params, &positions, session, &path)?;
         admit_temporary_lsp_collection(request)?;
         let mut actions = Vec::new();
         let mut actions_capacity = 0;
@@ -479,7 +479,7 @@ pub(super) fn selected_position<'service>(
     request: &CompilerRequest,
     service: &'service Service,
     position: &LspPosition,
-) -> Result<(&'service wizc::api::Session, u32), QueryError> {
+) -> Result<(&'service Session, u32), QueryError> {
     let session = service.for_file_with_request(request, &position.path)?;
     let positions = session
         .view()
@@ -490,12 +490,19 @@ pub(super) fn selected_position<'service>(
                 format_args!("position refers to a file outside the selected session"),
             )
         })?;
-    let offset = positions.utf16_offset(position.line, position.character)?;
+    let offset = clamped_offset(
+        request,
+        &positions,
+        session,
+        &position.path,
+        position.line,
+        position.character,
+    )?;
     positions.retire_with_request(request)?;
     let offset = offset.ok_or_else(|| {
         request_error(
             request,
-            format_args!("position does not fall on a UTF-16 boundary in the document"),
+            format_args!("position is outside the document or inside a UTF-16 surrogate pair"),
         )
     })?;
     Ok((session, offset))
@@ -670,10 +677,60 @@ fn context_accepts_quickfix(request: &CompilerRequest, params: &Value) -> Result
     Ok(accepts_quickfix)
 }
 
+// LSP: a character past the line end is the line length, and the length excludes the line break.
+fn clamped_offset(
+    request: &CompilerRequest,
+    positions: &SourcePositions<'_>,
+    session: &Session,
+    path: &str,
+    line: u32,
+    character: u32,
+) -> Result<Option<u32>, QueryError> {
+    if let Some(offset) = positions.utf16_offset(line, character)? {
+        return Ok(Some(offset));
+    }
+    let Some(start) = positions.utf16_offset(line, 0)? else {
+        return Ok(None);
+    };
+    let rest = &open_source(request, session, path)?[start as usize..];
+    let mut length = rest.len();
+    for (index, byte) in rest.bytes().enumerate() {
+        request.work(1)?;
+        if byte == b'\n' {
+            length = if rest[..index].ends_with('\r') {
+                index - 1
+            } else {
+                index
+            };
+            break;
+        }
+    }
+    let end = start + length as u32;
+    let Some(line_end) = positions.utf16_at(end)? else {
+        return Ok(None);
+    };
+    Ok((character > line_end.column).then_some(end))
+}
+
+fn open_source<'session>(
+    request: &CompilerRequest,
+    session: &'session Session,
+    path: &str,
+) -> Result<&'session str, QueryError> {
+    session.source_with_request(request, path)?.ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("position refers to a file outside the selected session"),
+        )
+    })
+}
+
 fn requested_offsets(
     request: &CompilerRequest,
     params: &Value,
     positions: &SourcePositions<'_>,
+    session: &Session,
+    path: &str,
 ) -> Result<(u32, u32), QueryError> {
     let start_line = u32_at_with_request(request, params, "/range/start/line", "range.start.line")?;
     let start_character = u32_at_with_request(
@@ -689,14 +746,27 @@ fn requested_offsets(
         "/range/end/character",
         "range.end.character",
     )?;
-    let start = positions
-        .utf16_offset(start_line, start_character)?
-        .ok_or_else(|| {
-            request_error(request, format_args!("range.start is outside the document"))
-        })?;
-    let end = positions
-        .utf16_offset(end_line, end_character)?
-        .ok_or_else(|| request_error(request, format_args!("range.end is outside the document")))?;
+    let start = clamped_offset(
+        request,
+        positions,
+        session,
+        path,
+        start_line,
+        start_character,
+    )?
+    .ok_or_else(|| request_error(request, format_args!("range.start is outside the document")))?;
+    let end = match clamped_offset(request, positions, session, path, end_line, end_character)? {
+        Some(end) => Some(end),
+        // LSP: a range holding a line's break ends at the next line's start, even past the last line.
+        None if end_character == 0
+            && end_line > 0
+            && positions.utf16_offset(end_line - 1, 0)?.is_some() =>
+        {
+            Some(open_source(request, session, path)?.len() as u32)
+        }
+        None => None,
+    }
+    .ok_or_else(|| request_error(request, format_args!("range.end is outside the document")))?;
     if start > end {
         return Err(request_error(
             request,
