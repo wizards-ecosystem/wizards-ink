@@ -332,23 +332,32 @@ impl Parser<'_, '_, '_> {
 
     fn else_on_its_own_line(&mut self) -> Result<(), CompilerError> {
         let after_block = self.current_span()?.start;
+        let block_end = self.significant[self.position - 1];
         self.skip_newlines()?;
         let at_else = self.current_span()?;
+        let gap = &self.lexed.tokens[block_end + 1..self.significant[self.position]];
+        let mut commented = false;
+        for token in gap {
+            self.meter.work(1)?;
+            commented |= matches!(token.kind, T::Comment | T::DocComment);
+        }
         let mut diagnostic = self.meter.diagnostic(
             "else-on-its-own-line",
             at_else,
             format_args!("`else` continues the line its `}}` is on: write `}} else {{`"),
         )?;
-        self.meter.fixit(
-            &mut diagnostic,
-            &mut 0,
-            format_args!("bring it up to the closing brace"),
-            [(
-                Span::new(after_block, at_else.start),
-                self.meter.copy_text(" ")?,
-            )],
-            Applicability::MachineApplicable,
-        )?;
+        if !commented {
+            self.meter.fixit(
+                &mut diagnostic,
+                &mut 0,
+                format_args!("bring it up to the closing brace"),
+                [(
+                    Span::new(after_block, at_else.start),
+                    self.meter.copy_text(" ")?,
+                )],
+                Applicability::MachineApplicable,
+            )?;
+        }
         self.push_diagnostic(diagnostic)
     }
 

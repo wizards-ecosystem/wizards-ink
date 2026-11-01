@@ -266,6 +266,30 @@ fn other() {
 }
 
 #[test]
+fn an_else_on_its_own_line_is_only_joined_when_no_comment_lies_between() {
+    let fixes = |source: &str| {
+        let parsed = parse(source, &lex(source));
+        let [diagnostic] = parsed.diagnostics.as_slice() else {
+            panic!("{source:?}: {:?}", parsed.diagnostics);
+        };
+        assert_eq!(diagnostic.code, "else-on-its-own-line");
+        diagnostic.fixits.len()
+    };
+    assert_eq!(
+        fixes("fn f() {\n    if a {\n    }\n\n    else {\n    }\n}\n"),
+        1
+    );
+    assert_eq!(
+        fixes("fn f() {\n    if a {\n    } // note\n    else {\n    }\n}\n"),
+        0
+    );
+    assert_eq!(
+        fixes("fn f() {\n    if a {\n    }\n    // own\n    else {\n    }\n}\n"),
+        0
+    );
+}
+
+#[test]
 fn opaque_in_a_name_position_is_an_ordinary_keyword_name_error() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/syntax-errors/type-syntax/opaque_is_a_keyword_not_a_name-01.wzi"
