@@ -1203,6 +1203,17 @@ fn a_failed_pattern_keeps_its_names() {
 }
 
 #[test]
+fn a_diagnostic_names_a_type_parameter_as_written() {
+    let messages = checked_messages(include_str!(
+        "fixtures/embedded/programs/check/a_diagnostic_names_a_type_parameter_as_written-01.wzi"
+    ));
+    assert!(!messages.is_empty());
+    for message in messages {
+        assert!(message.contains("Beta"), "{message}");
+    }
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),

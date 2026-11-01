@@ -497,7 +497,11 @@ impl Context<'_> {
         if may_discard(ty) {
             return Ok(());
         }
-        let shown = display_prepaid_in(ty, self.world, self.budget)?;
+        let named = WithParams {
+            names: self.world,
+            params: self.names,
+        };
+        let shown = display_prepaid_in(ty, &named, self.budget)?;
         let diagnostic = shown.retire_in(self.budget, |shown| {
             let cleanup = if self.world.holds_resource_in(self.budget, ty)? {
                 ", which runs its cleanup at that point"
@@ -570,9 +574,13 @@ impl Context<'_> {
         ty: &Ty,
         span: Span,
     ) -> Result<Transferred<Diagnostic>, CompilerError> {
-        let shown = display_prepaid_in(ty, self.world, self.budget)?;
+        let named = WithParams {
+            names: self.world,
+            params: self.names,
+        };
+        let shown = display_prepaid_in(ty, &named, self.budget)?;
         let culprit = self.culprit(ty, Trait::Show)?;
-        let blamed = display_prepaid_in(&culprit, self.world, self.budget)?;
+        let blamed = display_prepaid_in(&culprit, &named, self.budget)?;
         shown.retire_in(self.budget, |shown| {
             blamed.retire_in(self.budget, |blamed| {
                 let message = if matches!(culprit, Ty::Param(_)) {
@@ -1004,7 +1012,11 @@ impl Context<'_> {
         if matches!(ty, Ty::Error | Ty::Never) {
             return Ok(None);
         }
-        let shown = display_prepaid_in(ty, self.world, self.budget)?;
+        let named = WithParams {
+            names: self.world,
+            params: self.names,
+        };
+        let shown = display_prepaid_in(ty, &named, self.budget)?;
         shown.retire_in(self.budget, |shown| {
             let wrong = match spec.kind {
                 Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)

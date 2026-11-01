@@ -600,7 +600,11 @@ impl Checker<'_> {
             let expected = if matches!(shown, Ty::Var(_) | Ty::Error) {
                 None
             } else {
-                Some(with_display_in(&shown, self.world, self.budget, |text| {
+                let named = crate::check::types::WithParams {
+                    names: self.world,
+                    params: &self.generic_names,
+                };
+                Some(with_display_in(&shown, &named, self.budget, |text| {
                     copy_text(self.budget, text)
                 })?)
             };

@@ -782,6 +782,7 @@ pub(super) enum SignatureTypeCheck {
         arg: Ty,
         wanted: Trait,
         outer: Vec<TraitSet>,
+        names: Vec<String>,
         owner: String,
         span: Span,
     },

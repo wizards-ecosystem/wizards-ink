@@ -161,6 +161,7 @@ impl World {
                     arg,
                     wanted,
                     outer,
+                    names,
                     owner,
                     span,
                 } => self.report_missing_bound(
@@ -169,6 +170,7 @@ impl World {
                         scope: TypeBoundScope {
                             module_id,
                             bounds: outer,
+                            generics: names,
                         },
                         arg,
                         wanted: *wanted,
@@ -805,9 +807,12 @@ fn prepare_signature_checks_drop<M: Materializer>(
                 prepare_bounds_drop(bounds, meter)?;
                 prepare_texts_drop(names, meter)?;
             }
-            SignatureTypeCheck::Bound { arg, outer, .. } => {
+            SignatureTypeCheck::Bound {
+                arg, outer, names, ..
+            } => {
                 prepare_ty_drop(arg, meter)?;
                 prepare_bounds_drop(outer, meter)?;
+                prepare_texts_drop(names, meter)?;
                 meter.work(1)?;
             }
         }

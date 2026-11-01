@@ -1,7 +1,7 @@
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire;
-use crate::check::types::{MAX_TYPE_NODES, Ty, display_prepaid_in};
+use crate::check::types::{MAX_TYPE_NODES, Ty};
 use crate::check::{IndexKind, NameRes};
 use crate::compiler_control::materialize::{Budget, format_text, reserve_next, reserve_vec};
 use crate::numeric::{Exact, FloatKind, IntKind};
@@ -194,8 +194,7 @@ impl Checker<'_> {
                     Ty::Error => materialize::error_type,
                     Ty::Var(_) => return self.open_operand(lhs_ty, span, operator),
                     other => {
-                        let shown =
-                            display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
+                        let shown = self.show_resolved(&other)?;
                         shown.retire_in(self.budget, |shown| {
                             self.refuse_operator(operator, &other, shown, span)
                         })?;
@@ -212,8 +211,7 @@ impl Checker<'_> {
                     return self.open_operand(lhs_ty, span, Operator::Bitwise(op.spelling()));
                 }
                 other => {
-                    let shown =
-                        display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
+                    let shown = self.show_resolved(&other)?;
                     shown.retire_in(self.budget, |shown| {
                         self.refuse_operator(Operator::Bitwise(op.spelling()), &other, shown, span)
                     })?;

@@ -2,7 +2,7 @@ use crate::ast;
 use crate::check::PatRes;
 use crate::check::infer::{CheckResult, materialize};
 use crate::check::transaction::retire;
-use crate::check::types::{EnumId, StructId, Ty, display_prepaid_in};
+use crate::check::types::{EnumId, StructId, Ty};
 use crate::check::world::TypeDef;
 use crate::compiler_control::materialize::{
     Budget, append_format, copy_text, format_text, text_eq,
@@ -373,11 +373,7 @@ impl Patterns<'_, '_> {
                     self.checker.budget,
                     &self.checker.world.enum_info(enumeration).name,
                 )?;
-                let shown = display_prepaid_in(
-                    &self.checker.resolve(&other)?,
-                    self.checker.world,
-                    self.checker.budget,
-                )?;
+                let shown = self.checker.show_resolved(&other)?;
                 shown.retire_in(self.checker.budget, |shown| {
                     self.pattern_type_error(
                         variant.span,
@@ -466,11 +462,7 @@ impl Patterns<'_, '_> {
                     self.checker.budget,
                     &self.checker.world.struct_info(structure).name,
                 )?;
-                let shown = display_prepaid_in(
-                    &self.checker.resolve(&other)?,
-                    self.checker.world,
-                    self.checker.budget,
-                )?;
+                let shown = self.checker.show_resolved(&other)?;
                 shown.retire_in(self.checker.budget, |shown| {
                     self.pattern_type_error(
                         span,

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use crate::ast::{self, PatId};
 use crate::check::PatRes;
 use crate::check::transaction::retire;
-use crate::check::types::{EnumId, StructId, Ty, display_prepaid_in};
+use crate::check::types::{EnumId, StructId, Ty};
 use crate::compiler_control::materialize::{
     Budget, append_text, copy_text, format_text, reserve_set,
 };
@@ -403,11 +403,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     ) -> CheckResult<()> {
         let budget = self.checker.budget;
         let result = (|| {
-            let shown = display_prepaid_in(
-                &self.checker.resolve(&expected)?,
-                self.checker.world,
-                budget,
-            )?;
+            let shown = self.checker.show_resolved(&expected)?;
             shown.retire_in(budget, |shown| {
                 let types = self.tuple_element_types(&elems, &expected, span, shown)?;
                 for pat in elems.iter().skip(types.len()) {

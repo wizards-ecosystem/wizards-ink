@@ -185,6 +185,7 @@ impl<'module> TypeLoweringScope<'module> {
         TypeBoundScope {
             module_id: self.module_id,
             bounds: self.bounds,
+            generics: self.generics,
         }
     }
 }
@@ -193,6 +194,7 @@ impl<'module> TypeLoweringScope<'module> {
 pub(super) struct TypeBoundScope<'bounds> {
     pub(super) module_id: ModuleId,
     pub(super) bounds: &'bounds [TraitSet],
+    pub(super) generics: &'bounds [String],
 }
 
 #[derive(Clone, Copy)]
@@ -826,7 +828,11 @@ impl World {
         if traits::holds_from_in(budget, self, scope.module_id, arg, wanted, scope.bounds)? {
             return Ok(None);
         }
-        with_display_in(arg, self, budget, |shown| {
+        let named = WithParams {
+            names: self,
+            params: scope.generics,
+        };
+        with_display_in(arg, &named, budget, |shown| {
             retire::diagnostic(
                 budget,
                 Severity::Error,
@@ -1179,6 +1185,7 @@ fn push_bound_check(
             arg: copy_ty_for_world(arg, meter)?,
             wanted,
             outer: copy_bounds_for_world(scope.bounds, meter)?,
+            names: copy_names_for_world(scope.generics, meter)?,
             owner: bootstrap::materialize::text(meter, owner)?,
             span,
         })
