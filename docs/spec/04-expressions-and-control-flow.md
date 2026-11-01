@@ -328,9 +328,13 @@ then targets are assigned left-to-right.
 == != < <= > >=
 &&
 ||
-??                        or-else (lowest; parenthesize inside arithmetic:
+??  ..  ..=               or-else and ranges (lowest; parenthesize inside arithmetic:
                           (counts[w] ?? 0) + 1)
 ```
+
+`??`, `..` and `..=` share the lowest level, and a range's right bound parses as a whole
+expression: `1 + 1..3 + 1` is `2..4`, `a ?? 1..3` is `(a ?? 1)..3`, and `1..3 == 1..3` is a type
+error, because it parses as `1..(3 == (1..3))`.
 
 Ordering comparisons chain in one direction
 ([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)):

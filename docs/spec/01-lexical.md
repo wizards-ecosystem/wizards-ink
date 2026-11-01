@@ -1,6 +1,8 @@
 # Wizzy v0.1 Spec, 1. Lexical Structure
 
-This chapter is normative for v0.1. Source files are UTF-8 text with extension `.wzi`.
+This chapter defines the lexical structure of Wizzy source: comments, hidden characters,
+identifiers, statement termination and line continuation, keywords, literals, and operators and
+punctuation. It is normative for v0.1. Source files are UTF-8 text with extension `.wzi`.
 
 ## Comments
 

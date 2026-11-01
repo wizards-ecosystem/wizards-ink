@@ -181,7 +181,7 @@ never a flattened string:
 let q = sql"SELECT * FROM users WHERE id = {id} AND org = {org}"
 // sql receives: parts ["SELECT * FROM users WHERE id = ", " AND org = ", ""]
 //               values [id, org]
-// → it emits a parameterized query. SQL injection is impossible to write.
+// In this design it emits a parameterized query, so a hole's value never becomes SQL text.
 
 let page = html"<li>{comment}</li>"      // comment is auto-escaped by the html tag
 ```

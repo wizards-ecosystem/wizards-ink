@@ -17,7 +17,9 @@ The running Wizzy program is the *guest*, and the toolchain or embedding that ru
    siblings and propagates from its `scope`
    ([chapter 11](11-concurrency.md#failure-and-cancellation)). When the panic reaches the
    root, the program ends with a stack trace and process code 1
-   ([ADR-0083](../decisions/0083-one-runtime-driver.md)). Panics are **not** catchable in
+   ([ADR-0083](../decisions/0083-one-runtime-driver.md)); a cleanup panic during an `exit`
+   request with a nonzero code keeps that code instead
+   ([FD-05 and FD-09](../design/interactions.md)). Panics are **not** catchable in
    v0.1 and are **not tracked as effects**, because a `throw`/`panics` annotation system
    would end up on nearly every function and prove nothing (see
    [brief-audit.md](../research/archive/brief-audit.md), defect 11).

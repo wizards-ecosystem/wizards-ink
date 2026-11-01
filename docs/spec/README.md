@@ -12,7 +12,7 @@ evidence by decision.
 | [03. Types](03-types.md) | Scalars, structs, enums, generics, `Option` / `Result`, collections, `Task` / `Channel`, no null |
 | [04. Expressions and control flow](04-expressions-and-control-flow.md) | `for` / `while` / `loop`, `if` as an expression, typed holes, ranges, tuples, precedence |
 | [05. Functions](05-functions.md) | UFCS, labels and defaults, closures and escape analysis, effect clauses |
-| [06. Pattern matching](06-pattern-matching.md) | `match`, exhaustiveness with witnesses, guards, or-patterns |
+| [06. Pattern matching](06-pattern-matching.md) | `match`, exhaustiveness with an example of a missing case, guards, or-patterns |
 | [07. Errors](07-errors.md) | `Result`, the `try` prefix, panics, no exceptions |
 | [08. Strings](08-strings.md) | Always-on `{}` interpolation, format specs, tagged strings (design) |
 | [09. Modules](09-modules.md) | `import`, `pub`, projects, `fn main()` |

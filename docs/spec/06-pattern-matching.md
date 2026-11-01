@@ -82,7 +82,7 @@ match n {
 ## Exhaustiveness
 
 `match` must cover every possible value of the scrutinee's type; a non-exhaustive match
-is a **compile error** that names the missing cases:
+is a **compile error** that names one missing case as an example:
 
 ```text
 error[non-exhaustive]: this match is missing cases, for example: Empty

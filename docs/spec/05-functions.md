@@ -64,12 +64,12 @@ expressions. This includes tuple and struct parameter patterns; their default su
 whole positional value before the binder destructures it:
 
 ```wzi no-parse
-fn connect(host: String, port: Int = 443, timeout: Int = 30) -> Result<Conn, Error>
-    uses net
+fn read_config(path: String, retries: Int = 3, limit: Int = 30) -> Result<Config, Error>
+    uses fs.read
 { ... }
 
-try connect("db.local")               // both defaults
-try connect("db.local", timeout: 5)   // skip the middle one by label
+try read_config("app.conf")               // both defaults
+try read_config("app.conf", limit: 5)     // skip the middle one by label
 ```
 
 ## Uniform function call syntax: there are no methods
@@ -349,13 +349,16 @@ inherits this rule rather than adding one: a spawned task captures copies, and c
 reach back into the frame that started it.
 
 That reducer pattern, where handlers take and return values and the
-runtime owns the state, is Wizzy's standard architecture for long-lived state; the
-compiler's in-place reuse makes it as fast as mutation.
+runtime owns the state, is Wizzy's standard architecture for long-lived state. The compiler
+reuses storage it finds unique in place instead of copying it. That is `tested` in
+`crates/wizc/tests/in_place.rs`: 50,000 pushes through a local, a field or an `inout` call each
+finish inside a time budget on both backends, and a value the program still shares is copied.
+No test compares this pattern's speed with mutation.
 
 ### Function types and effects
 
 A function type may carry a **row** after its result, the authority a call of it may
-exercise: `fn() -> Response uses net`. A bare `fn` type in **parameter position**, by
+exercise: `fn() -> String uses fs.read`. A bare `fn` type in **parameter position**, by
 value or `read`, is implicitly capture-polymorphic: `map`, `filter`, and `retry` accept
 authority-free and authority-using functions alike, and forward their argument's full
 capture summary. A bare `fn` type in a **struct field, an enum payload, a result, a type

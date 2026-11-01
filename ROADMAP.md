@@ -156,7 +156,7 @@ repairs keep the hole machinery inside the G-021 transaction. The other half of
 [ADR-0023](docs/decisions/0023-theory-first.md) decision 5, a prefix-typability query,
 was built in M1 as G-031 (decided 2026-09-06).
 
-**Effect rows in function types** (`fn() -> T uses net`), so an effectful function
+**Effect rows in function types** (`fn() -> T uses fs.read`), so an effectful function
 value can be stored or returned, which is the boundary of rank-1 inference. Rows are ordered by
 set inclusion, and that is the only subtyping in the language
 ([ADR-0037](docs/decisions/0037-surface-forks.md) §4). By-value and `read` parameter
