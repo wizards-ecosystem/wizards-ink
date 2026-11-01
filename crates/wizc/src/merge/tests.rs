@@ -115,3 +115,14 @@ fn a_return_type_or_generics_do_not_confuse_the_clause() {
     let ours = "fn work<T: Show>(x: T) -> Int uses io {\n    1\n}\n";
     assert_eq!(merged(base, ours, base), ours);
 }
+
+#[test]
+fn a_comment_before_the_clause_is_left_to_git() {
+    for before in [
+        "fn f() -> Int // note\n   ",
+        "fn f() -> Int\n    // note\n   ",
+    ] {
+        let side = |row: &str| format!("{before} uses {row}\n{{\n    1\n}}\n");
+        conflicted(&side("io"), &side("a, io"), &side("b, io"));
+    }
+}

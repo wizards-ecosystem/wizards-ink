@@ -174,14 +174,14 @@ fn clause_site(
         let at = signature_end(lexed, tree, item)?;
         return Some((Span::new(at, at), Vec::new()));
     };
-    if clause_has_comment(lexed, tree, clause) {
-        return None;
-    }
     let span = tree.node(clause).span;
     // Take the space before `uses` too, so removing the clause leaves no trailing space.
     let start = source[..span.start as usize]
         .rfind(|character: char| !character.is_whitespace())
         .map_or(span.start as usize, |at| at + 1) as u32;
+    if run_touches_comment(lexed, start, span.end) {
+        return None;
+    }
     Some((
         Span::new(start, span.end),
         effect_paths(source, tree, clause),
@@ -260,13 +260,12 @@ fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> 
     end
 }
 
-/// Whether a clause holds a comment, which cutting the clause out would hide from the comparison.
-fn clause_has_comment(lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) -> bool {
-    let span = tree.node(clause).span;
+/// Whether a comment lies in a clause's run or ends where it starts, so a rewrite would lose one.
+fn run_touches_comment(lexed: &Lexed, start: u32, end: u32) -> bool {
     lexed.tokens.iter().any(|token| {
         matches!(token.kind, TokenKind::Comment | TokenKind::DocComment)
-            && token.span.start >= span.start
-            && token.span.end <= span.end
+            && token.span.end >= start
+            && token.span.start < end
     })
 }
 
