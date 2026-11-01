@@ -102,10 +102,12 @@ impl OwnershipFlow {
             _ => None,
         };
         let restored: Vec<_> = match op {
-            Op::Call(_, _, _, _, table) => program.writebacks[table as usize]
+            Op::Call(_, _, _, _, writebacks) => program.writebacks[writebacks as usize]
                 .iter()
-                .filter_map(|wb| match wb.source.place.root {
-                    Root::Local(reg) if program.paths[wb.source.place.path as usize].is_empty() => {
+                .filter_map(|writeback| match writeback.source.place.root {
+                    Root::Local(reg)
+                        if program.paths[writeback.source.place.path as usize].is_empty() =>
+                    {
                         Some((reg, state[reg as usize]))
                     }
                     _ => None,
@@ -139,9 +141,9 @@ impl OwnershipFlow {
 
 #[derive(Clone, Copy)]
 pub(super) struct Acquisition {
-    pub pc: usize,
-    pub reg: Reg,
-    pub binding: bool,
+    pub(super) pc: usize,
+    pub(super) reg: Reg,
+    pub(super) binding: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -215,7 +217,8 @@ pub(super) fn optimize(program: &mut Program) {
         optimize_body(
             body,
             tables,
-            (fns, dictionary_calls),
+            fns,
+            dictionary_calls,
             load_classes,
             &borrowable,
         );
@@ -360,7 +363,7 @@ fn strengthen_inout_seating(program: &mut Program) {
         #[cfg(debug_assertions)]
         if let Op::Call(_, _, _, _, before) = program.bodies[body].code[pc] {
             assert!(
-                invariants::seating(&program.writebacks[before as usize], &entries),
+                invariants::is_safe_seating(&program.writebacks[before as usize], &entries),
                 "inout seating relation"
             );
         }
@@ -400,11 +403,11 @@ fn copy_load_classes(program: &Program, body: &Body) -> Vec<OwnershipClass> {
 fn optimize_body(
     body: &mut Body,
     tables: Tables<'_>,
-    named_calls: (&[BodyId], &[DictionaryCallDecl]),
+    fns: &[BodyId],
+    dictionary_calls: &[DictionaryCallDecl],
     load_classes: &[OwnershipClass],
     borrowable: &[Vec<bool>],
 ) {
-    let (fns, dictionary_calls) = named_calls;
     let unwound = plan_owned_registers(tables, body);
     let flows = body_flows(body, tables);
     let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
@@ -456,7 +459,7 @@ fn strengthen_copies(
         *op = strengthen_copy(*op, &live_out[pc], &retained);
         #[cfg(debug_assertions)]
         assert!(
-            invariants::rewrite(before, *op),
+            invariants::is_safe_rewrite(before, *op),
             "ownership strengthening relation"
         );
     }

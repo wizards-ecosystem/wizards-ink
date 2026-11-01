@@ -91,16 +91,16 @@ impl FailureMetadata {
             if cleanup[pc] {
                 self.boundary(pc, FailureSiteKind::Cleanup, body);
             }
-            if resource_limit(program, op) {
+            if can_reach_resource_limit(program, op) {
                 self.boundary(pc, FailureSiteKind::ResourceLimit, body);
             }
-            if host_error(program, op) {
+            if can_raise_host_error(program, op) {
                 self.boundary(pc, FailureSiteKind::HostError, body);
             }
             let assertion_signal = self.instructions[pc]
                 .iter()
                 .any(|probe| self.sites[probe.site.0 as usize].kind == FailureSiteKind::Assertion);
-            if panic_boundary(op) && !assertion_signal {
+            if is_panic_boundary(op) && !assertion_signal {
                 let site = self.source(FailureSiteKind::Panic, body.module, body.spans[pc]);
                 self.instructions[pc].push(FailureProbe {
                     site,
@@ -158,14 +158,14 @@ impl Program {
     }
 }
 
-pub(in crate::vm) fn host_error(program: &Program, op: Op) -> bool {
+pub(in crate::vm) fn can_raise_host_error(program: &Program, op: Op) -> bool {
     matches!(op, Op::Call(_, Callee::Value(_), ..))
         || matches!(op, Op::Call(_, callee, ..) if matches!(program.resolve_callee(callee), Callee::Builtin(id)
         if matches!(program.builtins[id.0 as usize].kind,
         Builtin::FsReadText | Builtin::FsWriteText | Builtin::FsReadBytes | Builtin::FsWriteBytes | Builtin::FsListDir | Builtin::IoReadLine | Builtin::Print | Builtin::IoEprint)))
 }
 
-pub(in crate::vm) fn resource_limit(program: &Program, op: Op) -> bool {
+pub(in crate::vm) fn can_reach_resource_limit(program: &Program, op: Op) -> bool {
     matches!(op, Op::Spawn(..))
         || matches!(op, Op::Call(_, callee, ..)
             if matches!(program.resolve_callee(callee), Callee::Fn(_) | Callee::Value(_)))
@@ -187,7 +187,7 @@ pub(in crate::vm) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<b
     boundaries
 }
 
-pub(in crate::vm) fn panic_boundary(op: Op) -> bool {
+pub(in crate::vm) fn is_panic_boundary(op: Op) -> bool {
     matches!(
         op,
         Op::Panic(..)
@@ -229,9 +229,9 @@ fn cleans_up_at(program: &Program, body: &Body, pc: usize) -> bool {
     match body.code[pc] {
         Op::Cleanup(_, plan) => nonempty(plan),
         Op::MapLit(_, _, _, cleanup_displaced) => cleanup_displaced,
-        Op::Call(_, _, _, _, table) => {
+        Op::Call(_, _, _, _, writebacks) => {
             body.result_ownership[pc] == OwnershipClass::Linear
-                || program.writebacks[table as usize].iter().any(|entry| {
+                || program.writebacks[writebacks as usize].iter().any(|entry| {
                     entry.ownership == OwnershipClass::Linear || nonempty(entry.return_plan)
                 })
         }

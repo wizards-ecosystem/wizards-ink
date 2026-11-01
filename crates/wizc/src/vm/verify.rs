@@ -15,8 +15,8 @@ use crate::vm::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
     FailureOrigin, FailureProbe, FailureProbePhase as Phase, FailureSiteKind as Kind, Mode, Op,
     OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Writeback,
-    binary, cleanup_boundaries, host_error, local_operand, operand, panic_boundary, resource_limit,
-    unary,
+    binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
+    local_operand, operand, unary,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -206,7 +206,7 @@ impl BodyVerifier<'_> {
             CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => (CaptureStorage::Cell, root),
             CaptureSrc::Snapshot(source) => {
                 self.site.require(
-                    source.empty() && matches!(source.mode, Mode::Copy | Mode::Move),
+                    source.has_empty_path() && matches!(source.mode, Mode::Copy | Mode::Move),
                     "a snapshot uses an empty place and copy or move mode",
                 )?;
                 (CaptureStorage::Snapshot, source.place.root)
@@ -360,12 +360,12 @@ impl BodyVerifier<'_> {
                 },
             ) => matches!(op, Op::JumpIfTrue(..)),
             (Kind::Assertion | Kind::Panic, Phase::Signal) => matches!(op, Op::Panic(..)),
-            (Kind::Panic, Phase::Boundary) => panic_boundary(op) && !matches!(op, Op::Panic(..)),
-            (Kind::HostError, Phase::Boundary) => host_error(self.program, op),
+            (Kind::Panic, Phase::Boundary) => is_panic_boundary(op) && !matches!(op, Op::Panic(..)),
+            (Kind::HostError, Phase::Boundary) => can_raise_host_error(self.program, op),
             (Kind::Cleanup, Phase::Boundary) => {
                 self.cleanup_probe_reaches_boundary(metadata, cleanup, pc, probe)
             }
-            (Kind::ResourceLimit, Phase::Boundary) => resource_limit(self.program, op),
+            (Kind::ResourceLimit, Phase::Boundary) => can_reach_resource_limit(self.program, op),
             (Kind::Cancellation | Kind::ChildTaskFailure, Phase::Boundary) => true,
             _ => false,
         };
@@ -420,11 +420,14 @@ impl BodyVerifier<'_> {
         }
         for (kind, expected) in [
             (Kind::Cleanup, cleanup[pc]),
-            (Kind::ResourceLimit, resource_limit(self.program, op)),
-            (Kind::HostError, host_error(self.program, op)),
+            (
+                Kind::ResourceLimit,
+                can_reach_resource_limit(self.program, op),
+            ),
+            (Kind::HostError, can_raise_host_error(self.program, op)),
             (
                 Kind::Panic,
-                panic_boundary(op)
+                is_panic_boundary(op)
                     && !probes
                         .iter()
                         .any(|probe| probe_kind(metadata, *probe) == Kind::Assertion),
@@ -554,7 +557,7 @@ impl BodyVerifier<'_> {
 
     fn op(&self, op: Op) -> Result<(), ExecutionError> {
         self.site.require(
-            op.operand_domain(),
+            op.uses_operand_domain(),
             "an instruction uses its declared operand domain",
         )?;
         match op {

@@ -118,7 +118,7 @@ impl Ledger {
             .expect("owned matrix payload");
     }
 
-    pub(crate) fn truncate(&mut self, bytes: usize) {
+    pub(in crate::vm) fn truncate(&mut self, bytes: usize) {
         assert!(
             bytes <= self.usage.report_bytes,
             "a truncation within the admitted report"
@@ -487,14 +487,6 @@ pub(super) fn owned<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
         .ok_or(AggregateReason::ReportBytes)
 }
 
-pub(super) fn world_extra(world: &SimulationWorld) -> Result<usize, AggregateReason> {
-    extra(world)
-}
-
-pub(super) fn target_extra(target: &HostOccurrence) -> Result<usize, AggregateReason> {
-    extra(target)
-}
-
 pub(super) fn strings_extra(values: &[String]) -> Result<usize, AggregateReason> {
     let mut weight = Weight::default();
     weight.elements::<String>(values.len())?;
@@ -594,7 +586,7 @@ pub(super) fn changed_paths<'before, V: PartialEq>(
     })
 }
 
-fn extra<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
+pub(super) fn extra<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
     let mut weight = Weight::default();
     value.extra(&mut weight)?;
     Ok(weight.0)

@@ -167,7 +167,7 @@ impl SimulationWorld {
         let mut invalid_file: Option<(PathView<'_>, bool)> = None;
         for file in self.files.keys() {
             let file = PathView::new(file);
-            let is_directory = self
+            let directory = self
                 .directories
                 .iter()
                 .any(|path| file.equals(PathView::new(path)));
@@ -176,11 +176,11 @@ impl SimulationWorld {
                 .keys()
                 .chain(self.directories.iter())
                 .any(|path| PathView::new(path).child_of(file));
-            if (is_directory || contains_path)
+            if (directory || contains_path)
                 && invalid_file
                     .is_none_or(|(previous, _)| file.bytes().cmp(previous.bytes()).is_lt())
             {
-                invalid_file = Some((file, is_directory));
+                invalid_file = Some((file, directory));
             }
         }
         if let Some((file, is_directory)) = invalid_file {
@@ -530,34 +530,28 @@ struct CaseParts {
     target: Option<crate::runtime::HostOccurrence>,
 }
 
-struct CaseOutcome {
-    report: Option<CaseReport>,
-    facts: Option<CaseFacts>,
-    bytes: usize,
-    stop: Option<(AggregateReason, AggregatePhase)>,
+enum CaseOutcome {
+    Complete(Box<CaseReport>),
+    Stopped {
+        facts: Option<Box<CaseFacts>>,
+        bytes: usize,
+        reason: AggregateReason,
+        phase: AggregatePhase,
+    },
 }
 
 impl CaseOutcome {
-    fn complete(report: CaseReport) -> Self {
-        Self {
-            report: Some(report),
-            facts: None,
-            bytes: 0,
-            stop: None,
-        }
-    }
-
     fn stopped(
         facts: Option<CaseFacts>,
         bytes: usize,
         reason: AggregateReason,
         phase: AggregatePhase,
     ) -> Self {
-        Self {
-            report: None,
-            facts,
+        Self::Stopped {
+            facts: facts.map(Box::new),
             bytes,
-            stop: Some((reason, phase)),
+            reason,
+            phase,
         }
     }
 }
@@ -620,8 +614,8 @@ pub(super) fn run_with_ledger(
         }
     };
     let original_world_bytes =
-        bounds::world_extra(request.world).map_err(|reason| reason.code().to_string())?;
-    let world_bytes = bounds::world_extra(&world).map_err(|reason| reason.code().to_string())?;
+        bounds::extra(request.world).map_err(|reason| reason.code().to_string())?;
+    let world_bytes = bounds::extra(&world).map_err(|reason| reason.code().to_string())?;
     if world_bytes < original_world_bytes {
         ledger.release(original_world_bytes - world_bytes);
     }
@@ -635,21 +629,17 @@ pub(super) fn run_with_ledger(
         None,
         ledger,
     )? {
-        CaseOutcome {
-            report: Some(baseline),
-            ..
-        } => baseline,
-        CaseOutcome {
-            report: None,
+        CaseOutcome::Complete(baseline) => *baseline,
+        CaseOutcome::Stopped {
             facts,
             bytes,
-            stop: Some((reason, phase)),
+            reason,
+            phase,
         } => {
             retain_interrupted(ledger, start, bytes);
-            let stop = Stop::before_targets(facts, reason, phase);
+            let stop = Stop::before_targets(facts.map(|facts| *facts), reason, phase);
             return Ok(stopped(None, ledger, request, stop));
         }
-        _ => unreachable!("matrix case has one outcome"),
     };
     let mut report = MatrixReport {
         seed: request.seed,
@@ -796,7 +786,7 @@ fn admit_world(
     test_name: Option<&str>,
     ledger: &mut bounds::Ledger,
 ) -> Result<(), AggregateReason> {
-    let extra = bounds::world_extra(world)?;
+    let extra = bounds::extra(world)?;
     let outer = test_name
         .map_or(Some(0), |name| {
             (std::mem::size_of::<super::TestMatrix>() - std::mem::size_of::<MatrixReport>())
@@ -911,7 +901,7 @@ fn run_case(
             ));
         }
     };
-    Ok(CaseOutcome::complete(CaseReport {
+    Ok(CaseOutcome::Complete(Box::new(CaseReport {
         complete: parts.incomplete_reasons.is_empty(),
         incomplete_reasons: parts.incomplete_reasons,
         target: parts.target,
@@ -921,7 +911,7 @@ fn run_case(
         publication_assessment: parts.publication_assessment,
         execution_replay_complete: parts.execution_replay_complete,
         uncovered: false,
-    }))
+    })))
 }
 
 fn retain_interrupted(ledger: &mut bounds::Ledger, start: usize, bytes: usize) {
@@ -967,34 +957,30 @@ fn run_fault_cases(
             ..request
         };
         match run_case(subject, case_request, Some(target), ledger)? {
-            CaseOutcome {
-                report: Some(mut case),
-                ..
-            } => {
+            CaseOutcome::Complete(mut case) => {
                 ledger.usage.completed_cases = ledger
                     .usage
                     .completed_cases
                     .checked_add(1)
                     .expect("bounded completed pairs");
                 case.uncovered = uncovered(&report.baseline.facts, &case);
-                report.cases.push(case);
+                report.cases.push(*case);
             }
-            CaseOutcome {
-                report: None,
+            CaseOutcome::Stopped {
                 facts,
                 bytes,
-                stop: Some((reason, phase)),
+                reason,
+                phase,
             } => {
                 retain_interrupted(ledger, start, bytes);
                 return Ok(Some(Stop {
-                    interrupted: facts,
+                    interrupted: facts.map(|facts| *facts),
                     target: target_identity,
                     reason,
                     phase,
                     known_targets,
                 }));
             }
-            _ => unreachable!("matrix case has one outcome"),
         }
     }
     Ok(None)
@@ -1070,7 +1056,7 @@ fn case_parts(
     ledger: &mut bounds::Ledger,
 ) -> Result<CaseParts, AggregateReason> {
     if let Some(target) = target {
-        ledger.admit(bounds::target_extra(target)?)?;
+        ledger.admit(bounds::extra(target)?)?;
     }
     if let Some(divergence) = divergence {
         ledger.admit(divergence.len())?;

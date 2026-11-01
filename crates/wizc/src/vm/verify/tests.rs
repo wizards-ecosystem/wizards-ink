@@ -845,7 +845,7 @@ fn direct_writebacks_equal_the_declared_inout_set() {
 fn operand_domains_accept_actual_places_and_reject_invalid_modes() {
     let copy = Operand::local(0, Mode::Copy);
     for valid in [Op::Assign(0, copy), Op::Some(0, copy), Op::Load(0, copy)] {
-        assert!(valid.operand_domain());
+        assert!(valid.uses_operand_domain());
     }
     let borrowed = Operand::local(0, Mode::Borrow);
     let projected = Operand {
@@ -855,7 +855,7 @@ fn operand_domains_accept_actual_places_and_reject_invalid_modes() {
         },
         ..copy
     };
-    assert!(Op::Load(0, projected).operand_domain());
+    assert!(Op::Load(0, projected).uses_operand_domain());
     let capture = Operand::new(Root::Capture(0), Mode::Copy);
     for invalid in [
         Op::Assign(0, borrowed),

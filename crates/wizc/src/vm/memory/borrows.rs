@@ -6,7 +6,7 @@ use crate::vm::code::{
 use crate::vm::memory::invariants;
 
 use super::Tables;
-use super::liveness::{Flow, body_flows, use_path, use_root};
+use super::liveness::{Flow, body_flows, push_path, push_root};
 use super::releases::{consumes, in_range};
 
 pub(super) struct CallBorrows<'pass> {
@@ -47,11 +47,11 @@ impl CallBorrows<'_> {
                 target @ (Callee::Fn(_) | Callee::Dictionary(_)),
                 start,
                 count,
-                plan,
+                writebacks,
             ) = op
             {
                 let window = (start, count);
-                return self.call_borrows(pc, target, window, plan, owner, value);
+                return self.call_borrows(pc, target, window, writebacks, owner, value);
             }
             if matches!(
                 op,
@@ -96,7 +96,7 @@ impl CallBorrows<'_> {
         pc: usize,
         target: Callee,
         (start, count): (Reg, u32),
-        plan: u32,
+        writebacks: u32,
         owner: Reg,
         value: Reg,
     ) -> bool {
@@ -116,13 +116,13 @@ impl CallBorrows<'_> {
             && self.borrowable[self.fns[callee.0 as usize].0 as usize][(value - start) as usize]
             && !in_range(owner, start, count)
             && !self.live_out[pc][value as usize]
-            && !self.writebacks[plan as usize]
+            && !self.writebacks[writebacks as usize]
                 .iter()
                 .any(|writeback| start + writeback.param == value)
     }
 }
 
-// A trapping instruction hands these to its plan, however dead normal flow makes them look.
+/// A trapping instruction hands these to its plan, however dead normal flow makes them look.
 pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> {
     let Tables {
         paths,
@@ -135,7 +135,7 @@ pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> 
         .code
         .iter()
         .filter_map(|op| match *op {
-            Op::Call(_, _, _, _, table) => Some(table),
+            Op::Call(_, _, _, _, writebacks) => Some(writebacks),
             _ => None,
         })
         .flat_map(|table| {
@@ -154,8 +154,8 @@ pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> 
             let mut regs: Vec<_> = plan.entries.iter().map(|drop| drop.slot).collect();
             regs.extend(plan.retiring);
             for vacancy in &plan.vacancies {
-                use_root(&mut regs, vacancy.root);
-                use_path(&mut regs, &paths[vacancy.path as usize]);
+                push_root(&mut regs, vacancy.root);
+                push_path(&mut regs, &paths[vacancy.path as usize]);
             }
             regs
         })
@@ -184,7 +184,7 @@ pub(super) fn borrow_call_arguments(
             body.code[load] = borrowing_load(value, owner);
             #[cfg(debug_assertions)]
             assert!(
-                invariants::rewrite(before, body.code[load]),
+                invariants::is_safe_rewrite(before, body.code[load]),
                 "argument borrowing relation"
             );
         }
@@ -218,7 +218,7 @@ pub(super) fn borrow_projection_bases(body: &mut Body, tables: Tables<'_>, live_
                 body.code[load] = borrowing_load(value, owner);
                 #[cfg(debug_assertions)]
                 assert!(
-                    invariants::rewrite(before, body.code[load]),
+                    invariants::is_safe_rewrite(before, body.code[load]),
                     "projection borrowing relation"
                 );
             }

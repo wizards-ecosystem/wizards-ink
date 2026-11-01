@@ -5,42 +5,46 @@ use crate::vm::code::{
 };
 
 pub(super) struct BeforeInsertion<'code> {
-    pub code: &'code [Op],
-    pub spans: &'code [Span],
-    pub scalars: &'code [Option<ScalarType>],
-    pub ownership: &'code [OwnershipClass],
-    pub unwind: &'code [u32],
-    pub probes: Option<&'code [Vec<FailureProbe>]>,
+    pub(super) code: &'code [Op],
+    pub(super) spans: &'code [Span],
+    pub(super) scalars: &'code [Option<ScalarType>],
+    pub(super) ownership: &'code [OwnershipClass],
+    pub(super) unwind: &'code [u32],
+    pub(super) probes: Option<&'code [Vec<FailureProbe>]>,
 }
 
-pub(super) fn rewrite(before: Op, after: Op) -> bool {
+pub(super) fn is_safe_rewrite(before: Op, after: Op) -> bool {
     if same(before, after) {
         return true;
     }
     match (before, after) {
         (Op::Assign(a, old), Op::Assign(b, new))
         | (Op::ReadPath(a, old), Op::ReadPath(b, new))
-        | (Op::Some(a, old), Op::Some(b, new)) => a == b && mode(old, new, false),
-        (Op::Load(a, old), Op::Load(b, new)) => a == b && mode(old, new, true),
+        | (Op::Some(a, old), Op::Some(b, new)) => a == b && is_safe_mode(old, new, false),
+        (Op::Load(a, old), Op::Load(b, new)) => a == b && is_safe_mode(old, new, true),
         (Op::Store(a, old), Op::Store(b, new)) | (Op::WritePath(a, old), Op::WritePath(b, new)) => {
-            a == b && mode(old, new, false)
+            a == b && is_safe_mode(old, new, false)
         }
         _ => false,
     }
 }
 
-pub(super) fn seating(before: &[Writeback], after: &[Writeback]) -> bool {
+pub(super) fn is_safe_seating(before: &[Writeback], after: &[Writeback]) -> bool {
     before.len() == after.len()
         && before.iter().zip(after).all(|(old, new)| {
             old.param == new.param
                 && old.ownership == new.ownership
                 && old.span == new.span
                 && old.return_plan == new.return_plan
-                && mode(old.source, new.source, false)
+                && is_safe_mode(old.source, new.source, false)
         })
 }
 
-pub(super) fn insertion(body: &Body, before: &BeforeInsertion<'_>, mapping: &[u32]) -> bool {
+pub(super) fn is_safe_insertion(
+    body: &Body,
+    before: &BeforeInsertion<'_>,
+    mapping: &[u32],
+) -> bool {
     let length = before.code.len();
     if length != mapping.len()
         || before.spans.len() != length
@@ -134,7 +138,7 @@ fn same(before: Op, after: Op) -> bool {
     }
 }
 
-fn mode(before: Operand, after: Operand, borrow: bool) -> bool {
+fn is_safe_mode(before: Operand, after: Operand, borrow: bool) -> bool {
     before.place == after.place
         && (before.mode == after.mode
             || before.mode == OperandMode::Copy

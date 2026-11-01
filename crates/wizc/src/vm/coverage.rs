@@ -298,7 +298,7 @@ impl Collector {
         }
     }
 
-    pub(crate) fn observe(
+    pub(super) fn observe(
         &mut self,
         anchor: CodeAnchor,
         category: FailureSiteKind,
@@ -898,19 +898,19 @@ fn homes(program: &Program) -> Vec<Option<Home>> {
                     .and_then(std::collections::VecDeque::pop_front)
             })
             .collect();
-        let sites = |body: &Body| {
-            body.failure_metadata
-                .as_ref()
-                .map_or(&[][..], |metadata| metadata.sites.as_slice())
-                .to_vec()
-        };
         homes[copy.0 as usize] = Some(Home {
             body: general.0,
             pcs,
-            sites: pair_sites(&sites(from), &sites(to)),
+            sites: pair_sites(declared_sites(from), declared_sites(to)),
         });
     }
     homes
+}
+
+fn declared_sites(body: &Body) -> &[FailureSite] {
+    body.failure_metadata
+        .as_ref()
+        .map_or(&[], |metadata| metadata.sites.as_slice())
 }
 
 /// A Copy site takes the first unclaimed general site of its kind and origin, else shares the first.

@@ -41,23 +41,35 @@ fn ownership_modes_can_strengthen_without_changing_source_places_or_values() {
         Op::Some,
     ] {
         let before = constructor(1, operand(OperandMode::Copy));
-        assert!(rewrite(before, constructor(1, operand(OperandMode::Move))));
-        assert!(!rewrite(constructor(1, operand(OperandMode::Move)), before));
-        assert!(!rewrite(before, constructor(0, operand(OperandMode::Move))));
-        assert!(!rewrite(
+        assert!(is_safe_rewrite(
+            before,
+            constructor(1, operand(OperandMode::Move))
+        ));
+        assert!(!is_safe_rewrite(
+            constructor(1, operand(OperandMode::Move)),
+            before
+        ));
+        assert!(!is_safe_rewrite(
+            before,
+            constructor(0, operand(OperandMode::Move))
+        ));
+        assert!(!is_safe_rewrite(
             before,
             constructor(1, Operand::local(1, OperandMode::Move))
         ));
     }
-    assert!(rewrite(
+    assert!(is_safe_rewrite(
         Op::Load(1, operand(OperandMode::Copy)),
         Op::Load(1, operand(OperandMode::Borrow))
     ));
-    assert!(!rewrite(Op::Int(0, 1), Op::Int(0, 2)));
-    assert!(!rewrite(Op::Float(0, 0.0), Op::Float(0, -0.0)));
+    assert!(!is_safe_rewrite(Op::Int(0, 1), Op::Int(0, 2)));
+    assert!(!is_safe_rewrite(Op::Float(0, 0.0), Op::Float(0, -0.0)));
     let nan = f64::from_bits(0x7ff8_0000_0000_0011);
-    assert!(rewrite(Op::Float(0, nan), Op::Float(0, nan)));
-    assert!(!rewrite(Op::JumpIfFalse(0, 2), Op::JumpIfTrue(0, 2)));
+    assert!(is_safe_rewrite(Op::Float(0, nan), Op::Float(0, nan)));
+    assert!(!is_safe_rewrite(
+        Op::JumpIfFalse(0, 2),
+        Op::JumpIfTrue(0, 2)
+    ));
 }
 
 #[test]
@@ -71,7 +83,7 @@ fn seating_retains_parameter_place_and_failure_delivery_facts() {
     };
     let mut after = before;
     after.source.mode = OperandMode::Move;
-    assert!(seating(&[before], &[after]));
+    assert!(is_safe_seating(&[before], &[after]));
     for mutation in 0..5 {
         let mut wrong = after;
         match mutation {
@@ -81,9 +93,9 @@ fn seating_retains_parameter_place_and_failure_delivery_facts() {
             3 => wrong.span.end = 4,
             _ => wrong.return_plan = 3,
         }
-        assert!(!seating(&[before], &[wrong]), "mutation {mutation}");
+        assert!(!is_safe_seating(&[before], &[wrong]), "mutation {mutation}");
     }
-    assert!(!seating(&[after], &[before]));
+    assert!(!is_safe_seating(&[after], &[before]));
 }
 
 #[test]
@@ -104,7 +116,7 @@ fn insertion_retains_original_instructions_and_uses_actual_continuation_plans() 
         Op::Return(1),
     ]);
     after.unwind = vec![1, 2, 2, 3];
-    assert!(insertion(&after, &snapshot(), &[0, 2, 3]));
+    assert!(is_safe_insertion(&after, &snapshot(), &[0, 2, 3]));
     for mutation in 0..5 {
         let mut wrong = body(after.code.clone());
         wrong.unwind.clone_from(&after.unwind);
@@ -116,11 +128,11 @@ fn insertion_retains_original_instructions_and_uses_actual_continuation_plans() 
             _ => wrong.spans[2].end = 1,
         }
         assert!(
-            !insertion(&wrong, &snapshot(), &[0, 2, 3]),
+            !is_safe_insertion(&wrong, &snapshot(), &[0, 2, 3]),
             "mutation {mutation}"
         );
     }
-    assert!(!insertion(&after, &snapshot(), &[0, 3, 2]));
+    assert!(!is_safe_insertion(&after, &snapshot(), &[0, 3, 2]));
 }
 
 #[test]
@@ -148,7 +160,7 @@ fn relocated_edges_preserve_logical_branch_destinations() {
         Op::Release(1),
         Op::Jump(4),
     ]);
-    assert!(insertion(&after, &snapshot(), &[0, 1, 2, 4]));
+    assert!(is_safe_insertion(&after, &snapshot(), &[0, 1, 2, 4]));
     after.code[6] = Op::Jump(2);
-    assert!(!insertion(&after, &snapshot(), &[0, 1, 2, 4]));
+    assert!(!is_safe_insertion(&after, &snapshot(), &[0, 1, 2, 4]));
 }

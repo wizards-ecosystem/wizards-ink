@@ -191,11 +191,13 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
     let old_unwind = std::mem::take(&mut body.unwind);
     debug_assert_eq!(old_code.len(), old_spans.len());
     debug_assert_eq!(old_code.len(), old_scalar_results.len());
+    debug_assert_eq!(old_code.len(), old_result_ownership.len());
     debug_assert_eq!(old_code.len(), old_unwind.len());
     let continuation = |pc: usize| old_failures.as_ref().map(|original| &original[pc][..]);
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
     body.scalar_results.reserve(end as usize);
+    body.result_ownership.reserve(end as usize);
     body.unwind.reserve(end as usize);
     for (pc, (op, span)) in old_code
         .iter()
@@ -246,11 +248,12 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
     debug_assert_eq!(body.code.len(), body.scalar_results.len());
+    debug_assert_eq!(body.code.len(), body.result_ownership.len());
     debug_assert_eq!(body.code.len(), body.unwind.len());
     debug_assert_eq!(body.code.len(), end as usize);
     #[cfg(debug_assertions)]
     assert!(
-        invariants::insertion(
+        invariants::is_safe_insertion(
             body,
             &invariants::BeforeInsertion {
                 code: &old_code,

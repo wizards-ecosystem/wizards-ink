@@ -85,27 +85,15 @@ pub fn run_main_on(
 ) -> crate::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
         driver.finish();
-        return crate::interp::RunOutcome {
-            code: 1,
-            entry_error: None,
-            failure_detail: None,
-            configuration_error: None,
-            failure: Some(format!("error: {error}")),
-        };
+        return launch_failure(format!("error: {error}"));
     }
     let entry = checked.entry;
     let Some(main) = checked.main_entry() else {
         driver.finish();
-        return crate::interp::RunOutcome {
-            code: 1,
-            entry_error: None,
-            failure_detail: None,
-            configuration_error: None,
-            failure: Some(format!(
-                "error: `{}` has no `fn main()`",
-                units[entry.0 as usize - crate::check::world::STD_MODULES].path
-            )),
-        };
+        return launch_failure(format!(
+            "error: `{}` has no `fn main()`",
+            units[entry.0 as usize - crate::check::world::STD_MODULES].path
+        ));
     };
     let compiled;
     let program = match native {
@@ -120,13 +108,7 @@ pub fn run_main_on(
             }
             Err(error) => {
                 driver.finish();
-                return crate::interp::RunOutcome {
-                    code: 1,
-                    entry_error: None,
-                    failure_detail: None,
-                    configuration_error: None,
-                    failure: Some(format!("error: {error}")),
-                };
+                return launch_failure(format!("error: {error}"));
             }
         },
     };
@@ -147,14 +129,18 @@ pub fn run_main_on(
                 crate::interp::ExecutionError::Configuration(error) => {
                     crate::interp::RunOutcome::configuration_refusal(error)
                 }
-                error => crate::interp::RunOutcome {
-                    code: 1,
-                    entry_error: None,
-                    failure: Some(format!("error: {error}")),
-                    failure_detail: None,
-                    configuration_error: None,
-                },
+                error => launch_failure(format!("error: {error}")),
             }
         }
+    }
+}
+
+fn launch_failure(failure: String) -> crate::interp::RunOutcome {
+    crate::interp::RunOutcome {
+        code: 1,
+        entry_error: None,
+        failure_detail: None,
+        configuration_error: None,
+        failure: Some(failure),
     }
 }

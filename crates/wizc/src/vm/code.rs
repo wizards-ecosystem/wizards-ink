@@ -93,7 +93,9 @@ pub use failures::{
     FailureMetadata, FailureOrigin, FailureProbe, FailureProbePhase, FailureSite, FailureSiteId,
     FailureSiteKind,
 };
-pub(super) use failures::{cleanup_boundaries, host_error, panic_boundary, resource_limit};
+pub(super) use failures::{
+    can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
+};
 pub(crate) use {binary, constant, local_operand, local_place, operand, unary};
 
 use std::sync::Arc;
@@ -178,12 +180,12 @@ impl Operand {
         Self::new(Root::Local(reg), mode)
     }
 
-    pub(super) fn empty(self) -> bool {
+    pub(super) fn has_empty_path(self) -> bool {
         self.place.path == 0
     }
 
-    pub(super) fn local_value(self) -> bool {
-        self.empty()
+    pub(super) fn is_local_value(self) -> bool {
+        self.has_empty_path()
             && matches!(self.place.root, Root::Local(_))
             && matches!(self.mode, Mode::Copy | Mode::Move)
     }
@@ -267,19 +269,19 @@ impl CleanupPlan {
 
     pub(crate) const fn scope(entries: Vec<CleanupDrop>) -> Self {
         Self {
-            retiring: None,
             vacancies: Vec::new(),
             entries,
             kind: PlanKind::Scope,
+            retiring: None,
         }
     }
 
     pub(super) const fn pending_call(entries: Vec<CleanupDrop>, resume: u32) -> Self {
         Self {
-            retiring: None,
             vacancies: Vec::new(),
             entries,
             kind: PlanKind::PendingCall { resume },
+            retiring: None,
         }
     }
 }
@@ -389,9 +391,9 @@ pub enum Op {
     /// `dst`, body, index into the capture table.
     Closure(Reg, BodyId, u32),
 
-    /// `dst`, base register, index into the path table; a missing map key reads as `None`.
+    /// `dst`, source operand; a missing map key reads as `None`.
     ReadPath(Reg, Operand),
-    /// Root, path, value: rewrites the binding through the path.
+    /// Target place, value: rewrites the binding through the path.
     WritePath(Place, Operand),
     /// Root, target path, tuple, source path: moves one tuple-assignment leaf, leaving a hole.
     TupleWrite(Root, u32, Reg, u32, OwnershipClass),
@@ -432,18 +434,18 @@ pub enum Op {
 }
 
 impl Op {
-    pub(super) fn operand_domain(self) -> bool {
+    pub(super) fn uses_operand_domain(self) -> bool {
         match self {
             Self::Assign(_, source) | Self::Some(_, source) | Self::IterElem(_, source, _) => {
-                source.local_value()
+                source.is_local_value()
             }
-            Self::Decompose(_, source, _) => source.empty() && source.mode == Mode::Move,
+            Self::Decompose(_, source, _) => source.has_empty_path() && source.mode == Mode::Move,
             Self::ReadPath(_, source) => {
                 matches!(source.place.root, Root::Local(_))
                     && matches!(source.mode, Mode::Copy | Mode::Move)
             }
-            Self::Store(target, source) => target.path == 0 && source.local_value(),
-            Self::WritePath(_, source) => source.local_value(),
+            Self::Store(target, source) => target.path == 0 && source.is_local_value(),
+            Self::WritePath(_, source) => source.is_local_value(),
             _ => true,
         }
     }
@@ -678,7 +680,7 @@ pub struct Program {
     pub(crate) captures: Vec<Vec<CaptureSrc>>,
     pub(crate) writebacks: Vec<Vec<Writeback>>,
     pub(crate) cleanups: Vec<CleanupPlan>,
-    /// Closure site â†’ body, so calling a closure value finds its code.
+    /// Closure site to body, so calling a closure value finds its code.
     pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     pub(crate) checked_identity: Option<Arc<()>>,
     #[cfg(not(target_family = "wasm"))]

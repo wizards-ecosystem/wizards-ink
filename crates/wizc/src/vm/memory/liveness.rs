@@ -20,11 +20,11 @@ impl Flow {
     }
 
     fn read_root(&mut self, root: Root) {
-        use_root(&mut self.uses, root);
+        push_root(&mut self.uses, root);
     }
 
     fn read_path(&mut self, path: &[Proj]) {
-        use_path(&mut self.uses, path);
+        push_path(&mut self.uses, path);
     }
 
     fn read_range(&mut self, start: Reg, count: u32) {
@@ -38,7 +38,7 @@ impl Flow {
     }
 
     fn define_root(&mut self, root: Root) {
-        use_root(&mut self.defs, root);
+        push_root(&mut self.defs, root);
     }
 }
 
@@ -46,7 +46,7 @@ pub(super) fn body_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
     body.code.iter().map(|op| flow(op, tables)).collect()
 }
 
-pub(super) fn use_path(registers: &mut Vec<Reg>, path: &[Proj]) {
+pub(super) fn push_path(registers: &mut Vec<Reg>, path: &[Proj]) {
     for proj in path {
         match proj {
             Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => push_once(registers, *reg),
@@ -55,7 +55,7 @@ pub(super) fn use_path(registers: &mut Vec<Reg>, path: &[Proj]) {
     }
 }
 
-pub(super) fn use_root(registers: &mut Vec<Reg>, root: Root) {
+pub(super) fn push_root(registers: &mut Vec<Reg>, root: Root) {
     if let Some(reg) = root_local(root) {
         push_once(registers, reg);
     }
@@ -207,8 +207,8 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.read_range(start, count);
             flow.define(dst);
         }
-        Op::MapLit(dst, start, count, _) => {
-            flow.read_range(start, count * 2);
+        Op::MapLit(dst, start, pairs, _) => {
+            flow.read_range(start, pairs * 2);
             flow.define(dst);
         }
         Op::Closure(dst, _, capture) => {
@@ -247,8 +247,8 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.read_path(&tables.paths[path as usize]);
         }
 
-        Op::Call(dst, callee, start, count, writeback) => {
-            read_call(&mut flow, tables, callee, (start, count), writeback);
+        Op::Call(dst, callee, start, count, writebacks) => {
+            read_call(&mut flow, tables, callee, (start, count), writebacks);
             flow.define(dst);
         }
 
@@ -298,12 +298,12 @@ fn read_call(
     tables: Tables<'_>,
     callee: Callee,
     (start, count): (Reg, u32),
-    writeback: u32,
+    writebacks: u32,
 ) {
     if let Callee::Value(reg) = callee {
         flow.read(reg);
     }
-    let writebacks = &tables.writebacks[writeback as usize];
+    let writebacks = &tables.writebacks[writebacks as usize];
     for param in 0..count {
         if !writebacks.iter().any(|writeback| writeback.param == param) {
             flow.read(start + param);
