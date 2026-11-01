@@ -875,6 +875,14 @@ fn a_failed_scan_call_does_not_mark_later_calls() {
 }
 
 #[test]
+fn a_closure_held_across_turns_carries_its_channel() {
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_closure_held_across_turns_carries_its_channel-01.wzi"
+    );
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

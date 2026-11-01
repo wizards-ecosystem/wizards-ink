@@ -6,8 +6,9 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    Binding, BindingBatch, CallableValueId, CaptureSnapshot, CaptureWrite, ChannelId, EnvId,
-    EnvMergeBuild, EnvRecord, LocalUpdates, PreparedEnv, Stack, TrieRoot, ValueId, Workspace,
+    Binding, BindingBatch, CallableTarget, CallableValueId, CaptureSnapshot, CaptureWrite,
+    ChannelId, EnvId, EnvMergeBuild, EnvRecord, LocalUpdates, PreparedEnv, Stack, TrieRoot,
+    ValueId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -681,7 +682,8 @@ impl Workspace<'_> {
         )))
     }
 
-    /// The channels allocated in the loop `of` that a binding present at `entry` holds at `head`.
+    /// The channels allocated in the loop `of` that a binding present at `entry` holds at `head`,
+    /// directly or in a closure's captures.
     pub(super) fn collect_carried(
         &self,
         budget: &dyn Budget,
@@ -691,18 +693,39 @@ impl Workspace<'_> {
         held: &mut Stack<ChannelId>,
     ) -> Result<(), CompilerError> {
         let (entry, head) = (self.env_record(entry), self.env_record(head));
-        for (entry_root, head_root) in [
-            (entry.locals, head.locals),
-            (entry.captures.root, head.captures.root),
-        ] {
-            self.bindings.for_each(budget, entry_root, |key, _| {
-                let Some(binding) = self.bindings.get(budget, head_root, key)? else {
-                    return Ok(());
-                };
-                self.push_loop_channels(budget, binding.value, of, held)
-            })?;
-        }
-        Ok(())
+        let mut callables = Stack::new(budget)?;
+        let collected = (|| {
+            for (entry_root, head_root) in [
+                (entry.locals, head.locals),
+                (entry.captures.root, head.captures.root),
+            ] {
+                self.bindings.for_each(budget, entry_root, |key, _| {
+                    let Some(binding) = self.bindings.get(budget, head_root, key)? else {
+                        return Ok(());
+                    };
+                    callables.push(budget, binding.callable)?;
+                    self.push_loop_channels(budget, binding.value, of, held)
+                })?;
+            }
+            while let Some(callable) = callables.pop(budget)? {
+                let (targets, _) = self.callable_info(callable);
+                for index in 0..targets.len {
+                    budget.work(1)?;
+                    let CallableTarget::Closure { captures, .. } =
+                        self.callable_target(targets, index)
+                    else {
+                        continue;
+                    };
+                    self.bindings
+                        .for_each(budget, captures.root, |_, binding| {
+                            callables.push(budget, binding.callable)?;
+                            self.push_loop_channels(budget, binding.value, of, held)
+                        })?;
+                }
+            }
+            Ok(())
+        })();
+        callables.finish(budget, collected)
     }
 
     pub(super) fn captures_cover(
