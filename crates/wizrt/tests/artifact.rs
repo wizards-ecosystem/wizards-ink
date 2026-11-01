@@ -31,30 +31,226 @@ impl Platform for Capture {
     }
 }
 
+fn entry_body(registers: u32, code: Vec<I>) -> Body {
+    Body::new(vec![], T::Unit, registers, code).unwrap()
+}
+
+fn unit_body() -> Body {
+    entry_body(1, vec![I::Unit { dst: 0 }, I::Return { src: 0 }])
+}
+
+fn unit_image() -> Image {
+    Image::new(0, vec![], vec![unit_body()]).unwrap()
+}
+
 fn hello() -> Image {
     Image::new(
         0,
         vec!["hello".to_string()],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                2,
-                vec![
-                    I::String { dst: 0, string: 0 },
-                    I::Call {
-                        dst: 1,
-                        callee: Callee::Builtin(Builtin::Print),
-                        arguments: 0,
-                        count: 1,
-                    },
-                    I::Return { src: 1 },
-                ],
-            )
-            .unwrap(),
-        ],
+        vec![entry_body(
+            2,
+            vec![
+                I::String { dst: 0, string: 0 },
+                builtin_call(1, Builtin::Print, 0),
+                I::Return { src: 1 },
+            ],
+        )],
     )
     .unwrap()
+}
+
+fn builtin_call(dst: u32, builtin: Builtin, arguments: u32) -> I {
+    I::Call {
+        dst,
+        callee: Callee::Builtin(builtin),
+        arguments,
+        count: 1,
+    }
+}
+
+fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn integer_opcodes() -> [I; 11] {
+    let (dst, lhs, rhs, src) = (2, 0, 1, 0);
+    [
+        I::AddInt { dst, lhs, rhs },
+        I::SubInt { dst, lhs, rhs },
+        I::MulInt { dst, lhs, rhs },
+        I::DivInt { dst, lhs, rhs },
+        I::RemInt { dst, lhs, rhs },
+        I::AddIntImmediate { dst, src, value: 3 },
+        I::SubIntImmediate { dst, src, value: 3 },
+        I::MulIntImmediate { dst, src, value: 3 },
+        I::DivIntImmediate { dst, src, value: 2 },
+        I::RemIntImmediate { dst, src, value: 3 },
+        I::NegateInt { dst, src },
+    ]
+}
+
+fn comparison_opcodes(lhs: u32, rhs: u32) -> [I; 6] {
+    let dst = 4;
+    [
+        I::Equal { dst, lhs, rhs },
+        I::NotEqual { dst, lhs, rhs },
+        I::Less { dst, lhs, rhs },
+        I::LessEqual { dst, lhs, rhs },
+        I::Greater { dst, lhs, rhs },
+        I::GreaterEqual { dst, lhs, rhs },
+    ]
+}
+
+fn every_scalar_opcode() -> Vec<I> {
+    [
+        &[
+            I::Nop,
+            I::Int { dst: 0, value: 8 },
+            I::Int { dst: 1, value: 2 },
+            I::Copy { dst: 2, src: 0 },
+            I::Move { dst: 2, src: 2 },
+            I::Release { register: 2 },
+        ][..],
+        &integer_opcodes(),
+        &[
+            I::Bool {
+                dst: 3,
+                value: true,
+            },
+            I::Not { dst: 4, src: 3 },
+        ],
+        &comparison_opcodes(0, 1),
+        &[
+            I::String { dst: 5, string: 0 },
+            I::String { dst: 6, string: 1 },
+        ],
+        &comparison_opcodes(5, 6),
+        &[
+            I::JumpIfFalse {
+                condition: 3,
+                target: 34,
+            },
+            I::JumpIfTrue {
+                condition: 3,
+                target: 35,
+            },
+            I::Jump { target: 36 },
+            I::String { dst: 5, string: 0 },
+            builtin_call(7, Builtin::Print, 5),
+            builtin_call(7, Builtin::Eprint, 5),
+            I::Unit { dst: 7 },
+            I::Return { src: 7 },
+        ],
+    ]
+    .concat()
+}
+
+fn assert_steps_are_bounded() {
+    let looping = Image::new(0, vec![], vec![entry_body(0, vec![I::Jump { target: 0 }])]).unwrap();
+    assert!(matches!(
+        execute_with_limits(
+            &looping,
+            &mut Capture::default(),
+            ExecutionLimits::new(32, 1, 0)
+        ),
+        Err(ExecutionError::Trap(Trap::StepLimitExceeded))
+    ));
+}
+
+fn assert_depth_and_live_registers_are_bounded() {
+    let recursive = Image::new(
+        0,
+        vec![],
+        vec![entry_body(
+            1,
+            vec![
+                I::Call {
+                    dst: 0,
+                    callee: Callee::Body(0),
+                    arguments: 0,
+                    count: 0,
+                },
+                I::Return { src: 0 },
+            ],
+        )],
+    )
+    .unwrap();
+    assert!(matches!(
+        execute_with_limits(
+            &recursive,
+            &mut Capture::default(),
+            ExecutionLimits::new(100, 4, 100)
+        ),
+        Err(ExecutionError::ResourceLimit(wizrt::ResourceLimit {
+            limit: 4,
+            attempted: 5,
+            site: Some(wizrt::CallSite { body: 0, pc: 0 }),
+            callee: 0,
+        }))
+    ));
+    assert!(matches!(
+        execute_with_limits(
+            &recursive,
+            &mut Capture::default(),
+            ExecutionLimits::new(100, 100, 3)
+        ),
+        Err(ExecutionError::Trap(Trap::LiveRegisterLimitExceeded))
+    ));
+}
+
+fn assert_output_is_bounded() {
+    let output_loop = Image::new(
+        0,
+        vec!["x".to_string()],
+        vec![entry_body(
+            2,
+            vec![
+                I::String { dst: 0, string: 0 },
+                builtin_call(1, Builtin::Print, 0),
+                I::Jump { target: 1 },
+            ],
+        )],
+    )
+    .unwrap();
+    let limits = ExecutionLimits::new(100, 1, 2).with_max_output_bytes(5);
+    assert_eq!(limits.max_output_bytes(), 5);
+    let mut platform = Capture::default();
+    assert!(matches!(
+        execute_with_limits(&output_loop, &mut platform, limits),
+        Err(ExecutionError::Trap(Trap::OutputLimitExceeded))
+    ));
+    assert_eq!(platform.stdout, "x\nx\n");
+}
+
+fn assert_mixed_output_shares_one_bound() {
+    let eprint_call = builtin_call(1, Builtin::Eprint, 0);
+    let mixed_output = Image::new(
+        0,
+        vec!["x".to_string()],
+        vec![entry_body(
+            2,
+            vec![
+                I::String { dst: 0, string: 0 },
+                builtin_call(1, Builtin::Print, 0),
+                eprint_call,
+                builtin_call(1, Builtin::Print, 0),
+                eprint_call,
+                I::Return { src: 1 },
+            ],
+        )],
+    )
+    .unwrap();
+    let mut platform = Capture::default();
+    assert!(matches!(
+        execute_with_limits(
+            &mixed_output,
+            &mut platform,
+            ExecutionLimits::new(100, 1, 2).with_max_output_bytes(5)
+        ),
+        Err(ExecutionError::Trap(Trap::OutputLimitExceeded))
+    ));
+    assert_eq!(platform.stdout, "x\nx\n");
+    assert_eq!(platform.stderr, "x");
 }
 
 fn random_instruction(state: &mut u32, registers: u32, length: usize) -> I {
@@ -189,9 +385,7 @@ fn canonical_bytes_round_trip_and_run_without_compiler_state() {
 
 #[test]
 fn direct_calls_and_checked_scalar_control_flow_execute() {
-    let main = Body::new(
-        vec![],
-        T::Unit,
+    let main = entry_body(
         8,
         vec![
             I::Int { dst: 0, value: 40 },
@@ -213,17 +407,11 @@ fn direct_calls_and_checked_scalar_control_flow_execute() {
                 target: 8,
             },
             I::String { dst: 5, string: 0 },
-            I::Call {
-                dst: 6,
-                callee: Callee::Builtin(Builtin::Panic),
-                arguments: 5,
-                count: 1,
-            },
+            builtin_call(6, Builtin::Panic, 5),
             I::Unit { dst: 7 },
             I::Return { src: 7 },
         ],
-    )
-    .unwrap();
+    );
     let add = Body::new(
         vec![T::Int, T::Int],
         T::Int,
@@ -247,168 +435,11 @@ fn every_scalar_opcode_round_trips_and_executes() {
     let image = Image::new(
         0,
         vec!["a".to_string(), "b".to_string()],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                8,
-                vec![
-                    I::Nop,
-                    I::Int { dst: 0, value: 8 },
-                    I::Int { dst: 1, value: 2 },
-                    I::Copy { dst: 2, src: 0 },
-                    I::Move { dst: 2, src: 2 },
-                    I::Release { register: 2 },
-                    I::AddInt {
-                        dst: 2,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::SubInt {
-                        dst: 2,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::MulInt {
-                        dst: 2,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::DivInt {
-                        dst: 2,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::RemInt {
-                        dst: 2,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::AddIntImmediate {
-                        dst: 2,
-                        src: 0,
-                        value: 3,
-                    },
-                    I::SubIntImmediate {
-                        dst: 2,
-                        src: 0,
-                        value: 3,
-                    },
-                    I::MulIntImmediate {
-                        dst: 2,
-                        src: 0,
-                        value: 3,
-                    },
-                    I::DivIntImmediate {
-                        dst: 2,
-                        src: 0,
-                        value: 2,
-                    },
-                    I::RemIntImmediate {
-                        dst: 2,
-                        src: 0,
-                        value: 3,
-                    },
-                    I::NegateInt { dst: 2, src: 0 },
-                    I::Bool {
-                        dst: 3,
-                        value: true,
-                    },
-                    I::Not { dst: 4, src: 3 },
-                    I::Equal {
-                        dst: 4,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::NotEqual {
-                        dst: 4,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::Less {
-                        dst: 4,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::LessEqual {
-                        dst: 4,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::Greater {
-                        dst: 4,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::GreaterEqual {
-                        dst: 4,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::String { dst: 5, string: 0 },
-                    I::String { dst: 6, string: 1 },
-                    I::Equal {
-                        dst: 4,
-                        lhs: 5,
-                        rhs: 6,
-                    },
-                    I::NotEqual {
-                        dst: 4,
-                        lhs: 5,
-                        rhs: 6,
-                    },
-                    I::Less {
-                        dst: 4,
-                        lhs: 5,
-                        rhs: 6,
-                    },
-                    I::LessEqual {
-                        dst: 4,
-                        lhs: 5,
-                        rhs: 6,
-                    },
-                    I::Greater {
-                        dst: 4,
-                        lhs: 5,
-                        rhs: 6,
-                    },
-                    I::GreaterEqual {
-                        dst: 4,
-                        lhs: 5,
-                        rhs: 6,
-                    },
-                    I::JumpIfFalse {
-                        condition: 3,
-                        target: 34,
-                    },
-                    I::JumpIfTrue {
-                        condition: 3,
-                        target: 35,
-                    },
-                    I::Jump { target: 36 },
-                    I::String { dst: 5, string: 0 },
-                    I::Call {
-                        dst: 7,
-                        callee: Callee::Builtin(Builtin::Print),
-                        arguments: 5,
-                        count: 1,
-                    },
-                    I::Call {
-                        dst: 7,
-                        callee: Callee::Builtin(Builtin::Eprint),
-                        arguments: 5,
-                        count: 1,
-                    },
-                    I::Unit { dst: 7 },
-                    I::Return { src: 7 },
-                ],
-            )
-            .unwrap(),
-        ],
+        vec![entry_body(8, every_scalar_opcode())],
     )
     .unwrap();
     let bytes = encode(&image).unwrap();
-    assert_eq!(decode(&bytes), Ok(image.clone()));
+    assert_eq!(decode(&bytes), Ok(image));
     let mut capture = Capture::default();
     assert!(run(&bytes, &mut capture).is_ok());
     assert_eq!(capture.stdout, "a\n");
@@ -420,41 +451,24 @@ fn duplicate_and_unused_strings_are_not_alternate_encodings() {
     let duplicate = Image::new(
         0,
         vec!["same".to_string(), "same".to_string()],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                4,
-                vec![
-                    I::String { dst: 0, string: 0 },
-                    I::String { dst: 1, string: 1 },
-                    I::Equal {
-                        dst: 2,
-                        lhs: 0,
-                        rhs: 1,
-                    },
-                    I::Unit { dst: 3 },
-                    I::Return { src: 3 },
-                ],
-            )
-            .unwrap(),
-        ],
+        vec![entry_body(
+            4,
+            vec![
+                I::String { dst: 0, string: 0 },
+                I::String { dst: 1, string: 1 },
+                I::Equal {
+                    dst: 2,
+                    lhs: 0,
+                    rhs: 1,
+                },
+                I::Unit { dst: 3 },
+                I::Return { src: 3 },
+            ],
+        )],
     );
     assert_eq!(duplicate, Err(ValidationError::NonCanonicalStrings));
 
-    let unused = Image::new(
-        0,
-        vec!["unused".to_string()],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                1,
-                vec![I::Unit { dst: 0 }, I::Return { src: 0 }],
-            )
-            .unwrap(),
-        ],
-    );
+    let unused = Image::new(0, vec!["unused".to_string()], vec![unit_body()]);
     assert_eq!(unused, Err(ValidationError::UnusedString));
 }
 
@@ -463,56 +477,46 @@ fn register_types_and_initialization_are_verified_across_control_flow() {
     let valid = Image::new(
         0,
         vec![],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                2,
-                vec![
-                    I::Bool {
-                        dst: 0,
-                        value: true,
-                    },
-                    I::JumpIfTrue {
-                        condition: 0,
-                        target: 4,
-                    },
-                    I::Int { dst: 1, value: 1 },
-                    I::Jump { target: 5 },
-                    I::Nop,
-                    I::Unit { dst: 1 },
-                    I::Return { src: 1 },
-                ],
-            )
-            .unwrap(),
-        ],
+        vec![entry_body(
+            2,
+            vec![
+                I::Bool {
+                    dst: 0,
+                    value: true,
+                },
+                I::JumpIfTrue {
+                    condition: 0,
+                    target: 4,
+                },
+                I::Int { dst: 1, value: 1 },
+                I::Jump { target: 5 },
+                I::Nop,
+                I::Unit { dst: 1 },
+                I::Return { src: 1 },
+            ],
+        )],
     );
     assert!(valid.is_ok());
 
     let uninitialized = Image::new(
         0,
         vec![],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                2,
-                vec![
-                    I::Bool {
-                        dst: 0,
-                        value: true,
-                    },
-                    I::JumpIfTrue {
-                        condition: 0,
-                        target: 4,
-                    },
-                    I::Unit { dst: 1 },
-                    I::Jump { target: 4 },
-                    I::Return { src: 1 },
-                ],
-            )
-            .unwrap(),
-        ],
+        vec![entry_body(
+            2,
+            vec![
+                I::Bool {
+                    dst: 0,
+                    value: true,
+                },
+                I::JumpIfTrue {
+                    condition: 0,
+                    target: 4,
+                },
+                I::Unit { dst: 1 },
+                I::Jump { target: 4 },
+                I::Return { src: 1 },
+            ],
+        )],
     );
     assert_eq!(
         uninitialized,
@@ -526,9 +530,7 @@ fn call_signatures_are_verified_before_execution() {
         0,
         vec!["not an integer".to_string()],
         vec![
-            Body::new(
-                vec![],
-                T::Unit,
+            entry_body(
                 3,
                 vec![
                     I::String { dst: 0, string: 0 },
@@ -541,8 +543,7 @@ fn call_signatures_are_verified_before_execution() {
                     I::Unit { dst: 2 },
                     I::Return { src: 2 },
                 ],
-            )
-            .unwrap(),
+            ),
             Body::new(vec![T::Int], T::Int, 1, vec![I::Return { src: 0 }]).unwrap(),
         ],
     );
@@ -552,8 +553,8 @@ fn call_signatures_are_verified_before_execution() {
 #[test]
 fn malformed_code_cannot_reach_a_platform_operation_before_refusal() {
     let mut bytes = encode(&hello()).unwrap();
-    bytes[45..49].copy_from_slice(&3_u32.to_le_bytes());
-    bytes[50..54].copy_from_slice(&4_u32.to_le_bytes());
+    write_u32(&mut bytes, 45, 3);
+    write_u32(&mut bytes, 50, 4);
     let mut invalid = Vec::new();
     invalid.push(8);
     invalid.extend_from_slice(&2_u32.to_le_bytes());
@@ -561,7 +562,7 @@ fn malformed_code_cannot_reach_a_platform_operation_before_refusal() {
     invalid.extend_from_slice(&2_u32.to_le_bytes());
     bytes.splice(77..77, invalid);
     let length = bytes.len() as u32;
-    bytes[12..16].copy_from_slice(&length.to_le_bytes());
+    write_u32(&mut bytes, 12, length);
 
     let mut platform = Capture::default();
     assert!(matches!(
@@ -583,11 +584,11 @@ fn imports_are_exact_validated_metadata_not_authority() {
     assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), 1);
 
     let mut understated = bytes.clone();
-    understated[28..32].copy_from_slice(&0_u32.to_le_bytes());
+    write_u32(&mut understated, 28, 0);
     assert_eq!(decode(&understated), Err(DecodeError::ImportsMismatch));
 
     let mut unknown = bytes;
-    unknown[28..32].copy_from_slice(&4_u32.to_le_bytes());
+    write_u32(&mut unknown, 28, 4);
     assert_eq!(decode(&unknown), Err(DecodeError::UnknownImports));
 }
 
@@ -596,23 +597,13 @@ fn panic_is_an_internal_terminal_not_a_platform_import() {
     let image = Image::new(
         0,
         vec!["boom".to_string()],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                1,
-                vec![
-                    I::String { dst: 0, string: 0 },
-                    I::Call {
-                        dst: 0,
-                        callee: Callee::Builtin(Builtin::Panic),
-                        arguments: 0,
-                        count: 1,
-                    },
-                ],
-            )
-            .unwrap(),
-        ],
+        vec![entry_body(
+            1,
+            vec![
+                I::String { dst: 0, string: 0 },
+                builtin_call(0, Builtin::Panic, 0),
+            ],
+        )],
     )
     .unwrap();
     assert_eq!(image.imports(), ImportSet::default());
@@ -624,149 +615,10 @@ fn panic_is_an_internal_terminal_not_a_platform_import() {
 
 #[test]
 fn execution_is_bounded_by_steps_depth_live_registers_and_output() {
-    let looping = Image::new(
-        0,
-        vec![],
-        vec![Body::new(vec![], T::Unit, 0, vec![I::Jump { target: 0 }]).unwrap()],
-    )
-    .unwrap();
-    assert!(matches!(
-        execute_with_limits(
-            &looping,
-            &mut Capture::default(),
-            ExecutionLimits::new(32, 1, 0)
-        ),
-        Err(ExecutionError::Trap(Trap::StepLimitExceeded))
-    ));
-
-    let recursive = Image::new(
-        0,
-        vec![],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                1,
-                vec![
-                    I::Call {
-                        dst: 0,
-                        callee: Callee::Body(0),
-                        arguments: 0,
-                        count: 0,
-                    },
-                    I::Return { src: 0 },
-                ],
-            )
-            .unwrap(),
-        ],
-    )
-    .unwrap();
-    assert!(matches!(
-        execute_with_limits(
-            &recursive,
-            &mut Capture::default(),
-            ExecutionLimits::new(100, 4, 100)
-        ),
-        Err(ExecutionError::ResourceLimit(wizrt::ResourceLimit {
-            limit: 4,
-            attempted: 5,
-            site: Some(wizrt::CallSite { body: 0, pc: 0 }),
-            callee: 0,
-        }))
-    ));
-    assert!(matches!(
-        execute_with_limits(
-            &recursive,
-            &mut Capture::default(),
-            ExecutionLimits::new(100, 100, 3)
-        ),
-        Err(ExecutionError::Trap(Trap::LiveRegisterLimitExceeded))
-    ));
-
-    let output_loop = Image::new(
-        0,
-        vec!["x".to_string()],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                2,
-                vec![
-                    I::String { dst: 0, string: 0 },
-                    I::Call {
-                        dst: 1,
-                        callee: Callee::Builtin(Builtin::Print),
-                        arguments: 0,
-                        count: 1,
-                    },
-                    I::Jump { target: 1 },
-                ],
-            )
-            .unwrap(),
-        ],
-    )
-    .unwrap();
-    let limits = ExecutionLimits::new(100, 1, 2).with_max_output_bytes(5);
-    assert_eq!(limits.max_output_bytes(), 5);
-    let mut platform = Capture::default();
-    assert!(matches!(
-        execute_with_limits(&output_loop, &mut platform, limits),
-        Err(ExecutionError::Trap(Trap::OutputLimitExceeded))
-    ));
-    assert_eq!(platform.stdout, "x\nx\n");
-
-    let mixed_output = Image::new(
-        0,
-        vec!["x".to_string()],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                2,
-                vec![
-                    I::String { dst: 0, string: 0 },
-                    I::Call {
-                        dst: 1,
-                        callee: Callee::Builtin(Builtin::Print),
-                        arguments: 0,
-                        count: 1,
-                    },
-                    I::Call {
-                        dst: 1,
-                        callee: Callee::Builtin(Builtin::Eprint),
-                        arguments: 0,
-                        count: 1,
-                    },
-                    I::Call {
-                        dst: 1,
-                        callee: Callee::Builtin(Builtin::Print),
-                        arguments: 0,
-                        count: 1,
-                    },
-                    I::Call {
-                        dst: 1,
-                        callee: Callee::Builtin(Builtin::Eprint),
-                        arguments: 0,
-                        count: 1,
-                    },
-                    I::Return { src: 1 },
-                ],
-            )
-            .unwrap(),
-        ],
-    )
-    .unwrap();
-    let mut platform = Capture::default();
-    assert!(matches!(
-        execute_with_limits(
-            &mixed_output,
-            &mut platform,
-            ExecutionLimits::new(100, 1, 2).with_max_output_bytes(5)
-        ),
-        Err(ExecutionError::Trap(Trap::OutputLimitExceeded))
-    ));
-    assert_eq!(platform.stdout, "x\nx\n");
-    assert_eq!(platform.stderr, "x");
+    assert_steps_are_bounded();
+    assert_depth_and_live_registers_are_bounded();
+    assert_output_is_bounded();
+    assert_mixed_output_shares_one_bound();
 }
 
 #[test]
@@ -797,24 +649,19 @@ fn arithmetic_faults_are_runtime_traps_in_every_build_mode() {
         let image = Image::new(
             0,
             vec![],
-            vec![
-                Body::new(
-                    vec![],
-                    T::Unit,
-                    4,
-                    vec![
-                        I::Int {
-                            dst: 0,
-                            value: i64::MAX,
-                        },
-                        I::Int { dst: 1, value: rhs },
-                        instruction,
-                        I::Unit { dst: 3 },
-                        I::Return { src: 3 },
-                    ],
-                )
-                .unwrap(),
-            ],
+            vec![entry_body(
+                4,
+                vec![
+                    I::Int {
+                        dst: 0,
+                        value: i64::MAX,
+                    },
+                    I::Int { dst: 1, value: rhs },
+                    instruction,
+                    I::Unit { dst: 3 },
+                    I::Return { src: 3 },
+                ],
+            )],
         )
         .unwrap();
         assert!(matches!(
@@ -873,31 +720,17 @@ fn version_length_opcode_and_trailing_bytes_are_closed() {
     assert_eq!(decode(&version), Err(DecodeError::UnknownVersion));
 
     let mut length = bytes.clone();
-    length[12..16].copy_from_slice(&1_u32.to_le_bytes());
+    write_u32(&mut length, 12, 1);
     assert_eq!(decode(&length), Err(DecodeError::LengthMismatch));
 
-    let simple = Image::new(
-        0,
-        vec![],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                1,
-                vec![I::Unit { dst: 0 }, I::Return { src: 0 }],
-            )
-            .unwrap(),
-        ],
-    )
-    .unwrap();
-    let mut opcode = encode(&simple).unwrap();
+    let mut opcode = encode(&unit_image()).unwrap();
     opcode[45] = 255;
     assert_eq!(decode(&opcode), Err(DecodeError::UnknownOpcode));
 
-    let mut trailing = bytes.clone();
+    let mut trailing = bytes;
     trailing.push(0);
     let new_length = trailing.len() as u32;
-    trailing[12..16].copy_from_slice(&new_length.to_le_bytes());
+    write_u32(&mut trailing, 12, new_length);
     assert_eq!(decode(&trailing), Err(DecodeError::TrailingBytes));
 }
 
@@ -906,11 +739,11 @@ fn every_closed_header_and_body_discriminant_is_refused() {
     let bytes = encode(&hello()).unwrap();
 
     let mut imports = bytes.clone();
-    imports[28..32].copy_from_slice(&4_u32.to_le_bytes());
+    write_u32(&mut imports, 28, 4);
     assert_eq!(decode(&imports), Err(DecodeError::UnknownImports));
 
     let mut understated_imports = bytes.clone();
-    understated_imports[28..32].copy_from_slice(&0_u32.to_le_bytes());
+    write_u32(&mut understated_imports, 28, 0);
     assert_eq!(
         decode(&understated_imports),
         Err(DecodeError::ImportsMismatch)
@@ -920,44 +753,19 @@ fn every_closed_header_and_body_discriminant_is_refused() {
     builtin[68] = 255;
     assert_eq!(decode(&builtin), Err(DecodeError::UnknownBuiltin));
 
-    let simple = Image::new(
-        0,
-        vec![],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                1,
-                vec![I::Unit { dst: 0 }, I::Return { src: 0 }],
-            )
-            .unwrap(),
-        ],
-    )
-    .unwrap();
-    let mut value_type = encode(&simple).unwrap();
+    let mut value_type = encode(&unit_image()).unwrap();
     value_type[40] = 255;
     assert_eq!(decode(&value_type), Err(DecodeError::UnknownValueType));
 }
 
 #[test]
 fn body_storage_has_one_canonical_reachable_order() {
-    let unit_body = || {
-        Body::new(
-            vec![],
-            T::Unit,
-            1,
-            vec![I::Unit { dst: 0 }, I::Return { src: 0 }],
-        )
-        .unwrap()
-    };
     assert_eq!(
         Image::new(0, vec![], vec![unit_body(), unit_body()]),
         Err(ValidationError::UnreachableBody)
     );
 
-    let entry = Body::new(
-        vec![],
-        T::Unit,
+    let entry = entry_body(
         1,
         vec![
             I::Call {
@@ -968,8 +776,7 @@ fn body_storage_has_one_canonical_reachable_order() {
             },
             I::Return { src: 0 },
         ],
-    )
-    .unwrap();
+    );
     assert_eq!(
         Image::new(0, vec![], vec![entry, unit_body(), unit_body()]),
         Err(ValidationError::NonCanonicalBodyOrder { body: 0, pc: 0 })
@@ -1021,7 +828,7 @@ fn structural_validation_rejects_every_cross_reference_class() {
     ];
 
     for (code, expected) in cases {
-        let body = Body::new(vec![], T::Unit, 1, code).unwrap();
+        let body = entry_body(1, code);
         assert_eq!(
             Image::new(0, vec!["x".to_string()], vec![body]),
             Err(expected)
@@ -1032,19 +839,7 @@ fn structural_validation_rejects_every_cross_reference_class() {
 #[test]
 fn strings_are_bounded_before_encoding_or_decoding_allocates_from_their_claim() {
     assert_eq!(
-        Image::new(
-            0,
-            vec!["x".repeat(1_048_577)],
-            vec![
-                Body::new(
-                    vec![],
-                    T::Unit,
-                    1,
-                    vec![I::Unit { dst: 0 }, I::Return { src: 0 }],
-                )
-                .unwrap(),
-            ],
-        ),
+        Image::new(0, vec!["x".repeat(1_048_577)], vec![unit_body()],),
         Err(ValidationError::StringTooLong)
     );
 }
@@ -1067,46 +862,27 @@ fn encoding_refuses_an_oversized_image_during_length_preflight() {
     }
     code.push(I::Unit { dst: 0 });
     code.push(I::Return { src: 0 });
-    let image = Image::new(
-        0,
-        strings,
-        vec![Body::new(vec![], T::Unit, 1, code).unwrap()],
-    )
-    .unwrap();
+    let image = Image::new(0, strings, vec![entry_body(1, code)]).unwrap();
 
     assert_eq!(encode(&image), Err(EncodeError::TooLarge));
 }
 
 #[test]
 fn collection_claims_require_enough_encoded_bytes_before_allocation() {
-    let simple = Image::new(
-        0,
-        vec![],
-        vec![
-            Body::new(
-                vec![],
-                T::Unit,
-                1,
-                vec![I::Unit { dst: 0 }, I::Return { src: 0 }],
-            )
-            .unwrap(),
-        ],
-    )
-    .unwrap();
-    let encoded = encode(&simple).unwrap();
+    let encoded = encode(&unit_image()).unwrap();
 
     for count_offset in [20, 24] {
         let mut claimed = encoded[..32].to_vec();
         let length = claimed.len() as u32;
-        claimed[12..16].copy_from_slice(&length.to_le_bytes());
-        claimed[count_offset..count_offset + 4].copy_from_slice(&1_048_576_u32.to_le_bytes());
+        write_u32(&mut claimed, 12, length);
+        write_u32(&mut claimed, count_offset, 1_048_576);
         assert_eq!(decode(&claimed), Err(DecodeError::Truncated));
     }
 
     let mut instructions = encoded[..46].to_vec();
     let length = instructions.len() as u32;
-    instructions[12..16].copy_from_slice(&length.to_le_bytes());
-    instructions[41..45].copy_from_slice(&1_048_576_u32.to_le_bytes());
+    write_u32(&mut instructions, 12, length);
+    write_u32(&mut instructions, 41, 1_048_576);
     assert_eq!(decode(&instructions), Err(DecodeError::Truncated));
 }
 
@@ -1133,7 +909,7 @@ fn instruction_budget_is_aggregate_across_bodies() {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
     }
     let length = bytes.len() as u32;
-    bytes[12..16].copy_from_slice(&length.to_le_bytes());
+    write_u32(&mut bytes, 12, length);
 
     assert_eq!(decode(&bytes), Err(DecodeError::CountOutOfBounds));
 }
@@ -1142,7 +918,7 @@ fn instruction_budget_is_aggregate_across_bodies() {
 fn validation_state_budget_is_aggregate_across_bodies() {
     let mut bodies = Vec::new();
     for _ in 0..65 {
-        bodies.push(Body::new(vec![], T::Unit, 1_048_576, vec![I::Jump { target: 0 }]).unwrap());
+        bodies.push(entry_body(1_048_576, vec![I::Jump { target: 0 }]));
     }
 
     assert_eq!(
@@ -1157,10 +933,7 @@ fn arbitrary_bytes_never_bypass_the_decoder() {
     for length in 0..512 {
         let mut bytes = vec![0_u8; length];
         for byte in &mut bytes {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            *byte = state as u8;
+            *byte = next_u32(&mut state) as u8;
         }
         assert!(decode(&bytes).is_err());
     }
