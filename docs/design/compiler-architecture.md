@@ -277,7 +277,7 @@ that the compiler owns
   for its lex, parse, lower, analyze and check results
   ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)).
 - Parser: hand-written resilient recursive descent (matklad's rust-analyzer recipe). It
-  always yields a full tree with error nodes, `tested` in
+  never panics and always yields a full tree with error nodes, `tested` in
   `crates/wizc/tests/resilience.rs`.
 - Query order: those cells run lex, parse, lower, analyze, check, and
   `Session::query_counts` counts each. Inside a check, a definition's body result depends
