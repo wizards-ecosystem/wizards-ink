@@ -33,12 +33,12 @@ fn one_explain_answer(
 #[test]
 fn query_owned_text_has_exact_and_partial_cancellation_boundaries() {
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = request_error(&measured, format_args!("unknown request"));
-    assert_eq!(expected, QueryError::Request("unknown request".to_string()));
+    let error = request_error(&measured, format_args!("unknown request"));
+    assert_eq!(error, QueryError::Request("unknown request".to_string()));
     let construction = measured.usage();
     assert!(construction.work > 0);
     assert!(construction.storage > 0);
-    expected.retire_with_request(&measured).unwrap();
+    error.retire_with_request(&measured).unwrap();
     let complete = measured.usage();
     assert_eq!(complete.work, construction.work + 1);
     assert_eq!(complete.storage, construction.storage);
@@ -53,10 +53,10 @@ fn query_owned_text_has_exact_and_partial_cancellation_boundaries() {
         .validate()
         .unwrap(),
     );
-    let expected = request_error(&exact, format_args!("unknown request"));
-    assert_eq!(expected, QueryError::Request("unknown request".to_string()));
+    let error = request_error(&exact, format_args!("unknown request"));
+    assert_eq!(error, QueryError::Request("unknown request".to_string()));
     assert_eq!(exact.usage(), construction);
-    expected.retire_with_request(&exact).unwrap();
+    error.retire_with_request(&exact).unwrap();
     assert_eq!(exact.usage(), complete);
     exact.try_publish().unwrap();
 
