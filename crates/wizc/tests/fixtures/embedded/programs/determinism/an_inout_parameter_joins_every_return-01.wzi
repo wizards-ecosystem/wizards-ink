@@ -1,0 +1,22 @@
+fn go() -> Bool {
+    true
+}
+
+fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) {
+    c = a
+    if go() {
+        return
+    }
+    c = b
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        set(&c, a, b)
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}

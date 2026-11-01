@@ -1,0 +1,13 @@
+fn pick(c: Channel<Int>, d: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 { pick(c, d, n - 1) } else { d }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let t = spawn b.send(1)
+        pick(a, b, 1).send(2)
+        t.join()
+    }
+}

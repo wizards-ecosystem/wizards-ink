@@ -1,0 +1,21 @@
+fn may() -> Result<Int, String> {
+    Ok(1)
+}
+
+fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) -> Result<Int, String> {
+    c = a
+    let _ = try may()
+    c = b
+    Ok(0)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        let _ = set(&c, a, b)
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}

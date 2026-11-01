@@ -219,6 +219,12 @@ scope may not pass one channel identity into two of its parameter paths
 A loop body is checked until the channels each binding can hold stop growing, so a binding
 reassigned in one turn counts in the next; a loop that has not settled after eight turns
 treats what still grows as an unknown channel (`deterministic-channel-unknown`).
+Recursion is bounded the same way. A recursive call with new arguments is walked, and one
+already covered yields what that function's walk has found, walked again until that stops
+growing; eight turns or eight repeated functions on one call path make what still grows an
+unknown channel, so a helper that passes a freshly allocated channel down its own recursion
+is refused. A spawn under a recursive call is a fresh task per call and conflicts with
+itself unless the channel is allocated in that call.
 Blocking single-writer/single-reader edges make message order independent of which
 runnable task the driver chooses.
 

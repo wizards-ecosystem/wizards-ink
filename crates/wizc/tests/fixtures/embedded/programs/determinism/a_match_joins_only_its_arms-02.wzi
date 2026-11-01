@@ -1,0 +1,17 @@
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let o: Int? = None
+        var c = a
+        match o {
+            Some(_) => {
+                c = b
+            }
+            None => {}
+        }
+        let t = spawn c.send(1)
+        a.send(2)
+        t.join()
+    }
+}

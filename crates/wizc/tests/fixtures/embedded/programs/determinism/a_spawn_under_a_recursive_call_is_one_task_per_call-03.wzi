@@ -1,0 +1,13 @@
+fn fork(n: Int) {
+    if n > 0 {
+        scope {
+            let _ = spawn fork(n - 1)
+        }
+    }
+}
+
+fn main() {
+    scope deterministic {
+        fork(2)
+    }
+}

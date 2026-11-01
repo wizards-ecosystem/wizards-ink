@@ -1,0 +1,20 @@
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print(name)
+    }
+}
+
+fn main() uses io {
+    scope deterministic {
+        let ledger = Ledger(name: "x")
+        let t = spawn {
+            let _ = ledger.name
+        }
+        t.join()
+        print("b")
+    }
+}

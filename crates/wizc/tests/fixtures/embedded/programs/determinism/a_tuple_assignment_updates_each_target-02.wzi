@@ -1,0 +1,15 @@
+fn swapped(a: Channel<Int>, b: Channel<Int>) -> (Channel<Int>, Channel<Int>) {
+    (b, a)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var d = b
+        (c, d) = swapped(a, b)
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}

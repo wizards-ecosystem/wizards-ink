@@ -1,0 +1,19 @@
+fn go() -> Bool {
+    true
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        let _ =
+            go()
+                && {
+                    c = b
+                    true
+                }
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}

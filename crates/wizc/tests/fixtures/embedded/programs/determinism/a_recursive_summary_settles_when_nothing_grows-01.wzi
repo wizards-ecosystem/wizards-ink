@@ -1,0 +1,14 @@
+fn f(c: inout Channel<Int>, n: Int) {
+    if n > 0 {
+        f(&c, n - 1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        var c = a
+        f(&c, 1)
+        c.send(2)
+    }
+}

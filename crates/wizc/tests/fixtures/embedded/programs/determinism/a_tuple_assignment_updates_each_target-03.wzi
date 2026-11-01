@@ -1,0 +1,15 @@
+struct Holder {
+    channel: Channel<Int>
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var holder = Holder(channel: a)
+        var n = 0
+        ((holder.channel, n), n) = ((b, 1), 2)
+        let _ = spawn b.send(1)
+        holder.channel.send(2)
+    }
+}

@@ -1,0 +1,23 @@
+resource Loud {
+    name: String
+}
+
+fn close(loud: Loud) uses io {
+    match loud {
+        Loud(name: name) => print("{name}")
+    }
+}
+
+fn walk<T>(x: T, n: Int) uses io {
+    if n > 0 {
+        walk(Loud(name: "x"), n - 1)
+    }
+}
+
+fn main() uses io {
+    scope deterministic {
+        let t = spawn print("driver")
+        walk(1, 1)
+        t.join()
+    }
+}

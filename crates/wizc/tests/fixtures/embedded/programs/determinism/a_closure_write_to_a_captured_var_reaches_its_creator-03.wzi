@@ -1,0 +1,26 @@
+fn apply(f: fn()) {
+    f()
+}
+
+fn relay(f: fn()) {
+    f()
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        relay(
+            fn() {
+                apply(
+                    fn() {
+                        c = b
+                    },
+                )
+            },
+        )
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}

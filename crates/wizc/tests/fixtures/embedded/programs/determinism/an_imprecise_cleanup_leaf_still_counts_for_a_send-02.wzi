@@ -1,0 +1,20 @@
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) {
+    match marker {
+        Marker(name: _) => {}
+    }
+}
+
+struct Wrap<T> {
+    inner: T
+}
+
+fn main() {
+    scope deterministic {
+        let channel_of_wraps: Channel<Wrap<Wrap<Marker>>> = channel(1)
+        channel_of_wraps.send(Wrap(inner: Wrap(inner: Marker(name: "a"))))
+    }
+}

@@ -1,0 +1,14 @@
+fn deeper(c: Channel<Int>, n: Int) {
+    let d: Channel<Int> = channel(1)
+    if n > 0 {
+        deeper(d, n - 1)
+    }
+    c.send(1)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        deeper(a, 1)
+    }
+}

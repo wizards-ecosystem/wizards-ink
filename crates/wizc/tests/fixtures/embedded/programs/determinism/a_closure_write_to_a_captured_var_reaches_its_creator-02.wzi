@@ -1,0 +1,19 @@
+fn twice(f: fn()) {
+    f()
+    f()
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        let _ = spawn b.send(1)
+        twice(
+            fn() {
+                c.send(2)
+                c = b
+            },
+        )
+    }
+}

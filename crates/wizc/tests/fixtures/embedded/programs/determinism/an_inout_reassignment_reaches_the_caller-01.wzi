@@ -1,0 +1,14 @@
+fn retarget(c: inout Channel<Int>, d: Channel<Int>) {
+    c = d
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        retarget(&c, b)
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}

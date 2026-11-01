@@ -1,0 +1,15 @@
+fn start(c: Channel<Int>) {
+    scope {
+        let _ = spawn c.send(1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let t1 = spawn start(a)
+        let t2 = spawn start(a)
+        t1.join()
+        t2.join()
+    }
+}

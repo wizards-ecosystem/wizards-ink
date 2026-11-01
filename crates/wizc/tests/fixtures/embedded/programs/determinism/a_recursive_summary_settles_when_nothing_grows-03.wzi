@@ -1,0 +1,19 @@
+fn set(c: inout Channel<Int>, d: Channel<Int>, n: Int) {
+    if n > 0 {
+        set(&c, d, n - 1)
+    } else {
+        c = d
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        set(&c, b, 1)
+        let t = spawn b.send(1)
+        c.send(2)
+        t.join()
+    }
+}

@@ -486,1407 +486,339 @@ fn helper_allocations_are_fresh_but_forwarded_channels_are_not() {
 
 #[test]
 fn an_inout_reassignment_reaches_the_caller() {
-    let rejected = r#"
-fn retarget(c: inout Channel<Int>, d: Channel<Int>) {
-    c = d
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        retarget(&c, b)
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/an_inout_reassignment_reaches_the_caller-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn retarget(c: inout Channel<Int>, d: Channel<Int>) {
-    c = d
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        retarget(&c, b)
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/an_inout_reassignment_reaches_the_caller-02.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn an_inout_parameter_joins_every_return() {
-    let rejected = r#"
-fn go() -> Bool {
-    true
-}
-
-fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) {
-    c = a
-    if go() {
-        return
-    }
-    c = b
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        set(&c, a, b)
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/an_inout_parameter_joins_every_return-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn may() -> Result<Int, String> {
-    Ok(1)
-}
-
-fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) -> Result<Int, String> {
-    c = a
-    let _ = try may()
-    c = b
-    Ok(0)
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        let _ = set(&c, a, b)
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/an_inout_parameter_joins_every_return-02.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn go() -> Bool {
-    true
-}
-
-fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) {
-    c = a
-    if go() {
-        c = b
-        return
-    }
-    c = b
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        set(&c, a, b)
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/an_inout_parameter_joins_every_return-03.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn each_cleanup_starts_from_the_state_of_its_caller() {
-    let rejected = r#"
-resource Marker {
-    channel: Channel<Int>
-}
-
-fn close(marker: Marker) {
-    match marker {
-        Marker(channel: channel) => channel.send(1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let first = Marker(channel: a)
-        let second = Marker(channel: b)
-        let _ = spawn a.send(2)
-        let _ = spawn b.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/each_cleanup_starts_from_the_state_of_its_caller-01.wzi"
+    );
     assert_eq!(conflicts(rejected), 2);
-    let rejected_2 = r#"
-resource Marker {
-    channel: Channel<Int>
-}
-
-fn close(marker: Marker) {
-    match marker {
-        Marker(channel: channel) => channel.send(1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let pair = (Marker(channel: a), Marker(channel: b))
-        let _ = spawn a.send(2)
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/each_cleanup_starts_from_the_state_of_its_caller-02.wzi"
+    );
     assert_eq!(conflicts(rejected_2), 1);
-    let accepted = r#"
-resource Marker {
-    channel: Channel<Int>
-}
-
-fn close(marker: Marker) {
-    match marker {
-        Marker(channel: channel) => channel.send(1)
-    }
-}
-
-resource Other {
-    channel: Channel<Int>
-}
-
-fn close(other: Other) {
-    match other {
-        Other(channel: channel) => channel.send(1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let first = Marker(channel: a)
-        let second = Other(channel: b)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/each_cleanup_starts_from_the_state_of_its_caller-03.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_loop_exit_holds_what_each_break_and_continue_held() {
-    let rejected = r#"
-fn go() -> Bool {
-    true
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        loop {
-            c = a
-            if go() {
-                break
-            }
-            c = b
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_exit_holds_what_each_break_and_continue_held-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn go() -> Bool {
-    true
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        for _ in 0..2 {
-            c = a
-            if go() {
-                break
-            }
-            c = b
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_exit_holds_what_each_break_and_continue_held-02.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let rejected_3 = r#"
-fn go() -> Bool {
-    true
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        let _ = spawn a.send(1)
-        var i = 0
-        while i < 3 {
-            i += 1
-            c.send(2)
-            c = a
-            if go() {
-                continue
-            }
-            c = b
-        }
-    }
-}
-"#;
+    let rejected_3 = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_exit_holds_what_each_break_and_continue_held-03.wzi"
+    );
     assert_eq!(codes(rejected_3), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn go() -> Bool {
-    true
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        loop {
-            c = b
-            if go() {
-                break
-            }
-            c = a
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_exit_holds_what_each_break_and_continue_held-04.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_conditional_operand_may_not_have_run() {
-    let rejected = r#"
-fn go() -> Bool {
-    true
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        let _ = go() && {
-            c = b
-            true
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_conditional_operand_may_not_have_run-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn maybe() -> Option<Int> {
-    None
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        let _ = maybe() ?? {
-            c = b
-            3
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_conditional_operand_may_not_have_run-02.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let rejected_3 = r#"
-fn one() -> Int {
-    1
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        let _ = 1 < one() < {
-            c = b
-            3
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_3 = include_str!(
+        "fixtures/embedded/programs/determinism/a_conditional_operand_may_not_have_run-03.wzi"
+    );
     assert_eq!(codes(rejected_3), ["nondeterministic-channel"]);
-    let rejected_4 = r#"
-fn maybe() -> Option<Int> {
-    None
-}
-
-fn first(x: Int, y: Int) -> Int {
-    x + y
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        let _ = maybe()?.first({
-            c = b
-            3
-        })
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_4 = include_str!(
+        "fixtures/embedded/programs/determinism/a_conditional_operand_may_not_have_run-04.wzi"
+    );
     assert_eq!(codes(rejected_4), ["nondeterministic-channel"]);
-    let rejected_5 = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        assert true, {
-            c = b
-            "unreached"
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_5 = include_str!(
+        "fixtures/embedded/programs/determinism/a_conditional_operand_may_not_have_run-05.wzi"
+    );
     assert_eq!(codes(rejected_5), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn go() -> Bool {
-    true
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        c = b
-        let _ = go() && {
-            c = b
-            true
-        }
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_conditional_operand_may_not_have_run-06.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_tuple_assignment_updates_each_target() {
-    let rejected = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        var d = b
-        (c, d) = (d, c)
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_tuple_assignment_updates_each_target-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn swapped(a: Channel<Int>, b: Channel<Int>) -> (Channel<Int>, Channel<Int>) {
-    (b, a)
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        var d = b
-        (c, d) = swapped(a, b)
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_tuple_assignment_updates_each_target-02.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let rejected_3 = r#"
-struct Holder {
-    channel: Channel<Int>
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var holder = Holder(channel: a)
-        var n = 0
-        ((holder.channel, n), n) = ((b, 1), 2)
-        let _ = spawn b.send(1)
-        holder.channel.send(2)
-    }
-}
-"#;
+    let rejected_3 = include_str!(
+        "fixtures/embedded/programs/determinism/a_tuple_assignment_updates_each_target-03.wzi"
+    );
     assert_eq!(codes(rejected_3), ["nondeterministic-channel"]);
-    let rejected_4 = r#"
-fn nothing() {
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        var f: fn() = nothing
-        var n = 0
-        (f, n) = (fn() { a.send(1) }, 1)
-        let _ = spawn a.send(1)
-        f()
-    }
-}
-"#;
+    let rejected_4 = include_str!(
+        "fixtures/embedded/programs/determinism/a_tuple_assignment_updates_each_target-04.wzi"
+    );
     assert_eq!(codes(rejected_4), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        var d = b
-        (c, d) = (d, c)
-        let _ = spawn a.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_tuple_assignment_updates_each_target-05.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_failed_guard_keeps_what_it_assigned() {
-    let rejected = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        let _ = spawn a.send(1)
-        match 0 {
-            0 if {
-                c = a
-                false
-            } => {}
-            _ => c.send(2)
-        }
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_failed_guard_keeps_what_it_assigned-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = b
-        let _ = spawn a.send(1)
-        match 0 {
-            0 if {
-                c = b
-                false
-            } => {}
-            _ => c.send(2)
-        }
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_failed_guard_keeps_what_it_assigned-02.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn an_imprecise_cleanup_leaf_still_counts_for_a_send() {
-    let rejected = r#"
-resource Marker {
-    name: String
-}
-
-fn close(marker: Marker) uses io {
-    match marker {
-        Marker(name: name) => print(name)
-    }
-}
-
-struct Wrap<T> {
-    inner: T
-}
-
-fn main() uses io {
-    scope deterministic {
-        let channel_of_wraps: Channel<Wrap<Wrap<Marker>>> = channel(1)
-        channel_of_wraps.send(Wrap(inner: Wrap(inner: Marker(name: "a"))))
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/an_imprecise_cleanup_leaf_still_counts_for_a_send-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-scope"]);
-    let accepted = r#"
-resource Marker {
-    name: String
-}
-
-fn close(marker: Marker) {
-    match marker {
-        Marker(name: _) => {}
-    }
-}
-
-struct Wrap<T> {
-    inner: T
-}
-
-fn main() {
-    scope deterministic {
-        let channel_of_wraps: Channel<Wrap<Wrap<Marker>>> = channel(1)
-        channel_of_wraps.send(Wrap(inner: Wrap(inner: Marker(name: "a"))))
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/an_imprecise_cleanup_leaf_still_counts_for_a_send-02.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_call_in_an_assignment_target_reaches_a_deterministic_scope() {
-    let rejected = r#"
-fn pick(a: Channel<Int>, b: Channel<Int>) -> Int {
-    scope deterministic {
-        let _ = spawn a.send(1)
-        b.send(1)
-    }
-    0
-}
-
-fn outer(a: Channel<Int>, b: Channel<Int>) {
-    var xs = [0]
-    xs[pick(a, b)] = 1
-}
-
-fn main() {
-    let c: Channel<Int> = channel(4)
-    outer(c, c)
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_call_in_an_assignment_target_reaches_a_deterministic_scope-01.wzi"
+    );
     assert_eq!(codes(rejected), ["deterministic-channel-aliased"]);
-    let accepted = r#"
-fn pick(a: Channel<Int>, b: Channel<Int>) -> Int {
-    scope deterministic {
-        let _ = spawn a.send(1)
-        b.send(1)
-    }
-    0
-}
-
-fn outer(a: Channel<Int>, b: Channel<Int>) {
-    var xs = [0]
-    xs[pick(a, b)] = 1
-}
-
-fn main() {
-    let c: Channel<Int> = channel(4)
-    let d: Channel<Int> = channel(4)
-    outer(c, d)
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_call_in_an_assignment_target_reaches_a_deterministic_scope-02.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_closure_write_to_a_captured_var_reaches_its_creator() {
-    let rejected = r#"
-fn apply(f: fn()) {
-    f()
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        apply(fn() { c = b })
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_closure_write_to_a_captured_var_reaches_its_creator-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn twice(f: fn()) {
-    f()
-    f()
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        let _ = spawn b.send(1)
-        twice(fn() {
-            c.send(2)
-            c = b
-        })
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_closure_write_to_a_captured_var_reaches_its_creator-02.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let rejected_3 = r#"
-fn apply(f: fn()) {
-    f()
-}
-
-fn relay(f: fn()) {
-    f()
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        relay(fn() {
-            apply(fn() { c = b })
-        })
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_3 = include_str!(
+        "fixtures/embedded/programs/determinism/a_closure_write_to_a_captured_var_reaches_its_creator-03.wzi"
+    );
     assert_eq!(codes(rejected_3), ["nondeterministic-channel"]);
-    let rejected_4 = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        let _ = [1, 2].map(fn(value) {
-            c = b
-            value
-        })
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_4 = include_str!(
+        "fixtures/embedded/programs/determinism/a_closure_write_to_a_captured_var_reaches_its_creator-04.wzi"
+    );
     assert_eq!(codes(rejected_4), ["nondeterministic-channel"]);
-    let rejected_5 = r#"
-fn apply(f: fn()) {
-    f()
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        apply(fn() {
-            c = b
-            return
-        })
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_5 = include_str!(
+        "fixtures/embedded/programs/determinism/a_closure_write_to_a_captured_var_reaches_its_creator-05.wzi"
+    );
     assert_eq!(codes(rejected_5), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn apply(f: fn()) {
-    f()
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        apply(fn() { c = a })
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_closure_write_to_a_captured_var_reaches_its_creator-06.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_recursive_call_with_new_arguments_is_walked() {
-    let rejected = r#"
-fn pass(c: Channel<Int>, d: Channel<Int>, n: Int) {
-    c.send(1)
-    if n > 0 {
-        pass(d, c, n - 1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        pass(a, b, 1)
-        let _ = spawn b.send(2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_call_with_new_arguments_is_walked-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn send_with(f: fn(), d: Channel<Int>, n: Int) {
-    f()
-    if n > 0 {
-        send_with(fn() { d.send(1) }, d, n - 1)
-    }
-}
-
-fn nothing() {
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        send_with(nothing, a, 1)
-        let _ = spawn a.send(2)
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_call_with_new_arguments_is_walked-02.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let rejected_3 = r#"
-fn deeper(c: Channel<Int>, n: Int) {
-    c.send(1)
-    let d: Channel<Int> = channel(1)
-    if n > 0 {
-        deeper(d, n - 1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        deeper(a, 1)
-    }
-}
-"#;
+    let rejected_3 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_call_with_new_arguments_is_walked-03.wzi"
+    );
     assert_eq!(codes(rejected_3), ["deterministic-channel-unknown"]);
-    let accepted = r#"
-fn pass(c: Channel<Int>, n: Int) {
-    c.send(1)
-    if n > 0 {
-        pass(c, n - 1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        pass(a, 1)
-        let _ = spawn b.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_call_with_new_arguments_is_walked-04.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
-    let accepted_2 = r#"
-fn pass(c: Channel<Int>, d: Channel<Int>, n: Int) {
-    c.send(1)
-    if n > 0 {
-        pass(d, c, n - 1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        pass(a, b, 1)
-    }
-}
-"#;
+    let accepted_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_call_with_new_arguments_is_walked-05.wzi"
+    );
     assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
-    let rejected_4 = r#"
-fn pass(c: Channel<Int>, n: Int) {
-    c.send(1)
-    if n > 0 {
-        scope {
-            let _ = spawn pass(c, n - 1)
-        }
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        pass(a, 1)
-    }
-}
-"#;
+    let rejected_4 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_call_with_new_arguments_is_walked-06.wzi"
+    );
     assert_eq!(codes(rejected_4), ["nondeterministic-channel"]);
-    let rejected_5 = r#"
-fn apply(f: fn()) {
-    f()
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        apply(fn() {
-            apply(fn() { c = b })
-        })
-        let _ = spawn b.send(1)
-        c.send(2)
-    }
-}
-"#;
+    let rejected_5 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_call_with_new_arguments_is_walked-07.wzi"
+    );
     assert_eq!(codes(rejected_5), ["nondeterministic-channel"]);
 }
 
 #[test]
 fn a_loop_starts_after_its_header() {
-    let rejected = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let xs = [1]
-        var c = a
-        var i = 0
-        loop {
-            c = b
-            for x in if i > 0 {
-                break
-            } else {
-                xs
-            } {
-                i += x
-            }
-            c = a
-            i += 1
-        }
-        let t = spawn c.send(1)
-        b.send(2)
-        t.join()
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_starts_after_its_header-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        var i = 0
-        loop {
-            c = b
-            while if i > 0 {
-                break
-            } else {
-                i < 0
-            } {
-                i += 1
-            }
-            c = a
-            i += 1
-        }
-        let t = spawn c.send(1)
-        b.send(2)
-        t.join()
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_starts_after_its_header-02.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        for t in [spawn a.send(1)] {
-            t.join()
-        }
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_starts_after_its_header-03.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn recursion_coverage_compares_type_arguments() {
-    let rejected = r#"
-resource Loud {
-    name: String
-}
-
-fn close(loud: Loud) uses io {
-    match loud {
-        Loud(name: name) => print("{name}")
-    }
-}
-
-fn walk<T>(x: T, n: Int) uses io {
-    if n > 0 {
-        walk(Loud(name: "x"), n - 1)
-    }
-}
-
-fn main() uses io {
-    scope deterministic {
-        let t = spawn print("driver")
-        walk(1, 1)
-        t.join()
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/recursion_coverage_compares_type_arguments-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-driver"]);
-    let accepted = r#"
-fn walk<T>(x: T, n: Int) {
-    if n > 0 {
-        walk(1, n - 1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        walk(1, 1)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/recursion_coverage_compares_type_arguments-02.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_spawn_span_separates_the_starter_from_the_task() {
-    let accepted = r#"
-resource Marker {
-    channel: Channel<Int>
-}
-
-fn close(marker: Marker) {
-    match marker {
-        Marker(channel: channel) => channel.send(1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let x: Channel<Int> = channel(4)
-        let marker = Marker(channel: a)
-        let _ = spawn x.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_spawn_span_separates_the_starter_from_the_task-01.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
-    let accepted_2 = r#"
-resource Ledger {
-    name: String
-}
-
-fn close(ledger: Ledger) uses io {
-    match ledger {
-        Ledger(name: name) => print(name)
-    }
-}
-
-fn main() uses io {
-    scope deterministic {
-        let ledger = Ledger(name: "x")
-        let t = spawn {
-            let _ = ledger.name
-        }
-        t.join()
-    }
-}
-"#;
+    let accepted_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_spawn_span_separates_the_starter_from_the_task-02.wzi"
+    );
     assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
-    let rejected = r#"
-resource Ledger {
-    name: String
-}
-
-fn close(ledger: Ledger) uses io {
-    match ledger {
-        Ledger(name: name) => print(name)
-    }
-}
-
-fn main() uses io {
-    scope deterministic {
-        let ledger = Ledger(name: "x")
-        let t = spawn {
-            let _ = ledger.name
-        }
-        t.join()
-        print("b")
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_spawn_span_separates_the_starter_from_the_task-03.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-driver"]);
-    let accepted_3 = r#"
-resource Ledger {
-    name: String
-}
-
-fn close(ledger: Ledger) uses io {
-    match ledger {
-        Ledger(name: name) => print(name)
-    }
-}
-
-fn consume(ledger: Ledger) {
-    match ledger {
-        Ledger(name: _) => {}
-    }
-}
-
-fn main() uses io {
-    let a: Channel<Int> = channel(1)
-    scope deterministic {
-        let ledger = Ledger(name: "x")
-        let t = spawn {
-            a.send(1)
-            print("d")
-        }
-        consume(ledger)
-        t.join()
-    }
-}
-"#;
+    let accepted_3 = include_str!(
+        "fixtures/embedded/programs/determinism/a_spawn_span_separates_the_starter_from_the_task-04.wzi"
+    );
     assert!(codes(accepted_3).is_empty(), "{:?}", codes(accepted_3));
 }
 
 #[test]
 fn one_spawn_site_on_two_call_paths_is_two_owners() {
-    let rejected = r#"
-fn start(c: Channel<Int>) {
-    scope {
-        let _ = spawn c.send(1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let t1 = spawn start(a)
-        let t2 = spawn start(a)
-        t1.join()
-        t2.join()
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/one_spawn_site_on_two_call_paths_is_two_owners-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn start(c: Channel<Int>) {
-    scope {
-        let _ = spawn c.send(1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let t1 = spawn start(a)
-        let t2 = spawn start(b)
-        t1.join()
-        t2.join()
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/one_spawn_site_on_two_call_paths_is_two_owners-02.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
 }
 
 #[test]
 fn a_diverged_branch_leaves_no_state_in_a_join() {
-    let accepted = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        var i = 0
-        loop {
-            if i > 1 {
-                c = b
-                break
-            }
-            c.send(1)
-            i += 1
-        }
-        let t = spawn b.send(2)
-        t.join()
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_diverged_branch_leaves_no_state_in_a_join-01.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
-    let accepted_2 = r#"
-fn helper(a: Channel<Int>, d: Channel<Int>, n: Int) {
-    var c = a
-    if n > 0 {
-        c = d
-        return
-    }
-    c.send(1)
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        helper(a, b, 1)
-        let t = spawn b.send(2)
-        t.join()
-    }
-}
-"#;
+    let accepted_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_diverged_branch_leaves_no_state_in_a_join-02.wzi"
+    );
     assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
-    let rejected = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        var i = 0
-        loop {
-            if i > 1 {
-                c = b
-                break
-            }
-            i += 1
-        }
-        let t = spawn b.send(2)
-        c.send(1)
-        t.join()
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_diverged_branch_leaves_no_state_in_a_join-03.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
 }
 
 #[test]
 fn a_match_joins_only_its_arms() {
-    let accepted = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let o: Int? = None
-        var c = a
-        match o {
-            Some(_) => {
-                c = b
-            }
-            None => {
-                c = b
-            }
-        }
-        let t = spawn c.send(1)
-        a.send(2)
-        t.join()
-    }
-}
-"#;
+    let accepted =
+        include_str!("fixtures/embedded/programs/determinism/a_match_joins_only_its_arms-01.wzi");
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
-    let rejected = r#"
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let o: Int? = None
-        var c = a
-        match o {
-            Some(_) => {
-                c = b
-            }
-            None => {}
-        }
-        let t = spawn c.send(1)
-        a.send(2)
-        t.join()
-    }
-}
-"#;
+    let rejected =
+        include_str!("fixtures/embedded/programs/determinism/a_match_joins_only_its_arms-02.wzi");
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
 }
 
 #[test]
 fn a_recursive_summary_settles_when_nothing_grows() {
-    let accepted = r#"
-fn f(c: inout Channel<Int>, n: Int) {
-    if n > 0 {
-        f(&c, n - 1)
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        var c = a
-        f(&c, 1)
-        c.send(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_summary_settles_when_nothing_grows-01.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
-    let accepted_2 = r#"
-fn pick(c: Channel<Int>, n: Int) -> Channel<Int> {
-    if n > 0 {
-        pick(c, n - 1)
-    } else {
-        c
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        pick(a, 1).send(2)
-    }
-}
-"#;
+    let accepted_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_summary_settles_when_nothing_grows-02.wzi"
+    );
     assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
-    let rejected = r#"
-fn set(c: inout Channel<Int>, d: Channel<Int>, n: Int) {
-    if n > 0 {
-        set(&c, d, n - 1)
-    } else {
-        c = d
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        var c = a
-        set(&c, b, 1)
-        let t = spawn b.send(1)
-        c.send(2)
-        t.join()
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_summary_settles_when_nothing_grows-03.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let rejected_2 = r#"
-fn pick(c: Channel<Int>, d: Channel<Int>, n: Int) -> Channel<Int> {
-    if n > 0 {
-        pick(c, d, n - 1)
-    } else {
-        d
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        let b: Channel<Int> = channel(4)
-        let t = spawn b.send(1)
-        pick(a, b, 1).send(2)
-        t.join()
-    }
-}
-"#;
+    let rejected_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_summary_settles_when_nothing_grows-04.wzi"
+    );
     assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
-    let rejected_3 = r#"
-fn deeper(c: Channel<Int>, n: Int) {
-    let d: Channel<Int> = channel(1)
-    if n > 0 {
-        deeper(d, n - 1)
-    }
-    c.send(1)
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        deeper(a, 1)
-    }
-}
-"#;
+    let rejected_3 = include_str!(
+        "fixtures/embedded/programs/determinism/a_recursive_summary_settles_when_nothing_grows-05.wzi"
+    );
     assert_eq!(codes(rejected_3), ["deterministic-channel-unknown"]);
 }
 
 #[test]
 fn a_spawn_under_a_recursive_call_is_one_task_per_call() {
-    let rejected = r#"
-fn start(c: Channel<Int>, n: Int) {
-    if n > 0 {
-        scope {
-            let _ = spawn c.send(n)
-            start(c, n - 1)
-        }
-    }
-}
-
-fn main() {
-    scope deterministic {
-        let a: Channel<Int> = channel(4)
-        start(a, 2)
-    }
-}
-"#;
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_spawn_under_a_recursive_call_is_one_task_per_call-01.wzi"
+    );
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
-    let accepted = r#"
-fn start(n: Int) {
-    if n > 0 {
-        scope {
-            let c: Channel<Int> = channel(1)
-            let _ = spawn c.send(n)
-            start(n - 1)
-        }
-    }
-}
-
-fn main() {
-    scope deterministic {
-        start(2)
-    }
-}
-"#;
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_spawn_under_a_recursive_call_is_one_task_per_call-02.wzi"
+    );
     assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
-    let accepted_2 = r#"
-fn fork(n: Int) {
-    if n > 0 {
-        scope {
-            let _ = spawn fork(n - 1)
-        }
-    }
-}
-
-fn main() {
-    scope deterministic {
-        fork(2)
-    }
-}
-"#;
+    let accepted_2 = include_str!(
+        "fixtures/embedded/programs/determinism/a_spawn_under_a_recursive_call_is_one_task_per_call-03.wzi"
+    );
     assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
 }
 

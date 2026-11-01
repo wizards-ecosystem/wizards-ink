@@ -1,0 +1,13 @@
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        assert true, {
+            c = b
+            "unreached"
+        }
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}

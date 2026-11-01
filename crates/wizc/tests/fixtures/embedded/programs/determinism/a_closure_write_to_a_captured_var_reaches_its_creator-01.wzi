@@ -1,0 +1,18 @@
+fn apply(f: fn()) {
+    f()
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        apply(
+            fn() {
+                c = b
+            },
+        )
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}

@@ -1,0 +1,15 @@
+fn start(n: Int) {
+    if n > 0 {
+        scope {
+            let c: Channel<Int> = channel(1)
+            let _ = spawn c.send(n)
+            start(n - 1)
+        }
+    }
+}
+
+fn main() {
+    scope deterministic {
+        start(2)
+    }
+}

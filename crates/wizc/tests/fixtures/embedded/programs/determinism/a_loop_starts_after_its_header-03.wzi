@@ -1,0 +1,8 @@
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        for t in [spawn a.send(1)] {
+            t.join()
+        }
+    }
+}
