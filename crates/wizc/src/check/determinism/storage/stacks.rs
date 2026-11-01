@@ -1,5 +1,5 @@
 use crate::check::determinism::structure::ty_equal;
-use crate::check::determinism::{LoopAt, RECURSIVE_WALKS, Site};
+use crate::check::determinism::{LoopAt, RECURSIVE_WALKS, Site, TaskOwner};
 use crate::check::types::FnId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
@@ -92,13 +92,16 @@ impl Workspace<'_> {
         parent: SiteStackId,
         site: Site,
         context: ContextId,
+        owner: TaskOwner,
         entry: EnvId,
     ) -> Result<SiteStackId, CompilerError> {
         self.site_stacks
             .push_shallow(budget, || SiteStackNode {
                 site,
                 context,
+                owner,
                 entry,
+                first_bound: None,
                 in_header: false,
                 broke: false,
                 breaks: None,
@@ -114,6 +117,33 @@ impl Workspace<'_> {
 
     pub(in crate::check::determinism) fn loop_entry(&self, stack: SiteStackId) -> EnvId {
         stack.and_then(|id| self.site_stacks.values[id].entry)
+    }
+
+    pub(in crate::check::determinism) fn loop_first_bound(
+        &self,
+        stack: SiteStackId,
+    ) -> Option<u32> {
+        stack.and_then(|id| self.site_stacks.values[id].first_bound)
+    }
+
+    pub(in crate::check::determinism) fn loops_note_bound(
+        &mut self,
+        budget: &dyn Budget,
+        mut stack: SiteStackId,
+        context: ContextId,
+        owner: TaskOwner,
+        slot: u32,
+    ) -> Result<(), CompilerError> {
+        while let Some(id) = stack {
+            budget.work(1)?;
+            let node = &mut self.site_stacks.values[id];
+            if node.context != context || !node.owner.same_role(owner) {
+                break;
+            }
+            node.first_bound = Some(node.first_bound.map_or(slot, |first| first.min(slot)));
+            stack = node.parent;
+        }
+        Ok(())
     }
 
     pub(in crate::check::determinism) fn loop_at(&self, stack: SiteStackId) -> Option<LoopAt> {

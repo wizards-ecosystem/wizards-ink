@@ -689,17 +689,21 @@ impl Workspace<'_> {
         budget: &dyn Budget,
         entry: EnvId,
         head: EnvId,
+        first_bound: Option<u32>,
         of: LoopAt,
         held: &mut Stack<ChannelId>,
     ) -> Result<(), CompilerError> {
         let (entry, head) = (self.env_record(entry), self.env_record(head));
         let mut callables = Stack::new(budget)?;
         let collected = (|| {
-            for (entry_root, head_root) in [
-                (entry.locals, head.locals),
-                (entry.captures.root, head.captures.root),
+            for (entry_root, head_root, limit) in [
+                (entry.locals, head.locals, first_bound),
+                (entry.captures.root, head.captures.root, None),
             ] {
                 self.bindings.for_each(budget, entry_root, |key, _| {
+                    if limit.is_some_and(|limit| key >= limit) {
+                        return budget.work(1);
+                    }
                     let Some(binding) = self.bindings.get(budget, head_root, key)? else {
                         return Ok(());
                     };

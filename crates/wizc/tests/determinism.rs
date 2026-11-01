@@ -883,6 +883,18 @@ fn a_closure_held_across_turns_carries_its_channel() {
 }
 
 #[test]
+fn a_body_local_from_an_earlier_outer_turn_is_not_carried() {
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_body_local_from_an_earlier_outer_turn_is_not_carried-01.wzi"
+    );
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let rejected = include_str!(
+        "fixtures/embedded/programs/determinism/a_body_local_from_an_earlier_outer_turn_is_not_carried-02.wzi"
+    );
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

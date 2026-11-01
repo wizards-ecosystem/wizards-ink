@@ -116,10 +116,11 @@ impl Workspace<'_> {
         facts: &mut ScopeFacts,
         entry: EnvId,
         head: EnvId,
+        first_bound: Option<u32>,
         of: LoopAt,
     ) -> Result<(), CompilerError> {
         let mut held = Stack::new(budget)?;
-        let collected = self.collect_carried(budget, entry, head, of, &mut held);
+        let collected = self.collect_carried(budget, entry, head, first_bound, of, &mut held);
         let result = collected.and_then(|()| {
             while let Some(channel) = held.pop(budget)? {
                 let end = facts.carried.end(budget)?;

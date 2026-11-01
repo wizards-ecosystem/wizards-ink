@@ -314,13 +314,7 @@ impl<'budget> Checker<'budget, '_> {
         let (pat, guard, body) = (next.pat, next.guard, next.body);
         work.env = state.original;
         work.diverged = state.entry_diverged;
-        work.env = self.bind_pattern(
-            work.module,
-            pat,
-            state.scrutinee,
-            work.env,
-            work.state.suspensions,
-        )?;
+        self.bind_frame_pattern(pat, state.scrutinee, work)?;
         state.arm = state
             .arm
             .checked_add(1)

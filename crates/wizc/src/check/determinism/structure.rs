@@ -4,6 +4,7 @@ use crate::check::{IndexKind, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
+use super::driver::Traversal;
 use super::storage::{EnvId, LocalUpdates, PathId, Projection, Stack, ValueId};
 use super::{Checker, EnvPlace};
 
@@ -78,6 +79,40 @@ impl Checker<'_, '_> {
         env: EnvId,
         born: u64,
     ) -> Result<EnvId, CompilerError> {
+        Ok(self.bind_pattern_slots(module, pat, value, env, born)?.0)
+    }
+
+    /// Binds a pattern in the frame being walked, for the loops that frame is running.
+    pub(super) fn bind_frame_pattern(
+        &mut self,
+        pat: PatId,
+        value: ValueId,
+        work: &mut Traversal<'_>,
+    ) -> Result<(), CompilerError> {
+        let (env, first) =
+            self.bind_pattern_slots(work.module, pat, value, work.env, work.state.suspensions)?;
+        work.env = env;
+        if let Some(first) = first {
+            self.workspace.loops_note_bound(
+                self.budget,
+                work.state.loops,
+                work.state.call_context,
+                work.owner,
+                first,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn bind_pattern_slots(
+        &mut self,
+        module: ModuleId,
+        pat: PatId,
+        value: ValueId,
+        env: EnvId,
+        born: u64,
+    ) -> Result<(EnvId, Option<u32>), CompilerError> {
+        let mut first = None;
         let mut pending = Stack::new(self.budget)?;
         if let Err(error) = pending.push(self.budget, PatternStep { pat, value }) {
             return pending.finish(self.budget, Err(error));
@@ -94,6 +129,7 @@ impl Checker<'_, '_> {
                     self.tables(module).pattern_resolutions.get(&pat)
                 {
                     updates.push_update(self.budget, *slot, value, born)?;
+                    first = Some(first.map_or(*slot, |held: u32| held.min(*slot)));
                     continue;
                 }
                 self.push_pattern_parts(module, pat, value, &mut pending)?;
@@ -105,7 +141,8 @@ impl Checker<'_, '_> {
         match result {
             Ok(()) => self
                 .workspace
-                .env_bind_local_updates(self.budget, env, updates),
+                .env_bind_local_updates(self.budget, env, updates)
+                .map(|env| (env, first)),
             Err(error) => updates.finish(self.budget, Err(error)),
         }
     }

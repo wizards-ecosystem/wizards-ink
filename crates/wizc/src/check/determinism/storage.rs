@@ -367,7 +367,11 @@ struct CaptureWrite {
 struct SiteStackNode {
     site: Site,
     context: ContextId,
+    owner: TaskOwner,
     entry: EnvId,
+    /// The first slot this loop's body binds, in the frame the loop runs in. Slots are declared
+    /// in source order, so a later one is out of scope when the loop is entered.
+    first_bound: Option<u32>,
     in_header: bool,
     broke: bool,
     breaks: EnvId,

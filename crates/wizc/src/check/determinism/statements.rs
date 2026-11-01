@@ -56,13 +56,7 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let callable = self.callable_value(work.module, value, work.env)?;
-        work.env = self.bind_pattern(
-            work.module,
-            target,
-            work.value,
-            work.env,
-            work.state.suspensions,
-        )?;
+        self.bind_frame_pattern(target, work.value, work)?;
         work.env = self.bind_callable_pattern(work.module, target, callable, work.env)?;
         Ok(())
     }
@@ -292,6 +286,7 @@ impl<'budget> Checker<'budget, '_> {
             work.state.loops,
             site,
             work.state.call_context,
+            work.owner,
             work.env,
         )?;
         work.defer(self.budget, Frame::LoopPop)
@@ -329,8 +324,9 @@ impl<'budget> Checker<'budget, '_> {
             return Ok(());
         };
         let entry = self.workspace.loop_entry(work.state.loops);
+        let first_bound = self.workspace.loop_first_bound(work.state.loops);
         self.workspace
-            .fact_carried(self.budget, &mut facts, entry, head, of)?;
+            .fact_carried(self.budget, &mut facts, entry, head, first_bound, of)?;
         work.state.facts = Some(facts);
         Ok(())
     }
@@ -475,13 +471,7 @@ impl<'budget> Checker<'budget, '_> {
         let element =
             self.workspace
                 .value_projected(self.budget, iterable_value, Projection::ANY_ELEMENT)?;
-        work.env = self.bind_pattern(
-            work.module,
-            iter.pat,
-            element,
-            work.env,
-            work.state.suspensions,
-        )?;
+        self.bind_frame_pattern(iter.pat, element, work)?;
         work.defer(
             self.budget,
             Frame::IterBodyDone {

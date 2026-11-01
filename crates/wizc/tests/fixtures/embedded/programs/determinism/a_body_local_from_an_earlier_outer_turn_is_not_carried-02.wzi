@@ -1,0 +1,21 @@
+fn outer_held() {
+    scope deterministic {
+        for _ in [1, 2] {
+            var held: List<Channel<Int>> = []
+            var first = true
+            for i in [1, 2] {
+                if first {
+                    let d: Channel<Int> = channel(2)
+                    held.push(d)
+                    first = false
+                }
+                let c = held[0]
+                let _ = spawn c.send(i)
+            }
+        }
+    }
+}
+
+fn main() {
+    outer_held()
+}

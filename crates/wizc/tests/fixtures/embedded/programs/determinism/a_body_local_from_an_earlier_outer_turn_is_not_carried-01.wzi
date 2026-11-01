@@ -1,0 +1,19 @@
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var total = 0
+        for i in [1, 2] {
+            c.send(i)
+            c = b
+            for j in [1, 2] {
+                let ch: Channel<Int> = channel(1)
+                let t = spawn ch.send(j)
+                total += ch.receive().unwrap_or(0)
+                t.join()
+            }
+        }
+        total += 1
+    }
+}
