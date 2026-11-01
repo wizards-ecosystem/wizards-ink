@@ -1,15 +1,5 @@
-//! Allocation failure at the compiler allocator, driven through the public
-//! checking API (FD-07 for the compiler).
-//!
-//! `prepare_box` in `compiler_control/allocation.rs` reserves storage through
-//! `std::alloc::alloc` and reports a null return through the operation's meter.
-//! This binary owns the process allocator, so it can refuse one reservation by
-//! layout: the planned event fires at the Nth block on the checking thread
-//! whose layout is exactly a `Ty` slot's, the layout the checker reserves for
-//! every boxed type, and only when that block is asked for through `alloc`.
-//! The success control counts those blocks; a failure is then injected a
-//! quarter, half and three quarters of the way through the count, which is
-//! well past the start of the check and inside the checker's own reservations.
+//! Allocation failure at the compiler allocator through the public checking API (FD-07).
+//! Refuses the Nth `Ty`-layout block `prepare_box` asks for through `alloc` while checking.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
@@ -45,9 +35,7 @@ enum Event {
     Cancel,
 }
 
-/// One thread's plan: act once, at the `at`th block of `layout` the thread
-/// creates, and count that layout's blocks created and freed on every allocator
-/// path for the whole trial.
+/// Act once at the `at`th block of `layout`, counting that layout's blocks on every path.
 #[derive(Clone, Copy)]
 struct Plan {
     layout: Layout,
@@ -124,9 +112,7 @@ fn with_plan<R>(update: impl FnOnce(&mut Plan) -> R) -> Option<R> {
     .flatten()
 }
 
-/// A block of `size` at `align` comes into existence. The planned event fires
-/// only from `alloc`, the path `prepare_box` takes; zeroed and reallocated
-/// blocks of the layout are counted and never refused.
+/// The event fires only from `alloc`, which `prepare_box` takes; other paths are only counted.
 fn created(size: usize, align: usize, refusable: bool) -> Option<Event> {
     with_plan(|plan| {
         if (plan.layout.size(), plan.layout.align()) != (size, align) {
@@ -162,14 +148,12 @@ fn cancel_operation() {
     }
 }
 
-/// One check of the fixture under `event`, with the whole trial's allocations
-/// of the reservation layout counted and every owner dropped before the plan is
-/// read back.
-fn check_under(event: Option<(Event, usize)>) -> Trial {
-    check_source_under(SOURCE, event)
+/// One check of the fixture under `event`, every owner dropped before the plan is read back.
+fn trial_under(event: Option<(Event, usize)>) -> Trial {
+    source_trial_under(SOURCE, event)
 }
 
-fn check_source_under(source: &str, event: Option<(Event, usize)>) -> Trial {
+fn source_trial_under(source: &str, event: Option<(Event, usize)>) -> Trial {
     CANCEL.with(|slot| *slot.borrow_mut() = None);
     PLAN.with(|slot| {
         slot.set(Some(Plan {
@@ -211,10 +195,9 @@ fn check_source_under(source: &str, event: Option<(Event, usize)>) -> Trial {
     }
 }
 
-/// The reservation count of a clean check, which every injected depth is
-/// measured against.
+/// The reservation count of a clean check, which every injected depth is measured against.
 fn reservations() -> usize {
-    let control = check_under(None);
+    let control = trial_under(None);
     assert_eq!(control.checked, Ok(false), "the fixture checks cleanly");
     assert!(
         control.plan.seen >= 64,
@@ -234,7 +217,6 @@ fn assert_nothing_retained(trial: &Trial) {
     assert_eq!(trial.plan.live, 0, "the trial retains no bytes");
 }
 
-/// One prefix-typability query on an already published session under `event`.
 fn prefix_under(
     session: &wizc::api::Session,
     offset: u32,
@@ -268,9 +250,7 @@ fn prefix_under(
     (answered, plan)
 }
 
-/// A prefix query at the end of `needle`, ended by allocation failure at a
-/// quarter, half and three quarters of its type reservations and by
-/// cancellation halfway.
+/// Ended by allocation failure at a quarter, half and three quarters, and by cancellation.
 fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
     let published = || {
         let modules =
@@ -308,7 +288,7 @@ fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
 #[test]
 fn a_clean_check_publishes_and_retains_nothing() {
     let count = reservations();
-    let control = check_under(None);
+    let control = trial_under(None);
     assert_eq!(control.checked, Ok(false));
     assert_eq!(control.poll, Ok(()));
     assert_eq!(control.publish, Ok(()));
@@ -324,7 +304,7 @@ fn a_clean_check_publishes_and_retains_nothing() {
 fn an_allocation_failure_ends_at_the_compiler_allocator_boundary_and_stays_stopped() {
     let count = reservations();
     for at in [count / 4, count / 2, count * 3 / 4] {
-        let trial = check_under(Some((Event::Fail, at)));
+        let trial = trial_under(Some((Event::Fail, at)));
         assert!(
             trial.plan.injected,
             "the failure at reservation {at} landed"
@@ -347,7 +327,7 @@ fn an_allocation_failure_ends_at_the_compiler_allocator_boundary_and_stays_stopp
 #[test]
 fn a_cancellation_at_the_same_depth_ends_at_cancelled_with_the_same_cleanup() {
     let count = reservations();
-    let trial = check_under(Some((Event::Cancel, count / 2)));
+    let trial = trial_under(Some((Event::Cancel, count / 2)));
     assert!(trial.plan.injected);
     assert_eq!(trial.checked, Err(CompilerError::Cancelled));
     assert_eq!(trial.poll, Err(CompilerError::Cancelled));
@@ -358,7 +338,7 @@ fn a_cancellation_at_the_same_depth_ends_at_cancelled_with_the_same_cleanup() {
 #[test]
 fn a_failure_planned_past_the_last_reservation_is_never_injected() {
     let count = reservations();
-    let trial = check_under(Some((Event::Fail, count + 1)));
+    let trial = trial_under(Some((Event::Fail, count + 1)));
     assert!(!trial.plan.injected);
     assert_eq!(trial.checked, Ok(false));
     assert_eq!(trial.publish, Ok(()));
@@ -374,7 +354,7 @@ fn a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published() 
 #[test]
 fn retained_recovery_operands_retire_after_failure_and_cancellation() {
     let source = include_str!("fixtures/embedded/syntax-errors/faucet/recovery_operands-01.wzi");
-    let baseline = check_source_under(source, None);
+    let baseline = source_trial_under(source, None);
     assert_eq!(baseline.checked, Ok(true));
     assert_eq!(baseline.poll, Ok(()));
     assert_eq!(baseline.publish, Ok(()));
@@ -386,7 +366,7 @@ fn retained_recovery_operands_retire_after_failure_and_cancellation() {
             (Event::Fail, CompilerError::AllocationFailed),
             (Event::Cancel, CompilerError::Cancelled),
         ] {
-            let trial = check_source_under(source, Some((event, at)));
+            let trial = source_trial_under(source, Some((event, at)));
             assert!(trial.plan.injected, "{event:?} at {at}");
             assert_eq!(trial.checked, Err(error.clone()));
             assert_eq!(trial.poll, Err(error.clone()));

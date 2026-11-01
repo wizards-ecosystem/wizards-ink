@@ -8,7 +8,7 @@ const RETAINED: &str =
     include_str!("fixtures/embedded/programs/capability_threats/retained_callable.wzi");
 const PURE: &str = include_str!("fixtures/embedded/programs/capability_threats/pure_control.wzi");
 
-fn analyze(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
+fn analyzed(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
@@ -19,7 +19,7 @@ fn analyze(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
 }
 
 fn clean(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
-    let (modules, checked) = analyze(source);
+    let (modules, checked) = analyzed(source);
     for tables in checked.module_tables() {
         assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
     }
@@ -88,7 +88,7 @@ fn unsupported_target_grants_are_refused_before_execution() {
 
 #[test]
 fn capabilities_cannot_cross_a_data_channel() {
-    let (_, refused) = analyze(include_str!(
+    let (_, refused) = analyzed(include_str!(
         "fixtures/embedded/programs/capability_threats/caps_channel.wzi"
     ));
     let diagnostics: Vec<_> = refused

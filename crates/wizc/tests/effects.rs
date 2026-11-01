@@ -1,5 +1,4 @@
-//! Dial-3 effects: private clauses are exact and public clauses are authority
-//! ceilings, with canonical spelling maintained by tooling.
+//! Dial-3 effects: exact private clauses, public clauses as authority ceilings.
 
 use wizc::api::Session;
 use wizc::check::Checked;
@@ -13,7 +12,7 @@ const CALL_IN_CONSTANT: (&str, &str) = (
     "compile-time expressions can construct values but not call functions",
 );
 
-fn check(source: &str) -> (Checked, String) {
+fn checked(source: &str) -> (Checked, String) {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     for module in &modules {
         let diagnostics = module.syntax_diagnostics();
@@ -24,20 +23,20 @@ fn check(source: &str) -> (Checked, String) {
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
-    let (checked, _) = check(source);
+    let (checked, _) = checked(source);
     checked
         .module_tables()
         .iter()
-        .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect()
 }
 
 fn clean(source: &str) {
-    let (checked, _) = check(source);
+    let (checked, _) = checked(source);
     let diagnostics: Vec<_> = checked
         .module_tables()
         .iter()
-        .flat_map(|t| t.diagnostics.iter())
+        .flat_map(|tables| tables.diagnostics.iter())
         .collect();
     assert!(
         diagnostics.is_empty(),
@@ -45,17 +44,17 @@ fn clean(source: &str) {
     );
 }
 
-/// Applies the machine-applicable fixes, the way `wzi fix` does.
+/// The machine-applicable fixes applied, the way `wzi fix` does.
 fn fixed(source: &str) -> String {
-    let (checked, _) = check(source);
+    let (checked, _) = checked(source);
     let mut edits: Vec<wizc::diagnostics::TextEdit> = checked.module_tables()[0]
         .diagnostics
         .iter()
-        .flat_map(|d| &d.fixits)
-        .filter(|f| f.applicability == wizc::diagnostics::Applicability::MachineApplicable)
-        .flat_map(|f| f.edits.iter().cloned())
+        .flat_map(|diagnostic| &diagnostic.fixits)
+        .filter(|fixit| fixit.applicability == wizc::diagnostics::Applicability::MachineApplicable)
+        .flat_map(|fixit| fixit.edits.iter().cloned())
         .collect();
-    edits.sort_by_key(|e| (e.span.start, e.span.end));
+    edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
     let mut out = source.to_string();
     for edit in edits.iter().rev() {
         out.replace_range(
@@ -66,8 +65,7 @@ fn fixed(source: &str) -> String {
     out
 }
 
-/// `main` with the named modules beside it, checked.
-fn check_group(main: &str, modules: &[(&str, &str)]) -> Checked {
+fn checked_group(main: &str, modules: &[(&str, &str)]) -> Checked {
     let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
     for (name, source) in modules {
         loaded.push(
@@ -77,10 +75,8 @@ fn check_group(main: &str, modules: &[(&str, &str)]) -> Checked {
     project::check_modules(&loaded, 0).unwrap()
 }
 
-/// The diagnostics `main` draws with the named modules beside it, as code and
-/// message.
 fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)> {
-    check_group(main, modules)
+    checked_group(main, modules)
         .module_tables()
         .iter()
         .flat_map(|table| table.diagnostics.iter())
@@ -88,8 +84,7 @@ fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)>
         .collect()
 }
 
-/// Runs `main` on the tree walker, the VM, and the VM with its native tier,
-/// requires one answer from all three, and returns it.
+/// The one answer of the tree walker, the VM and the VM with its native tier.
 fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
     let main = main.to_string();
     let modules: Vec<(String, String)> = modules
@@ -159,8 +154,8 @@ fn corpus_is_effect_honest(version: &str) {
         .join(version);
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .expect("corpus directory")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     paths.sort();
     assert!(!paths.is_empty());
@@ -175,7 +170,7 @@ fn corpus_is_effect_honest(version: &str) {
     }
 }
 
-fn check_project(modules: &[(&str, &str)]) -> Checked {
+fn checked_project(modules: &[(&str, &str)]) -> Checked {
     let loaded: Vec<_> = modules
         .iter()
         .map(|(name, source)| {
@@ -185,15 +180,18 @@ fn check_project(modules: &[(&str, &str)]) -> Checked {
     project::check_modules(&loaded, 0).unwrap()
 }
 
-fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
-    check_project(modules)
+fn checked_codes(checked: &wizc::check::Checked) -> Vec<&'static str> {
+    checked
         .module_tables()
         .iter()
-        .flat_map(|table| table.diagnostics.iter().map(|d| d.code))
+        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect()
 }
 
-/// Whether the `--deny-all` launch refuses `checked` before its entry runs.
+fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
+    checked_codes(&checked_project(modules))
+}
+
 fn refused_under_deny_all(checked: &Checked) -> bool {
     let deny = wizc::authority::Allowance::parse(checked.world(), &[], true).unwrap();
     wizc::authority::Launch::authorize(checked, &deny).is_err()
@@ -454,8 +452,7 @@ fn an_authority_free_callback_costs_nothing() {
 
 #[test]
 fn a_user_written_higher_order_function_stays_polymorphic() {
-    // `run` has a bare signature but is NOT pure: it is polymorphic, and the
-    // effect lands on whoever supplies the function.
+    // `run` has a bare signature but is polymorphic: the effect lands on the function's supplier.
     let source = include_str!(
         "fixtures/embedded/programs/effects/a_user_written_higher_order_function_stays_polymorphic-01.wzi"
     );
@@ -526,15 +523,7 @@ fn a_local_closure_carries_its_effects_to_its_call_site() {
     );
 }
 
-/// The paired programs of G-047. A handler that prints is kept in two layers
-/// of generic storage across a module boundary, through an alias, after a
-/// function returned it as a closure, and called where the table is served:
-/// the row on the stored type admits it, and no function of the generic
-/// module names any authority. Without that row the same handler is refused
-/// where it enters the table; a bare result type refuses the closure that
-/// prints; and the function that calls through the stored handler exercises
-/// its row. The function that returns the closure exercises nothing and
-/// retains the closure's authority.
+/// The paired programs of G-047: no function of the generic module names any authority.
 #[test]
 fn stored_function_types_carry_their_rows() {
     let safe = include_str!(
@@ -613,10 +602,7 @@ fn stored_function_types_carry_their_rows() {
     );
 }
 
-/// A smaller row flows where a larger is expected: the empty row into any,
-/// a member into its namespace, covariantly in a result and contravariantly
-/// in a parameter; a larger row does not, and a row is written in its one
-/// spelling.
+/// Covariant in a result and contravariant in a parameter.
 #[test]
 fn rows_are_ordered_by_inclusion() {
     clean(include_str!(
@@ -665,8 +651,6 @@ fn rows_are_ordered_by_inclusion() {
     );
 }
 
-/// A parameter with a written row is bounded by it and may be kept; a bare
-/// parameter forwards what it is passed and may not.
 #[test]
 fn a_kept_parameter_writes_its_row() {
     clean(include_str!(
@@ -684,9 +668,6 @@ fn a_kept_parameter_writes_its_row() {
     );
 }
 
-/// A row written nowhere, on a binding or a list, takes every function that
-/// reaches it, and a call through it exercises them all; where the list then
-/// flows into a written row, each function is held to that row.
 #[test]
 fn a_row_left_to_inference_holds_what_reaches_it() {
     clean(include_str!(
@@ -704,10 +685,6 @@ fn a_row_left_to_inference_holds_what_reaches_it() {
     );
 }
 
-/// Alternative callables from `if` and `match` arms join their rows: a
-/// written row holds the join when it holds every arm, a binding without one
-/// takes the join and a call through it exercises that, and a bare stored
-/// type refuses the arm that would give it authority.
 #[test]
 fn alternative_callables_join_their_rows() {
     let safe = include_str!(
@@ -760,8 +737,6 @@ fn alternative_callables_join_their_rows() {
     );
 }
 
-/// A function value whose summary is unknown fits no row, and the refusal
-/// names where the unknown comes from.
 #[test]
 fn an_unknown_function_value_fits_no_row() {
     let found = refusals(
@@ -787,8 +762,6 @@ fn an_unknown_function_value_fits_no_row() {
     );
 }
 
-/// A function value, rowed or not, is never data: no channel carries it and
-/// it has no text form.
 #[test]
 fn a_function_value_is_never_serialized() {
     let found = codes(include_str!(
@@ -797,8 +770,7 @@ fn a_function_value_is_never_serialized() {
     assert_eq!(found, ["missing-bound", "not-displayable", "missing-bound"]);
 }
 
-/// A public function is kept under its declared ceiling, not its current
-/// body's authority: a later version may grow into the ceiling.
+/// A later version may grow into the ceiling.
 #[test]
 fn a_public_function_is_kept_under_its_ceiling() {
     let found = refusals(
@@ -815,37 +787,29 @@ fn a_public_function_is_kept_under_its_ceiling() {
 
 #[test]
 fn a_module_may_declare_its_own_effect() {
-    // The compiler has no built-in effect list; `ai` is as real as `io`.
+    // The compiler has no built-in effect list.
     let source = include_str!(
         "fixtures/embedded/programs/effects/a_module_may_declare_its_own_effect-01.wzi"
     );
-    // Declaring an effect does not conjure a primitive that carries it, and
-    // that is not the same defect as a clause this body happens not to reach:
-    // *no* body can reach `ai`, so "claims it but never uses it" describes a
-    // mistake the author did not make and the fix (drop the clause) is the
-    // one thing they must not do.
+    // No body can reach `ai`, so `dead-effect` and its fix, dropping the clause, would be wrong.
     let found = codes(source);
     assert!(found.contains(&"unperformable-effect"), "{found:?}");
     assert!(!found.contains(&"dead-effect"), "{found:?}");
 }
 
-/// `wzi fix` may not delete a clause the author meant.
-///
-/// The fix for `dead-effect` is machine-applicable and correct; the same fix
-/// for an effect nothing can perform silently undoes an intention, leaving a
-/// dangling `effect` declaration and a signature that no longer mentions it.
+/// The same fix for an effect nothing can perform would undo an intention.
 #[test]
 fn an_unperformable_clause_is_not_machine_applicable() {
     let source = include_str!(
         "fixtures/embedded/programs/effects/an_unperformable_clause_is_not_machine_applicable-01.wzi"
     );
-    let (checked, _) = check(source);
+    let (checked, _) = checked(source);
     let applicability = checked
         .module_tables()
         .iter()
-        .flat_map(|t| t.diagnostics.iter())
-        .find(|d| d.code == "unperformable-effect")
-        .and_then(|d| d.fixits.first())
+        .flat_map(|tables| tables.diagnostics.iter())
+        .find(|diagnostic| diagnostic.code == "unperformable-effect")
+        .and_then(|diagnostic| diagnostic.fixits.first())
         .map(|fixit| fixit.applicability)
         .expect("a fixit");
     assert_eq!(
@@ -884,9 +848,7 @@ fn mutual_recursion_reaches_a_fixpoint() {
     ));
 }
 
-/// A top-level `let` cannot reach an effect at all: it is barred from calling
-/// functions long before effects are computed, so there is no initialisation
-/// order and nothing to sequence.
+/// It is barred from calling functions before effects are computed, so nothing needs sequencing.
 #[test]
 fn a_top_level_let_cannot_reach_an_effect() {
     assert!(
@@ -919,9 +881,7 @@ fn the_v03_corpus_is_effect_honest() {
     corpus_is_effect_honest("v0.3");
 }
 
-/// The audit's headline hole: a slot assigned *after* it is read still counts.
-/// A single source-order walk called this `main` pure, and running it printed
-/// and wrote a file.
+/// A single source-order walk would call this `main` pure, yet running it prints and writes a file.
 #[test]
 fn a_slot_assigned_later_in_a_loop_is_not_authority_free() {
     let source = include_str!(
@@ -938,7 +898,6 @@ fn a_slot_assigned_later_in_a_loop_is_not_authority_free() {
             "fixtures/embedded/programs/effects/a_slot_assigned_later_in_a_loop_is_not_authority_free-02.wzi"
         )
     );
-    // The same, through every loop form and one level of indirection.
     for body in [
         "for x in [1, 2] {\n        f()\n        f = fn() { print(\"x\") }\n    }",
         include_str!(
@@ -959,7 +918,6 @@ fn a_slot_assigned_later_in_a_loop_is_not_authority_free() {
     }
 }
 
-/// And the lie must not launder itself up the call graph.
 #[test]
 fn a_late_assignment_propagates_to_every_caller() {
     let source = include_str!(
@@ -967,14 +925,15 @@ fn a_late_assignment_propagates_to_every_caller() {
     );
     let found = codes(source);
     assert_eq!(
-        found.iter().filter(|c| **c == "missing-effect").count(),
+        found
+            .iter()
+            .filter(|code| **code == "missing-effect")
+            .count(),
         3,
         "every level must be told: {found:?}"
     );
 }
 
-/// Equal text does not let a module's nominal effect stand in for std
-/// authority.
 #[test]
 fn a_sub_effect_cannot_impersonate_its_parent() {
     let source = include_str!(
@@ -988,7 +947,6 @@ fn a_sub_effect_cannot_impersonate_its_parent() {
     assert!(!found.contains(&"duplicate-effect"), "{found:?}");
 }
 
-/// An effect belongs to the module that declared it.
 #[test]
 fn effect_visibility_is_module_scoped() {
     let private = wizc::project::analyze_source(
@@ -1013,7 +971,7 @@ fn effect_visibility_is_module_scoped() {
     let found: Vec<&str> = checked
         .module_tables()
         .iter()
-        .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect();
     assert!(found.contains(&"private-effect"), "{found:?}");
 }
@@ -1037,11 +995,7 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
         .to_string(),
     ).unwrap();
     let checked = wizc::project::check_modules(&[library, user], 1).unwrap();
-    let found: Vec<&str> = checked
-        .module_tables()
-        .iter()
-        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
-        .collect();
+    let found = checked_codes(&checked);
     assert!(found.contains(&"private-effect"), "{found:?}");
 
     let library = wizc::project::analyze_source(
@@ -1061,11 +1015,7 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
         .to_string(),
     ).unwrap();
     let checked = wizc::project::check_modules(&[library, user], 1).unwrap();
-    let found: Vec<&str> = checked
-        .module_tables()
-        .iter()
-        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
-        .collect();
+    let found = checked_codes(&checked);
     assert!(!found.contains(&"private-effect"), "{found:?}");
     assert!(!found.contains(&"unknown-effect"), "{found:?}");
 }
@@ -1105,11 +1055,7 @@ fn unrelated_modules_may_own_equal_effect_paths() {
     )
     .unwrap();
     let checked = wizc::project::check_modules(&[first, second], 0).unwrap();
-    let found: Vec<&str> = checked
-        .module_tables()
-        .iter()
-        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
-        .collect();
+    let found = checked_codes(&checked);
     assert!(!found.contains(&"duplicate-effect"), "{found:?}");
     let first_module = wizc::check::types::ModuleId(wizc::check::world::STD_MODULES as u32);
     let second_module = wizc::check::types::ModuleId(first_module.0 + 1);
@@ -1133,7 +1079,6 @@ fn standard_effects_resolve_through_import_aliases() {
     ));
 }
 
-/// Reassigning a function-valued `var` is ordinary code, not an escape.
 #[test]
 fn assigning_a_function_valued_var_is_not_an_escape() {
     clean(include_str!(
@@ -1150,8 +1095,7 @@ fn a_ufcs_receiver_can_be_effect_polymorphic() {
     clean(source);
 }
 
-/// One effect set, one spelling: the long way round is corrected, so `wzi fmt`
-/// and `wzi fix` can never disagree.
+/// One effect set, one spelling, so `wzi fmt` and `wzi fix` can never disagree.
 #[test]
 fn a_clause_must_be_spelled_canonically() {
     let source = include_str!(
@@ -1171,7 +1115,6 @@ fn a_clause_must_be_spelled_canonically() {
     clean(&fixed(source));
 }
 
-/// A deep call chain settles in one pass over the graph, not one pass per level.
 #[test]
 fn the_fixpoint_is_not_quadratic_in_call_depth() {
     fn chain(levels: usize) -> String {
@@ -1196,16 +1139,14 @@ fn the_fixpoint_is_not_quadratic_in_call_depth() {
     let base = work(&chain(1));
     let shallow = work(&chain(300));
     let deep = work(&chain(600));
-    // Each stretch adds 300 levels: linear work adds the same amount twice, and
-    // quadratic work adds three times as much the second time.
+    // Each stretch adds 300 levels: linear work adds the same twice, quadratic three times as much.
     assert!(
         deep - shallow < (shallow - base) * 2,
         "work at 1, 300 and 600 levels: {base}, {shallow}, {deep}"
     );
 }
 
-/// ADR-0092 and ADR-0093 both move where a name resolves. A capture summary that
-/// did not follow them would let authority arrive with no clause naming it.
+/// ADR-0092 and ADR-0093 both move where a name resolves, and capture summaries must follow.
 #[test]
 fn authority_follows_a_home_module_dot_call_and_an_imported_variant() {
     let modules = [
@@ -1225,8 +1166,7 @@ fn authority_follows_a_home_module_dot_call_and_an_imported_variant() {
     assert_eq!(project_codes(&modules), Vec::<&str>::new());
 }
 
-/// The fixture writes no clause: authority arrives through a home-module
-/// dot-call and an imported bare variant, and neither may launder it.
+/// The fixture writes no clause.
 #[test]
 fn authority_cannot_hide_behind_a_home_module_dot_call() {
     let modules = [
@@ -1243,15 +1183,13 @@ fn authority_cannot_hide_behind_a_home_module_dot_call() {
             ),
         ),
     ];
-    // Reported everywhere it reaches, not only where it originates.
     assert_eq!(
         project_codes(&modules),
         vec!["missing-effect", "missing-effect"]
     );
 }
 
-/// [ADR-0120]: one name, two callees in one module, so inference follows the
-/// fall-through rather than the name.
+/// [ADR-0120]: one name, two callees in one module, so inference follows the fall-through.
 #[test]
 fn authority_follows_a_shadowed_fall_through() {
     let modules = [
@@ -1292,7 +1230,6 @@ fn authority_follows_a_shadowed_fall_through() {
     assert_eq!(effects_of("store", "save"), vec!["io".to_string()]);
 }
 
-/// A call through a constant exercises its row however the constant is reached.
 #[test]
 fn a_constant_callable_exercises_its_row() {
     let source = include_str!(
@@ -1317,7 +1254,7 @@ fn a_constant_callable_exercises_its_row() {
     ] {
         assert_eq!(inferred_of(source, &[], function), ["io"], "{function}");
     }
-    let checked = check_group(source, &[]);
+    let checked = checked_group(source, &[]);
     assert!(refused_under_deny_all(&checked));
     let io = checked.world().effects.lookup("io").unwrap();
     assert!(checked.effects().tests[0].ground.contains(io));
@@ -1336,7 +1273,7 @@ fn a_constant_callable_exercises_its_row() {
         inferred_of(primitives, &[], "main"),
         ["fs.write", "io", "proc"]
     );
-    assert!(refused_under_deny_all(&check_group(primitives, &[])));
+    assert!(refused_under_deny_all(&checked_group(primitives, &[])));
 
     assert_eq!(
         refusals(
@@ -1367,7 +1304,6 @@ fn a_constant_callable_exercises_its_row() {
     );
 }
 
-/// A constant called by a cleanup, a `try` conversion or a task exercises its row there.
 #[test]
 fn a_constant_callable_runs_in_cleanup_conversion_and_tasks() {
     let source = include_str!(
@@ -1379,9 +1315,9 @@ fn a_constant_callable_runs_in_cleanup_conversion_and_tasks() {
     );
     assert_eq!(inferred_of(source, &[], "close"), ["io"]);
     assert_eq!(inferred_of(source, &[], "high"), ["io"]);
-    assert!(refused_under_deny_all(&check_group(source, &[])));
+    assert!(refused_under_deny_all(&checked_group(source, &[])));
 
-    // Tasks need the VM, so this one runs there alone.
+    // Tasks need the VM.
     let task = include_str!(
         "fixtures/embedded/programs/effects/a_constant_callable_runs_in_cleanup_conversion_and_tasks-03.wzi"
     );
@@ -1434,7 +1370,6 @@ fn a_constant_callable_runs_in_cleanup_conversion_and_tasks() {
     );
 }
 
-/// Constant initializers and defaults hold the function values they build to rows.
 #[test]
 fn a_constant_or_default_holds_its_values_to_their_rows() {
     let found = refusals(
@@ -1470,7 +1405,7 @@ fn a_constant_or_default_holds_its_values_to_their_rows() {
     );
     assert_eq!(inferred_of(kept, &[], "fire"), ["io"]);
     assert_eq!(inferred_of(kept, &[], "main"), ["io"]);
-    assert!(refused_under_deny_all(&check_group(kept, &[])));
+    assert!(refused_under_deny_all(&checked_group(kept, &[])));
 }
 
 #[test]
@@ -1506,7 +1441,7 @@ fn a_default_from_another_module_is_charged_to_its_caller() {
             )]
         );
         assert_eq!(inferred_of(unclaimed, &modules, "main"), ["io"]);
-        assert!(refused_under_deny_all(&check_group(unclaimed, &modules)));
+        assert!(refused_under_deny_all(&checked_group(unclaimed, &modules)));
         assert_eq!(run_everywhere(claimed, &modules), printed);
     }
 }
@@ -1572,7 +1507,7 @@ fn an_initializer_cannot_call_a_held_function() {
     );
 }
 
-/// An `inout` function parameter has a fixed row (ADR-0169).
+/// ADR-0169.
 #[test]
 fn an_inout_function_slot_keeps_its_row() {
     for (fixture, expected) in [
@@ -1616,5 +1551,5 @@ fn an_inout_function_slot_keeps_its_row() {
     assert!(row("set_and_call").forwards.is_empty());
     assert_eq!(row("by_ref").inferred, ["io"]);
     assert_eq!(row("by_receiver").inferred, ["io"]);
-    assert!(refused_under_deny_all(&check_group(kept, &[])));
+    assert!(refused_under_deny_all(&checked_group(kept, &[])));
 }

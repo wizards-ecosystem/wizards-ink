@@ -532,7 +532,7 @@ mod tests {
                 assert!(
                     m.violations
                         .iter()
-                        .any(|v| v.starts_with("forbidden-artifact-attempt"))
+                        .any(|violation| violation.starts_with("forbidden-artifact-attempt"))
                 );
             }
         }

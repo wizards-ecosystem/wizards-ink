@@ -3,8 +3,7 @@ use wizc::project;
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm::{self, Vm};
 
-/// The bodies coverage declares sites for: every body but a generic function's Copy
-/// body, whose executions count for its general body.
+/// Every body but a generic function's Copy body, whose executions count for its general body.
 fn declared(program: &vm::Program) -> impl Iterator<Item = &vm::code::Body> {
     program
         .bodies()
@@ -17,18 +16,26 @@ fn declared(program: &vm::Program) -> impl Iterator<Item = &vm::code::Body> {
         .map(|(_, body)| body)
 }
 
+fn analyzed(source: &str) -> Vec<project::ModuleData> {
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap()
+}
+
+fn units(modules: &[project::ModuleData]) -> Vec<wizc::interp::ModuleUnit<'_>> {
+    modules.iter().map(|module| module.unit()).collect()
+}
+
 fn observed_fixture(
     source: &str,
     test: usize,
     profile: ExecutionProfile,
 ) -> (bool, vm::coverage::Report, String) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let mut plain = SimulationDriver::with_profile(47, profile);
     let plain_failure = Vm::new_with_profile(&program, &checked, &mut plain, profile)
@@ -47,8 +54,8 @@ fn observed_fixture(
     assert_eq!(plain.recording(), driver.recording());
     assert_eq!(plain.stdout, driver.stdout);
     assert_eq!(
-        plain_failure.as_ref().map(|p| p.to_json()),
-        failure.as_ref().map(|p| p.to_json())
+        plain_failure.as_ref().map(|panic| panic.to_json()),
+        failure.as_ref().map(|panic| panic.to_json())
     );
     assert!(
         report.origin_errors.is_empty(),
@@ -59,16 +66,12 @@ fn observed_fixture(
     (failure.is_some(), report, driver.stdout)
 }
 
-/// Runs `fn main` under coverage: the program, its failure message, the
-/// report and the printed output.
+/// `fn main` run under coverage: the program, its failure message, the report and the output.
 fn covered_main(source: &str) -> (vm::Program, Option<String>, vm::coverage::Report, String) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let profile = ExecutionProfile::default();
     let mut driver = SimulationDriver::with_profile(47, profile);
@@ -91,17 +94,14 @@ fn covered_main(source: &str) -> (vm::Program, Option<String>, vm::coverage::Rep
 #[test]
 fn coverage_preserves_execution_and_counts_actual_branch_edges() {
     let source = include_str!("fixtures/embedded/programs/coverage/branch_sites.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
         checked.module_tables()[0].diagnostics
     );
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let mut plain = SimulationDriver::new(47);
     let mut observed = SimulationDriver::new(47);
@@ -157,7 +157,7 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
     .unwrap();
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let mut driver = SimulationDriver::new(47);
     let report = {
@@ -259,12 +259,9 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
 #[test]
 fn coverage_refuses_foreign_stale_and_reordered_units_without_losing_counts() {
     let source = include_str!("fixtures/embedded/programs/coverage/branch_sites.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let mut driver = SimulationDriver::new(47);
     let mut machine = Vm::new(&program, &checked, &mut driver).unwrap();
@@ -378,8 +375,6 @@ fn cleanup_reports_actual_normal_unwind_and_delivery_lifecycle() {
     }
 }
 
-/// A `close` that fails before taking its argument apart queues the
-/// argument's field closes at a declared cleanup boundary of its own body.
 #[test]
 fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
     let (_, failure, report, stdout) = covered_main(include_str!(
@@ -408,9 +403,7 @@ fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
     );
 }
 
-/// A cancelled child that reaches its last return takes the cancellation
-/// there, at a cancellation boundary of its task's root body, the spawned
-/// thunk, that counts the failure.
+/// The cancellation boundary sits in the task's root body, the spawned thunk.
 #[test]
 fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
     let source = include_str!(
@@ -450,8 +443,7 @@ fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
     );
 }
 
-/// A Copy body leaves a scope with its general body's cleanups, so the close
-/// of an owner older than the scope counts at that owner's own cleanup.
+/// A Copy body leaves a scope with its general body's cleanups.
 #[test]
 fn a_copy_body_credits_a_scope_exit_cleanup_to_its_own_instruction() {
     let (program, failure, report, stdout) = covered_main(include_str!(

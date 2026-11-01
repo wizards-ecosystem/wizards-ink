@@ -257,8 +257,6 @@ fn compiler_and_runtime_cover_every_portable_scalar_operation() {
     assert_eq!(actual.0, "portable operations\n");
 }
 
-/// `Bytes` is outside the closed v1 contract too, refused by name rather than
-/// lowered into a domain v1 carries.
 #[test]
 fn bytes_are_refused_by_name_in_version_one() {
     let error = build(include_str!(
@@ -295,8 +293,7 @@ fn a_refused_domain_is_the_same_on_every_build() {
     }
 }
 
-/// Portable v1's scalar contract is closed: a domain it does not carry is
-/// refused by name, and a bit operator on `Int` by its instruction.
+/// A bit operator on `Int` is refused by its instruction.
 #[test]
 fn fixed_width_and_raw_domains_are_refused_by_name_in_version_one() {
     assert_eq!(

@@ -3,12 +3,35 @@ use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm::fault_matrix::MatrixOptions;
 use wizc::vm::{self, Vm};
 
-fn aggregate_modules() -> (Vec<project::ModuleData>, wizc::check::Checked) {
-    let source = include_str!("fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi");
-    let modules = project::with_prelude(vec![
+fn analyzed(source: &str) -> Vec<project::ModuleData> {
+    project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
-    .unwrap();
+    .unwrap()
+}
+
+fn units(modules: &[project::ModuleData]) -> Vec<wizc::interp::ModuleUnit<'_>> {
+    modules.iter().map(|module| module.unit()).collect()
+}
+
+fn request(
+    test: usize,
+    world: &vm::fault_matrix::SimulationWorld,
+    options: MatrixOptions,
+) -> vm::fault_matrix::MatrixRequest<'_> {
+    vm::fault_matrix::MatrixRequest {
+        test,
+        seed: 41,
+        profile: Default::default(),
+        world,
+        options,
+        assess_publication: None,
+    }
+}
+
+fn aggregate_modules() -> (Vec<project::ModuleData>, wizc::check::Checked) {
+    let source = include_str!("fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi");
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     (modules, checked)
@@ -258,17 +281,14 @@ fn bounded_execution_unwinds_resources_and_retains_cleanup_failure() {
             true,
         ),
     ] {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-        ])
-        .unwrap();
+        let modules = analyzed(source);
         let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked.module_tables()[0].diagnostics.is_empty(),
             "{:?}",
             checked.module_tables()[0].diagnostics
         );
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let units = units(&modules);
         let program = vm::compile(&checked, &units).unwrap();
         let mut driver = SimulationDriver::new(41);
         let (failure, refusal) = {
@@ -315,33 +335,27 @@ fn cleanup_and_retries_have_a_finite_harness_bound() {
             false,
         ),
     ] {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-        ])
-        .unwrap();
+        let modules = analyzed(source);
         let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked.module_tables()[0].diagnostics.is_empty(),
             "{:?}",
             checked.module_tables()[0].diagnostics
         );
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let units = units(&modules);
         let program = vm::compile(&checked, &units).unwrap();
         let report = vm::fault_matrix::run(
             &program,
             &checked,
             &units,
-            vm::fault_matrix::MatrixRequest {
+            request(
                 test,
-                seed: 41,
-                profile: Default::default(),
-                world: &Default::default(),
-                options: MatrixOptions {
+                &Default::default(),
+                MatrixOptions {
                     steps_per_phase: 200,
                     ..Default::default()
                 },
-                assess_publication: None,
-            },
+            ),
         )
         .unwrap()
         .report
@@ -382,22 +396,12 @@ fn cleanup_and_retries_have_a_finite_harness_bound() {
 #[test]
 fn every_reachable_host_occurrence_gets_one_fresh_fault_and_independent_replay() {
     let source = include_str!("fixtures/embedded/programs/coverage/fault_occurrences.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = Default::default();
-    let request = vm::fault_matrix::MatrixRequest {
-        test: 0,
-        seed: 41,
-        profile: Default::default(),
-        world: &world,
-        options: MatrixOptions::default(),
-        assess_publication: None,
-    };
+    let request = request(0, &world, MatrixOptions::default());
     let report = vm::fault_matrix::run(&program, &checked, &units, request)
         .unwrap()
         .report
@@ -454,17 +458,14 @@ fn supplied_publication_contract_checks_post_failure_writes_only() {
         violations
     }
     let source = include_str!("fixtures/embedded/programs/coverage/fault_publication.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
         checked.module_tables()[0].diagnostics
     );
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = SimulationWorld::from_json(r#"{"files":{"/input":"data"}}"#).unwrap();
     for (test, complete) in [(0, true), (1, false), (2, true)] {
@@ -534,13 +535,10 @@ fn publication_assertions_keep_guest_failure_separate_from_replay_completion() {
 
     let source =
         include_str!("fixtures/embedded/programs/coverage/fault_publication_assertions.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = SimulationWorld::from_json(r#"{"files":{"input":"data"}}"#).unwrap();
     for test in [0, 1] {
@@ -600,17 +598,14 @@ fn publication_assertions_keep_guest_failure_separate_from_replay_completion() {
 #[test]
 fn nested_guest_filesystem_and_mutable_worlds_replay_actual_state() {
     let source = include_str!("fixtures/embedded/programs/coverage/simulation_inputs.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
         checked.module_tables()[0].diagnostics
     );
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = vm::fault_matrix::SimulationWorld::from_json(
         r#"{"files":{"/work/nested/a":"value"},"stdin":["first","remaining"],"nowMs":17}"#,
@@ -621,14 +616,7 @@ fn nested_guest_filesystem_and_mutable_worlds_replay_actual_state() {
             &program,
             &checked,
             &units,
-            vm::fault_matrix::MatrixRequest {
-                test,
-                seed: 41,
-                profile: Default::default(),
-                world: &world,
-                options: MatrixOptions::default(),
-                assess_publication: None,
-            },
+            request(test, &world, MatrixOptions::default()),
         )
         .unwrap()
         .report
@@ -665,13 +653,10 @@ fn nested_guest_filesystem_and_mutable_worlds_replay_actual_state() {
 #[test]
 fn all_six_host_errors_keep_driver_outcomes_distinct_from_guest_mapping() {
     let source = include_str!("fixtures/embedded/programs/coverage/host_errors.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = vm::fault_matrix::SimulationWorld::from_json(
         r#"{"files":{"/input":"data"},"stdin":["line"]}"#,
@@ -737,30 +722,24 @@ fn all_six_host_errors_keep_driver_outcomes_distinct_from_guest_mapping() {
 #[test]
 fn cleanup_failures_and_case_limits_report_actual_lifecycle_and_quiescence() {
     let source = include_str!("fixtures/embedded/programs/coverage/cleanup_failure.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     for test in 0..3 {
         let report = vm::fault_matrix::run(
             &program,
             &checked,
             &units,
-            vm::fault_matrix::MatrixRequest {
+            request(
                 test,
-                seed: 41,
-                profile: Default::default(),
-                world: &Default::default(),
-                options: MatrixOptions {
+                &Default::default(),
+                MatrixOptions {
                     steps_per_phase: 200,
                     ..Default::default()
                 },
-                assess_publication: None,
-            },
+            ),
         )
         .unwrap()
         .report
@@ -829,9 +808,9 @@ fn cleanup_failures_and_case_limits_report_actual_lifecycle_and_quiescence() {
 
 #[test]
 fn aggregate_case_admission_preserves_exact_targets_and_a_completed_prefix() {
-    use vm::fault_matrix::{AggregateReason, MatrixRequest};
+    use vm::fault_matrix::AggregateReason;
     let (modules, checked) = aggregate_modules();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = Default::default();
     for cap in [0, 3, 4] {
@@ -839,17 +818,14 @@ fn aggregate_case_admission_preserves_exact_targets_and_a_completed_prefix() {
             &program,
             &checked,
             &units,
-            MatrixRequest {
-                test: 0,
-                seed: 41,
-                profile: Default::default(),
-                world: &world,
-                options: MatrixOptions {
+            request(
+                0,
+                &world,
+                MatrixOptions {
                     max_fault_cases: cap,
                     ..Default::default()
                 },
-                assess_publication: None,
-            },
+            ),
         )
         .unwrap();
         let report = outcome.report.unwrap();
@@ -891,17 +867,14 @@ fn aggregate_case_admission_preserves_exact_targets_and_a_completed_prefix() {
         &program,
         &checked,
         &units,
-        MatrixRequest {
-            test: 2,
-            seed: 41,
-            profile: Default::default(),
-            world: &world,
-            options: MatrixOptions {
+        request(
+            2,
+            &world,
+            MatrixOptions {
                 max_fault_cases: 0,
                 ..Default::default()
             },
-            assess_publication: None,
-        },
+        ),
     )
     .unwrap();
     assert!(pure.report.unwrap().complete);
@@ -913,7 +886,7 @@ fn aggregate_case_admission_preserves_exact_targets_and_a_completed_prefix() {
 fn selected_matrices_share_case_and_storage_owners_without_hiding_ordinary_results() {
     use vm::fault_matrix::{AggregatePhase, AggregateReason};
     let (modules, checked) = aggregate_modules();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     for (cap, pairs) in [(4, 0), (11, 7)] {
         let outcome = vm::run_tests_observed(
             &checked,
@@ -992,9 +965,9 @@ fn selected_matrices_share_case_and_storage_owners_without_hiding_ordinary_resul
 #[test]
 fn verifier_admitted_success_trace_has_exact_aggregate_work_and_refuses_one_under() {
     use vm::code::Op;
-    use vm::fault_matrix::{AggregatePhase, AggregateReason, MatrixRequest};
+    use vm::fault_matrix::{AggregatePhase, AggregateReason};
     let (modules, checked) = aggregate_modules();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let (body_id, body) = program
         .bodies()
@@ -1036,17 +1009,14 @@ fn verifier_admitted_success_trace_has_exact_aggregate_work_and_refuses_one_unde
             &program,
             &checked,
             &units,
-            MatrixRequest {
-                test: 2,
-                seed: 41,
-                profile: Default::default(),
-                world: &world,
-                options: MatrixOptions {
+            request(
+                2,
+                &world,
+                MatrixOptions {
                     aggregate_steps_per_phase: limit,
                     ..Default::default()
                 },
-                assess_publication: None,
-            },
+            ),
         )
         .unwrap();
         assert_eq!(outcome.usage.ordinary_steps, limit);
@@ -1088,18 +1058,15 @@ fn verifier_admitted_success_trace_has_exact_aggregate_work_and_refuses_one_unde
         &program,
         &checked,
         &units,
-        MatrixRequest {
-            test: 2,
-            seed: 41,
-            profile: Default::default(),
-            world: &world,
-            options: MatrixOptions {
+        request(
+            2,
+            &world,
+            MatrixOptions {
                 steps_per_phase: phase_limit,
                 aggregate_steps_per_phase: 2 * phase_limit,
                 ..Default::default()
             },
-            assess_publication: None,
-        },
+        ),
     )
     .unwrap();
     assert!(coincident.refusal.is_none());
@@ -1117,12 +1084,9 @@ fn verifier_admitted_success_trace_has_exact_aggregate_work_and_refuses_one_unde
 fn aggregate_cleanup_refusal_preserves_real_unfinished_owned_bodies() {
     use vm::fault_matrix::{AggregatePhase, AggregateReason, MatrixRequest};
     let source = include_str!("fixtures/embedded/programs/coverage/cleanup_failure.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let outcome = vm::fault_matrix::run(
         &program,
@@ -1173,22 +1137,12 @@ fn aggregate_cleanup_refusal_preserves_real_unfinished_owned_bodies() {
 fn aggregate_report_exact_and_one_under_use_the_complete_independent_owner_inventory() {
     use vm::fault_matrix::{AggregateReason, MatrixRequest, SimulationWorld};
     let source = include_str!("fixtures/embedded/programs/coverage/simulation_inputs.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = SimulationWorld::from_json(r#"{"files":{"work/input":"data"},"directories":["empty"],"stdin":["line","remaining"],"env":{"MODE":"test"},"args":["argument"],"nowMs":17}"#).unwrap();
-    let request = MatrixRequest {
-        test: 2,
-        seed: 41,
-        profile: Default::default(),
-        world: &world,
-        options: Default::default(),
-        assess_publication: None,
-    };
+    let request = request(2, &world, Default::default());
     let generous = vm::fault_matrix::run(&program, &checked, &units, request).unwrap();
     let report = generous.report.as_ref().unwrap();
     assert!(report.complete && report.execution_replay_complete);
@@ -1282,17 +1236,10 @@ fn aggregate_report_exact_and_one_under_use_the_complete_independent_owner_inven
 fn aggregate_case_and_replay_work_boundaries_follow_actual_admitted_instruction_traces() {
     use vm::fault_matrix::{AggregatePhase, AggregateReason, MatrixRequest};
     let (modules, checked) = aggregate_modules();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = Default::default();
-    let request = MatrixRequest {
-        test: 0,
-        seed: 41,
-        profile: Default::default(),
-        world: &world,
-        options: Default::default(),
-        assess_publication: None,
-    };
+    let request = request(0, &world, Default::default());
     let original = vm::fault_matrix::run(&program, &checked, &units, request).unwrap();
     let report = original.report.unwrap();
     let instructions = |facts: &vm::fault_matrix::CaseFacts| {
@@ -1463,12 +1410,9 @@ fn aggregate_enabled_failures_keep_typed_outcomes_cleanup_and_publication_separa
         ),
     ];
     for (source, test, message, stdout, stderr, depth) in scenarios {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-        ])
-        .unwrap();
+        let modules = analyzed(source);
         let checked = project::check_modules(&modules, 0).unwrap();
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let units = units(&modules);
         let program = vm::compile(&checked, &units).unwrap();
         let profile = wizc::execution::ExecutionOptions {
             max_call_depth: depth,
@@ -1612,12 +1556,9 @@ fn aggregate_prefixes_never_certify_omitted_or_forbidden_publication() {
         violations
     }
     let source = include_str!("fixtures/embedded/programs/coverage/fault_publication.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let world = SimulationWorld::from_json(r#"{"files":{"/input":"data"}}"#).unwrap();
     for test in 0..3 {
@@ -1716,12 +1657,9 @@ fn aggregate_prefixes_never_certify_omitted_or_forbidden_publication() {
 fn aggregate_storage_refusal_keeps_actual_cleanup_state_without_retaining_unpaid_facts() {
     use vm::fault_matrix::{AggregatePhase, AggregateReason, MatrixReport, MatrixRequest};
     let source = include_str!("fixtures/embedded/programs/coverage/cleanup_failure.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).unwrap();
     let outcome = vm::fault_matrix::run(
         &program,
@@ -1774,7 +1712,7 @@ fn borrowed_world_validation_precedes_ordinary_publication_and_minimum_report_re
     .unwrap();
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.module_tables()[0].diagnostics.is_empty());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let options = MatrixOptions {
         max_report_bytes: 1,
         ..Default::default()

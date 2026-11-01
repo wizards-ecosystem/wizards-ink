@@ -1,5 +1,3 @@
-//! Authority: computed from effects, never promised.
-
 use wizc::api::Session;
 use wizc::authority::{Allowance, manifest};
 use wizc::check::effects::EffectSet;
@@ -16,7 +14,6 @@ fn session(source: &str) -> Session {
     session
 }
 
-/// A session on a program that is *not* expected to check.
 fn any_session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0).unwrap()
@@ -55,9 +52,17 @@ fn ground(session: &Session, name: &str) -> EffectSet {
         .world()
         .fns
         .iter()
-        .position(|f| f.name == name)
+        .position(|function| function.name == name)
         .expect("a function");
     session.checked.effects().fns[index].ground.clone()
+}
+
+fn inferred_effects(category: &wizc::authority::ManifestCategory) -> Vec<&str> {
+    category
+        .inferred
+        .iter()
+        .map(|requirement| requirement.effect.as_str())
+        .collect()
 }
 
 #[test]
@@ -257,19 +262,9 @@ fn manifest_declarations_track_body_and_ceiling_transitions_in_their_real_module
 fn a_manifest_is_derived_from_what_the_compiler_proved() {
     let session = session(PROGRAM);
     let found = manifest(&session).unwrap();
-    let program: Vec<&str> = found
-        .program
-        .inferred
-        .iter()
-        .map(|r| r.effect.as_str())
-        .collect();
+    let program = inferred_effects(&found.program);
     assert_eq!(program, vec!["io"], "running it only prints");
-    let package: Vec<&str> = found
-        .package
-        .inferred
-        .iter()
-        .map(|r| r.effect.as_str())
-        .collect();
+    let package = inferred_effects(&found.package);
     assert_eq!(package, vec!["fs.read", "io"], "its API can do more");
     assert!(!found.full_authority);
 }
@@ -281,15 +276,14 @@ fn a_manifest_says_where_an_effect_comes_from() {
         .package
         .inferred
         .iter()
-        .find(|r| r.effect == "fs.read")
+        .find(|requirement| requirement.effect == "fs.read")
         .expect("fs.read");
     assert_eq!(fs_read.reached_by, vec!["main.load".to_string()]);
 }
 
 #[test]
 fn a_forwarding_parameter_is_not_a_requirement() {
-    // `twice` has whatever its caller passes and absorbs nothing, so a
-    // middleware never inflates the manifest of the package that ships it.
+    // `twice` absorbs nothing, so a middleware never inflates the manifest of its package.
     let found = manifest(&session(PROGRAM)).unwrap();
     for requirement in found.package.inferred.iter().chain(&found.program.inferred) {
         assert!(
@@ -342,7 +336,7 @@ fn an_effect_nobody_declared_cannot_be_granted() {
     let session = session(PROGRAM);
     let world = session.checked.world();
     assert!(Allowance::parse(world, &["nonsense".to_string()], false).is_err());
-    // A scoped grant is refused rather than silently widened.
+    // A scoped grant is refused rather than widened.
     assert!(matches!(
         Allowance::parse(world, &["fs.read:./data".to_string()], false),
         Err(wizc::authority::AllowanceError::Scoped(_))
@@ -351,30 +345,20 @@ fn an_effect_nobody_declared_cannot_be_granted() {
 
 #[test]
 fn a_wrong_clause_does_not_stop_the_manifest() {
-    // A manifest reads the *inferred* effects, and a wrong `uses` clause is the
-    // declaration disagreeing with that inference: the inference is complete
-    // either way. Refusing to answer was the wall a marked calculus rules out
-    // ([ADR-0029]).
+    // The wrong clause disagrees with a complete inference ([ADR-0029]).
     let session = any_session(include_str!(
         "fixtures/embedded/programs/authority/a_wrong_clause_does_not_stop_the_manifest-01.wzi"
     ));
     assert!(session.checked.has_errors(), "the clause really is wrong");
     let manifest = wizc::authority::manifest(&session).unwrap();
     assert!(manifest.unsound.is_none(), "{:?}", manifest.unsound);
-    let effects: Vec<&str> = manifest
-        .program
-        .inferred
-        .iter()
-        .map(|r| r.effect.as_str())
-        .collect();
+    let effects = inferred_effects(&manifest.program);
     assert_eq!(effects, vec!["io"]);
 }
 
 #[test]
 fn an_unresolved_call_says_the_manifest_may_understate() {
-    // An unknown name is different in kind: its effects are unknown, so
-    // anything downstream of it is missing from the answer. The manifest still
-    // comes out, and it says why it cannot be trusted.
+    // An unknown name's effects are unknown, so the manifest says it cannot be trusted.
     let session = any_session(include_str!(
         "fixtures/embedded/programs/authority/an_unresolved_call_says_the_manifest_may_understate-01.wzi"
     ));
@@ -412,9 +396,7 @@ fn only_a_clause_being_wrong_is_not_unsoundness() {
     }
 }
 
-/// A hole is a warning, so no error blocks the manifest, yet every summary
-/// downstream of it is unknown. The manifest must say it may understate rather
-/// than present the lower bound as the whole answer.
+/// Every summary downstream of the warning is unknown, so the lower bound must say so.
 #[test]
 fn a_hole_says_the_manifest_may_understate() {
     let session = any_session(include_str!(
@@ -424,17 +406,11 @@ fn a_hole_says_the_manifest_may_understate() {
     let manifest = wizc::authority::manifest(&session).unwrap();
     let why = manifest.unsound.expect("a reason");
     assert!(why.contains("incomplete"), "{why}");
-    let effects: Vec<&str> = manifest
-        .program
-        .inferred
-        .iter()
-        .map(|r| r.effect.as_str())
-        .collect();
+    let effects = inferred_effects(&manifest.program);
     assert_eq!(effects, vec!["io"], "what was found is still reported");
 }
 
-/// A `pub fn` is part of the package manifest whether or not `main` reaches
-/// it, so a hole in one leaves the package answer a lower bound.
+/// A `pub fn` is part of the package manifest whether or not `main` reaches it.
 #[test]
 fn an_unknown_public_summary_makes_the_package_incomplete() {
     let session = any_session(include_str!(
@@ -450,12 +426,7 @@ fn an_unknown_public_summary_makes_the_package_incomplete() {
             .iter()
             .any(|row| row.module == "main" && row.callable.unknown)
     );
-    let program: Vec<&str> = manifest
-        .program
-        .inferred
-        .iter()
-        .map(|r| r.effect.as_str())
-        .collect();
+    let program = inferred_effects(&manifest.program);
     assert_eq!(
         program,
         vec!["io"],
@@ -467,8 +438,7 @@ fn an_unknown_public_summary_makes_the_package_incomplete() {
     );
 }
 
-/// A test block has no clause, but `wzi test` still runs it, so a hole in one
-/// leaves the test manifest a lower bound.
+/// A test block has no clause, but `wzi test` still runs it.
 #[test]
 fn an_unknown_test_summary_makes_the_test_manifest_incomplete() {
     let session = any_session(include_str!(
@@ -479,17 +449,10 @@ fn an_unknown_test_summary_makes_the_test_manifest_incomplete() {
     assert!(why.contains("incomplete"), "{why}");
     assert!(manifest.tests.declarations[0].callable.unknown);
     assert!(manifest.tests.declarations[0].callable.declared.is_none());
-    let program: Vec<&str> = manifest
-        .program
-        .inferred
-        .iter()
-        .map(|r| r.effect.as_str())
-        .collect();
+    let program = inferred_effects(&manifest.program);
     assert_eq!(program, vec!["io"]);
 }
 
-/// A hole nobody can reach from `main`, a `pub fn`, or a test changes no
-/// summary the manifest reads, so the manifest stays sound.
 #[test]
 fn an_unreachable_unknown_function_does_not_make_the_manifest_incomplete() {
     let session = any_session(include_str!(
@@ -505,11 +468,6 @@ fn an_unreachable_unknown_function_does_not_make_the_manifest_incomplete() {
     );
     let manifest = wizc::authority::manifest(&session).unwrap();
     assert!(manifest.unsound.is_none(), "{:?}", manifest.unsound);
-    let program: Vec<&str> = manifest
-        .program
-        .inferred
-        .iter()
-        .map(|r| r.effect.as_str())
-        .collect();
+    let program = inferred_effects(&manifest.program);
     assert_eq!(program, vec!["io"]);
 }

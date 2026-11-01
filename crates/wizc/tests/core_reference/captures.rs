@@ -43,10 +43,10 @@ pub(crate) fn cases() -> Vec<Case> {
             cases.push(Case::Snapshot { initial, later });
         }
     }
-    for a in -1..=1 {
-        for b in -1..=1 {
-            for c in -1..=1 {
-                cases.push(Case::Shared(vec![a, b, c]));
+    for first in -1..=1 {
+        for second in -1..=1 {
+            for third in -1..=1 {
+                cases.push(Case::Shared(vec![first, second, third]));
             }
         }
     }

@@ -1,6 +1,4 @@
-//! `wzi explain` promises a long-form answer for a code the compiler emits.
-//! A code that no longer exists would be an answer to a question nobody can
-//! ask, so the two lists are checked against each other.
+//! `wzi explain` and the codes the compiler emits, checked against each other.
 
 use std::path::Path;
 
@@ -63,7 +61,7 @@ fn compiler_sources() -> Vec<String> {
             }
             if path.is_dir() {
                 stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
                 sources.push(std::fs::read_to_string(&path).expect("readable source"));
             }
         }
@@ -71,7 +69,6 @@ fn compiler_sources() -> Vec<String> {
     sources
 }
 
-/// Every diagnostic one program draws, lexical and syntactic ones included.
 fn codes(source: &str) -> Vec<&'static str> {
     use wizc::syntax;
     let lexed = syntax::lex(source).unwrap();
@@ -83,12 +80,12 @@ fn codes(source: &str) -> Vec<&'static str> {
         .iter()
         .chain(&parsed.diagnostics)
         .chain(&lowered.diagnostics)
-        .map(|d| d.code)
+        .map(|diagnostic| diagnostic.code)
         .chain(
             checked
                 .module_tables()
                 .iter()
-                .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
+                .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code)),
         )
         .collect()
 }
@@ -112,8 +109,7 @@ fn every_explained_code_is_one_the_compiler_emits() {
 
 #[test]
 fn the_codes_that_matter_most_are_explained() {
-    // Wizzy's distinctive decisions are the ones a newcomer trips over, so
-    // those carry the burden of explaining themselves.
+    // These carry the burden of explaining themselves: a newcomer trips over them first.
     for code in [
         "missing-effect",
         "dead-effect",
@@ -187,17 +183,7 @@ fn explanations_name_the_current_collection_and_reserved_surfaces() {
     assert!(keyword.contains("Rename"), "{keyword}");
 }
 
-/// The other direction, which is the one that drifted.
-///
-/// [every_explained_code_is_one_the_compiler_emits] catches an explanation for
-/// a code that no longer exists. Nothing caught a code with no explanation, and
-/// fifteen accumulated, including `hole`, which is one of the language's
-/// distinctive features.
-///
-/// A code reaches this by being *emitted*: `PROGRAMS` are the ones that
-/// draw it. A code with neither an entry here nor an explanation is still
-/// missed, which is what the list above is for, but a code that any of these
-/// programs produces cannot slip through.
+/// A code with neither an entry nor an explanation is still missed: see the list above.
 #[test]
 fn nothing_these_programs_report_is_left_unexplained() {
     let mut seen: Vec<&'static str> = Vec::new();

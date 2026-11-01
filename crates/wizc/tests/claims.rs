@@ -1,22 +1,9 @@
-//! A guarantee names its evidence class where it is claimed.
-//!
-//! [ADR-0042](../../../docs/decisions/0042-theory-sequencing.md) §3. The rule
-//! it replaced, "each theorem lands before or with the feature it guarantees",
-//! was a rule about sequencing enforced by whoever remembered, and it went
-//! unnoticed for a version and a half. A rule about prose enforced by whoever
-//! remembers is the same rule in a smaller font, so this is the check: a
-//! paragraph that claims something is proven says which kind of evidence it
-//! has, or the build fails.
+//! A paragraph claiming a proof names its evidence class.
+//! [ADR-0042](../../../docs/decisions/0042-theory-sequencing.md) §3.
 
 use std::path::{Path, PathBuf};
 
-/// Words that are never ordinary English about a language.
-///
-/// Deliberately short, and every entry earns its place. `sound` names
-/// theorems and appears in citations constantly; `proven` is how one writes
-/// "production-proven engine" and "Go's proven model"; `guarantees` is how
-/// one says a compiler checks something. A rule that cries wolf is one people
-/// learn to silence, and the words left here cannot be said by accident.
+/// Words never ordinary English; `sound`, `proven` and `guarantees` are too common to list.
 const CLAIMS: &[&str] = &[
     "mechanized",
     "mechanised",
@@ -28,8 +15,7 @@ const CLAIMS: &[&str] = &[
     "deadlock freedom",
 ];
 
-/// The six classes, as ADR-0125 amends ADR-0042, written in backticks, and
-/// `cited`, which marks a result published by someone else.
+/// The six classes of ADR-0125 in backticks, and `cited` for a result someone else published.
 const CLASSES: &[&str] = &[
     "`implemented`",
     "`tested`",
@@ -40,12 +26,7 @@ const CLASSES: &[&str] = &[
     "`cited`",
 ];
 
-/// Claims written before the rule existed, and how many are left in each file.
-///
-/// Empty, and the shape stays: a ratchet that has reached zero is the only kind
-/// worth keeping, because the next claim written without a class has nowhere to
-/// land. Adding a file here is allowed and is a debt; the test says so when one
-/// improves, so a number can never quietly stop shrinking.
+/// Claims without a class per file: empty, and the shape stays so a new one has nowhere to land.
 const OUTSTANDING: &[(&str, usize)] = &[];
 
 fn outstanding(file: &str) -> usize {
@@ -55,32 +36,27 @@ fn outstanding(file: &str) -> usize {
         .map_or(0, |(_, count)| *count)
 }
 
-/// Where the corpus records what other people published.
-///
-/// The rule is about claims Wizzy makes. A paper that proved something is a
-/// fact about that paper, and `research/README.md` already calls itself the
-/// evidence trail.
+/// The rule is about claims Wizzy makes; `research/README.md` calls itself the evidence trail.
 fn is_citation(path: &Path) -> bool {
     path.components()
         .any(|part| part.as_os_str() == "research" || part.as_os_str() == "review-2026-08-24.md")
 }
 
-/// The paragraph with its inline code spans removed.
 fn without_code(para: &str) -> String {
-    let mut out = String::new();
+    let mut prose = String::new();
     let mut inside = false;
     for part in para.split('`') {
         if !inside {
-            out.push_str(part);
+            prose.push_str(part);
         }
         inside = !inside;
     }
-    out
+    prose
 }
 
 fn docs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
-    let mut out = Vec::new();
+    let mut files = Vec::new();
     let mut stack = vec![root];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -90,16 +66,17 @@ fn docs() -> Vec<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "md") && !is_citation(&path) {
-                out.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "md")
+                && !is_citation(&path)
+            {
+                files.push(path);
             }
         }
     }
-    out.sort();
-    out
+    files.sort();
+    files
 }
 
-/// Whether a word appears as a word, rather than inside a longer one.
 fn mentions(haystack: &str, word: &str) -> bool {
     let mut from = 0;
     while let Some(at) = haystack[from..].find(word) {
@@ -107,7 +84,9 @@ fn mentions(haystack: &str, word: &str) -> bool {
         let end = start + word.len();
         let before = haystack[..start].chars().next_back();
         let after = haystack[end..].chars().next();
-        let boundary = |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let boundary = |neighbor: Option<char>| {
+            !neighbor.is_some_and(|character| character.is_alphanumeric() || character == '_')
+        };
         if boundary(before) && boundary(after) {
             return true;
         }
@@ -130,28 +109,22 @@ fn a_guarantee_names_its_evidence() {
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
-            .map(|c| c.as_os_str().to_string_lossy())
+            .map(|component| component.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
         let mut here: Vec<String> = Vec::new();
         let lower = text.to_lowercase();
-        // A paragraph, not a line: these files are hard-wrapped, and a
-        // sentence is spread over several lines.
+        // A paragraph, because these files are hard-wrapped and a sentence spans lines.
         let paragraphs: Vec<&str> = lower.split("\n\n").collect();
         for (number, para) in paragraphs.iter().enumerate() {
-            // A word in backticks is being named, not claimed: this very
-            // paragraph lists the vocabulary, and the rule that defines a
-            // rule must live under it.
+            // A word in backticks is being named: this paragraph's own vocabulary lists it.
             let prose = without_code(para);
             let claimed: Vec<&str> = CLAIMS
                 .iter()
                 .copied()
                 .filter(|word| mentions(&prose, word))
                 .collect();
-            // A note attached directly beneath a claim is where the reader
-            // reads it, so it counts as the same place: that is the form a
-            // supersession takes, and the class belongs with the correction
-            // rather than inside text nobody may edit.
+            // A note directly beneath a claim is the same place: the form a supersession takes.
             let attached = paragraphs
                 .get(number + 1)
                 .filter(|next| next.trim_start().starts_with('>'));

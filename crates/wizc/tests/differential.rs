@@ -1,19 +1,5 @@
-//! The two backends, on programs nobody wrote.
-//!
-//! [tests/vm.rs] checks the differential gate on the corpus and on probes
-//! someone thought of, which is exactly the set of combinations someone thought
-//! of. This generates well-typed programs instead and holds the same gate over
-//! them: byte-identical output, and byte-identical panic text when they trap.
-//!
-//! Well-typed is the point and the difficulty. Random tokens never check, so
-//! they never reach a backend at all; these are built type-first (an expression
-//! is generated *for* a type) so every program compiles by construction and the
-//! generator never has to guess. Anything that fails to check is a generator
-//! bug, and the test says so rather than skipping it.
-//!
-//! Traps are included rather than avoided. `1 / 0` and `Int.MAX * 2` are where
-//! two backends most easily disagree, and a panic is part of a program's
-//! meaning ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+//! Generated well-typed programs held to the two-backend gate; one failing to check is a bug.
+//! A panic is meaning too: [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md).
 
 #[path = "support/generated.rs"]
 mod generated;
@@ -34,15 +20,12 @@ use generated::{
     per_seed_on, program,
 };
 
-/// The diagnostics a check produced, in a form two checks can be compared by.
 type Answer = Vec<(&'static str, Span, String)>;
 
-/// The smallest program from these pieces that still fails.
 fn shrink(pieces: &[Piece], fails: impl Fn(&str) -> bool) -> String {
     assemble(&shrink::smallest(pieces, |kept| fails(&assemble(kept))))
 }
 
-/// The shrunk program and what it did, ready to print in a failure.
 fn report(statements: &[Piece], seed: u64, case: usize, what: &str) -> String {
     let smallest = shrink(
         statements,
@@ -93,8 +76,7 @@ fn assert_native_regions_agree(cases: usize) {
     });
 }
 
-/// Checks the analyzed program under a declared work limit.
-fn check_under(modules: &[ModuleData], work: u64) -> Result<Answer, CompilerError> {
+fn answer_under(modules: &[ModuleData], work: u64) -> Result<Answer, CompilerError> {
     let limits = CompilerLimits {
         work,
         ..CompilerLimits::V1
@@ -113,16 +95,15 @@ fn check_under(modules: &[ModuleData], work: u64) -> Result<Answer, CompilerErro
     Ok(answer)
 }
 
-/// The smallest work limit under which the program checks.
 fn work_needed(modules: &[ModuleData]) -> u64 {
     let (mut low, mut high) = (0u64, 1 << 22);
     assert!(
-        check_under(modules, high).is_ok(),
+        answer_under(modules, high).is_ok(),
         "a generated program checks within the search range"
     );
     while low < high {
         let middle = low + (high - low) / 2;
-        if check_under(modules, middle).is_ok() {
+        if answer_under(modules, middle).is_ok() {
             high = middle;
         } else {
             low = middle + 1;
@@ -140,8 +121,7 @@ fn seeds_answer_in_order_and_the_first_failing_seed_is_reported() {
         seeds.iter().map(|seed| seed * 2).collect::<Vec<_>>()
     );
 
-    // Two workers: seed 5 waits until seed 30 has failed, so the later seed
-    // fails first in time on any machine, and the earlier one is reported.
+    // Seed 5 waits until seed 30 has failed, so the later seed fails first in time on any machine.
     let started: Vec<AtomicBool> = seeds.iter().map(|_| AtomicBool::new(false)).collect();
     let thirty_failed = AtomicBool::new(false);
     let failure = catch_unwind(AssertUnwindSafe(|| {
@@ -175,7 +155,6 @@ fn seeds_answer_in_order_and_the_first_failing_seed_is_reported() {
         "no seed after 30 started"
     );
 
-    // A payload that is not text comes back unchanged.
     let failure = catch_unwind(|| {
         per_seed_on(3, &seeds, |seed| {
             if seed == 3 {
@@ -216,9 +195,7 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
     });
     let ran: usize = counts.iter().map(|(ran, _)| ran).sum();
     let trapped: usize = counts.iter().map(|(_, trapped)| trapped).sum();
-    // Traps are the interesting half (division by zero and overflow are where
-    // two backends most easily disagree) so a run that never reaches one is a
-    // run that tested less than it looks like it did.
+    // Division by zero and overflow are where two backends most easily disagree.
     assert!(ran >= 700, "only {ran} programs");
     assert!(
         trapped > 10,
@@ -256,11 +233,7 @@ fn native_regions_agree_on_a_larger_generated_corpus() {
     assert_native_regions_agree(60);
 }
 
-/// Formatting a generated program does not change what it does.
-///
-/// `fmt` verifies its own output parses and says the same thing, and "the same
-/// thing" is a token comparison. This is the stronger claim: it *runs* the
-/// same.
+/// `fmt` verifies its output by comparing tokens; this runs it.
 #[test]
 fn formatting_does_not_change_what_a_program_does() {
     per_seed(SEEDS, |seed| {
@@ -276,9 +249,7 @@ fn formatting_does_not_change_what_a_program_does() {
                 "seed {seed}, case {case}: formatting changed what it printed\n\
                  --- before\n{source}\n--- after\n{formatted}"
             );
-            // A panic names where it happened, and formatting moves code to
-            // other lines, so the *location* is expected to differ: what must
-            // not is which panic it is.
+            // Formatting moves code to other lines, so a panic's location is expected to differ.
             assert_eq!(
                 first_line(&before.1),
                 first_line(&after.1),
@@ -289,12 +260,7 @@ fn formatting_does_not_change_what_a_program_does() {
     });
 }
 
-/// The same gate, over far more programs than a test run should take.
-///
-/// Ignored by default and meant to be asked for:
 /// `cargo test -p wizc --test differential -- --ignored --nocapture`.
-/// A property worth holding is worth soaking occasionally, and a soak worth
-/// running is worth keeping where the next person can find it.
 #[test]
 #[ignore = "a soak, not a gate: run it on purpose"]
 fn a_long_soak_finds_nothing_either() {
@@ -316,7 +282,6 @@ fn a_long_soak_finds_nothing_either() {
                 "{}",
                 report(&statements, seed, case, "panic")
             );
-            // Formatting is meaning-preserving on the same programs.
             let formatted = wizc::fmt::format(&source)
                 .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {:?}\n{source}", found));
             let after = both(&formatted).0;
@@ -341,18 +306,13 @@ fn a_long_soak_finds_nothing_either() {
     println!("{ran} programs, {trapped} of them trapped");
 }
 
-/// The shrinker keeps what fails and drops everything else.
-///
-/// A shrinker nobody checks is a shrinker that quietly returns its input, and
-/// the failure it was supposed to make readable arrives as a whole program
-/// anyway.
 #[test]
 fn a_failure_shrinks_to_the_statement_that_caused_it() {
     let statements: Vec<Piece> = (0..16)
-        .map(|n| {
+        .map(|index| {
             Piece::statement(format!(
                 "    print(\"{}\")\n",
-                if n == 11 { "boom" } else { "quiet" }
+                if index == 11 { "boom" } else { "quiet" }
             ))
         })
         .collect();
@@ -361,22 +321,16 @@ fn a_failure_shrinks_to_the_statement_that_caused_it() {
     assert!(smallest.contains("boom"), "{smallest}");
 }
 
-/// And it never hands back a program that stopped compiling.
-///
-/// Statements read names earlier ones bound, so most single deletions break
-/// the rest. The rule is "still fails", and a candidate that no longer checks
-/// does not fail, which is the whole reason [outcome] returns a result rather
-/// than panicking.
+/// A candidate that no longer checks does not fail, which is why [outcome] returns a result.
 #[test]
 fn shrinking_will_not_break_the_program_it_is_shrinking() {
     let mut statements = vec![Piece::statement(include_str!("fixtures/embedded/templates/differential/shrinking_will_not_break_the_program_it_is_shrinking-01.wzi").to_string())];
-    for n in 0..8 {
-        statements.push(Piece::statement(format!("    print(\"{n}\")\n")));
+    for index in 0..8 {
+        statements.push(Piece::statement(format!("    print(\"{index}\")\n")));
     }
     statements.push(Piece::statement("    print(\"{v0}\")\n".to_string()));
 
-    // The failure is the binding's value reaching the output, which only
-    // happens while both the binding and the print that reads it survive.
+    // Reaching the output needs both the binding and the print that reads it.
     let smallest = shrink(
         &statements,
         |source| matches!(outcome(source), Ok((walked, _)) if walked.0.contains("42")),
@@ -386,8 +340,6 @@ fn shrinking_will_not_break_the_program_it_is_shrinking() {
     assert!(outcome(&smallest).is_ok(), "{smallest}");
 }
 
-/// A generated function is a piece too: the shrinker keeps the one the
-/// failure calls, with its call, and drops the one nothing needs.
 #[test]
 fn shrinking_keeps_the_function_a_failure_calls() {
     let function = |name: &str, body: &str| {
@@ -400,8 +352,8 @@ fn shrinking_keeps_the_function_a_failure_calls() {
         ))
     };
     let mut pieces = vec![function("f0", "(p).weight * 111"), function("f1", "0")];
-    for n in 0..6 {
-        pieces.push(Piece::statement(format!("    print(\"{n}\")\n")));
+    for index in 0..6 {
+        pieces.push(Piece::statement(format!("    print(\"{index}\")\n")));
     }
     pieces.push(Piece::statement(
         "    print(\"{f1(tree(0))}\")\n".to_string(),
@@ -420,12 +372,7 @@ fn shrinking_keeps_the_function_a_failure_calls() {
     assert!(outcome(&smallest).is_ok(), "{smallest}");
 }
 
-/// Declared limits are exact and deterministic: one unit of work short of what
-/// a program needs refuses with the typed outcome and nothing else, the answer
-/// under the need is the answer without a limit, and the need is the same the
-/// next time it is measured. A cancellation from another thread ends in the
-/// answer or in the typed cancellation, and a cancelled request publishes
-/// nothing.
+/// A cancelled request ends in the answer or the typed cancellation and publishes nothing.
 #[test]
 fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() {
     let measured = per_seed(SEEDS, |seed| {
@@ -436,19 +383,19 @@ fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() 
             project::analyze_source("main", "main.wzi", source.clone()).unwrap(),
         ])
         .unwrap();
-        let unbounded = check_under(&modules, CompilerLimits::V1.work)
+        let unbounded = answer_under(&modules, CompilerLimits::V1.work)
             .unwrap_or_else(|error| panic!("seed {seed}: {error}\n{source}"));
         let need = work_needed(&modules);
         assert!(need > 0, "seed {seed}: checking is not free");
         assert!(
             matches!(
-                check_under(&modules, need - 1),
+                answer_under(&modules, need - 1),
                 Err(CompilerError::BudgetExceeded { .. })
             ),
             "seed {seed}: one unit short refuses\n{source}"
         );
         assert_eq!(
-            check_under(&modules, need).as_ref(),
+            answer_under(&modules, need).as_ref(),
             Ok(&unbounded),
             "seed {seed}: the answer under the need is the unbounded answer\n{source}"
         );

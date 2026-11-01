@@ -16,6 +16,13 @@ fn success(outcome: RunOutcome) {
     assert!(outcome.configuration_error.is_none());
 }
 
+fn driver<'stdout>(
+    stdout: &'stdout mut Vec<u8>,
+    stderr: &'stdout mut Vec<u8>,
+) -> ProductionDriver<'stdout> {
+    ProductionDriver::new(Vec::new(), interp::eval::TEST_SEED, stdout, stderr)
+}
+
 fn tree(
     checked: &wizc::check::Checked,
     units: &[ModuleUnit<'_>],
@@ -24,12 +31,7 @@ fn tree(
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let launch = wizc::authority::Launch::unflagged(checked);
-    let mut driver = ProductionDriver::new(
-        Vec::new(),
-        interp::eval::TEST_SEED,
-        &mut stdout,
-        &mut stderr,
-    );
+    let mut driver = driver(&mut stdout, &mut stderr);
     let outcome = match explicit {
         Some(profile) => {
             interp::run_main_with_profile(checked, units, &launch, &mut driver, profile)
@@ -49,12 +51,7 @@ fn bytecode(
 ) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let mut driver = ProductionDriver::new(
-        Vec::new(),
-        interp::eval::TEST_SEED,
-        &mut stdout,
-        &mut stderr,
-    );
+    let mut driver = driver(&mut stdout, &mut stderr);
     {
         let mut machine = match explicit {
             Some(profile) => vm::Vm::new_with_profile(program, checked, &mut driver, profile),
@@ -79,12 +76,7 @@ fn compiled(
 ) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let mut driver = ProductionDriver::new(
-        Vec::new(),
-        interp::eval::TEST_SEED,
-        &mut stdout,
-        &mut stderr,
-    );
+    let mut driver = driver(&mut stdout, &mut stderr);
     {
         let mut machine = match explicit {
             Some(profile) => {

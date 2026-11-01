@@ -1,6 +1,4 @@
-//! `Bytes` (G-049, ADR-0134): one meaning on every backend, O(1) slices whose
-//! retained storage and copy-on-write separation are counted and explained,
-//! byte file I/O, checked UTF-8, task sends and native fallback.
+//! `Bytes` (G-049, ADR-0134): slices, copy-on-write, file I/O, UTF-8, sends and native fallback.
 
 #[path = "support/backends.rs"]
 mod backends;
@@ -10,17 +8,20 @@ use wizc::memory::RuntimeCounters;
 use wizc::runtime::{RuntimeDriver, ScriptedFault, SimulationDriver};
 use wizc::{interp, project, vm};
 
+fn units(modules: &[project::ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
+    modules.iter().map(|module| module.unit()).collect()
+}
+
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0).unwrap()
 }
 
-/// The VM's output and the runtime counters of the run.
 fn counted(source: &str) -> (String, RuntimeCounters) {
     let source = source.to_owned();
     std::thread::spawn(move || {
         let session = session(&source);
-        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let units = units(&session.modules);
         let mut output = Vec::new();
         wizc::memory::reset_runtime_counters();
         vm::run_main(
@@ -39,7 +40,6 @@ fn counted(source: &str) -> (String, RuntimeCounters) {
     .expect("the run finishes")
 }
 
-/// Every `explain-memory` decision of one kind, by its source text.
 fn decisions(source: &str, kind: &str) -> Vec<(String, Option<&'static str>)> {
     let session = session(source);
     wizc::memory::explain(&session)
@@ -51,7 +51,6 @@ fn decisions(source: &str, kind: &str) -> Vec<(String, Option<&'static str>)> {
         .collect()
 }
 
-/// What a concurrent program prints on the VM and on the native tier.
 fn vm_and_native(source: &str) -> Vec<(&'static str, backends::Launched)> {
     backends::launch_everywhere(source)
         .into_iter()
@@ -59,8 +58,7 @@ fn vm_and_native(source: &str) -> Vec<(&'static str, backends::Launched)> {
         .collect()
 }
 
-/// A simulated file system holds bytes: a binary file reads back exactly, and
-/// the same file read as text fails as invalid data.
+/// A binary file reads back exactly, and the same file read as text fails as invalid data.
 fn simulated() -> SimulationDriver {
     let mut driver = SimulationDriver::new(interp::eval::TEST_SEED);
     driver
@@ -75,7 +73,7 @@ fn on_tree_and_vm(
     driver: impl Fn() -> SimulationDriver,
 ) -> Vec<(&'static str, SimulationDriver, Option<String>)> {
     let (modules, checked) = backends::checked(source);
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let launch = wizc::authority::Launch::unflagged(&checked);
     let mut tree = driver();
     let tree_failure = interp::run_main_with_driver(&checked, &units, &launch, &mut tree).failure;
@@ -140,8 +138,7 @@ fn out_of_range_bytes_trap_alike() {
     }
 }
 
-/// The COW twins: the same writes, to storage nothing else holds and to
-/// storage a second binding still reads. Values agree; only the cost differs.
+/// The COW twins: values agree and only the cost differs.
 #[test]
 fn a_write_separates_only_shared_storage() {
     let unique_source = include_str!(
@@ -357,7 +354,7 @@ fn byte_files_round_trip_through_the_host_file_system() {
         "fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-03.wzi"
     );
     let (modules, checked) = backends::checked(source);
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let launch = wizc::authority::Launch::unflagged(&checked);
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -415,8 +412,7 @@ fn byte_files_round_trip_through_the_host_file_system() {
     }
 }
 
-/// Native code has no byte views yet (G-077): a body that touches `Bytes`
-/// runs through the ordinary VM fallback, and the hot-path check names it.
+/// Native code has no byte views yet (G-077).
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn native_code_falls_back_to_the_vm_for_bytes_by_name() {
@@ -424,7 +420,7 @@ fn native_code_falls_back_to_the_vm_for_bytes_by_name() {
         "fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-01.wzi"
     );
     let (modules, checked) = backends::checked(source);
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let units = units(&modules);
     let program = vm::compile(&checked, &units).expect("an executable program");
     let native = wizc::native::NativeProgram::compile(&program).expect("a native program");
     let main = checked.main_fn().expect("program main");

@@ -1,17 +1,11 @@
-//! Direct calls between generated functions, with the loops of `loops.rs` in
-//! their bodies. One machine step is one transition of the Core relation:
-//! `[R-CONTEXT]` order for operands and arguments, `[R-CALL]` for entry,
-//! return and `inout` writeback, `[R-CONTROL]` for branches and loops. The
-//! machine holds plain integers and names; it shares no type, checker,
-//! lowering or runtime value with the compiler.
+//! Direct calls between generated functions, one `[R-CONTEXT]`, `[R-CALL]` or `[R-CONTROL]` a step.
+//! The machine holds plain integers and names and shares nothing with the compiler.
 
 use super::loops::{self, Begin, Loop, Pass};
 
-/// The programs the oracle runs, one per seed.
 pub(crate) const PROGRAMS: u64 = 96;
 
-/// Functions that call only functions before them, and a `main` that calls
-/// them. Every value is an `Int` or a `Bool`.
+/// Functions that call only functions before them; every value is an `Int` or a `Bool`.
 #[derive(Clone, Debug)]
 pub(crate) struct Program {
     pub functions: Vec<Function>,
@@ -39,7 +33,6 @@ pub(crate) enum Expr {
     Sub(Box<Self>, Box<Self>),
     Less(Box<Self>, Box<Self>),
     Equal(Box<Self>, Box<Self>),
-    /// A direct call of the function at this index.
     Call(usize, Vec<Arg>),
 }
 
@@ -117,8 +110,7 @@ pub(crate) struct Observation {
     pub taken: Taken,
 }
 
-/// One activation's locals, innermost last; `None` is the hole a taken
-/// `inout` place leaves until its writeback.
+/// One activation's locals, innermost last; `None` is the hole a taken `inout` place leaves.
 struct Frame {
     locals: Vec<(String, Option<i64>)>,
 }
@@ -157,12 +149,10 @@ enum Work {
     Store(String),
     Print(char),
     Branch(Vec<Stmt>, Vec<Stmt>),
-    /// A block's end: its bindings end.
     Scope(usize),
     /// Every value argument of a call is a value: enter the callee.
     Enter(usize, Vec<Arg>),
-    /// An activation's end: deliver its result, writing each `inout`
-    /// parameter back to the caller's place, left to right.
+    /// An activation's end: deliver its result, writing each `inout` parameter back left to right.
     Exit(Vec<(String, String)>),
     /// A `return` with its value, leaving everything up to its `Exit`.
     Return,
@@ -200,8 +190,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Leaves the innermost loop's pass: `continue` keeps the loop for its
-    /// next pass and `break` ends it. Either ends the pass's bindings.
+    /// `continue` keeps the loop for its next pass and `break` ends it; either ends its bindings.
     fn leave_pass(&mut self, again: bool) {
         loop {
             match self
@@ -410,9 +399,7 @@ impl Machine<'_> {
         self.work.push(Work::Eval(left));
     }
 
-    /// `[R-CALL]`: the value arguments are values, evaluated before any
-    /// access begins; take each `inout` place left to right, leaving a hole,
-    /// and run the callee in a frame of its own.
+    /// `[R-CALL]`: value arguments are values already; each `inout` place is taken left to right.
     fn enter(&mut self, callee: usize, arguments: &[Arg]) {
         let function = &self.program.functions[callee];
         for argument in arguments {
@@ -469,9 +456,7 @@ impl Draw {
     }
 }
 
-/// Writes one program inside the admitted subset: functions over `Int` that
-/// call only functions declared before them, each with one loop of at most
-/// three passes, so every program ends and no sum leaves a small range.
+/// One loop of at most three passes per function, so every program ends and sums stay small.
 struct Writer {
     draw: Draw,
     events: i64,
@@ -486,22 +471,22 @@ impl Writer {
         )
     }
 
-    fn function(&mut self, k: usize, before: &[Function]) -> Function {
-        let (a, s) = (format!("a{k}"), format!("s{k}"));
+    fn function(&mut self, index: usize, before: &[Function]) -> Function {
+        let (a, s) = (format!("a{index}"), format!("s{index}"));
         let mut params = vec![Param {
             name: a.clone(),
             inout: false,
         }];
         let mut start = local(&a);
         if self.draw.below(2) == 0 {
-            let b = format!("b{k}");
+            let b = format!("b{index}");
             start = Expr::Add(Box::new(start), Box::new(local(&b)));
             params.push(Param {
                 name: b,
                 inout: false,
             });
         }
-        let x = (self.draw.below(2) == 0).then(|| format!("x{k}"));
+        let x = (self.draw.below(2) == 0).then(|| format!("x{index}"));
         if let Some(x) = &x {
             params.push(Param {
                 name: x.clone(),
@@ -512,7 +497,7 @@ impl Writer {
             Stmt::Print('v', self.note(local(&a))),
             Stmt::Var(s.clone(), start),
         ];
-        body.extend(self.accumulate(k, &s, before));
+        body.extend(self.accumulate(index, &s, before));
         if let Some(x) = x {
             body.push(Stmt::AddAssign(x, local(&s)));
         }
@@ -523,16 +508,14 @@ impl Writer {
         }
     }
 
-    /// A `for` or a `while` adding its counter into `s`, sometimes leaving
-    /// its pass or the function early, and sometimes calling a function
-    /// declared before this one.
-    fn accumulate(&mut self, k: usize, s: &str, before: &[Function]) -> Vec<Stmt> {
+    /// A `for` or `while` adding its counter into `s`, sometimes leaving early or calling earlier.
+    fn accumulate(&mut self, index: usize, s: &str, before: &[Function]) -> Vec<Stmt> {
         if self.draw.below(2) == 0 {
-            let i = format!("i{k}");
+            let i = format!("i{index}");
             let end = self.draw.below(4) as i64;
             let mut body = vec![Stmt::AddAssign(s.to_string(), local(&i))];
             body.extend(self.leave(s, &i));
-            body.extend(self.call(k, s, &i, before));
+            body.extend(self.call(index, s, &i, before));
             let start = self.note(Expr::Int(0));
             let end = self.note(Expr::Int(end));
             vec![Stmt::Loop(Loop::For {
@@ -542,7 +525,7 @@ impl Writer {
                 body,
             })]
         } else {
-            let w = format!("w{k}");
+            let w = format!("w{index}");
             let passes = Expr::Int(self.draw.below(4) as i64);
             let mut body = vec![
                 Stmt::Assign(
@@ -552,14 +535,13 @@ impl Writer {
                 Stmt::AddAssign(s.to_string(), local(&w)),
             ];
             body.extend(self.leave(s, &w));
-            body.extend(self.call(k, s, &w, before));
+            body.extend(self.call(index, s, &w, before));
             let test = Expr::Less(Box::new(self.note(Expr::Int(0))), Box::new(local(&w)));
             vec![Stmt::Var(w, passes), Stmt::Loop(Loop::While { test, body })]
         }
     }
 
-    /// `if counter == c` around a `break`, a `continue` or a `return`, or
-    /// nothing; the counter is sometimes read through `f0`.
+    /// `if counter == c` around a `break`, `continue` or `return`, or nothing; `f0` may read it.
     fn leave(&mut self, s: &str, counter: &str) -> Vec<Stmt> {
         let c = Expr::Int(self.draw.below(3) as i64);
         let read = if self.draw.below(2) == 0 {
@@ -576,10 +558,8 @@ impl Writer {
         vec![Stmt::If(equal(read, c), vec![exit], Vec::new())]
     }
 
-    /// Sometimes `let r = fj(...)` and `s += r`, for a generated function
-    /// `fj` declared before this one: its value arguments read the counter or
-    /// `s` through `f0`, and its `inout` parameter, if any, takes `&s`.
-    fn call(&mut self, k: usize, s: &str, counter: &str, before: &[Function]) -> Vec<Stmt> {
+    /// Sometimes `let r = fj(...)` and `s += r`, for a generated `fj` declared before this one.
+    fn call(&mut self, index: usize, s: &str, counter: &str, before: &[Function]) -> Vec<Stmt> {
         if before.len() < 2 || self.draw.below(3) == 0 {
             return Vec::new();
         }
@@ -597,28 +577,27 @@ impl Writer {
                 }
             })
             .collect();
-        let r = format!("r{k}");
+        let r = format!("r{index}");
         vec![
             Stmt::Let(r.clone(), Expr::Call(callee, arguments)),
             Stmt::AddAssign(s.to_string(), local(&r)),
         ]
     }
 
-    /// Two calls of generated functions, the last declared first, each
-    /// result printed with the `inout` argument it wrote back.
+    /// Two generated calls, the last declared first, each printed with its written-back argument.
     fn main(&mut self, functions: &[Function]) -> Vec<Stmt> {
-        let mut out = Vec::new();
+        let mut statements = Vec::new();
         let last = functions.len() - 1;
-        for n in 0..2 {
-            let callee = if n == 0 {
+        for index in 0..2 {
+            let callee = if index == 0 {
                 last
             } else {
                 1 + self.draw.below(last as u64) as usize
             };
-            let y = format!("y{n}");
+            let y = format!("y{index}");
             let initial = Expr::Int(self.draw.below(10) as i64);
             let written = functions[callee].params.iter().any(|param| param.inout);
-            out.push(if written {
+            statements.push(if written {
                 Stmt::Var(y.clone(), initial)
             } else {
                 Stmt::Let(y.clone(), initial)
@@ -632,12 +611,12 @@ impl Writer {
                     Arg::Value(self.note(value))
                 });
             }
-            let t = format!("t{n}");
-            out.push(Stmt::Let(t.clone(), Expr::Call(callee, arguments)));
-            out.push(Stmt::Print('v', local(&t)));
-            out.push(Stmt::Print('v', local(&y)));
+            let t = format!("t{index}");
+            statements.push(Stmt::Let(t.clone(), Expr::Call(callee, arguments)));
+            statements.push(Stmt::Print('v', local(&t)));
+            statements.push(Stmt::Print('v', local(&y)));
         }
-        out
+        statements
     }
 }
 
@@ -656,8 +635,6 @@ fn reads(expr: &Expr, name: &str) -> bool {
     }
 }
 
-/// What `main` prints, computed by the machine alone, and the transitions it
-/// took.
 pub(crate) fn evaluate(program: &Program) -> Observation {
     let mut machine = Machine {
         program,
@@ -684,9 +661,7 @@ fn equal(left: Expr, right: Expr) -> Expr {
     Expr::Equal(Box::new(left), Box::new(right))
 }
 
-/// The function every program declares first, `f0(event, value)`: it prints
-/// `e:event` and answers `value`, so when an operand is evaluated is part of
-/// what a program prints.
+/// `f0(event, value)` prints `e:event` and answers `value`, so operand order is observable.
 fn note() -> Function {
     Function {
         params: vec![
@@ -704,15 +679,14 @@ fn note() -> Function {
     }
 }
 
-/// The program of one seed.
 pub(crate) fn program(seed: u64) -> Program {
     let mut writer = Writer {
         draw: Draw(0xC023_100B_0000 + seed),
         events: 0,
     };
     let mut functions = vec![note()];
-    for k in 1..=2 + writer.draw.below(3) as usize {
-        let function = writer.function(k, &functions);
+    for index in 1..=2 + writer.draw.below(3) as usize {
+        let function = writer.function(index, &functions);
         functions.push(function);
     }
     let main = writer.main(&functions);

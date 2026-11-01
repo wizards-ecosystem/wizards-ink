@@ -10,7 +10,7 @@ fn corpus(dir: &str) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("corpus directory exists")
         .map(|entry| entry.expect("readable entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     paths.sort();
     paths
@@ -44,8 +44,7 @@ fn parse_failures(version: &str) -> Vec<String> {
     failures
 }
 
-/// Each example loaded as the compiler loads a program, so the standard
-/// modules it imports come with it.
+/// Each example loaded as the compiler loads a program, with the standard modules it imports.
 fn check_failures(version: &str) -> Vec<String> {
     let mut failures = Vec::new();
     for path in corpus(version) {
@@ -152,10 +151,7 @@ fn v03_examples_check_clean() {
 
 #[test]
 fn the_prelude_holds_itself_to_the_corpus_standard() {
-    // The prelude is Wizzy source like any other, so it checks clean, is
-    // already in canonical format, and carries the effect clause inference
-    // would write: a prelude that failed its own standards would be the one
-    // place the language got an exemption.
+    // The prelude is Wizzy source like any other and gets no exemption.
     let mut modules = wizc::project::with_prelude(Vec::new()).unwrap();
     let module = modules.pop().expect("the compiler supplies its prelude");
     assert!(module.is_prelude());

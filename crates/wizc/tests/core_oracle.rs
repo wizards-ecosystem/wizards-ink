@@ -113,9 +113,8 @@ fn retain(rows: &[serde_json::Value]) {
     }
 }
 
-/// A generated program in Wizzy, the function at index `k` named `fk`.
 fn render_program(program: &Program) -> String {
-    let mut out = String::new();
+    let mut rendered = String::new();
     for (index, function) in program.functions.iter().enumerate() {
         let params: Vec<String> = function
             .params
@@ -126,51 +125,57 @@ fn render_program(program: &Program) -> String {
             })
             .collect();
         line(
-            &mut out,
+            &mut rendered,
             0,
             &format!("fn f{index}({}) -> Int uses io {{", params.join(", ")),
         );
-        statements(&mut out, 1, &function.body);
-        line(&mut out, 1, &expr(&function.result));
-        line(&mut out, 0, "}");
-        out.push('\n');
+        statements(&mut rendered, 1, &function.body);
+        line(&mut rendered, 1, &expr(&function.result));
+        line(&mut rendered, 0, "}");
+        rendered.push('\n');
     }
-    line(&mut out, 0, "fn main() uses io {");
-    statements(&mut out, 1, &program.main);
-    line(&mut out, 0, "}");
-    out
+    line(&mut rendered, 0, "fn main() uses io {");
+    statements(&mut rendered, 1, &program.main);
+    line(&mut rendered, 0, "}");
+    rendered
 }
 
-fn line(out: &mut String, depth: usize, text: &str) {
-    out.push_str(&"    ".repeat(depth));
-    out.push_str(text);
-    out.push('\n');
+fn line(rendered: &mut String, depth: usize, text: &str) {
+    rendered.push_str(&"    ".repeat(depth));
+    rendered.push_str(text);
+    rendered.push('\n');
 }
 
-fn statements(out: &mut String, depth: usize, body: &[Stmt]) {
+fn statements(rendered: &mut String, depth: usize, body: &[Stmt]) {
     for statement in body {
         match statement {
-            Stmt::Let(name, value) => line(out, depth, &format!("let {name} = {}", expr(value))),
-            Stmt::Var(name, value) => line(out, depth, &format!("var {name} = {}", expr(value))),
-            Stmt::Assign(name, value) => line(out, depth, &format!("{name} = {}", expr(value))),
+            Stmt::Let(name, value) => {
+                line(rendered, depth, &format!("let {name} = {}", expr(value)))
+            }
+            Stmt::Var(name, value) => {
+                line(rendered, depth, &format!("var {name} = {}", expr(value)))
+            }
+            Stmt::Assign(name, value) => {
+                line(rendered, depth, &format!("{name} = {}", expr(value)))
+            }
             Stmt::AddAssign(name, value) => {
-                line(out, depth, &format!("{name} += {}", expr(value)));
+                line(rendered, depth, &format!("{name} += {}", expr(value)));
             }
             Stmt::Print(label, value) => {
                 line(
-                    out,
+                    rendered,
                     depth,
                     &format!("print(\"{label}:{{{}}}\")", expr(value)),
                 );
             }
             Stmt::If(test, yes, no) => {
-                line(out, depth, &format!("if {} {{", expr(test)));
-                statements(out, depth + 1, yes);
+                line(rendered, depth, &format!("if {} {{", expr(test)));
+                statements(rendered, depth + 1, yes);
                 if !no.is_empty() {
-                    line(out, depth, "} else {");
-                    statements(out, depth + 1, no);
+                    line(rendered, depth, "} else {");
+                    statements(rendered, depth + 1, no);
                 }
-                line(out, depth, "}");
+                line(rendered, depth, "}");
             }
             Stmt::Loop(Loop::For {
                 index,
@@ -179,21 +184,21 @@ fn statements(out: &mut String, depth: usize, body: &[Stmt]) {
                 body,
             }) => {
                 line(
-                    out,
+                    rendered,
                     depth,
                     &format!("for {index} in {}..{} {{", operand(start), operand(end)),
                 );
-                statements(out, depth + 1, body);
-                line(out, depth, "}");
+                statements(rendered, depth + 1, body);
+                line(rendered, depth, "}");
             }
             Stmt::Loop(Loop::While { test, body }) => {
-                line(out, depth, &format!("while {} {{", expr(test)));
-                statements(out, depth + 1, body);
-                line(out, depth, "}");
+                line(rendered, depth, &format!("while {} {{", expr(test)));
+                statements(rendered, depth + 1, body);
+                line(rendered, depth, "}");
             }
-            Stmt::Break => line(out, depth, "break"),
-            Stmt::Continue => line(out, depth, "continue"),
-            Stmt::Return(value) => line(out, depth, &format!("return {}", expr(value))),
+            Stmt::Break => line(rendered, depth, "break"),
+            Stmt::Continue => line(rendered, depth, "continue"),
+            Stmt::Return(value) => line(rendered, depth, &format!("return {}", expr(value))),
         }
     }
 }
@@ -219,8 +224,6 @@ fn expr(value: &Expr) -> String {
     }
 }
 
-/// `value` where it is an operand: parenthesized when it is itself an
-/// operation.
 fn operand(value: &Expr) -> String {
     match value {
         Expr::Add(..) | Expr::Sub(..) | Expr::Less(..) | Expr::Equal(..) => {
@@ -230,8 +233,7 @@ fn operand(value: &Expr) -> String {
     }
 }
 
-/// What `main` prints with native regions, how many of the generated functions
-/// hold a region native code can enter, and how many regions the run started.
+/// What `main` prints natively, functions holding an enterable region, and regions started.
 #[cfg(not(target_family = "wasm"))]
 fn execute_natively(source: &str) -> (String, usize, u64) {
     let modules = project::with_prelude(vec![
@@ -243,8 +245,9 @@ fn execute_natively(source: &str) -> (String, usize, u64) {
     let program = vm::compile(&checked, &units).expect("the oracle program compiles");
     let native = wizc::native::NativeProgram::compile(&program).expect("native lowering");
     let generated = |name: &str| {
-        name.strip_prefix('f')
-            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+        name.strip_prefix('f').is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
     };
     let holding = program
         .bodies()
@@ -445,8 +448,7 @@ fn loops_and_calls_between_generated_functions_match_the_core_reference_natively
         starts += region_starts;
         started += usize::from(region_starts > 0);
     }
-    // Half of what the 96 programs reached when this test was written: 53 generated
-    // functions holding a native region, and runs starting one 67 times in 32 programs.
+    // Half of what the 96 programs reached when written: 53 holding, 67 starts in 32 programs.
     assert!(
         holding >= 26 && starts >= 33 && started >= 16,
         "{holding} generated functions hold a native region; runs started one {starts} \

@@ -276,17 +276,17 @@ fn fourteen_declared_controls_have_independent_ledger_expectations() {
         })
         .collect();
     for (case, expected) in cases.iter().zip(expectations) {
-        for (variant, expected) in case.variants.iter().zip(expected) {
+        for (variant, predicted) in case.variants.iter().zip(expected) {
             eprintln!("{} / {} / {:?}", case.id, variant.label, variant.adapter);
             match variant.adapter {
-                Adapter::ModelOnly => assert_eq!(expected.len(), 1),
+                Adapter::ModelOnly => assert_eq!(predicted.len(), 1),
                 Adapter::Repl => {
-                    assert_eq!(expected.len(), 3);
-                    public_repl(variant, &expected);
+                    assert_eq!(predicted.len(), 3);
+                    public_repl(variant, &predicted);
                 }
                 _ => {
-                    assert_eq!(expected.len(), 1);
-                    public_program(variant, &expected[0]);
+                    assert_eq!(predicted.len(), 1);
+                    public_program(variant, &predicted[0]);
                 }
             }
         }

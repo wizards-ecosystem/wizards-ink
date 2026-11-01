@@ -1,5 +1,4 @@
-//! The root capability: one unforgeable value, handed to `main` by a launch
-//! that was authorized to hand it over.
+//! The root capability: one unforgeable value, handed to `main` by an authorized launch.
 
 use wizc::authority::{Allowance, Launch};
 use wizc::check::{Checked, MainAbi};
@@ -60,7 +59,12 @@ fn codes(source: &str) -> Vec<String> {
     checked
         .module_tables()
         .iter()
-        .flat_map(|tables| tables.diagnostics.iter().map(|d| d.code.to_string()))
+        .flat_map(|tables| {
+            tables
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code.to_string())
+        })
         .collect()
 }
 
@@ -72,7 +76,7 @@ fn assert_clean(source: &str) {
 fn assert_code(source: &str, code: &str) {
     let found = codes(source);
     assert!(
-        found.iter().any(|c| c == code),
+        found.iter().any(|candidate| candidate == code),
         "expected [{code}], got {found:?}\n{source}"
     );
 }
@@ -233,7 +237,7 @@ fn a_launch_grants_least_authority() {
     );
     assert_eq!(
         granted(READS, &["io", "fs", "io", "fs.read"], false),
-        Ok(exact.clone()),
+        Ok(exact),
         "redundant and reordered flags"
     );
     assert_eq!(

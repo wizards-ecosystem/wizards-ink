@@ -99,7 +99,6 @@ fn matrix(
     .unwrap()
 }
 
-/// The simulated files, which this workload only ever writes as text.
 fn texts(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
     files
         .iter()

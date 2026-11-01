@@ -1,13 +1,5 @@
-//! The determinism discipline, as executable requirements.
-//!
-//! [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md) makes
-//! these spec-level rules for the whole standard library, and the reason they
-//! are tests rather than prose is the cautionary tale in the ADR: Pony shipped
-//! a deterministic test mode *without* a static guarantee and it silently
-//! rotted for four years while scheduler paths read real clocks.
-//!
-//! Production, simulation, replay, and static owner checking cross one driver
-//! boundary; capability-valued sources remain the next phase.
+//! The determinism rules as tests.
+//! [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md).
 
 use wizc::authority::Launch;
 use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile, FailureCause};
@@ -15,7 +7,6 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver};
 
-/// One predictability snippet and its retained answer key.
 struct Key {
     name: String,
     source: String,
@@ -25,11 +16,17 @@ struct Key {
     effects: String,
 }
 
-fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
+fn analyzed(source: &str) -> Vec<ModuleData> {
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap()
 }
 
-/// Runs a program on the VM with a given seed, returning what it printed.
+fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
+    modules.iter().map(|module| module.unit()).collect()
+}
+
 fn run_with(source: &str, seed: u64) -> String {
     let source = source.to_string();
     std::thread::spawn(move || {
@@ -43,17 +40,37 @@ fn run_with(source: &str, seed: u64) -> String {
         let found: Vec<String> = checked
             .module_tables()
             .iter()
-            .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string()))
+            .flat_map(|tables| {
+                tables
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.code.to_string())
+            })
             .collect();
         assert!(found.is_empty(), "{found:?}");
         let units = units(&modules);
-        let mut out = Vec::new();
-        wizc::vm::run_main(&checked, &units, vec!["main".to_string()], seed, &mut out)
-            .expect("no panic");
-        String::from_utf8(out).expect("utf-8")
+        let mut printed = Vec::new();
+        wizc::vm::run_main(
+            &checked,
+            &units,
+            vec!["main".to_string()],
+            seed,
+            &mut printed,
+        )
+        .expect("no panic");
+        String::from_utf8(printed).expect("utf-8")
     })
     .join()
     .expect("no overflow")
+}
+
+fn unscheduled_effects(driver: &SimulationDriver) -> Vec<&str> {
+    driver
+        .effect_trace()
+        .iter()
+        .map(|event| event.operation.as_str())
+        .filter(|operation| !operation.starts_with("schedule:"))
+        .collect()
 }
 
 fn run(source: &str) -> String {
@@ -61,10 +78,7 @@ fn run(source: &str) -> String {
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     assert!(
         modules[0].syntax_diagnostics().is_empty(),
         "{:?}",
@@ -79,10 +93,7 @@ fn codes(source: &str) -> Vec<&'static str> {
 }
 
 fn diagnostics(source: &str) -> Vec<(&'static str, String)> {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     project::check_modules(&modules, 0)
         .unwrap()
         .module_tables()
@@ -101,7 +112,7 @@ fn predictability_keys() -> Vec<Key> {
     let mut paths: Vec<_> = std::fs::read_dir(study.join("snippets"))
         .expect("snippets directory")
         .map(|entry| entry.expect("entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     paths.sort();
     assert_eq!(paths.len(), 16);
@@ -242,9 +253,7 @@ fn builtin_cleanup_has_the_task_owner_that_runs_it() {
     assert!(codes(panic_only).is_empty(), "{:?}", codes(panic_only));
 }
 
-/// A value still in a channel when its last handle goes is closed by whichever
-/// task drops that handle, so a scope that may leave one whose cleanup uses
-/// authority is refused unless it drains the channel on every normal path.
+/// The dropping task closes it, so a scope whose cleanup uses authority must drain the channel.
 #[test]
 fn a_value_left_in_a_channel_has_no_task_owner() {
     let left = include_str!(
@@ -309,9 +318,7 @@ fn duplicate_map_key_cleanup_has_the_task_owner_that_runs_it() {
     assert!(found.contains(&"nondeterministic-channel"), "{found:?}");
 }
 
-/// A loop body is walked until the channels its bindings can hold stop
-/// growing, so a binding reassigned in one turn is seen by the next; a loop
-/// that never settles is widened to unknown and refused.
+/// A loop that never settles is widened to unknown and refused.
 #[test]
 fn channel_bindings_reach_a_fixed_point_in_a_loop() {
     let carried = include_str!(
@@ -334,8 +341,7 @@ fn channel_bindings_reach_a_fixed_point_in_a_loop() {
         "{found:?}"
     );
 
-    // A turn that does not settle is discarded with what it reported: the
-    // scope inside is reported once, for each channel the last turn sees.
+    // A turn that does not settle is discarded with what it reported.
     let rewalked = include_str!(
         "fixtures/embedded/programs/determinism/channel_bindings_reach_a_fixed_point_in_a_loop-04.wzi"
     );
@@ -345,9 +351,7 @@ fn channel_bindings_reach_a_fixed_point_in_a_loop() {
     );
 }
 
-/// A receive cancelled after delivery closes the value in the receiver, so
-/// its cleanup belongs to the receiving task like a cancelled send's does to
-/// the sender: here it gives the spawned receiver a runtime-driver operation.
+/// Here the cleanup gives the spawned receiver a runtime-driver operation.
 #[test]
 fn a_cancelled_receive_closes_its_delivery_in_the_receiver() {
     let source = include_str!(
@@ -365,10 +369,7 @@ fn a_cancelled_receive_closes_its_delivery_in_the_receiver() {
     );
 }
 
-/// A task result belongs to the scope that started the task, which closes
-/// whatever no join took as it exits, in its own task. So a task whose result
-/// is closed with authority is admitted joined or not, and runs the same under
-/// every seed.
+/// So a task whose result closes with authority is admitted joined or not, on every seed.
 #[test]
 fn a_task_result_belongs_to_the_scope_that_started_it() {
     let unjoined = include_str!(
@@ -382,10 +383,7 @@ fn a_task_result_belongs_to_the_scope_that_started_it() {
         (joined, "retired a\nafter\nend\n"),
     ] {
         assert_eq!(run(source), expected);
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-        ])
-        .unwrap();
+        let modules = analyzed(source);
         let checked = project::check_modules(&modules, 0).unwrap();
         let units = units(&modules);
         for seed in 0..8 {
@@ -466,8 +464,7 @@ fn helper_allocations_are_fresh_but_forwarded_channels_are_not() {
         "{forwarded:?}"
     );
 
-    // A recursive helper's allocation is cut off, not given a fresh context:
-    // this program has one owner per role and fails only through the cut-off.
+    // This program has one owner per role and fails only through the cut-off.
     let recursive = codes(include_str!(
         "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-04.wzi"
     ));
@@ -506,10 +503,7 @@ fn both_backends_observe_the_same_simulated_host_world() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/both_backends_observe_the_same_simulated_host_world-01.wzi"
     );
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         modules[0].syntax_diagnostics().is_empty(),
@@ -550,18 +544,8 @@ fn both_backends_observe_the_same_simulated_host_world() {
     assert_eq!(tree.files, vm.files);
     assert_eq!(tree.now_ms, 105);
     assert_eq!(tree.now_ms, vm.now_ms);
-    let tree_effects: Vec<&str> = tree
-        .effect_trace()
-        .iter()
-        .map(|event| event.operation.as_str())
-        .filter(|operation| !operation.starts_with("schedule:"))
-        .collect();
-    let vm_effects: Vec<&str> = vm
-        .effect_trace()
-        .iter()
-        .map(|event| event.operation.as_str())
-        .filter(|operation| !operation.starts_with("schedule:"))
-        .collect();
+    let tree_effects = unscheduled_effects(&tree);
+    let vm_effects = unscheduled_effects(&vm);
     assert_eq!(tree_effects, vm_effects);
 }
 
@@ -570,10 +554,7 @@ fn scripted_host_faults_map_to_guest_results_on_both_backends() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/scripted_host_faults_map_to_guest_results_on_both_backends-01.wzi"
     );
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         !checked.has_errors(),
@@ -605,18 +586,8 @@ fn scripted_host_faults_map_to_guest_results_on_both_backends() {
     assert_eq!(tree_outcome.code, 0);
     assert_eq!(tree.stdout, "denied:/input\nloaded\n");
     assert_eq!(tree.stdout, vm.stdout);
-    let tree_effects: Vec<&str> = tree
-        .effect_trace()
-        .iter()
-        .map(|event| event.operation.as_str())
-        .filter(|operation| !operation.starts_with("schedule:"))
-        .collect();
-    let vm_effects: Vec<&str> = vm
-        .effect_trace()
-        .iter()
-        .map(|event| event.operation.as_str())
-        .filter(|operation| !operation.starts_with("schedule:"))
-        .collect();
+    let tree_effects = unscheduled_effects(&tree);
+    let vm_effects = unscheduled_effects(&vm);
     assert_eq!(tree_effects, vm_effects);
 }
 
@@ -625,10 +596,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/a_recorded_concurrent_run_replays_decisions_and_effects-01.wzi"
     );
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         !checked.has_errors(),
@@ -663,10 +631,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
 #[test]
 fn call_depth_profile_is_part_of_recording_and_replay_admission() {
     let source = include_str!("fixtures/g027/profile_replay.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     assert!(modules[0].syntax_diagnostics().is_empty());
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
@@ -748,10 +713,7 @@ fn call_depth_profile_is_part_of_recording_and_replay_admission() {
 #[test]
 fn budgeted_children_replay_their_typed_failure_and_quiescent_cleanup() {
     let source = include_str!("fixtures/g027/child_profile_replay.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = analyzed(source);
     assert!(
         modules
             .iter()
@@ -815,8 +777,7 @@ fn budgeted_children_replay_their_typed_failure_and_quiescent_cleanup() {
 
 #[test]
 fn a_seed_is_the_whole_of_a_run() {
-    // The claim ADR-0030 buys: fix the seed and the run is the run. Scheduling
-    // is deterministic already, so randomness was the only other input.
+    // ADR-0030: scheduling is deterministic already, so randomness is the only other input.
     let source =
         include_str!("fixtures/embedded/programs/determinism/a_seed_is_the_whole_of_a_run-01.wzi");
     let first = run_with(source, 42);
@@ -832,8 +793,6 @@ fn a_seed_is_the_whole_of_a_run() {
 
 #[test]
 fn concurrency_is_reproducible_without_a_seed_at_all() {
-    // Scheduling is deterministic by construction, so a concurrent program
-    // with no `random` is reproducible whatever the seed.
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concurrency_is_reproducible_without_a_seed_at_all-01.wzi"
     );
@@ -847,9 +806,7 @@ fn concurrency_is_reproducible_without_a_seed_at_all() {
     }
 }
 
-/// ADR-0166's acceptance: every key is what the VM and the native tier
-/// observe, and what the tree walker observes unless it refuses a snippet
-/// that spawns tasks by name. The effect rows are `wzi effects --json`'s.
+/// ADR-0166's acceptance; the tree walker may refuse a snippet that spawns tasks by name.
 #[test]
 #[cfg(not(target_family = "wasm"))]
 fn predictability_keys_hold_on_every_backend() {
@@ -913,7 +870,7 @@ fn predictability_keys_hold_on_every_backend() {
                         outcome.failure.as_deref().unwrap_or_default(),
                     ]
                     .concat();
-                    (outcome.code, driver.stdout.clone(), stderr)
+                    (outcome.code, driver.stdout, stderr)
                 };
                 let vm = observe(&|driver| {
                     wizc::vm::run_main_with_driver(&checked, &units, &launch, driver)
@@ -962,8 +919,6 @@ fn predictability_keys_hold_on_every_backend() {
     assert_eq!(refused, SPAWNING);
 }
 
-/// The predictability study's answer keys hold under every schedule, so a
-/// reader's prediction is graded against the language, not the scheduler.
 #[test]
 #[ignore = "a soak: a seeded schedule can run s15_spinner's busy task for minutes"]
 fn predictability_keys_hold_under_every_seeded_schedule() {
@@ -999,17 +954,13 @@ fn predictability_keys_hold_under_every_seeded_schedule() {
 
 #[test]
 fn iteration_order_never_depends_on_a_hash() {
-    // Insertion-ordered maps are decided (spec/03). The rule this test holds
-    // is stronger and is what makes them safe: the order a program observes
-    // must not depend on any hash value, so a differently-seeded process
-    // cannot iterate differently.
+    // spec/03 decides insertion order; this holds that the observed order depends on no hash value.
     let source = include_str!(
         "fixtures/embedded/programs/determinism/iteration_order_never_depends_on_a_hash-01.wzi"
     );
     let out = run(source);
     assert!(out.starts_with("[\"key-0\", \"key-1\", \"key-2\""), "{out}");
     assert!(out.ends_with("[97, 3, 55]\n"), "insertion order: {out}");
-    // And the order is the same however the process was seeded.
     for seed in [1u64, 7, 12345] {
         assert_eq!(run_with(source, seed), out);
     }
@@ -1017,9 +968,7 @@ fn iteration_order_never_depends_on_a_hash() {
 
 #[test]
 fn nothing_observable_comes_from_an_address() {
-    // Two values built separately must be indistinguishable. A program that
-    // could tell them apart would be reading an allocation identity, which is
-    // the leak that made ASLR reach Pony's actor ordering.
+    // A program that could tell them apart would be reading an allocation identity.
     let source = include_str!(
         "fixtures/embedded/programs/determinism/nothing_observable_comes_from_an_address-01.wzi"
     );
@@ -1031,13 +980,10 @@ fn nothing_observable_comes_from_an_address() {
 
 #[test]
 fn finite_float_arithmetic_is_exactly_ieee() {
-    // No fast-math, no FMA contraction, no reassociation: the same expression
-    // gives the same bits, and the bits are the ones IEEE-754 specifies.
     let source = include_str!(
         "fixtures/embedded/programs/determinism/float_arithmetic_is_exactly_ieee-01.wzi"
     );
-    // `a` is 2^53: adding one rounds away, which is the whole point: no
-    // extended precision, no reassociation, no FMA contraction.
+    // `a` is 2^53, so adding one rounds away under IEEE-754.
     assert_eq!(
         run(source),
         "0.30000000000000004\nfalse\n0.0 1.0\n0.3333333333333333\n"
@@ -1046,11 +992,9 @@ fn finite_float_arithmetic_is_exactly_ieee() {
 
 #[test]
 fn the_corpus_runs_the_same_way_twice() {
-    // The end-to-end version of all of the above, over programs that are not
-    // written to be tested.
     for entry in std::fs::read_dir("../../examples/v0.1").expect("examples") {
         let path = entry.expect("entry").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("wzi") {
+        if path.extension().and_then(|extension| extension.to_str()) != Some("wzi") {
             continue;
         }
         let name = path.display().to_string();

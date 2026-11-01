@@ -125,7 +125,7 @@ fn shared_failed_chain() -> String {
     source
 }
 
-fn analyze(source: String) -> Vec<ModuleData> {
+fn analyzed(source: String) -> Vec<ModuleData> {
     project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source).unwrap(),
     ])
@@ -136,8 +136,8 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|module| module.unit()).collect()
 }
 
-fn run_both(source: &str) -> (Run, Run) {
-    let modules = analyze(source.to_string());
+fn both_runs(source: &str) -> (Run, Run) {
+    let modules = analyzed(source.to_string());
     for module in &modules {
         assert!(
             module.syntax_diagnostics().is_empty(),
@@ -176,7 +176,7 @@ fn run_both(source: &str) -> (Run, Run) {
 }
 
 fn exercise() {
-    let modules = analyze(chain(false));
+    let modules = analyzed(chain(false));
     for module in &modules {
         assert!(
             module.syntax_diagnostics().is_empty(),
@@ -225,7 +225,7 @@ fn exercise() {
     .expect("VM runs the constant chain");
     assert_eq!(compiled, walked);
 
-    let modules = analyze(chain(true));
+    let modules = analyzed(chain(true));
     for module in &modules {
         assert!(
             module.syntax_diagnostics().is_empty(),
@@ -246,7 +246,7 @@ fn exercise() {
 }
 
 fn exercise_shared_failure() {
-    let modules = analyze(shared_failed_chain());
+    let modules = analyzed(shared_failed_chain());
     assert!(modules[0].syntax_diagnostics().is_empty());
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.module_tables()[0].diagnostics.is_empty());
@@ -351,7 +351,7 @@ fn qualified_constant_edges_participate_in_cycle_checks() {
 
 #[test]
 fn an_acyclic_dependent_is_not_blamed_for_a_constant_cycle() {
-    let modules = analyze(
+    let modules = analyzed(
         include_str!(
             "fixtures/embedded/programs/const_stack/an_acyclic_dependent_is_not_blamed_for_a_constant_cycle-01.wzi"
         )
@@ -370,7 +370,7 @@ fn an_acyclic_dependent_is_not_blamed_for_a_constant_cycle() {
 
 #[test]
 fn lazy_constant_edges_only_trap_when_demanded() {
-    let ((walk, walked), (compile, compiled)) = run_both(include_str!(
+    let ((walk, walked), (compile, compiled)) = both_runs(include_str!(
         "fixtures/embedded/programs/const_stack/lazy_constant_edges_only_trap_when_demanded-01.wzi"
     ));
     assert_eq!(walked, b"false true 7\n");
@@ -386,7 +386,7 @@ fn lazy_constant_edges_only_trap_when_demanded() {
 
 #[test]
 fn constructors_and_collections_keep_first_trap_source_order() {
-    let ((walk, walked), (compile, compiled)) = run_both(include_str!(
+    let ((walk, walked), (compile, compiled)) = both_runs(include_str!(
         "fixtures/embedded/programs/const_stack/source_order_selects_the_first_constant_trap-01.wzi"
     ));
     assert!(walked.is_empty());
@@ -401,19 +401,19 @@ fn constructors_and_collections_keep_first_trap_source_order() {
 
 #[test]
 fn vm_constant_evaluation_is_one_scheduler_turn() {
-    let modules = analyze(scheduler_chain());
+    let modules = analyzed(scheduler_chain());
     assert!(modules[0].syntax_diagnostics().is_empty());
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.module_tables()[0].diagnostics.is_empty());
     let units = units(&modules);
-    let mut out = Vec::new();
+    let mut printed = Vec::new();
     vm::run_main(
         &checked,
         &units,
         vec!["main.wzi".to_string()],
         wizc::interp::eval::TEST_SEED,
-        &mut out,
+        &mut printed,
     )
     .expect("constant evaluation does not yield to a ready child");
-    assert_eq!(out, b"true\nchild\n");
+    assert_eq!(printed, b"true\nchild\n");
 }

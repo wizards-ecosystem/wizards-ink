@@ -1,8 +1,4 @@
-//! `///` lines, from where they are written to where they are read.
-//!
-//! Documentation is not a separate artifact: it belongs to the item the
-//! compiler already knows about, which is why the same text reaches a hover, a
-//! rendered page, and any other client of the query API.
+//! `///` lines reach a hover, a rendered page and any other client of the query API.
 
 use wizc::api::Session;
 use wizc::project;
@@ -25,7 +21,7 @@ fn a_doc_comment_belongs_to_the_item_below_it() {
         .world()
         .fns
         .iter()
-        .find(|f| f.name == "distance")
+        .find(|function| function.name == "distance")
         .expect("distance");
     assert_eq!(
         distance.docs,
@@ -43,7 +39,7 @@ fn a_blank_line_ends_the_run() {
         .world()
         .fns
         .iter()
-        .find(|f| f.name == "main")
+        .find(|function| function.name == "main")
         .expect("main");
     assert_eq!(main.docs, "About this one.");
 }
@@ -51,7 +47,6 @@ fn a_blank_line_ends_the_run() {
 #[test]
 fn hover_reads_the_same_text() {
     let session = session(PROGRAM);
-    // the `greet` being called in `main`
     let offset = PROGRAM.find("greet(\"a\")").expect("the call") as u32;
     let hover = session
         .hover("main.wzi", offset + 1)
@@ -78,8 +73,6 @@ fn the_page_documents_what_is_public() {
     assert!(!page.contains("<script"), "no scripts, no assets");
 }
 
-/// A labeled variant is published with its labels, and hovering its
-/// constructor or its pattern names them beside the positional value type.
 #[test]
 fn a_labeled_variant_documents_its_fields() {
     let source = include_str!(
@@ -216,8 +209,7 @@ fn the_formatter_keeps_doc_comments_where_they_were() {
 
 #[test]
 fn the_page_is_a_rendering_of_the_items() {
-    // Rule 1 of docs/design/tooling.md: the `--json` twin is the answer the
-    // page renders, not a second walk over the world that can drift from it.
+    // Rule 1 of docs/design/tooling.md: the `--json` twin is the answer the page renders.
     let session = session(PROGRAM);
     let page = wizc::docgen::render(&session, false);
     for module in wizc::docgen::collect(&session, false) {
@@ -233,8 +225,7 @@ fn the_page_is_a_rendering_of_the_items() {
 
 #[test]
 fn a_signature_cannot_break_out_of_the_page() {
-    // `List<String>` renders angle brackets, and a name reaches attribute
-    // position as well as text.
+    // `List<String>` renders angle brackets, and a name reaches attribute position as well as text.
     let session = session(include_str!(
         "fixtures/embedded/programs/docs/a_signature_cannot_break_out_of_the_page-01.wzi"
     ));
@@ -244,8 +235,7 @@ fn a_signature_cannot_break_out_of_the_page() {
     assert!(!page.contains("List<String>)"));
 }
 
-/// A hole leaves the summary a lower bound, and a page that rendered it as
-/// "inferred authority: none" would be reading the bound as a proof.
+/// A hole leaves the summary a lower bound.
 #[test]
 fn an_incomplete_summary_is_not_rendered_authority_free() {
     let modules = vec![project::analyze_source(

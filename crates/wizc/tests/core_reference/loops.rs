@@ -1,7 +1,5 @@
-//! The bounded loop forms of `[R-CONTROL]`: a `for` over an integer range,
-//! whose start and end are evaluated once, before the first pass, and a
-//! pretest `while`. A pass ends its bindings; `continue` starts the next pass
-//! and `break` ends the loop.
+//! The bounded loop forms of `[R-CONTROL]`: a `for` over an integer range and a pretest `while`.
+//! A `for` evaluates start and end once; a pass ends its bindings.
 
 use super::calls::{Expr, Stmt};
 
@@ -18,9 +16,7 @@ pub(crate) enum Loop {
     While { test: Expr, body: Vec<Stmt> },
 }
 
-/// A loop between passes, on the machine's work stack: what runs when a pass
-/// ends or continues. `locals` is how many locals the frame held when the loop
-/// began, which ending a pass restores; `first` holds until a pass has run.
+/// A loop between passes; `locals` is what ending a pass restores, `first` holds before a pass.
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
     /// The next value of a `for` range, before its end.
@@ -58,7 +54,6 @@ impl Pass {
     }
 }
 
-/// What a loop statement does first.
 pub(crate) enum Begin {
     /// Evaluate `start`, then `end`, then begin with `start`.
     Range {
@@ -70,20 +65,19 @@ pub(crate) enum Begin {
     Pass(Pass),
 }
 
-/// What one loop transition does next.
 pub(crate) enum Step {
     /// Evaluate the test, then decide.
     Test(Expr, Pass),
-    /// Bind the index to this value, if there is one, run the body, then
-    /// `again`.
+    /// Bind the index to this value, if there is one, run the body, then `again`.
     Run {
         bind: Option<(String, i64)>,
         body: Vec<Stmt>,
         locals: usize,
         again: Pass,
     },
-    /// The loop has ended; `empty` when no pass ran.
-    Done { empty: bool },
+    Done {
+        empty: bool,
+    },
 }
 
 pub(crate) fn begin(form: &Loop, locals: usize) -> Begin {
@@ -108,7 +102,6 @@ pub(crate) fn begin(form: &Loop, locals: usize) -> Begin {
     }
 }
 
-/// The range of a `for` whose start and end are values.
 pub(crate) fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals: usize) -> Pass {
     Pass::Next {
         index,
@@ -120,8 +113,7 @@ pub(crate) fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals
     }
 }
 
-/// One transition of a loop between passes. `decided` is the value of a
-/// `while` test, present exactly when `pass` is `Decide`.
+/// `decided` is the value of a `while` test, present exactly when `pass` is `Decide`.
 pub(crate) fn step(pass: Pass, decided: Option<bool>) -> Step {
     match pass {
         Pass::Next {

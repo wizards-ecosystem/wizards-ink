@@ -231,7 +231,7 @@ fn every_lowered_surface_variant_is_indexed() {
         .chain(TYPE_KEYS)
         .copied()
         .collect();
-    assert_eq!(expected, indexed, "lowered surface and Core index differ");
+    assert_eq!(indexed, expected, "lowered surface and Core index differ");
 
     let _item_match: fn(&Item) -> &'static str = item_key;
     let _expr_match: fn(&ExprKind) -> &'static str = expr_key;
@@ -312,5 +312,5 @@ fn every_stated_property_has_specified_evidence() {
             _ => unreachable!(),
         })
         .collect();
-    assert_eq!(expected, found, "Core proposition set changed");
+    assert_eq!(found, expected, "Core proposition set changed");
 }
