@@ -1313,62 +1313,40 @@ fn a_callee_return_does_not_commit_its_callers_iteration() {
 
 #[test]
 fn a_resource_made_inside_an_assignment_target_is_closed() {
-    let declarations = "struct Holder { ledger: Ledger, n: Int }
-fn make(name: String) -> Holder uses io { Holder(ledger: Ledger(name: name), n: 0) }
-fn apply(f: fn() -> Int uses io) -> Int uses io { f() }
-";
     everywhere(
-        &format!(
-            "{declarations}fn main() uses io {{
-var xs = [1, 2]
-var n = 0
-xs[make(\"direct\").n] = 3
-xs[apply(fn() -> Int {{ make(\"closure\").n }})] = 4
-(xs[make(\"tuple\").n], n) = (5, 6)
-print(\"{{xs[0]}} {{n}}\")
-}}
-"
+        include_str!(
+            "fixtures/embedded/programs/resources/a_resource_made_inside_an_assignment_target_is_closed-01.wzi"
         ),
-        "closed direct
-closed closure
-closed tuple
-5 6
-",
+        "closed direct\nclosed closure\nclosed tuple\n5 6\n",
         None,
     );
     everywhere(
-        &format!(
-            "{declarations}fn main() uses io {{
-var xs = [1, 2]
-xs[make(\"direct\").n + 9] = 3
-}}
-"
+        include_str!(
+            "fixtures/embedded/programs/resources/a_resource_made_inside_an_assignment_target_is_closed-02.wzi"
         ),
-        "closed direct
-",
+        "closed direct\n",
         Some("panic: index 9"),
     );
 }
 
 #[test]
 fn an_assignment_walks_its_target_before_its_value_as_the_backends_do() {
-    let declarations = "fn consume_n(l: Ledger) -> Int uses io {\nclose(l)\n0\n}\nfn read_n(l: read Ledger) -> Int { 0 }\nfn consume(l: Ledger) -> Int uses io {\nclose(l)\n7\n}\nfn boom() -> Int {\npanic(\"boom\")\n}\n";
     assert_eq!(
-        codes(&format!(
-            "{declarations}fn main() uses io {{\nvar xs = [1]\nlet r = Ledger(name: \"r\")\nxs[consume_n(r)] = read_n(r)\n}}\n"
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/an_assignment_walks_its_target_before_its_value_as_the_backends_do-01.wzi"
         )),
         vec!["use-after-move".to_string()]
     );
     everywhere(
-        &format!(
-            "{declarations}fn main() uses io {{\nvar xs = [1]\nlet r = Ledger(name: \"r\")\nxs[read_n(r)] = consume(r)\nprint(\"{{xs[0]}}\")\n}}\n"
+        include_str!(
+            "fixtures/embedded/programs/resources/an_assignment_walks_its_target_before_its_value_as_the_backends_do-02.wzi"
         ),
         "closed r\n7\n",
         None,
     );
     everywhere(
-        &format!(
-            "{declarations}fn main() uses io {{\nvar xs = [1]\nlet r = Ledger(name: \"r\")\nxs[boom()] = consume(r)\n}}\n"
+        include_str!(
+            "fixtures/embedded/programs/resources/an_assignment_walks_its_target_before_its_value_as_the_backends_do-03.wzi"
         ),
         "closed r\n",
         Some("panic: boom"),

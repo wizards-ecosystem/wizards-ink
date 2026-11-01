@@ -4,7 +4,11 @@ fn main() uses io {
         var kept: List<Task<Int>> = []
         for i in 0..3 {
             kept = tasks
-            tasks.push(spawn { i })
+            tasks.push(
+                spawn {
+                    i
+                },
+            )
         }
         print("{tasks.len()} {kept.len()}")
     }

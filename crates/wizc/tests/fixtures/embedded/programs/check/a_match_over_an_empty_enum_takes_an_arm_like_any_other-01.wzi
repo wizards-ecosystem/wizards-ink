@@ -21,9 +21,5 @@ fn tuple(value: Empty, flag: Bool) -> Int {
 }
 
 fn tested(value: Result<Empty, String>) -> Int {
-    if let Ok(_) = value {
-        1
-    } else {
-        2
-    }
+    if let Ok(_) = value { 1 } else { 2 }
 }

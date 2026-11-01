@@ -1,0 +1,17 @@
+struct Holder {
+    ledger: Ledger
+    n: Int
+}
+
+fn make(name: String) -> Holder uses io {
+    Holder(ledger: Ledger(name: name), n: 0)
+}
+
+fn apply(f: fn() -> Int uses io) -> Int uses io {
+    f()
+}
+
+fn main() uses io {
+    var xs = [1, 2]
+    xs[make("direct").n + 9] = 3
+}
