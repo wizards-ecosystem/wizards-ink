@@ -240,7 +240,6 @@ impl<'world> Context<'world> {
     }
 
     fn expand_heads(
-        &self,
         workspace: &mut Workspace<'world>,
         rows: Segment,
         budget: &dyn Budget,
@@ -272,19 +271,16 @@ impl<'world> Context<'world> {
                 .pattern_pending
                 .push_shallow(budget, || sequence.head)?;
             while let Some(pattern) = workspace.pattern_pending.pop_transferred(budget)? {
-                let step = match *workspace.pattern(*pattern.as_ref()) {
-                    DPat::Or(alternatives) => {
-                        for alternative in (0..alternatives.len).rev() {
-                            let id = workspace.pattern_edge(alternatives, alternative);
-                            workspace.pattern_pending.push_shallow(budget, || id)?;
-                        }
-                        Ok(())
+                let step = if let DPat::Or(alternatives) = *workspace.pattern(*pattern.as_ref()) {
+                    for alternative in (0..alternatives.len).rev() {
+                        let id = workspace.pattern_edge(alternatives, alternative);
+                        workspace.pattern_pending.push_shallow(budget, || id)?;
                     }
-                    _ => {
-                        let row =
-                            workspace.prepend_pattern(budget, *pattern.as_ref(), sequence.tail)?;
-                        workspace.push_matrix_row(budget, row)
-                    }
+                    Ok(())
+                } else {
+                    let row =
+                        workspace.prepend_pattern(budget, *pattern.as_ref(), sequence.tail)?;
+                    workspace.push_matrix_row(budget, row)
                 };
                 pattern.finish_in(budget, step)?;
             }
@@ -293,7 +289,6 @@ impl<'world> Context<'world> {
     }
 
     fn head_ranges(
-        &self,
         workspace: &mut Workspace<'world>,
         rows: Segment,
         budget: &dyn Budget,
@@ -311,7 +306,6 @@ impl<'world> Context<'world> {
     }
 
     fn atoms(
-        &self,
         workspace: &mut Workspace<'world>,
         ranges: Segment,
         full: (Exact, Exact),
@@ -405,7 +399,6 @@ impl<'world> Context<'world> {
     }
 
     fn specialize_matrix(
-        &self,
         workspace: &mut Workspace<'world>,
         rows: Segment,
         ctor: DCtor<'world>,
@@ -444,63 +437,15 @@ impl<'world> Context<'world> {
     ) -> Result<(), CompilerError> {
         match self.domain(workspace.ty(ty.head), budget)? {
             Domain::Finite(domain) => {
-                let mut missing = None;
-                for index in 0..domain.len() {
-                    budget.work(1)?;
-                    let ctor = domain.ctor(index, budget)?;
-                    let mut covered = false;
-                    for row_index in 0..rows.len {
-                        budget.work(1)?;
-                        let row = workspace.matrix_rows.values[rows.start + row_index];
-                        let head = workspace.pattern_seq(row).expect("a matrix head").head;
-                        if head_covers(workspace.pattern(head), ctor, budget)? {
-                            covered = true;
-                            break;
-                        }
-                    }
-                    budget.poll()?;
-                    if !covered {
-                        missing = Some(ctor);
-                        break;
-                    }
-                }
-                if let Some(missing) = missing {
-                    let default = self.default_matrix(workspace, rows, budget)?;
-                    let arity = self.ctor_arity(workspace.ty(ty.head), missing, budget)?;
-                    workspace.push_task(budget, || UsefulTask::Missing {
-                        ty: ty.head,
-                        ctor: missing,
-                        arity,
-                    })?;
-                    workspace.push_task(budget, || UsefulTask::Eval {
-                        rows: default,
-                        patterns: pattern.tail,
-                        types: ty.tail,
-                    })
-                } else {
-                    workspace.push_task(budget, || UsefulTask::TryFinite {
-                        rows,
-                        tail_patterns: pattern.tail,
-                        tail_types: ty.tail,
-                        ty: ty.head,
-                        domain,
-                        next: 0,
-                    })
-                }
+                self.run_wild_finite(workspace, rows, pattern, ty, domain, budget)
             }
             Domain::Int(kind) => {
-                let ranges = self.head_ranges(workspace, rows, budget)?;
+                let ranges = Self::head_ranges(workspace, rows, budget)?;
                 let full = (kind.min().exact(), kind.max().exact());
-                if let Some(gap) = self.first_gap(workspace, ranges, full, budget)? {
-                    let default = self.default_matrix(workspace, rows, budget)?;
-                    workspace.push_task(budget, || UsefulTask::Prefix(Render::Int(gap)))?;
-                    workspace.push_task(budget, || UsefulTask::Eval {
-                        rows: default,
-                        patterns: pattern.tail,
-                        types: ty.tail,
-                    })
+                if let Some(gap) = Self::first_gap(workspace, ranges, full, budget)? {
+                    Self::run_uncovered(workspace, rows, pattern, ty, Render::Int(gap), budget)
                 } else {
-                    let atoms = self.atoms(workspace, ranges, full, budget)?;
+                    let atoms = Self::atoms(workspace, ranges, full, budget)?;
                     workspace.push_task(budget, || UsefulTask::TryRanges {
                         rows,
                         tail_patterns: pattern.tail,
@@ -513,7 +458,7 @@ impl<'world> Context<'world> {
             Domain::Single => {
                 let ctor = DCtor::Product;
                 let sub = self.sub_types(workspace, ty.head, ctor, budget)?;
-                let spec = self.specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
+                let spec = Self::specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
                 let patterns = workspace.prepend_wild_patterns(budget, sub.len, pattern.tail)?;
                 let types = workspace.prepend_stored_types(budget, sub, ty.tail)?;
                 workspace.push_task(budget, || UsefulTask::Wrap {
@@ -528,15 +473,80 @@ impl<'world> Context<'world> {
                 })
             }
             Domain::Opaque => {
-                let default = self.default_matrix(workspace, rows, budget)?;
-                workspace.push_task(budget, || UsefulTask::Prefix(Render::Static("_")))?;
-                workspace.push_task(budget, || UsefulTask::Eval {
-                    rows: default,
-                    patterns: pattern.tail,
-                    types: ty.tail,
-                })
+                Self::run_uncovered(workspace, rows, pattern, ty, Render::Static("_"), budget)
             }
         }
+    }
+
+    fn run_wild_finite(
+        &self,
+        workspace: &mut Workspace<'world>,
+        rows: Segment,
+        pattern: PatternSeq,
+        ty: TypeSeq<'world>,
+        domain: FiniteDomain,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        let mut missing = None;
+        for index in 0..domain.len() {
+            budget.work(1)?;
+            let ctor = domain.ctor(index, budget)?;
+            let mut covered = false;
+            for row_index in 0..rows.len {
+                budget.work(1)?;
+                let row = workspace.matrix_rows.values[rows.start + row_index];
+                let head = workspace.pattern_seq(row).expect("a matrix head").head;
+                if head_covers(workspace.pattern(head), ctor, budget)? {
+                    covered = true;
+                    break;
+                }
+            }
+            budget.poll()?;
+            if !covered {
+                missing = Some(ctor);
+                break;
+            }
+        }
+        if let Some(missing) = missing {
+            let default = Self::default_matrix(workspace, rows, budget)?;
+            let arity = self.ctor_arity(workspace.ty(ty.head), missing, budget)?;
+            workspace.push_task(budget, || UsefulTask::Missing {
+                ty: ty.head,
+                ctor: missing,
+                arity,
+            })?;
+            workspace.push_task(budget, || UsefulTask::Eval {
+                rows: default,
+                patterns: pattern.tail,
+                types: ty.tail,
+            })
+        } else {
+            workspace.push_task(budget, || UsefulTask::TryFinite {
+                rows,
+                tail_patterns: pattern.tail,
+                tail_types: ty.tail,
+                ty: ty.head,
+                domain,
+                next: 0,
+            })
+        }
+    }
+
+    fn run_uncovered(
+        workspace: &mut Workspace<'world>,
+        rows: Segment,
+        pattern: PatternSeq,
+        ty: TypeSeq<'world>,
+        witness: Render<'world>,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        let default = Self::default_matrix(workspace, rows, budget)?;
+        workspace.push_task(budget, || UsefulTask::Prefix(witness))?;
+        workspace.push_task(budget, || UsefulTask::Eval {
+            rows: default,
+            patterns: pattern.tail,
+            types: ty.tail,
+        })
     }
 
     fn domain(&self, ty: &Ty, budget: &dyn Budget) -> Result<Domain, CompilerError> {
@@ -600,7 +610,6 @@ impl<'world> Context<'world> {
     }
 
     fn default_matrix(
-        &self,
         workspace: &mut Workspace<'world>,
         rows: Segment,
         budget: &dyn Budget,
@@ -637,7 +646,6 @@ impl<'world> Context<'world> {
     }
 
     fn first_gap(
-        &self,
         workspace: &mut Workspace<'world>,
         ranges: Segment,
         full: (Exact, Exact),
@@ -667,13 +675,11 @@ impl<'world> Context<'world> {
                 budget.poll()?;
                 return Ok(Some(next));
             }
-            match hi.succ() {
-                Some(after) => next = next.max(after),
-                None => {
-                    budget.poll()?;
-                    return Ok(None);
-                }
-            }
+            let Some(after) = hi.succ() else {
+                budget.poll()?;
+                return Ok(None);
+            };
+            next = next.max(after);
             if next > full.1 {
                 budget.poll()?;
                 return Ok(None);
@@ -1185,7 +1191,7 @@ pub(super) fn check_match<'world>(
         ast,
         pat_resolutions,
     };
-    let result = check_match_in(&context, input, budget, &mut workspace, &mut diagnostics);
+    let result = check_match_in(&context, &input, budget, &mut workspace, &mut diagnostics);
     match retire::finish(budget, workspace, result) {
         Ok(()) => Ok(diagnostics.finish()),
         Err(error) => Err(reject_diagnostics(budget, diagnostics, error)),
@@ -1213,13 +1219,12 @@ fn head_covers(
     ctor: DCtor<'_>,
     budget: &dyn Budget,
 ) -> Result<bool, CompilerError> {
-    match head {
-        DPat::Ctor(found, _) => ctor_eq(*found, ctor, budget),
-        _ => {
-            budget.work(1)?;
-            budget.poll()?;
-            Ok(false)
-        }
+    if let DPat::Ctor(found, _) = head {
+        ctor_eq(*found, ctor, budget)
+    } else {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(false)
     }
 }
 
@@ -1233,12 +1238,12 @@ fn reject_diagnostics(
 
 fn check_match_in<'context>(
     context: &Context<'context>,
-    input: MatchInput<'context>,
+    input: &MatchInput<'context>,
     budget: &dyn Budget,
     workspace: &mut Workspace<'context>,
     diagnostics: &mut TransferredVec<Diagnostic>,
 ) -> Result<(), CompilerError> {
-    let MatchInput {
+    let &MatchInput {
         scrutinee,
         arms,
         span,

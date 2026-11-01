@@ -291,8 +291,8 @@ impl<'expected> HoleFits<'expected> {
     #[cfg(test)]
     pub(super) fn consider(&mut self, candidate: Candidate<'_>) {
         super::types::materialize::ordinary(
-            self.consider_for(&super::types::materialize::Ordinary, candidate),
-        )
+            self.consider_for(&super::types::materialize::Ordinary, &candidate),
+        );
     }
 
     pub(crate) fn consider_in(
@@ -300,7 +300,7 @@ impl<'expected> HoleFits<'expected> {
         budget: &dyn Budget,
         candidate: Candidate<'_>,
     ) -> Result<(), CompilerError> {
-        self.consider_for(&Controlled(budget), candidate)
+        self.consider_for(&Controlled(budget), &candidate)
     }
 
     #[cfg(test)]
@@ -363,7 +363,7 @@ impl<'expected> HoleFits<'expected> {
     fn consider_for<M: ChoiceProducer>(
         &mut self,
         meter: &M,
-        candidate: Candidate<'_>,
+        candidate: &Candidate<'_>,
     ) -> Result<(), M::Error> {
         if !self.accepts_for(meter, candidate.name, candidate.effects)? {
             return Ok(());
@@ -532,7 +532,7 @@ fn shape_matches_for<'candidate, M: Producer>(
         while !pending.is_empty() {
             let (candidate, expected) = pending.pop(meter)?.expect("a pending shape frame");
             match (candidate, expected) {
-                (Ty::Param(_), _) | (_, Ty::Param(_)) | (Ty::Error, _) | (_, Ty::Error) => {}
+                (Ty::Param(_) | Ty::Error, _) | (_, Ty::Param(_) | Ty::Error) => {}
                 (Ty::List(a), Ty::List(b))
                 | (Ty::Set(a), Ty::Set(b))
                 | (Ty::Deque(a), Ty::Deque(b))

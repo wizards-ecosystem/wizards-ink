@@ -64,7 +64,7 @@ impl Plan {
     pub(super) fn copy_call(&self, module: ModuleId, call: ExprId, from_variant: bool) -> bool {
         self.calls
             .binary_search_by_key(&(module.0, call.0, from_variant), |entry| {
-                (entry.module.0, entry.call.0, entry.from_variant)
+                (entry.module.0, entry.expr.0, entry.from_variant)
             })
             .is_ok()
     }
@@ -121,7 +121,7 @@ impl fmt::Debug for Plan {
             )
             .field("calls", &self.calls)
             .field("declined", &self.declined)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -158,7 +158,7 @@ impl Retirement for Variant {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Call {
     module: ModuleId,
-    call: ExprId,
+    expr: ExprId,
     from_variant: bool,
 }
 
@@ -478,24 +478,32 @@ impl CallScan<'_> {
                 budget.lookup(8)?;
                 let own = owner(owners, module, body)
                     .map(|owner| self.variants[owner.variant as usize].bounds.as_slice());
-                walk_body(budget, ast, body, |node| {
-                    if let Node::Expr(expr) = node
-                        && matches!(
-                            ast.exprs.get(expr.0 as usize).map(|value| &value.kind),
-                            Some(
-                                ExprKind::Call { .. }
-                                    | ExprKind::MethodCall { .. }
-                                    | ExprKind::Try(_)
-                            )
-                        )
-                    {
-                        self.call(module, table, expr, &info.param_bounds, own)?;
-                    }
-                    Ok(true)
-                })?;
+                self.scan_body(ast, body, module, table, &info.param_bounds, own)?;
             }
         }
         Ok(())
+    }
+
+    fn scan_body(
+        &mut self,
+        ast: &ast::Module,
+        body: ExprId,
+        module: ModuleId,
+        table: &ModuleTables,
+        param_bounds: &[TraitSet],
+        own: Option<&[TraitSet]>,
+    ) -> Result<()> {
+        walk_body(self.budget, ast, body, |node| {
+            if let Node::Expr(expr) = node
+                && matches!(
+                    ast.exprs.get(expr.0 as usize).map(|value| &value.kind),
+                    Some(ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_))
+                )
+            {
+                self.call(module, table, expr, param_bounds, own)?;
+            }
+            Ok(true)
+        })
     }
 
     fn call(
@@ -565,7 +573,7 @@ impl CallScan<'_> {
                     self.calls,
                     Call {
                         module,
-                        call: expr,
+                        expr,
                         from_variant,
                     },
                 )?;
@@ -656,7 +664,7 @@ pub(super) fn build(
         parts
             .calls
             .as_mut_slice()
-            .sort_unstable_by_key(|entry| (entry.module.0, entry.call.0, entry.from_variant));
+            .sort_unstable_by_key(|entry| (entry.module.0, entry.expr.0, entry.from_variant));
         sort_declined(budget, &mut parts.declined)
     })();
     if let Err(error) = result {

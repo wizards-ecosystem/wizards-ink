@@ -33,7 +33,7 @@ pub(super) fn collect(
                 }
             }
             ast::ExprKind::Unary { operand, .. } => {
-                push(budget, &mut pending, &mut pending_capacity, || *operand)?
+                push(budget, &mut pending, &mut pending_capacity, || *operand)?;
             }
             ast::ExprKind::Binary { lhs, rhs, .. } => {
                 push(budget, &mut pending, &mut pending_capacity, || *rhs)?;
@@ -59,17 +59,16 @@ pub(super) fn collect(
                     push(budget, &mut pending, &mut pending_capacity, || *key)?;
                 }
             }
-            ast::ExprKind::Call { callee, args, .. } => {
-                for arg in args.iter().rev() {
-                    push(budget, &mut pending, &mut pending_capacity, || arg.value)?;
-                }
-                push(budget, &mut pending, &mut pending_capacity, || *callee)?;
+            ast::ExprKind::Call {
+                callee: head, args, ..
             }
-            ast::ExprKind::MethodCall { base, args, .. } => {
+            | ast::ExprKind::MethodCall {
+                base: head, args, ..
+            } => {
                 for arg in args.iter().rev() {
                     push(budget, &mut pending, &mut pending_capacity, || arg.value)?;
                 }
-                push(budget, &mut pending, &mut pending_capacity, || *base)?;
+                push(budget, &mut pending, &mut pending_capacity, || *head)?;
             }
             ast::ExprKind::Field {
                 base,
@@ -77,19 +76,7 @@ pub(super) fn collect(
                 optional: false,
             } => {
                 budget.work(1)?;
-                let target = match &ast.expr(*base).kind {
-                    ast::ExprKind::Name(module) => {
-                        lookup(budget, module)?;
-                        match world.module(module_id).imports.get(module) {
-                            Some(id) => {
-                                lookup(budget, &name.text)?;
-                                world.module(*id).values.get(&name.text)
-                            }
-                            None => None,
-                        }
-                    }
-                    _ => None,
-                };
+                let target = imported_value(budget, world, module_id, ast, *base, &name.text)?;
                 if let Some(ValueDef::Const(id)) = target {
                     push(budget, &mut out, &mut output_capacity, || *id)?;
                 } else {
@@ -97,7 +84,7 @@ pub(super) fn collect(
                 }
             }
             ast::ExprKind::Field { base, .. } => {
-                push(budget, &mut pending, &mut pending_capacity, || *base)?
+                push(budget, &mut pending, &mut pending_capacity, || *base)?;
             }
             ast::ExprKind::Str(parts) => {
                 for part in parts.iter().rev() {
@@ -117,4 +104,23 @@ pub(super) fn collect(
 
 fn lookup(budget: &dyn Budget, name: &str) -> Result<(), CompilerError> {
     budget.lookup(u64::try_from(name.len()).map_err(|_| budget.overflow_error())?)
+}
+
+fn imported_value<'world>(
+    budget: &dyn Budget,
+    world: &'world World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    base: ast::ExprId,
+    name: &str,
+) -> Result<Option<&'world ValueDef>, CompilerError> {
+    let ast::ExprKind::Name(module) = &ast.expr(base).kind else {
+        return Ok(None);
+    };
+    lookup(budget, module)?;
+    let Some(id) = world.module(module_id).imports.get(module) else {
+        return Ok(None);
+    };
+    lookup(budget, name)?;
+    Ok(world.module(*id).values.get(name))
 }

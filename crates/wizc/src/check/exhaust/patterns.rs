@@ -195,25 +195,21 @@ impl<'world> Context<'world> {
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
         match &self.ast.pat(pat).kind {
-            PatKind::Missing(_) | PatKind::Wildcard(_) => {
-                let pattern = workspace.wild(budget)?;
-                workspace
-                    .normalize_values
-                    .push_shallow(budget, || pattern)?;
-                Ok(())
-            }
+            PatKind::Missing(_) | PatKind::Wildcard(_) => Self::push_wild(workspace, budget),
             PatKind::LitInt(value) => {
-                self.push_leaf(workspace, DCtor::Range(*value, *value), budget)
+                Self::push_leaf(workspace, DCtor::Range(*value, *value), budget)
             }
-            PatKind::LitBool(value) => self.push_leaf(workspace, DCtor::Bool(*value), budget),
-            PatKind::LitStr(value) => self.push_leaf(workspace, DCtor::Str(value.as_str()), budget),
+            PatKind::LitBool(value) => Self::push_leaf(workspace, DCtor::Bool(*value), budget),
+            PatKind::LitStr(value) => {
+                Self::push_leaf(workspace, DCtor::Str(value.as_str()), budget)
+            }
             PatKind::Range { lo, hi, inclusive } => {
                 let range = match (*inclusive, hi.pred()) {
                     (true, _) => (*lo, *hi),
                     (false, Some(last)) => (*lo, last),
                     (false, None) => (Exact::new(false, 1), Exact::new(false, 0)),
                 };
-                self.push_leaf(workspace, DCtor::Range(range.0, range.1), budget)
+                Self::push_leaf(workspace, DCtor::Range(range.0, range.1), budget)
             }
             PatKind::Tuple(elements) => {
                 let start = workspace.normalize_fields.values.len();
@@ -224,7 +220,7 @@ impl<'world> Context<'world> {
                         .push_shallow(budget, || (index, child))?;
                 }
                 let fields = workspace.normalize_fields.segment_from(budget, start)?;
-                self.schedule_ctor(workspace, DCtor::Product, elements.len(), fields, budget)
+                Self::schedule_ctor(workspace, DCtor::Product, elements.len(), fields, budget)
             }
             PatKind::Or(alternatives) => {
                 let values_start = workspace.normalize_values.values.len();
@@ -238,63 +234,22 @@ impl<'world> Context<'world> {
                 }
                 Ok(())
             }
-            PatKind::Path { .. } => {
-                budget.lookup(4)?;
-                budget.poll()?;
-                match self.pat_resolutions.get(&pat) {
-                    Some(PatRes::Binding(_)) | None => {
-                        let pattern = workspace.wild(budget)?;
-                        workspace
-                            .normalize_values
-                            .push_shallow(budget, || pattern)?;
-                        Ok(())
-                    }
-                    Some(PatRes::Variant {
-                        enumeration,
-                        variant,
-                        fields,
-                    }) => {
-                        let arity = self.world.enum_info(*enumeration).variants[*variant as usize]
-                            .1
-                            .len();
-                        let start = workspace.normalize_fields.values.len();
-                        for &(index, child) in fields {
-                            workspace
-                                .normalize_fields
-                                .push_shallow(budget, || (index, child))?;
-                        }
-                        let fields = workspace.normalize_fields.segment_from(budget, start)?;
-                        self.schedule_ctor(
-                            workspace,
-                            DCtor::Variant(*variant),
-                            arity,
-                            fields,
-                            budget,
-                        )
-                    }
-                    Some(PatRes::Struct { id, fields }) => {
-                        let start = workspace.normalize_fields.values.len();
-                        for &(index, child) in fields {
-                            workspace
-                                .normalize_fields
-                                .push_shallow(budget, || (index, child))?;
-                        }
-                        let fields = workspace.normalize_fields.segment_from(budget, start)?;
-                        self.schedule_ctor(
-                            workspace,
-                            DCtor::Product,
-                            self.world.struct_info(*id).fields.len(),
-                            fields,
-                            budget,
-                        )
-                    }
-                }
-            }
+            PatKind::Path { .. } => self.normalize_path(workspace, pat, budget),
         }
     }
 
+    fn push_wild(
+        workspace: &mut Workspace<'world>,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        let pattern = workspace.wild(budget)?;
+        workspace
+            .normalize_values
+            .push_shallow(budget, || pattern)?;
+        Ok(())
+    }
+
     fn push_leaf(
-        &self,
         workspace: &mut Workspace<'world>,
         ctor: DCtor<'world>,
         budget: &dyn Budget,
@@ -313,7 +268,6 @@ impl<'world> Context<'world> {
     }
 
     fn schedule_ctor(
-        &self,
         workspace: &mut Workspace<'world>,
         ctor: DCtor<'world>,
         arity: usize,
@@ -336,6 +290,54 @@ impl<'world> Context<'world> {
                 .push_shallow(budget, || Normalize::Enter(child))?;
         }
         budget.poll()
+    }
+
+    fn normalize_path(
+        &self,
+        workspace: &mut Workspace<'world>,
+        pat: PatId,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        budget.lookup(4)?;
+        budget.poll()?;
+        match self.pat_resolutions.get(&pat) {
+            Some(PatRes::Binding(_)) | None => Self::push_wild(workspace, budget),
+            Some(PatRes::Variant {
+                enumeration,
+                variant,
+                fields,
+            }) => {
+                let arity = self.world.enum_info(*enumeration).variants[*variant as usize]
+                    .1
+                    .len();
+                let fields = Self::push_resolved_fields(workspace, fields, budget)?;
+                Self::schedule_ctor(workspace, DCtor::Variant(*variant), arity, fields, budget)
+            }
+            Some(PatRes::Struct { id, fields }) => {
+                let fields = Self::push_resolved_fields(workspace, fields, budget)?;
+                Self::schedule_ctor(
+                    workspace,
+                    DCtor::Product,
+                    self.world.struct_info(*id).fields.len(),
+                    fields,
+                    budget,
+                )
+            }
+        }
+    }
+
+    fn push_resolved_fields(
+        workspace: &mut Workspace<'world>,
+        fields: &[(u32, PatId)],
+        budget: &dyn Budget,
+    ) -> Result<Segment, CompilerError> {
+        let start = workspace.normalize_fields.values.len();
+        for &(index, child) in fields {
+            workspace
+                .normalize_fields
+                .push_shallow(budget, || (index, child))?;
+        }
+        workspace.normalize_fields.segment_from(budget, start)
     }
 }
 

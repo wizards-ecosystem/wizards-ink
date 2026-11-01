@@ -116,7 +116,7 @@ impl<'world> UsefulSearch<'_, 'world> {
             .type_seq(types)
             .copied()
             .expect("a type for every pattern column");
-        let rows = context.expand_heads(workspace, rows, budget)?;
+        let rows = Context::expand_heads(workspace, rows, budget)?;
         match *workspace.pattern(pattern_head.head) {
             DPat::Or(alternatives) => workspace.push_task(budget, || UsefulTask::TryOr {
                 rows,
@@ -126,8 +126,8 @@ impl<'world> UsefulSearch<'_, 'world> {
                 next: 0,
             }),
             DPat::Ctor(DCtor::Range(lo, hi), _) => {
-                let ranges = context.head_ranges(workspace, rows, budget)?;
-                let atoms = context.atoms(workspace, ranges, (lo, hi), budget)?;
+                let ranges = Context::head_ranges(workspace, rows, budget)?;
+                let atoms = Context::atoms(workspace, ranges, (lo, hi), budget)?;
                 workspace.push_task(budget, || UsefulTask::TryRanges {
                     rows,
                     tail_patterns: pattern_head.tail,
@@ -138,7 +138,7 @@ impl<'world> UsefulSearch<'_, 'world> {
             }
             DPat::Ctor(ctor, args) => {
                 let sub = context.sub_types(workspace, type_head.head, ctor, budget)?;
-                let spec = context.specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
+                let spec = Context::specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
                 let patterns =
                     workspace.prepend_pattern_segment(budget, args, pattern_head.tail, sub.len)?;
                 let types = workspace.prepend_stored_types(budget, sub, type_head.tail)?;
@@ -221,7 +221,7 @@ impl<'world> UsefulSearch<'_, 'world> {
         let workspace = &mut *self.workspace;
         let ctor = domain.ctor(next, budget)?;
         let sub = context.sub_types(workspace, ty, ctor, budget)?;
-        let spec = context.specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
+        let spec = Context::specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
         workspace.push_task(budget, || UsefulTask::TryFinite {
             rows,
             tail_patterns,
@@ -252,11 +252,11 @@ impl<'world> UsefulSearch<'_, 'world> {
         atoms: Segment,
         next: usize,
     ) -> Result<(), CompilerError> {
-        let (context, budget) = (self.context, self.budget);
+        let budget = self.budget;
         let workspace = &mut *self.workspace;
         let atom = workspace.range_values.values[atoms.start + next];
         let ctor = DCtor::Range(atom.0, atom.1);
-        let spec = context.specialize_matrix(workspace, rows, ctor, 0, budget)?;
+        let spec = Context::specialize_matrix(workspace, rows, ctor, 0, budget)?;
         workspace.push_task(budget, || UsefulTask::TryRanges {
             rows,
             tail_patterns,

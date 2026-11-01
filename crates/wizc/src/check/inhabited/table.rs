@@ -84,25 +84,15 @@ impl Table {
                         Ty::Never => walk.value(budget, Formula::never(budget)?)?,
                         Ty::Param(index) => walk.value(budget, Formula::param(budget, *index)?)?,
                         Ty::Tuple(items) => {
-                            let start = walk.values.len();
-                            walk.step(budget, || Step::Tuple(start))?;
-                            for item in items.iter().rev() {
-                                walk.step(budget, || Step::Enter(item))?;
-                            }
+                            walk.schedule(budget, Step::Tuple, items)?;
                         }
                         Ty::Struct(id, args) => {
-                            let start = walk.values.len();
-                            walk.step(budget, || Step::Apply(&self.structs[id.0 as usize], start))?;
-                            for arg in args.iter().rev() {
-                                walk.step(budget, || Step::Enter(arg))?;
-                            }
+                            let formula = &self.structs[id.0 as usize];
+                            walk.schedule(budget, |start| Step::Apply(formula, start), args)?;
                         }
                         Ty::Enum(id, args) => {
-                            let start = walk.values.len();
-                            walk.step(budget, || Step::Apply(&self.enums[id.0 as usize], start))?;
-                            for arg in args.iter().rev() {
-                                walk.step(budget, || Step::Enter(arg))?;
-                            }
+                            let formula = &self.enums[id.0 as usize];
+                            walk.schedule(budget, |start| Step::Apply(formula, start), args)?;
                         }
                         _ => walk.value(budget, Formula::always(budget)?)?,
                     }
@@ -166,6 +156,20 @@ impl<'pending> Walk<'pending> {
         budget.work(1)?;
         budget.nodes(1)?;
         admit(budget, 3, Self::default)
+    }
+
+    fn schedule(
+        &mut self,
+        budget: &dyn Budget,
+        finish: impl FnOnce(usize) -> Step<'pending>,
+        children: &'pending [Ty],
+    ) -> Result<()> {
+        let start = self.values.len();
+        self.step(budget, || finish(start))?;
+        for child in children.iter().rev() {
+            self.step(budget, || Step::Enter(child))?;
+        }
+        Ok(())
     }
 
     fn step(&mut self, budget: &dyn Budget, make: impl FnOnce() -> Step<'pending>) -> Result<()> {

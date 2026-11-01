@@ -93,7 +93,7 @@ impl Walk<'_> {
                         pending.push(|| Step::Expr(*condition, boundary))?;
                     }
                     ast::LoopKind::Infinite { body } => {
-                        pending.push(|| Step::Expr(*body, boundary))?
+                        pending.push(|| Step::Expr(*body, boundary))?;
                     }
                 },
                 StmtKind::Assert { condition, message } => {
@@ -133,17 +133,7 @@ impl Walk<'_> {
         self.budget.work(1)?;
         match &self.module.expr(expr).kind {
             ExprKind::Name(name) => self.escapes = text_eq(self.budget, name, self.name)?,
-            ExprKind::Call { callee, args, .. } => {
-                pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
-                self.budget.work(1)?;
-                let direct = matches!(&self.module.expr(*callee).kind,
-                    ExprKind::Name(name) if text_eq(self.budget, name, self.name)?);
-                if direct {
-                    self.escapes = boundary;
-                } else {
-                    pending.push(|| Step::Expr(*callee, boundary))?;
-                }
-            }
+            ExprKind::Call { callee, args, .. } => self.call(*callee, args, boundary, pending)?,
             ExprKind::MethodCall { base, args, .. } => {
                 pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
                 pending.push(|| Step::Expr(*base, boundary))?;
@@ -209,7 +199,7 @@ impl Walk<'_> {
             }
             ExprKind::Spawn(inner) => pending.push(|| Step::Expr(*inner, true))?,
             ExprKind::Try(inner) | ExprKind::Scope { body: inner, .. } => {
-                pending.push(|| Step::Expr(*inner, boundary))?
+                pending.push(|| Step::Expr(*inner, boundary))?;
             }
             ExprKind::List(items) | ExprKind::Tuple(items) => {
                 pending.extend(items.iter().rev().map(|&item| Step::Expr(item, boundary)))?;
@@ -222,6 +212,25 @@ impl Walk<'_> {
                     pending.push(|| Step::Expr(key, boundary))?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn call(
+        &mut self,
+        callee: ExprId,
+        args: &[ast::Arg],
+        boundary: bool,
+        pending: &mut Pending<'_, Step>,
+    ) -> Result<(), CompilerError> {
+        pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
+        self.budget.work(1)?;
+        let direct = matches!(&self.module.expr(callee).kind,
+            ExprKind::Name(name) if text_eq(self.budget, name, self.name)?);
+        if direct {
+            self.escapes = boundary;
+        } else {
+            pending.push(|| Step::Expr(callee, boundary))?;
         }
         Ok(())
     }

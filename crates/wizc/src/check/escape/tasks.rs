@@ -376,24 +376,7 @@ impl<'budget> Walk<'budget, '_> {
                         let index = self
                             .resolve(NameRes::Local(*slot))?
                             .ok_or_else(|| self.invalidated())?;
-                        let bound = match mode {
-                            Mode::Let => Slot {
-                                declaration: self.depth,
-                                region,
-                            },
-                            Mode::Var => Slot {
-                                declaration: self.depth,
-                                region: if self.pat_carries(pat)? {
-                                    self.depth
-                                } else {
-                                    0
-                                },
-                            },
-                            Mode::Place(declaration) => Slot {
-                                declaration,
-                                region: declaration.max(region),
-                            },
-                        };
+                        let bound = self.bound_slot(pat, mode, region)?;
                         self.slots.values.as_mut_slice()[index] = bound;
                     }
                     if let Some(args) = args {
@@ -411,6 +394,27 @@ impl<'budget> Walk<'budget, '_> {
             }
         }
         pending.finish()
+    }
+
+    fn bound_slot(&self, pat: PatId, mode: Mode, region: u32) -> Result<Slot, CompilerError> {
+        Ok(match mode {
+            Mode::Let => Slot {
+                declaration: self.depth,
+                region,
+            },
+            Mode::Var => Slot {
+                declaration: self.depth,
+                region: if self.pat_carries(pat)? {
+                    self.depth
+                } else {
+                    0
+                },
+            },
+            Mode::Place(declaration) => Slot {
+                declaration,
+                region: declaration.max(region),
+            },
+        })
     }
 
     fn call(&mut self, expr: ExprId, count: u32) -> Result<(), CompilerError> {
@@ -577,7 +581,7 @@ impl<'budget> Walk<'budget, '_> {
             ExprKind::Binary { lhs, rhs, .. } => self.parts(expr, [*lhs, *rhs].into_iter())?,
             ExprKind::Chain { operands, .. } => self.parts(expr, operands.iter().copied())?,
             ExprKind::List(items) | ExprKind::Tuple(items) => {
-                self.parts(expr, items.iter().copied())?
+                self.parts(expr, items.iter().copied())?;
             }
             ExprKind::MapLit(entries) => self.map_literal(expr, entries)?,
             ExprKind::Call { callee, args, .. } => self.schedule_call(expr, *callee, args)?,
