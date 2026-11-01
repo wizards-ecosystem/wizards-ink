@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
+use std::ffi::OsString;
 use std::mem::{offset_of, size_of};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 
@@ -670,10 +671,11 @@ fn parse_discovery_batch(
         }
         if kind == PathKind::Directory {
             let decoded = decoded_name(request, name)?;
-            if !decoded.valid {
-                return Err(invalid_data());
-            }
-            let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
+            let path = if decoded.valid {
+                materialize_path(request, base, name, decoded.utf8_bytes)?
+            } else {
+                materialize_ill_formed_path(request, base, name, decoded.utf8_bytes)?
+            };
             visit(DiscoveryEntry::Directory(path))?;
         } else if kind == PathKind::Regular && is_source_name(name) {
             let decoded = decoded_name(request, name)?;
@@ -804,6 +806,42 @@ fn materialize_path(
     name: &[u8],
     utf8_bytes: usize,
 ) -> Result<PathBuf, CompilerError> {
+    let capacity = charge_name_copy(request, name, utf8_bytes)?;
+    let mut text = String::new();
+    text.try_reserve_exact(capacity)
+        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    for decoded in char::decode_utf16(wide_units(name)) {
+        text.push(decoded.unwrap_or(char::REPLACEMENT_CHARACTER));
+    }
+    request.poll()?;
+    join_path_with_request(request, base, Path::new(&text))
+}
+
+fn materialize_ill_formed_path(
+    request: &CompilerRequest,
+    base: &Path,
+    name: &[u8],
+    utf8_bytes: usize,
+) -> Result<PathBuf, CompilerError> {
+    let capacity = charge_name_copy(request, name, utf8_bytes)?;
+    let mut text = OsString::new();
+    text.try_reserve_exact(capacity)
+        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    for decoded in char::decode_utf16(wide_units(name)) {
+        match decoded {
+            Ok(character) => text.push(character.encode_utf8(&mut [0; 4])),
+            Err(unpaired) => text.push(OsString::from_wide(&[unpaired.unpaired_surrogate()])),
+        }
+    }
+    request.poll()?;
+    join_path_with_request(request, base, Path::new(&text))
+}
+
+fn charge_name_copy(
+    request: &CompilerRequest,
+    name: &[u8],
+    utf8_bytes: usize,
+) -> Result<usize, CompilerError> {
     let unit_count = name.len() / size_of::<u16>();
     let capacity = utf8_bytes.max(4);
     let work = u64::try_from(unit_count)
@@ -817,14 +855,7 @@ fn materialize_path(
         storage,
         ..CompilerUsage::default()
     })?;
-    let mut text = String::new();
-    text.try_reserve_exact(capacity)
-        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-    for decoded in char::decode_utf16(wide_units(name)) {
-        text.push(decoded.unwrap_or(char::REPLACEMENT_CHARACTER));
-    }
-    request.poll()?;
-    join_path_with_request(request, base, Path::new(&text))
+    Ok(capacity)
 }
 
 fn is_dot_name(name: &[u8]) -> bool {

@@ -397,3 +397,41 @@ fn a_reparse_point_that_names_nothing_else_is_a_source() {
     sources.retire_with_request(&request).unwrap();
     request.try_publish().unwrap();
 }
+
+#[cfg(windows)]
+fn ill_formed_directory_name() -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt;
+    std::ffi::OsString::from_wide(&[0xd800, u16::from(b'd')])
+}
+
+#[cfg(target_os = "linux")]
+fn ill_formed_directory_name() -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(vec![0xff, b'd'])
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn an_ill_formed_directory_name_fails_only_at_its_first_source() {
+    let fixture = Fixture::new("ill-formed-directory");
+    let directory = fixture.path.join(ill_formed_directory_name());
+    fs::create_dir(&directory).unwrap();
+    fs::write(fixture.path.join("kept.wzi"), "kept").unwrap();
+
+    let empty = CompilerRequest::new(CompilerProfile::default());
+    let sources =
+        discover_format_sources_with_request(&empty, std::slice::from_ref(&fixture.path)).unwrap();
+    assert_eq!(sources.len(), 1);
+    sources.retire_with_request(&empty).unwrap();
+    empty.try_publish().unwrap();
+
+    fs::write(directory.join("inside.wzi"), "inside").unwrap();
+    let holding = CompilerRequest::new(CompilerProfile::default());
+    let error = discover_format_sources_with_request(&holding, std::slice::from_ref(&fixture.path))
+        .unwrap_err();
+    let CompilerError::Load(load) = &error else {
+        panic!("an ill-formed source path is a load error: {error:?}")
+    };
+    assert_eq!(load.code, "invalid-module-path");
+    assert_eq!(holding.try_publish(), Err(error.clone()));
+}
