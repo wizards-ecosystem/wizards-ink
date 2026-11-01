@@ -182,9 +182,9 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
         setup.try_publish().unwrap();
         let role = role(Arc::from(project::file_key("main.wzi")));
         let warm = Request::new(CompilerProfile::default());
-        warm.check_program_in(&db, program, &role).unwrap();
+        warm.check_program_for_role(&db, program, &role).unwrap();
         let before = warm.usage();
-        warm.check_program_in(&db, program, &role).unwrap();
+        warm.check_program_for_role(&db, program, &role).unwrap();
         let called = warm.usage().checked_sub(before).unwrap();
         let before = warm.usage();
         warm.admit_program_inputs(&db, program).unwrap();

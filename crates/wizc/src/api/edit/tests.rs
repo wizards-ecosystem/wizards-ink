@@ -721,7 +721,7 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
         .db
         .with_database(|db| {
             let program = Program::new(&request, db, &foreign.module_files, foreign.entry)?;
-            request.checked_program_in(db, program, &foreign.role)
+            request.checked_program_for_role(db, program, &foreign.role)
         })
         .unwrap();
     assert!(Arc::ptr_eq(&foreign_pair.checked, &foreign.checked));

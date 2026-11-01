@@ -28,7 +28,7 @@ impl Request {
         self.source_query(db, file, frontend::lex, frontend::lexed)
     }
 
-    pub(crate) fn lex_in(
+    pub(crate) fn lex_for_role(
         &self,
         db: &dyn Db,
         file: SourceFile,
@@ -78,7 +78,7 @@ impl Request {
         )
     }
 
-    pub(crate) fn analyze_in(
+    pub(crate) fn analyze_for_role(
         &self,
         db: &dyn Db,
         module: ModuleFile,
@@ -93,7 +93,7 @@ impl Request {
         )
     }
 
-    pub(crate) fn check_program_in(
+    pub(crate) fn check_program_for_role(
         &self,
         db: &dyn Db,
         program: Program,
@@ -101,22 +101,22 @@ impl Request {
     ) -> Result<Arc<Checked>, CompilerError> {
         with_result_handle(
             self,
-            || self.checked_program_in(db, program, role),
+            || self.checked_program_for_role(db, program, role),
             |(program, _)| &program.checked,
         )
     }
 
     /// The check of `program` and the version it checked, which a session keeps to reuse its cells.
-    pub(crate) fn checked_program_in(
+    pub(crate) fn checked_program_for_role(
         &self,
         db: &dyn Db,
         program: Program,
         role: &AnalysisRole,
     ) -> Result<(Arc<CheckedProgram>, ProgramVersion), CompilerError> {
-        self.checked_program_reusing_in(db, program, role, None)
+        self.checked_program_reusing_for_role(db, program, role, None)
     }
 
-    pub(crate) fn checked_program_reusing_in(
+    pub(crate) fn checked_program_reusing_for_role(
         &self,
         db: &dyn Db,
         program: Program,

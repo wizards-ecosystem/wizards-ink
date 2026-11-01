@@ -234,7 +234,7 @@ fn speculative_checks_count_semantic_work_without_live_query_misses() {
     .unwrap();
     let program = crate::db::Program::new(&request, db.database(), &[file], 0).unwrap();
     let (checked, _) = request
-        .checked_program_in(db.database(), program, &speculative_role())
+        .checked_program_for_role(db.database(), program, &speculative_role())
         .unwrap();
     assert!(!checked.checked.has_errors());
     assert_eq!(db.query_counts(), crate::db::QueryCounts::default());
@@ -242,7 +242,7 @@ fn speculative_checks_count_semantic_work_without_live_query_misses() {
     assert!(speculative.inference_executions > 0);
     assert!(speculative.linearity_executions > 0);
     let (warm, _) = request
-        .checked_program_in(db.database(), program, &speculative_role())
+        .checked_program_for_role(db.database(), program, &speculative_role())
         .unwrap();
     assert!(Arc::ptr_eq(&checked, &warm));
     assert_eq!(db.semantic_query_counts(), speculative);
@@ -259,7 +259,7 @@ fn speculative_checks_count_semantic_work_without_live_query_misses() {
     .unwrap();
     let program = crate::db::Program::new(&live, db.database(), &[file], 0).unwrap();
     let (checked, _) = live
-        .checked_program_in(db.database(), program, &role())
+        .checked_program_for_role(db.database(), program, &role())
         .unwrap();
     assert!(!checked.checked.has_errors());
     let counts = db.query_counts();

@@ -222,7 +222,7 @@ fn analyze_input(
     role: &AnalysisRole,
     input: ModuleFile,
 ) -> Result<ModuleData, CompilerError> {
-    let value = request.analyze_in(db, input, role)?;
+    let value = request.analyze_for_role(db, input, role)?;
     value.copy_in(request.control())
 }
 
@@ -247,7 +247,7 @@ fn check_modules_in_database(
             &request.control().copy_text(&module.source)?,
             module.is_standard(),
         )?;
-        request.analyze_in(db, input, role)?;
+        request.analyze_for_role(db, input, role)?;
     }
     let fallback = if prelude_position(request.control(), modules)?.is_some() {
         None

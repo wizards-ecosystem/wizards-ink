@@ -220,10 +220,10 @@ fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_val
     let alias = module(&owner, &db, "./empty.wzi", "alias", "");
     let request = CompilerRequest::new(CompilerProfile::default());
     let role = role(AnalysisPurpose::Check);
-    let first = request.analyze_in(&db, original, &role).unwrap();
+    let first = request.analyze_for_role(&db, original, &role).unwrap();
     let first_usage = request.control().usage();
     let counts = db.query_counts();
-    let second = request.analyze_in(&db, alias, &role).unwrap();
+    let second = request.analyze_for_role(&db, alias, &role).unwrap();
     let second_usage = request.control().usage().checked_sub(first_usage).unwrap();
     assert_eq!(
         (second.name.as_str(), second.path.as_str()),
@@ -270,7 +270,7 @@ fn every_real_module_input_field_selects_its_own_analysis() {
         assert_eq!(first, spare);
         let request = CompilerRequest::new(CompilerProfile::default());
         let role = role(AnalysisPurpose::Check);
-        let original = request.analyze_in(&db, first, &role).unwrap();
+        let original = request.analyze_for_role(&db, first, &role).unwrap();
         let retained = seeded_analysis(&db, &request, &role, spare).unwrap();
         assert!(Arc::ptr_eq(&original, &retained));
         assert_eq!(db.query_counts().analyze, 1);
@@ -322,13 +322,13 @@ fn analysis_roles_pay_published_materializations_after_a_late_stopped_request() 
     assert_eq!(db.arena_store().counts().cache_cells, 4);
     let resumed = generous_request();
     let first = resumed
-        .analyze_in(&db, input, &role(AnalysisPurpose::Check))
+        .analyze_for_role(&db, input, &role(AnalysisPurpose::Check))
         .unwrap();
     let first_usage = resumed.control().usage();
     let after_retry = db.query_counts();
     assert_eq!(after_retry, counts);
     let second = resumed
-        .analyze_in(&db, input, &role(AnalysisPurpose::ImportDiscovery))
+        .analyze_for_role(&db, input, &role(AnalysisPurpose::ImportDiscovery))
         .unwrap();
     let second_role_usage = resumed.control().usage().checked_sub(first_usage).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
@@ -370,9 +370,9 @@ fn a_warm_module_analysis_costs_the_same_beyond_admission_for_any_source_length(
         let input = module(&owner, &db, "empty.wzi", "empty", text);
         let warm = generous_request();
         let role = role(AnalysisPurpose::Check);
-        warm.analyze_in(&db, input, &role).unwrap();
+        warm.analyze_for_role(&db, input, &role).unwrap();
         let before = warm.control().usage();
-        warm.analyze_in(&db, input, &role).unwrap();
+        warm.analyze_for_role(&db, input, &role).unwrap();
         let called = warm.control().usage().checked_sub(before).unwrap();
         let before = warm.control().usage();
         warm.admit_module_input(&db, input).unwrap();
@@ -406,8 +406,8 @@ fn import_occurrences_belong_to_the_shared_lowering_not_module_naming() {
         .unwrap(),
     );
     let role = role(AnalysisPurpose::Check);
-    let original = request.analyze_in(&db, first, &role).unwrap();
-    let renamed = request.analyze_in(&db, other_name, &role).unwrap();
+    let original = request.analyze_for_role(&db, first, &role).unwrap();
+    let renamed = request.analyze_for_role(&db, other_name, &role).unwrap();
     assert_eq!(request.control().usage().import_edges, 3);
     assert!(Arc::ptr_eq(&original.lowered, &renamed.lowered));
     let limited = CompilerRequest::new(
@@ -419,7 +419,7 @@ fn import_occurrences_belong_to_the_shared_lowering_not_module_naming() {
         .unwrap(),
     );
     assert!(matches!(
-        limited.analyze_in(&db, first, &role),
+        limited.analyze_for_role(&db, first, &role),
         Err(CompilerError::BudgetExceeded { .. })
     ));
 }

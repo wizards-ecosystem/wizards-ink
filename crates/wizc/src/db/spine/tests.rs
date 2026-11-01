@@ -154,7 +154,7 @@ fn main_program(request: &Request, db: &Database) -> Result<Program, CompilerErr
     Program::new(request, db, &[main], 0)
 }
 
-/// `checked_program_in` for `main_program`, with hooks before the ask, in the work and after it.
+/// `checked_program_for_role` for `main_program`, with hooks before the ask, in the work and after it.
 fn check_with(
     request: &Request,
     db: &Database,
@@ -589,7 +589,7 @@ fn final_destruction_releases_every_retained_output() {
     let request = Request::new(CompilerProfile::default());
     let program = main_program(&request, &db).unwrap();
     let (output, version) = request
-        .checked_program_in(&db, program, &check_role())
+        .checked_program_for_role(&db, program, &check_role())
         .unwrap();
     let versions = Versions::new(&generous(), &db, version).unwrap();
     let kept = Arc::downgrade(&output);
@@ -611,7 +611,7 @@ fn a_cancelled_request_checks_nothing() {
     let request = Request::new(CompilerProfile::default());
     assert!(request.cancel_handle().cancel());
     assert!(matches!(
-        request.checked_program_in(&db, program, &check_role()),
+        request.checked_program_for_role(&db, program, &check_role()),
         Err(CompilerError::Cancelled)
     ));
     assert_eq!((db.query_counts(), db.arena_store().counts()), before);
@@ -625,7 +625,7 @@ fn checked_results_outlive_their_records_a_changed_program_and_the_database() {
         let main = ModuleFile::new(&request, &db, "main.wzi", text, "main").unwrap();
         let program = Program::new(&request, &db, &[main], 0).unwrap();
         let (checked, _) = request
-            .checked_program_in(&db, program, &check_role())
+            .checked_program_for_role(&db, program, &check_role())
             .unwrap();
         request.try_publish().unwrap();
         checked

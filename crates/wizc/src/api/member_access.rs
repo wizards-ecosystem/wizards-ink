@@ -268,7 +268,7 @@ impl ProgramView<'_> {
                 copy_temporary_source_inputs(request.control(), &self.modules[index].path, head)?;
             let lexed = db.with_database(|database| {
                 let input = SourceFile::new(request, database, &path, &input_head)?;
-                request.lex_in(database, input, role)
+                request.lex_for_role(database, input, role)
             })?;
             let Some(access) = member_access_with_request(request, head, &lexed)? else {
                 return Ok(None);

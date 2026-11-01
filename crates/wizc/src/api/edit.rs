@@ -222,7 +222,7 @@ impl Session {
         request.work(1)?;
         let previous = self.versions.published(meter)?;
         let (pair, version) =
-            request.checked_program_reusing_in(db, program, &self.role, Some(&previous))?;
+            request.checked_program_reusing_for_role(db, program, &self.role, Some(&previous))?;
         request.work(1)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         meter.charge_work(1)?;
@@ -282,7 +282,7 @@ impl Session {
         request.work(3)?;
         next.db.with_database(|db| {
             let program = Program::new(request, db, &next.module_files, next.entry)?;
-            request.check_program_in(db, program, &next.role)
+            request.check_program_for_role(db, program, &next.role)
         })?;
         let mut revisions = Vec::new();
         let mut revisions_capacity = 0;
