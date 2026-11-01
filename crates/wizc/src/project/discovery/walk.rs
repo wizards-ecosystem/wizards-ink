@@ -308,9 +308,10 @@ pub(super) fn path_is_directory(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<bool, CompilerError> {
-    let kind = access::inspect_path_follow(request, path)
-        .map_err(|error| operation_entry(request, path, error))?;
-    Ok(kind == access::PathKind::Directory)
+    match recover_entry(request, path, access::inspect_path_follow(request, path))? {
+        Ok(kind) => Ok(kind == access::PathKind::Directory),
+        Err(error) => Err(CompilerError::Load(error)),
+    }
 }
 
 fn require_module_path_text(request: &CompilerRequest, path: &Path) -> Result<(), CompilerError> {
