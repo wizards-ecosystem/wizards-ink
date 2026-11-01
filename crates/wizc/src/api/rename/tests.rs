@@ -1344,6 +1344,28 @@ fn an_interface_renames_with_its_bounds_and_conformances() {
 
 /// A written binding is a separate name; a bare import's binding follows the rename.
 #[test]
+fn a_std_path_is_never_an_occurrence_of_a_project_module_named_std() {
+    let main = "import std as project\nimport std.fs\n\nfn main() {}\n";
+    let session = session_of(&[("main", main), ("std", "pub struct Thing {}\n")]);
+    let edited = renamed(&session, "std.wzi", "pub", "util");
+    assert_eq!(
+        edited[0],
+        "import util as project\nimport std.fs\n\nfn main() {}\n"
+    );
+
+    let main = "import std.Describe as Bound\n\nfn main() {}\n";
+    let session = session_of(&[
+        ("main", main),
+        (
+            "std",
+            "pub interface Describe {\n    fn describe(value: Self) -> String\n}\n",
+        ),
+    ]);
+    let edited = renamed(&session, "std.wzi", "Describe", "Describes");
+    assert_eq!(edited[0], main);
+}
+
+#[test]
 fn an_interface_renames_across_the_modules_that_import_it() {
     let shapes = "pub interface Describe {\n    fn describe(value: Self) -> String\n}\n";
     let renamed_shapes = "pub interface Describes {\n    fn describe(value: Self) -> String\n}\n";

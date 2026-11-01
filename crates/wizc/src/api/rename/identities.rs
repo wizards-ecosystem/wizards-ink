@@ -313,11 +313,15 @@ impl Session {
     }
 
     /// The project module a path's first segment names.
+    /// The project module the root of a two-segment import names: never for a `std.` path.
     pub(super) fn project_module(
         &self,
         budget: &dyn Budget,
         name: &str,
     ) -> Result<Option<usize>, CompilerError> {
+        if text_eq(budget, name, "std")? {
+            return Ok(None);
+        }
         for (index, data) in self.modules.iter().enumerate() {
             budget.work(1)?;
             if !data.is_standard() && text_eq(budget, &data.name, name)? {
