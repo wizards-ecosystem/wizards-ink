@@ -695,16 +695,8 @@ impl World {
             prepare_ty_vector_drop(&args, meter)?;
             return bootstrap::materialize::leaf(meter, || Ty::Param(index as u32));
         }
-        let leaf = match name {
-            "Float" => Some(Ty::Float),
-            "Bool" => Some(Ty::Bool),
-            "String" => Some(Ty::Str),
-            "Bytes" => Some(Ty::Bytes),
-            _ => IntKind::named(name)
-                .map(Ty::integer)
-                .or_else(|| FloatKind::named(name).map(Ty::Raw)),
-        };
-        if let Some(ty) = leaf {
+        if let Some(ty) = scalar_type(name) {
+            type_arity(meter, args.len(), 0, name, span, output.diagnostics)?;
             prepare_ty_vector_drop(&args, meter)?;
             return bootstrap::materialize::leaf(meter, || ty);
         }
@@ -1129,6 +1121,18 @@ impl World {
             TypeDef::Struct(id) => bootstrap::materialize::nominal(meter, id, args, Ty::Struct),
             TypeDef::Enum(id) => bootstrap::materialize::nominal(meter, id, args, Ty::Enum),
         }
+    }
+}
+
+pub(super) fn scalar_type(name: &str) -> Option<Ty> {
+    match name {
+        "Float" => Some(Ty::Float),
+        "Bool" => Some(Ty::Bool),
+        "String" => Some(Ty::Str),
+        "Bytes" => Some(Ty::Bytes),
+        _ => IntKind::named(name)
+            .map(Ty::integer)
+            .or_else(|| FloatKind::named(name).map(Ty::Raw)),
     }
 }
 

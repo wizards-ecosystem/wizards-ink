@@ -10,7 +10,7 @@ use crate::check::world::builtins::RESERVED_TYPE_NAMES;
 use crate::check::world::signatures::{forwarded_effect_params, param_label};
 use crate::check::world::type_lowering::{
     BoundRequirement, LoweredTypePath, TypeLoweringOutput, TypeLoweringScope, report_error,
-    type_arity,
+    scalar_type, type_arity,
 };
 use crate::check::world::{
     ParamSig, World, bootstrap, copy_ty_for_world, dotted_text, prepare_bounds_drop,
@@ -491,9 +491,13 @@ impl World {
         match (def.target.first(), def.target.last()) {
             (Some(first), Some(last)) => {
                 let span = Span::new(first.span.start, last.span.end);
+                let named_scalar = matches!(def.target.as_slice(), [only]
+                    if scalar_type(&only.text).is_some()
+                        && !scope.generics.contains(&only.text));
+                let forwarded = if named_scalar { 0 } else { generics };
                 let mut args = bootstrap::materialize::vector(meter)?;
-                meter.grow(&mut args, &mut 0, generics as usize)?;
-                for index in 0..generics {
+                meter.grow(&mut args, &mut 0, forwarded as usize)?;
+                for index in 0..forwarded {
                     args.push(bootstrap::materialize::leaf(meter, || Ty::Param(index))?);
                 }
                 let ty = self.lower_path_type_with(

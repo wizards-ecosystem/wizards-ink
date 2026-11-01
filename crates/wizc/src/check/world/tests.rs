@@ -778,6 +778,43 @@ fn sweep_stops<S>(
     }
 }
 
+fn checked_codes(source: &str) -> Vec<&'static str> {
+    let lowered = crate::lower::lower(source).unwrap();
+    assert_eq!(lowered.diagnostics, vec![]);
+    let checked = crate::check::check_program(&[("main".to_owned(), &lowered.module)], 0).unwrap();
+    checked
+        .module_tables()
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect()
+}
+
+#[test]
+fn a_scalar_type_takes_no_type_arguments() {
+    for source in [
+        "fn f(x: Int<String>) {}",
+        "fn f(x: Bytes<Int>) {}",
+        "fn f(x: Float32<Int>) {}",
+    ] {
+        assert_eq!(checked_codes(source), ["type-arity"], "{source}");
+    }
+    assert_eq!(
+        checked_codes(
+            "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+conform Int<T> to Describe {
+    fn describe(value: Int) -> String {
+        \"int\"
+    }
+}
+"
+        ),
+        ["conformance-target"]
+    );
+}
+
 #[test]
 fn prelude_publication_has_one_canonical_growth_bill() {
     let names = ["filled", "filter", "map", "slice", "sort_by_key"];
