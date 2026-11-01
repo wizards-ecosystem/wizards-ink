@@ -10,14 +10,9 @@ pub struct Lexed {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-// String literals nest through interpolation holes (spec 08): `"a{f("b")}c"`.
-// Each frame is one nesting level; Hole tracks bracket depth so `}` at depth 0
-// closes the hole and `:` at depth 0 starts a format spec.
+// Spec 08: holes nest. At `Hole` depth 0 a `}` closes the hole and a `:` starts a format spec.
 enum Frame {
-    /// `from_escape` marks a string opened by a `\"` inside a hole: a
-    /// mistake already reported. Only such a string reads its own `\"` as the
-    /// close, which is the best reading of a program that is certainly wrong
-    /// and changes nothing about one that is not.
+    /// Opened by a `\"` inside a hole, a mistake already reported; only such a string closes on `\"`.
     Str {
         from_escape: bool,
         multiline: bool,
@@ -36,9 +31,7 @@ enum Frame {
 /// Where a hidden character sat, which decides what the fix-it can offer.
 #[derive(Clone, Copy)]
 enum Hides {
-    /// A plain string, where an escape spells the same character visibly.
     Text,
-    /// A raw string, which has no escapes to offer.
     RawText,
     Comment,
     Code,
@@ -67,11 +60,7 @@ impl<'source> Lexer<'source, '_, '_> {
             match self.stack.last() {
                 Some(Frame::Str { .. }) => {
                     if self.at_eof() {
-                        self.error_here(
-                            "unterminated-string",
-                            format_args!("string literal is never closed"),
-                        )?;
-                        self.reject_string_owners(true)?;
+                        self.unterminated_string(true)?;
                         continue;
                     }
                     self.string_piece()?;
@@ -87,7 +76,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 }
             }
         }
-        self.emit_at(TokenKind::Eof, self.position)?;
+        self.emit(TokenKind::Eof, self.position)?;
         self.meter.nodes(1)?;
         Ok(Lexed {
             tokens: self.tokens,
@@ -129,28 +118,12 @@ impl<'source> Lexer<'source, '_, '_> {
         self.position as usize >= self.source.len()
     }
 
-    fn error_here(
-        &mut self,
-        code: &'static str,
-        message: std::fmt::Arguments<'_>,
-    ) -> Result<(), CompilerError> {
-        self.error_span(code, Span::new(self.position, self.position), message)
-    }
-
-    fn reject_string_owners(&mut self, eof: bool) -> Result<(), CompilerError> {
-        loop {
-            self.meter.work(1)?;
-            let kind = match self.stack.last() {
-                None => return Ok(()),
-                Some(Frame::Str {
-                    multiline: true, ..
-                }) if !eof => return Ok(()),
-                Some(Frame::Str { .. }) => TokenKind::StringRejected,
-                Some(Frame::Hole { .. }) => TokenKind::HoleRejected,
-            };
-            self.emit_at(kind, self.position)?;
-            self.stack.pop();
-        }
+    fn unterminated_string(&mut self, eof: bool) -> Result<(), CompilerError> {
+        self.error_here(
+            "unterminated-string",
+            format_args!("string literal is never closed"),
+        )?;
+        self.reject_string_owners(eof)
     }
 
     fn string_piece(&mut self) -> Result<(), CompilerError> {
@@ -169,21 +142,11 @@ impl<'source> Lexer<'source, '_, '_> {
             match self.peek()? {
                 None => {
                     self.flush_text(start)?;
-                    self.error_here(
-                        "unterminated-string",
-                        format_args!("string literal is never closed"),
-                    )?;
-                    self.reject_string_owners(true)?;
-                    return Ok(());
+                    return self.unterminated_string(true);
                 }
                 Some('\r' | '\n') if !multiline => {
                     self.flush_text(start)?;
-                    self.error_here(
-                        "unterminated-string",
-                        format_args!("string literal is never closed"),
-                    )?;
-                    self.reject_string_owners(false)?;
-                    return Ok(());
+                    return self.unterminated_string(false);
                 }
                 Some('\r') => {
                     self.bump()?;
@@ -198,25 +161,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 }
                 Some('"') if multiline && scan::starts_with(self.meter, self.rest(), "\"\"\"")? => {
                     self.flush_text(start)?;
-                    let quote = self.position;
-                    self.bump()?;
-                    self.bump()?;
-                    self.bump()?;
-                    self.emit(TokenKind::StringClose, quote)?;
-                    let frame = self.stack.pop().expect("multiline string frame");
-                    let Frame::Str {
-                        opener_valid,
-                        content_start,
-                        line_starts,
-                        ..
-                    } = frame
-                    else {
-                        unreachable!("multiline close belongs to a string")
-                    };
-                    if opener_valid {
-                        self.validate_multiline_string(content_start, &line_starts, quote)?;
-                    }
-                    return Ok(());
+                    return self.close_multiline_string();
                 }
                 Some('"') if !multiline => {
                     self.flush_text(start)?;
@@ -236,25 +181,12 @@ impl<'source> Lexer<'source, '_, '_> {
                 }
                 Some('{') if !raw => {
                     self.flush_text(start)?;
-                    let brace = self.position;
-                    self.bump()?;
-                    self.emit(TokenKind::HoleOpen, brace)?;
-                    self.reserve_frame()?;
-                    self.stack.push(Frame::Hole { nesting: 0 });
-                    return Ok(());
+                    return self.open_hole();
                 }
                 Some('}') if !raw => {
-                    let brace = self.position;
-                    self.bump()?;
-                    self.error_span(
-                        "stray-brace",
-                        Span::new(brace, self.position),
-                        format_args!("lone `}}` in a string: write `}}}}` for a literal brace"),
-                    )?;
+                    self.stray_brace()?;
                 }
-                // A string whose opening quote was escaped closes on an
-                // escaped quote too: the author escaped both, and reading the
-                // second as text leaves the rest of the file inside a string.
+                // Reading the second escaped quote as text leaves the rest of the file inside a string.
                 Some('\\') if self.peek2()? == Some('"') && from_escape => {
                     self.flush_text(start)?;
                     let quote = self.position;
@@ -281,16 +213,28 @@ impl<'source> Lexer<'source, '_, '_> {
         }
     }
 
+    fn reject_string_owners(&mut self, eof: bool) -> Result<(), CompilerError> {
+        loop {
+            self.meter.work(1)?;
+            let kind = match self.stack.last() {
+                None => return Ok(()),
+                Some(Frame::Str {
+                    multiline: true, ..
+                }) if !eof => return Ok(()),
+                Some(Frame::Str { .. }) => TokenKind::StringRejected,
+                Some(Frame::Hole { .. }) => TokenKind::HoleRejected,
+            };
+            self.emit(kind, self.position)?;
+            self.stack.pop();
+        }
+    }
+
     fn normal_token(&mut self) -> Result<(), CompilerError> {
         let start = self.position;
         let character = self.bump()?.expect("normal_token called at eof");
 
         match character {
-            // A line ends at LF, at CRLF, or at a lone CR. Statements are
-            // newline-terminated, so which byte sequences end a line decides
-            // what the program *is*, and a lone CR read as whitespace turned a
-            // whole file into one line, which reported a baffling error about
-            // the first statement and nothing about the rest.
+            // A lone CR ends a line too: statements are newline-terminated.
             '\r' => {
                 if self.peek()? == Some('\n') {
                     self.bump()?;
@@ -306,335 +250,77 @@ impl<'source> Lexer<'source, '_, '_> {
             }
             '/' if self.peek()? == Some('/') => self.comment(start)?,
             '/' if self.peek()? == Some('*') => self.block_comment(start)?,
-            '"' => self.open_string(start, false, false)?,
+            '"' => self.open_string(start, false)?,
             'a'..='z' | 'A'..='Z' | '_' => self.ident(start)?,
             '0'..='9' => self.number(start)?,
-            '{' => {
-                if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
-                    *nesting += 1;
-                }
-                self.emit(TokenKind::LBrace, start)?;
-            }
-            '}' => match self.stack.last_mut() {
-                Some(Frame::Hole { nesting }) if *nesting == 0 => {
-                    self.stack.pop();
-                    self.emit(TokenKind::HoleClose, start)?;
-                }
-                Some(Frame::Hole { nesting }) => {
-                    *nesting -= 1;
-                    self.emit(TokenKind::RBrace, start)?;
-                }
-                _ => self.emit(TokenKind::RBrace, start)?,
-            },
-            '(' | '[' => {
-                if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
-                    *nesting += 1;
-                }
-                self.emit(
-                    if character == '(' {
-                        TokenKind::LParen
-                    } else {
-                        TokenKind::LBracket
-                    },
-                    start,
-                )?;
-            }
-            ')' | ']' => {
-                if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
-                    *nesting = nesting.saturating_sub(1);
-                }
-                self.emit(
-                    if character == ')' {
-                        TokenKind::RParen
-                    } else {
-                        TokenKind::RBracket
-                    },
-                    start,
-                )?;
-            }
-            ':' => {
-                if matches!(self.stack.last(), Some(Frame::Hole { nesting: 0 })) {
-                    self.format_spec(start)?;
-                } else if self.peek()? == Some(':') {
-                    self.bump()?;
-                    // Held shut rather than merely unused: a reserved token
-                    // earns its reservation by giving a good error, which is
-                    // how a shut spelling teaches its replacement. It used to
-                    // reach the parser and come back as "expected a newline
-                    // to end the statement", which names neither the token
-                    // nor the fix.
-                    let span = Span::new(start, self.position);
-                    let mut diagnostic = self.meter.diagnostic(
-                        "no-path-colons",
-                        span,
-                        format_args!("Wizzy paths are written with `.`: `std.io`, not `std::io`"),
-                    )?;
-                    let mut fixit_capacity = 0;
-                    let replacement = self.meter.copy_text(".")?;
-                    self.meter.fixit(
-                        &mut diagnostic,
-                        &mut fixit_capacity,
-                        format_args!("write `.`"),
-                        [(span, replacement)],
-                        Applicability::MachineApplicable,
-                    )?;
-                    self.push_diagnostic(diagnostic)?;
-                    self.emit(TokenKind::Error, start)?;
-                } else {
-                    self.emit(TokenKind::Colon, start)?;
-                }
-            }
-            '+' => match self.peek()? {
-                Some('+') => {
-                    self.bump()?;
-                    let span = Span::new(start, self.position);
-                    let mut diagnostic = self.meter.diagnostic(
-                        "no-increment",
-                        span,
-                        format_args!("Wizzy has no ++ operator"),
-                    )?;
-                    let mut fixit_capacity = 0;
-                    let replacement = self.meter.copy_text(" += 1")?;
-                    self.meter.fixit(
-                        &mut diagnostic,
-                        &mut fixit_capacity,
-                        format_args!("write `+= 1`"),
-                        [(span, replacement)],
-                        Applicability::MaybeIncorrect,
-                    )?;
-                    self.push_diagnostic(diagnostic)?;
-                    self.emit(TokenKind::Error, start)?;
-                }
-                Some('=') => {
-                    self.bump()?;
-                    self.emit(TokenKind::PlusEq, start)?;
-                }
-                _ => self.emit(TokenKind::Plus, start)?,
-            },
-            '-' => match self.peek()? {
-                Some('-') => {
-                    self.bump()?;
-                    let span = Span::new(start, self.position);
-                    let mut diagnostic = self.meter.diagnostic(
-                        "no-decrement",
-                        span,
-                        format_args!("Wizzy has no -- operator"),
-                    )?;
-                    let mut fixit_capacity = 0;
-                    let replacement = self.meter.copy_text(" -= 1")?;
-                    self.meter.fixit(
-                        &mut diagnostic,
-                        &mut fixit_capacity,
-                        format_args!("write `-= 1`"),
-                        [(span, replacement)],
-                        Applicability::MaybeIncorrect,
-                    )?;
-                    self.push_diagnostic(diagnostic)?;
-                    self.emit(TokenKind::Error, start)?;
-                }
-                Some('=') => {
-                    self.bump()?;
-                    self.emit(TokenKind::MinusEq, start)?;
-                }
-                Some('>') => {
-                    self.bump()?;
-                    self.emit(TokenKind::Arrow, start)?;
-                }
-                _ => self.emit(TokenKind::Minus, start)?,
-            },
-            '*' if self.peek()? == Some('/') => {
-                self.bump()?;
-                self.error_span(
-                    "no-block-comments",
-                    Span::new(start, self.position),
-                    format_args!(
-                        "Wizzy has no block comments: remove this `*/`; comments use `//`"
-                    ),
-                )?;
-                self.emit(TokenKind::Error, start)?;
-            }
-            '*' => self.maybe_eq(start, TokenKind::Star, TokenKind::StarEq)?,
-            '/' => self.maybe_eq(start, TokenKind::Slash, TokenKind::SlashEq)?,
-            '%' => self.maybe_eq(start, TokenKind::Percent, TokenKind::PercentEq)?,
-            '=' => match self.peek()? {
-                Some('=') => {
-                    self.bump()?;
-                    self.emit(TokenKind::EqEq, start)?;
-                }
-                Some('>') => {
-                    self.bump()?;
-                    self.emit(TokenKind::FatArrow, start)?;
-                }
-                _ => self.emit(TokenKind::Eq, start)?,
-            },
-            '!' => self.maybe_eq(start, TokenKind::Bang, TokenKind::BangEq)?,
+            '{' => self.open_bracket(TokenKind::LBrace, start)?,
+            '}' => self.close_brace(start)?,
+
+            '(' => self.open_bracket(TokenKind::LParen, start)?,
+            '[' => self.open_bracket(TokenKind::LBracket, start)?,
+            ')' => self.close_bracket(TokenKind::RParen, start)?,
+            ']' => self.close_bracket(TokenKind::RBracket, start)?,
+            ':' => self.colon(start)?,
+
+            '+' => self.plus(start)?,
+
+            '-' => self.minus(start)?,
+
+            '*' if self.peek()? == Some('/') => self.stray_block_comment_close(start)?,
+
+            '*' => self.one_or_two(start, '=', TokenKind::Star, TokenKind::StarEq)?,
+            '/' => self.one_or_two(start, '=', TokenKind::Slash, TokenKind::SlashEq)?,
+            '%' => self.one_or_two(start, '=', TokenKind::Percent, TokenKind::PercentEq)?,
+            '=' => self.equals(start)?,
+
+            '!' => self.one_or_two(start, '=', TokenKind::Bang, TokenKind::BangEq)?,
             '<' if self.peek()? == Some('<') => {
                 self.bump()?;
                 self.emit(TokenKind::LtLt, start)?;
             }
-            '<' => self.maybe_eq(start, TokenKind::Lt, TokenKind::LtEq)?,
-            '>' => self.maybe_eq(start, TokenKind::Gt, TokenKind::GtEq)?,
-            '&' => {
-                if self.peek()? == Some('&') {
-                    self.bump()?;
-                    self.emit(TokenKind::AmpAmp, start)?;
-                } else {
-                    self.emit(TokenKind::Amp, start)?;
-                }
-            }
-            '|' => {
-                if self.peek()? == Some('|') {
-                    self.bump()?;
-                    self.emit(TokenKind::PipePipe, start)?;
-                } else {
-                    self.emit(TokenKind::Pipe, start)?;
-                }
-            }
-            '?' => match self.peek()? {
-                // `???` is a typed hole, and it has to win over `??` here or
-                // the third `?` would be a bare one.
-                Some('?') if self.peek2()? == Some('?') => {
-                    self.bump()?;
-                    self.bump()?;
-                    self.emit(TokenKind::Hole, start)?;
-                }
-                Some('?') => {
-                    self.bump()?;
-                    self.emit(TokenKind::QuestionQuestion, start)?;
-                }
-                Some('.') => {
-                    self.bump()?;
-                    self.emit(TokenKind::QuestionDot, start)?;
-                }
-                _ => self.emit(TokenKind::Question, start)?,
-            },
-            '.' => {
-                if self.peek()? == Some('.') {
-                    self.bump()?;
-                    if self.peek()? == Some('=') {
-                        self.bump()?;
-                        self.emit(TokenKind::DotDotEq, start)?;
-                    } else {
-                        self.emit(TokenKind::DotDot, start)?;
-                    }
-                } else {
-                    self.emit(TokenKind::Dot, start)?;
-                }
-            }
+            '<' => self.one_or_two(start, '=', TokenKind::Lt, TokenKind::LtEq)?,
+            '>' => self.one_or_two(start, '=', TokenKind::Gt, TokenKind::GtEq)?,
+            '&' => self.one_or_two(start, '&', TokenKind::Amp, TokenKind::AmpAmp)?,
+            '|' => self.one_or_two(start, '|', TokenKind::Pipe, TokenKind::PipePipe)?,
+            '?' => self.question(start)?,
+
+            '.' => self.dot(start)?,
+
             ',' => self.emit(TokenKind::Comma, start)?,
-            ';' => {
-                let span = Span::new(start, self.position);
-                let mut diagnostic = self.meter.diagnostic(
-                    "no-semicolons",
-                    span,
-                    format_args!("Wizzy has no semicolons"),
-                )?;
-                let mut fixit_capacity = 0;
-                let replacement = String::new();
-                self.meter.fixit(
-                    &mut diagnostic,
-                    &mut fixit_capacity,
-                    format_args!("remove it: statements end at newlines"),
-                    [(span, replacement)],
-                    Applicability::MachineApplicable,
-                )?;
-                self.push_diagnostic(diagnostic)?;
-                self.emit(TokenKind::Error, start)?;
-            }
-            // Inside a hole you are writing code, not string text, so a quote
-            // needs no escape, but every interpolation that came before this
-            // one made escaping it a habit. Skipping the `\` rather than
-            // marking it lets the string it guards lex normally: the same
-            // mistake used to draw six errors, five of them about the wreckage
-            // of the first.
+            ';' => self.semicolon(start)?,
+
+            // Skipping the `\` lets the string it guards lex normally, so one mistake draws one error.
             '\\' if self.peek()? == Some('"')
                 && matches!(self.stack.last(), Some(Frame::Hole { .. })) =>
             {
-                self.escaped_quote(start)?;
-                self.bump()?;
-                self.emit(TokenKind::StringOpen, start)?;
-                self.reserve_frame()?;
-                self.stack.push(Frame::Str {
-                    from_escape: true,
-                    multiline: false,
-                    raw: false,
-                    opener_valid: true,
-                    content_start: self.position,
-                    line_starts: Vec::new(),
-                    line_capacity: 0,
-                });
+                self.escaped_string_open(start)?
             }
+
             '^' => self.emit(TokenKind::Caret, start)?,
             '~' => self.emit(TokenKind::Tilde, start)?,
             '\'' if self.quoted_label(start)? => {}
             '@' | '#' if self.attribute(start, character)? => {}
-            '@' | '#' | '$' | '\'' | '`' | '\\' => {
-                let message = match character {
-                    '@' => {
-                        "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `@`"
-                    }
-                    '#' => "comments start with `//`; `#` has no syntax in Wizzy",
-                    '$' => "string interpolation is `{expression}`, without `$`",
-                    '\'' => "Wizzy has no Char literals: use a one-character String like `\"x\"`",
-                    '`' => {
-                        "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
-                    }
-                    '\\' => {
-                        "a backslash never continues a line; it is an escape only inside a String"
-                    }
-                    _ => unreachable!(),
-                };
-                self.error_span(
-                    "closed-punctuation",
-                    Span::new(start, self.position),
-                    format_args!("{message}"),
-                )?;
-                self.emit(TokenKind::Error, start)?;
-            }
+            '@' | '#' | '$' | '\'' | '`' | '\\' => self.closed_punctuation(start, character)?,
+
             _ if hidden(character).is_some() => {
                 self.hidden_character(start, character, Hides::Code)?;
                 self.emit(TokenKind::Error, start)?;
             }
-            _ => {
-                self.meter.work(1)?;
-                if character.is_control() {
-                    self.error_span(
-                        "invalid-character",
-                        Span::new(start, self.position),
-                        format_args!(
-                            "the control character U+{:04X} is not part of Wizzy's syntax",
-                            character as u32
-                        ),
-                    )?;
-                } else {
-                    self.error_span(
-                        "invalid-character",
-                        Span::new(start, self.position),
-                        format_args!("`{character}` is not part of Wizzy's syntax"),
-                    )?;
-                }
-                self.emit(TokenKind::Error, start)?;
-            }
+            _ => self.invalid_character(start, character)?,
         }
         Ok(())
-    }
-
-    fn emit_at(&mut self, kind: TokenKind, at: u32) -> Result<(), CompilerError> {
-        self.emit(kind, at)
     }
 
     fn peek(&self) -> Result<Option<char>, CompilerError> {
         scan::nth(self.meter, self.rest(), 0)
     }
 
-    fn error_span(
+    fn error_here(
         &mut self,
         code: &'static str,
-        span: Span,
         message: std::fmt::Arguments<'_>,
     ) -> Result<(), CompilerError> {
-        let diagnostic = self.meter.diagnostic(code, span, message)?;
-        self.push_diagnostic(diagnostic)
+        self.error_span(code, Span::new(self.position, self.position), message)
     }
 
     fn flush_text(&mut self, start: u32) -> Result<(), CompilerError> {
@@ -665,79 +351,24 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    fn validate_multiline_string(
-        &mut self,
-        content_start: u32,
-        line_starts: &[u32],
-        close: u32,
-    ) -> Result<(), CompilerError> {
-        let close_line = scan::line_start(self.meter, self.source, close as usize)? as u32;
-        let indent = &self.source[close_line as usize..close as usize];
-        if scan::indentation(self.meter, indent)? != indent.len() {
-            self.error_span(
-                "multiline-string-closer",
-                Span::new(close, close + 3),
-                format_args!(
-                    "the closing `\"\"\"` starts its line: put only indentation before it"
-                ),
-            )?;
-            return Ok(());
-        }
-        let mut starts = Vec::new();
-        let mut capacity = 0;
-        let required = line_starts
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        self.meter
-            .reserve_vec(&mut starts, &mut capacity, required)?;
-        self.meter.work(1)?;
-        starts.push(content_start);
-        self.meter.work(
-            (line_starts.len() as u64)
-                .checked_mul(4)
-                .ok_or_else(|| self.meter.overflow_error())?,
-        )?;
-        starts.extend_from_slice(line_starts);
-        let count = starts.len() as u64;
-        self.meter.work(count)?;
-        self.meter.sort(
-            count,
-            count
-                .checked_mul(4)
-                .ok_or_else(|| self.meter.overflow_error())?,
-        )?;
-        starts.sort_unstable();
-        let mut retained = 0;
-        for index in 0..starts.len() {
-            self.meter.work(1)?;
-            if retained != 0 {
-                self.meter.work(1)?;
-                if starts[retained - 1] == starts[index] {
-                    continue;
-                }
-            }
-            self.meter.work(1)?;
-            starts[retained] = starts[index];
-            retained += 1;
-        }
-        starts.truncate(retained);
-        for start in starts {
-            self.meter.work(1)?;
-            if start >= close_line {
-                continue;
-            }
-            let end =
-                (scan::line_end(self.meter, self.source, start as usize)? as u32).min(close_line);
-            let line = &self.source[start as usize..end as usize];
-            if scan::indentation(self.meter, line)? == line.len()
-                || scan::starts_with(self.meter, line, indent)?
-            {
-                continue;
-            }
-            let leading = scan::indentation(self.meter, line)? as u32;
-            self.error_span("multiline-string-indent", Span::new(start, start + leading.max(1)),
-                format_args!("every nonblank line in a triple-quoted string must begin with the closing delimiter's indentation"))?;
+    fn close_multiline_string(&mut self) -> Result<(), CompilerError> {
+        let quote = self.position;
+        self.bump()?;
+        self.bump()?;
+        self.bump()?;
+        self.emit(TokenKind::StringClose, quote)?;
+        let frame = self.stack.pop().expect("multiline string frame");
+        let Frame::Str {
+            opener_valid,
+            content_start,
+            line_starts,
+            ..
+        } = frame
+        else {
+            unreachable!("multiline close belongs to a string")
+        };
+        if opener_valid {
+            self.validate_multiline_string(content_start, &line_starts, quote)?;
         }
         Ok(())
     }
@@ -746,34 +377,33 @@ impl<'source> Lexer<'source, '_, '_> {
         scan::nth(self.meter, self.rest(), 1)
     }
 
-    fn reserve_frame(&mut self) -> Result<(), CompilerError> {
-        self.meter.nodes(1)?;
-        let required = self
-            .stack
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        self.meter
-            .reserve_vec(&mut self.stack, &mut self.stack_capacity, required)
+    fn open_hole(&mut self) -> Result<(), CompilerError> {
+        let brace = self.position;
+        self.bump()?;
+        self.emit(TokenKind::HoleOpen, brace)?;
+        self.reserve_frame()?;
+        self.stack.push(Frame::Hole { nesting: 0 });
+        Ok(())
+    }
+
+    fn stray_brace(&mut self) -> Result<(), CompilerError> {
+        let brace = self.position;
+        self.bump()?;
+        self.error_span(
+            "stray-brace",
+            Span::new(brace, self.position),
+            format_args!("lone `}}` in a string: write `}}}}` for a literal brace"),
+        )
     }
 
     /// `\"` where a bare `"` was meant, at `start`.
     fn escaped_quote(&mut self, start: u32) -> Result<(), CompilerError> {
-        let span = Span::new(start, start + 1);
-        let mut diagnostic = self.meter.diagnostic(
+        self.refused_extra_text(
             "escaped-quote-in-hole",
-            span,
+            Span::new(start, start + 1),
             format_args!("a `{{}}` hole holds code, and a string in code needs no escape"),
-        )?;
-        let mut fixit_capacity = 0;
-        self.meter.fixit(
-            &mut diagnostic,
-            &mut fixit_capacity,
             format_args!("remove the `\\`"),
-            [(span, String::new())],
-            Applicability::MachineApplicable,
-        )?;
-        self.push_diagnostic(diagnostic)
+        )
     }
 
     fn escape(&mut self) -> Result<(), CompilerError> {
@@ -781,61 +411,8 @@ impl<'source> Lexer<'source, '_, '_> {
         self.bump()?;
         match self.bump()? {
             Some('n' | 't' | 'r' | '0' | '\\' | '"') => {}
-            Some('u') if self.peek()? == Some('{') => {
-                self.bump()?;
-                let from = self.position;
-                while matches!(self.peek()?, Some(character) if character.is_ascii_hexdigit()) {
-                    self.bump()?;
-                }
-                let hex = &self.source[from as usize..self.position as usize];
-                let digits = hex.len();
-                let closed = self.peek()? == Some('}');
-                if closed {
-                    self.bump()?;
-                } else {
-                    // The brace this escape opened belongs to it however it
-                    // ends, and leaving it behind made one mistake into two:
-                    // `"\u{41x}"` reported the escape and then the `}` as a
-                    // stray brace.
-                    while matches!(self.peek()?, Some(character) if character != '}' && character != '"' && character != '\n')
-                    {
-                        self.bump()?;
-                    }
-                    if self.peek()? == Some('}') {
-                        self.bump()?;
-                    }
-                }
-                if !closed || digits == 0 || digits > 6 {
-                    self.error_span(
-                        "invalid-escape",
-                        Span::new(start, self.position),
-                        format_args!("`\\u` escape must be \\u{{1 to 6 hex digits}}"),
-                    )?;
-                } else {
-                    self.meter.work(hex.len() as u64)?;
-                    self.meter.work(1)?;
-                    let scalar = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
-                    if scalar.is_some() {
-                        return Ok(());
-                    }
-                    let mut uppercase = self.meter.copy_text(hex)?;
-                    self.meter.work(hex.len() as u64)?;
-                    uppercase.make_ascii_uppercase();
-                    // Only the digit count was checked, so a surrogate or a
-                    // value above the last scalar lexed clean and then vanished
-                    // from the string during lowering: `"\u{D800}"` and
-                    // `"\u{110000}"` both ran and printed nothing at all.
-                    self.error_span(
-                        "invalid-escape",
-                        Span::new(start, self.position),
-                        format_args!(
-                            "U+{} is not a character: the largest is U+10FFFF, and \
-                             U+D800 to U+DFFF are halves of a surrogate pair",
-                            uppercase
-                        ),
-                    )?;
-                }
-            }
+            Some('u') if self.peek()? == Some('{') => self.unicode_escape(start)?,
+
             Some(character) => {
                 self.meter.work(1)?;
                 self.error_span(
@@ -929,12 +506,7 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    /// `/* ... */`, which Wizzy does not have.
-    ///
-    /// Every language a newcomer arrives from has it, so it needs an answer
-    /// rather than the pair of arithmetic operators `/*` otherwise lexes as.
-    /// The text is taken as a comment: it is trivia, so nothing downstream
-    /// sees it and one mistake stays one diagnostic.
+    /// `/* ... */`, taken as a comment: it is trivia, so one mistake stays one diagnostic.
     fn block_comment(&mut self, start: u32) -> Result<(), CompilerError> {
         self.bump()?;
         let closed = loop {
@@ -974,14 +546,8 @@ impl<'source> Lexer<'source, '_, '_> {
         self.emit(TokenKind::Comment, start)
     }
 
-    /// The opening `"` is consumed; `start` is where the token begins, which
-    /// is the `raw` of a raw string.
-    fn open_string(
-        &mut self,
-        start: u32,
-        from_escape: bool,
-        raw: bool,
-    ) -> Result<(), CompilerError> {
+    /// The opening `"` is consumed; `start` is where the token begins, the `raw` of a raw string.
+    fn open_string(&mut self, start: u32, raw: bool) -> Result<(), CompilerError> {
         let multiline = scan::starts_with(self.meter, self.rest(), "\"\"")?;
         if multiline {
             self.bump()?;
@@ -1012,7 +578,7 @@ impl<'source> Lexer<'source, '_, '_> {
         }
         self.reserve_frame()?;
         self.stack.push(Frame::Str {
-            from_escape,
+            from_escape: false,
             multiline,
             raw,
             opener_valid,
@@ -1028,8 +594,7 @@ impl<'source> Lexer<'source, '_, '_> {
             self.bump()?;
         }
         let text = Span::new(start, self.position).text(self.source);
-        // `raw` is an ordinary name everywhere except touching a quote, so
-        // nothing loses the name and the prefix needs no keyword.
+        // `raw` is an ordinary name except touching a quote, so the prefix needs no keyword.
         if text.len() == 3
             && scan::starts_with(self.meter, text, "raw")?
             && let Some(gap) = self.raw_string_gap()?
@@ -1040,7 +605,7 @@ impl<'source> Lexer<'source, '_, '_> {
             for _ in 0..=gap {
                 self.bump()?;
             }
-            self.open_string(start, false, true)?;
+            self.open_string(start, true)?;
             return Ok(());
         }
         self.meter.lookup(text.len() as u64)?;
@@ -1052,8 +617,7 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    // A dot joins the number only when a digit follows, so `1.5` is a Float
-    // while `1..10` and `1.doubled()` lex as Int, then `..` / `.`.
+    // A dot joins the number only before a digit: `1..10` and `1.doubled()` lex as Int, then `..` or `.`.
     fn number(&mut self, start: u32) -> Result<(), CompilerError> {
         if self.source.as_bytes()[start as usize] == b'0'
             && let Some(prefix @ ('x' | 'b')) = self.peek()?
@@ -1085,53 +649,210 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    fn format_spec(&mut self, start: u32) -> Result<(), CompilerError> {
-        while !matches!(self.peek()?, None | Some('}' | '\n' | '\r' | '"')) {
+    fn open_bracket(&mut self, kind: TokenKind, start: u32) -> Result<(), CompilerError> {
+        if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
+            *nesting += 1;
+        }
+        self.emit(kind, start)
+    }
+
+    fn close_brace(&mut self, start: u32) -> Result<(), CompilerError> {
+        match self.stack.last_mut() {
+            Some(Frame::Hole { nesting }) if *nesting == 0 => {
+                self.stack.pop();
+                self.emit(TokenKind::HoleClose, start)?;
+            }
+            Some(Frame::Hole { nesting }) => {
+                *nesting -= 1;
+                self.emit(TokenKind::RBrace, start)?;
+            }
+            _ => self.emit(TokenKind::RBrace, start)?,
+        }
+        Ok(())
+    }
+
+    fn close_bracket(&mut self, kind: TokenKind, start: u32) -> Result<(), CompilerError> {
+        if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
+            *nesting = nesting.saturating_sub(1);
+        }
+        self.emit(kind, start)
+    }
+
+    fn colon(&mut self, start: u32) -> Result<(), CompilerError> {
+        if matches!(self.stack.last(), Some(Frame::Hole { nesting: 0 })) {
+            self.format_spec(start)?;
+        } else if self.peek()? == Some(':') {
             self.bump()?;
-        }
-        let closed = self.peek()? == Some('}');
-        if !closed {
-            self.error_span(
-                "unterminated-format-spec",
-                Span::new(start, self.position),
-                format_args!("format spec is never closed by `}}`"),
+            self.refused_spelling(
+                start,
+                "no-path-colons",
+                format_args!("Wizzy paths are written with `.`: `std.io`, not `std::io`"),
+                format_args!("write `.`"),
+                ".",
+                Applicability::MachineApplicable,
             )?;
+        } else {
+            self.emit(TokenKind::Colon, start)?;
         }
-        self.emit(TokenKind::FormatSpec, start)?;
-        if !closed {
-            self.emit_at(TokenKind::HoleRejected, self.position)?;
-            self.stack.pop();
+
+        Ok(())
+    }
+
+    fn plus(&mut self, start: u32) -> Result<(), CompilerError> {
+        match self.peek()? {
+            Some('+') => {
+                self.bump()?;
+                self.refused_spelling(
+                    start,
+                    "no-increment",
+                    format_args!("Wizzy has no ++ operator"),
+                    format_args!("write `+= 1`"),
+                    " += 1",
+                    Applicability::MaybeIncorrect,
+                )?;
+            }
+            Some('=') => {
+                self.bump()?;
+                self.emit(TokenKind::PlusEq, start)?;
+            }
+            _ => self.emit(TokenKind::Plus, start)?,
         }
         Ok(())
     }
 
-    fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
-        let required = self
-            .diagnostics
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        self.meter.reserve_vec(
-            &mut self.diagnostics,
-            &mut self.diagnostic_capacity,
-            required,
+    fn minus(&mut self, start: u32) -> Result<(), CompilerError> {
+        match self.peek()? {
+            Some('-') => {
+                self.bump()?;
+                self.refused_spelling(
+                    start,
+                    "no-decrement",
+                    format_args!("Wizzy has no -- operator"),
+                    format_args!("write `-= 1`"),
+                    " -= 1",
+                    Applicability::MaybeIncorrect,
+                )?;
+            }
+            Some('=') => {
+                self.bump()?;
+                self.emit(TokenKind::MinusEq, start)?;
+            }
+            Some('>') => {
+                self.bump()?;
+                self.emit(TokenKind::Arrow, start)?;
+            }
+            _ => self.emit(TokenKind::Minus, start)?,
+        }
+        Ok(())
+    }
+
+    fn stray_block_comment_close(&mut self, start: u32) -> Result<(), CompilerError> {
+        self.bump()?;
+        self.error_span(
+            "no-block-comments",
+            Span::new(start, self.position),
+            format_args!("Wizzy has no block comments: remove this `*/`; comments use `//`"),
         )?;
-        self.diagnostics.push(diagnostic);
+        self.emit(TokenKind::Error, start)?;
+
         Ok(())
     }
 
-    fn maybe_eq(
+    fn one_or_two(
         &mut self,
         start: u32,
-        plain: TokenKind,
-        with_eq: TokenKind,
+        second: char,
+        one: TokenKind,
+        two: TokenKind,
     ) -> Result<(), CompilerError> {
-        if self.peek()? == Some('=') {
+        if self.peek()? == Some(second) {
             self.bump()?;
-            self.emit(with_eq, start)?;
+            self.emit(two, start)
         } else {
-            self.emit(plain, start)?;
+            self.emit(one, start)
         }
+    }
+
+    fn equals(&mut self, start: u32) -> Result<(), CompilerError> {
+        match self.peek()? {
+            Some('=') => {
+                self.bump()?;
+                self.emit(TokenKind::EqEq, start)?;
+            }
+            Some('>') => {
+                self.bump()?;
+                self.emit(TokenKind::FatArrow, start)?;
+            }
+            _ => self.emit(TokenKind::Eq, start)?,
+        }
+        Ok(())
+    }
+
+    fn question(&mut self, start: u32) -> Result<(), CompilerError> {
+        match self.peek()? {
+            // `???` wins over `??`.
+            Some('?') if self.peek2()? == Some('?') => {
+                self.bump()?;
+                self.bump()?;
+                self.emit(TokenKind::Hole, start)?;
+            }
+            Some('?') => {
+                self.bump()?;
+                self.emit(TokenKind::QuestionQuestion, start)?;
+            }
+            Some('.') => {
+                self.bump()?;
+                self.emit(TokenKind::QuestionDot, start)?;
+            }
+            _ => self.emit(TokenKind::Question, start)?,
+        }
+        Ok(())
+    }
+
+    fn dot(&mut self, start: u32) -> Result<(), CompilerError> {
+        if self.peek()? == Some('.') {
+            self.bump()?;
+            if self.peek()? == Some('=') {
+                self.bump()?;
+                self.emit(TokenKind::DotDotEq, start)?;
+            } else {
+                self.emit(TokenKind::DotDot, start)?;
+            }
+        } else {
+            self.emit(TokenKind::Dot, start)?;
+        }
+
+        Ok(())
+    }
+
+    fn semicolon(&mut self, start: u32) -> Result<(), CompilerError> {
+        self.refused_extra_text(
+            "no-semicolons",
+            Span::new(start, self.position),
+            format_args!("Wizzy has no semicolons"),
+            format_args!("remove it: statements end at newlines"),
+        )?;
+
+        self.emit(TokenKind::Error, start)?;
+
+        Ok(())
+    }
+
+    fn escaped_string_open(&mut self, start: u32) -> Result<(), CompilerError> {
+        self.escaped_quote(start)?;
+        self.bump()?;
+        self.emit(TokenKind::StringOpen, start)?;
+        self.reserve_frame()?;
+        self.stack.push(Frame::Str {
+            from_escape: true,
+            multiline: false,
+            raw: false,
+            opener_valid: true,
+            content_start: self.position,
+            line_starts: Vec::new(),
+            line_capacity: 0,
+        });
+
         Ok(())
     }
 
@@ -1145,14 +866,7 @@ impl<'source> Lexer<'source, '_, '_> {
         {
             return Ok(false);
         }
-        let mut end = from;
-        while bytes
-            .get(end)
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-        {
-            self.meter.work(1)?;
-            end += 1;
-        }
+        let end = self.name_end(from)?;
         if bytes.get(end) == Some(&b'\'') {
             return Ok(false);
         }
@@ -1165,13 +879,7 @@ impl<'source> Lexer<'source, '_, '_> {
         let from = self.position as usize;
         let mut end = from;
         if character == '@' {
-            while bytes
-                .get(end)
-                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-            {
-                self.meter.work(1)?;
-                end += 1;
-            }
+            end = self.name_end(from)?;
             if end == from {
                 return Ok(false);
             }
@@ -1184,36 +892,9 @@ impl<'source> Lexer<'source, '_, '_> {
             }
         }
         if matches!(bytes.get(end), Some(b'(' | b'[')) {
-            let mut depth = 0u32;
-            while let Some(&byte) = bytes.get(end) {
-                self.meter.work(1)?;
-                match byte {
-                    b'\n' | b'\r' => break,
-                    b'(' | b'[' => depth += 1,
-                    b')' | b']' => depth -= 1,
-                    b'"' => {
-                        end += 1;
-                        while let Some(&inner) = bytes.get(end) {
-                            self.meter.work(1)?;
-                            match inner {
-                                b'\n' | b'\r' | b'"' => break,
-                                b'\\' => end += 1,
-                                _ => {}
-                            }
-                            end += 1;
-                        }
-                        if bytes.get(end) != Some(&b'"') {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                end += 1;
-                if depth == 0 {
-                    break;
-                }
-            }
+            end = self.attribute_arguments_end(end)?;
         }
+
         let end = end.min(bytes.len());
         while (self.position as usize) < end {
             self.bump()?;
@@ -1230,10 +911,195 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(true)
     }
 
-    fn digits(&mut self) -> Result<(), CompilerError> {
-        while matches!(self.peek()?, Some('0'..='9' | '_')) {
+    fn closed_punctuation(&mut self, start: u32, character: char) -> Result<(), CompilerError> {
+        let message = match character {
+            '@' => {
+                "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `@`"
+            }
+            '#' => "comments start with `//`; `#` has no syntax in Wizzy",
+            '$' => "string interpolation is `{expression}`, without `$`",
+            '\'' => "Wizzy has no Char literals: use a one-character String like `\"x\"`",
+            '`' => {
+                "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
+            }
+            '\\' => "a backslash never continues a line; it is an escape only inside a String",
+            _ => unreachable!("only closed punctuation reaches here"),
+        };
+        self.error_span(
+            "closed-punctuation",
+            Span::new(start, self.position),
+            format_args!("{message}"),
+        )?;
+        self.emit(TokenKind::Error, start)?;
+
+        Ok(())
+    }
+
+    fn invalid_character(&mut self, start: u32, character: char) -> Result<(), CompilerError> {
+        self.meter.work(1)?;
+        if character.is_control() {
+            self.error_span(
+                "invalid-character",
+                Span::new(start, self.position),
+                format_args!(
+                    "the control character U+{:04X} is not part of Wizzy's syntax",
+                    character as u32
+                ),
+            )?;
+        } else {
+            self.error_span(
+                "invalid-character",
+                Span::new(start, self.position),
+                format_args!("`{character}` is not part of Wizzy's syntax"),
+            )?;
+        }
+        self.emit(TokenKind::Error, start)?;
+
+        Ok(())
+    }
+
+    fn error_span(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        message: std::fmt::Arguments<'_>,
+    ) -> Result<(), CompilerError> {
+        let diagnostic = self.meter.diagnostic(code, span, message)?;
+        self.push_diagnostic(diagnostic)
+    }
+
+    fn validate_multiline_string(
+        &mut self,
+        content_start: u32,
+        line_starts: &[u32],
+        close: u32,
+    ) -> Result<(), CompilerError> {
+        let close_line = scan::line_start(self.meter, self.source, close as usize)? as u32;
+        let indent = &self.source[close_line as usize..close as usize];
+        if scan::indentation(self.meter, indent)? != indent.len() {
+            self.error_span(
+                "multiline-string-closer",
+                Span::new(close, close + 3),
+                format_args!(
+                    "the closing `\"\"\"` starts its line: put only indentation before it"
+                ),
+            )?;
+            return Ok(());
+        }
+        let starts = self.sorted_line_starts(content_start, line_starts)?;
+        for start in starts {
+            self.meter.work(1)?;
+            if start >= close_line {
+                continue;
+            }
+            let end =
+                (scan::line_end(self.meter, self.source, start as usize)? as u32).min(close_line);
+            let line = &self.source[start as usize..end as usize];
+            if scan::indentation(self.meter, line)? == line.len()
+                || scan::starts_with(self.meter, line, indent)?
+            {
+                continue;
+            }
+            let leading = scan::indentation(self.meter, line)? as u32;
+            self.error_span("multiline-string-indent", Span::new(start, start + leading.max(1)),
+                format_args!("every nonblank line in a triple-quoted string must begin with the closing delimiter's indentation"))?;
+        }
+        Ok(())
+    }
+
+    fn reserve_frame(&mut self) -> Result<(), CompilerError> {
+        self.meter.nodes(1)?;
+        let required = self
+            .stack
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.meter
+            .reserve_vec(&mut self.stack, &mut self.stack_capacity, required)
+    }
+
+    fn refused_extra_text(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        message: std::fmt::Arguments<'_>,
+        fix: std::fmt::Arguments<'_>,
+    ) -> Result<(), CompilerError> {
+        let mut diagnostic = self.meter.diagnostic(code, span, message)?;
+        let mut fixit_capacity = 0;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut fixit_capacity,
+            fix,
+            [(span, String::new())],
+            Applicability::MachineApplicable,
+        )?;
+        self.push_diagnostic(diagnostic)
+    }
+
+    fn unicode_escape(&mut self, start: u32) -> Result<(), CompilerError> {
+        self.bump()?;
+        let from = self.position;
+        while matches!(self.peek()?, Some(character) if character.is_ascii_hexdigit()) {
             self.bump()?;
         }
+        let hex = &self.source[from as usize..self.position as usize];
+        let digits = hex.len();
+        let closed = self.peek()? == Some('}');
+        if closed {
+            self.bump()?;
+        } else {
+            // The brace belongs to this escape however it ends, or `"\u{41x}"` also reports a stray `}`.
+            while matches!(self.peek()?, Some(character) if character != '}' && character != '"' && character != '\n')
+            {
+                self.bump()?;
+            }
+            if self.peek()? == Some('}') {
+                self.bump()?;
+            }
+        }
+        if !closed || digits == 0 || digits > 6 {
+            self.error_span(
+                "invalid-escape",
+                Span::new(start, self.position),
+                format_args!("`\\u` escape must be \\u{{1 to 6 hex digits}}"),
+            )?;
+        } else {
+            self.meter.work(hex.len() as u64)?;
+            self.meter.work(1)?;
+            let scalar = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
+            if scalar.is_some() {
+                return Ok(());
+            }
+            let mut uppercase = self.meter.copy_text(hex)?;
+            self.meter.work(hex.len() as u64)?;
+            uppercase.make_ascii_uppercase();
+            self.error_span(
+                "invalid-escape",
+                Span::new(start, self.position),
+                format_args!(
+                    "U+{} is not a character: the largest is U+10FFFF, and \
+                             U+D800 to U+DFFF are halves of a surrogate pair",
+                    uppercase
+                ),
+            )?;
+        }
+
+        Ok(())
+    }
+
+    fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
+        let required = self
+            .diagnostics
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.meter.reserve_vec(
+            &mut self.diagnostics,
+            &mut self.diagnostic_capacity,
+            required,
+        )?;
+        self.diagnostics.push(diagnostic);
         Ok(())
     }
 
@@ -1256,30 +1122,15 @@ impl<'source> Lexer<'source, '_, '_> {
 
     /// `raw "text"`, where the prefix must touch its quote.
     fn raw_prefix_gap(&mut self, at: u32, gap: u32) -> Result<(), CompilerError> {
-        let span = Span::new(at, at + gap);
-        let mut diagnostic = self.meter.diagnostic(
+        self.refused_extra_text(
             "raw-prefix-touches-quote",
-            span,
+            Span::new(at, at + gap),
             format_args!("a raw string's `raw` touches its opening quote"),
-        )?;
-        let mut fixit_capacity = 0;
-        self.meter.fixit(
-            &mut diagnostic,
-            &mut fixit_capacity,
             format_args!("remove the space"),
-            [(span, String::new())],
-            Applicability::MachineApplicable,
-        )?;
-        self.push_diagnostic(diagnostic)
+        )
     }
 
-    /// A loop label, quoted (`'outer: loop`, `break 'outer`) or bare
-    /// (`outer: loop`, `continue outer`), whose name ends at `name_end`.
-    ///
-    /// Taken as trivia, like a block comment, so the loop or the jump around it
-    /// reads as written and one mistake stays one diagnostic. A bare name after
-    /// `break` is a label only once a label of that name was refused, since
-    /// otherwise it reads as the loop value it would be anywhere else.
+    /// A loop label, taken as trivia; a bare name after `break` is one only once that label was refused.
     fn loop_label(
         &mut self,
         start: u32,
@@ -1336,9 +1187,7 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(true)
     }
 
-    /// `0x` hexadecimal and `0b` binary integers. Every letter and digit after
-    /// the prefix belongs to the literal, so a stray one is reported here
-    /// rather than read as a name glued to a number.
+    /// `0x` and `0b` integers: every letter and digit after the prefix belongs to the literal.
     fn radix_number(&mut self, start: u32, prefix: char) -> Result<(), CompilerError> {
         self.bump()?;
         let (radix, what) = if prefix == 'x' {
@@ -1374,11 +1223,14 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    /// Whether an `e` here starts an exponent rather than a name.
-    ///
-    /// It does only when digits follow, optionally through one sign, which is
-    /// what keeps `1.doubled()` and `5.each(f)` reading as calls: an `e`
-    /// with no digits behind it is the start of an identifier.
+    fn digits(&mut self) -> Result<(), CompilerError> {
+        while matches!(self.peek()?, Some('0'..='9' | '_')) {
+            self.bump()?;
+        }
+        Ok(())
+    }
+
+    /// Whether an `e` here starts an exponent: only when digits follow, optionally through one sign.
     fn at_exponent(&self) -> Result<bool, CompilerError> {
         if !matches!(self.peek()?, Some('e' | 'E')) {
             return Ok(false);
@@ -1388,6 +1240,136 @@ impl<'source> Lexer<'source, '_, '_> {
             Some('+' | '-') => matches!(self.peek3()?, Some('0'..='9')),
             _ => false,
         })
+    }
+
+    fn format_spec(&mut self, start: u32) -> Result<(), CompilerError> {
+        while !matches!(self.peek()?, None | Some('}' | '\n' | '\r' | '"')) {
+            self.bump()?;
+        }
+        let closed = self.peek()? == Some('}');
+        if !closed {
+            self.error_span(
+                "unterminated-format-spec",
+                Span::new(start, self.position),
+                format_args!("format spec is never closed by `}}`"),
+            )?;
+        }
+        self.emit(TokenKind::FormatSpec, start)?;
+        if !closed {
+            self.emit(TokenKind::HoleRejected, self.position)?;
+            self.stack.pop();
+        }
+        Ok(())
+    }
+
+    fn refused_spelling(
+        &mut self,
+        start: u32,
+        code: &'static str,
+        message: std::fmt::Arguments<'_>,
+        fix: std::fmt::Arguments<'_>,
+        replacement: &str,
+        applicability: Applicability,
+    ) -> Result<(), CompilerError> {
+        let span = Span::new(start, self.position);
+        let mut diagnostic = self.meter.diagnostic(code, span, message)?;
+        let mut fixit_capacity = 0;
+        let replacement = self.meter.copy_text(replacement)?;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut fixit_capacity,
+            fix,
+            [(span, replacement)],
+            applicability,
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        self.emit(TokenKind::Error, start)
+    }
+
+    fn name_end(&self, from: usize) -> Result<usize, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let mut end = from;
+        while bytes
+            .get(end)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            self.meter.work(1)?;
+            end += 1;
+        }
+        Ok(end)
+    }
+
+    fn attribute_arguments_end(&self, from: usize) -> Result<usize, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let mut end = from;
+        let mut depth = 0u32;
+        while let Some(&byte) = bytes.get(end) {
+            self.meter.work(1)?;
+            match byte {
+                b'\n' | b'\r' => break,
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth -= 1,
+                b'"' => {
+                    end = self.attribute_string_end(end + 1)?;
+                    if bytes.get(end) != Some(&b'"') {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            end += 1;
+            if depth == 0 {
+                break;
+            }
+        }
+        Ok(end)
+    }
+
+    fn sorted_line_starts(
+        &self,
+        content_start: u32,
+        line_starts: &[u32],
+    ) -> Result<Vec<u32>, CompilerError> {
+        let mut starts = Vec::new();
+        let mut capacity = 0;
+        let required = line_starts
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.meter
+            .reserve_vec(&mut starts, &mut capacity, required)?;
+        self.meter.work(1)?;
+        starts.push(content_start);
+        self.meter.work(
+            (line_starts.len() as u64)
+                .checked_mul(4)
+                .ok_or_else(|| self.meter.overflow_error())?,
+        )?;
+        starts.extend_from_slice(line_starts);
+        let count = starts.len() as u64;
+        self.meter.work(count)?;
+        self.meter.sort(
+            count,
+            count
+                .checked_mul(4)
+                .ok_or_else(|| self.meter.overflow_error())?,
+        )?;
+        starts.sort_unstable();
+        let mut retained = 0;
+        for index in 0..starts.len() {
+            self.meter.work(1)?;
+            if retained != 0 {
+                self.meter.work(1)?;
+                if starts[retained - 1] == starts[index] {
+                    continue;
+                }
+            }
+            self.meter.work(1)?;
+            starts[retained] = starts[index];
+            retained += 1;
+        }
+        starts.truncate(retained);
+        Ok(starts)
     }
 
     fn label_declared(&self, name: &str) -> Result<bool, CompilerError> {
@@ -1420,15 +1402,7 @@ impl<'source> Lexer<'source, '_, '_> {
     /// Whether `for`, `while` or `loop` starts at `at`, after any blanks.
     fn loop_keyword_at(&self, at: usize) -> Result<bool, CompilerError> {
         let at = self.skip_blanks(at)?;
-        let bytes = self.source.as_bytes();
-        let mut end = at;
-        while bytes
-            .get(end)
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-        {
-            self.meter.work(1)?;
-            end += 1;
-        }
+        let end = self.name_end(at)?;
         Ok(matches!(
             keyword(&self.source[at..end]),
             Some(TokenKind::For | TokenKind::While | TokenKind::Loop)
@@ -1437,6 +1411,21 @@ impl<'source> Lexer<'source, '_, '_> {
 
     fn peek3(&self) -> Result<Option<char>, CompilerError> {
         scan::nth(self.meter, self.rest(), 2)
+    }
+
+    fn attribute_string_end(&self, from: usize) -> Result<usize, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let mut end = from;
+        while let Some(&inner) = bytes.get(end) {
+            self.meter.work(1)?;
+            match inner {
+                b'\n' | b'\r' | b'"' => break,
+                b'\\' => end += 1,
+                _ => {}
+            }
+            end += 1;
+        }
+        Ok(end)
     }
 }
 
@@ -1463,11 +1452,7 @@ pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lex
     Ok(lexed)
 }
 
-/// What a hidden character is and what it does to the text around it.
-///
-/// The bidirectional set is the nine controls of CVE-2021-42574. The zero-width
-/// joiner and non-joiner are deliberately absent: an emoji sequence and a
-/// Persian word are written with them.
+/// What a hidden character is and does; zero-width joiners stay out, since emoji and Persian need them.
 fn hidden(character: char) -> Option<(&'static str, &'static str)> {
     const NOTHING: &str = "renders as nothing";
     match character {
