@@ -297,37 +297,37 @@ pub(crate) fn fill(template: &str, holes: Vec<Code>) -> Code {
 
 /// `fill`, where each `{key}` is also filled from `named`.
 pub(crate) fn fill_named(template: &str, holes: Vec<Code>, named: &[(&str, &Code)]) -> Code {
-    let mut out = Code::default();
+    let mut filled = Code::default();
     let mut holes = holes.into_iter();
     let mut rest = template;
     while let Some(at) = rest.find(['{', '}']) {
-        out.push(Code::text(&rest[..at]));
+        filled.push(Code::text(&rest[..at]));
         let tail = &rest[at..];
         if let Some(after) = tail.strip_prefix("{{") {
-            out.push(Code::text("{"));
+            filled.push(Code::text("{"));
             rest = after;
         } else if let Some(after) = tail.strip_prefix("}}") {
-            out.push(Code::text("}"));
+            filled.push(Code::text("}"));
             rest = after;
         } else {
             let end = tail.find('}').expect("a template hole closes");
             assert!(tail.starts_with('{'), "a template brace pairs");
             let key = &tail[1..end];
             if key.is_empty() {
-                out.push(holes.next().expect("a hole for every `{}`"));
+                filled.push(holes.next().expect("a hole for every `{}`"));
             } else {
                 let (_, code) = named
                     .iter()
                     .find(|(name, _)| *name == key)
                     .unwrap_or_else(|| panic!("no value for `{{{key}}}`"));
-                out.push((*code).clone());
+                filled.push((*code).clone());
             }
             rest = &tail[end + 1..];
         }
     }
-    out.push(Code::text(rest));
+    filled.push(Code::text(rest));
     assert!(holes.next().is_none(), "every hole is filled");
-    out
+    filled
 }
 
 /// One of `forms` numbered forms, never one of `vm_only` in a direct body, and always 0 at a leaf.
@@ -950,27 +950,27 @@ pub(crate) fn print_any(rng: &mut impl Choices, names: &[(String, Ty)]) -> Code 
 
 /// A program from pieces: the shared declarations, the generated functions, and a `main` of the statements.
 pub(crate) fn assemble(pieces: &[Piece]) -> String {
-    let mut out = String::from(PRELUDE);
-    out.push('\n');
-    out.push_str(SHAPES);
+    let mut source = String::from(PRELUDE);
+    source.push('\n');
+    source.push_str(SHAPES);
     for piece in pieces.iter().filter(|piece| piece.item) {
-        out.push('\n');
-        out.push_str(&piece.code.render());
+        source.push('\n');
+        source.push_str(&piece.code.render());
     }
-    out.push('\n');
-    out.push_str(include_str!(
+    source.push('\n');
+    source.push_str(include_str!(
         "../fixtures/embedded/templates/differential/assemble-01.wzi"
     ));
     for piece in pieces.iter().filter(|piece| !piece.item) {
-        out.push_str(&piece.code.render());
+        source.push_str(&piece.code.render());
     }
-    out.push_str("}\n");
-    out
+    source.push_str("}\n");
+    source
 }
 
 /// The pieces of one program, in order, because pieces are what the shrinker takes apart.
 pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
-    let mut out = Vec::new();
+    let mut pieces = Vec::new();
     let mut scope = Scope {
         names: Vec::new(),
         direct: false,
@@ -987,7 +987,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                     vec![value.clone()],
                     &[("name", &Code::local(&name, ty))],
                 );
-                out.push(Piece {
+                pieces.push(Piece {
                     value: Some(value),
                     ..Piece::statement_of(code, vec![(name.clone(), ty)], false)
                 });
@@ -1007,7 +1007,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                     ],
                 )
                 .trapping();
-                out.push(Piece::statement_of(
+                pieces.push(Piece::statement_of(
                     code,
                     vec![(name.clone(), Ty::Int)],
                     false,
@@ -1023,7 +1023,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                     &[("name", &Code::local(&name, Ty::Int))],
                 )
                 .trapping();
-                out.push(Piece::statement_of(
+                pieces.push(Piece::statement_of(
                     code,
                     vec![(name.clone(), Ty::Int)],
                     false,
@@ -1042,7 +1042,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                         ("copy", &Code::local(&copy, Ty::Rec)),
                     ],
                 );
-                out.push(Piece::statement_of(
+                pieces.push(Piece::statement_of(
                     code,
                     vec![(original.clone(), Ty::Rec), (copy.clone(), Ty::Rec)],
                     true,
@@ -1060,7 +1060,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                         expr(rng, Ty::Str, 2, &scope),
                     ],
                 );
-                out.push(Piece::statement_of(code, Vec::new(), true));
+                pieces.push(Piece::statement_of(code, Vec::new(), true));
             }
             // A loop rebuilding a shape each iteration, so projections land in registers the previous iteration used.
             8 => {
@@ -1085,7 +1085,7 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                     ],
                 )
                 .trapping();
-                out.push(Piece::statement_of(
+                pieces.push(Piece::statement_of(
                     code,
                     vec![(name.clone(), Ty::Int)],
                     false,
@@ -1149,13 +1149,13 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
                     vec![Code::function(&name), argument],
                 );
                 call.traps |= item.traps;
-                out.push(Piece {
+                pieces.push(Piece {
                     item: true,
                     ..Piece::statement_of(item, Vec::new(), false)
                 });
-                out.push(Piece::statement_of(call, Vec::new(), true));
+                pieces.push(Piece::statement_of(call, Vec::new(), true));
             }
-            _ => out.push(Piece::statement_of(
+            _ => pieces.push(Piece::statement_of(
                 print_any(rng, &scope.names),
                 Vec::new(),
                 true,
@@ -1163,12 +1163,12 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
         }
     }
     // Always print something, so a program that only binds still says so.
-    out.push(Piece::statement_of(
+    pieces.push(Piece::statement_of(
         print_any(rng, &scope.names),
         Vec::new(),
         true,
     ));
-    out
+    pieces
 }
 
 /// A program that parses and checks, or why not: the shrinker must reject a candidate that no longer compiles.
@@ -1189,7 +1189,7 @@ fn front(source: String) -> Result<(Vec<project::ModuleData>, wizc::check::Check
         let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
             .diagnostics
             .iter()
-            .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
+            .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
             .collect();
         if !refused.is_empty() {
             return Err(format!("does not check: {refused:?}"));
@@ -1302,7 +1302,7 @@ pub(crate) fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
         Ok(walk_and_compile(&checked, &units))
     })
     .join()
@@ -1315,7 +1315,7 @@ pub(crate) fn native_outcome(source: &str) -> Result<NativeRan, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
         native_runs(&checked, &units).map(|(ran, _)| ran)
     })
     .join()
@@ -1328,7 +1328,7 @@ pub(crate) fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission),
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
         let ran = walk_and_compile(&checked, &units);
         let (native, admission) = native_runs(&checked, &units)?;
         Ok((ran, native, admission))

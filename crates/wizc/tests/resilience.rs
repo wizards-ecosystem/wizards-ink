@@ -23,6 +23,13 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn checked_codes(checked: &check::Checked) -> impl Iterator<Item = &'static str> + '_ {
+    checked
+        .module_tables()
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
+}
+
 fn deep(n: usize) -> String {
     format!(
         include_str!("fixtures/embedded/templates/resilience/deep-01.wzi"),
@@ -75,7 +82,10 @@ fn the_two_halves_arrive_in_source_order() {
     ))
     .diagnostics()
     .unwrap();
-    let spans: Vec<u32> = found.iter().map(|e| e.diagnostic.span.start).collect();
+    let spans: Vec<u32> = found
+        .iter()
+        .map(|entry| entry.diagnostic.span.start)
+        .collect();
     let mut sorted = spans.clone();
     sorted.sort();
     assert_eq!(spans, sorted, "{found:?}");
@@ -252,8 +262,20 @@ fn a_reserved_word_can_be_read_and_written() {
     let found = codes(include_str!(
         "fixtures/embedded/syntax-errors/resilience/a_reserved_word_can_be_read_and_written-01.wzi"
     ));
-    assert_eq!(found.iter().filter(|c| **c == "reserved-word").count(), 2);
-    assert_eq!(found.iter().filter(|c| **c == "no-where-clause").count(), 3);
+    assert_eq!(
+        found
+            .iter()
+            .filter(|code| **code == "reserved-word")
+            .count(),
+        2
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|code| **code == "no-where-clause")
+            .count(),
+        3
+    );
     assert_eq!(found.len(), 5, "{found:?}");
 }
 
@@ -333,8 +355,8 @@ fn a_chain_is_nesting_too() {
     let mut chain = String::from(include_str!(
         "fixtures/embedded/templates/resilience/a_chain_is_nesting_too-02.wzi"
     ));
-    for i in 1..2_000 {
-        chain.push_str(&format!(" else if n == {i} {{ {i} }}"));
+    for index in 1..2_000 {
+        chain.push_str(&format!(" else if n == {index} {{ {index} }}"));
     }
     chain.push_str(
         " else { 0 }
@@ -394,13 +416,20 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
     std::thread::spawn(move || {
         let lexed = syntax::lex(&text).unwrap();
         let parsed = syntax::parse(&text).unwrap();
-        let codes: Vec<&str> = parsed.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = parsed
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect();
         assert!(
             codes.contains(&"nesting-limit"),
             "no bound was reported: {codes:?}"
         );
         assert_eq!(
-            codes.iter().filter(|c| **c == "nesting-limit").count(),
+            codes
+                .iter()
+                .filter(|code| **code == "nesting-limit")
+                .count(),
             1,
             "{codes:?}"
         );
@@ -431,12 +460,9 @@ fn a_statement_after_a_deep_one_is_still_read() {
         let codes: Vec<&str> = parsed
             .diagnostics
             .iter()
-            .map(|d| d.code)
+            .map(|diagnostic| diagnostic.code)
             .chain(
-                checked
-                    .module_tables()
-                    .iter()
-                    .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
+                checked_codes(&checked),
             )
             .collect();
         assert!(codes.contains(&"nesting-limit"), "{codes:?}");
@@ -477,13 +503,8 @@ fn one_mistake_is_reported_once() {
             .diagnostics
             .iter()
             .chain(lowered.diagnostics.iter())
-            .map(|d| d.code)
-            .chain(
-                checked
-                    .module_tables()
-                    .iter()
-                    .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
-            )
+            .map(|diagnostic| diagnostic.code)
+            .chain(checked_codes(&checked))
             .collect();
         assert_eq!(codes, vec![code], "{source:?}");
     }
@@ -500,11 +521,21 @@ fn the_arguments_of_an_unknown_call_are_still_checked() {
     let messages: Vec<&String> = checked
         .module_tables()
         .iter()
-        .flat_map(|t| t.diagnostics.iter().map(|d| &d.message))
+        .flat_map(|tables| {
+            tables
+                .diagnostics
+                .iter()
+                .map(|diagnostic| &diagnostic.message)
+        })
         .collect();
-    assert!(messages.iter().any(|m| m.contains("`g`")), "{messages:?}");
     assert!(
-        messages.iter().any(|m| m.contains("zzz_canary")),
+        messages.iter().any(|message| message.contains("`g`")),
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("zzz_canary")),
         "{messages:?}"
     );
 }
@@ -522,13 +553,8 @@ fn an_else_on_its_own_line_is_read_anyway() {
         .diagnostics
         .iter()
         .chain(lowered.diagnostics.iter())
-        .map(|d| d.code)
-        .chain(
-            checked
-                .module_tables()
-                .iter()
-                .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
-        )
+        .map(|diagnostic| diagnostic.code)
+        .chain(checked_codes(&checked))
         .collect();
     // The mistake, and the real error inside the branch.
     assert_eq!(
@@ -574,10 +600,17 @@ fn an_item_with_no_name_still_has_its_body_checked() {
         let messages: Vec<String> = checked
             .module_tables()
             .iter()
-            .flat_map(|t| t.diagnostics.iter().map(|d| d.message.clone()))
+            .flat_map(|tables| {
+                tables
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.message.clone())
+            })
             .collect();
         assert!(
-            messages.iter().any(|m| m.contains("zzz_canary")),
+            messages
+                .iter()
+                .any(|message| message.contains("zzz_canary")),
             "{source:?}: {messages:?}"
         );
     }
@@ -588,13 +621,12 @@ fn an_item_with_no_name_still_has_its_body_checked() {
     );
     let lowered = lower::lower(source).unwrap();
     let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
-    let codes: Vec<&str> = checked
-        .module_tables()
-        .iter()
-        .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
-        .collect();
+    let codes: Vec<&str> = checked_codes(&checked).collect();
     assert!(!codes.contains(&"duplicate-name"), "{codes:?}");
-    assert_eq!(codes.iter().filter(|c| **c == "unknown-name").count(), 2);
+    assert_eq!(
+        codes.iter().filter(|code| **code == "unknown-name").count(),
+        2
+    );
 }
 
 #[test]

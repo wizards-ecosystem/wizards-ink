@@ -8,13 +8,13 @@ use wizc::{interp, project, vm};
 
 macro_rules! conversions {
     ($value:expr, $from:ty; $($to:ty),*) => {{
-        let mut out = Vec::new();
+        let mut targets = Vec::new();
         $(
             if <$to as Domain>::NAME != <$from as Domain>::NAME {
-                out.push(shown(<$to>::try_from($value).ok()));
+                targets.push(shown(<$to>::try_from($value).ok()));
             }
         )*
-        out.join(" ")
+        targets.join(" ")
     }};
 }
 
@@ -726,39 +726,46 @@ fn int_bit_operators_are_complete_native_functions_with_host_answers() {
         i64::MAX - 1,
         i64::MAX,
     ];
-    let run = |name: &str, a: i64, b: i64| {
-        native.run_scalar(body(name), &[NativeValue::Int(a), NativeValue::Int(b)])
+    let run = |name: &str, left: i64, right: i64| {
+        native.run_scalar(
+            body(name),
+            &[NativeValue::Int(left), NativeValue::Int(right)],
+        )
     };
-    for a in samples {
-        for b in samples {
-            for (name, expected) in [("and_bits", a & b), ("or_bits", a | b), ("xor_bits", a ^ b)] {
+    for left in samples {
+        for right in samples {
+            for (name, expected) in [
+                ("and_bits", left & right),
+                ("or_bits", left | right),
+                ("xor_bits", left ^ right),
+            ] {
                 assert_eq!(
-                    run(name, a, b),
+                    run(name, left, right),
                     Ok(NativeOutcome::Returned(NativeValue::Int(expected))),
-                    "{name}({a}, {b})"
+                    "{name}({left}, {right})"
                 );
             }
         }
         assert_eq!(
-            run("not_bits", a, 0),
-            Ok(NativeOutcome::Returned(NativeValue::Int(!a)))
+            run("not_bits", left, 0),
+            Ok(NativeOutcome::Returned(NativeValue::Int(!left)))
         );
         assert_eq!(
-            run("ones", a, 0),
+            run("ones", left, 0),
             Ok(NativeOutcome::Returned(NativeValue::Int(i64::from(
-                a.count_ones()
+                left.count_ones()
             ))))
         );
         for count in 0..64 {
             assert_eq!(
-                run("left", a, count),
-                Ok(NativeOutcome::Returned(NativeValue::Int(a << count))),
-                "{a} << {count}"
+                run("left", left, count),
+                Ok(NativeOutcome::Returned(NativeValue::Int(left << count))),
+                "{left} << {count}"
             );
             assert_eq!(
-                run("right", a, count),
-                Ok(NativeOutcome::Returned(NativeValue::Int(a >> count))),
-                "{a} >> {count}"
+                run("right", left, count),
+                Ok(NativeOutcome::Returned(NativeValue::Int(left >> count))),
+                "{left} >> {count}"
             );
         }
     }

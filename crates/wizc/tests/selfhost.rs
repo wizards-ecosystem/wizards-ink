@@ -12,7 +12,7 @@ fn root() -> PathBuf {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn the_rehearsal_checks_clean() {
         .module_tables()
         .iter()
         .flat_map(|table| &table.diagnostics)
-        .map(|d| format!("{}: {}", d.code, d.message))
+        .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
         .collect();
     assert!(found.is_empty(), "{found:#?}");
 }
@@ -31,7 +31,7 @@ fn the_rehearsal_checks_clean() {
 #[test]
 fn the_rehearsal_is_canonical() {
     let (modules, _) = project::load_project(&root()).expect("the rehearsal loads");
-    for module in modules.iter().filter(|m| !m.is_prelude()) {
+    for module in modules.iter().filter(|module| !module.is_prelude()) {
         let formatted = fmt::format(&module.source).expect("the rehearsal parses");
         assert_eq!(
             formatted, module.source,
@@ -53,7 +53,11 @@ fn the_folding_transformation_runs_on_both_backends() {
     let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, Some("fold"))
         .expect("program is executable");
     for outcome in [&walked, &compiled] {
-        let names: Vec<&str> = outcome.tests.iter().map(|t| t.name.as_str()).collect();
+        let names: Vec<&str> = outcome
+            .tests
+            .iter()
+            .map(|test| test.name.as_str())
+            .collect();
         assert_eq!(
             names,
             [
@@ -62,7 +66,7 @@ fn the_folding_transformation_runs_on_both_backends() {
             ]
         );
         assert!(
-            outcome.tests.iter().all(|t| t.failure.is_none()),
+            outcome.tests.iter().all(|test| test.failure.is_none()),
             "{:#?}",
             outcome.tests
         );
@@ -91,8 +95,12 @@ fn the_rehearsal_passes_its_own_tests_on_both_backends() {
         .collect();
     assert!(failed.is_empty(), "{failed:#?}");
 
-    let walked_names: Vec<&str> = walked.tests.iter().map(|t| t.name.as_str()).collect();
-    let compiled_names: Vec<&str> = compiled.tests.iter().map(|t| t.name.as_str()).collect();
+    let walked_names: Vec<&str> = walked.tests.iter().map(|test| test.name.as_str()).collect();
+    let compiled_names: Vec<&str> = compiled
+        .tests
+        .iter()
+        .map(|test| test.name.as_str())
+        .collect();
     assert_eq!(walked_names, compiled_names, "the backends disagreed");
     assert!(walked.tests.len() >= 47, "{} tests ran", walked.tests.len());
 }

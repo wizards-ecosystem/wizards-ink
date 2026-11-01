@@ -4,7 +4,7 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-fn analyze(sources: &[(&str, &str)]) -> Vec<ModuleData> {
+fn analyzed(sources: &[(&str, &str)]) -> Vec<ModuleData> {
     project::with_prelude(
         sources
             .iter()
@@ -17,40 +17,43 @@ fn analyze(sources: &[(&str, &str)]) -> Vec<ModuleData> {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
 /// The run result and captured stdout of `fn main()`.
-fn run_on_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
+fn vm_outcome(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
     std::thread::spawn(move || {
         let refs: Vec<(&str, &str)> = sources
             .iter()
-            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect();
-        let modules = analyze(&refs);
+        let modules = analyzed(&refs);
         let checked = project::check_modules(&modules, 0).unwrap();
         let units = units(&modules);
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         let result = vm::run_main(
             &checked,
             &units,
             args,
             wizc::interp::eval::TEST_SEED,
-            &mut out,
+            &mut output,
         );
-        (result, String::from_utf8(out).expect("utf-8 output"))
+        (result, String::from_utf8(output).expect("utf-8 output"))
     })
     .join()
     .expect("interpreter thread completes")
 }
 
-fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
+fn modules_outcome(
+    sources: Vec<(String, String)>,
+    args: Vec<String>,
+) -> (Result<(), String>, String) {
     std::thread::spawn(move || {
         let refs: Vec<(&str, &str)> = sources
             .iter()
-            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect();
-        let modules = analyze(&refs);
+        let modules = analyzed(&refs);
         for m in &modules {
             let diags = m.syntax_diagnostics();
             assert!(diags.is_empty(), "{}: {:?}", m.name, diags);
@@ -60,37 +63,37 @@ fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(),
             assert!(t.diagnostics.is_empty(), "{}: {:?}", m.name, t.diagnostics);
         }
         let units = units(&modules);
-        let mut out = Vec::new();
+        let mut output = Vec::new();
         let result = interp::run_main(
             &checked,
             &units,
             args,
             wizc::interp::eval::TEST_SEED,
-            &mut out,
+            &mut output,
         );
-        (result, String::from_utf8(out).expect("utf-8 output"))
+        (result, String::from_utf8(output).expect("utf-8 output"))
     })
     .join()
     .expect("interpreter thread completes")
 }
 
-fn run(source: &str) -> (Result<(), String>, String) {
-    run_modules(
+fn outcome(source: &str) -> (Result<(), String>, String) {
+    modules_outcome(
         vec![("main".to_string(), source.to_string())],
         vec!["main".to_string()],
     )
 }
 
-fn run_ok(source: &str) -> String {
-    let (result, out) = run(source);
+fn ok_output(source: &str) -> String {
+    let (result, out) = outcome(source);
     if let Err(panic) = result {
         panic!("unexpected panic:\n{panic}\n--- output so far:\n{out}");
     }
     out
 }
 
-fn run_panics(source: &str) -> String {
-    let (result, out) = run(source);
+fn panic_text(source: &str) -> String {
+    let (result, out) = outcome(source);
     match result {
         Err(panic) => panic,
         Ok(()) => panic!("expected a panic, got output:\n{out}"),
@@ -103,15 +106,15 @@ fn corpus(version: &str) -> Vec<std::path::PathBuf> {
         .join(version);
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .expect("corpus directory")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     paths.sort();
     assert!(!paths.is_empty(), "no examples in {}", dir.display());
     paths
 }
 
-fn run_to_golden(version: &str, golden_subdir: &str) {
+fn assert_matches_golden(version: &str, golden_subdir: &str) {
     let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(golden_subdir);
@@ -125,10 +128,10 @@ fn run_to_golden(version: &str, golden_subdir: &str) {
 
         let sources = vec![(stem.clone(), source)];
         let args = vec![format!("{stem}.wzi")];
-        let (result, out) = run_modules(sources.clone(), args.clone());
+        let (result, out) = modules_outcome(sources.clone(), args.clone());
         // The tree walker is v0.1's reference backend: where it says a program needs the VM, the VM decides.
         let (result, out) = match &result {
-            Err(panic) if panic.contains(interp::VM_ONLY) => run_on_vm(sources, args),
+            Err(panic) if panic.contains(interp::VM_ONLY) => vm_outcome(sources, args),
             _ => (result, out),
         };
         if let Err(panic) = result {
@@ -145,13 +148,14 @@ fn corpus_test_blocks(version: &str) -> usize {
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
         let source = std::fs::read_to_string(&path).expect("readable example");
         let outcome = std::thread::spawn(move || {
-            let modules = analyze(&[(&stem, &source)]);
+            let modules = analyzed(&[(&stem, &source)]);
             let checked = project::check_modules(&modules, 0).unwrap();
             let units = units(&modules);
             let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
                 .expect("program is executable");
-            let vm_only = |run: &interp::TestRun| {
-                run.failure
+            let vm_only = |test_run: &interp::TestRun| {
+                test_run
+                    .failure
                     .as_deref()
                     .is_some_and(|report| report.contains(interp::VM_ONLY))
             };
@@ -164,7 +168,7 @@ fn corpus_test_blocks(version: &str) -> usize {
             let failures: Vec<interp::TestRun> = outcome
                 .tests
                 .iter()
-                .filter(|t| t.failure.is_some())
+                .filter(|test| test.failure.is_some())
                 .cloned()
                 .collect();
             (outcome.passed(), failures)
@@ -179,17 +183,17 @@ fn corpus_test_blocks(version: &str) -> usize {
 
 #[test]
 fn v01_examples_run_to_golden_output() {
-    run_to_golden("v0.1", ".");
+    assert_matches_golden("v0.1", ".");
 }
 
 #[test]
 fn v02_examples_run_to_golden_output() {
-    run_to_golden("v0.2", "v0.2");
+    assert_matches_golden("v0.2", "v0.2");
 }
 
 #[test]
 fn v03_examples_run_to_golden_output() {
-    run_to_golden("v0.3", "v0.3");
+    assert_matches_golden("v0.3", "v0.3");
 }
 
 #[test]
@@ -220,9 +224,9 @@ fn ordinary_arguments_snapshot_before_later_inout_and_callback_mutation() {
             "fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-03.wzi"
         ),
     ] {
-        assert_eq!(run_ok(source), "1\n2\n");
+        assert_eq!(ok_output(source), "1\n2\n");
         assert_eq!(
-            run_on_vm(vec![("main".into(), source.into())], vec!["main".into()]),
+            vm_outcome(vec![("main".into(), source.into())], vec!["main".into()]),
             (Ok(()), "1\n2\n".into()),
         );
     }
@@ -234,8 +238,8 @@ fn later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee() {
         "fixtures/embedded/programs/run/later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee-01.wzi"
     );
     for (result, output) in [
-        run(source),
-        run_on_vm(vec![("main".into(), source.into())], vec!["main".into()]),
+        outcome(source),
+        vm_outcome(vec![("main".into(), source.into())], vec!["main".into()]),
     ] {
         assert_eq!(output, "2\n");
         assert!(result.unwrap_err().contains("later argument failed"));
@@ -244,7 +248,7 @@ fn later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee() {
 
 #[test]
 fn constants_evaluate_in_dependency_order() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/run/constants_evaluate_in_dependency_order-01.wzi"
     ));
     assert_eq!(out, "42\n");
@@ -252,7 +256,7 @@ fn constants_evaluate_in_dependency_order() {
 
 #[test]
 fn generic_functions_run_type_erased() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/run/generic_functions_run_type_erased-01.wzi"
     ));
     assert_eq!(out, "a 1\n");
@@ -263,7 +267,7 @@ fn project_modules_run_qualified() {
     let geometry =
         include_str!("fixtures/embedded/programs/run/project_modules_run_qualified-01.wzi");
     let main = include_str!("fixtures/embedded/programs/run/project_modules_run_qualified-02.wzi");
-    let (result, out) = run_modules(
+    let (result, out) = modules_outcome(
         vec![
             ("main".to_string(), main.to_string()),
             ("geometry".to_string(), geometry.to_string()),
@@ -276,7 +280,7 @@ fn project_modules_run_qualified() {
 
 #[test]
 fn int_overflow_traps() {
-    let panic = run_panics(include_str!(
+    let panic = panic_text(include_str!(
         "fixtures/embedded/programs/run/int_overflow_traps-01.wzi"
     ));
     assert!(panic.contains("Int overflow"), "{panic}");
@@ -285,7 +289,7 @@ fn int_overflow_traps() {
 
 #[test]
 fn division_by_zero_traps() {
-    let panic = run_panics(include_str!(
+    let panic = panic_text(include_str!(
         "fixtures/embedded/programs/run/division_by_zero_traps-01.wzi"
     ));
     assert!(panic.contains("division by zero"), "{panic}");
@@ -293,7 +297,7 @@ fn division_by_zero_traps() {
 
 #[test]
 fn out_of_bounds_traps() {
-    let panic = run_panics(include_str!(
+    let panic = panic_text(include_str!(
         "fixtures/embedded/programs/run/out_of_bounds_traps-01.wzi"
     ));
     assert!(panic.contains("out of bounds"), "{panic}");
@@ -301,7 +305,7 @@ fn out_of_bounds_traps() {
 
 #[test]
 fn unwrap_none_traps_with_stack() {
-    let panic = run_panics(include_str!(
+    let panic = panic_text(include_str!(
         "fixtures/embedded/programs/run/unwrap_none_traps_with_stack-01.wzi"
     ));
     assert!(panic.contains("unwrap on None"), "{panic}");
@@ -311,7 +315,7 @@ fn unwrap_none_traps_with_stack() {
 
 #[test]
 fn assert_messages_interpolate() {
-    let panic = run_panics(include_str!(
+    let panic = panic_text(include_str!(
         "fixtures/embedded/programs/run/assert_messages_interpolate-01.wzi"
     ));
     assert!(panic.contains("got 90"), "{panic}");
@@ -319,7 +323,7 @@ fn assert_messages_interpolate() {
 
 #[test]
 fn finite_float_arithmetic_and_numeric_order_are_consistent() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/run/float_semantics_are_ieee-01.wzi"
     ));
     assert_eq!(out, "0.30000000000000004 true false\n");
@@ -327,7 +331,7 @@ fn finite_float_arithmetic_and_numeric_order_are_consistent() {
 
 #[test]
 fn integer_division_truncates_toward_zero() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/run/integer_division_truncates_toward_zero-01.wzi"
     ));
     assert_eq!(out, "-3 -1\n");
@@ -335,7 +339,7 @@ fn integer_division_truncates_toward_zero() {
 
 #[test]
 fn map_iteration_is_insertion_ordered() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/run/map_iteration_is_insertion_ordered-01.wzi"
     ));
     assert_eq!(out, "bca\n");
@@ -344,7 +348,7 @@ fn map_iteration_is_insertion_ordered() {
 /// [spec/05](../../../docs/spec/05-functions.md): the copy goes back however the callee returned.
 #[test]
 fn inout_writes_back_on_every_way_out() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/run/inout_writes_back_on_every_way_out-01.wzi"
     ));
     assert_eq!(out, "1 Err(\"no\") 2 7 3\n");
@@ -353,7 +357,7 @@ fn inout_writes_back_on_every_way_out() {
 /// [spec/08](../../../docs/spec/08-strings.md): negative hex is sign-magnitude, as `Int` states no width.
 #[test]
 fn every_format_spec_renders_what_the_table_says() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/run/every_format_spec_renders_what_the_table_says-01.wzi"
     ));
     assert_eq!(
@@ -368,7 +372,7 @@ fn every_format_spec_renders_what_the_table_says() {
 
 #[test]
 fn interpolation_holes_hold_whole_expressions_and_nested_strings() {
-    let out = run_ok(include_str!(
+    let out = ok_output(include_str!(
         "fixtures/embedded/programs/resilience/valid_interpolation_boundaries-01.wzi"
     ));
     assert_eq!(out, "wizzy {literal} nested wizzy 3\nmulti wizzy\nyes\n\n");

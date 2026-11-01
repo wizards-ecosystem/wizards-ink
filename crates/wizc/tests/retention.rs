@@ -301,15 +301,15 @@ impl Measurement {
     }
 
     fn json(&self) -> String {
-        let mut out = String::new();
+        let mut json = String::new();
         let _ = write!(
-            out,
+            json,
             "{{\"workload\":\"{}\",\"elapsedMs\":{},",
             self.name, self.elapsed_ms
         );
         if let Some(outcomes) = &self.outcomes {
             let _ = write!(
-                out,
+                json,
                 "\"outcomes\":{{\"completed\":{},\"withdrawnDuringCheck\":{},\
                  \"withdrawnBeforePublication\":{}}},",
                 outcomes.completed,
@@ -317,12 +317,12 @@ impl Measurement {
                 outcomes.withdrawn_before_publication
             );
         }
-        out.push_str("\"samples\":[");
+        json.push_str("\"samples\":[");
         for (index, sample) in self.samples.iter().enumerate() {
             let separator = if index == 0 { "" } else { "," };
             let arenas = sample.retained.arenas;
             let _ = write!(
-                out,
+                json,
                 "{separator}{{\"operations\":{},\"liveBytes\":{},\"moduleInputs\":{},\
                  \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
                  \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaCacheCells\":{},\
@@ -374,12 +374,12 @@ impl Measurement {
                 .into_iter()
                 .zip(semantic_dimensions(sample.retained.semantic))
             {
-                let _ = write!(out, ",\"{owner}\":{count}");
+                let _ = write!(json, ",\"{owner}\":{count}");
             }
-            out.push('}');
+            json.push('}');
         }
-        out.push_str("]}");
-        out
+        json.push_str("]}");
+        json
     }
 }
 

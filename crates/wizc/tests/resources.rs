@@ -32,44 +32,45 @@ fn everywhere(body: &str, expected: &str, panic: Option<&str>) {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
+    modules.iter().map(|module| module.unit()).collect()
+}
+
+fn modules(source: String) -> Vec<ModuleData> {
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap()
 }
 
 /// The diagnostics a program produces, as `code: message` lines.
 fn diagnostics(body: &str) -> Vec<String> {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source);
     let syntax = modules[0].syntax_diagnostics();
     assert!(syntax.is_empty(), "{syntax:?}");
     let checked = project::check_modules(&modules, 0).unwrap();
     checked.module_tables()[0]
         .diagnostics
         .iter()
-        .map(|d| format!("{}: {}", d.code, d.message))
+        .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
         .collect()
 }
 
 /// Each diagnostic's code and the trimmed source line it starts on.
 fn sites(body: &str) -> Vec<(&'static str, String)> {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.clone()).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source.clone());
     let checked = project::check_modules(&modules, 0).unwrap();
     checked.module_tables()[0]
         .diagnostics
         .iter()
-        .map(|d| {
-            let start = d.span.start as usize;
+        .map(|diagnostic| {
+            let start = diagnostic.span.start as usize;
             let line = source[..start].rfind('\n').map_or(0, |at| at + 1);
             let end = source[start..]
                 .find('\n')
                 .map_or(source.len(), |at| start + at);
-            (d.code, source[line..end].trim().to_string())
+            (diagnostic.code, source[line..end].trim().to_string())
         })
         .collect()
 }
@@ -77,7 +78,7 @@ fn sites(body: &str) -> Vec<(&'static str, String)> {
 fn codes(body: &str) -> Vec<String> {
     diagnostics(body)
         .into_iter()
-        .map(|d| d.split(':').next().unwrap_or_default().to_string())
+        .map(|diagnostic| diagnostic.split(':').next().unwrap_or_default().to_string())
         .collect()
 }
 
@@ -87,19 +88,16 @@ fn clean(body: &str) {
 }
 
 /// What both backends printed, having checked they agree.
-fn run_both(body: &str) -> (String, String) {
-    run_both_with_profile(body, None)
+fn both_outputs(body: &str) -> (String, String) {
+    both_outputs_with_profile(body, None)
 }
 
-fn run_both_with_profile(
+fn both_outputs_with_profile(
     body: &str,
     profile: Option<wizc::execution::ExecutionProfile>,
 ) -> (String, String) {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked.module_tables()[0].diagnostics.is_empty(),
@@ -173,34 +171,31 @@ fn run_both_with_profile(
 }
 
 fn output(body: &str) -> String {
-    let (out, panic) = run_both(body);
+    let (out, panic) = both_outputs(body);
     assert!(panic.is_empty(), "{panic}");
     out
 }
 
-fn run_vm(body: &str) -> (String, String) {
+fn vm_output(body: &str) -> (String, String) {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
         checked.module_tables()[0].diagnostics
     );
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     let panic = vm::run_main(
         &checked,
         &units(&modules),
         vec!["main.wzi".to_string()],
         wizc::interp::eval::TEST_SEED,
-        &mut out,
+        &mut output,
     )
     .err()
     .unwrap_or_default();
-    (String::from_utf8(out).expect("utf-8"), panic)
+    (String::from_utf8(output).expect("utf-8"), panic)
 }
 
 fn ends_everywhere(
@@ -239,10 +234,7 @@ fn runs_everywhere(
 /// How many calls enter a Copy body once a program is checked and compiled.
 fn copy_calls(body: &str) -> usize {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source);
     let checked = project::check_modules(&modules, 0).unwrap();
     let program = vm::compile(&checked, &units(&modules)).unwrap();
     program
@@ -253,14 +245,11 @@ fn copy_calls(body: &str) -> usize {
 }
 
 fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source.to_string());
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
     let units = units(&modules);
-    let mut out = Vec::new();
+    let mut output = Vec::new();
     wizc::memory::reset_runtime_counters();
     let result = if use_vm {
         vm::run_main(
@@ -268,7 +257,7 @@ fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters
             &units,
             vec!["main.wzi".to_string()],
             interp::eval::TEST_SEED,
-            &mut out,
+            &mut output,
         )
     } else {
         interp::run_main(
@@ -276,13 +265,13 @@ fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters
             &units,
             vec!["main.wzi".to_string()],
             interp::eval::TEST_SEED,
-            &mut out,
+            &mut output,
         )
     };
     let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
     result.expect("the cost probe runs");
-    (String::from_utf8(out).expect("utf-8"), counters)
+    (String::from_utf8(output).expect("utf-8"), counters)
 }
 
 /// Every run printed `expected` and ended with status `code` and a report starting `failure`.
@@ -340,7 +329,7 @@ fn a_guard_exit_closes_the_untaken_scrutinee_once() {
 
 #[test]
 fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {
-    let (output, panic) = run_both(include_str!(
+    let (output, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi"
     ));
     assert!(panic.is_empty(), "{panic}");
@@ -374,7 +363,7 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
          closed let\ncy bound\nclosed param\nin owner_of\ndee\nclosed loop\nfay iterated\n\
          closed closure\ngus\n"
     );
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_wildcard_abandons_what_it_discards_when_it_binds-02.wzi"
     ));
     assert_eq!(out, "closed early\nann in arm\nheld\nclosed held\n");
@@ -384,7 +373,7 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
 /// Each trigger pair (a consumption in a hole, then a dictionary call) and non-trigger pair runs in its own function.
 #[test]
 fn a_dictionary_reuses_a_resource_argument_register() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_dictionary_reuses_a_resource_argument_register-01.wzi"
     ));
     assert!(panic.is_empty(), "{panic}");
@@ -1057,7 +1046,7 @@ fn a_panic_under_a_read_call_closes_the_caller_value_once() {
             "panic: argument failed\n",
         ),
     ] {
-        let (out, panic) = run_both(source);
+        let (out, panic) = both_outputs(source);
         assert_eq!(out, expected);
         assert!(panic.starts_with(primary), "{panic}");
     }
@@ -1070,7 +1059,7 @@ fn a_call_depth_panic_leaves_read_arguments_to_their_owner() {
     }
     .validate()
     .expect("the original regression budget is supported");
-    let (out, panic) = run_both_with_profile(
+    let (out, panic) = both_outputs_with_profile(
         include_str!(
             "fixtures/embedded/programs/resources/a_call_depth_panic_leaves_read_arguments_to_their_owner-01.wzi"
         ),
@@ -1085,7 +1074,7 @@ fn a_call_depth_panic_leaves_read_arguments_to_their_owner() {
 
 #[test]
 fn cancellation_closes_what_a_parked_read_call_borrowed() {
-    let (out, panic) = run_vm(include_str!(
+    let (out, panic) = vm_output(include_str!(
         "fixtures/embedded/programs/resources/cancellation_closes_what_a_parked_read_call_borrowed-01.wzi"
     ));
     assert_eq!(out, "closed held second\nclosed held first\n");
@@ -1123,7 +1112,7 @@ fn a_read_default_stays_owned_by_the_call() {
             "default cleanup failed",
         ),
     ] {
-        let (out, panic) = run_both(source);
+        let (out, panic) = both_outputs(source);
         assert_eq!(out, expected);
         assert!(panic.contains(primary), "{panic}");
         if primary == "default cleanup failed" {
@@ -1143,7 +1132,7 @@ fn a_read_default_stays_owned_by_the_call() {
     let profile = wizc::execution::ExecutionOptions { max_call_depth: 1 }
         .validate()
         .expect("one admitted guest frame");
-    let (out, panic) = run_both_with_profile(
+    let (out, panic) = both_outputs_with_profile(
         include_str!(
             "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-02.wzi"
         ),
@@ -1167,7 +1156,7 @@ fn a_read_default_stays_owned_by_the_call() {
     let profile = wizc::execution::ExecutionOptions { max_call_depth: 3 }
         .validate()
         .expect("the default-backed call and its first recursive helper enter");
-    let (out, panic) = run_both_with_profile(recursive, Some(profile));
+    let (out, panic) = both_outputs_with_profile(recursive, Some(profile));
     assert_eq!(
         out,
         "closed default second\nclosed default first\nclosed held\n",
@@ -1180,7 +1169,7 @@ fn a_read_default_stays_owned_by_the_call() {
 
 #[test]
 fn cancellation_closes_a_parked_read_default() {
-    let (out, panic) = run_vm(include_str!(
+    let (out, panic) = vm_output(include_str!(
         "fixtures/embedded/programs/resources/cancellation_closes_a_parked_read_default-01.wzi"
     ));
     assert_eq!(out, "closed default second\nclosed default first\n");
@@ -1248,7 +1237,7 @@ fn mutating_iteration_borrows_each_resource_element() {
 
 #[test]
 fn mutating_iteration_unwinds_a_taken_resource_without_writeback() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/mutating_iteration_unwinds_a_taken_resource-01.wzi"
     ));
     assert_eq!(out, "a\nclosed a\nclosed b\n");
@@ -1426,7 +1415,7 @@ fn duplicate_map_key_cleanup_waits_for_every_operand() {
 
 #[test]
 fn a_partial_map_literal_closes_every_linear_operand() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_partial_map_literal_closes_every_linear_operand-01.wzi"
     ));
     assert_eq!(out, "closed second\nclosed first\n");
@@ -1435,7 +1424,7 @@ fn a_partial_map_literal_closes_every_linear_operand() {
 
 #[test]
 fn duplicate_map_key_cleanup_preserves_pending_values() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/duplicate_map_key_cleanup_preserves_pending_values-01.wzi"
     ));
     assert_eq!(out, "closing second\nclosing first\nclosing third\n");
@@ -1511,7 +1500,7 @@ fn tuple_assignment_preserves_linear_ownership() {
         vec!["resource-overwritten", "resource-overwritten"]
     );
 
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_trapping_tuple_assignment_closes_every_rhs_resource_once-01.wzi"
     ));
     assert_eq!(
@@ -1585,7 +1574,7 @@ fn a_completed_consuming_iteration_consumes_each_element_once() {
 
 #[test]
 fn panic_cleanup_keeps_the_primary_and_suppresses_close_failures() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/panic_cleanup_keeps_the_primary_and_suppresses_close_failures-01.wzi"
     ));
     assert_eq!(out, "closing second\nclosing first\n");
@@ -1595,7 +1584,7 @@ fn panic_cleanup_keeps_the_primary_and_suppresses_close_failures() {
 
 #[test]
 fn cancellation_runs_shielded_cleanup_that_may_suspend() {
-    let (out, panic) = run_vm(include_str!(
+    let (out, panic) = vm_output(include_str!(
         "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
     ));
     assert_eq!(out, "closed sibling\n");
@@ -1658,7 +1647,7 @@ fn every_resource_needs_a_close() {
     let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
-        .map(|d| d.code)
+        .map(|diagnostic| diagnostic.code)
         .collect();
     assert_eq!(codes, vec!["resource-without-close"]);
 }
@@ -1679,7 +1668,7 @@ fn a_close_must_consume_its_own_argument() {
     let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
-        .map(|d| d.code)
+        .map(|diagnostic| diagnostic.code)
         .collect();
     assert!(codes.contains(&"resource-close-escape"), "{codes:?}");
 }
@@ -1745,7 +1734,7 @@ fn owned_expression_temporaries_are_cleaned() {
 
 #[test]
 fn temporary_cleanup_uses_the_normal_suppression_and_ordering_rules() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/owned_expression_temporaries_are_cleaned-03.wzi"
     ));
     assert_eq!(out, "closing second\nclosed first\n");
@@ -1755,7 +1744,7 @@ fn temporary_cleanup_uses_the_normal_suppression_and_ordering_rules() {
 
 #[test]
 fn cancellation_cleans_an_owned_temporary_held_by_an_evaluation_context() {
-    let (out, panic) = run_vm(include_str!(
+    let (out, panic) = vm_output(include_str!(
         "fixtures/embedded/programs/resources/owned_expression_temporary_is_cleaned_on_cancellation-01.wzi"
     ));
     assert_eq!(out, "closed waiting operand\n");
@@ -1936,7 +1925,7 @@ fn a_pub_resource_needs_a_pub_close() {
     let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
-        .map(|d| d.code)
+        .map(|diagnostic| diagnostic.code)
         .collect();
     assert!(codes.contains(&"resource-close-private"), "{codes:?}");
 }
@@ -1957,8 +1946,8 @@ fn a_resource_needs_a_close_that_takes_it() {
     let about = checked.module_tables()[0]
         .diagnostics
         .iter()
-        .find(|d| d.code == "resource-without-close")
-        .map(|d| d.message.clone())
+        .find(|diagnostic| diagnostic.code == "resource-without-close")
+        .map(|diagnostic| diagnostic.message.clone())
         .expect("a diagnostic");
     // Each resource needs its own `close`, and this module wrote only one ([ADR-0037] §2).
     assert!(
@@ -1979,7 +1968,7 @@ fn one_mistake_is_one_error() {
 /// The VM names the raise by the statement and the tree walker by the place it was writing, so the checker plans both.
 #[test]
 fn a_failed_assertion_closes_what_it_leaves() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_failed_assertion_closes_what_it_leaves-01.wzi"
     ));
     assert_eq!(out, "closed held\n");
@@ -1989,20 +1978,20 @@ fn a_failed_assertion_closes_what_it_leaves() {
 /// A frame that panics never writes an `inout` back, so it owns what it took ([R-CALL] step 6 of the Core relation).
 #[test]
 fn a_panic_closes_what_it_borrowed() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-03.wzi"
     ));
     assert_eq!(out, "closed held\n");
     assert!(panic.contains("panic before mutation"), "{panic}");
 
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-01.wzi"
     ));
     assert_eq!(out, "closed renamed\n");
     assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
 
     // The inner frame took it, so the outer frame's hole stays empty on the way out.
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-02.wzi"
     ));
     assert_eq!(out, "closed renamed\n");
@@ -2011,13 +2000,13 @@ fn a_panic_closes_what_it_borrowed() {
 
 #[test]
 fn inout_unwind_owns_structural_values_and_nested_paths() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/inout_unwind_owns_structural_values_and_nested_paths-01.wzi"
     ));
     assert_eq!(out, "closed second\nclosed renamed\n");
     assert!(panic.starts_with("panic: stop\n"), "{panic}");
 
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/inout_unwind_owns_structural_values_and_nested_paths-02.wzi"
     ));
     assert_eq!(out, "closed renamed\nclosed sibling\n");
@@ -2041,7 +2030,7 @@ fn ordinary_inout_returns_always_write_back() {
 
 #[test]
 fn a_panic_after_a_partial_move_closes_each_owner_once() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_panic_after_a_partial_move_closes_each_owner_once-01.wzi"
     ));
     assert_eq!(out, "closed second\nclosed first\n");
@@ -2050,7 +2039,7 @@ fn a_panic_after_a_partial_move_closes_each_owner_once() {
 
 #[test]
 fn failing_inout_cleanup_does_not_skip_caller_cleanup() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/failing_inout_cleanup_does_not_skip_caller_cleanup-01.wzi"
     ));
     assert_eq!(out, "closing borrowed\nclosing guard\n");
@@ -2063,7 +2052,7 @@ fn failing_inout_cleanup_does_not_skip_caller_cleanup() {
 
 #[test]
 fn a_failing_close_unwinds_its_own_locals_before_later_owners() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_failing_close_unwinds_its_own_locals_before_later_owners-01.wzi"
     ));
     assert_eq!(out, "closing fragile\nclosed cleanup-local\nclosed guard\n");
@@ -2084,7 +2073,7 @@ fn arithmetic_statement_traps_close_live_resources() {
             "fixtures/embedded/programs/resources/arithmetic_statement_traps_close_live_resources-02.wzi"
         ),
     ] {
-        let (out, panic) = run_both(body);
+        let (out, panic) = both_outputs(body);
         assert_eq!(out, "closed held\n");
         assert!(
             panic.contains("overflow") || panic.contains("division by zero"),
@@ -2095,7 +2084,7 @@ fn arithmetic_statement_traps_close_live_resources() {
 
 #[test]
 fn cancellation_closes_an_inflight_inout_resource() {
-    let (out, panic) = run_vm(include_str!(
+    let (out, panic) = vm_output(include_str!(
         "fixtures/embedded/programs/resources/cancellation_closes_an_inflight_inout_resource-01.wzi"
     ));
     assert_eq!(out, "closed renamed\n");
@@ -2104,7 +2093,7 @@ fn cancellation_closes_an_inflight_inout_resource() {
 
 #[test]
 fn cancellation_closes_an_inflight_mutating_iteration_element() {
-    let (out, panic) = run_vm(include_str!(
+    let (out, panic) = vm_output(include_str!(
         "fixtures/embedded/programs/resources/cancellation_closes_an_inflight_mutating_iteration_element-01.wzi"
     ));
     assert_eq!(out, "closed renamed\nclosed second\n");
@@ -2118,7 +2107,7 @@ fn a_call_depth_panic_closes_transferred_arguments() {
     }
     .validate()
     .expect("the original regression budget is supported");
-    let (out, panic) = run_both_with_profile(
+    let (out, panic) = both_outputs_with_profile(
         include_str!(
             "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-01.wzi"
         ),
@@ -2130,7 +2119,7 @@ fn a_call_depth_panic_closes_transferred_arguments() {
         "{panic}"
     );
 
-    let (out, panic) = run_both_with_profile(
+    let (out, panic) = both_outputs_with_profile(
         include_str!(
             "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-02.wzi"
         ),
@@ -2142,7 +2131,7 @@ fn a_call_depth_panic_closes_transferred_arguments() {
         "{panic}"
     );
 
-    let (out, panic) = run_both_with_profile(
+    let (out, panic) = both_outputs_with_profile(
         include_str!(
             "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-03.wzi"
         ),
@@ -2165,7 +2154,7 @@ fn a_json_codec_at_the_call_depth_limit_closes_what_its_caller_held() {
     }
     .validate()
     .expect("a supported call-depth budget");
-    let (out, panic) = run_both_with_profile(
+    let (out, panic) = both_outputs_with_profile(
         include_str!(
             "fixtures/embedded/programs/resources/a_json_codec_at_the_call_depth_limit_closes_what_its_caller_held-01.wzi"
         ),
@@ -2183,7 +2172,7 @@ fn a_json_codec_at_the_call_depth_limit_closes_what_its_caller_held() {
 
 #[test]
 fn a_trapping_store_closes_what_it_leaves() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_trapping_store_closes_what_it_leaves-01.wzi"
     ));
     assert_eq!(out, "closed held\n");
@@ -2192,7 +2181,7 @@ fn a_trapping_store_closes_what_it_leaves() {
 
 #[test]
 fn a_trapping_inout_builtin_closes_what_it_took() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_trapping_inout_builtin_closes_what_it_took-01.wzi"
     ));
     assert_eq!(out, "closed second\nclosed first\nclosed guard\n");
@@ -2201,7 +2190,7 @@ fn a_trapping_inout_builtin_closes_what_it_took() {
 
 #[test]
 fn a_trapping_value_builtin_closes_linear_arguments() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_trapping_value_builtin_closes_linear_arguments-01.wzi"
     ));
     assert_eq!(out, "closed direct\n");
@@ -2270,14 +2259,14 @@ fn value_builtin_cleanup_requires_its_effect() {
 
 #[test]
 fn value_builtin_cleanup_preserves_primary_and_pending_result() {
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/value_builtin_cleanup_preserves_primary_and_pending_result-01.wzi"
     ));
     assert_eq!(out, "closing error\n");
     assert!(panic.starts_with("panic: unwrap on Err"), "{panic}");
     assert!(panic.contains("suppressed panic: close failed"), "{panic}");
 
-    let (out, panic) = run_both(include_str!(
+    let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/value_builtin_cleanup_preserves_primary_and_pending_result-02.wzi"
     ));
     assert_eq!(out, "closing fallback\nclosing chosen\n");
@@ -2354,7 +2343,7 @@ fn generic_calls_close_resource_lists_once() {
         ),
     ] {
         assert!(copy_calls(source) > 0);
-        let (out, panic) = run_both(source);
+        let (out, panic) = both_outputs(source);
         assert_eq!(out, expected);
         assert!(panic.starts_with("panic: too many"), "{panic}");
     }
@@ -2390,7 +2379,7 @@ fn generic_calls_close_resource_lists_once() {
         ),
     ] {
         assert!(copy_calls(source) > 0);
-        let (out, panic) = run_both_with_profile(source, Some(profile));
+        let (out, panic) = both_outputs_with_profile(source, Some(profile));
         assert_eq!(out, expected);
         assert!(
             panic.contains("resource limit reached: guest-call-depth (limit 4000, attempted 4001)"),
@@ -2410,7 +2399,7 @@ fn cancellation_closes_resources_around_a_copy_frame() {
         ),
     ] {
         assert!(copy_calls(source) > 0);
-        let (out, panic) = run_vm(source);
+        let (out, panic) = vm_output(source);
         assert_eq!(out, "closed held second\nclosed held first\n");
         assert!(panic.starts_with("panic: child failed\n"), "{panic}");
     }
@@ -2433,10 +2422,10 @@ fn copy_instantiations_share_their_list_through_generic_calls() {
         for (name, read) in [
             (
                 "allocations",
-                (|c| c.allocations) as fn(&wizc::memory::RuntimeCounters) -> u64,
+                (|counters| counters.allocations) as fn(&wizc::memory::RuntimeCounters) -> u64,
             ),
-            ("retains", |c| c.retains),
-            ("releases", |c| c.releases),
+            ("retains", |counters| counters.retains),
+            ("releases", |counters| counters.releases),
         ] {
             let [small, medium, large] = counters.each_ref().map(read);
             assert_eq!(

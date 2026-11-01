@@ -8,28 +8,39 @@ use wizc::project::{self, ModuleData};
 use wizc::vm;
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
+    modules.iter().map(|module| module.unit()).collect()
+}
+
+fn modules(source: String) -> Vec<ModuleData> {
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap()
+}
+
+fn main_module(source: &str) -> Vec<(String, String)> {
+    vec![("main".to_string(), source.to_string())]
 }
 
 /// The (output, panic) pairs of one program on both backends.
 fn both(sources: Vec<(String, String)>, args: Vec<String>) -> ((String, String), (String, String)) {
-    run(sources, args, true)
+    outcomes(sources, args, true)
 }
 
 /// The VM alone, for a property only the VM has.
 fn only_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (String, String) {
-    run(sources, args, false).1
+    outcomes(sources, args, false).1
 }
 
-fn run(
+fn outcomes(
     sources: Vec<(String, String)>,
     args: Vec<String>,
     walk: bool,
 ) -> ((String, String), (String, String)) {
-    run_with_profile(sources, args, walk, None)
+    outcomes_with_profile(sources, args, walk, None)
 }
 
-fn run_with_profile(
+fn outcomes_with_profile(
     sources: Vec<(String, String)>,
     args: Vec<String>,
     walk: bool,
@@ -132,20 +143,14 @@ fn recorded_depth_profile() -> wizc::execution::ExecutionProfile {
     .expect("the original regression budget is supported")
 }
 
-fn on_vm(label: &str, source: &str) -> String {
-    let compiled = only_vm(
-        vec![("main".to_string(), source.to_string())],
-        vec!["main".to_string()],
-    );
+fn vm_output(label: &str, source: &str) -> String {
+    let compiled = only_vm(main_module(source), vec!["main".to_string()]);
     assert!(compiled.1.is_empty(), "{label} panicked:\n{}", compiled.1);
     compiled.0
 }
 
 fn agree(label: &str, source: &str) -> String {
-    let (walked, compiled) = both(
-        vec![("main".to_string(), source.to_string())],
-        vec!["main".to_string()],
-    );
+    let (walked, compiled) = both(main_module(source), vec!["main".to_string()]);
     assert_eq!(
         walked.0, compiled.0,
         "{label}: output diverged\n--- tree-walker\n{}\n--- vm\n{}",
@@ -160,10 +165,7 @@ fn agree(label: &str, source: &str) -> String {
 }
 
 fn agree_ok(label: &str, source: &str) -> String {
-    let (walked, compiled) = both(
-        vec![("main".to_string(), source.to_string())],
-        vec!["main".to_string()],
-    );
+    let (walked, compiled) = both(main_module(source), vec!["main".to_string()]);
     assert_eq!(walked, compiled, "{label}: backends diverged");
     assert!(
         walked.1.is_empty(),
@@ -195,10 +197,7 @@ fn native_run_mode(
     complete: bool,
     count_memory: bool,
 ) -> ((String, String), wizc::memory::RuntimeCounters) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source.to_string());
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
@@ -276,10 +275,7 @@ fn native_run_mode(
 fn vm_run_counted(source: &str) -> ((String, String), wizc::memory::RuntimeCounters) {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source).unwrap(),
-        ])
-        .unwrap();
+        let modules = modules(source);
         let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked
@@ -335,7 +331,7 @@ fn corpus(version: &str) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("corpus directory")
         .map(|entry| entry.expect("entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     paths.sort();
     paths
@@ -348,7 +344,7 @@ fn native_scalar_calls_agree_with_the_vm() {
         include_str!("fixtures/embedded/programs/vm/native_scalar_calls_agree_with_the_vm-01.wzi");
     assert_eq!(
         native_call(source, "add"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new(),)
+        only_vm(main_module(source), Vec::new(),)
     );
 }
 
@@ -458,7 +454,7 @@ fn native_returns_publish_inout_writebacks() {
         "fixtures/embedded/programs/vm/native_returns_publish_inout_writebacks-01.wzi"
     );
     let native = native_call(source, "bump");
-    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    let vm = only_vm(main_module(source), Vec::new());
     assert_eq!(native, vm);
     assert_eq!(native.0, "0\n");
     assert!(native.1.starts_with("panic: division by zero\n"));
@@ -471,7 +467,7 @@ fn native_taken_places_keep_their_writeback_roots() {
         "fixtures/embedded/programs/vm/native_taken_places_keep_their_writeback_roots-01.wzi"
     );
     let native = native_call(source, "twice");
-    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    let vm = only_vm(main_module(source), Vec::new());
     assert_eq!(native, vm);
     assert_eq!(native, ("3\n".to_string(), String::new()));
 }
@@ -484,7 +480,7 @@ fn native_nested_enum_matches_preserve_scalar_payloads() {
     );
     assert_eq!(
         native_call(source, "twice"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -495,7 +491,7 @@ fn native_enum_match_results_reach_typed_builtins() {
         "fixtures/embedded/programs/vm/native_enum_match_results_reach_typed_builtins-01.wzi"
     );
     let native = native_call(source, "twice");
-    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    let vm = only_vm(main_module(source), Vec::new());
     assert_eq!(native, vm);
     assert_eq!(native, ("100\n".to_string(), String::new()));
 }
@@ -506,10 +502,7 @@ fn native_mutating_iteration_stays_on_the_hot_tier() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_mutating_iteration_stays_on_the_hot_tier-01.wzi"
     );
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source.to_string());
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
@@ -529,7 +522,7 @@ fn native_mutating_iteration_stays_on_the_hot_tier() {
     assert_eq!(native.require_native_hot_paths(&program, main), Ok(()));
     assert_eq!(
         native_regions(source, "main"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -589,7 +582,7 @@ fn native_direct_tree_calls_guard_vm_imported_aggregates() {
     );
     assert_eq!(
         native_regions(source, "main"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -601,7 +594,7 @@ fn native_direct_helper_fallback_preserves_scheduler_fuel() {
     );
     assert_eq!(
         native_regions(source, "worker"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -611,10 +604,7 @@ fn native_tree_arenas_are_isolated_and_reused_across_vms() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_recursive_aggregate_calls_match_vm_and_counters-01.wzi"
     );
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source.to_string());
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
@@ -692,7 +682,7 @@ fn native_recursive_calls_preserve_scheduler_turns() {
     );
     assert_eq!(
         native_call(source, "fib"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -704,7 +694,7 @@ fn native_recursive_calls_continue_through_heap_frames() {
     );
     assert_eq!(
         native_call(source, "descend"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -727,7 +717,7 @@ fn native_loop_carried_indexes_keep_runtime_bounds() {
         "fixtures/embedded/programs/vm/native_loop_carried_indexes_keep_runtime_bounds-01.wzi"
     );
     let native = native_regions(source, "main");
-    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    let vm = only_vm(main_module(source), Vec::new());
     assert_eq!(native, vm);
     assert!(native.0.is_empty());
     assert!(native.1.contains("index 1 is out of bounds (length 1)"));
@@ -790,7 +780,7 @@ fn native_region_traps_keep_the_vm_site_and_stack() {
     );
     assert_eq!(
         native_regions(source, "main"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -801,7 +791,7 @@ fn native_region_traps_close_vm_owned_resources() {
         "fixtures/embedded/programs/vm/native_region_traps_close_vm_owned_resources-01.wzi"
     );
     let native = native_regions(source, "crash");
-    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    let vm = only_vm(main_module(source), Vec::new());
     assert_eq!(native, vm);
     assert_eq!(native.0, "closed 7\n");
     assert!(native.1.starts_with("panic: division by zero\n"));
@@ -815,7 +805,7 @@ fn native_regions_preserve_scheduler_turns_across_vm_exits() {
     );
     assert_eq!(
         native_regions(source, "spin"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -826,7 +816,7 @@ fn native_float_calls_agree_with_the_vm() {
         include_str!("fixtures/embedded/programs/vm/native_float_calls_agree_with_the_vm-01.wzi");
     assert_eq!(
         native_call(source, "half"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new(),)
+        only_vm(main_module(source), Vec::new(),)
     );
 }
 
@@ -838,7 +828,7 @@ fn native_scalar_traps_keep_the_vm_site_and_stack() {
     );
     assert_eq!(
         native_call(source, "overflow"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new(),)
+        only_vm(main_module(source), Vec::new(),)
     );
 }
 
@@ -983,7 +973,7 @@ fn native_scalar_loops_resume_and_agree_with_the_vm() {
     );
     assert_eq!(
         native_call(source, "sum"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -995,7 +985,7 @@ fn native_traps_after_resumption_keep_the_vm_site_and_stack() {
     );
     assert_eq!(
         native_call(source, "overflow_after"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -1007,7 +997,7 @@ fn native_scalar_loops_preserve_scheduler_turns() {
     );
     assert_eq!(
         native_call(source, "sum"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -1019,7 +1009,7 @@ fn native_scalar_loops_deliver_pending_scope_failures() {
     );
     assert_eq!(
         native_call(source, "sum"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -1031,7 +1021,7 @@ fn cancellation_unwinds_a_suspended_native_scalar_loop() {
     );
     assert_eq!(
         native_call(source, "sum"),
-        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+        only_vm(main_module(source), Vec::new())
     );
 }
 
@@ -1042,7 +1032,7 @@ fn cancellation_closes_a_resource_held_across_a_native_loop() {
         "fixtures/embedded/programs/vm/cancellation_closes_a_resource_held_across_a_native_loop-01.wzi"
     );
     let native = native_regions(source, "spin");
-    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    let vm = only_vm(main_module(source), Vec::new());
     assert_eq!(native, vm);
     assert_eq!(native.0, "closed 9\n");
     assert!(native.1.starts_with("panic: child failed\n"));
@@ -1053,7 +1043,7 @@ fn cancellation_at_a_loop_checkpoint_closes_vm_owned_resources() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/cancellation_closes_a_resource_held_across_a_native_loop-01.wzi"
     );
-    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    let vm = only_vm(main_module(source), Vec::new());
     assert_eq!(vm.0, "closed 9\n");
     assert!(vm.1.starts_with("panic: child failed\n"));
 }
@@ -1122,10 +1112,7 @@ fn bitwise_int_agrees() {
             64,
         ),
     ] {
-        let (walked, compiled) = both(
-            vec![("main".to_string(), source.to_string())],
-            vec!["main.wzi".to_string()],
-        );
+        let (walked, compiled) = both(main_module(source), vec!["main.wzi".to_string()]);
         assert_eq!(walked, compiled);
         assert!(
             walked
@@ -1141,10 +1128,7 @@ fn jumps_in_expression_positions_never_lower_to_missing() {
         include_str!("fixtures/embedded/programs/vm/empty_match_arm_agrees-01.wzi"),
         include_str!("fixtures/embedded/programs/vm/break_in_or_else_agrees-01.wzi"),
     ] {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-        ])
-        .unwrap();
+        let modules = modules(source.to_string());
         let checked = project::check_modules(&modules, 0).unwrap();
         assert!(checked.module_tables()[0].diagnostics.is_empty());
         let units = units(&modules);
@@ -1270,10 +1254,12 @@ fn every_test_block_agrees() {
             if walked.iter().any(|test| {
                 test.failure
                     .as_deref()
-                    .is_some_and(|f| f.contains(interp::VM_ONLY))
+                    .is_some_and(|failure| failure.contains(interp::VM_ONLY))
             }) {
-                let vm_failures: Vec<&interp::TestRun> =
-                    compiled.iter().filter(|t| t.failure.is_some()).collect();
+                let vm_failures: Vec<&interp::TestRun> = compiled
+                    .iter()
+                    .filter(|test| test.failure.is_some())
+                    .collect();
                 assert!(
                     vm_failures.is_empty(),
                     "{}: VM test failures {vm_failures:?}",
@@ -1364,10 +1350,7 @@ fn two_phase_calls_agree() {
             "panic: index 1 is out of bounds (length 1)",
         ),
     ] {
-        let (walked, compiled) = both(
-            vec![("main".to_string(), source.to_string())],
-            vec!["main".to_string()],
-        );
+        let (walked, compiled) = both(main_module(source), vec!["main".to_string()]);
         assert_eq!(walked, compiled, "{label}");
         assert_eq!(walked.0, printed, "{label}");
         assert!(walked.1.starts_with(failure), "{label}: {}", walked.1);
@@ -1682,10 +1665,7 @@ fn code_point_needs_exactly_one_character() {
             0,
         ),
     ] {
-        let (walked, compiled) = both(
-            vec![("main".to_string(), source.to_string())],
-            vec!["main.wzi".to_string()],
-        );
+        let (walked, compiled) = both(main_module(source), vec!["main.wzi".to_string()]);
         assert_eq!(walked, compiled);
         assert!(
             walked.1.starts_with(&format!(
@@ -1736,7 +1716,7 @@ fn checked_integer_arithmetic_matches_64_bit_boundary_operations() {
     let mut expected = String::new();
 
     for (index, (_, literal)) in values.iter().enumerate() {
-        writeln!(statements, "    let n{index} = {literal}").expect("String writes cannot fail");
+        writeln!(statements, "    let n{index} = {literal}").expect("a write to a String");
     }
     for (left_index, (left, _)) in values.iter().enumerate() {
         for (right_index, (right, _)) in values.iter().enumerate() {
@@ -1744,7 +1724,7 @@ fn checked_integer_arithmetic_matches_64_bit_boundary_operations() {
                 statements,
                 "    print(\"{{n{left_index}.checked_add(n{right_index})}} {{n{left_index}.checked_sub(n{right_index})}} {{n{left_index}.checked_mul(n{right_index})}} {{n{left_index}.checked_div(n{right_index})}} {{n{left_index}.checked_rem(n{right_index})}}\")"
             )
-            .expect("String writes cannot fail");
+            .expect("a write to a String");
             writeln!(
                 expected,
                 "{:?} {:?} {:?} {:?} {:?}",
@@ -1754,7 +1734,7 @@ fn checked_integer_arithmetic_matches_64_bit_boundary_operations() {
                 left.checked_div(*right),
                 (*right != 0).then(|| left.wrapping_rem(*right)),
             )
-            .expect("String writes cannot fail");
+            .expect("a write to a String");
         }
     }
     for (value_index, (value, _)) in values.iter().enumerate() {
@@ -1762,21 +1742,21 @@ fn checked_integer_arithmetic_matches_64_bit_boundary_operations() {
             statements,
             "    print(\"{{n{value_index}.checked_neg()}} {{n{value_index}.checked_abs()}}\")"
         )
-        .expect("String writes cannot fail");
+        .expect("a write to a String");
         writeln!(
             expected,
             "{:?} {:?}",
             value.checked_neg(),
             value.checked_abs()
         )
-        .expect("String writes cannot fail");
+        .expect("a write to a String");
 
         for count in counts {
             writeln!(
                 statements,
                 "    print(\"{{n{value_index}.checked_shl({count})}} {{n{value_index}.checked_shr({count})}}\")"
             )
-            .expect("String writes cannot fail");
+            .expect("a write to a String");
             let shift = u32::try_from(count).ok().filter(|count| *count < i64::BITS);
             writeln!(
                 expected,
@@ -1784,7 +1764,7 @@ fn checked_integer_arithmetic_matches_64_bit_boundary_operations() {
                 shift.map(|shift| (*value as u64).wrapping_shl(shift) as i64),
                 shift.map(|shift| *value >> shift),
             )
-            .expect("String writes cannot fail");
+            .expect("a write to a String");
         }
     }
     let source = include_str!(
@@ -1872,10 +1852,7 @@ fn string_range_failures_agree() {
             "slice 1..=0 is out of bounds (length 2)",
         ),
     ] {
-        let (walked, compiled) = both(
-            vec![("main".to_string(), source.to_string())],
-            vec!["main.wzi".to_string()],
-        );
+        let (walked, compiled) = both(main_module(source), vec!["main.wzi".to_string()]);
         assert_eq!(walked, compiled, "{label}: backend divergence");
         assert!(walked.1.contains(message), "{label}: {walked:?}");
     }
@@ -1965,10 +1942,7 @@ fn traps_agree_including_their_stacks() {
             include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-07.wzi"),
         ),
     ] {
-        let (walked, compiled) = both(
-            vec![("main".to_string(), source.to_string())],
-            vec!["main".to_string()],
-        );
+        let (walked, compiled) = both(main_module(source), vec!["main".to_string()]);
         assert!(!walked.1.is_empty(), "{label}: expected a panic");
         assert_eq!(walked.0, compiled.0, "{label}: output before the trap");
         assert_eq!(walked.1, compiled.1, "{label}: panic report");
@@ -2168,12 +2142,8 @@ fn audited_divergences_stay_fixed() {
     for (label, source) in cases {
         let profile =
             (label == "call depth is one limit with one message").then(recorded_depth_profile);
-        let (walked, compiled) = run_with_profile(
-            vec![("main".to_string(), source.to_string())],
-            vec!["main".to_string()],
-            true,
-            profile,
-        );
+        let (walked, compiled) =
+            outcomes_with_profile(main_module(source), vec!["main".to_string()], true, profile);
         assert_eq!(
             walked.0, compiled.0,
             "{label}: output diverged\n--- tree-walker\n{}\n--- vm\n{}",
@@ -2219,7 +2189,7 @@ fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
 fn accumulation_is_linear() {
     // Quick when `inout` accumulation is linear and far too slow when each `push` copies the list.
     // VM only: ownership threading is an IR-level optimisation the tree walker lacks ([docs/design/memory.md]).
-    let out = on_vm(
+    let out = vm_output(
         "accumulation",
         include_str!("fixtures/embedded/programs/vm/accumulation_is_linear-01.wzi"),
     );
@@ -2266,7 +2236,7 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
 #[test]
 fn a_runaway_stack_trace_counts_its_middle() {
     // Both backends print the same elided trace of thousands of identical frames.
-    let (walked, compiled) = run_with_profile(
+    let (walked, compiled) = outcomes_with_profile(
         vec![(
             "main".to_string(),
             include_str!(
@@ -2333,10 +2303,7 @@ fn a_deeply_nested_value_can_be_compared_and_printed() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/a_deeply_nested_value_can_be_compared_and_printed-01.wzi"
     );
-    let (walked, vm) = both(
-        vec![("main".to_string(), source.to_string())],
-        vec!["main.wzi".to_string()],
-    );
+    let (walked, vm) = both(main_module(source), vec!["main.wzi".to_string()]);
     assert_eq!(
         walked.0, "true false\ntrue\n750013\n",
         "tree-walker: {walked:?}"
@@ -2350,10 +2317,7 @@ fn an_inclusive_range_reaches_its_last_element() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/an_inclusive_range_reaches_its_last_element-01.wzi"
     );
-    let (walked, vm) = both(
-        vec![("main".to_string(), source.to_string())],
-        vec!["main.wzi".to_string()],
-    );
+    let (walked, vm) = both(main_module(source), vec!["main.wzi".to_string()]);
     assert_eq!(walked.0, "3 1 6 0 3 5\n[20, 30] [20]\n", "{walked:?}");
     assert_eq!(walked.1, "", "it panicked: {}", walked.1);
     assert_eq!(vm, walked, "the backends disagree");
@@ -2392,20 +2356,14 @@ fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/an_empty_range_is_empty_and_a_backwards_slice_is_not-01.wzi"
     );
-    let (walked, vm) = both(
-        vec![("main".to_string(), source.to_string())],
-        vec!["main.wzi".to_string()],
-    );
+    let (walked, vm) = both(main_module(source), vec!["main.wzi".to_string()]);
     assert_eq!(walked.0, "1 [] []\n", "{walked:?}");
     assert_eq!(vm, walked, "the backends disagree");
 
     let backwards = include_str!(
         "fixtures/embedded/programs/vm/an_empty_range_is_empty_and_a_backwards_slice_is_not-02.wzi"
     );
-    let (walked, vm) = both(
-        vec![("main".to_string(), backwards.to_string())],
-        vec!["main.wzi".to_string()],
-    );
+    let (walked, vm) = both(main_module(backwards), vec!["main.wzi".to_string()]);
     assert!(
         walked.1.contains("slice 3..1 is out of bounds"),
         "{walked:?}"
@@ -2454,10 +2412,7 @@ fn showing_both_sides_evaluates_neither_twice() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/showing_both_sides_evaluates_neither_twice-01.wzi"
     );
-    let (walked, vm) = both(
-        vec![("main".to_string(), source.to_string())],
-        vec!["main.wzi".to_string()],
-    );
+    let (walked, vm) = both(main_module(source), vec!["main.wzi".to_string()]);
     assert!(
         walked.1.starts_with("panic: assertion failed: 1 == 11"),
         "{walked:?}"

@@ -250,7 +250,9 @@ fn every_subtracted_plan_has_an_owner() {
             let owners: Vec<_> = bullet
                 .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
                 .filter_map(|word| word.strip_prefix(owner))
-                .filter(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+                .filter(|number| {
+                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                })
                 .collect();
             assert!(
                 !owners.is_empty(),
@@ -282,7 +284,7 @@ fn every_owner_decision_has_one_current_record() {
         root.join("docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md"),
     )
     .expect("constitutional decision");
-    let expected: BTreeSet<_> = (1..=18).map(|n| format!("D{n:02}")).collect();
+    let expected: BTreeSet<_> = (1..=18).map(|number| format!("D{number:02}")).collect();
 
     for (name, text) in [("godfile", godfile), ("constitution", constitution)] {
         let ids: Vec<_> = text
@@ -478,7 +480,7 @@ fn the_prior_security_audit_has_a_complete_ledger() {
         .lines()
         .filter(|line| line.starts_with("| F-"))
         .collect();
-    let expected: BTreeSet<_> = (1..=17).map(|n| format!("F-{n:02}")).collect();
+    let expected: BTreeSet<_> = (1..=17).map(|number| format!("F-{number:02}")).collect();
     let actual: BTreeSet<_> = rows
         .iter()
         .filter_map(|line| line.split('|').nth(1))

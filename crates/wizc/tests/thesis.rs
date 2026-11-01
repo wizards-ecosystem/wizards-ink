@@ -28,7 +28,7 @@ fn read_path(path: &Path) -> String {
 /// Every page a reader reaches without the evidence trail; staged site copies are generated from these.
 fn public_surfaces() -> Vec<PathBuf> {
     let root = root();
-    let mut out = vec![
+    let mut surfaces = vec![
         root.join("README.md"),
         root.join("STATUS.md"),
         root.join("ROADMAP.md"),
@@ -53,12 +53,12 @@ fn public_surfaces() -> Vec<PathBuf> {
             if path.is_dir() {
                 stack.push(path);
             } else if path.extension().is_some_and(|extension| extension == "md") {
-                out.push(path);
+                surfaces.push(path);
             }
         }
     }
-    out.sort();
-    out
+    surfaces.sort();
+    surfaces
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn the_status_milestone_row_agrees_with_the_program_map() {
         let fields: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
         let milestone = fields[0]
             .strip_prefix('M')
-            .is_some_and(|rest| rest.len() == 1 && rest.bytes().all(|b| b.is_ascii_digit()));
+            .is_some_and(|rest| rest.len() == 1 && rest.bytes().all(|byte| byte.is_ascii_digit()));
         if !milestone {
             continue;
         }

@@ -39,7 +39,7 @@ fn codes_in_modules(modules: Vec<project::ModuleData>, entry: usize) -> Vec<&'st
         .unwrap()
         .module_tables()
         .iter()
-        .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect()
 }
 
@@ -56,7 +56,7 @@ fn rejects(source: &str, code: &str) {
     );
 }
 
-fn run(source: &str) -> String {
+fn output(source: &str) -> String {
     std::thread::spawn({
         let source = source.to_string();
         move || {
@@ -68,17 +68,17 @@ fn run(source: &str) -> String {
             for table in checked.module_tables() {
                 assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
             }
-            let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
-            let mut out = Vec::new();
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let mut output = Vec::new();
             wizc::interp::run_main(
                 &checked,
                 &units,
                 vec!["main".into()],
                 wizc::interp::eval::TEST_SEED,
-                &mut out,
+                &mut output,
             )
             .expect("runs");
-            String::from_utf8(out).expect("utf-8")
+            String::from_utf8(output).expect("utf-8")
         }
     })
     .join()
@@ -97,12 +97,12 @@ fn group(main: &str, modules: &[(&str, &str)]) -> Vec<project::ModuleData> {
 }
 
 /// The one answer `main` gives on the tree walker, the VM, and the VM with its native tier.
-fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
-    run_attributed(main, modules).0
+fn agreed_output(main: &str, modules: &[(&str, &str)]) -> String {
+    attributed_output(main, modules).0
 }
 
 /// `run_everywhere`, with the transitions the native tier's run counted.
-fn run_attributed(
+fn attributed_output(
     main: &str,
     modules: &[(&str, &str)],
 ) -> (String, wizc::native::NativeTransitions) {
@@ -332,8 +332,8 @@ fn messages(source: &str) -> Vec<String> {
     project::check_modules(&modules, 0).unwrap().module_tables()[0]
         .diagnostics
         .iter()
-        .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
-        .map(|d| format!("{}: {}", d.code, d.message))
+        .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
+        .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
         .collect()
 }
 
@@ -416,20 +416,20 @@ fn ordering_covers_every_structural_type() {
 #[test]
 fn sort_needs_an_order_and_gets_one() {
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/sort_needs_an_order_and_gets_one-01.wzi"
         )),
         "[1, 2, 3]\n"
     );
     // Structs sort field by field, enums by variant then payload.
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/sort_needs_an_order_and_gets_one-02.wzi"
         )),
         "[P(x: 1, y: 2), P(x: 1, y: 9), P(x: 2, y: 1)]\n"
     );
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/sort_needs_an_order_and_gets_one-03.wzi"
         )),
         "[Some(1), Some(2), None]\n"
@@ -444,7 +444,7 @@ fn sort_needs_an_order_and_gets_one() {
 #[test]
 fn floats_sort_stably_by_numeric_order() {
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/floats_sort_stably_by_numeric_order-01.wzi"
         )),
         "[-1.0, 0.0, -0.0, 1.0]\n"
@@ -465,19 +465,19 @@ fn desc_traits_follow_the_payload() {
 #[test]
 fn any_hashable_type_is_a_map_key() {
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/any_hashable_type_is_a_map_key-01.wzi"
         )),
         "6\n"
     );
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/any_hashable_type_is_a_map_key-02.wzi"
         )),
         "here\n"
     );
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/any_hashable_type_is_a_map_key-03.wzi"
         )),
         "7\n"
@@ -515,7 +515,7 @@ fn a_generic_key_needs_a_hash_bound() {
 #[test]
 fn map_keys_ignore_insertion_order() {
     assert_eq!(
-        run(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/traits/map_keys_ignore_insertion_order-01.wzi"
         )),
         "same\n"
@@ -752,7 +752,7 @@ fn the_formatter_programs_check_and_run() {
         "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi"
     ));
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
             ),
@@ -766,7 +766,7 @@ fn the_formatter_programs_check_and_run() {
 #[test]
 fn a_conformance_lives_with_the_type_or_the_interface() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_conformance_lives_with_the_type_or_the_interface-01.wzi"
             ),
@@ -786,7 +786,7 @@ fn a_conformance_lives_with_the_type_or_the_interface() {
 #[test]
 fn a_serializer_and_decoder_conform_explicitly() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
             ),
@@ -804,7 +804,7 @@ fn a_serializer_and_decoder_conform_explicitly() {
     );
     // The derived codecs answer the same program through `std.json`, keeping each optional layer apart ([ADR-0159]).
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-03.wzi"
             ),
@@ -826,7 +826,7 @@ fn a_serializer_and_decoder_conform_explicitly() {
 /// [ADR-0159]: compares a derived codec's output with a handwritten document, then reads it back to the same value.
 #[test]
 fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
-    let out = run_everywhere(
+    let out = agreed_output(
         include_str!("fixtures/embedded/programs/json/derived_codecs_write_one_encoding-01.wzi"),
         &[],
     );
@@ -853,7 +853,7 @@ fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
 /// A path for a value, a line and column for malformed text; unknown fields are ignored, a missing optional is `None`.
 #[test]
 fn a_document_that_does_not_fit_is_refused_at_its_path() {
-    let out = run_everywhere(
+    let out = agreed_output(
         include_str!("fixtures/embedded/programs/json/derived_codecs_read_with_paths-01.wzi"),
         &[],
     );
@@ -1075,7 +1075,7 @@ fn a_program_without_std_json_derives_nothing() {
 #[test]
 fn a_logger_sink_keeps_its_authority_ceiling() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_logger_sink_keeps_its_authority_ceiling-01.wzi"
             ),
@@ -1097,7 +1097,7 @@ fn a_logger_sink_keeps_its_authority_ceiling() {
 #[test]
 fn a_database_driver_is_swapped_by_conformance() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_database_driver_is_swapped_by_conformance-01.wzi"
             ),
@@ -1127,7 +1127,7 @@ fn an_iterator_is_a_conformance_not_a_privilege() {
         ),
     ] {
         assert_eq!(
-            run_everywhere(source, &[]),
+            agreed_output(source, &[]),
             "10 0\niterators are conformances 0\n"
         );
     }
@@ -1145,7 +1145,7 @@ fn an_iterator_is_a_conformance_not_a_privilege() {
 #[test]
 fn an_error_converts_through_the_prelude_interface() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi"
             ),
@@ -1163,7 +1163,7 @@ fn an_error_converts_through_the_prelude_interface() {
         "`ConvertsTo.convert` has no `uses` clause, so it admits none",
     );
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-03.wzi"
             ),
@@ -1177,7 +1177,7 @@ fn an_error_converts_through_the_prelude_interface() {
 #[test]
 fn a_try_converts_across_modules_and_import_aliases() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi"
             ),
@@ -1236,7 +1236,7 @@ fn a_try_converts_across_modules_and_import_aliases() {
 #[test]
 fn http_middleware_composes_through_an_interface() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/http_middleware_composes_through_an_interface-01.wzi"
             ),
@@ -1258,7 +1258,7 @@ fn http_middleware_composes_through_an_interface() {
 #[test]
 fn a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it-01.wzi"
             ),
@@ -1275,7 +1275,7 @@ fn a_mock_conforms_beside_the_real_implementation() {
         "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
     );
     assert_eq!(
-        run_everywhere(source, &[]),
+        agreed_output(source, &[]),
         "smtp mail.example: ada: welcome\n1 sent\n2 recorded\nada: welcome; lin: welcome\n"
     );
     tests_pass_everywhere(source);
@@ -1296,7 +1296,7 @@ fn a_mock_conforms_beside_the_real_implementation() {
 #[test]
 fn a_conditional_generic_conformance_needs_its_bound() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
             ),
@@ -1318,7 +1318,7 @@ fn a_conditional_generic_conformance_needs_its_bound() {
 #[test]
 fn interface_crucibles_attribute_their_backends() {
     let counts = |source: &str, modules: &[(&str, &str)]| {
-        let (_, transitions) = run_attributed(source, modules);
+        let (_, transitions) = attributed_output(source, modules);
         (transitions.region_starts, transitions.vm_fallbacks)
     };
     for (name, found, expected) in [
@@ -1441,7 +1441,7 @@ fn interface_crucibles_attribute_their_backends() {
 #[test]
 fn an_interface_bound_dispatches_on_every_backend() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
             ),
@@ -1800,7 +1800,7 @@ fn the_vms_host_entry_refuses_a_function_with_an_interface_bound() {
 #[test]
 fn one_conformance_per_pair_per_package_graph() {
     assert_eq!(
-        run_everywhere(
+        agreed_output(
             include_str!(
                 "fixtures/embedded/programs/interfaces/one_conformance_per_pair_per_package_graph-01.wzi"
             ),

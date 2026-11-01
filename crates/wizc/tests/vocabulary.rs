@@ -169,7 +169,7 @@ fn identifiers_the_lexer_refuses_are_all_spelled_out() {
         .collect();
     // The lexer's table is private, so the check is that no unlisted candidate lexes as anything but an identifier.
     for word in CANDIDATES {
-        let is_listed = listed.iter().any(|w| w == word);
+        let is_listed = listed.iter().any(|listed_word| listed_word == word);
         let known = keyword(word).is_some();
         assert_eq!(
             known, is_listed,
