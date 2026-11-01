@@ -34,19 +34,13 @@ impl dyn Host + '_ {
             }
             B::BytesPush => {
                 let pushed = args[1].as_byte();
-                let Value::Bytes(mut bytes) = args.swap_remove(0) else {
-                    unreachable!("a checked Bytes argument")
-                };
+                let mut bytes = args.take_first_bytes();
                 bytes.extend(&[pushed]);
                 Ok((Value::unit(), Some(Value::Bytes(bytes))))
             }
             B::BytesConcat => {
-                let Value::Bytes(right) = args.pop().expect("an argument") else {
-                    unreachable!("a checked Bytes argument")
-                };
-                let Value::Bytes(mut left) = args.pop().expect("an argument") else {
-                    unreachable!("a checked Bytes argument")
-                };
+                let right = args.pop_bytes();
+                let mut left = args.pop_bytes();
                 left.extend(right.as_slice());
                 plain(Value::Bytes(left))
             }
@@ -64,9 +58,7 @@ impl dyn Host + '_ {
             }
             B::BytesNumber(Operation::Push, target, endian) => {
                 let encoded = encode(target, endian, bits(&args[1]));
-                let Value::Bytes(mut bytes) = args.swap_remove(0) else {
-                    unreachable!("a checked Bytes argument")
-                };
+                let mut bytes = args.take_first_bytes();
                 bytes.extend(&encoded);
                 Ok((Value::unit(), Some(Value::Bytes(bytes))))
             }
@@ -132,9 +124,7 @@ impl dyn Host + '_ {
             );
             return Err(self.panic_at(module, span, message));
         };
-        let Value::Bytes(mut bytes) = args.swap_remove(0) else {
-            unreachable!("a checked Bytes argument")
-        };
+        let mut bytes = args.take_first_bytes();
         bytes.as_mut_slice()[range].copy_from_slice(&encoded);
         Ok((Value::unit(), Some(Value::Bytes(bytes))))
     }

@@ -99,6 +99,7 @@ impl BuiltinArgs {
         self.values.swap_remove(index)
     }
 
+    #[inline(always)]
     fn int(&self, index: usize) -> i64 {
         let Value::Int(value) = self.values[index] else {
             unreachable!("a checked Int argument")
@@ -106,6 +107,7 @@ impl BuiltinArgs {
         value
     }
 
+    #[inline(always)]
     fn variant(&self, index: usize) -> u32 {
         let Value::Enum { variant, .. } = self.values[index] else {
             unreachable!("a checked enum argument")
@@ -113,6 +115,7 @@ impl BuiltinArgs {
         variant
     }
 
+    #[inline(always)]
     fn text(&self, index: usize) -> &WzString {
         let Value::Str(text) = &self.values[index] else {
             unreachable!("a checked Str argument")
@@ -120,6 +123,7 @@ impl BuiltinArgs {
         text
     }
 
+    #[inline(always)]
     fn bytes(&self, index: usize) -> &WzBytes {
         let Value::Bytes(bytes) = &self.values[index] else {
             unreachable!("a checked Bytes argument")
@@ -127,11 +131,116 @@ impl BuiltinArgs {
         bytes
     }
 
+    #[inline(always)]
     fn list(&self, index: usize) -> &WzList {
         let Value::List(items) = &self.values[index] else {
             unreachable!("a checked List argument")
         };
         items
+    }
+
+    #[inline(always)]
+    fn float(&self, index: usize) -> f64 {
+        let Value::Float(value) = self.values[index] else {
+            unreachable!("a checked Float argument")
+        };
+        value
+    }
+
+    #[inline(always)]
+    fn raw(&self, index: usize) -> RawFloat {
+        let Value::Raw(value) = self.values[index] else {
+            unreachable!("a checked Raw argument")
+        };
+        value
+    }
+
+    #[inline(always)]
+    fn map(&self, index: usize) -> &Heap<WzMap> {
+        let Value::Map(map) = &self.values[index] else {
+            unreachable!("a checked Map argument")
+        };
+        map
+    }
+
+    #[inline(always)]
+    fn set(&self, index: usize) -> &Heap<WzSet> {
+        let Value::Set(set) = &self.values[index] else {
+            unreachable!("a checked Set argument")
+        };
+        set
+    }
+
+    #[inline(always)]
+    fn deque(&self, index: usize) -> &Heap<VecDeque<Value>> {
+        let Value::Deque(deque) = &self.values[index] else {
+            unreachable!("a checked Deque argument")
+        };
+        deque
+    }
+
+    #[inline(always)]
+    fn heap(&self, index: usize) -> &Heap<Vec<Value>> {
+        let Value::Heap(items) = &self.values[index] else {
+            unreachable!("a checked Heap argument")
+        };
+        items
+    }
+
+    #[inline(always)]
+    fn pop_list(&mut self) -> WzList {
+        let Value::List(items) = self.pop().expect("an argument") else {
+            unreachable!("a checked List argument")
+        };
+        items
+    }
+
+    #[inline(always)]
+    fn pop_deque(&mut self) -> Heap<VecDeque<Value>> {
+        let Value::Deque(deque) = self.pop().expect("an argument") else {
+            unreachable!("a checked Deque argument")
+        };
+        deque
+    }
+
+    #[inline(always)]
+    fn pop_heap(&mut self) -> Heap<Vec<Value>> {
+        let Value::Heap(items) = self.pop().expect("an argument") else {
+            unreachable!("a checked Heap argument")
+        };
+        items
+    }
+
+    #[inline(always)]
+    fn pop_bytes(&mut self) -> WzBytes {
+        let Value::Bytes(bytes) = self.pop().expect("an argument") else {
+            unreachable!("a checked Bytes argument")
+        };
+        bytes
+    }
+
+    #[inline(always)]
+    fn take_first_list(&mut self) -> WzList {
+        let Value::List(items) = self.swap_remove(0) else {
+            unreachable!("a checked List argument")
+        };
+        items
+    }
+
+    #[inline(always)]
+    fn take_first_set(&mut self) -> Heap<WzSet> {
+        let Value::Set(set) = self.swap_remove(0) else {
+            unreachable!("a checked Set argument")
+        };
+        set
+    }
+
+    #[inline(always)]
+    fn take_first_bytes(&mut self) -> WzBytes {
+        let Value::Bytes(bytes) = self.swap_remove(0) else {
+            unreachable!("a checked Bytes argument")
+        };
+        bytes
     }
 
     fn retained(self, retain: &[bool]) -> Vec<OwnedValue> {
@@ -246,9 +355,7 @@ impl dyn Host + '_ {
                 Err(self.panic_at(module, span, text.to_string()))
             }
             B::Sqrt => {
-                let Value::Float(float) = args[0] else {
-                    unreachable!("a checked Float argument")
-                };
+                let float = args.float(0);
                 let value = checked_float(float.sqrt()).map_err(|()| {
                     self.panic_at(
                         module,
@@ -268,9 +375,7 @@ impl dyn Host + '_ {
                 }
             }
             B::AbsFloat => {
-                let Value::Float(float) = args[0] else {
-                    unreachable!("a checked Float argument")
-                };
+                let float = args.float(0);
                 plain(Value::Float(
                     checked_float(float.abs())
                         .expect("the absolute value of a finite Float is finite"),
@@ -288,64 +393,18 @@ impl dyn Host + '_ {
             }
             B::MinFloat | B::MaxFloat => {
                 // Only a strict difference selects, so an equal first argument keeps zero's sign.
-                let (Value::Float(left), Value::Float(right)) = (&args[0], &args[1]) else {
-                    unreachable!("checked Float and Float arguments")
-                };
+                let (left, right) = (args.float(0), args.float(1));
                 let value = match (kind, compare_values(self.world().desc, &args[0], &args[1])) {
-                    (B::MinFloat, Ordering::Greater) | (B::MaxFloat, Ordering::Less) => *right,
-                    _ => *left,
+                    (B::MinFloat, Ordering::Greater) | (B::MaxFloat, Ordering::Less) => right,
+                    _ => left,
                 };
                 plain(Value::Float(
                     checked_float(value).expect("min and max return one finite operand"),
                 ))
             }
-            B::Convert { to, checked } => {
-                let source = &args[0];
-                let answer = match (to, source) {
-                    (Target::Int(kind), Value::Float(float)) => {
-                        FixedInt::from_float(kind, *float).map(Value::integer)
-                    }
-                    (Target::Int(kind), _) => source
-                        .as_integer()
-                        .expect("an integer source")
-                        .convert(kind)
-                        .map(Value::integer),
-                    (Target::Float, Value::Raw(raw)) => raw.finite().map(Value::Float),
-                    (Target::Float, _) => Some(Value::Float(
-                        checked_float(source.as_integer().expect("an integer source").to_f64())
-                            .expect("every integer converts to a finite Float"),
-                    )),
-                    (Target::Raw(kind), Value::Float(float)) => {
-                        Some(Value::Raw(RawFloat::from_finite(kind, *float)))
-                    }
-                    (Target::Raw(kind), Value::Raw(raw)) => Some(Value::Raw(raw.convert(kind))),
-                    (Target::Raw(_), _) => unreachable!("only a float converts into a raw float"),
-                };
-                match (answer, checked) {
-                    (Some(value), false) => plain(value),
-                    (Some(value), true) => plain(self.some_value(value)),
-                    (None, true) => plain(self.builtin_none()),
-                    (None, false) => {
-                        let shown = match source {
-                            Value::Float(float) => format!("Float value {float}"),
-                            Value::Raw(raw) => format!("{} value {raw}", raw.kind().name()),
-                            _ => {
-                                let value = source.as_integer().expect("an integer source");
-                                format!("{} value {value}", value.kind().name())
-                            }
-                        };
-                        Err(self.panic_at(
-                            module,
-                            span,
-                            format!("{shown} does not fit in {}", to.name()),
-                        ))
-                    }
-                }
-            }
+            B::Convert { to, checked } => plain(self.convert(to, checked, &args[0], module, span)?),
             B::BitAnd | B::BitOr | B::BitXor => {
-                let (Value::Int(left), Value::Int(right)) = (&args[0], &args[1]) else {
-                    unreachable!("checked Int and Int arguments")
-                };
+                let (left, right) = (args.int(0), args.int(1));
                 let value = match kind {
                     B::BitAnd => left & right,
                     B::BitOr => left | right,
@@ -355,66 +414,16 @@ impl dyn Host + '_ {
                 plain(Value::Int(value))
             }
             B::BitNot => {
-                let Value::Int(value) = args[0] else {
-                    unreachable!("a checked Int argument")
-                };
+                let value = args.int(0);
                 plain(Value::Int(!value))
             }
-            B::Shl | B::Shr => {
-                let (Value::Int(value), Value::Int(count)) = (&args[0], &args[1]) else {
-                    unreachable!("checked Int and Int arguments")
-                };
-                let shift = u32::try_from(*count)
-                    .ok()
-                    .filter(|count| *count < i64::BITS)
-                    .ok_or_else(|| {
-                        self.panic_at(
-                            module,
-                            span,
-                            format!("shift count {count} is outside 0..63"),
-                        )
-                    })?;
-                let shifted = if kind == B::Shl {
-                    (*value as u64).wrapping_shl(shift) as i64
-                } else {
-                    *value >> shift
-                };
-                plain(Value::Int(shifted))
-            }
+            B::Shl | B::Shr => plain(self.shift(kind, args, module, span)?),
 
             B::Integer(family, op) => {
-                let left = args[0].as_integer().expect("an integer argument");
-                let (right, count) = match op {
-                    IntOp::Neg | IntOp::Abs => (None, None),
-                    IntOp::Shl | IntOp::Shr => {
-                        let Value::Int(count) = args[1] else {
-                            unreachable!("a shift count is an Int")
-                        };
-                        (None, Some(count))
-                    }
-                    _ => (
-                        Some(args[1].as_integer().expect("an integer argument")),
-                        None,
-                    ),
-                };
-                match op.apply(family, left, right, count) {
-                    Ok(Some(value)) if family == Family::Checked => {
-                        plain(self.some_value(Value::integer(value)))
-                    }
-                    Ok(Some(value)) => plain(Value::integer(value)),
-                    Ok(None) => plain(self.builtin_none()),
-                    Err(IntFault::DivideByZero) => {
-                        Err(self.panic_at(module, span, "division by zero"))
-                    }
-                    Err(IntFault::Overflow) => {
-                        unreachable!("only `/` can overflow, and it answers")
-                    }
-                }
+                plain(self.integer_operation(family, op, args, module, span)?)
             }
             B::ToBits => {
-                let Value::Raw(raw) = args[0] else {
-                    unreachable!("a checked Raw argument")
-                };
+                let raw = args.raw(0);
                 plain(Value::integer(raw.bits_value()))
             }
             B::FromBits => {
@@ -427,9 +436,7 @@ impl dyn Host + '_ {
                 plain(Value::Raw(RawFloat::from_bits(kind, bits.bits() as u64)))
             }
             B::TotalKey => {
-                let Value::Raw(raw) = args[0] else {
-                    unreachable!("a checked Raw argument")
-                };
+                let raw = args.raw(0);
                 plain(Value::integer(raw.total_key()))
             }
             B::CountOnes => {
@@ -441,9 +448,7 @@ impl dyn Host + '_ {
             | B::CheckedMulFloat
             | B::CheckedDivFloat
             | B::CheckedRemFloat => {
-                let (Value::Float(left), Value::Float(right)) = (&args[0], &args[1]) else {
-                    unreachable!("checked Float and Float arguments")
-                };
+                let (left, right) = (args.float(0), args.float(1));
                 let op = match kind {
                     B::CheckedAddFloat => BinOp::Add,
                     B::CheckedSubFloat => BinOp::Sub,
@@ -451,139 +456,74 @@ impl dyn Host + '_ {
                     B::CheckedDivFloat => BinOp::Div,
                     _ => BinOp::Rem,
                 };
-                plain(self.checked_float_value(float_binary(op, *left, *right).ok()))
+                plain(self.option_value(float_binary(op, left, right).ok().map(Value::Float)))
             }
             B::CheckedSqrt => {
-                let Value::Float(float) = args[0] else {
-                    unreachable!("a checked Float argument")
-                };
-                plain(self.checked_float_value(checked_float(float.sqrt()).ok()))
+                let float = args.float(0);
+                plain(self.option_value(checked_float(float.sqrt()).ok().map(Value::Float)))
             }
 
             B::ListPush => {
                 let element = args.pop().expect("an argument");
-                let Value::List(mut items) = args.pop().expect("an argument") else {
-                    unreachable!("a checked List argument")
-                };
+                let mut items = args.pop_list();
                 items.push(element);
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListPop => {
-                let Value::List(mut items) = args.pop().expect("an argument") else {
-                    unreachable!("a checked List argument")
-                };
+                let mut items = args.pop_list();
                 let popped = items.pop();
-                let answer = match popped {
-                    Some(value) => self.some_value(value),
-                    None => self.builtin_none(),
-                };
-                Ok((answer, Some(Value::List(items))))
+                Ok((self.option_value(popped), Some(Value::List(items))))
             }
             B::ListLen => {
-                let Value::List(items) = &args[0] else {
-                    unreachable!("a checked List argument")
-                };
+                let items = args.list(0);
                 plain(Value::Int(items.len() as i64))
             }
             B::ListContains => {
-                let Value::List(items) = &args[0] else {
-                    unreachable!("a checked List argument")
-                };
+                let items = args.list(0);
                 let found = items.iter().any(|value| values_equal(value, &args[1]));
                 plain(Value::Bool(found))
             }
             B::ListSort => {
-                let Value::List(mut items) = args.swap_remove(0) else {
-                    unreachable!("a checked List argument")
-                };
+                let mut items = args.take_first_list();
                 let desc = self.world().desc;
                 items.sort_by(|left, right| compare_values(desc, left, right));
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListConcat => {
-                let Value::List(right) = args.pop().expect("an argument") else {
-                    unreachable!("a checked List argument")
-                };
-                let Value::List(left) = args.pop().expect("an argument") else {
-                    unreachable!("a checked List argument")
-                };
+                let right = args.pop_list();
+                let left = args.pop_list();
                 plain(Value::List(left.concat(right)))
             }
             B::ListIndexOf => {
-                let Value::List(items) = &args[0] else {
-                    unreachable!("a checked List argument")
-                };
+                let items = args.list(0);
                 let found = items.iter().position(|value| values_equal(value, &args[1]));
-                plain(self.checked_int(found.map(|index| index as i64)))
+                plain(self.option_value(found.map(|index| Value::Int(index as i64))))
             }
             B::ListInsertionPoint => plain(self.list_insertion_point(args)),
             B::ListSorted => {
-                let Value::List(mut items) = args.swap_remove(0) else {
-                    unreachable!("a checked List argument")
-                };
+                let mut items = args.take_first_list();
                 let desc = self.world().desc;
                 items.sort_by(|left, right| compare_values(desc, left, right));
                 plain(Value::List(items))
             }
             B::ListMin | B::ListMax => plain(self.list_extreme(kind, args)),
-            B::ListSwap => {
-                let Value::Int(second) = args[2] else {
-                    unreachable!("a checked Int argument")
-                };
-                let Value::Int(first) = args[1] else {
-                    unreachable!("a checked Int argument")
-                };
-                let Value::List(items) = &args[0] else {
-                    unreachable!("a checked List argument")
-                };
-                let len = items.len();
-                let valid =
-                    |number: i64| usize::try_from(number).ok().filter(|&number| number < len);
-                match (valid(first), valid(second)) {
-                    (Some(left), Some(right)) => {
-                        let Value::List(items) = &mut args[0] else {
-                            unreachable!("a checked List argument")
-                        };
-                        items.swap(left, right);
-                        let Value::List(items) = args.swap_remove(0) else {
-                            unreachable!("a checked List argument")
-                        };
-                        Ok((Value::unit(), Some(Value::List(items))))
-                    }
-                    _ => Err(self.panic_at(
-                        module,
-                        span,
-                        format!("swap({first}, {second}) is out of bounds (length {len})"),
-                    )),
-                }
-            }
+            B::ListSwap => self.list_swap(args, module, span),
             B::ListGet => {
-                let Value::Int(index) = args[1] else {
-                    unreachable!("a checked Int argument")
-                };
-                let Value::List(items) = &args[0] else {
-                    unreachable!("a checked List argument")
-                };
+                let index = args.int(1);
+                let items = args.list(0);
                 let answer = usize::try_from(index)
                     .ok()
                     .and_then(|index| items.get(index).cloned());
-                plain(match answer {
-                    Some(value) => self.some_value(value),
-                    None => self.builtin_none(),
-                })
+                plain(self.option_value(answer))
             }
             B::ListJoin => plain(joined_list(args)),
 
             B::MapLen => {
-                let Value::Map(map) = &args[0] else {
-                    unreachable!("a checked Map argument")
-                };
+                let map = args.map(0);
                 plain(Value::Int(map.len() as i64))
             }
             B::MapContainsKey => {
-                let Value::Map(map) = &args[0] else {
-                    unreachable!("a checked Map argument")
-                };
+                let map = args.map(0);
                 let key = MapKey::of(&args[1]).expect("key type survived checking");
                 plain(Value::Bool(map.contains(&key)))
             }
@@ -593,64 +533,46 @@ impl dyn Host + '_ {
                     unreachable!("a checked Map argument")
                 };
                 let removed = map.make_mut().remove(&key);
-                let answer = match removed {
-                    Some(value) => self.some_value(value),
-                    None => self.builtin_none(),
-                };
-                Ok((answer, Some(Value::Map(map))))
+                Ok((self.option_value(removed), Some(Value::Map(map))))
             }
             B::MapKeys => {
-                let Value::Map(map) = &args[0] else {
-                    unreachable!("a checked Map argument")
-                };
+                let map = args.map(0);
                 plain(Value::List(WzList::new(
                     map.iter().map(|(key, _)| key.to_value()).collect(),
                 )))
             }
             B::MapValues => {
-                let Value::Map(map) = &args[0] else {
-                    unreachable!("a checked Map argument")
-                };
+                let map = args.map(0);
                 plain(Value::List(WzList::new(
                     map.iter().map(|(_, value)| value.clone()).collect(),
                 )))
             }
 
             B::MapFirst => {
-                let Value::Map(map) = &args[0] else {
-                    unreachable!("a checked Map argument")
-                };
+                let map = args.map(0);
                 let found = map.iter().next().map(|(key, value)| {
                     Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
                 });
-                plain(found.map_or_else(|| self.builtin_none(), |entry| self.some_value(entry)))
+                plain(self.option_value(found))
             }
             B::SetAdd => {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
-                let Value::Set(mut set) = args.swap_remove(0) else {
-                    unreachable!("a checked Set argument")
-                };
+                let mut set = args.take_first_set();
                 set.make_mut().insert(element);
                 Ok((Value::unit(), Some(Value::Set(set))))
             }
             B::SetRemove => {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
-                let Value::Set(mut set) = args.swap_remove(0) else {
-                    unreachable!("a checked Set argument")
-                };
+                let mut set = args.take_first_set();
                 let removed = set.make_mut().remove(&element);
                 Ok((Value::Bool(removed), Some(Value::Set(set))))
             }
             B::SetLen => {
-                let Value::Set(set) = &args[0] else {
-                    unreachable!("a checked Set argument")
-                };
+                let set = args.set(0);
                 plain(Value::Int(set.len() as i64))
             }
             B::SetContains => {
-                let Value::Set(set) = &args[0] else {
-                    unreachable!("a checked Set argument")
-                };
+                let set = args.set(0);
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
                 plain(Value::Bool(set.contains(&element)))
             }
@@ -658,9 +580,7 @@ impl dyn Host + '_ {
 
             B::DequePushFront | B::DequePushBack => {
                 let element = args.pop().expect("an argument");
-                let Value::Deque(mut deque) = args.pop().expect("an argument") else {
-                    unreachable!("a checked Deque argument")
-                };
+                let mut deque = args.pop_deque();
                 if kind == B::DequePushFront {
                     deque.make_mut().push_front(element);
                 } else {
@@ -669,64 +589,41 @@ impl dyn Host + '_ {
                 Ok((Value::unit(), Some(Value::Deque(deque))))
             }
             B::DequePopFront | B::DequePopBack => {
-                let Value::Deque(mut deque) = args.pop().expect("an argument") else {
-                    unreachable!("a checked Deque argument")
-                };
+                let mut deque = args.pop_deque();
                 let popped = if kind == B::DequePopFront {
                     deque.make_mut().pop_front()
                 } else {
                     deque.make_mut().pop_back()
                 };
-                let answer =
-                    popped.map_or_else(|| self.builtin_none(), |value| self.some_value(value));
-                Ok((answer, Some(Value::Deque(deque))))
+                Ok((self.option_value(popped), Some(Value::Deque(deque))))
             }
             B::DequeFront | B::DequeBack => {
-                let Value::Deque(deque) = &args[0] else {
-                    unreachable!("a checked Deque argument")
-                };
+                let deque = args.deque(0);
                 let found = if kind == B::DequeFront {
                     deque.front()
                 } else {
                     deque.back()
                 };
-                plain(
-                    found
-                        .cloned()
-                        .map_or_else(|| self.builtin_none(), |value| self.some_value(value)),
-                )
+                plain(self.option_value(found.cloned()))
             }
             B::DequeLen => {
-                let Value::Deque(deque) = &args[0] else {
-                    unreachable!("a checked Deque argument")
-                };
+                let deque = args.deque(0);
                 plain(Value::Int(deque.len() as i64))
             }
 
             B::HeapNew => plain(Value::Heap(Heap::new(Vec::new()))),
-            B::HeapPush => self.heap_push(args),
-            B::HeapPop => self.heap_pop(args),
+            B::HeapPush => Ok(self.heap_push(args)),
+            B::HeapPop => Ok(self.heap_pop(args)),
             B::HeapPeek => {
-                let Value::Heap(items) = &args[0] else {
-                    unreachable!("a checked Heap argument")
-                };
-                plain(
-                    items
-                        .first()
-                        .cloned()
-                        .map_or_else(|| self.builtin_none(), |value| self.some_value(value)),
-                )
+                let items = args.heap(0);
+                plain(self.option_value(items.first().cloned()))
             }
             B::HeapLen => {
-                let Value::Heap(items) = &args[0] else {
-                    unreachable!("a checked Heap argument")
-                };
+                let items = args.heap(0);
                 plain(Value::Int(items.len() as i64))
             }
             B::StrLen => {
-                let Value::Str(text) = &args[0] else {
-                    unreachable!("a checked Str argument")
-                };
+                let text = args.text(0);
                 plain(Value::Int(text.chars().count() as i64))
             }
             B::StrByteCount => {
@@ -734,9 +631,7 @@ impl dyn Host + '_ {
                 plain(Value::Int(text.len() as i64))
             }
             B::StrSlice | B::StrByteSlice => {
-                let (Value::Str(text), range) = (&args[0], &args[1]) else {
-                    unreachable!("a checked Str argument")
-                };
+                let (text, range) = (args.text(0), &args[1]);
                 let sliced = if kind == B::StrSlice {
                     slice_string(text, range, self.world().range)
                 } else {
@@ -967,16 +862,108 @@ impl dyn Host + '_ {
         self.raise(module, span, message.into())
     }
 
-    fn checked_float_value(&self, answer: Option<f64>) -> Value {
-        match answer {
-            Some(value) => self.some_value(Value::Float(value)),
-            None => self.builtin_none(),
+    fn convert(
+        &self,
+        to: Target,
+        checked: bool,
+        source: &Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Value, Box<Panic>> {
+        let answer = match (to, source) {
+            (Target::Int(kind), Value::Float(float)) => {
+                FixedInt::from_float(kind, *float).map(Value::integer)
+            }
+            (Target::Int(kind), _) => source
+                .as_integer()
+                .expect("an integer source")
+                .convert(kind)
+                .map(Value::integer),
+            (Target::Float, Value::Raw(raw)) => raw.finite().map(Value::Float),
+            (Target::Float, _) => Some(Value::Float(
+                checked_float(source.as_integer().expect("an integer source").to_f64())
+                    .expect("every integer converts to a finite Float"),
+            )),
+            (Target::Raw(kind), Value::Float(float)) => {
+                Some(Value::Raw(RawFloat::from_finite(kind, *float)))
+            }
+            (Target::Raw(kind), Value::Raw(raw)) => Some(Value::Raw(raw.convert(kind))),
+            (Target::Raw(_), _) => unreachable!("only a float converts into a raw float"),
+        };
+        match (answer, checked) {
+            (Some(value), false) => Ok(value),
+            (Some(value), true) => Ok(self.some_value(value)),
+            (None, true) => Ok(self.builtin_none()),
+            (None, false) => {
+                let shown = shown_number(source);
+                Err(self.panic_at(
+                    module,
+                    span,
+                    format!("{shown} does not fit in {}", to.name()),
+                ))
+            }
         }
     }
 
-    fn checked_int(&self, answer: Option<i64>) -> Value {
-        match answer {
-            Some(value) => self.some_value(Value::Int(value)),
+    #[inline(always)]
+    fn shift(
+        &self,
+        kind: Builtin,
+        args: &BuiltinArgs,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Value, Box<Panic>> {
+        let (value, count) = (args.int(0), args.int(1));
+        let shift = u32::try_from(count)
+            .ok()
+            .filter(|count| *count < i64::BITS)
+            .ok_or_else(|| {
+                self.panic_at(
+                    module,
+                    span,
+                    format!("shift count {count} is outside 0..63"),
+                )
+            })?;
+        Ok(Value::Int(if kind == Builtin::Shl {
+            (value as u64).wrapping_shl(shift) as i64
+        } else {
+            value >> shift
+        }))
+    }
+
+    #[inline(always)]
+    fn integer_operation(
+        &self,
+        family: Family,
+        op: IntOp,
+        args: &BuiltinArgs,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Value, Box<Panic>> {
+        let left = args[0].as_integer().expect("an integer argument");
+        let (right, count) = match op {
+            IntOp::Neg | IntOp::Abs => (None, None),
+            IntOp::Shl | IntOp::Shr => (None, Some(args.int(1))),
+            _ => (
+                Some(args[1].as_integer().expect("an integer argument")),
+                None,
+            ),
+        };
+        match op.apply(family, left, right, count) {
+            Ok(Some(value)) if family == Family::Checked => {
+                Ok(self.some_value(Value::integer(value)))
+            }
+            Ok(Some(value)) => Ok(Value::integer(value)),
+            Ok(None) => Ok(self.builtin_none()),
+            Err(IntFault::DivideByZero) => Err(self.panic_at(module, span, "division by zero")),
+            Err(IntFault::Overflow) => unreachable!("only `/` can overflow, and it answers"),
+        }
+    }
+
+    #[inline(always)]
+    fn option_value(&self, value: Option<Value>) -> Value {
+        match value {
+            Some(value) => self.some_value(value),
             None => self.builtin_none(),
         }
     }
@@ -1012,11 +999,25 @@ impl dyn Host + '_ {
         self.option_value(found.cloned())
     }
 
-    fn heap_push(&self, args: &mut BuiltinArgs) -> RawOutcome {
-        let value = args.pop().expect("an argument");
-        let Value::Heap(mut items) = args.pop().expect("an argument") else {
-            unreachable!("a checked Heap argument")
+    fn list_swap(&self, args: &mut BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
+        let (first, second) = (args.int(1), args.int(2));
+        let len = args.list(0).len();
+        let valid = |number: i64| usize::try_from(number).ok().filter(|&number| number < len);
+        let (Some(left), Some(right)) = (valid(first), valid(second)) else {
+            return Err(self.panic_at(
+                module,
+                span,
+                format!("swap({first}, {second}) is out of bounds (length {len})"),
+            ));
         };
+        let mut items = args.take_first_list();
+        items.swap(left, right);
+        Ok((Value::unit(), Some(Value::List(items))))
+    }
+
+    fn heap_push(&self, args: &mut BuiltinArgs) -> (Value, Option<Value>) {
+        let value = args.pop().expect("an argument");
+        let mut items = args.pop_heap();
         let desc = self.world().desc;
         let heap = items.make_mut();
         heap.push(value);
@@ -1029,13 +1030,11 @@ impl dyn Host + '_ {
             heap.swap(index, parent);
             index = parent;
         }
-        Ok((Value::unit(), Some(Value::Heap(items))))
+        (Value::unit(), Some(Value::Heap(items)))
     }
 
-    fn heap_pop(&self, args: &mut BuiltinArgs) -> RawOutcome {
-        let Value::Heap(mut items) = args.pop().expect("an argument") else {
-            unreachable!("a checked Heap argument")
-        };
+    fn heap_pop(&self, args: &mut BuiltinArgs) -> (Value, Option<Value>) {
+        let mut items = args.pop_heap();
         let desc = self.world().desc;
         let heap = items.make_mut();
         let smallest = if heap.is_empty() {
@@ -1047,7 +1046,7 @@ impl dyn Host + '_ {
             sift_down(heap, desc);
             taken
         };
-        Ok((self.option_value(smallest), Some(Value::Heap(items))))
+        (self.option_value(smallest), Some(Value::Heap(items)))
     }
 
     fn str_code_point(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1064,13 +1063,6 @@ impl dyn Host + '_ {
             ));
         };
         Ok((Value::Int(i64::from(character as u32)), None))
-    }
-
-    fn option_value(&self, value: Option<Value>) -> Value {
-        match value {
-            Some(value) => self.some_value(value),
-            None => self.builtin_none(),
-        }
     }
 
     fn str_repeat(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1133,9 +1125,9 @@ impl dyn Host + '_ {
                 format!("random.int needs low <= high, got {low} and {high}"),
             ));
         }
-        let span_len = (high as i128 - low as i128 + 1) as u128;
-        let draw = (self.driver().entropy() as u128) % span_len;
-        Ok((Value::Int((low as i128 + draw as i128) as i64), None))
+        let span_len = (i128::from(high) - i128::from(low) + 1) as u128;
+        let draw = u128::from(self.driver().entropy()) % span_len;
+        Ok((Value::Int((i128::from(low) + draw as i128) as i64), None))
     }
 
     fn exit(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1200,11 +1192,23 @@ fn ascii_class(kind: Builtin, args: &BuiltinArgs) -> Value {
     Value::Bool(!text.is_empty() && text.chars().all(holds))
 }
 
+#[inline(always)]
 fn take_payload(args: &mut BuiltinArgs) -> Value {
     let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
         unreachable!("a checked enum argument")
     };
     std::mem::replace(&mut payload.make_mut()[0], Value::unit())
+}
+
+fn shown_number(source: &Value) -> String {
+    match source {
+        Value::Float(float) => format!("Float value {float}"),
+        Value::Raw(raw) => format!("{} value {raw}", raw.kind().name()),
+        _ => {
+            let value = source.as_integer().expect("an integer source");
+            format!("{} value {value}", value.kind().name())
+        }
+    }
 }
 
 fn sift_down(heap: &mut [Value], desc: crate::check::types::EnumId) {
