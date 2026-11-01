@@ -1,6 +1,86 @@
 use super::*;
 
+use crate::check::types::Ty;
 use crate::compiler_control::CompilerUsage;
+use crate::compiler_control::materialize::reserve_vec;
+
+use super::member_access::{finish_member_access, member_access_with_request};
+
+/// Every struct a type mentions, outermost first.
+fn referenced_types(ty: &Ty) -> Vec<StructId> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Ty::Struct(id, args) => {
+                if seen.insert(id.0) {
+                    out.push(*id);
+                }
+                pending.extend(args.iter().rev());
+            }
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Deque(inner)
+            | Ty::Heap(inner)
+            | Ty::Task(inner)
+            | Ty::Chan(inner) => pending.push(inner),
+            Ty::Map(key, value) => {
+                pending.push(value);
+                pending.push(key);
+            }
+            Ty::Tuple(items) | Ty::Enum(_, items) => {
+                pending.extend(items.iter().rev());
+            }
+            Ty::Fn(params, ret, _) => {
+                pending.push(ret);
+                pending.extend(params.iter().rev());
+            }
+            Ty::Error
+            | Ty::Never
+            | Ty::Int
+            | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::Param(_)
+            | Ty::Var(_) => {}
+        }
+    }
+    out
+}
+
+fn collect_probe_modules(
+    request: &CompilerRequest,
+    originals: &[ModuleData],
+    selected: usize,
+    probed: String,
+    mut analyze: impl FnMut(&ModuleData, String) -> Result<ModuleData, CompilerError>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    project::admit_module_data_collection_owner(request)?;
+    let meter = request.control();
+    let mut modules = Vec::new();
+    let mut capacity = 0;
+    reserve_vec(meter, &mut modules, &mut capacity, originals.len())?;
+    let mut probed = Some(probed);
+    for (index, module) in originals.iter().enumerate() {
+        meter.work(1)?;
+        let source = if index == selected {
+            probed
+                .take()
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+        } else {
+            copy_temporary_text(meter, &module.source)?
+        };
+        project::admit_module_data_owner(request)?;
+        let module = analyze(module, source)?;
+        meter.work(1)?;
+        modules.push(module);
+    }
+    Ok(modules)
+}
 
 fn probe_session() -> Session {
     let module = project::analyze_source("main", "main.wzi", String::new()).unwrap();

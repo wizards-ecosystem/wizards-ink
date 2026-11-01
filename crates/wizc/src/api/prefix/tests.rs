@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::compiler_control::CompilerLimits;
+use crate::compiler_control::{CompilerLimits, CompilerProfile};
 
 /// A later function with a warning, so the published module is not clean and
 /// predicts nothing.

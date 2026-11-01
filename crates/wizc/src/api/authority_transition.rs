@@ -1,10 +1,16 @@
+use crate::ast;
 use crate::check::effects::{EffectId, EffectSet};
+use crate::check::types::{FnId, Ty};
 use crate::compiler_control::materialize::{
-    admit_collection_growth, copy_owned_text, push_prepaid, reserve_vec,
+    Budget, admit_aggregate_owner, admit_collection_growth, copy_owned_text, push_prepaid,
+    reserve_vec, text_eq, u64_len,
 };
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest};
 
-use super::*;
+use super::{
+    At, CallableFacts, CaptureOrigin, FileDiagnostic, Location, PreparedSessionEdit, ProgramView,
+    Session, SourcePositions, projection,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

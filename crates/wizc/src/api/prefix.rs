@@ -1,14 +1,22 @@
 //! Whether a truncated buffer can still extend to a well-typed program
 //! ([G-031](../../../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)).
 
-use crate::compiler_control::ACCOUNTING_VERSION;
+use crate::ast::{self, ExprId};
 use crate::compiler_control::materialize::{
-    admit_collection_growth, copy_owned_text, push_prepaid, reserve_vec,
+    Budget, OwnedText, admit_aggregate_owner, admit_collection_growth, copy_owned_text,
+    push_prepaid, reserve_vec, retire_owned_text, retire_text, text_eq, u64_len,
 };
-use crate::diagnostics::retire_diagnostic;
-use crate::syntax::token::Token;
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest};
+use crate::db::AnalysisRole;
+use crate::diagnostics::{Diagnostic, retire_diagnostic};
+use crate::project::ModuleData;
+use crate::span::Span;
+use crate::syntax::token::{Token, TokenKind};
 
-use super::*;
+use super::{
+    At, FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, TransitionProfile,
+    copy_temporary_text, projection,
+};
 
 const OUTSIDE_FRAGMENT: &str = "the position is not inside a function or test body";
 const INCOMPLETE_HEADER: &str = "the item header before the position does not parse";

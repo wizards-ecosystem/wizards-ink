@@ -1,6 +1,7 @@
 use super::*;
 
-use crate::compiler_control::{CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::db::QueryCounts;
 
 const CANDIDATE_ORIGINAL: &str =
     "fn unrelated() -> Int { 41 }\nfn main() { let _: Int = unrelated() }\n";

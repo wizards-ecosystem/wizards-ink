@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::compiler_control::CompilerProfile;
+
 #[test]
 fn owned_candidate_is_discarded_on_cancel_allocation_and_unwind() {
     let before = "pub fn answer() -> Int { 1 }\n";

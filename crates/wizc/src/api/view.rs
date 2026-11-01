@@ -39,6 +39,13 @@ impl<'modules> ProgramView<'modules> {
         }
     }
 
+    pub(super) fn module_index(&self, id: crate::check::types::ModuleId) -> Option<usize> {
+        let index = id.0 as usize;
+        index
+            .checked_sub(crate::check::world::STD_MODULES)
+            .filter(|index| *index < self.modules.len())
+    }
+
     pub fn modules(self) -> impl ExactSizeIterator<Item = &'modules ModuleData> {
         self.modules.iter()
     }
@@ -163,11 +170,19 @@ impl<'modules> ProgramView<'modules> {
     }
 
     pub fn at_utf16(self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
+        self.with_positions(file, |positions| positions.utf16_at(offset))
+    }
+
+    pub(super) fn with_positions<T>(
+        self,
+        file: &str,
+        ask: impl FnOnce(&SourcePositions<'_>) -> Result<Option<T>, CompilerError>,
+    ) -> Result<Option<T>, CompilerError> {
         super::publish_unbounded(|request| {
             let Some(positions) = self.positions_with_request(request, file)? else {
                 return Ok(None);
             };
-            let result = positions.utf16_at(offset);
+            let result = ask(&positions);
             positions.retire_with_request(request)?;
             result
         })
