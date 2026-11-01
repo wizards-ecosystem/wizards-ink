@@ -1,0 +1,16 @@
+fn main() uses io {
+    let () = ()
+    match () {
+        () => print("a unit value")
+    }
+    var keys: Map<(), Int> = Map()
+    keys[()] = 1
+    for () in keys.keys() {
+        print("a bound key")
+    }
+    for key in keys.keys() {
+        match key {
+            () => print("a matched key")
+        }
+    }
+}

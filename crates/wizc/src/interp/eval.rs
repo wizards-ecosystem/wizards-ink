@@ -402,14 +402,15 @@ impl<'checked> Interp<'checked> {
                 }
             }
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
-            ast::PatKind::Tuple(elems) => {
-                let Value::Tuple(values) = value else {
-                    unreachable!("tuple binding type survived checking")
-                };
-                for (p, v) in elems.iter().zip(values.iter()) {
-                    self.bind_irrefutable(frame, *p, v.clone());
+            ast::PatKind::Tuple(elems) => match value {
+                Value::Unit => {}
+                Value::Tuple(values) => {
+                    for (pattern, part) in elems.iter().zip(values.iter()) {
+                        self.bind_irrefutable(frame, *pattern, part.clone());
+                    }
                 }
-            }
+                _ => unreachable!("tuple binding type survived checking"),
+            },
             ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat).cloned() {
                 Some(PatRes::Binding(slot)) => self.write_slot(frame, slot, value),
                 Some(PatRes::Struct { fields, .. }) => {
@@ -457,6 +458,7 @@ impl<'checked> Interp<'checked> {
                 None => false,
             },
             ast::PatKind::Tuple(elems) => match value {
+                Value::Unit => elems.is_empty(),
                 Value::Tuple(values) => elems
                     .iter()
                     .zip(values.iter())

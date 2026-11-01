@@ -1158,6 +1158,7 @@ fn the_plateau_rule_rejects_linear_growth() {
 }
 
 /// A floor that rises by exactly the allowance passes, one byte more fails, and 16 KiB on a 1 MiB floor is inside it.
+/// The allowance is what the method documents, not a leak the gate has excluded.
 #[test]
 fn the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it() {
     let floor = 1_048_576;

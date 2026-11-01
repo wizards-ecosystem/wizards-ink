@@ -2340,6 +2340,18 @@ fn min_and_max_agree_with_less_than() {
 
 /// spec/03: a map remembers its insertion order, and sorting keys for hashing must not make the sort observable.
 #[test]
+fn a_unit_pattern_matches_unit() {
+    let source = include_str!("fixtures/embedded/programs/vm/a_unit_pattern_matches_unit-01.wzi");
+    assert_eq!(
+        agree("a unit pattern", source),
+        "a unit value
+a bound key
+a matched key
+"
+    );
+}
+
+#[test]
 fn a_map_used_as_a_key_keeps_its_order() {
     let source =
         include_str!("fixtures/embedded/programs/vm/a_map_used_as_a_key_keeps_its_order-01.wzi");

@@ -59,6 +59,7 @@ fn both(source: &str) -> (String, Duration, Duration) {
 }
 
 /// The budget catches the shape of the bug: 50,000 pushes take a tenth of a second, and copying the list each time takes minutes.
+/// A ratio of two sizes would be flaky: the durations are milliseconds. Between a tenth of a second and thirty, this says nothing.
 fn stays_linear(program: impl Fn(usize) -> String) {
     let budget = Duration::from_secs(30);
     let (_, walking, running) = both(&program(50_000));
