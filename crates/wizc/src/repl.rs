@@ -31,7 +31,7 @@ pub struct Repl {
     statements: Vec<String>,
     state: MainState,
     closure_declarations: Vec<RetainedClosureDeclaration>,
-    /// How many values the session has shown, so each gets its own name.
+    /// The last number a shown value took, so each gets its own name.
     values: u32,
     /// Each candidate is first checked without this clause to infer it, then compiled with it.
     clause: String,
@@ -185,8 +185,7 @@ impl Repl {
             EntryAnswer::Prepared(Answer::Rejected(rejection))
                 if rejection.code == Some("unused-result") =>
             {
-                self.values += 1;
-                let name = format!("_result{}", self.values);
+                let name = self.next_value_name();
                 let bind = format!("let {name} = {entry}");
                 match self.run_statements(
                     &[bind.clone(), format!("print(\"{{{name}}}\")")],
@@ -201,6 +200,21 @@ impl Repl {
                 }
             }
             answer => Ok(answer),
+        }
+    }
+
+    fn next_value_name(&mut self) -> String {
+        loop {
+            self.values += 1;
+            let name = format!("_result{}", self.values);
+            let free = !self
+                .items
+                .iter()
+                .chain(&self.statements)
+                .any(|text| text.contains(&name));
+            if free {
+                return name;
+            }
         }
     }
 

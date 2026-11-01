@@ -1323,6 +1323,14 @@ fn a_failed_entry_gives_back_the_name_it_took() {
 }
 
 #[test]
+fn a_shown_value_leaves_a_binding_of_the_generated_name_alone() {
+    let mut repl = Repl::new();
+    printed(&mut repl, "let _result1 = 5");
+    assert_eq!(printed(&mut repl, "1 + 1"), "2\n");
+    assert_eq!(printed(&mut repl, "_result1"), "5\n");
+}
+
+#[test]
 fn taking_a_name_over_does_not_reach_into_a_string() {
     let mut repl = Repl::new();
     printed(&mut repl, "let x = 1");
