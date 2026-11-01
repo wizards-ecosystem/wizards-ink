@@ -278,7 +278,7 @@ pub(super) fn prepare_documents(
         DocumentChange::Open { file, source } => {
             let source = request.copy_temporary_text(source)?;
             charge_owned_text_retirement_walk(request, &source)?;
-            service.open_buffer_view_prepared_with_request(request, file, source, prepare)
+            service.open_buffer_view_prepared_with_request(request, file, &source, prepare)
         }
         DocumentChange::Close { file } => {
             service.close_view_prepared_with_request(request, file, prepare)
@@ -396,12 +396,11 @@ pub(super) fn diagnostic_publications<'diagnostics>(
         request.work(1)?;
         let key = version_key_with_request(request, &file)?;
         charge_lookup(request, key.len())?;
-        let mine = match by_file.remove(&key) {
-            Some((mine, _)) => mine,
-            None => {
-                admit_scalar_collection_owner(request)?;
-                Vec::new()
-            }
+        let mine = if let Some((mine, _)) = by_file.remove(&key) {
+            mine
+        } else {
+            admit_scalar_collection_owner(request)?;
+            Vec::new()
         };
         charge_lookup(request, key.len())?;
         let uri = match document_uris.get(&key) {

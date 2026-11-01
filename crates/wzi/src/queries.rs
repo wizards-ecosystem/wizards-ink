@@ -141,22 +141,19 @@ impl Service {
         source: String,
         prepare: impl FnOnce() -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
-        self.open_buffer_view_prepared_with_request(request, file, source, |_| prepare())
+        self.open_buffer_view_prepared_with_request(request, file, &source, |_| prepare())
     }
 
     pub(super) fn open_buffer_view_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
-        source: String,
+        source: &str,
         prepare: impl FnOnce(WorkspaceView<'_>) -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
         self.change_buffer_view_prepared_with_request(
             request,
-            BufferChange::Open {
-                file,
-                source: &source,
-            },
+            BufferChange::Open { file, source },
             prepare,
         )
     }

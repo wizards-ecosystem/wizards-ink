@@ -478,7 +478,7 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
             service.close_view_prepared_with_request(&request, file, prepare)
         } else {
             let source = request.copy_text(changed).unwrap();
-            service.open_buffer_view_prepared_with_request(&request, file, source, prepare)
+            service.open_buffer_view_prepared_with_request(&request, file, &source, prepare)
         };
         assert!(matches!(
             rejected,

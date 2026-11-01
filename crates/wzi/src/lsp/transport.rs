@@ -87,7 +87,7 @@ impl FrameWriter {
         }
         if let Some(cancel) = cancel {
             drop(state);
-            cancellations.cancel(cancel);
+            cancellations.cancel(&cancel);
             return true;
         }
         if terminal {
@@ -156,7 +156,7 @@ impl Cancellations {
     #[cfg(test)]
     pub(super) fn observe(&self, message: &Value) {
         if let Some(key) = Self::cancel_key(message) {
-            self.cancel(key);
+            self.cancel(&key);
         } else if let Some(key) = Self::request_key(message) {
             self.admit(key);
         }
@@ -196,13 +196,13 @@ impl Cancellations {
         valid_request_id(id).then(|| id.to_string())
     }
 
-    fn cancel(&self, key: String) {
+    fn cancel(&self, key: &str) {
         let cancel = {
             let mut state = self.state.lock().expect("cancellation state");
             match &state.in_flight {
                 Some((current, handle)) if *current == key => Some(handle.clone()),
                 _ => {
-                    if let Some(cancelled) = state.queued.get_mut(&key) {
+                    if let Some(cancelled) = state.queued.get_mut(key) {
                         *cancelled = true;
                     }
                     None

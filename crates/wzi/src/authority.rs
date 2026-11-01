@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -153,7 +154,7 @@ pub(super) fn effects(file: Option<&Path>, json: bool) -> ExitCode {
     let mut current = String::new();
     for row in &rows {
         if row.module != current {
-            current = row.module.clone();
+            current.clone_from(&row.module);
             println!("{current}");
         }
         println!("  {}: inferred: {}", row.function, inferred_summary(row));
@@ -290,13 +291,14 @@ fn inferred_summary(row: &FnEffects) -> String {
         shown.push_str(" (incomplete: a hole or unresolved call may add more)");
     }
     if !row.forwards.is_empty() {
-        shown.push_str(&format!(" + whatever {} does", row.forwards.join(", ")));
+        let _ = write!(shown, " + whatever {} does", row.forwards.join(", "));
     }
     if !row.cleanup_forwards.is_empty() {
-        shown.push_str(&format!(
+        let _ = write!(
+            shown,
             " + whatever cleanup of {} does",
             row.cleanup_forwards.join(", ")
-        ));
+        );
     }
     if let Some(declared) = &row.declared {
         let ceiling = if declared.is_empty() {
@@ -304,10 +306,10 @@ fn inferred_summary(row: &FnEffects) -> String {
         } else {
             declared.join(", ")
         };
-        shown.push_str(&format!(" (declared ceiling: {ceiling})"));
+        let _ = write!(shown, " (declared ceiling: {ceiling})");
     }
     if !row.reserved.is_empty() {
-        shown.push_str(&format!(" (reserves {})", row.reserved.join(", ")));
+        let _ = write!(shown, " (reserves {})", row.reserved.join(", "));
     }
     shown
 }

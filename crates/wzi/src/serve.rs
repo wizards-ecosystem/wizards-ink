@@ -70,7 +70,7 @@ fn run_with_limits(
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
         if method == "shutdown" {
-            respond_success(out, &id, json!({ "ok": true }))?;
+            respond_success(out, &id, &json!({ "ok": true }))?;
             return Ok(());
         }
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -102,7 +102,7 @@ fn respond_error<E: serde::Serialize + ?Sized>(
     write_line(out, &json!({ "id": id, "ok": false, "error": error }))
 }
 
-fn respond_success(out: &mut dyn Write, id: &Value, result: Value) -> std::io::Result<()> {
+fn respond_success(out: &mut dyn Write, id: &Value, result: &Value) -> std::io::Result<()> {
     write_line(out, &json!({ "id": id, "ok": true, "result": result }))
 }
 
@@ -175,5 +175,6 @@ fn query_description(query: &Query) -> Value {
 
 #[cfg(test)]
 pub(super) mod test_support;
+
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use super::output::{exact_contents, parent_directory, regular_file_identity, reserve_sibling};
+use super::output::{
+    exact_contents, holds_directory_identity, parent_directory, regular_file_identity,
+    reserve_sibling,
+};
 use super::{Failure, same_path};
 
 pub(super) struct CommitChange {
@@ -53,8 +56,7 @@ impl DirectoryClaim {
     }
 
     fn verify(&self) -> std::io::Result<()> {
-        let current = same_file::Handle::from_path(&self.path)?;
-        if current == self.identity && current.as_file().metadata()?.is_dir() {
+        if holds_directory_identity(&self.path, &self.identity)? {
             Ok(())
         } else {
             Err(std::io::Error::new(
@@ -94,7 +96,7 @@ fn commit_changes_with(
     mut at: impl FnMut(CommitPoint),
 ) -> Result<(), Failure> {
     if let Err((path, error)) = validate_destinations(changes) {
-        return Err(commit_failure(&path, error, Vec::new()));
+        return Err(commit_failure(&path, &error, &[]));
     }
     let mut staged = stage_changes(changes)?;
     withdraw_sources(&mut staged, &mut at)?;
@@ -142,8 +144,8 @@ fn validate_destinations(changes: &[CommitChange]) -> Result<(), (PathBuf, std::
     Ok(())
 }
 
-fn commit_failure(path: &Path, error: std::io::Error, rollback: Vec<String>) -> Failure {
-    let rollback = rollback_summary(&rollback);
+fn commit_failure(path: &Path, error: &std::io::Error, rollback: &[String]) -> Failure {
+    let rollback = rollback_summary(rollback);
     Failure::Message {
         code: "cannot-commit-edits",
         message: format!(
@@ -169,13 +171,13 @@ fn withdraw_sources(
     for index in 0..staged.len() {
         let path = &staged[index].change.old_path;
         if let Err(error) = staged[index].source.as_file().unlock() {
-            return Err(roll_back_commit(staged, path, error));
+            return Err(roll_back_commit(staged, path, &error));
         }
         at(CommitPoint::BeforeSourceMove(index));
         withdraw_source(&mut staged[index])
-            .map_err(|error| roll_back_source(staged, path, error))?;
+            .map_err(|error| roll_back_source(staged, path, &error))?;
         at(CommitPoint::SourceWithdrawn(index));
-        verify_withdrawn(&staged[index]).map_err(|error| roll_back_source(staged, path, error))?;
+        verify_withdrawn(&staged[index]).map_err(|error| roll_back_source(staged, path, &error))?;
     }
     Ok(())
 }
@@ -186,7 +188,7 @@ fn sync_or_roll_back(staged: &mut [StagedChange<'_>], phase: &str) -> Result<(),
         return Ok(());
     }
     let rollback = rollback_changes(staged);
-    Err(sync_failure(phase, sync, rollback, false))
+    Err(sync_failure(phase, &sync, &rollback, false))
 }
 
 fn install_destinations(
@@ -196,9 +198,9 @@ fn install_destinations(
     for index in 0..staged.len() {
         let path = &staged[index].change.new_path;
         install_destination(&mut staged[index])
-            .map_err(|error| roll_back_commit(staged, path, error))?;
+            .map_err(|error| roll_back_commit(staged, path, &error))?;
         at(CommitPoint::DestinationInstalled(index));
-        verify_installed(&staged[index]).map_err(|error| roll_back_commit(staged, path, error))?;
+        verify_installed(&staged[index]).map_err(|error| roll_back_commit(staged, path, &error))?;
     }
     Ok(())
 }
@@ -209,7 +211,7 @@ fn verify_all_committed(staged: &mut [StagedChange<'_>]) -> Result<(), Failure> 
             return Err(if failure.stale_source {
                 roll_back_stale(staged, &failure.path)
             } else {
-                roll_back_commit(staged, &failure.path, failure.error)
+                roll_back_commit(staged, &failure.path, &failure.error)
             });
         }
     }
@@ -237,12 +239,7 @@ fn remove_transaction_files(staged: &mut [StagedChange<'_>]) -> Result<(), Failu
         });
     }
     if !final_sync.is_empty() {
-        return Err(sync_failure(
-            "transaction cleanup",
-            final_sync,
-            Vec::new(),
-            true,
-        ));
+        return Err(sync_failure("transaction cleanup", &final_sync, &[], true));
     }
     Ok(())
 }
@@ -260,23 +257,25 @@ fn stage_change<'change>(
     staged: &mut [StagedChange<'change>],
 ) -> Result<StagedChange<'change>, Failure> {
     let old_parent = DirectoryClaim::open(&change.old_path)
-        .map_err(|error| roll_back_commit(staged, &change.old_path, error))?;
+        .map_err(|error| roll_back_commit(staged, &change.old_path, &error))?;
     let new_parent = DirectoryClaim::open(&change.new_path)
-        .map_err(|error| roll_back_commit(staged, &change.new_path, error))?;
+        .map_err(|error| roll_back_commit(staged, &change.new_path, &error))?;
     let (source, permissions) = claim_source(change, staged)?;
     let (staged_path, file) = claim_sibling(&change.new_path, "stage")
-        .map_err(|error| roll_back_commit(staged, &change.new_path, error))?;
+        .map_err(|error| roll_back_commit(staged, &change.new_path, &error))?;
     if let Err(error) = write_stage(&staged_path, &file, change.source.as_bytes(), permissions) {
         return Err(roll_back_claimed(
             staged,
             &staged_path,
             &file,
             &staged_path,
-            error,
+            &error,
         ));
     }
-    let (removed, removed_claim) = claim_sibling(&change.old_path, "rollback")
-        .map_err(|error| roll_back_claimed(staged, &staged_path, &file, &change.old_path, error))?;
+    let (removed, removed_claim) =
+        claim_sibling(&change.old_path, "rollback").map_err(|error| {
+            roll_back_claimed(staged, &staged_path, &file, &change.old_path, &error)
+        })?;
     Ok(StagedChange {
         change,
         source,
@@ -296,10 +295,10 @@ fn stage_change<'change>(
 fn roll_back_commit(
     staged: &mut [StagedChange<'_>],
     path: &Path,
-    error: std::io::Error,
+    error: &std::io::Error,
 ) -> Failure {
     let rollback = rollback_changes(staged);
-    commit_failure(path, error, rollback)
+    commit_failure(path, error, &rollback)
 }
 
 fn withdraw_source(item: &mut StagedChange<'_>) -> std::io::Result<()> {
@@ -331,7 +330,7 @@ fn withdraw_source(item: &mut StagedChange<'_>) -> std::io::Result<()> {
 fn roll_back_source(
     staged: &mut [StagedChange<'_>],
     path: &Path,
-    error: std::io::Error,
+    error: &std::io::Error,
 ) -> Failure {
     if error.kind() == std::io::ErrorKind::InvalidData {
         roll_back_stale(staged, path)
@@ -407,12 +406,7 @@ fn rollback_changes(staged: &mut [StagedChange<'_>]) -> Vec<String> {
     failures
 }
 
-fn sync_failure(
-    phase: &str,
-    failures: Vec<String>,
-    rollback: Vec<String>,
-    committed: bool,
-) -> Failure {
+fn sync_failure(phase: &str, failures: &[String], rollback: &[String], committed: bool) -> Failure {
     let state = if committed {
         "edits were committed"
     } else {
@@ -421,7 +415,7 @@ fn sync_failure(
     let recovery = if committed {
         String::new()
     } else {
-        format!("; {}", rollback_summary(&rollback))
+        format!("; {}", rollback_summary(rollback))
     };
     Failure::Message {
         code: "cannot-sync-transaction",
@@ -509,7 +503,7 @@ fn claim_source(
 ) -> Result<(same_file::Handle, std::fs::Permissions), Failure> {
     let path = &change.old_path;
     let metadata =
-        std::fs::symlink_metadata(path).map_err(|error| roll_back_commit(staged, path, error))?;
+        std::fs::symlink_metadata(path).map_err(|error| roll_back_commit(staged, path, &error))?;
     if metadata.file_type().is_symlink() {
         return Err(roll_back_refused(
             staged,
@@ -527,7 +521,7 @@ fn claim_source(
         ));
     }
     let source = same_file::Handle::from_path(path)
-        .map_err(|error| roll_back_commit(staged, path, error))?;
+        .map_err(|error| roll_back_commit(staged, path, &error))?;
     if staged.iter().any(|item| item.source == source) {
         return Err(roll_back_refused(
             staged,
@@ -547,13 +541,13 @@ fn claim_source(
             ));
         }
         Err(std::fs::TryLockError::Error(error)) => {
-            return Err(roll_back_commit(staged, path, error));
+            return Err(roll_back_commit(staged, path, &error));
         }
     }
     let permissions = source
         .as_file()
         .metadata()
-        .map_err(|error| roll_back_commit(staged, path, error))?
+        .map_err(|error| roll_back_commit(staged, path, &error))?
         .permissions();
     if permissions.readonly() {
         return Err(roll_back_refused(
@@ -566,7 +560,7 @@ fn claim_source(
     match exact_contents(source.as_file(), change.original.as_bytes()) {
         Ok(true) => Ok((source, permissions)),
         Ok(false) => Err(roll_back_stale(staged, path)),
-        Err(error) => Err(roll_back_commit(staged, path, error)),
+        Err(error) => Err(roll_back_commit(staged, path, &error)),
     }
 }
 
@@ -601,11 +595,11 @@ fn roll_back_claimed(
     claim: &Path,
     identity: &same_file::Handle,
     path: &Path,
-    error: std::io::Error,
+    error: &std::io::Error,
 ) -> Failure {
     let mut rollback = rollback_changes(staged);
     remove_claimed(claim, identity, &mut rollback);
-    commit_failure(path, error, rollback)
+    commit_failure(path, error, &rollback)
 }
 
 fn verify_prepared(item: &StagedChange<'_>) -> std::io::Result<()> {

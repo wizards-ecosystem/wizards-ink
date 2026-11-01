@@ -314,7 +314,7 @@ pub(super) fn write_error(
     code: i32,
     message: impl Into<String>,
 ) -> std::io::Result<()> {
-    write_error_object(out, id, json!({ "code": code, "message": message.into() }))
+    write_error_object(out, id, &json!({ "code": code, "message": message.into() }))
 }
 
 pub(super) fn write_error_data(
@@ -322,12 +322,12 @@ pub(super) fn write_error_data(
     id: Value,
     code: i32,
     message: impl Into<String>,
-    data: Value,
+    data: &Value,
 ) -> std::io::Result<()> {
     write_error_object(
         out,
         id,
-        json!({
+        &json!({
             "code": code,
             "message": message.into(),
             "data": data,
@@ -346,7 +346,7 @@ fn publish_tool_error(
     let prepared = publish_when_prepared(request, prepare_query_error(request, error, prepare));
     match prepared {
         Ok(payload) => write_line(out, &payload),
-        Err(refusal) => reply(out, Some(id.clone()), tool_error(refusal)),
+        Err(refusal) => reply(out, Some(id.clone()), tool_error(&refusal)),
     }
 }
 
@@ -405,7 +405,7 @@ fn text_content<T>(text: T) -> [TextContent<T>; 1] {
     [TextContent { text, kind: "text" }]
 }
 
-fn write_error_object(out: &mut dyn Write, id: Value, error: Value) -> std::io::Result<()> {
+fn write_error_object(out: &mut dyn Write, id: Value, error: &Value) -> std::io::Result<()> {
     let mut payload = json!({
         "jsonrpc": "2.0",
         "error": error,
@@ -416,7 +416,7 @@ fn write_error_object(out: &mut dyn Write, id: Value, error: Value) -> std::io::
     write_line(out, &payload)
 }
 
-fn tool_error(error: QueryError) -> Value {
+fn tool_error(error: &QueryError) -> Value {
     json!({
         "content": [{ "type": "text", "text": error.to_string() }],
         "structuredContent": { "error": error },

@@ -39,7 +39,7 @@ impl Destination {
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir(path).map_err(Error::Io)?
+                std::fs::create_dir(path).map_err(Error::Io)?;
             }
             Err(error) => return Err(Error::Io(error)),
         }

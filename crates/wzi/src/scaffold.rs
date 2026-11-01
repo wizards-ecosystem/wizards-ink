@@ -118,13 +118,13 @@ impl Scaffold {
     fn abandon(&mut self) -> Vec<String> {
         let mut failures = Vec::new();
         while let Some(file) = self.files.pop() {
-            remove_claimed(file.claimed, false, &mut failures);
+            remove_claimed(&file.claimed, false, &mut failures);
         }
         while let Some(directory) = self.directories.pop() {
-            remove_claimed(directory, true, &mut failures);
+            remove_claimed(&directory, true, &mut failures);
         }
         if let Some(root) = self.root.take() {
-            remove_claimed(root, true, &mut failures);
+            remove_claimed(&root, true, &mut failures);
         }
         self.committed = true;
         failures
@@ -212,7 +212,7 @@ fn verify_contents(file: &ClaimedFile) -> std::io::Result<()> {
     }
 }
 
-fn remove_claimed(claimed: ClaimedPath, directory: bool, failures: &mut Vec<String>) {
+fn remove_claimed(claimed: &ClaimedPath, directory: bool, failures: &mut Vec<String>) {
     let metadata = match std::fs::symlink_metadata(&claimed.path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
@@ -242,7 +242,7 @@ fn remove_claimed(claimed: ClaimedPath, directory: bool, failures: &mut Vec<Stri
     }
 }
 
-fn failure(name: &str, error: std::io::Error, cleanup: Vec<String>) -> Failure {
+fn failure(name: &str, error: &std::io::Error, cleanup: &[String]) -> Failure {
     let cleanup = if cleanup.is_empty() {
         "the incomplete scaffold was removed".to_string()
     } else {
@@ -289,7 +289,7 @@ fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<()
                 message: format!("`{name}` already exists"),
             });
         }
-        Err(error) => return Err(failure(name, error, Vec::new())),
+        Err(error) => return Err(failure(name, &error, &[])),
     };
     at(Point::RootClaimed);
 
@@ -333,7 +333,7 @@ language level in the snapshot metadata.\n\n\
         }
         Err(error) => {
             let cleanup = scaffold.abandon();
-            Err(failure(name, error, cleanup))
+            Err(failure(name, &error, &cleanup))
         }
     }
 }

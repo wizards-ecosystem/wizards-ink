@@ -14,6 +14,7 @@ use super::{
     program_target_retirement_work, request_error, resident_target_text_bytes,
 };
 
+#[derive(Clone, Copy)]
 pub(super) enum BufferChange<'input> {
     Open {
         file: &'input str,
@@ -41,6 +42,15 @@ impl<'input> BufferChange<'input> {
             Self::Close { .. } => None,
         }
     }
+}
+
+struct ChangePlan {
+    closing: bool,
+    affected: Vec<usize>,
+    anchored_program_count: Option<usize>,
+    retained: Vec<bool>,
+    retained_count: usize,
+    next_current: Option<usize>,
 }
 
 enum Undo {
@@ -136,9 +146,8 @@ impl Drop for BufferEdit<'_> {
     fn drop(&mut self) {
         match self.undo.take() {
             Some(Undo::Replaced(index, previous)) => self.buffers[index] = previous,
-            Some(Undo::Inserted(_)) => {}
             Some(Undo::Removed(index, previous)) => self.buffers.insert(index, previous),
-            None => {}
+            Some(Undo::Inserted(_)) | None => {}
         }
     }
 }
@@ -235,23 +244,14 @@ impl Service {
     ) -> Result<R, QueryError> {
         request.poll()?;
         let file = change.file();
-        let opening = matches!(change, BufferChange::Open { .. });
-        let closing = matches!(change, BufferChange::Close { .. });
-        let affected = self.affected_programs(request, file, closing)?;
-        if !opening && !closing && affected.is_empty() {
-            return Err(request_error(request, format_args!("`{file}` is not open")));
-        }
-        let needs_anchor = opening && self.needs_anchor(request, file, &affected)?;
-        let retained = self.retained_programs(request, file, closing)?;
-        let retained_count = count_retained(request, &retained)?;
-        let next_current = if closing {
-            retained_count.checked_sub(1)
-        } else {
-            self.current_after_change(request, &affected)?
-        };
-        let anchored_program_count = needs_anchor
-            .then(|| anchored_program_count(request, self.programs.len()))
-            .transpose()?;
+        let ChangePlan {
+            closing,
+            affected,
+            anchored_program_count,
+            retained,
+            retained_count,
+            next_current,
+        } = self.plan_change(request, change)?;
         let Self {
             programs,
             buffers,
@@ -266,7 +266,8 @@ impl Service {
             buffers: buffer.values(),
             root: root.as_deref(),
         };
-        let anchor = needs_anchor
+        let anchor = anchored_program_count
+            .is_some()
             .then(|| load_anchor(request, &document))
             .transpose()?;
         let target_text_bytes = resident_target_text_bytes(
@@ -331,6 +332,39 @@ impl Service {
         *current = next_current;
         buffer.commit();
         Ok(response)
+    }
+
+    fn plan_change(
+        &self,
+        request: &CompilerRequest,
+        change: BufferChange<'_>,
+    ) -> Result<ChangePlan, QueryError> {
+        let file = change.file();
+        let opening = matches!(change, BufferChange::Open { .. });
+        let closing = matches!(change, BufferChange::Close { .. });
+        let affected = self.affected_programs(request, file, closing)?;
+        if !opening && !closing && affected.is_empty() {
+            return Err(request_error(request, format_args!("`{file}` is not open")));
+        }
+        let needs_anchor = opening && self.needs_anchor(request, file, &affected)?;
+        let retained = self.retained_programs(request, file, closing)?;
+        let retained_count = count_retained(request, &retained)?;
+        let next_current = if closing {
+            retained_count.checked_sub(1)
+        } else {
+            self.current_after_change(request, &affected)?
+        };
+        let anchored_program_count = needs_anchor
+            .then(|| anchored_program_count(request, self.programs.len()))
+            .transpose()?;
+        Ok(ChangePlan {
+            closing,
+            affected,
+            anchored_program_count,
+            retained,
+            retained_count,
+            next_current,
+        })
     }
 
     fn affected_programs(
@@ -438,6 +472,13 @@ impl Service {
     }
 }
 
+fn anchored_program_count(
+    request: &CompilerRequest,
+    programs_len: usize,
+) -> Result<usize, CompilerError> {
+    request_capacity(request, programs_len, 1)
+}
+
 fn buffer_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
     request.work(3)?;
     Ok(3)
@@ -450,24 +491,6 @@ fn buffers_retirement_work(request: &CompilerRequest, count: usize) -> Result<u6
         work = checked_sum(request, work, buffer_retirement_work(request)?)?;
     }
     Ok(work)
-}
-
-fn count_retained(request: &CompilerRequest, retained: &[bool]) -> Result<usize, CompilerError> {
-    let mut count = 0usize;
-    for keep in retained {
-        request.work(1)?;
-        count = count
-            .checked_add(usize::from(*keep))
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-    }
-    Ok(count)
-}
-
-fn anchored_program_count(
-    request: &CompilerRequest,
-    programs_len: usize,
-) -> Result<usize, CompilerError> {
-    request_capacity(request, programs_len, 1)
 }
 
 fn buffered_source<'buffers>(
@@ -637,6 +660,17 @@ fn install_anchor(
     reserved.append(&mut std::mem::take(programs));
     reserved.push(anchor);
     *programs = reserved;
+}
+
+fn count_retained(request: &CompilerRequest, retained: &[bool]) -> Result<usize, CompilerError> {
+    let mut count = 0usize;
+    for keep in retained {
+        request.work(1)?;
+        count = count
+            .checked_add(usize::from(*keep))
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+    }
+    Ok(count)
 }
 
 fn target_is_document_with_request(

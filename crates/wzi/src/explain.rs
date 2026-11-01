@@ -80,16 +80,12 @@ pub(super) fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
         );
         return exit_code(wizc::explain::explain(code).is_some());
     }
-    match wizc::explain::explain(code) {
-        Some(text) => {
-            println!("{code}\n\n{text}");
-            ExitCode::SUCCESS
-        }
-        None => {
-            eprintln!(
-                "error: no long-form explanation for `{code}` yet: `wzi explain --list` shows the codes that have one"
-            );
-            ExitCode::FAILURE
-        }
-    }
+    let Some(text) = wizc::explain::explain(code) else {
+        eprintln!(
+            "error: no long-form explanation for `{code}` yet: `wzi explain --list` shows the codes that have one"
+        );
+        return ExitCode::FAILURE;
+    };
+    println!("{code}\n\n{text}");
+    ExitCode::SUCCESS
 }

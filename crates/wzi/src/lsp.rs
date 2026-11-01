@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use serde_json::Value;
-use wizc::api::RetireWithRequest;
+use wizc::api::{Hover, RetireWithRequest};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
 use crate::compiler::charge_lookup;
@@ -394,16 +394,7 @@ impl<'out> Server<'out> {
             Ok(None) => publish_reply(self.out, request, id, ()),
             Ok(Some(hover)) => {
                 publish_temporary_reply(self.out, request, id, hover, |hover, id| {
-                    prepare_reply(
-                        request,
-                        id,
-                        &HoverReply {
-                            contents: MarkupContent {
-                                kind: "markdown",
-                                value: HoverText(hover),
-                            },
-                        },
-                    )
+                    prepare_hover_reply(request, id, hover)
                 })
             }
             Err(message) => publish_query_failed(self.out, request, id, message),
@@ -629,9 +620,8 @@ pub(crate) fn run_with_profile(
         }
         let request = CompilerRequest::new(profile);
         let _in_flight = match queued {
-            Some(queued) => match queued.begin(request.cancel_handle()) {
-                Ok(in_flight) => Some(in_flight),
-                Err(()) => {
+            Some(queued) => {
+                let Ok(in_flight) = queued.begin(request.cancel_handle()) else {
                     error(
                         server.out,
                         id.as_ref().unwrap_or(&Value::Null),
@@ -639,8 +629,9 @@ pub(crate) fn run_with_profile(
                         "the request was cancelled",
                     )?;
                     continue;
-                }
-            },
+                };
+                Some(in_flight)
+            }
             None => None,
         };
         if server.dispatch(&request, &method, id, &params)?.is_break() {
@@ -663,25 +654,7 @@ fn prepare_initialize<T: serde::Serialize + ?Sized>(
             Ok(body) => return Ok((body, None)),
             Err(error @ QueryError::Compiler(CompilerError::Load(_))) => {
                 Some(prepare_query_error(request, error, |error| {
-                    let message = request.format_temporary_text(format_args!(
-                        "Wizzy: workspace was not loaded: {error}"
-                    ))?;
-                    let prepared = prepare_json(
-                        request,
-                        &Notification {
-                            jsonrpc: "2.0",
-                            method: "window/showMessage",
-                            params: &ShowMessage {
-                                message: &message,
-                                kind: 1,
-                            },
-                        },
-                    )
-                    .map_err(QueryError::from);
-                    message
-                        .retire_with_request(request)
-                        .map_err(QueryError::from)
-                        .and(prepared)
+                    prepare_unloaded_workspace_warning(request, error)
                 })?)
             }
             Err(error) => return Err(error),
@@ -806,6 +779,23 @@ fn require_closable(
     Ok(())
 }
 
+fn prepare_hover_reply(
+    request: &CompilerRequest,
+    id: Option<&Value>,
+    hover: &Hover,
+) -> Result<Option<String>, QueryError> {
+    prepare_reply(
+        request,
+        id,
+        &HoverReply {
+            contents: MarkupContent {
+                kind: "markdown",
+                value: HoverText(hover),
+            },
+        },
+    )
+}
+
 fn refuse_misshapen_message(
     out: &mut dyn Write,
     method: &str,
@@ -856,6 +846,30 @@ fn refuse_misshapen_message(
         return Ok(true);
     }
     Ok(false)
+}
+
+fn prepare_unloaded_workspace_warning(
+    request: &CompilerRequest,
+    error: &QueryError,
+) -> Result<String, QueryError> {
+    let message =
+        request.format_temporary_text(format_args!("Wizzy: workspace was not loaded: {error}"))?;
+    let prepared = prepare_json(
+        request,
+        &Notification {
+            jsonrpc: "2.0",
+            method: "window/showMessage",
+            params: &ShowMessage {
+                message: &message,
+                kind: 1,
+            },
+        },
+    )
+    .map_err(QueryError::from);
+    message
+        .retire_with_request(request)
+        .map_err(QueryError::from)
+        .and(prepared)
 }
 
 fn open_version(

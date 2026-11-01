@@ -536,7 +536,7 @@ fn completion_kind_mask(request: &CompilerRequest, params: &Value) -> Result<u32
         request.work(1)?;
         let kind = kind
             .as_u64()
-            .filter(|kind| *kind <= i32::MAX as u64)
+            .filter(|kind| i32::try_from(*kind).is_ok())
             .ok_or_else(|| {
                 request_error(
                     request,

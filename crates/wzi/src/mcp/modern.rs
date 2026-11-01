@@ -34,20 +34,7 @@ pub(super) fn dispatch_modern(
         return Ok(());
     };
     match incoming.method {
-        "server/discover" => reply_modern(
-            out,
-            Some(id),
-            json!({
-                "supportedVersions": [MODERN_PROTOCOL],
-                "capabilities": { "tools": { "listChanged": false } },
-                "instructions": "Call `open` to create an explicit workspace, pass its \
-                                 `workspace` handle to every program query, and call \
-                                 `closeWorkspace` when finished. Up to 32 workspaces may be \
-                                 open in one compiler process.",
-                "ttlMs": TOOL_LIST_TTL_MS,
-                "cacheScope": "public",
-            }),
-        ),
+        "server/discover" => reply_modern(out, Some(id), discover_result()),
         "tools/list" if has_cursor(incoming.params) => write_error(
             out,
             id,
@@ -157,6 +144,19 @@ pub(super) fn validate_modern_metadata(
         ));
     }
     Ok(())
+}
+
+fn discover_result() -> Value {
+    json!({
+        "supportedVersions": [MODERN_PROTOCOL],
+        "capabilities": { "tools": { "listChanged": false } },
+        "instructions": "Call `open` to create an explicit workspace, pass its \
+                         `workspace` handle to every program query, and call \
+                         `closeWorkspace` when finished. Up to 32 workspaces may be \
+                         open in one compiler process.",
+        "ttlMs": TOOL_LIST_TTL_MS,
+        "cacheScope": "public",
+    })
 }
 
 fn dispatch_modern_tool_call(

@@ -143,7 +143,7 @@ impl Session {
                     id,
                     UNSUPPORTED_PROTOCOL_VERSION,
                     "Unsupported protocol version",
-                    json!({
+                    &json!({
                         "supported": [MODERN_PROTOCOL],
                         "requested": requested,
                     }),
@@ -429,19 +429,7 @@ fn initialize_legacy(
     } else {
         LEGACY_PROTOCOL
     };
-    reply_legacy(
-        out,
-        Some(id),
-        json!({
-            "protocolVersion": speaking,
-            "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": server_info(),
-            "instructions": "Ask the Wizzy compiler what it knows. Call `open` with a project \
-                             `root` for semantic rename, or with a loose `file` for file-local \
-                             queries; then ask `diagnostics`, `typeAt`, `allowedEffects`, \
-                             `symbols`, `rename`, or `explain`.",
-        }),
-    )?;
+    reply_legacy(out, Some(id), legacy_initialize_result(speaking))?;
     *phase = Phase::AwaitingInitialized;
     Ok(true)
 }
@@ -637,6 +625,18 @@ fn initialize_version(
         return Err("initialize `clientInfo` needs string `name` and `version`");
     }
     Ok(version)
+}
+
+fn legacy_initialize_result(speaking: &str) -> Value {
+    json!({
+        "protocolVersion": speaking,
+        "capabilities": { "tools": { "listChanged": false } },
+        "serverInfo": server_info(),
+        "instructions": "Ask the Wizzy compiler what it knows. Call `open` with a project \
+                         `root` for semantic rename, or with a loose `file` for file-local \
+                         queries; then ask `diagnostics`, `typeAt`, `allowedEffects`, \
+                         `symbols`, `rename`, or `explain`.",
+    })
 }
 
 fn has_cursor(params: Option<&serde_json::Map<String, Value>>) -> bool {

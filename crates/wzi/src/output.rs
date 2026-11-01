@@ -36,12 +36,12 @@ impl Parent {
             return Err(cannot_write(path, "the output path has no filename"));
         }
         let parent = parent_directory(path);
-        let identity = same_file::Handle::from_path(parent)
-            .map_err(|error| io_failure(path, error, Vec::new()))?;
+        let identity =
+            same_file::Handle::from_path(parent).map_err(|error| io_failure(path, &error, &[]))?;
         if !identity
             .as_file()
             .metadata()
-            .map_err(|error| io_failure(path, error, Vec::new()))?
+            .map_err(|error| io_failure(path, &error, &[]))?
             .is_dir()
         {
             return Err(cannot_write(path, "the output parent is not a directory"));
@@ -53,8 +53,7 @@ impl Parent {
     }
 
     fn verify(&self) -> std::io::Result<()> {
-        let current = same_file::Handle::from_path(&self.path)?;
-        if current == self.identity && current.as_file().metadata()?.is_dir() {
+        if holds_directory_identity(&self.path, &self.identity)? {
             Ok(())
         } else {
             Err(std::io::Error::new(
@@ -108,7 +107,7 @@ impl Original {
         let metadata = match std::fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_failure(path, error, Vec::new())),
+            Err(error) => return Err(io_failure(path, &error, &[])),
         };
         if metadata.file_type().is_symlink() {
             return Err(cannot_write(path, "the output path is a symbolic link"));
@@ -123,13 +122,13 @@ impl Original {
             .read(true)
             .write(true)
             .open(path)
-            .map_err(|error| io_failure(path, error, Vec::new()))?;
-        let identity = same_file::Handle::from_file(file)
-            .map_err(|error| io_failure(path, error, Vec::new()))?;
+            .map_err(|error| io_failure(path, &error, &[]))?;
+        let identity =
+            same_file::Handle::from_file(file).map_err(|error| io_failure(path, &error, &[]))?;
         let permissions = identity
             .as_file()
             .metadata()
-            .map_err(|error| io_failure(path, error, Vec::new()))?
+            .map_err(|error| io_failure(path, &error, &[]))?
             .permissions();
         if permissions.readonly() {
             return Err(cannot_write(path, "the output file is read-only"));
@@ -140,7 +139,7 @@ impl Original {
                 return Err(cannot_write(path, "the output file is busy"));
             }
             Err(std::fs::TryLockError::Error(error)) => {
-                return Err(io_failure(path, error, Vec::new()));
+                return Err(io_failure(path, &error, &[]));
             }
         }
         let file = ClaimedFile {
@@ -234,6 +233,14 @@ pub(super) fn regular_file_identity(path: &Path) -> std::io::Result<same_file::H
     same_file::Handle::from_path(path)
 }
 
+pub(super) fn holds_directory_identity(
+    path: &Path,
+    identity: &same_file::Handle,
+) -> std::io::Result<bool> {
+    let current = same_file::Handle::from_path(path)?;
+    Ok(current == *identity && current.as_file().metadata()?.is_dir())
+}
+
 fn cannot_write(path: &Path, message: &str) -> Failure {
     Failure::Message {
         code: "cannot-write",
@@ -241,7 +248,7 @@ fn cannot_write(path: &Path, message: &str) -> Failure {
     }
 }
 
-fn io_failure(path: &Path, error: std::io::Error, cleanup: Vec<String>) -> Failure {
+fn io_failure(path: &Path, error: &std::io::Error, cleanup: &[String]) -> Failure {
     let cleanup = if cleanup.is_empty() {
         String::new()
     } else {
@@ -260,7 +267,7 @@ fn verify_original(file: &ClaimedFile, expected: Option<&[u8]>) -> Result<(), Fa
             code: "stale-output",
             message: format!("{} changed after it was read", file.path.display()),
         }),
-        Err(error) => Err(io_failure(&file.path, error, Vec::new())),
+        Err(error) => Err(io_failure(&file.path, &error, &[])),
     }
 }
 
@@ -275,25 +282,12 @@ fn publish_with(
     if original.is_some() {
         at(Point::OriginalClaimed);
     }
-    if let Some(original) = &original {
-        match exact_contents(original.file.identity.as_file(), contents) {
-            Ok(true) => {
-                if let Err(error) = original.file.verify() {
-                    return Err(io_failure(path, error, Vec::new()));
-                }
-                match exact_contents(original.file.identity.as_file(), contents) {
-                    Ok(true) => {
-                        return Ok(Publication {
-                            warnings: Vec::new(),
-                        });
-                    }
-                    Ok(false) => {}
-                    Err(error) => return Err(io_failure(path, error, Vec::new())),
-                }
-            }
-            Ok(false) => {}
-            Err(error) => return Err(io_failure(path, error, Vec::new())),
-        }
+    if let Some(original) = &original
+        && holds_contents(path, &original.file, contents)?
+    {
+        return Ok(Publication {
+            warnings: Vec::new(),
+        });
     }
     let permissions = original
         .as_ref()
@@ -316,7 +310,7 @@ fn publish_new_with(
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Ok(_) => return Err(cannot_write(path, "the output path already exists")),
-        Err(error) => return Err(io_failure(path, error, Vec::new())),
+        Err(error) => return Err(io_failure(path, &error, &[])),
     }
     let stage = prepare_stage(path, contents, None)?;
     at(Point::Staged);
@@ -336,6 +330,19 @@ fn verify_original_io(file: &ClaimedFile, expected: Option<&[u8]>) -> std::io::R
     Ok(())
 }
 
+fn holds_contents(path: &Path, file: &ClaimedFile, contents: &[u8]) -> Result<bool, Failure> {
+    let exact = || {
+        exact_contents(file.identity.as_file(), contents)
+            .map_err(|error| io_failure(path, &error, &[]))
+    };
+    if !exact()? {
+        return Ok(false);
+    }
+    file.verify()
+        .map_err(|error| io_failure(path, &error, &[]))?;
+    exact()
+}
+
 fn prepare_stage(
     path: &Path,
     contents: &[u8],
@@ -343,8 +350,7 @@ fn prepare_stage(
 ) -> Result<ClaimedFile, Failure> {
     use std::io::Write;
 
-    let stage =
-        claim_sibling(path, "output").map_err(|error| io_failure(path, error, Vec::new()))?;
+    let stage = claim_sibling(path, "output").map_err(|error| io_failure(path, &error, &[]))?;
     let prepared = (|| {
         stage.identity.as_file().try_lock().map_err(lock_error)?;
         if let Some(permissions) = permissions {
@@ -363,7 +369,7 @@ fn prepare_stage(
         }
     })();
     if let Err(error) = prepared {
-        return Err(io_failure(path, error, cleanup_files([stage])));
+        return Err(io_failure(path, &error, &cleanup_files([stage])));
     }
     Ok(stage)
 }
@@ -384,7 +390,7 @@ fn replace(
         .and_then(|()| std::fs::hard_link(&stage.path, path))
     {
         let detail = restore(path, parent, rollback);
-        return Err(io_failure(path, error, with_cleanup(detail, stage)));
+        return Err(io_failure(path, &error, &with_cleanup(detail, stage)));
     }
     at(Point::Installed);
     if let Err(error) = verify_installed(path, &stage) {
@@ -393,7 +399,7 @@ fn replace(
             rollback.path.display()
         )];
         cleanup.extend(cleanup_files([stage]));
-        return Err(io_failure(path, error, cleanup));
+        return Err(io_failure(path, &error, &cleanup));
     }
 
     let mut warnings = Vec::new();
@@ -420,14 +426,14 @@ fn install_new(
     at: &mut impl FnMut(Point),
 ) -> Result<Publication, Failure> {
     if let Err(error) = parent.verify().and_then(|()| stage.verify()) {
-        return Err(io_failure(path, error, cleanup_files([stage])));
+        return Err(io_failure(path, &error, &cleanup_files([stage])));
     }
     if let Err(error) = std::fs::hard_link(&stage.path, path) {
-        return Err(io_failure(path, error, cleanup_files([stage])));
+        return Err(io_failure(path, &error, &cleanup_files([stage])));
     }
     at(Point::Installed);
     if let Err(error) = verify_installed(path, &stage) {
-        return Err(io_failure(path, error, cleanup_files([stage])));
+        return Err(io_failure(path, &error, &cleanup_files([stage])));
     }
 
     let mut warnings = Vec::new();
@@ -493,18 +499,18 @@ fn withdraw_original(
         .and_then(|()| stage.verify())
         .and_then(|()| verify_original_io(&original.file, expected))
     {
-        return Err(io_failure(path, error, cleanup_files([stage])));
+        return Err(io_failure(path, &error, &cleanup_files([stage])));
     }
 
     let rollback_claim = match claim_sibling(path, "output-rollback") {
         Ok(claim) => claim,
-        Err(error) => return Err(io_failure(path, error, cleanup_files([stage]))),
+        Err(error) => return Err(io_failure(path, &error, &cleanup_files([stage]))),
     };
     if let Err(error) = original.file.identity.as_file().unlock() {
         return Err(io_failure(
             path,
-            error,
-            cleanup_files([rollback_claim, stage]),
+            &error,
+            &cleanup_files([rollback_claim, stage]),
         ));
     }
     at(Point::BeforeMove);
@@ -513,8 +519,8 @@ fn withdraw_original(
     if let Err(error) = moved {
         return Err(io_failure(
             path,
-            error,
-            cleanup_files([rollback_claim, stage]),
+            &error,
+            &cleanup_files([rollback_claim, stage]),
         ));
     }
     drop(rollback_claim);
@@ -526,18 +532,18 @@ fn withdraw_original(
                 rollback_path.display()
             )];
             cleanup.extend(cleanup_files([stage]));
-            return Err(io_failure(path, error, cleanup));
+            return Err(io_failure(path, &error, &cleanup));
         }
     };
     if moved.identity != original.file.identity {
         let detail = restore(path, parent, moved);
         return Err(io_failure(
             path,
-            std::io::Error::new(
+            &std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
                 "the output changed identity at the commit boundary",
             ),
-            with_cleanup(detail, stage),
+            &with_cleanup(detail, stage),
         ));
     }
     let rollback = ClaimedFile {
@@ -550,14 +556,14 @@ fn withdraw_original(
             let detail = restore(path, parent, rollback);
             return Err(io_failure(
                 path,
-                lock_error(error),
-                with_cleanup(detail, stage),
+                &lock_error(error),
+                &with_cleanup(detail, stage),
             ));
         }
     }
     if let Err(error) = verify_original_io(&rollback, expected) {
         let detail = restore(path, parent, rollback);
-        return Err(io_failure(path, error, with_cleanup(detail, stage)));
+        return Err(io_failure(path, &error, &with_cleanup(detail, stage)));
     }
     at(Point::Withdrawn);
     Ok((rollback, stage))

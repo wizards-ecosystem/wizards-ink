@@ -586,19 +586,17 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
     } else {
         wizc::docgen::render(&session, visibility)
     };
-    match out {
-        Some(path) => match output::publish(path, page.as_bytes(), None) {
-            Ok(publication) => {
-                publication.report();
-                println!("{}", path.display());
-                ExitCode::SUCCESS
-            }
-            Err(failure) => fail(Format::of(json), failure),
-        },
-        None => {
-            print!("{page}");
+    let Some(path) = out else {
+        print!("{page}");
+        return ExitCode::SUCCESS;
+    };
+    match output::publish(path, page.as_bytes(), None) {
+        Ok(publication) => {
+            publication.report();
+            println!("{}", path.display());
             ExitCode::SUCCESS
         }
+        Err(failure) => fail(Format::of(json), failure),
     }
 }
 
