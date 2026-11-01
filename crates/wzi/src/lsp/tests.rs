@@ -1,14 +1,8 @@
-#[path = "tests/documents.rs"]
 mod documents;
-#[path = "tests/features.rs"]
 mod features;
-#[path = "tests/identity.rs"]
 mod identity;
-#[path = "tests/metering.rs"]
 mod metering;
-#[path = "tests/protocol.rs"]
 mod protocol;
-#[path = "tests/transport.rs"]
 mod transport;
 
 use std::io::Cursor;

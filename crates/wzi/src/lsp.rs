@@ -1,17 +1,11 @@
 //! `wzi lsp`: the Language Server Protocol over the same queries.
 //! Positions convert between UTF-16 and bytes here, and a URI leaves with the spelling it arrived in.
 
-#[path = "lsp/documents.rs"]
 mod documents;
-#[path = "lsp/features.rs"]
 mod features;
-#[path = "lsp/identity.rs"]
 mod identity;
-#[path = "lsp/metering.rs"]
 mod metering;
-#[path = "lsp/protocol.rs"]
 mod protocol;
-#[path = "lsp/transport.rs"]
 mod transport;
 
 use std::collections::HashMap;
@@ -583,7 +577,7 @@ pub(super) fn run(
     run_with_profile(CompilerProfile::default(), input, out)
 }
 
-pub(super) fn run_with_profile(
+pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     input: impl BufRead + Send + 'static,
     out: &mut dyn Write,
@@ -877,5 +871,4 @@ fn open_version(
 }
 
 #[cfg(test)]
-#[path = "lsp/tests.rs"]
 mod tests;

@@ -2,17 +2,16 @@
 mod acceptance;
 #[path = "../src/compiler/admission.rs"]
 mod compiler;
-#[path = "../src/lsp.rs"]
-mod lsp;
-#[path = "../src/mcp.rs"]
-mod mcp;
-#[path = "../src/queries.rs"]
-mod queries;
-#[path = "../src/serve.rs"]
-mod serve;
-#[path = "../src/wire.rs"]
-mod wire;
+#[path = "../src"]
+mod client {
+    pub(super) mod lsp;
+    pub(super) mod mcp;
+    pub(super) mod queries;
+    pub(super) mod serve;
+    pub(super) mod wire;
+}
 
+use client::{lsp, mcp, queries, serve, wire};
 use wizc::stack_profile::document;
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {

@@ -117,5 +117,4 @@ fn line_at_newline(mut bytes: Vec<u8>, too_long: bool, limit: usize) -> Detailed
 }
 
 #[cfg(test)]
-#[path = "wire/tests.rs"]
 mod tests;

@@ -1,13 +1,9 @@
 //! The compiler-question catalogue shared by the plain service and MCP; LSP maps its operations through [`Service`].
 //! `members` answers `[]` for no member access and for no candidates; widening that is an [ADR-0110] schema change.
 
-#[path = "queries/answers.rs"]
 mod answers;
-#[path = "queries/catalogue.rs"]
 mod catalogue;
-#[path = "queries/edit.rs"]
 mod edit;
-#[path = "queries/limits.rs"]
 mod limits;
 
 pub(crate) use answers::{
@@ -1134,5 +1130,4 @@ fn explain_query<'request>(
 }
 
 #[cfg(test)]
-#[path = "queries/tests.rs"]
 mod tests;

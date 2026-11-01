@@ -809,5 +809,4 @@ fn same_texts_with_request(
 }
 
 #[cfg(test)]
-#[path = "edit/tests.rs"]
 mod tests;

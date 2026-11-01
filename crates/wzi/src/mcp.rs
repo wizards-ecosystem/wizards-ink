@@ -1,9 +1,7 @@
 //! `wzi mcp`: the Model Context Protocol over the catalogued compiler queries.
 //! The modern protocol adds only its explicit workspace release.
 
-#[path = "mcp/modern.rs"]
 mod modern;
-#[path = "mcp/replies.rs"]
 mod replies;
 
 use std::io::{BufRead, Write};
@@ -385,7 +383,7 @@ impl Workspaces {
     }
 }
 
-pub(super) fn run_with_profile(
+pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     root: &Path,
     input: &mut dyn BufRead,
@@ -851,5 +849,4 @@ fn one_of_required(members: Vec<&str>) -> Value {
 }
 
 #[cfg(test)]
-#[path = "mcp/tests.rs"]
 mod tests;

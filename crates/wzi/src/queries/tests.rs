@@ -1,10 +1,6 @@
-#[path = "tests/answers.rs"]
 mod answers;
-#[path = "tests/catalogue.rs"]
 mod catalogue;
-#[path = "tests/limits.rs"]
 mod limits;
-#[path = "tests/service.rs"]
 mod service;
 
 use super::*;

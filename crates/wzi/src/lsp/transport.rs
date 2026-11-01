@@ -1056,5 +1056,4 @@ fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result
 }
 
 #[cfg(test)]
-#[path = "transport/tests.rs"]
 mod tests;
