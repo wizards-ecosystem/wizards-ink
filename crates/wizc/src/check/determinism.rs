@@ -253,6 +253,12 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
+    fn read_site_names(&mut self) {
+        if let Some(reads) = &mut self.reads {
+            reads.names_sites = true;
+        }
+    }
+
     fn read_summary(&mut self, id: FnId) -> Result<(), CompilerError> {
         if let Some(reads) = &mut self.reads {
             reads.effects.insert_in(self.budget, id)?;
@@ -613,6 +619,7 @@ pub(super) struct DeterminismReads {
     pub(super) effects: OrderedSet<FnId>,
     pub(super) reach_true: OrderedSet<FnId>,
     pub(super) reach_false: OrderedSet<FnId>,
+    pub(super) names_sites: bool,
 }
 
 impl DeterminismReads {
@@ -629,12 +636,14 @@ impl DeterminismReads {
                 effects,
                 reach_true,
                 reach_false,
+                names_sites: false,
             })
             .into_inner())
     }
 
     fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let mut copied = Self::new(rebind.budget)?;
+        copied.names_sites = self.names_sites;
         for (source, target) in [
             (&self.bodies, &mut copied.bodies),
             (&self.effects, &mut copied.effects),

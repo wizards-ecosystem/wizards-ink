@@ -980,6 +980,25 @@ fn a_bare_pattern_name_follows_the_variants_in_scope() {
 }
 
 #[test]
+fn a_shifted_determinism_diagnostic_names_its_sites_where_they_sit() {
+    let first = include_str!(
+        "fixtures/embedded/programs/incremental/a_shifted_determinism_diagnostic_names_its_sites_where_they_sit-01.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/programs/incremental/a_shifted_determinism_diagnostic_names_its_sites_where_they_sit-02.wzi"
+    );
+    let mut session = fresh_session(first);
+    session.edit("main.wzi", second).unwrap();
+    let diagnostics = session.diagnostics().unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic.code == "nondeterministic-channel")
+    );
+    assert_eq!(diagnostics, fresh_session(second).diagnostics().unwrap());
+}
+
+#[test]
 fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change() {
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-01.wzi"

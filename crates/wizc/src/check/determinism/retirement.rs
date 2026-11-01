@@ -310,6 +310,7 @@ impl<'budget> Checker<'budget, '_> {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
         let channel_name = self.channel_name(channel);
+        self.read_site_names();
         let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
             retire::diagnostic(
                 self.budget,

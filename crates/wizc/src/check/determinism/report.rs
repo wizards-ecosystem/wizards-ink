@@ -177,6 +177,7 @@ impl<'budget> Checker<'budget, '_> {
         }
         if let Some(fact) = plural {
             let owner = self.owner_name(fact.owner);
+            self.read_site_names();
             return self.push_scope_error(
                 facts,
                 "nondeterministic-driver",
@@ -194,6 +195,7 @@ impl<'budget> Checker<'budget, '_> {
         let second = self.workspace.driver_fact(facts, 1);
         let first_owner = self.owner_name(first.owner);
         let second_owner = self.owner_name(second.owner);
+        self.read_site_names();
         self.push_scope_error(
             facts,
             "nondeterministic-driver",
@@ -359,6 +361,7 @@ impl<'budget> Checker<'budget, '_> {
         }
         if let Some(fact) = plural {
             let owner = self.owner_name(fact.owner);
+            self.read_site_names();
             return self.push_scope_error(
                 facts,
                 "nondeterministic-channel",
@@ -382,6 +385,7 @@ impl<'budget> Checker<'budget, '_> {
         let second = self.workspace.channel_fact(facts, start + 1);
         let first_owner = self.owner_name(first.owner);
         let second_owner = self.owner_name(second.owner);
+        self.read_site_names();
         self.push_scope_error(
             facts,
             "nondeterministic-channel",

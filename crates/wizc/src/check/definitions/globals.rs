@@ -656,6 +656,14 @@ impl<'world> AnalysisPass<'world> {
         let Some(stored) = &previous.determinism else {
             return Ok(None);
         };
+        // A message names a site by its source offset, which rebinding cannot rewrite.
+        if stored.result.reads.names_sites
+            && !stored
+                .projection
+                .same_coordinates(budget, self.context.coordinates)?
+        {
+            return Ok(None);
+        }
         let copied =
             self.context
                 .rebound(budget, &stored.projection, stored.module, |rebinding| {

@@ -255,6 +255,14 @@ impl Projection {
         }
     }
 
+    pub(in crate::check::definitions) fn same_coordinates(
+        &self,
+        budget: &dyn Budget,
+        coordinates: &Coordinates,
+    ) -> Result<bool, CompilerError> {
+        coordinates.same_data(budget, &self.coordinates)
+    }
+
     pub(in crate::check::definitions) fn key_count(&self) -> usize {
         self.uses.len()
     }

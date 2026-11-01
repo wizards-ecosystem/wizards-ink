@@ -1,0 +1,17 @@
+fn before() -> Int {
+    7
+}
+
+fn produce(ch: Channel<Int>, n: Int) {
+    ch.send(n)
+}
+
+fn main() {
+    let ch: Channel<Int> = channel(2)
+    scope deterministic {
+        let first = spawn produce(ch, 1)
+        let second = spawn produce(ch, 2)
+        first.join()
+        second.join()
+    }
+}
