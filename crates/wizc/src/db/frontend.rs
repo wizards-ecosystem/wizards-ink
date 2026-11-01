@@ -6,7 +6,7 @@ use crate::project::{AnalysisIdentity, ModuleData};
 use crate::syntax::lexer::{self, Lexed};
 use crate::syntax::parser::{self, Parsed};
 
-use super::accounting::{CompletedPhase, PhaseDependencies, PhaseKey, PhaseValue, SourceHandle};
+use super::accounting::{CompletedPhase, PhaseDependencies, PhaseKey, PhaseValue};
 use super::phase::{self, PhaseMeter};
 use super::{Db, ModuleFile, SourceFile, operation};
 
@@ -26,7 +26,7 @@ pub(super) fn analyze(
 }
 
 pub(super) fn lower(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let source = source_key(db, file)?;
+    let source = operation::seeded_source(db, file)?;
     phase::phase(db, PhaseKey::Lower(source), |meter| {
         let lex = lex(db, file)?;
         let parse = parse(db, file)?;
@@ -40,7 +40,7 @@ pub(super) fn lower(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>
 }
 
 pub(super) fn parse(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let source = source_key(db, file)?;
+    let source = operation::seeded_source(db, file)?;
     phase::phase(db, PhaseKey::Parse(source), |meter| {
         let lex = lex(db, file)?;
         let text = meter.source_text(source)?;
@@ -53,7 +53,7 @@ pub(super) fn parse(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>
 }
 
 pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let source = source_key(db, file)?;
+    let source = operation::seeded_source(db, file)?;
     phase::phase(db, PhaseKey::Lex(source), |meter| {
         let text = meter.source_text(source)?;
         let value = lexer::lex_with_meter(&text, meter)?;
@@ -135,10 +135,6 @@ fn module_value(
         ),
         standard,
     ))
-}
-
-fn source_key(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerError> {
-    operation::seeded_source(db, file)
 }
 
 #[cfg(test)]

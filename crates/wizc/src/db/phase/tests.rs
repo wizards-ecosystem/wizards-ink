@@ -70,8 +70,7 @@ fn check() -> AnalysisRole {
     role(AnalysisPurpose::Check)
 }
 
-/// Admits the input to the active request, whose root then owns its record,
-/// and keys the record.
+/// Admits the input to the active request, whose root then owns its record, and keys the record.
 fn key(
     db: &dyn Db,
     file: SourceFile,
@@ -117,9 +116,7 @@ fn assert_lower_dag(node: &CompletedPhase) {
     assert!(Arc::ptr_eq(lex, parse_lex));
 }
 
-// These fixed payload builders exercise the cells and their accounting, not
-// frontend semantics. Each work starts by checking that the miss admitted its
-// publication before it.
+// These builders exercise cells and accounting; each checks publication was admitted first.
 fn lex_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
     phase(db, key(db, file, PhaseKey::Lex)?, |meter| {
         assert_eq!(meter.exclusive()?, PUBLISHED);
@@ -274,8 +271,6 @@ fn call_store(
     }
 }
 
-/// With the database and every request gone nothing holds a record, and the
-/// store still leases.
 fn assert_released_and_usable(store: &ArenaStore) {
     let counts = store.counts();
     assert_eq!(
@@ -322,9 +317,7 @@ fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies(
     drop(cold);
 }
 
-/// Two inputs with one file and text are one source version. Each read of the
-/// second runs in a request of its own while the first request still owns the
-/// record, so only the cells can answer it.
+/// The first request still owns the record during each read, so only the cells can answer.
 #[test]
 fn identical_inputs_share_one_record_and_its_cells() {
     let db = Database::default();
@@ -435,8 +428,6 @@ fn cancellation_keeps_completed_children_published_and_a_retry_owes_their_bill()
     drop(cancelled);
 }
 
-/// A miss that ends early, by an error the work returns or by a panic,
-/// publishes nothing; the next request computes and publishes the result.
 #[test]
 fn a_failed_or_panicking_miss_leaves_its_cell_empty_and_a_retry_publishes() {
     for panics in [false, true] {
@@ -475,8 +466,6 @@ fn a_failed_or_panicking_miss_leaves_its_cell_empty_and_a_retry_publishes() {
     }
 }
 
-/// Every unit of a miss is admitted before its owner exists: one unit short
-/// anywhere refuses with the typed outcome, and the exact bill publishes.
 #[test]
 fn a_miss_publishes_at_its_exact_bill_and_refuses_one_unit_short_anywhere() {
     let run_lower = |runner: &Request| {
@@ -508,9 +497,7 @@ fn a_miss_publishes_at_its_exact_bill_and_refuses_one_unit_short_anywhere() {
             && refused.control().usage().work <= short.work
             && refused.control().usage().storage <= short.storage
     }));
-    // The last unit of work is the lowering's ledger admission, which follows
-    // its publication: the request fails, and the complete result it paid for
-    // stays published.
+    // The last unit is the lowering's ledger admission: the request fails, the result stays published.
     let refused = limited(CompilerUsage {
         work: bill.work - 1,
         ..bill
@@ -519,9 +506,6 @@ fn a_miss_publishes_at_its_exact_bill_and_refuses_one_unit_short_anywhere() {
     assert_eq!(cells, 3);
 }
 
-/// A refusal at the ledger admission, after publication, fails its request
-/// and leaves the result it paid for to the next request, which replays its
-/// bill and recomputes nothing.
 #[test]
 fn a_refusal_after_publication_leaves_the_paid_result_to_the_next_request() {
     let measured = request();
@@ -614,8 +598,6 @@ fn a_panic_while_the_store_lease_is_held_returns_the_store_and_publishes_nothing
     }
 }
 
-/// A handle to a released record is stale and refuses; an input made again is
-/// a new record whose cells a later miss computes again.
 #[test]
 fn a_record_and_its_cells_die_with_their_last_owner_and_a_later_miss_recomputes() {
     let db = Database::default();

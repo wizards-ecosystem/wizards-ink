@@ -9,10 +9,7 @@ use crate::compiler_control::{
 use crate::db::Database;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
-/// What a source phase pays beyond its own work: its publication, admitted
-/// before the work (the result's shell and its retirement, the cell's
-/// reference, record and account revalidation), and the two resolutions that read
-/// its text.
+/// What a source phase pays beyond its work: its publication, then two reads of its text.
 pub(in crate::db) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
     work: (1 + 1 + 1 + 1) + 2,
     storage: LOGICAL_NODE_BYTES,
@@ -60,9 +57,7 @@ pub(in crate::db) const LOWER_DAG: CompilerUsage = CompilerUsage {
     answer_bytes: 0,
 };
 
-/// A phase call on an input the operation was seeded with: the seed's lookup,
-/// then the ledger's role and phase lookups, its entry visit and the retained
-/// result.
+/// A phase call on a seeded input: the seed's and ledger's lookups, a visit, the result.
 pub(in crate::db) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
 
 /// A request entry point over one source input.
@@ -154,17 +149,11 @@ fn budget_error(request: &CompilerRequest) -> CompilerError {
     }
 }
 
-/// A role's warm retention over a root of `root` bytes that the arena already
-/// holds: the fingerprint, bucket lookup, candidate visit, resolution and byte
-/// comparison, the purpose, the role lookup and retention, then the request
-/// root's membership visit and lookup.
+/// A role's warm retention over a held root of `root` bytes: find, lookup, retention, membership.
 pub(in crate::db) fn warm_role_work(root: u64) -> u64 {
     (root + 2) + 9 + 1 + 1 + (1 + 2 * root) + 1 + 9 + 2 + (1 + 9)
 }
 
-/// While an owner keeps the source, a warm request finds the published cells
-/// and pays the same bill for an alias as the cold one did. Two spellings of
-/// one file with one text name one source version.
 #[test]
 fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
     let db = Database::default();
@@ -340,9 +329,7 @@ fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
             let before = warm.control().usage();
             warm.admit_source_input(&db, file).unwrap();
             let admission = warm.control().usage().checked_sub(before).unwrap();
-            // Beyond admission: the result handle's slot and retirement, the
-            // binding visit, the role over "p\0main.wzi", the seed's lookup and
-            // its map's first four slots, and the known phase.
+            // Beyond admission: the handle, the binding visit, the role, the seed, the phase.
             assert_eq!(
                 called.checked_sub(admission).unwrap(),
                 usage(
@@ -401,9 +388,6 @@ fn an_operation_refuses_an_input_it_was_not_seeded_with() {
     assert_eq!(db.query_counts(), crate::db::QueryCounts::default());
 }
 
-/// Nothing outlives the requests that own a source record: the record, its
-/// texts and its cells go with the last request, while the result handed out
-/// stays the caller's.
 #[test]
 fn source_records_and_their_cells_go_with_the_last_request_that_owned_them() {
     let db = Database::default();
@@ -433,8 +417,6 @@ fn source_records_and_their_cells_go_with_the_last_request_that_owned_them() {
     assert_eq!(root.arena_counts(), Default::default());
 }
 
-/// A result handed out stays the caller's: it outlives its record, the record
-/// of a changed input, and the database.
 #[test]
 fn lexed_results_outlive_their_records_a_changed_input_and_the_database() {
     let root = crate::RootDatabase::default();

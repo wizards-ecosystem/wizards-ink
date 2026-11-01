@@ -95,8 +95,7 @@ impl<H: Copy> Buckets<H> {
         position
     }
 
-    /// Removes one entry; the value moved into its position comes back so its
-    /// own record can learn where it now lives.
+    /// Removes one entry; the value moved into its position comes back so its record can follow.
     pub(super) fn remove(&mut self, fingerprint: u64, position: u32) -> Option<H> {
         let bucket = self.map.get_mut(&fingerprint)?;
         let position = position as usize;

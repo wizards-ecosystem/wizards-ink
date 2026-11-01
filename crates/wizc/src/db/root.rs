@@ -59,6 +59,7 @@ impl RootSet {
         budget.poll()?;
         Ok(program)
     }
+
     pub(super) fn create(&mut self, budget: &dyn Budget) -> Result<RootHandle, CompilerError> {
         let reserved = self.roots.reserve(budget)?;
         let record = RetirementPermit::new(budget, 1)?.create(|| RootRecord {

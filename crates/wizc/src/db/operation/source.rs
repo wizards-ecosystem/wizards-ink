@@ -3,9 +3,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
 use crate::compiler_control::materialize::{Budget, next_len, reserve_map, reserve_vec, text_eq};
-use crate::compiler_control::{CompilerError, CompilerUsage};
+use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::accounting::SourceHandle;
-use crate::db::intern::{Buckets, fingerprint};
+use crate::db::intern::{BucketSlot, Buckets, fingerprint};
 use crate::db::root::Owned;
 use crate::db::{Db, SourceFile};
 
@@ -66,12 +66,10 @@ impl<S: BuildHasher> SourceRegistry<S> {
             return Ok(existing.admitted.clone());
         }
         let admitted = if canonical {
-            self.admit_key_owned(budget, &path, &text, Some(&text))?
+            self.admit_key(budget, &path, &text, Some(&text))?
         } else {
-            {
-                let key = crate::project::file_key_with_budget(budget, &path)?;
-                self.admit_key_owned(budget, &key, &text, Some(&text))?
-            }
+            let key = crate::project::file_key_with_budget(budget, &path)?;
+            self.admit_key(budget, &key, &text, Some(&text))?
         };
         let required = next_len(budget, self.immutable.len())?;
         reserve_map(
@@ -92,21 +90,6 @@ impl<S: BuildHasher> SourceRegistry<S> {
             },
         );
         Ok(admitted)
-    }
-
-    fn find_file(
-        &self,
-        budget: &dyn Budget,
-        fingerprint: u64,
-        file: &str,
-    ) -> Result<Option<u32>, CompilerError> {
-        for &index in self.file_buckets.candidates(budget, fingerprint)? {
-            budget.work(1)?;
-            if text_eq(budget, &self.files[index as usize].file, file)? {
-                return Ok(Some(index));
-            }
-        }
-        Ok(None)
     }
 
     fn find_version(
@@ -131,7 +114,7 @@ impl<S: BuildHasher> SourceRegistry<S> {
         text: &str,
     ) -> Result<AdmittedSource, CompilerError> {
         let key = crate::project::file_key_with_budget(budget, path)?;
-        self.admit_key(budget, &key, text)
+        self.admit_key(budget, &key, text, None)
     }
 
     /// Admits `text` as a version of the file whose key is `key`.
@@ -140,20 +123,14 @@ impl<S: BuildHasher> SourceRegistry<S> {
         budget: &dyn Budget,
         key: &str,
         text: &str,
-    ) -> Result<AdmittedSource, CompilerError> {
-        self.admit_key_owned(budget, key, text, None)
-    }
-
-    fn admit_key_owned(
-        &mut self,
-        budget: &dyn Budget,
-        key: &str,
-        text: &str,
         owned: Option<&Arc<str>>,
     ) -> Result<AdmittedSource, CompilerError> {
         budget.work(1)?;
         let file_fingerprint = fingerprint(budget, &self.hasher, key)?;
-        let existing_file = self.find_file(budget, file_fingerprint, key)?;
+        let existing_file =
+            find_file(budget, &self.file_buckets, file_fingerprint, key, |index| {
+                &self.files[index as usize].file
+            })?;
         let existing_version = match existing_file {
             Some(file) => self.find_version(budget, file, text)?,
             None => None,
@@ -179,43 +156,64 @@ impl<S: BuildHasher> SourceRegistry<S> {
                 None => retain_text(budget, text)?,
             },
         };
-        let file_plan = match existing_file {
-            Some(file) => {
-                if existing_version.is_none() {
-                    let entry = &mut self.files[file as usize];
-                    let required = next_len(budget, entry.versions.len())?;
-                    reserve_vec(
-                        budget,
-                        &mut entry.versions,
-                        &mut entry.versions_capacity,
-                        required,
-                    )?;
-                }
-                FilePlan::Existing(file)
-            }
-            None => {
-                let required = next_len(budget, self.files.len())?;
-                u32::try_from(required).map_err(|_| budget.overflow_error())?;
-                reserve_vec(budget, &mut self.files, &mut self.files_capacity, required)?;
-                let slot = self.file_buckets.reserve(budget, file_fingerprint)?;
-                let mut versions = Vec::new();
-                let mut versions_capacity = 0;
-                reserve_vec(budget, &mut versions, &mut versions_capacity, 1)?;
-                FilePlan::Fresh {
-                    slot,
-                    versions,
-                    versions_capacity,
-                }
-            }
-        };
+        let new_version = existing_version.is_none();
+        let file_plan = self.reserve_file(budget, existing_file, new_version, file_fingerprint)?;
         budget.work(1)?;
         budget.poll()?;
+        self.commit(file_plan, new_version, &file_text, &version_text);
+        Ok(AdmittedSource {
+            file: file_text,
+            text: version_text,
+        })
+    }
+
+    fn reserve_file(
+        &mut self,
+        budget: &dyn Budget,
+        existing_file: Option<u32>,
+        new_version: bool,
+        file_fingerprint: u64,
+    ) -> Result<FilePlan, CompilerError> {
+        let Some(file) = existing_file else {
+            let required = next_len(budget, self.files.len())?;
+            u32::try_from(required).map_err(|_| budget.overflow_error())?;
+            reserve_vec(budget, &mut self.files, &mut self.files_capacity, required)?;
+            let slot = self.file_buckets.reserve(budget, file_fingerprint)?;
+            let mut versions = Vec::new();
+            let mut versions_capacity = 0;
+            reserve_vec(budget, &mut versions, &mut versions_capacity, 1)?;
+            return Ok(FilePlan::Fresh {
+                slot,
+                versions,
+                versions_capacity,
+            });
+        };
+        if new_version {
+            let entry = &mut self.files[file as usize];
+            let required = next_len(budget, entry.versions.len())?;
+            reserve_vec(
+                budget,
+                &mut entry.versions,
+                &mut entry.versions_capacity,
+                required,
+            )?;
+        }
+        Ok(FilePlan::Existing(file))
+    }
+
+    fn commit(
+        &mut self,
+        file_plan: FilePlan,
+        new_version: bool,
+        file_text: &Arc<str>,
+        version_text: &Arc<str>,
+    ) {
         match file_plan {
             FilePlan::Existing(file) => {
-                if existing_version.is_none() {
+                if new_version {
                     self.files[file as usize]
                         .versions
-                        .push(Arc::clone(&version_text));
+                        .push(Arc::clone(version_text));
                 }
             }
             FilePlan::Fresh {
@@ -223,20 +221,16 @@ impl<S: BuildHasher> SourceRegistry<S> {
                 mut versions,
                 versions_capacity,
             } => {
-                versions.push(Arc::clone(&version_text));
+                versions.push(Arc::clone(version_text));
                 let file = u32::try_from(self.files.len()).expect("reserved file indexes fit");
                 self.files.push(FileEntry {
-                    file: Arc::clone(&file_text),
+                    file: Arc::clone(file_text),
                     versions,
                     versions_capacity,
                 });
                 self.file_buckets.insert(slot, file);
             }
         }
-        Ok(AdmittedSource {
-            file: file_text,
-            text: version_text,
-        })
     }
 }
 
@@ -255,7 +249,7 @@ struct FileEntry {
 enum FilePlan {
     Existing(u32),
     Fresh {
-        slot: crate::db::intern::BucketSlot<u32>,
+        slot: BucketSlot<u32>,
         versions: Vec<Arc<str>>,
         versions_capacity: u64,
     },
@@ -279,9 +273,7 @@ impl Request {
             .admit_immutable(&self.control, path, text, false)
     }
 
-    /// Admits the source version `file` names to this request and then makes
-    /// the request's root in `db` one of its owners, returning its canonical
-    /// file.
+    /// Admits `file`, makes the request's root in `db` an owner, and returns its canonical file.
     pub(in crate::db) fn admit_source_input(
         &self,
         db: &dyn Db,
@@ -298,8 +290,7 @@ impl Request {
         Ok(admitted.file)
     }
 
-    /// Admits `path` and `text` to this request and interns their source
-    /// version under the request's root in `db`.
+    /// Admits `path` and `text` and interns their source version under the request's root.
     pub(in crate::db) fn retain_source_input(
         &self,
         db: &dyn Db,
@@ -326,12 +317,28 @@ impl Request {
     }
 }
 
+pub(super) fn find_file<'files>(
+    budget: &dyn Budget,
+    buckets: &Buckets<u32>,
+    fingerprint: u64,
+    file: &str,
+    file_text: impl Fn(u32) -> &'files Arc<str>,
+) -> Result<Option<u32>, CompilerError> {
+    for &index in buckets.candidates(budget, fingerprint)? {
+        budget.work(1)?;
+        if text_eq(budget, file_text(index), file)? {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn record(budget: &dyn Budget, references: u64) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     budget.storage(
         references
-            .checked_mul(crate::compiler_control::LOGICAL_SLOT_BYTES)
+            .checked_mul(LOGICAL_SLOT_BYTES)
             .ok_or_else(|| budget.overflow_error())?,
     )
 }

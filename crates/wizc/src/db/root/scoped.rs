@@ -1,16 +1,12 @@
-//! Uses of a database. A use is one bounded piece of work by a one-shot
-//! caller: every request that binds to the database during it gets a root
-//! private to the use, and the use's guard releases those roots however the
-//! use ends. A use opened inside another joins it, so the helpers a caller runs
-//! inside one use share its roots and what they computed.
+//! Uses of a database: each request bound during one gets a private root released at its end.
+//! A use opened inside another joins it, so its helpers share roots and results.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
-
-use super::super::accounting::ArenaStore;
-use super::super::operation::{Bindings, Bound, Request};
+use crate::db::accounting::ArenaStore;
+use crate::db::operation::{Bindings, Bound, Request};
 
 /// The bindings of a database's open use; none outside a use.
 #[derive(Default)]
@@ -28,8 +24,7 @@ impl Uses {
         Use { uses: self, opened }
     }
 
-    /// `request`'s binding to `store` in the open use, made on its first bind
-    /// there; `None` outside any use.
+    /// `request`'s binding to `store` in the open use, made on first bind; `None` outside a use.
     pub(in crate::db) fn bind(
         &self,
         request: &Request,
@@ -43,8 +38,7 @@ impl Uses {
     }
 }
 
-/// A use, opened or joined. Dropping the one that opened the bindings releases
-/// its requests' roots and ledgers; dropping a joined one leaves them.
+/// A use, opened or joined; dropping the opening one releases its roots and ledgers.
 #[must_use]
 pub(crate) struct Use<'uses> {
     uses: &'uses Uses,

@@ -17,8 +17,7 @@ use super::accounting::{
 };
 use super::operation::{self, Active, Bound, Request};
 
-/// Admitted before a phase's work: the result's shell and its retirement, the
-/// cell's reference, and revalidation of its record and canonical account.
+/// Admitted before a phase's work: the result's shell and retirement, the reference, revalidation.
 const PUBLICATION_WORK: u64 = 1 + 1 + 1 + 1;
 const PUBLICATION_NODES: u64 = 1;
 
@@ -89,9 +88,7 @@ impl<'db> PhaseMeter<'db> {
         self.bound.store().source_text(self, source)
     }
 
-    /// Publishes the paid-for result into its revalidated cell, then admits it
-    /// to the request's ledger as a hit would be: a refusal there fails the
-    /// request but leaves the complete result published.
+    /// Publishes the result, then admits it as a hit: a refusal fails the request, not the publication.
     pub(super) fn finish(
         self,
         value: PhaseValue,
@@ -140,7 +137,7 @@ impl<'db> PhaseMeter<'db> {
     }
 }
 
-impl crate::compiler_control::materialize::Budget for PhaseMeter<'_> {
+impl Budget for PhaseMeter<'_> {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.charge(usage)
     }
@@ -166,8 +163,7 @@ impl crate::compiler_control::materialize::Budget for PhaseMeter<'_> {
     }
 }
 
-/// `key`'s result in this operation: the request's own, the one the database
-/// published, or one computed and published here.
+/// `key`'s result: the request's own, the one the database published, or one computed here.
 pub(super) fn phase(
     db: &dyn Db,
     key: PhaseKey,
@@ -196,10 +192,7 @@ pub(super) fn phase(
 pub(crate) fn with_test_meter<T>(
     limits: crate::compiler_control::CompilerLimits,
     source: &str,
-    work: impl FnOnce(
-        &PhaseMeter<'_>,
-        &crate::compiler_control::CompilerControl,
-    ) -> Result<T, CompilerError>,
+    work: impl FnOnce(&PhaseMeter<'_>, &CompilerControl) -> Result<T, CompilerError>,
 ) -> (Result<T, CompilerError>, CompilerUsage) {
     use super::accounting::{AnalysisPurpose, AnalysisRole};
 

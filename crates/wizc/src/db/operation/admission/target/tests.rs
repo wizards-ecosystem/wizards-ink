@@ -10,11 +10,9 @@ use crate::db::operation::source::tests::{FOUR_SLOTS, FRESH_BUCKET_WORK, bill};
 /// A target's receipt and retained copy: records of no slot and of one.
 const COPIES_WORK: u64 = 1 + 1;
 const COPIES_STORAGE: u64 = 64 + (64 + LOGICAL_SLOT_BYTES);
-/// The fingerprint of a target with no modules: its length and entry, then
-/// its fallback.
+/// The fingerprint of a target with no modules: its length and entry, then its fallback.
 const EMPTY_FINGERPRINT: u64 = 2 + 1;
-/// Finding an equal target with no modules: its visit and its entry, length
-/// and fallback comparisons.
+/// Finding an equal empty target: its visit and its entry, length and fallback comparisons.
 const EMPTY_MATCH: u64 = 1 + 3;
 
 type CollidingTargets = TargetRegistry<BuildHasherDefault<Collision>>;
@@ -22,14 +20,14 @@ type CollidingTargets = TargetRegistry<BuildHasherDefault<Collision>>;
 struct CancelAt<'control> {
     control: &'control CompilerControl,
     calls: Cell<u64>,
-    at: u64,
+    call: u64,
 }
 
 impl Budget for CancelAt<'_> {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         let calls = self.calls.get() + 1;
         self.calls.set(calls);
-        if calls == self.at {
+        if calls == self.call {
             self.control.cancel_handle().cancel();
         }
         self.control.charge(usage)
@@ -68,14 +66,12 @@ fn empty(budget: &dyn Budget, entry: usize) -> Result<AdmittedProgram, CompilerE
     prepare(budget, [], entry, None)
 }
 
-/// Preparing a target with no modules: its records of no slot and of one, the
-/// loop's end, and its admitted count's unit.
+/// Preparing a target with no modules: two records, the loop's end and its count's unit.
 fn empty_prepare() -> CompilerUsage {
     bill(1 + 1 + 1 + 1, 64 + (64 + LOGICAL_SLOT_BYTES))
 }
 
-/// A new target beside its fingerprint and lookup: its receipt and copy, a
-/// fresh bucket, and the commit.
+/// A new target beside its fingerprint and lookup: receipt and copy, a bucket, the commit.
 fn new_target(fingerprint: u64, storage: u64) -> CompilerUsage {
     CompilerUsage {
         work: fingerprint + 9 + COPIES_WORK + FRESH_BUCKET_WORK + 1,
@@ -85,8 +81,7 @@ fn new_target(fingerprint: u64, storage: u64) -> CompilerUsage {
     }
 }
 
-/// A duplicate target with no modules: its fingerprint and lookup, the match,
-/// the copy it is handed, and the retirement of the key it replaces.
+/// A duplicate empty target: fingerprint and lookup, the match, its copy, the key's retirement.
 fn duplicate_empty() -> CompilerUsage {
     bill(
         EMPTY_FINGERPRINT + 9 + EMPTY_MATCH + 1 + (1 + 3),
@@ -94,14 +89,14 @@ fn duplicate_empty() -> CompilerUsage {
     )
 }
 
-fn one_module_target(text: &str) -> AdmittedProgram {
+fn one_module_target(source: &str) -> AdmittedProgram {
     AdmittedProgram {
         modules: Arc::from([AdmittedModule {
             name: Arc::from("m"),
             original_path: Arc::from("p"),
             source: AdmittedSource {
                 file: Arc::from("f"),
-                text: Arc::from(text),
+                text: Arc::from(source),
             },
             standard: false,
         }]),
@@ -110,8 +105,7 @@ fn one_module_target(text: &str) -> AdmittedProgram {
     }
 }
 
-/// Admits empty targets for five entries, then entry 0 again; the bills
-/// before and after the repeat.
+/// Empty targets for five entries, then entry 0 again: the bills before and after the repeat.
 fn five_targets<S: BuildHasher + Default>(buckets: usize) -> (CompilerUsage, CompilerUsage) {
     let budget = generous();
     let mut targets = TargetRegistry::<S>::default();
@@ -135,7 +129,6 @@ fn five_targets<S: BuildHasher + Default>(buckets: usize) -> (CompilerUsage, Com
 
 #[test]
 fn empty_target_exact_duplicate_and_refusal_precede_set_membership() {
-    // The first opens the value table, the bucket map and a bucket.
     let first_usage = empty_prepare()
         .checked_add(new_target(EMPTY_FINGERPRINT, 3 * FOUR_SLOTS))
         .unwrap();
@@ -174,16 +167,13 @@ fn late_text_collision_is_metered_and_refusal_or_cancellation_preserves_membersh
     let mut targets = CollidingTargets::default();
     targets.admit(&measured, one_module_target("aaaa")).unwrap();
     targets.admit(&measured, one_module_target("aaab")).unwrap();
-    // A one-module fingerprint: the length and entry, the module's visit, its
-    // four texts' lengths and bytes and its origin, then the fallback.
+    // A one-module fingerprint: length and entry, the module's visit and texts, the fallback.
     let fingerprint = 2 + (1 + ((1 + 1) + (1 + 1) + (1 + 1) + (1 + 4) + 1)) + 1;
     let text_owners = bill(4 * (9 + 1), 4 * (64 + LOGICAL_SLOT_BYTES) + FOUR_SLOTS);
     let first = new_target(fingerprint, 3 * FOUR_SLOTS)
         .checked_add(text_owners)
         .unwrap();
-    // The second visits the first, compares entry, length and the module,
-    // whose three one-byte texts match and whose source differs at its fourth
-    // byte, then pushes into the bucket's free slots.
+    // The second visits the first, whose source differs at byte four, then pushes into free slots.
     let second = CompilerUsage {
         work: fingerprint
             + 9
@@ -246,11 +236,11 @@ fn late_text_collision_is_metered_and_refusal_or_cancellation_preserves_membersh
     let probe = CancelAt {
         control: &counting,
         calls: Cell::new(0),
-        at: u64::MAX,
+        call: u64::MAX,
     };
     targets.admit(&probe, one_module_target("aaab")).unwrap();
     let charges = probe.calls.get();
-    for at in 1..=charges {
+    for call in 1..=charges {
         let cancelled = generous();
         let mut targets = CollidingTargets::default();
         targets
@@ -259,7 +249,7 @@ fn late_text_collision_is_metered_and_refusal_or_cancellation_preserves_membersh
         let cancelling = CancelAt {
             control: &cancelled,
             calls: Cell::new(0),
-            at,
+            call,
         };
         assert_eq!(
             targets.admit(&cancelling, one_module_target("aaab")),
@@ -276,8 +266,7 @@ fn forced_hash_collisions_preserve_full_equality_and_have_an_explicit_bill() {
     // Entry 0 is the first target in its bucket either way.
     let repeat = empty_prepare().checked_add(duplicate_empty()).unwrap();
 
-    // Spread, each target opens its own bucket; the first opens the value table
-    // and the bucket map, and the fifth moves both from four slots to eight.
+    // Spread, each opens its own bucket; the first opens table and map, the fifth moves both.
     let mut spread = prepares
         .checked_add(bill(2 * 4, 2 * FOUR_SLOTS + 2 * FOUR_SLOTS))
         .unwrap();
@@ -290,9 +279,7 @@ fn forced_hash_collisions_preserve_full_equality_and_have_an_explicit_bill() {
     assert_eq!(before, spread);
     assert_eq!(after, spread.checked_add(repeat).unwrap());
 
-    // Colliding, each later target visits the ones before it and stops at
-    // their entries, then pushes into the one bucket; the fifth moves the value
-    // table and the bucket from four slots to eight.
+    // Colliding, each later target stops at earlier entries; the fifth moves table and bucket.
     let mut colliding = prepares
         .checked_add(new_target(EMPTY_FINGERPRINT, 3 * FOUR_SLOTS))
         .and_then(|usage| usage.checked_add(bill(2 * 4, 2 * FOUR_SLOTS)))
@@ -346,12 +333,12 @@ fn text_fingerprint_owners_unwind_at_every_admission_and_poll_boundary() {
     targets
         .admit(&measured, one_module_target("source"))
         .unwrap();
-    for at in 1..=measured.calls.get() {
+    for call in 1..=measured.calls.get() {
         let control = generous();
         let boundary = AliasBoundary {
             control: &control,
             calls: Cell::new(0),
-            stop: Some((at, 2)),
+            stop: Some((call, 2)),
         };
         let mut targets: TargetRegistry = TargetRegistry::default();
         let key = one_module_target("source");
@@ -360,8 +347,8 @@ fn text_fingerprint_owners_unwind_at_every_admission_and_poll_boundary() {
             targets.admit(&boundary, key)
         }));
         assert!(result.is_err());
-        assert_eq!(targets.len(), 0, "at {at}");
+        assert_eq!(targets.len(), 0, "call {call}");
         drop(targets);
-        assert!(weak.upgrade().is_none(), "at {at}");
+        assert!(weak.upgrade().is_none(), "call {call}");
     }
 }

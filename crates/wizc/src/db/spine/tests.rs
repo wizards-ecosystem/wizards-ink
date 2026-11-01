@@ -13,23 +13,16 @@ use crate::db::operation::Request;
 use crate::db::root::RootHandle;
 use crate::db::{AnalysisPurpose, AnalysisRole, Database, ModuleFile, Program, frontend, queries};
 
-/// Two versions over one module each: two roots, two programs, two modules,
-/// two sources, and the texts "main.wzi", "main" and the two sources' own.
+/// Two versions over one module each: two roots, programs, modules and sources, and four texts.
 const TWO_VERSIONS: (usize, usize, usize, usize, usize) = (2, 2, 2, 2, 4);
 
-/// A root's slot is free in an arena that holds three, so a stage pays the
-/// root's retirement and its record's (1 + 1), the program's retain and its
-/// release (1 + 1), and the adoption: one unit, the member lookup (8 + 1),
-/// the member's retirement, and the member set's first four slots.
+/// A stage: the root's retirements, the program's retain and release, the adoption.
 const STAGE: CompilerUsage = bill(1 + 1 + 1 + 1 + 1 + (8 + 1) + 1, 4 * LOGICAL_SLOT_BYTES);
 
-/// What a hit costs: the caller's result handle, its slot and retirement, and
-/// the program record's resolution.
+/// What a hit costs: the result handle's slot and retirement, and the program record's resolution.
 const HIT: CompilerUsage = bill(1 + 1, LOGICAL_SLOT_BYTES);
 
-/// What a miss admits before its work: a hit's bill, the producer's three
-/// shells and two handles with their six units of retirement, and the
-/// record's revalidation at publication.
+/// What a miss admits before its work: a hit's bill, shells and handles, the revalidation.
 const MISS_ADMISSION: CompilerUsage = bill(
     HIT.work + 6 + CHECK_PUBLICATION_WORK,
     HIT.storage + 3 * LOGICAL_NODE_BYTES + 2 * LOGICAL_SLOT_BYTES,
@@ -155,16 +148,13 @@ fn limited_request(usage: CompilerUsage) -> Request {
     )
 }
 
-/// The one-module program over `fn main() {}` and its implicit prelude, which
-/// `request` makes and owns.
+/// The one-module program over `fn main() {}` and its implicit prelude, owned by `request`.
 fn main_program(request: &Request, db: &Database) -> Result<Program, CompilerError> {
     let main = ModuleFile::new(request, db, "main.wzi", "fn main() {}\n", "main")?;
     Program::new(request, db, &[main], 0)
 }
 
-/// `checked_program_in` for the program `main_program` makes, with `ask` run
-/// just before the program cell is asked, `during` as the first statement of
-/// the check's work, and `after` once that work is done.
+/// `checked_program_in` for `main_program`, with hooks before the ask, in the work and after it.
 fn check_with(
     request: &Request,
     db: &Database,
@@ -318,8 +308,7 @@ fn a_stage_and_a_first_version_charge_the_derived_bill() {
         let (mut versions, _maker, candidate) = staged(&db);
         versions.stage(&measured, &db, candidate).unwrap();
     }
-    // Replacing a spare admits a result handle and resolves its root, member
-    // and program before preparing any published inference retirement.
+    // Replacing a spare admits a handle and resolves its root, member and program first.
     let replacement = bill(
         STAGE.work + 1 + 1 + 1 + 1,
         STAGE.storage + LOGICAL_SLOT_BYTES,
@@ -375,8 +364,7 @@ fn a_miss_admits_the_cell_before_its_work_and_a_later_request_reads_the_cell() {
     assert_eq!(counts.check, 1);
     assert_eq!(db.arena_store().counts().cache_cells, PHASE_CELLS + 1);
 
-    // A second request, while the first still owns the program, is answered
-    // by the cell alone.
+    // While the first request owns the program, a second is answered by the cell alone.
     let warm = Request::new(CompilerProfile::default());
     let asked = Cell::new(CompilerUsage::default());
     let second = check_with(
@@ -428,8 +416,7 @@ fn a_hit_and_a_miss_admission_have_exact_bills_and_refuse_one_unit_short() {
     assert_eq!(db.query_counts().check, 1);
     drop(owner);
 
-    // A miss: one unit short of its admission refuses before the work starts
-    // and publishes nothing; the exact admission reaches the work.
+    // One unit short of a miss's admission refuses before the work; the exact admission reaches it.
     let measured = Request::new(CompilerProfile::default());
     let asked = Cell::new(CompilerUsage::default());
     let cold_db = Database::default();
@@ -466,9 +453,6 @@ fn a_hit_and_a_miss_admission_have_exact_bills_and_refuse_one_unit_short() {
     }
 }
 
-/// A limit that ends anywhere in the check after the request took its program
-/// reference, in the admission or in the work up to its last unit, leaves the
-/// cell empty; once the request goes, nothing is left.
 #[test]
 fn limits_inside_a_check_leave_the_cell_empty_and_nothing_once_the_request_drops() {
     let db = Database::default();
@@ -502,7 +486,6 @@ fn limits_inside_a_check_leave_the_cell_empty_and_nothing_once_the_request_drops
         assert_eq!((counts.programs, counts.cache_cells), (1, PHASE_CELLS));
         drop(request);
         assert_eq!(held(db.arena_store().counts()), [0; 8], "{limits:?}");
-        // The retry computes and publishes.
         let retry = Request::new(CompilerProfile::default());
         check(&retry, &db).unwrap();
         assert_eq!(db.arena_store().counts().cache_cells, PHASE_CELLS + 1);
@@ -567,9 +550,6 @@ fn cancellation_or_a_panic_while_the_cell_is_leased_publishes_nothing_and_releas
     }
 }
 
-/// A check's records and cells, the program's own cell among them, go with
-/// the request that owned them; the result stays the caller's. Every count the
-/// store reports moves on the way.
 #[test]
 fn every_arena_count_moves_with_a_check_and_its_release() {
     let db = Database::default();
@@ -592,8 +572,7 @@ fn every_arena_count_moves_with_a_check_and_its_release() {
         + during.roles
         + during.roots;
     assert_eq!(after.free_slots, freed);
-    // The buckets and the root's member set went with their last entries;
-    // the arenas, their free lists and the indexes keep their slots.
+    // Buckets and member sets went with their last entries; arenas and indexes keep their slots.
     assert!(after.logical_capacity < during.logical_capacity);
     assert_eq!(output.modules[0].name, "main");
 
@@ -603,8 +582,6 @@ fn every_arena_count_moves_with_a_check_and_its_release() {
     assert_eq!(store.counts(), during);
 }
 
-/// Final destruction: what a database's roots kept, a session's versions among
-/// them, goes with the last of them, and the store with it.
 #[test]
 fn final_destruction_releases_every_retained_output() {
     let db = Database::default();
@@ -625,8 +602,6 @@ fn final_destruction_releases_every_retained_output() {
     assert!(kept.upgrade().is_none());
 }
 
-/// A cancelled request checks nothing: it admits nothing, binds no root and
-/// runs no query.
 #[test]
 fn a_cancelled_request_checks_nothing() {
     let db = Database::default();
@@ -642,8 +617,6 @@ fn a_cancelled_request_checks_nothing() {
     assert_eq!((db.query_counts(), db.arena_store().counts()), before);
 }
 
-/// A checked result is the caller's: it outlives the records it was checked
-/// over, a check of a changed program, and the database.
 #[test]
 fn checked_results_outlive_their_records_a_changed_program_and_the_database() {
     let db = Database::default();
@@ -667,9 +640,7 @@ fn checked_results_outlive_their_records_a_changed_program_and_the_database() {
     assert_eq!(second.modules[0].source, "fn main() { let changed = 1 }\n");
 }
 
-/// After the first edit and revert, both texts have records that the session's
-/// versions own, so every later cycle is pure reuse: no record moves and no
-/// slot is freed.
+/// After the first edit and revert the versions own both texts' records, so cycles only reuse.
 #[test]
 fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
     use crate::api::Session;

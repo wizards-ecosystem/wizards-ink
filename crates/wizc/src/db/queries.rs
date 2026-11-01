@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::check::{Checked, ReadyChecked};
+#[cfg(test)]
+use crate::check::ReadyChecked;
+use crate::check::{Checked, InferenceArchive};
 use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::lower::Lowered;
 use crate::project::{self, ModuleData};
@@ -8,7 +10,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
 use super::accounting::CompletedPhase;
-use super::check_output::ModuleSources;
+use super::check_output::{CheckOutput, ModuleSources, ResultHandleProducer};
 use super::operation::{self, ProgramInputs, Request};
 use super::spine::{self, ProgramVersion};
 use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, frontend};
@@ -18,22 +20,12 @@ type SourcePhase = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, Compil
 pub(crate) struct CheckedProgram {
     pub(crate) modules: Vec<ModuleData>,
     pub(crate) checked: Arc<Checked>,
-    pub(crate) inference: Option<crate::check::InferenceArchive>,
+    pub(crate) inference: Option<InferenceArchive>,
 }
 
 impl Request {
     pub(crate) fn lex(&self, db: &dyn Db, file: SourceFile) -> Result<Arc<Lexed>, CompilerError> {
-        operation::require_detached(self)?;
-        let canonical = self.admit_source_input(db, file)?;
-        with_result_handle(
-            self,
-            || {
-                operation::run(db, self, &role(canonical), || {
-                    source_phase(db, file, frontend::lex)
-                })
-            },
-            |phase| frontend::lexed(phase),
-        )
+        self.source_query(db, file, frontend::lex, frontend::lexed)
     }
 
     pub(crate) fn lex_in(
@@ -56,17 +48,7 @@ impl Request {
         db: &dyn Db,
         file: SourceFile,
     ) -> Result<Arc<Parsed>, CompilerError> {
-        operation::require_detached(self)?;
-        let canonical = self.admit_source_input(db, file)?;
-        with_result_handle(
-            self,
-            || {
-                operation::run(db, self, &role(canonical), || {
-                    source_phase(db, file, frontend::parse)
-                })
-            },
-            |phase| frontend::parsed(phase),
-        )
+        self.source_query(db, file, frontend::parse, frontend::parsed)
     }
 
     pub(crate) fn lower_source(
@@ -74,17 +56,7 @@ impl Request {
         db: &dyn Db,
         file: SourceFile,
     ) -> Result<Arc<Lowered>, CompilerError> {
-        operation::require_detached(self)?;
-        let canonical = self.admit_source_input(db, file)?;
-        with_result_handle(
-            self,
-            || {
-                operation::run(db, self, &role(canonical), || {
-                    source_phase(db, file, frontend::lower)
-                })
-            },
-            |phase| frontend::lowered(phase),
-        )
+        self.source_query(db, file, frontend::lower, frontend::lowered)
     }
 
     #[cfg(test)]
@@ -134,8 +106,7 @@ impl Request {
         )
     }
 
-    /// Checks `program` and names the version it checked, which a session
-    /// keeps alive to reuse its cells.
+    /// The check of `program` and the version it checked, which a session keeps to reuse its cells.
     pub(crate) fn checked_program_in(
         &self,
         db: &dyn Db,
@@ -167,6 +138,22 @@ impl Request {
         })?;
         Ok((checked, ProgramVersion(program.0)))
     }
+
+    fn source_query<T>(
+        &self,
+        db: &dyn Db,
+        file: SourceFile,
+        phase: SourcePhase,
+        select: impl FnOnce(&CompletedPhase) -> &Arc<T>,
+    ) -> Result<Arc<T>, CompilerError> {
+        operation::require_detached(self)?;
+        let canonical = self.admit_source_input(db, file)?;
+        with_result_handle(
+            self,
+            || operation::run(db, self, &role(canonical), || source_phase(db, file, phase)),
+            |completed| select(completed),
+        )
+    }
 }
 
 pub(crate) fn single_source<T>(
@@ -176,7 +163,7 @@ pub(crate) fn single_source<T>(
     single(|request| single_source_with_request(request, source, work))
 }
 
-/// Runs `work` over `source` as one use of a database of its own.
+/// `work` over `source`, as one use of a database of its own.
 pub(crate) fn single_source_with_request<T>(
     request: &Request,
     source: &str,
@@ -196,28 +183,17 @@ pub(crate) fn single_source_with_request<T>(
     })
 }
 
-/// The whole-program check of the admitted `inputs` over their modules'
-/// analyses, ready for the program cell to publish.
+/// The whole-program check of the admitted `inputs`, ready for the program cell to publish.
 #[cfg(test)]
 pub(super) fn check_work(
     db: &dyn Db,
     inputs: &ProgramInputs,
 ) -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError> {
-    let (modules, ready, inference) = check_work_recording(db, inputs, None)?;
-    if let Some(inference) = inference {
+    let output = check_work_recording(db, inputs, None)?;
+    if let Some(inference) = output.inference {
         inference.prepare_retirement(operation::context(db).request.control())?;
     }
-    Ok((modules, ready))
-}
-
-fn with_result_handle<S, T>(
-    request: &Request,
-    operation: impl FnOnce() -> Result<S, CompilerError>,
-    select: impl FnOnce(&S) -> &Arc<T>,
-) -> Result<Arc<T>, CompilerError> {
-    let output = super::check_output::ResultHandleProducer::prepare(request.control())?;
-    let source = operation()?;
-    Ok(output.create(select(&source)))
+    Ok((output.modules, output.ready))
 }
 
 fn role(root: Arc<str>) -> AnalysisRole {
@@ -227,7 +203,17 @@ fn role(root: Arc<str>) -> AnalysisRole {
     }
 }
 
-/// Runs a source phase in an operation over an input its request admitted.
+fn with_result_handle<S, T>(
+    request: &Request,
+    operation: impl FnOnce() -> Result<S, CompilerError>,
+    select: impl FnOnce(&S) -> &Arc<T>,
+) -> Result<Arc<T>, CompilerError> {
+    let output = ResultHandleProducer::prepare(request.control())?;
+    let source = operation()?;
+    Ok(output.create(select(&source)))
+}
+
+/// A source phase in an operation over an input its request admitted.
 fn source_phase(
     db: &dyn Db,
     file: SourceFile,
@@ -255,14 +241,7 @@ fn check_work_recording(
     db: &dyn Db,
     inputs: &ProgramInputs,
     previous: Option<&CheckedProgram>,
-) -> Result<
-    (
-        Vec<ModuleData>,
-        ReadyChecked,
-        Option<crate::check::InferenceArchive>,
-    ),
-    CompilerError,
-> {
+) -> Result<CheckOutput, CompilerError> {
     let request = operation::context(db).request;
     let control = request.control();
     let has_prelude = inputs.modules.len() > inputs.files;
@@ -271,7 +250,7 @@ fn check_work_recording(
         let analyzed = analyze_attached(db, module)?;
         sources.push(control, || analyzed)?;
     }
-    let modules = super::check_output::copy_modules(&request, &sources)?;
+    let modules = project::copy_modules(&request, sources.program_modules())?;
     let mut inference = None;
     let checked = project::check_modules_recording_with_world_inner(
         control,
@@ -279,15 +258,19 @@ fn check_work_recording(
         inputs.entry,
         sources.fallback(),
         (
-            previous.and_then(|v| v.inference.as_ref()),
-            previous.map(|v| (v.checked.as_ref(), v.modules.as_slice())),
+            previous.and_then(|program| program.inference.as_ref()),
+            previous.map(|program| (program.checked.as_ref(), program.modules.as_slice())),
         ),
         &db.query_counters().inference,
         &mut inference,
     );
     let checked = sources.finish_checked(control, checked)?;
     let ready = checked.prepare_publish(control, control.poll())?;
-    Ok((modules, ready, inference))
+    Ok(CheckOutput {
+        modules,
+        ready,
+        inference,
+    })
 }
 
 fn single<T>(work: impl FnOnce(&Request) -> Result<T, CompilerError>) -> Result<T, CompilerError> {

@@ -29,8 +29,7 @@ fn program(owner: &Request, db: &Database, files: &[ModuleFile], entry: usize) -
     Program::new(owner, db, files, entry).unwrap()
 }
 
-/// Hashing a module into a target's fingerprint: the length and bytes of each
-/// of its four texts, and its origin.
+/// Hashing a module into a target's fingerprint: its four texts' lengths and bytes, its origin.
 fn hashed(module: &AdmittedModule) -> u64 {
     [
         &module.name,
@@ -320,8 +319,7 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     let a = module(&owner, &db, "a");
     let program = program(&owner, &db, &[a], 0);
     let stored = db.arena_store().counts();
-    // The program's record, its one module in its list's first four slots,
-    // and a module's record and four texts.
+    // The program's record with its module's slots, and a module's record and four texts.
     let program_resolution = bill(1 + 1, FOUR_SLOTS);
     let module_resolution = bill(5, 0);
     // The implicit prelude goes first, billed as admitting it alone bills it.
@@ -354,26 +352,20 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     prelude_admission.storage -= PRELUDE_SOURCE.len() as u64;
     let prelude = prelude.unwrap();
     let file = "p\0a.wzi".len() as u64;
-    // "a.wzi" as "p\0a.wzi": five scanned bytes, two leading scans, the prefix,
-    // six offsets, and the component's check, folding and seven bytes copied
-    // into eight.
+    // "a.wzi" as "p\0a.wzi": scans, prefix, offsets, the check and folding, seven bytes into eight.
     let canonical = bill(5 + 2 + (1 + 2) + 6 + 1 + folding(5) + file, 8);
     // The target's first record and its loop's first visit.
     let target_start = bill(1 + 1, 64);
     // The module's entry, and its file's fingerprint and lookup.
     let module_lookup = bill(1 + (file + 2) + 9, 0);
-    // The rest of the module: four records with the name's and the spelling's
-    // copies, the file's fingerprint again, a fresh bucket and the commit, with
-    // the first slots of its versions, identities and bucket. The prelude
-    // opened the file table and the bucket map of both registries.
+    // The rest of the module: four records with copies, the fingerprint, a bucket, the commit.
     let module_rest = CompilerUsage {
         work: 4 + 1 + 5 + (file + 2) + FRESH_BUCKET_WORK + 1,
         storage: 4 * RECORD_STORAGE + 1 + 5 + 3 * FOUR_SLOTS,
         modules: 1,
         ..CompilerUsage::default()
     };
-    // The rest of the target: its ordered slots and the push, the loop's
-    // closing visit, a record of one slot and its counts.
+    // The rest of the target: ordered slots and push, the closing visit, a one-slot record, counts.
     let target_rest = bill(
         1 + 1 + 1 + (1 + 1),
         FOUR_SLOTS + (64 + LOGICAL_SLOT_BYTES) + LOGICAL_SLOT_BYTES,
@@ -387,9 +379,7 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
         },
         standard: false,
     };
-    // The target's fingerprint (its length and entry, the module's visit and
-    // hashing, the implicit prelude's tag and hashing) and lookup, before its
-    // cardinality refuses it.
+    // The target's fingerprint and lookup, before its cardinality refuses it.
     let target_lookup = bill(
         2 + (1 + hashed(&admitted_a)) + (1 + hashed(&prelude)) + 9 + 8 * (9 + 1) + 4,
         8 * (64 + LOGICAL_SLOT_BYTES) + 2 * FOUR_SLOTS,

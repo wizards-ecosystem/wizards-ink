@@ -7,15 +7,14 @@ use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-use crate::db::accounting::{ArenaStore, ModuleHandle, ProgramHandle, SourceHandle};
-use crate::db::root::{Owned, RootHandle};
+use crate::db::accounting::{ArenaStore, ModuleHandle, ModuleTexts, ProgramHandle};
+use crate::db::root::Owned;
 use crate::db::{Db, ModuleFile, Program, SourceFile};
 use crate::project::ModuleData;
 
 use super::{Request, RequestLease};
 
-/// What admitting a program hands its operation: every module input with its
-/// source, the program's files in order and then its implicit prelude.
+/// What admitting a program hands its operation: its files' modules, then its implicit prelude.
 pub(in crate::db) struct ProgramInputs {
     pub(in crate::db) modules: Vec<(ModuleFile, SourceFile)>,
     pub(in crate::db) files: usize,
@@ -23,9 +22,7 @@ pub(in crate::db) struct ProgramInputs {
 }
 
 impl Request {
-    /// Admits the program version `program` names, its modules and its target
-    /// to this request, and then makes the request's root in `db` one of its
-    /// owners.
+    /// Admits `program`, its modules and target, then makes the request's root in `db` an owner.
     pub(in crate::db) fn admit_program_inputs(
         &self,
         db: &dyn Db,
@@ -67,23 +64,14 @@ impl Request {
         })
     }
 
-    /// Admits the module version `module` names to this request and then makes
-    /// the request's root in `db` one of its owners.
+    /// Admits `module`, then makes the request's root in `db` an owner.
     pub(in crate::db) fn admit_module_input(
         &self,
         db: &dyn Db,
         module: ModuleFile,
     ) -> Result<(AdmittedModule, SourceFile), CompilerError> {
         let texts = db.arena_store().resolve_module(self.control(), module.0)?;
-        let source =
-            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
-        let admitted = self.module_registry()?.admit(
-            self.control(),
-            source,
-            &texts.path,
-            &texts.name,
-            texts.standard,
-        )?;
+        let admitted = self.stored_texts_admission(&texts)?;
         let bound = self.bind(db)?;
         bound
             .store()
@@ -91,8 +79,7 @@ impl Request {
         Ok((admitted, SourceFile(texts.source)))
     }
 
-    /// Admits a module over `path` and `text` named `name` to this request and
-    /// interns it, with its source, under the request's root in `db`.
+    /// Admits a module over `path` and `text` and interns it and its source under the root.
     pub(in crate::db) fn retain_module_input(
         &self,
         db: &dyn Db,
@@ -103,13 +90,24 @@ impl Request {
     ) -> Result<ModuleHandle, CompilerError> {
         let admitted = self.module_admission(path, text, name, standard)?;
         let bound = self.bind(db)?;
-        retain_admitted_module(bound.store(), self.control(), bound.root(), &admitted)
-            .map(|(module, _)| module)
+        let store = bound.store();
+        let source = store.retain_source(
+            self.control(),
+            bound.root(),
+            &admitted.source.file,
+            &admitted.source.text,
+        )?;
+        store.retain_module(
+            self.control(),
+            bound.root(),
+            &admitted.name,
+            &admitted.original_path,
+            source,
+            admitted.standard,
+        )
     }
 
-    /// Interns the program over `files` with `entry` under the request's root
-    /// in `db`, with the prelude as its implicit prelude when none of the
-    /// files is the prelude.
+    /// Interns the program over `files` under the root; the prelude is implicit unless a file is it.
     pub(in crate::db) fn retain_program_input(
         &self,
         db: &dyn Db,
@@ -173,15 +171,7 @@ impl Request {
         module: ModuleHandle,
     ) -> Result<AdmittedModule, CompilerError> {
         let texts = store.resolve_module(self.control(), module)?;
-        let source =
-            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
-        self.module_registry()?.admit(
-            self.control(),
-            source,
-            &texts.path,
-            &texts.name,
-            texts.standard,
-        )
+        self.stored_texts_admission(&texts)
     }
 
     fn admit_target(
@@ -194,6 +184,18 @@ impl Request {
         self.target_registry()?.admit(self.control(), key)
     }
 
+    fn stored_texts_admission(&self, texts: &ModuleTexts) -> Result<AdmittedModule, CompilerError> {
+        let source =
+            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
+        self.module_registry()?.admit(
+            self.control(),
+            source,
+            &texts.path,
+            &texts.name,
+            texts.standard,
+        )
+    }
+
     fn module_registry(&self) -> Result<RequestLease<'_, module::ModuleRegistry>, CompilerError> {
         RequestLease::take(&self.control, &self.modules)
     }
@@ -201,25 +203,6 @@ impl Request {
     fn target_registry(&self) -> Result<RequestLease<'_, target::TargetRegistry>, CompilerError> {
         RequestLease::take(&self.control, &self.targets)
     }
-}
-
-/// Retains an admitted module and its source under one root.
-fn retain_admitted_module(
-    store: &ArenaStore,
-    budget: &dyn Budget,
-    root: RootHandle,
-    module: &AdmittedModule,
-) -> Result<(ModuleHandle, SourceHandle), CompilerError> {
-    let source = store.retain_source(budget, root, &module.source.file, &module.source.text)?;
-    let handle = store.retain_module(
-        budget,
-        root,
-        &module.name,
-        &module.original_path,
-        source,
-        module.standard,
-    )?;
-    Ok((handle, source))
 }
 
 #[cfg(test)]

@@ -6,8 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::db::arena::tests::{Fault, ProbeBudget};
 
-/// Work a fresh bucket costs over pushing into an existing one: the shell's
-/// retirement admission; the map already had room for it.
+/// Work a fresh bucket costs over an existing one: the shell's retirement; the map had room.
 const PLAIN_FRESH_BUCKET_WORK: u64 = 1;
 
 type Colliding = Interner<BuildHasherDefault<Collision>>;
@@ -133,8 +132,7 @@ fn forced_collisions_resolve_by_metered_byte_equality() {
     assert_eq!(snapshot(&plain), (2, 0, 2));
     assert_ne!(plain_second, first);
 
-    // The candidate visit, its resolution and the byte comparison up to the
-    // differing fourth byte, against a fresh bucket's shell.
+    // The candidate's visit, resolution and comparison to byte four, against a fresh bucket's shell.
     let comparison = 1 + 1 + (1 + 2 * 4);
     assert_eq!(
         colliding_bill.work,
@@ -170,8 +168,7 @@ fn warm_lookup_cost_is_independent_of_the_other_texts_lengths() {
     let warm_crowded = crowded.usage().checked_sub(before).unwrap();
 
     assert_eq!(warm_alone, warm_crowded);
-    // Fingerprint, bucket lookup, the candidate's visit and resolution, the
-    // byte comparison, and the scalar retention.
+    // Fingerprint, bucket lookup, the candidate's visit, resolution, comparison, the retention.
     assert_eq!(
         warm_alone,
         CompilerUsage {

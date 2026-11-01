@@ -32,7 +32,6 @@ pub struct QueryCounts {
 }
 
 #[derive(Default)]
-#[doc(hidden)]
 pub(crate) struct QueryCounters {
     lex: AtomicU64,
     parse: AtomicU64,
@@ -142,6 +141,7 @@ impl RootDatabase {
             shape_component_solves: counters.shape_component_solves.load(Ordering::Relaxed),
         }
     }
+
     pub fn query_counts(&self) -> QueryCounts {
         self.database.counters.snapshot()
     }
@@ -152,20 +152,13 @@ impl RootDatabase {
         self.database.arenas.counts()
     }
 
-    /// Runs `work` as one use of this database, or inside the use already open
-    /// on it. A request that binds to the database during the use gets a root
-    /// private to the use, which owns what the request admits; the guard of the
-    /// use that opened it releases those roots when that use ends, on success,
-    /// error, cancellation or panic. Helpers run inside one use therefore share
-    /// their roots and what they computed.
+    /// `work` as one use of this database or inside the open one; the opener releases its roots.
     pub(crate) fn with_database<'db, T>(&'db self, work: impl FnOnce(&'db Database) -> T) -> T {
         let _use = self.database.uses.open();
         work(&self.database)
     }
 
-    /// The database for a session's own requests. What they admit stays with
-    /// each request's root until the request drops, so the session's versions
-    /// can adopt it.
+    /// The database for a session's requests, whose admissions stay until the request drops.
     pub(crate) fn database(&self) -> &Database {
         &self.database
     }

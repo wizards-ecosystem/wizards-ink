@@ -87,8 +87,7 @@ impl<T> Arena<T> {
         self.capacity + self.free_capacity
     }
 
-    /// Admits one insertion: record growth, the free list that must later take
-    /// the slot back without allocating, and the release itself.
+    /// Admits one insertion: record growth, the free list that takes the slot back, the release.
     pub(super) fn reserve(&mut self, budget: &dyn Budget) -> Result<Reserved, CompilerError> {
         let required = if self.free.is_empty() {
             next_len(budget, self.records.len())?
@@ -148,8 +147,7 @@ impl<T> Arena<T> {
         Ok(())
     }
 
-    /// Unmetered access for bookkeeping the budget already admitted: bucket
-    /// positions, root membership and published cells.
+    /// Unmetered access for bookkeeping the budget already admitted.
     pub(super) fn update(&mut self, handle: Handle<T>) -> Option<&mut T> {
         self.record_mut(handle)
             .and_then(|record| record.value.as_mut())

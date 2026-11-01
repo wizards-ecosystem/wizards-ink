@@ -189,11 +189,7 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
         let before = warm.usage();
         warm.admit_program_inputs(&db, program).unwrap();
         let admission = warm.usage().checked_sub(before).unwrap();
-        // Beyond admission: the result handle's slot and retirement, the
-        // binding visit, the role over "p\0main.wzi", the seeds of the module
-        // and the implicit prelude (a lookup each in the module and source
-        // maps, and each map's first four slots), the two known analyses,
-        // the program cell's resolution, and the check result's handle.
+        // Beyond admission: the handle, binding visit, role, two seeds, two analyses, cell, handle.
         assert_eq!(
             called.checked_sub(admission).unwrap(),
             CompilerUsage {

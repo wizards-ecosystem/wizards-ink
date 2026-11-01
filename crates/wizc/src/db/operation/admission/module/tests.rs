@@ -9,17 +9,13 @@ use crate::db::operation::source::tests::{
     five_files, known_empty_spelling,
 };
 
-/// Finding the known file "p\0": its fingerprint, its bucket's lookup, and its
-/// visit and comparison.
+/// Finding the known file "p\0": its fingerprint, bucket lookup, visit and comparison.
 const KNOWN_EMPTY_FILE_WORK: u64 = (2 + 2) + (9 + 1 + (1 + 2 * 2));
-/// An identity named "" with the requested origin: its visit, its name's
-/// comparison and its origin.
+/// An identity named "" with the requested origin: its visit, name comparison and origin.
 const EMPTY_IDENTITY_WORK: u64 = 1 + 1 + 1;
-/// A version spelled "" holding the same text: its visit, its spelling's
-/// comparison and the text's identity.
+/// A version spelled "" holding the same text: its visit, spelling comparison and text identity.
 const EMPTY_VERSION_WORK: u64 = 1 + 1 + 1;
-/// An identity with a one-byte name that differs from the requested one-byte
-/// name: its visit and the comparison up to that byte.
+/// An identity whose one-byte name differs: its visit and the comparison up to that byte.
 const ONE_BYTE_NAME_WORK: u64 = 1 + (1 + 2);
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
@@ -38,12 +34,7 @@ fn generous() -> CompilerRequest {
     request(1_000_000, 1_000_000)
 }
 
-/// A module under a fresh file of `file` canonical bytes, named by `name` bytes
-/// and spelled by `path` bytes: the entry, the file's fingerprint and lookup,
-/// four records with the name's and spelling's copies, the file's fingerprint
-/// again for its fresh bucket, and the commit, with the first slots of its
-/// identity's versions, the file's identities and its bucket, and of the file
-/// table and bucket map when they are `opened` here.
+/// A module under a fresh file: entry, the file's find, four records, a bucket, the commit.
 fn fresh_module(file: u64, name: u64, path: u64, opened: bool) -> CompilerUsage {
     CompilerUsage {
         work: 1 + (file + 2) + 9 + 4 + name + path + (file + 2) + FRESH_BUCKET_WORK + 1,
@@ -57,9 +48,7 @@ fn fresh_module(file: u64, name: u64, path: u64, opened: bool) -> CompilerUsage 
     }
 }
 
-/// A new identity under the known file "p\0": the entry, the file, the walk
-/// over its identities, three records with the name's copy, the identity's
-/// first version slots, and the commit.
+/// A new identity under "p\0": entry, file, walk, three records, version slots, the commit.
 fn new_identity(identity_walk: u64, name: u64) -> CompilerUsage {
     CompilerUsage {
         work: 1 + KNOWN_EMPTY_FILE_WORK + identity_walk + 3 + name + 1,
@@ -69,8 +58,7 @@ fn new_identity(identity_walk: u64, name: u64) -> CompilerUsage {
     }
 }
 
-/// A new version of the known identity "" under "p\0": the entry, the file,
-/// the identity, the walk over its versions, two records and the commit.
+/// A new version of "" under "p\0": entry, file, identity, walk, two records, the commit.
 fn new_version(version_walk: u64) -> CompilerUsage {
     bill(
         1 + KNOWN_EMPTY_FILE_WORK + EMPTY_IDENTITY_WORK + version_walk + 2 + 1,
@@ -104,12 +92,10 @@ fn two_files<S: BuildHasher + Default>(
 
 #[test]
 fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
-    // The empty source's admission, then its module under the fresh file.
     let first_usage = empty_admission()
         .checked_add(fresh_module(2, 0, 0, true))
         .unwrap();
-    // The source again, then the entry, the file, the identity, the version
-    // and the receipt's record.
+    // The source again, then the entry, file, identity, version and the receipt's record.
     let duplicate_usage = known_empty_spelling(1 + 1)
         .checked_add(bill(
             1 + KNOWN_EMPTY_FILE_WORK + EMPTY_IDENTITY_WORK + EMPTY_VERSION_WORK + 1,
@@ -157,8 +143,7 @@ fn names_origins_and_source_versions_preserve_distinct_cardinality() {
     let first_usage = empty_admission()
         .checked_add(fresh_module(2, 0, 0, true))
         .unwrap();
-    // "x" is walked past on its length; "" matches its name and differs in
-    // origin.
+    // "x" is walked past on its length; "" matches its name and differs in origin.
     for (name, origin, identity_walk) in [("x", false, 1 + 1), ("", true, EMPTY_IDENTITY_WORK)] {
         let request = generous();
         let first = request.module_admission("", "", "", false).unwrap();
@@ -179,8 +164,7 @@ fn names_origins_and_source_versions_preserve_distinct_cardinality() {
     assert_ne!(first, changed);
     assert!(Arc::ptr_eq(&first.name, &changed.name));
     assert!(Arc::ptr_eq(&first.original_path, &changed.original_path));
-    // The empty version is walked past on its length and "x" copied; the
-    // module's version holds another text.
+    // The empty version is walked past on its length and "x" copied; the module holds another.
     let changed_usage = known_empty_spelling(1 + 1)
         .checked_add(copied(1))
         .and_then(|usage| usage.checked_add(new_version(EMPTY_VERSION_WORK)))
@@ -197,8 +181,7 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
     for name in ["a", "b", "c", "d", "e"] {
         exact.module_admission("", "", name, false).unwrap();
     }
-    // Each later one-byte name walks the identities before it, a visit and a
-    // differing byte each; the fifth also moves four identities into eight slots.
+    // Each later name walks the identities before it; the fifth moves four into eight slots.
     let mut expected = empty_admission()
         .checked_add(fresh_module(2, 1, 0, true))
         .unwrap();
@@ -233,9 +216,7 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
             .module_admission("", text, "", false)
             .unwrap();
     }
-    // Each later one-byte text walks the source's versions before it, a visit
-    // and a differing byte each, and the module's, a visit, spelling and text
-    // identity each; the fifth moves four of each into eight slots.
+    // Each later text walks source and module versions; the fifth moves four of each to eight.
     let mut expected = empty_admission()
         .checked_add(copied(1))
         .and_then(|usage| usage.checked_add(fresh_module(2, 0, 0, true)))
@@ -259,9 +240,7 @@ fn canonical_module_files_grow_in_metered_buckets() {
     for path in ["aa", "bb", "cc", "dd", "ee"] {
         request.module_admission(path, "", "", false).unwrap();
     }
-    // Each module takes a fresh four-byte file spelled by two bytes; the first
-    // opens the file table and bucket map, and the fifth moves both from four
-    // slots into eight.
+    // Each module takes a fresh file; the first opens table and map, the fifth moves both to eight.
     let mut expected = five_files()
         .checked_add(bill(2 * 4, 2 * FOUR_SLOTS + 2 * FOUR_SLOTS))
         .unwrap();
@@ -282,16 +261,11 @@ fn colliding_module_files_resolve_by_metered_byte_equality() {
     let (plain, plain_bill) = two_files::<RandomState>(&main, &mail);
     assert_eq!((colliding.files(), colliding.buckets.len()), (2, 1));
     assert_eq!((plain.files(), plain.buckets.len()), (2, 2));
-    // Colliding, the admission visits the other canonical file and compares it
-    // up to its sixth byte; spread, it opens a bucket instead, a retired shell
-    // and four slots.
+    // Colliding compares the other file to byte six; spread opens a bucket: a shell, four slots.
     assert_eq!(colliding_bill.work, plain_bill.work + (1 + (1 + 2 * 6)) - 1);
     assert_eq!(colliding_bill.storage + FOUR_SLOTS, plain_bill.storage);
 
-    // Readmitting a module finds its file by comparison: the entry, the file's
-    // fingerprint and lookup, a visit and comparison per file up to the match,
-    // the identity's visit, four-byte name and origin, the version's visit,
-    // eight-byte spelling and shared text, and the receipt's record.
+    // Readmitting: entry, the file's find, a comparison per file, identity, version, receipt.
     for (source, path, name, files) in [
         (&main, "main.wzi", "main", 1 + (1 + 2 * 10)),
         (

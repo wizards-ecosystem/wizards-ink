@@ -20,8 +20,7 @@ pub(in crate::db) struct ProbeBudget {
     pub(in crate::db) charges: Cell<usize>,
     pub(in crate::db) polls: Cell<usize>,
     pub(in crate::db) charged: RefCell<Vec<CompilerUsage>>,
-    /// The charges, polls and stops a watching probe saw, and how many of
-    /// them found the watched lock held.
+    /// The charges, polls and stops a watching probe saw, and how many found the lock held.
     pub(in crate::db) watched: Cell<usize>,
     pub(in crate::db) held: Cell<usize>,
 }
@@ -40,8 +39,7 @@ impl ProbeBudget {
         }
     }
 
-    /// Asks `available` at every charge, poll and stop whether the lock it
-    /// watches is free.
+    /// A probe asking `available` at every charge, poll and stop whether the lock is free.
     #[must_use]
     pub(in crate::db) fn watching(self, available: impl Fn() -> bool + 'static) -> Self {
         Self {

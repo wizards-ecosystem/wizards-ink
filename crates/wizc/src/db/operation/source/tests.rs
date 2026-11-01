@@ -24,10 +24,10 @@ pub(in crate::db::operation) struct AliasBoundary<'control> {
 
 impl AliasBoundary<'_> {
     fn step(&self) -> Result<(), CompilerError> {
-        let at = self.calls.get() + 1;
-        self.calls.set(at);
+        let call = self.calls.get() + 1;
+        self.calls.set(call);
         if let Some((stop, mode)) = self.stop
-            && at == stop
+            && call == stop
         {
             match mode {
                 0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
@@ -92,17 +92,12 @@ pub(in crate::db::operation) fn folding(bytes: u64) -> u64 {
     if cfg!(windows) { bytes } else { 0 }
 }
 
-/// "" as "p\0": two leading scans, the prefix's retirement and two bytes
-/// copied into four, and one empty component.
+/// "" as "p\0": two scans, the prefix's retirement, two bytes into four, one empty component.
 fn empty_canonical() -> CompilerUsage {
     bill(2 + (1 + 2) + (1 + 1), 4)
 }
 
-/// Admitting a spelling of a file the registry does not hold, with an empty
-/// text, beside the spelling's canonical form of `file` bytes: the entry, the
-/// file's fingerprint and lookup, two records with the file's copy, a fresh
-/// bucket and the commit, with the first slots of the file's versions and
-/// bucket, and of the file table and bucket map when they are `opened` here.
+/// A spelling of an unheld file with an empty text: entry, find, two records, a bucket, commit.
 pub(in crate::db::operation) fn fresh_file(
     canonical: CompilerUsage,
     file: u64,
@@ -121,9 +116,7 @@ pub(in crate::db::operation) fn empty_admission() -> CompilerUsage {
     fresh_file(empty_canonical(), "p\0".len() as u64, true)
 }
 
-/// Readmitting "" beside the walk over its versions: the entry, the canonical
-/// form, the file's fingerprint, lookup, visit and two-byte comparison, the
-/// receipt's record, and the commit.
+/// Readmitting "" beside the walk: entry, canonical form, the file's find, receipt and commit.
 pub(in crate::db::operation) fn known_empty_spelling(version_walk: u64) -> CompilerUsage {
     empty_canonical()
         .checked_add(bill(
@@ -133,11 +126,7 @@ pub(in crate::db::operation) fn known_empty_spelling(version_walk: u64) -> Compi
         .unwrap()
 }
 
-/// Admitting "aa" through "ee" with empty texts into one registry. Each
-/// spelling becomes a four-byte file: two scanned bytes, two leading scans,
-/// the prefix, three offsets, and the component's check, folding and two bytes
-/// copied beside the prefix. The first admission opens the file table and the
-/// bucket map, and the fifth moves both from four slots to eight.
+/// "aa" through "ee", empty: the first opens the table and map, the fifth moves both to eight.
 pub(in crate::db::operation) fn five_files() -> CompilerUsage {
     let canonical = bill(2 + 2 + (1 + 2) + 3 + 1 + folding(2) + 2, 4);
     let file = "p\0aa".len() as u64;
@@ -283,19 +272,14 @@ fn canonical_spellings_share_one_file_and_its_versions() {
     assert!(Arc::ptr_eq(&first.file, &alias.file));
     assert!(Arc::ptr_eq(&first.text, &alias.text));
     let file = "p\0empty.wzi".len() as u64;
-    // "empty.wzi" as "p\0empty.wzi": nine scanned bytes, two leading scans,
-    // the prefix, ten offsets, the component's check and folding, and eleven
-    // bytes copied into eleven.
+    // "empty.wzi" as "p\0empty.wzi": scans, prefix, offsets, check, folding, eleven bytes in eleven.
     let direct = bill(9 + 2 + (1 + 2) + 10 + 1 + folding(9) + file, 4 + 7);
-    // "./empty.wzi" scans two more bytes, visits twelve offsets and skips its
-    // "." component.
+    // "./empty.wzi" scans two more bytes, visits twelve offsets and skips its "." component.
     let aliased = bill(
         11 + 2 + (1 + 2) + 12 + (1 + 1) + 1 + folding(9) + file,
         4 + 7,
     );
-    // The second spelling finds the file and its empty version: the entry, the
-    // file's fingerprint, lookup, visit and comparison, the version's visit and
-    // comparison, the receipt's record, and the commit.
+    // The second spelling finds file and version: entry, find, comparisons, receipt, commit.
     let known = bill(
         1 + (file + 2) + (9 + 1 + (1 + 2 * file)) + (1 + 1) + 1 + 1,
         RECORD_STORAGE,
@@ -335,8 +319,7 @@ fn retained_versions_and_files_grow_in_metered_steps_without_partial_membership(
     for text in ["a", "b", "c", "d", "e"] {
         versions.source_admission("", text).unwrap();
     }
-    // Each later one-byte version walks the versions before it and is copied;
-    // the fifth also moves four versions into eight slots.
+    // Each later version walks those before it and is copied; the fifth moves four to eight.
     let mut expected = empty_admission().checked_add(copied(1)).unwrap();
     for known in 1..=4 {
         expected = expected
@@ -383,18 +366,11 @@ fn colliding_files_resolve_by_metered_byte_equality() {
         (colliding.file_buckets.len(), plain.file_buckets.len()),
         (1, 2)
     );
-    // Colliding, the admission visits the other canonical file and compares it
-    // up to its differing sixth byte; spread, it opens a bucket instead, a
-    // retired shell and four slots.
+    // Colliding compares the other file to byte six; spread opens a bucket: a shell, four slots.
     assert_eq!(colliding_bill.work, plain_bill.work + (1 + (1 + 2 * 6)) - 1);
     assert_eq!(colliding_bill.storage + FOUR_SLOTS, plain_bill.storage);
 
-    // Readmitting a spelling finds its file by comparison: the entry; the
-    // canonical form (eight scanned bytes, two leading scans, the prefix, nine
-    // offsets, and the component's check, folding and ten bytes copied into
-    // ten); the file's fingerprint and lookup, a visit and comparison per file
-    // up to the match, the empty version's visit and comparison, the receipt's
-    // record, and the commit.
+    // Readmitting: entry, canonical form, a comparison per file, the version, receipt, commit.
     let canonical = 8 + 2 + (1 + 2) + 9 + 1 + folding(8) + 10;
     for (path, files) in [
         ("main.wzi", 1 + (1 + 2 * 10)),
@@ -480,13 +456,13 @@ fn immutable_alias_publication_has_exact_limits_and_all_stop_boundaries() {
         assert_eq!(registry.immutable.len(), usize::from(succeeds));
     }
     let mut source_before_alias = false;
-    for at in 1..=measured.calls.get() {
+    for call in 1..=measured.calls.get() {
         for mode in 0..=2 {
             let control = CompilerControl::new(CompilerProfile::default());
             let boundary = AliasBoundary {
                 control: &control,
                 calls: std::cell::Cell::new(0),
-                stop: Some((at, mode)),
+                stop: Some((call, mode)),
             };
             let mut registry: SourceRegistry = SourceRegistry::default();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -498,7 +474,7 @@ fn immutable_alias_publication_has_exact_limits_and_all_stop_boundaries() {
                 assert!(result.unwrap().is_err());
             }
             source_before_alias |= !registry.files.is_empty();
-            assert!(registry.immutable.is_empty(), "at {at}, mode {mode}");
+            assert!(registry.immutable.is_empty(), "call {call}, mode {mode}");
         }
     }
     assert!(source_before_alias);

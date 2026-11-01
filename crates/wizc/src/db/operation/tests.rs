@@ -754,8 +754,7 @@ fn an_operation_forgets_the_inputs_it_was_seeded_with_however_it_ends() {
     }
 }
 
-/// The warm-up request stays alive so every later request finds its role
-/// and root capacity in place and pays the same bill.
+/// The warm-up request stays alive so later requests find role and root capacity in place.
 #[test]
 fn a_budget_stop_leaves_the_database_handle_ready_for_a_new_operation() {
     let db = Database::default();
@@ -825,8 +824,6 @@ fn an_active_database_binding_rejects_a_second_operation() {
     drop(entered);
 }
 
-/// An operation started inside another on the same thread, even on another
-/// database, is refused; the outer one finishes and the thread is free again.
 #[test]
 fn an_operation_inside_another_on_the_same_thread_is_refused() {
     let outer_db = Database::default();

@@ -7,10 +7,7 @@ use crate::db::{AnalysisPurpose, AnalysisRole};
 use super::super::tests::{KNOWN_PHASE_WORK, LOWER_DAG, warm_role_work};
 use super::super::*;
 
-/// The analysis of the empty module `empty` at `empty.wzi`: its materialization
-/// (one unit, two nodes and nine slots, then the three texts copied, five and
-/// nine bytes and none), its publication, and the five resolutions that read
-/// the module's name, path and source.
+/// The empty module's analysis: materialization, publication and five reads of its texts.
 const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
     work: (1 + 5 + 9) + (1 + 1 + 1 + 1) + 5,
     storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
@@ -122,8 +119,7 @@ fn role(purpose: AnalysisPurpose) -> AnalysisRole {
     }
 }
 
-/// Runs the analysis in an operation seeded with `module`, past the request's
-/// own analysis entry point.
+/// The analysis in an operation seeded with `module`, past the request's own entry point.
 fn seeded_analysis(
     db: &Database,
     request: &CompilerRequest,
@@ -138,9 +134,6 @@ fn seeded_analysis(
     Ok(Arc::clone(analyzed(&phase)))
 }
 
-/// While an owner keeps the module, a warm request finds the published cells
-/// and pays the same bill for a repeated input as the cold one did. Equal
-/// inputs name one module version.
 #[test]
 fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
     let db = Database::default();
@@ -149,14 +142,14 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
     let spare = module(&owner, &db, "empty.wzi", "empty", "");
     assert_eq!(first, spare);
     let cold = generous_request();
-    let expected = cold.analyze(&db, first).unwrap();
-    assert_eq!(expected.name, "empty");
-    assert_eq!(expected.path, "empty.wzi");
-    assert_eq!(expected.source, "");
-    assert!(!expected.is_standard());
+    let analyzed = cold.analyze(&db, first).unwrap();
+    assert_eq!(analyzed.name, "empty");
+    assert_eq!(analyzed.path, "empty.wzi");
+    assert_eq!(analyzed.source, "");
+    assert!(!analyzed.is_standard());
     let cold_first_usage = cold.control().usage();
     assert_analysis_dag(&analysis_phase(&db, first));
-    assert!(Arc::ptr_eq(&cold.analyze(&db, spare).unwrap(), &expected));
+    assert!(Arc::ptr_eq(&cold.analyze(&db, spare).unwrap(), &analyzed));
     let cold_alias_usage = cold
         .control()
         .usage()
@@ -180,14 +173,14 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
     let warm_first_usage = warm.control().usage();
     let reused = warm.analyze(&db, spare).unwrap();
     for actual in [same, reused] {
-        assert!(Arc::ptr_eq(&actual, &expected));
+        assert!(Arc::ptr_eq(&actual, &analyzed));
         assert!(Arc::ptr_eq(
             actual.execution_identity(),
-            expected.execution_identity()
+            analyzed.execution_identity()
         ));
-        assert!(Arc::ptr_eq(&actual.lexed, &expected.lexed));
-        assert!(Arc::ptr_eq(&actual.parsed, &expected.parsed));
-        assert!(Arc::ptr_eq(&actual.lowered, &expected.lowered));
+        assert!(Arc::ptr_eq(&actual.lexed, &analyzed.lexed));
+        assert!(Arc::ptr_eq(&actual.parsed, &analyzed.parsed));
+        assert!(Arc::ptr_eq(&actual.lowered, &analyzed.lowered));
     }
     let warm_alias_usage = warm
         .control()
@@ -207,12 +200,12 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
             (&db, first, warm_first_usage),
         ] {
             let limited = limited_request(baseline, work_under, storage_under);
-            let expected = CompilerError::BudgetExceeded {
+            let analyzed = CompilerError::BudgetExceeded {
                 accounting_version: ACCOUNTING_VERSION,
                 limits: limited.control().limits(),
             };
-            assert_eq!(limited.analyze(database, input).err().unwrap(), expected);
-            assert_eq!(limited.try_publish(), Err(expected));
+            assert_eq!(limited.analyze(database, input).err().unwrap(), analyzed);
+            assert_eq!(limited.try_publish(), Err(analyzed));
         }
     }
 }
@@ -259,9 +252,6 @@ fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_val
     request.try_publish().unwrap();
 }
 
-/// A module record is one version: equal inputs are one record with one
-/// analysis, and an input that differs in any field is another record with
-/// its own.
 #[test]
 fn every_real_module_input_field_selects_its_own_analysis() {
     let changes = [
@@ -306,9 +296,6 @@ fn every_real_module_input_field_selects_its_own_analysis() {
     }
 }
 
-/// A request stopped one unit short of a cold analysis ends at the analysis's
-/// ledger admission, after its publication: a resumed request replays the
-/// whole published graph for each of its roles and recomputes nothing.
 #[test]
 fn analysis_roles_pay_published_materializations_after_a_late_stopped_request() {
     let measured_db = Database::default();
@@ -388,10 +375,7 @@ fn a_warm_module_analysis_costs_the_same_beyond_admission_for_any_source_length(
         let before = warm.control().usage();
         warm.admit_module_input(&db, input).unwrap();
         let admission = warm.control().usage().checked_sub(before).unwrap();
-        // Beyond admission: the result handle's slot and retirement, the
-        // binding visit, the role over "p\0empty.wzi", the module's and its
-        // source's seeds (a lookup each and each map's first four slots), and
-        // the known phase.
+        // Beyond admission: the handle, the binding visit, the role, two seeds, the phase.
         assert_eq!(
             called.checked_sub(admission).unwrap(),
             usage(

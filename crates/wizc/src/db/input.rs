@@ -11,8 +11,7 @@ use super::operation;
 #[cfg(test)]
 pub(super) const PRELUDE_SOURCE: &str = crate::standard::PRELUDE_SOURCE.text;
 
-/// A source input: the source version its path and text name, which is a
-/// canonical file and its exact text.
+/// A source input: the source version its path and text name.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct SourceFile(pub(super) SourceHandle);
 
@@ -28,8 +27,7 @@ impl SourceFile {
     }
 }
 
-/// A module input: the module version its name, its path spelling, its source
-/// and whether it is a standard source.
+/// A module input: the module version its name, spelling, source and origin name.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct ModuleFile(pub(super) ModuleHandle);
 
@@ -51,8 +49,7 @@ impl ModuleFile {
         Self::standard(request, db, &crate::standard::PRELUDE_SOURCE)
     }
 
-    /// A standard source. Its text comes from the compiler, never from the
-    /// caller, so nothing outside it can claim to be one.
+    /// A standard source; its text comes from the compiler, so nothing outside can claim to be one.
     pub(crate) fn standard(
         request: &CompilerRequest,
         db: &dyn Db,
@@ -65,8 +62,7 @@ impl ModuleFile {
     }
 }
 
-/// A program input: the program version its modules in order, its entry and,
-/// when none of its modules is the prelude, the implicit prelude name.
+/// A program input: the program version its modules, entry and implicit prelude name.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Program(pub(super) ProgramHandle);
 

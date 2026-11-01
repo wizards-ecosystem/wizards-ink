@@ -13,10 +13,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, next_len, reserve_map, reserve_set,
+    Budget, RetirementPermit, copy_owned_text, format_owned_text, next_len, reserve_map,
+    reserve_set, run_external_callback, text_eq,
 };
 use crate::compiler_control::{
-    CompilerAnswer, CompilerControl, CompilerError, CompilerProfile, CompilerUsage,
+    CancellationHandle, CompilerAnswer, CompilerControl, CompilerError, CompilerProfile,
+    CompilerUsage, prepare_answer_json, prepare_answer_text,
 };
 
 use super::accounting::{
@@ -69,8 +71,7 @@ impl Request {
         &self.control
     }
 
-    /// The request's root and ledger in `db`'s store, created on first use:
-    /// private to the use open on `db`, or else the request's own.
+    /// The request's root and ledger in `db`'s store: private to the open use, or else its own.
     pub(super) fn bind(&self, db: &dyn Db) -> Result<Bound, CompilerError> {
         self.control.poll()?;
         let store = db.arena_store();
@@ -80,7 +81,7 @@ impl Request {
         RequestLease::take(&self.control, &self.bindings)?.bind(self, store)
     }
 
-    pub fn cancel_handle(&self) -> crate::compiler_control::CancellationHandle {
+    pub fn cancel_handle(&self) -> CancellationHandle {
         self.control.cancel_handle()
     }
 
@@ -134,12 +135,7 @@ impl Request {
         logical_capacity: &mut u64,
         required: usize,
     ) -> Result<(), CompilerError> {
-        crate::compiler_control::materialize::reserve_map(
-            &self.control,
-            values,
-            logical_capacity,
-            required,
-        )
+        reserve_map(&self.control, values, logical_capacity, required)
     }
 
     #[doc(hidden)]
@@ -149,12 +145,7 @@ impl Request {
         logical_capacity: &mut u64,
         required: usize,
     ) -> Result<(), CompilerError> {
-        crate::compiler_control::materialize::reserve_set(
-            &self.control,
-            values,
-            logical_capacity,
-            required,
-        )
+        reserve_set(&self.control, values, logical_capacity, required)
     }
 
     #[doc(hidden)]
@@ -181,12 +172,12 @@ impl Request {
 
     #[doc(hidden)]
     pub fn copy_temporary_text(&self, text: &str) -> Result<String, CompilerError> {
-        crate::compiler_control::materialize::copy_owned_text(&self.control, text)
+        copy_owned_text(&self.control, text)
     }
 
     #[doc(hidden)]
     pub fn text_eq(&self, left: &str, right: &str) -> Result<bool, CompilerError> {
-        crate::compiler_control::materialize::text_eq(&self.control, left, right)
+        text_eq(&self.control, left, right)
     }
 
     pub(crate) fn copy_shared_text(&self, text: &str) -> Result<Arc<str>, CompilerError> {
@@ -194,29 +185,29 @@ impl Request {
         source::retain_text(&self.control, text)
     }
 
-    pub fn format_text(&self, arguments: std::fmt::Arguments<'_>) -> Result<String, CompilerError> {
+    pub fn format_text(&self, arguments: fmt::Arguments<'_>) -> Result<String, CompilerError> {
         self.control.format_text(arguments)
     }
 
     #[doc(hidden)]
     pub fn format_temporary_text(
         &self,
-        arguments: std::fmt::Arguments<'_>,
+        arguments: fmt::Arguments<'_>,
     ) -> Result<String, CompilerError> {
-        crate::compiler_control::materialize::format_owned_text(&self.control, arguments)
+        format_owned_text(&self.control, arguments)
     }
 
     #[doc(hidden)]
     pub fn run_external_callback<R>(&self, callback: impl FnOnce() -> R) -> R {
-        crate::compiler_control::materialize::run_external_callback(&self.control, callback)
+        run_external_callback(&self.control, callback)
     }
 
     pub fn prepare_json(&self, value: &serde_json::Value) -> Result<String, CompilerError> {
-        crate::compiler_control::prepare_answer_json(&self.control, value)
+        prepare_answer_json(&self.control, value)
     }
 
     pub fn prepare_text(&self, text: &str) -> Result<String, CompilerError> {
-        crate::compiler_control::prepare_answer_text(&self.control, text)
+        prepare_answer_text(&self.control, text)
     }
 
     pub fn answer(&self) -> Result<CompilerAnswer<'_>, CompilerError> {
@@ -233,8 +224,7 @@ impl Request {
     }
 
     fn stop(&self, error: CompilerError) -> CompilerError {
-        self.control.stop(error.clone());
-        self.control.stop_reason().unwrap_or(error)
+        self.control.stop_error(error)
     }
 
     /// Claims the request for one operation; a second, overlapping one stops it.
@@ -296,14 +286,13 @@ impl<'control, T> RequestLease<'control, T> {
                 let mut stored = poisoned.into_inner();
                 let retired = std::mem::replace(&mut *stored, RequestState::Poisoned);
                 drop(stored);
-                control.stop(CompilerError::Invalidated);
+                let error = control.stop_error(CompilerError::Invalidated);
                 drop(retired);
-                return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
+                return Err(error);
             }
         };
         let Some(value) = value else {
-            control.stop(CompilerError::Invalidated);
-            return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
+            return Err(control.stop_error(CompilerError::Invalidated));
         };
         Ok(Self {
             control,
@@ -333,42 +322,28 @@ impl<T> Drop for RequestLease<'_, T> {
             return;
         };
         let panicking = std::thread::panicking();
-        let mut value = Some(value);
-        let mut returned = false;
-        let retired = match self.state.lock() {
-            Ok(mut stored) => {
-                if !panicking && matches!(*stored, RequestState::Leased) {
-                    if let Some(value) = value.take() {
-                        *stored = RequestState::Ready(value);
-                        returned = true;
-                        RequestState::Leased
-                    } else {
-                        std::mem::replace(&mut *stored, RequestState::Poisoned)
-                    }
-                } else {
-                    std::mem::replace(&mut *stored, RequestState::Poisoned)
-                }
-            }
-            Err(poisoned) => {
-                let mut stored = poisoned.into_inner();
-                std::mem::replace(&mut *stored, RequestState::Poisoned)
-            }
+        let (mut stored, poisoned) = match self.state.lock() {
+            Ok(stored) => (stored, false),
+            Err(poisoned) => (poisoned.into_inner(), true),
         };
-        if !returned {
-            let stop = || self.control.stop(CompilerError::Invalidated);
-            if panicking {
-                let _ = std::panic::catch_unwind(AssertUnwindSafe(stop));
-            } else {
-                stop();
-            }
+        if !poisoned && !panicking && matches!(*stored, RequestState::Leased) {
+            *stored = RequestState::Ready(value);
+            return;
+        }
+        let retired = std::mem::replace(&mut *stored, RequestState::Poisoned);
+        drop(stored);
+        let stop = || self.control.stop(CompilerError::Invalidated);
+        if panicking {
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(stop));
+        } else {
+            stop();
         }
         drop(retired);
         drop(value);
     }
 }
 
-/// Requests' roots and ledgers in databases, held by a request for its
-/// lifetime or by a use of one database for the use.
+/// Requests' roots and ledgers in databases, held by a request or by a use for its length.
 #[derive(Default)]
 pub(in crate::db) struct Bindings {
     values: Vec<Binding>,
@@ -461,7 +436,6 @@ pub(super) struct Active {
 }
 
 #[derive(Default)]
-#[doc(hidden)]
 pub(crate) struct OperationContext {
     active: RefCell<Option<Active>>,
     inputs: RefCell<Inputs>,
@@ -477,11 +451,7 @@ impl OperationContext {
     ) -> Result<Entered<'_>, CompilerError> {
         let mut active = self.active.borrow_mut();
         if active.is_some() {
-            request.control.stop(CompilerError::Invalidated);
-            return Err(request
-                .control
-                .stop_reason()
-                .unwrap_or(CompilerError::Invalidated));
+            return Err(request.control.stop_error(CompilerError::Invalidated));
         }
         *active = Some(Active {
             request: request.clone(),
@@ -501,9 +471,7 @@ impl OperationContext {
     }
 }
 
-/// The inputs an operation admitted. Its request's root owns their records
-/// until the request or its use ends, so a seeded handle stays live for the
-/// whole operation and needs no further validation.
+/// The inputs an operation admitted; its root owns them, so a seeded handle needs no revalidation.
 #[derive(Default)]
 struct Inputs {
     sources: HashSet<SourceFile>,
@@ -562,10 +530,7 @@ pub(super) fn run<T>(
     drop(claimed);
     match result {
         Ok(value) => finish_success(control, value),
-        Err(error) => {
-            control.stop(error.clone());
-            Err(control.stop_reason().unwrap_or(error))
-        }
+        Err(error) => Err(control.stop_error(error)),
     }
 }
 
@@ -574,8 +539,7 @@ pub(crate) fn require_detached(request: &Request) -> Result<(), CompilerError> {
     let control = request.control();
     request.poll()?;
     if OPERATING.with(Cell::get) {
-        control.stop(CompilerError::Invalidated);
-        return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
+        return Err(control.stop_error(CompilerError::Invalidated));
     }
     Ok(())
 }
@@ -588,8 +552,7 @@ pub(super) fn finish_success<T>(
     Ok(value)
 }
 
-/// The handle of a source input this operation was seeded with; any other
-/// input is refused.
+/// The handle of a source input this operation was seeded with; any other input is refused.
 pub(super) fn seeded_source(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerError> {
     let control = context(db).request.control;
     control.lookup(INPUT_KEY_BYTES)?;
@@ -605,8 +568,7 @@ pub(super) fn seeded_source(db: &dyn Db, file: SourceFile) -> Result<SourceHandl
     }
 }
 
-/// The handles of a module input this operation was seeded with and of its
-/// source; any other input is refused.
+/// The handles of a seeded module input and of its source; any other input is refused.
 pub(super) fn seeded_module(
     db: &dyn Db,
     module: ModuleFile,

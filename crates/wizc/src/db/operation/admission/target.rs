@@ -7,8 +7,8 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::intern::Buckets;
+use crate::db::operation::source::{AdmittedSource, record};
 
-use super::super::source::{AdmittedSource, record};
 use super::module::AdmittedModule;
 
 /// One admitted program: its modules in order, its entry and its fallback prelude.

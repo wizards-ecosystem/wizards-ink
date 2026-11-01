@@ -50,10 +50,6 @@ fn live(db: &Database) -> [usize; 5] {
     ]
 }
 
-/// Each constructor admits its input to the request and retains the record
-/// under the request's root: the exact bill succeeds, one unit short of it
-/// refuses, and either way nothing is left once the request drops; a stopped
-/// request touches nothing.
 #[test]
 fn input_constructors_have_exact_bills_and_leave_nothing_behind_their_requests() {
     let constructors: [(&str, Make); 4] = [
@@ -120,9 +116,6 @@ fn input_constructors_have_exact_bills_and_leave_nothing_behind_their_requests()
     }
 }
 
-/// Inputs are keyed by their content: two spellings of one file with one text
-/// are one source version, and a module or program version is one record
-/// however many requests construct it, owned by each of them.
 #[test]
 fn equal_inputs_are_one_record_owned_by_every_request_that_made_it() {
     let db = Database::default();
@@ -187,9 +180,6 @@ fn a_program_names_the_implicit_prelude_only_when_none_of_its_files_is_the_prelu
     assert_eq!(parts(explicit).implicit_prelude, None);
 }
 
-/// Only `ModuleFile::prelude` makes a prelude: an ordinary module with the
-/// prelude's name, path and text is another record with its own analysis,
-/// sharing the source's lowering.
 #[test]
 fn ordinary_construction_never_confers_prelude_origin() {
     let db = Database::default();

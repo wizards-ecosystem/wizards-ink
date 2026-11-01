@@ -16,11 +16,9 @@ use crate::db::accounting::{
 use crate::db::arena::tests::{Fault, ProbeBudget};
 use crate::db::{Db, SourceFile};
 
-/// Each arena reserves its record slots and its free list's alike: eight for
-/// the six texts, four for every other arena.
+/// Each arena reserves record and free-list slots alike: eight for six texts, four elsewhere.
 const ARENA_SLOTS: u64 = 2 * (8 + 4 + 4 + 4 + 4 + 4);
-/// Six text buckets of four slots in a map of eight, and one program bucket of
-/// four in a map of four.
+/// Six text buckets of four slots in a map of eight, one program bucket of four in a map of four.
 const BUCKET_SLOTS: u64 = (8 + 6 * 4) + (4 + 4);
 /// The source, module and role indexes, four slots each.
 const INDEX_SLOTS: u64 = 3 * 4;
@@ -40,8 +38,7 @@ const CHAIN: ArenaCounts = ArenaCounts {
     logical_capacity: ARENA_SLOTS + BUCKET_SLOTS + INDEX_SLOTS + MEMBER_SLOTS,
 };
 
-/// Every slot back on its free list; the buckets and the root's member set go
-/// with their last entries, while the arenas, maps and indexes keep their slots.
+/// Every slot back on its free list; buckets and member sets go, arenas and indexes keep slots.
 const RELEASED: ArenaCounts = ArenaCounts {
     texts: 0,
     sources: 0,
@@ -172,8 +169,7 @@ fn text(value: &str) -> Arc<str> {
     Arc::from(value)
 }
 
-/// Retains one program over one module and its implicit prelude, both over
-/// one source over two texts, plus a role, and returns the program handle.
+/// One program over one module and its implicit prelude, one source over two texts, plus a role.
 fn chain(
     store: &ArenaStore,
     budget: &dyn Budget,
@@ -239,11 +235,7 @@ fn live(counts: ArenaCounts) -> [usize; 7] {
     ]
 }
 
-/// Runs `user` as a use of a database of its own, ending as `ending` says: a
-/// refusal at half the work `bill` took, or a cancellation or a panic as soon
-/// as the use holds a source record. Returns the most roots the store held
-/// during the use and what it holds after it, and checks that the database
-/// serves the next use.
+/// `user` as a use ending as `ending` says: the most roots held during it and what is held after.
 fn end_use(user: OneShot<'_>, ending: Ending, bill: CompilerUsage) -> (usize, [usize; 7]) {
     let db = RootDatabase::default();
     let store = Arc::clone(db.database().arena_store());
@@ -665,10 +657,6 @@ fn a_release_from_another_thread_waits_for_the_lease_and_then_lands() {
     assert_eq!((store.counts().roots, store.counts().sources), (0, 0));
 }
 
-/// Each one-shot user runs as a use of the database it is given: its requests
-/// bind roots private to the use, and the use's guard releases them however
-/// the use ends, so the database holds nothing once the call returns or
-/// unwinds.
 #[test]
 fn one_shot_users_release_their_scoped_roots_however_the_use_ends() {
     use crate::fmt::{FormatError, format_file_with_request};
@@ -719,11 +707,6 @@ fn one_shot_users_release_their_scoped_roots_however_the_use_ends() {
     }
 }
 
-/// A REPL session runs each entry's compiler work as uses of a database that
-/// lives as long as the entry. Through a declaration, an expression, a
-/// rejected entry, an entry over three lines and `:source`, no store holds
-/// more than one use's root at a time, and the last use leaves its store
-/// empty.
 #[test]
 fn a_repl_session_runs_its_compiler_work_as_uses_one_at_a_time() {
     let peak = Rc::new(Cell::new(0));
@@ -736,20 +719,17 @@ fn a_repl_session_runs_its_compiler_work_as_uses_one_at_a_time() {
         }
     });
     let input = "fn saved() -> Int { 7 }\nsaved()\nmissing_name\nfn block() -> Int {\n    1\n}\n:source\n:quit\n";
-    let mut out = Vec::new();
-    crate::repl::run(crate::repl::Repl::new(), &mut input.as_bytes(), &mut out).unwrap();
+    let mut output = Vec::new();
+    crate::repl::run(crate::repl::Repl::new(), &mut input.as_bytes(), &mut output).unwrap();
     drop(observing);
-    let out = String::from_utf8(out).unwrap();
-    assert!(out.contains("7\n"), "{out}");
-    assert!(out.contains("missing_name"), "{out}");
-    assert!(out.contains("fn block() -> Int"), "{out}");
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.contains("7\n"), "{output}");
+    assert!(output.contains("missing_name"), "{output}");
+    assert!(output.contains("fn block() -> Int"), "{output}");
     assert_eq!(peak.get(), 1);
     assert_eq!(live(last.get()), [0; 7]);
 }
 
-/// A use opened inside another joins it: its requests bind the outer use's
-/// roots, what they admit stays until the outer use ends, also when the inner
-/// use unwinds, and then it goes.
 #[test]
 fn a_use_inside_another_joins_it_until_the_outer_use_ends() {
     let db = RootDatabase::default();
@@ -781,11 +761,7 @@ fn a_use_inside_another_joins_it_until_the_outer_use_ends() {
     assert_eq!(live(store.counts()), [0; 7]);
 }
 
-/// The three project helpers a REPL compile runs, with one request on one
-/// database. Each as a use of its own, the check analyzes the module and the
-/// prelude again, because the earlier uses took their records with them;
-/// inside one enclosing use, the helpers' uses join it and every phase of the
-/// two modules runs once, and the enclosing use still leaves nothing.
+/// Separate uses analyze again as earlier uses took their records; one enclosing use runs each once.
 #[test]
 fn project_helpers_inside_one_use_compute_each_phase_once() {
     use crate::project;

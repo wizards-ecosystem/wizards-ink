@@ -4,29 +4,28 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+#[cfg(test)]
 use crate::check::ReadyChecked;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
+#[cfg(test)]
 use crate::project::ModuleData;
 
 use super::Db;
 use super::accounting::{ArenaStore, ProgramHandle};
-use super::check_output::{CheckedProgramProducer, ResultHandleProducer};
+use super::check_output::{CheckOutput, CheckedProgramProducer, ResultHandleProducer};
 use super::operation;
 use super::queries::CheckedProgram;
 use super::root::{Owned, ScopedRoot};
 
-/// Admitted before a check's work: the scalar revalidation of its program
-/// record at publication. The producer prepays the shells the cell keeps.
+/// Admitted before a check's work: its record's revalidation; the producer prepays the shells.
 const CHECK_PUBLICATION_WORK: u64 = 1;
 
 /// A checked program version, named only within the database that checked it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct ProgramVersion(pub(super) ProgramHandle);
 
-/// A session's roots in its database. The active one owns the published
-/// version; the spare one owns the version an edit prepared or the one a
-/// commit displaced.
+/// A session's roots: active owns the published version, spare a prepared or displaced one.
 #[derive(Debug)]
 pub(crate) struct Versions {
     active: ScopedRoot,
@@ -38,29 +37,19 @@ impl Versions {
         &self,
         budget: &dyn Budget,
     ) -> Result<Arc<CheckedProgram>, CompilerError> {
-        let output = ResultHandleProducer::prepare(budget)?;
-        let published = self
-            .active
-            .store()
-            .published_root_check(budget, self.active.root())?
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        Ok(output.create(&published))
+        published_by(budget, &self.active)
     }
 
     pub(crate) fn spare(
         &self,
         budget: &dyn Budget,
     ) -> Result<Option<Arc<CheckedProgram>>, CompilerError> {
-        let Some(spare) = &self.spare else {
-            return Ok(None);
-        };
-        let output = ResultHandleProducer::prepare(budget)?;
-        let published = spare
-            .store()
-            .published_root_check(budget, spare.root())?
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        Ok(Some(output.create(&published)))
+        self.spare
+            .as_ref()
+            .map(|spare| published_by(budget, spare))
+            .transpose()
     }
+
     pub(crate) fn new(
         budget: &dyn Budget,
         db: &dyn Db,
@@ -72,8 +61,7 @@ impl Versions {
         })
     }
 
-    /// Replaces the unpublished spare with `candidate`. The old spare goes only
-    /// once the candidate is owned, so a refusal leaves both versions in place.
+    /// Replaces the unpublished spare; the old goes once `candidate` is owned, so a refusal keeps both.
     pub(crate) fn stage(
         &mut self,
         budget: &dyn Budget,
@@ -111,9 +99,7 @@ impl Versions {
     }
 }
 
-/// `version`'s check: the one its cell holds, or the one `work` computes and
-/// publishes there. Either way the caller gets the handle it prepaid. A miss
-/// admits the cell's owners and their revalidation before `work` runs.
+/// `version`'s check, from its cell or computed by `work`; a miss admits publication first.
 #[cfg(test)]
 pub(super) fn checked(
     db: &dyn Db,
@@ -121,21 +107,18 @@ pub(super) fn checked(
     work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,
 ) -> Result<Arc<CheckedProgram>, CompilerError> {
     checked_recording(db, version, || {
-        work().map(|(modules, ready)| (modules, ready, None))
+        work().map(|(modules, ready)| CheckOutput {
+            modules,
+            ready,
+            inference: None,
+        })
     })
 }
 
 pub(super) fn checked_recording(
     db: &dyn Db,
     version: ProgramHandle,
-    work: impl FnOnce() -> Result<
-        (
-            Vec<ModuleData>,
-            ReadyChecked,
-            Option<crate::check::InferenceArchive>,
-        ),
-        CompilerError,
-    >,
+    work: impl FnOnce() -> Result<CheckOutput, CompilerError>,
 ) -> Result<Arc<CheckedProgram>, CompilerError> {
     let active = operation::context(db);
     let control = active.request.control();
@@ -149,11 +132,22 @@ pub(super) fn checked_recording(
     }
     let producer = CheckedProgramProducer::prepare(control)?;
     control.charge_work(CHECK_PUBLICATION_WORK)?;
-    let (modules, ready, inference) = work()?;
-    let checked = producer.publish_recording(modules, ready, inference);
+    let checked = producer.publish_recording(work()?);
     let result = output.create(&checked);
     store.prepare_check(control, version)?.publish(checked);
     Ok(result)
+}
+
+fn published_by(
+    budget: &dyn Budget,
+    root: &ScopedRoot,
+) -> Result<Arc<CheckedProgram>, CompilerError> {
+    let output = ResultHandleProducer::prepare(budget)?;
+    let published = root
+        .store()
+        .published_root_check(budget, root.root())?
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    Ok(output.create(&published))
 }
 
 fn own(

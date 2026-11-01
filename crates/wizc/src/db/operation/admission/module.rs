@@ -4,8 +4,7 @@ use std::sync::Arc;
 use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
 use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::db::intern::{BucketSlot, Buckets, fingerprint};
-
-use super::super::source::{AdmittedSource, record, retain_text};
+use crate::db::operation::source::{AdmittedSource, find_file, record, retain_text};
 
 /// One admitted module: its name, the spelling it was named by, and its source.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -42,20 +41,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             })?;
         }
         record(budget, 2)?;
-        let identity_entry = match (found.file, found.identity) {
-            (Some(file), Some(identity)) => Some(&self.files[file as usize].identities[identity]),
-            _ => None,
-        };
-        let name_text = match identity_entry {
-            Some(identity) => Arc::clone(&identity.name),
-            None => retain_text(budget, name)?,
-        };
-        let path_text = match (identity_entry, found.original_path) {
-            (Some(identity), Some(version)) => {
-                Arc::clone(&identity.versions[version].original_path)
-            }
-            _ => retain_text(budget, path)?,
-        };
+        let (name_text, path_text) = self.retained_texts(budget, &found, path, name)?;
         let admitted = AdmittedModule {
             name: name_text,
             original_path: path_text,
@@ -71,101 +57,17 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             original_path: Arc::clone(&admitted.original_path),
             text: Arc::clone(&admitted.source.text),
         };
-        let mut fresh_identity = if found.identity.is_none() {
-            record(budget, 2)?;
-            let mut identity = Identity {
-                name: Arc::clone(&admitted.name),
-                standard,
-                versions: Vec::new(),
-                versions_capacity: 0,
-            };
-            reserve_vec(
-                budget,
-                &mut identity.versions,
-                &mut identity.versions_capacity,
-                1,
-            )?;
-            Some(identity)
-        } else {
-            None
-        };
-        let file_plan = match found.file {
-            Some(file) => {
-                let entry = &mut self.files[file as usize];
-                match found.identity {
-                    Some(identity) => {
-                        let identity = &mut entry.identities[identity];
-                        let required = next_len(budget, identity.versions.len())?;
-                        reserve_vec(
-                            budget,
-                            &mut identity.versions,
-                            &mut identity.versions_capacity,
-                            required,
-                        )?;
-                    }
-                    None => {
-                        let required = next_len(budget, entry.identities.len())?;
-                        reserve_vec(
-                            budget,
-                            &mut entry.identities,
-                            &mut entry.identities_capacity,
-                            required,
-                        )?;
-                    }
-                }
-                FilePlan::Existing
-            }
-            None => {
-                record(budget, 2)?;
-                let required = next_len(budget, self.files.len())?;
-                u32::try_from(required).map_err(|_| budget.overflow_error())?;
-                reserve_vec(budget, &mut self.files, &mut self.files_capacity, required)?;
-                let fingerprint = fingerprint(budget, &self.hasher, &admitted.source.file)?;
-                let slot = self.buckets.reserve(budget, fingerprint)?;
-                let mut identities = Vec::new();
-                let mut identities_capacity = 0;
-                reserve_vec(budget, &mut identities, &mut identities_capacity, 1)?;
-                FilePlan::Fresh {
-                    slot,
-                    identities,
-                    identities_capacity,
-                }
-            }
-        };
+        let fresh_identity = fresh_identity(budget, &found, &admitted.name, standard)?;
+        let file_plan = self.reserve_file(budget, &found, &admitted.source.file)?;
         budget.work(1)?;
         budget.poll()?;
-        match file_plan {
-            FilePlan::Existing => {
-                let entry = &mut self.files[found.file.expect("existing file") as usize];
-                match fresh_identity.take() {
-                    Some(mut identity) => {
-                        identity.versions.push(version);
-                        entry.identities.push(identity);
-                    }
-                    None => entry.identities[found.identity.expect("existing identity")]
-                        .versions
-                        .push(version),
-                }
-            }
-            FilePlan::Fresh {
-                slot,
-                mut identities,
-                identities_capacity,
-            } => {
-                let mut identity = fresh_identity
-                    .take()
-                    .expect("a new file has a new identity");
-                identity.versions.push(version);
-                identities.push(identity);
-                let file = u32::try_from(self.files.len()).expect("reserved file indexes fit");
-                self.files.push(FileEntry {
-                    file: Arc::clone(&admitted.source.file),
-                    identities,
-                    identities_capacity,
-                });
-                self.buckets.insert(slot, file);
-            }
-        }
+        self.commit(
+            &found,
+            version,
+            fresh_identity,
+            file_plan,
+            &admitted.source.file,
+        );
         Ok(admitted)
     }
 
@@ -197,7 +99,9 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         standard: bool,
     ) -> Result<Found, CompilerError> {
         let fingerprint = fingerprint(budget, &self.hasher, &source.file)?;
-        let file = self.find_file(budget, fingerprint, &source.file)?;
+        let file = find_file(budget, &self.buckets, fingerprint, &source.file, |index| {
+            &self.files[index as usize].file
+        })?;
         let identity = match file {
             Some(file) => self.find_identity(budget, file, name, standard)?,
             None => None,
@@ -226,19 +130,115 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         })
     }
 
-    fn find_file(
+    fn retained_texts(
         &self,
         budget: &dyn Budget,
-        fingerprint: u64,
+        found: &Found,
+        path: &str,
+        name: &str,
+    ) -> Result<(Arc<str>, Arc<str>), CompilerError> {
+        let identity_entry = match (found.file, found.identity) {
+            (Some(file), Some(identity)) => Some(&self.files[file as usize].identities[identity]),
+            _ => None,
+        };
+        let name_text = match identity_entry {
+            Some(identity) => Arc::clone(&identity.name),
+            None => retain_text(budget, name)?,
+        };
+        let path_text = match (identity_entry, found.original_path) {
+            (Some(identity), Some(version)) => {
+                Arc::clone(&identity.versions[version].original_path)
+            }
+            _ => retain_text(budget, path)?,
+        };
+        Ok((name_text, path_text))
+    }
+
+    fn reserve_file(
+        &mut self,
+        budget: &dyn Budget,
+        found: &Found,
         file: &str,
-    ) -> Result<Option<u32>, CompilerError> {
-        for &index in self.buckets.candidates(budget, fingerprint)? {
-            budget.work(1)?;
-            if text_eq(budget, &self.files[index as usize].file, file)? {
-                return Ok(Some(index));
+    ) -> Result<FilePlan, CompilerError> {
+        let Some(known_file) = found.file else {
+            record(budget, 2)?;
+            let required = next_len(budget, self.files.len())?;
+            u32::try_from(required).map_err(|_| budget.overflow_error())?;
+            reserve_vec(budget, &mut self.files, &mut self.files_capacity, required)?;
+            let fingerprint = fingerprint(budget, &self.hasher, file)?;
+            let slot = self.buckets.reserve(budget, fingerprint)?;
+            let mut identities = Vec::new();
+            let mut identities_capacity = 0;
+            reserve_vec(budget, &mut identities, &mut identities_capacity, 1)?;
+            return Ok(FilePlan::Fresh {
+                slot,
+                identities,
+                identities_capacity,
+            });
+        };
+        let entry = &mut self.files[known_file as usize];
+        match found.identity {
+            Some(identity) => {
+                let identity = &mut entry.identities[identity];
+                let required = next_len(budget, identity.versions.len())?;
+                reserve_vec(
+                    budget,
+                    &mut identity.versions,
+                    &mut identity.versions_capacity,
+                    required,
+                )?;
+            }
+            None => {
+                let required = next_len(budget, entry.identities.len())?;
+                reserve_vec(
+                    budget,
+                    &mut entry.identities,
+                    &mut entry.identities_capacity,
+                    required,
+                )?;
             }
         }
-        Ok(None)
+        Ok(FilePlan::Existing)
+    }
+
+    fn commit(
+        &mut self,
+        found: &Found,
+        version: Version,
+        fresh_identity: Option<Identity>,
+        file_plan: FilePlan,
+        file: &Arc<str>,
+    ) {
+        match file_plan {
+            FilePlan::Existing => {
+                let entry = &mut self.files[found.file.expect("existing file") as usize];
+                match fresh_identity {
+                    Some(mut identity) => {
+                        identity.versions.push(version);
+                        entry.identities.push(identity);
+                    }
+                    None => entry.identities[found.identity.expect("existing identity")]
+                        .versions
+                        .push(version),
+                }
+            }
+            FilePlan::Fresh {
+                slot,
+                mut identities,
+                identities_capacity,
+            } => {
+                let mut identity = fresh_identity.expect("a new file has a new identity");
+                identity.versions.push(version);
+                identities.push(identity);
+                let index = u32::try_from(self.files.len()).expect("reserved file indexes fit");
+                self.files.push(FileEntry {
+                    file: Arc::clone(file),
+                    identities,
+                    identities_capacity,
+                });
+                self.buckets.insert(slot, index);
+            }
+        }
     }
 
     fn find_identity(
@@ -294,6 +294,31 @@ enum FilePlan {
         identities: Vec<Identity>,
         identities_capacity: u64,
     },
+}
+
+fn fresh_identity(
+    budget: &dyn Budget,
+    found: &Found,
+    name: &Arc<str>,
+    standard: bool,
+) -> Result<Option<Identity>, CompilerError> {
+    if found.identity.is_some() {
+        return Ok(None);
+    }
+    record(budget, 2)?;
+    let mut identity = Identity {
+        name: Arc::clone(name),
+        standard,
+        versions: Vec::new(),
+        versions_capacity: 0,
+    };
+    reserve_vec(
+        budget,
+        &mut identity.versions,
+        &mut identity.versions_capacity,
+        1,
+    )?;
+    Ok(Some(identity))
 }
 
 #[cfg(test)]

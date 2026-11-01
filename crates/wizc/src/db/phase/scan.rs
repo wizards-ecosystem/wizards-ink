@@ -7,16 +7,16 @@ pub(crate) fn nth(
     index: usize,
 ) -> Result<Option<char>, CompilerError> {
     let mut offset = 0;
-    for at in 0..=index {
+    for position in 0..=index {
         let Some(c) = character(meter, text, offset)? else {
             return Ok(None);
         };
-        if at == index {
+        if position == index {
             return Ok(Some(c));
         }
         offset += c.len_utf8();
     }
-    unreachable!()
+    unreachable!("the walk returns at its last position")
 }
 
 pub(crate) fn starts_with(
@@ -54,14 +54,14 @@ pub(crate) fn indentation(
 pub(crate) fn line_start(
     meter: &(impl Budget + ?Sized),
     source: &str,
-    mut at: usize,
+    mut offset: usize,
 ) -> Result<usize, CompilerError> {
-    while at != 0 {
+    while offset != 0 {
         meter.work(1)?;
-        if matches!(source.as_bytes()[at - 1], b'\n' | b'\r') {
-            return Ok(at);
+        if matches!(source.as_bytes()[offset - 1], b'\n' | b'\r') {
+            return Ok(offset);
         }
-        at -= 1;
+        offset -= 1;
     }
     Ok(0)
 }
@@ -69,16 +69,16 @@ pub(crate) fn line_start(
 pub(crate) fn line_end(
     meter: &(impl Budget + ?Sized),
     source: &str,
-    mut at: usize,
+    mut offset: usize,
 ) -> Result<usize, CompilerError> {
-    while at != source.len() {
+    while offset != source.len() {
         meter.work(1)?;
-        if matches!(source.as_bytes()[at], b'\n' | b'\r') {
-            return Ok(at);
+        if matches!(source.as_bytes()[offset], b'\n' | b'\r') {
+            return Ok(offset);
         }
-        at += 1;
+        offset += 1;
     }
-    Ok(at)
+    Ok(offset)
 }
 
 pub(crate) fn trim<'text>(

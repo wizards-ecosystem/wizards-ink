@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
-use crate::check::{PreparedChecked, ReadyChecked};
+use crate::check::{InferenceArchive, PreparedChecked, ReadyChecked};
 use crate::compiler_control::materialize::{Budget, Prepaid, RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::project::ModuleData;
 
-use super::operation::Request;
 use super::queries::CheckedProgram;
 
 const CHECKED_ARC_RETIREMENT_WORK: u64 = 2;
@@ -13,6 +12,12 @@ const CHECKED_PROGRAM_RETIREMENT_WORK: u64 = 2;
 const CHECKED_PROGRAM_ARC_RETIREMENT_WORK: u64 = 2;
 const CHECKED_PROGRAM_NODES: u64 = 3;
 const CHECKED_PROGRAM_HANDLES: u64 = 2;
+
+pub(super) struct CheckOutput {
+    pub(super) modules: Vec<ModuleData>,
+    pub(super) ready: ReadyChecked,
+    pub(super) inference: Option<InferenceArchive>,
+}
 
 #[must_use]
 pub(super) struct CheckedProgramProducer {
@@ -36,12 +41,12 @@ impl CheckedProgramProducer {
         })
     }
 
-    pub(super) fn publish_recording(
-        self,
-        modules: Vec<ModuleData>,
-        ready: ReadyChecked,
-        inference: Option<crate::check::InferenceArchive>,
-    ) -> Arc<CheckedProgram> {
+    pub(super) fn publish_recording(self, output: CheckOutput) -> Arc<CheckedProgram> {
+        let CheckOutput {
+            modules,
+            ready,
+            inference,
+        } = output;
         let checked = self
             .checked_arc
             .create(|| Arc::new(ready.publish()))
@@ -153,13 +158,6 @@ impl ResultHandleProducer {
     pub(super) fn create<T>(self, value: &Arc<T>) -> Arc<T> {
         self.permit.create(|| Arc::clone(value)).into_inner()
     }
-}
-
-pub(super) fn copy_modules(
-    request: &Request,
-    sources: &ModuleSources,
-) -> Result<Vec<ModuleData>, CompilerError> {
-    crate::project::copy_modules(request, sources.program_modules())
 }
 
 #[cfg(test)]
