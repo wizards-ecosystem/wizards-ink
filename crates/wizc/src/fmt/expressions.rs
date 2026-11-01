@@ -14,7 +14,13 @@ struct ChainState {
     base: DocId,
     spine: std::iter::Enumerate<std::vec::IntoIter<NodeId>>,
     last: usize,
-    links: Buffer<(bool, DocId)>,
+    links: Buffer<Link>,
+}
+
+struct Link {
+    dot: bool,
+    doc: DocId,
+    ended_line: bool,
 }
 
 struct LinkState {
@@ -245,20 +251,21 @@ impl Builder<'_> {
 
     fn finish_chain(&mut self, state: ChainState) -> Result<(), CompilerError> {
         let mut dots = 0;
-        for (dot, _) in state.links.iter() {
+        for link in state.links.iter() {
             self.budget.work(1)?;
-            if *dot {
+            if link.dot {
                 dots += 1;
             }
         }
         if dots < 2 {
             let indent = state
                 .links
-                .find_map(self.budget, |&(dot, doc)| {
-                    (dot && self.arena.must_break(doc)).then_some(())
+                .find_map(self.budget, |link| {
+                    (link.dot && self.arena.must_break(link.doc)).then_some(())
                 })?
                 .is_some();
-            let docs = Buffer::from_iter(self.budget, state.links.into_iter().map(|(_, doc)| doc))?;
+            let docs =
+                Buffer::from_iter(self.budget, state.links.into_iter().map(|link| link.doc))?;
             let tail = self.arena.concat(docs)?;
             let tail = if indent {
                 self.arena.indent(tail)?
@@ -268,12 +275,14 @@ impl Builder<'_> {
             return self.complete_concat([state.base, tail]);
         }
         let mut parts = Buffer::new();
-        for (dot, doc) in state.links {
+        let mut line_ended = false;
+        for link in state.links {
             self.budget.work(1)?;
-            if dot {
+            if link.dot && !line_ended {
                 parts.push(self.budget, self.arena.softline()?)?;
             }
-            parts.push(self.budget, doc)?;
+            parts.push(self.budget, link.doc)?;
+            line_ended = link.ended_line;
         }
         let tail = self.arena.concat(parts)?;
         let tail = self.arena.indent(tail)?;
@@ -320,16 +329,22 @@ impl Builder<'_> {
         if let Some((leading, dot)) = state.pending_dot {
             state.parts.extend(self.budget, [leading, dot])?;
         }
+        let mut ended_line = false;
         if state.index < state.chain.last
             && let Some(trailing) = self.trailing_comment()?
         {
             state.parts.push(self.budget, trailing)?;
+            ended_line = true;
         }
         let doc = self.arena.concat(state.parts)?;
-        state
-            .chain
-            .links
-            .push_record(self.budget, (state.dot, doc))?;
+        state.chain.links.push_record(
+            self.budget,
+            Link {
+                dot: state.dot,
+                doc,
+                ended_line,
+            },
+        )?;
         self.later(move |this| this.chain_next(state.chain))
     }
 }

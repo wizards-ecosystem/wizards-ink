@@ -797,3 +797,11 @@ fn a_comment_after_a_clause_that_ends_on_one_keeps_its_own_line() {
         "interface I {\n    fn f()\n        uses a, b // x\n    // y\n    fn g()\n}\n"
     );
 }
+
+#[test]
+fn a_comment_ending_a_chain_link_adds_no_blank_line() {
+    let commented = "fn f() {\n    let x = y\n        .first() // one\n        .second()\n        .third()\n}\n";
+    assert_eq!(idempotent(commented), commented);
+    let blank = "fn f() {\n    let x = y\n        .first() // one\n\n        // two\n        .second()\n        .third()\n}\n";
+    assert_eq!(idempotent(blank), blank);
+}
