@@ -2,7 +2,7 @@ use super::*;
 
 use cranelift::codegen::control::ControlPlane;
 
-use crate::native::fusion::{DirectConstant, DirectGuardedReturn, direct_guarded_returns};
+use crate::native::guarded_returns::{DirectConstant, DirectGuardedReturn, direct_guarded_returns};
 use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::vm::code::Numeric;
 

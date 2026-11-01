@@ -19,20 +19,19 @@ use crate::vm::code::{
 
 use super::aggregates::TreeSchema;
 use super::dataflow::unique_reaching_assignment;
+use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
 use super::eligibility::{DirectParameterKind, field_path, list_index};
 use super::emit::{
     EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
     store_exit,
 };
 use super::fusion::{
-    DirectGuardedReturn, FusedAggregatePair, FusedStruct, FusedTreeWrapper, FusionRun,
-    fused_aggregate_pairs, fused_struct_projects, fused_tree_wrappers,
+    FusedAggregatePair, FusedStruct, FusedTreeWrapper, FusionRun, fused_aggregate_pairs,
+    fused_struct_projects, fused_tree_wrappers,
 };
+use super::guarded_returns::DirectGuardedReturn;
 use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
-use super::registers::{
-    DirectEntry, NativeRegisterInit, NativeRegisters, abnormal_cleanup_publication,
-    initialized_registers, owning_registers,
-};
+use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters};
 use super::sign::{RangeGuards, SignFacts};
 use super::state::{STATE_TREE_VIEW, TREE_FIELDS};
 use super::{

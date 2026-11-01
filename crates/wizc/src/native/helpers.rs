@@ -2,12 +2,10 @@ use std::collections::HashSet;
 
 use crate::check::types::{EnumId, StructId};
 use crate::interp::value::{Heap, NativeIntList, TaskResult, Value as GuestValue, take_field};
-use crate::vm::Program;
-use crate::vm::code::{Body, Reg};
+use crate::vm::code::Reg;
 
 use super::aggregates::{NativeIntMap, PackedAggregate, PackedKind, TreeAggregate, TreeSchema};
 use super::objects::{NativeObject, NativeOwned};
-use super::preparation::scalar_kind_at;
 use super::state::{NativeState, is_borrowed_tag, is_tree_tag, is_view_tag};
 use super::tasks::{NativeScalarClosure, NativeTaskList, NativeTaskStatus};
 use super::{
@@ -30,8 +28,8 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     count: u32,
     schema: u32,
 ) -> i32 {
-    // SAFETY: the native entry ABI passes an exclusive pointer to its live state
-    // and suspends that borrow for the complete helper call.
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -394,7 +392,8 @@ pub(super) unsafe extern "C" fn select_field_object(
     count: u32,
     transfer: u32,
 ) -> i32 {
-    // SAFETY: the JIT passes an aligned live state with exclusive access.
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -907,34 +906,6 @@ pub(super) unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src
     state.clear_register(src);
     state.write(dst, result);
     HELPER_SUCCESS
-}
-
-/// The tree field tag a guest value would be stored under.
-pub(super) fn guest_field_tag(value: &GuestValue) -> u8 {
-    NativeValue::of_guest(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
-}
-
-/// A packed node's field tags: none, or its one aggregate child.
-pub(super) fn packed_field_tags(child: bool) -> &'static [u8] {
-    const CHILD: [u8; 1] = [SLOT_TREE_OBJECT as u8];
-    if child { &CHILD } else { &[] }
-}
-
-/// The field tags a construction's schema records: each field's proven scalar kind, otherwise a tree.
-pub(super) fn construction_tags(
-    body: &Body,
-    program: &Program,
-    kinds: &[Option<ScalarType>],
-    pc: usize,
-    start: Reg,
-    count: u32,
-) -> Vec<u8> {
-    (start..start + count)
-        .map(|reg| {
-            scalar_kind_at(body, program, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarType::tag)
-                as u8
-        })
-        .collect()
 }
 
 fn schema_chain(state: &NativeState, schema: u32) -> Option<Vec<TreeSchema>> {

@@ -1,8 +1,8 @@
 use crate::native::NativeProgram;
+use crate::native::aggregates::collect_tree_schemas;
 use crate::native::eligibility::{
     DirectParameterKind, direct_body_candidates, direct_parameter_analysis, region_register_kinds,
 };
-use crate::native::fusion::collect_tree_schemas;
 use crate::native::helpers::RELEASE_CALLS;
 
 const TAGGED_INT: &str = "\

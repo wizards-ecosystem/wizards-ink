@@ -6,6 +6,7 @@ mod dataflow;
 mod eligibility;
 mod emit;
 mod fusion;
+mod guarded_returns;
 mod guards;
 mod helpers;
 #[cfg(debug_assertions)]
@@ -42,6 +43,7 @@ use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 use crate::vm::Program;
 use crate::vm::code::{Body, BodyId, Callee, Op, Reg, ScalarType};
 
+use aggregates::collect_tree_schemas;
 use aggregates::{TreeFieldPool, TreeSchema};
 use compile::{
     BodyCompile, CompiledBody, NativeHelpers, compile_body, declare_helpers, direct_signature,
@@ -51,7 +53,7 @@ use eligibility::{
     direct_body_candidates, direct_parameter_analysis, direct_tree_read_only, native_capture_kinds,
     native_capture_preloads, op_is_native, region_register_kinds, result_kind, scalar_closure_plan,
 };
-use fusion::{DirectGuardedReturn, collect_tree_schemas, direct_guarded_returns};
+use guarded_returns::{DirectGuardedReturn, direct_guarded_returns};
 use helpers::{
     clone_object, construct_aggregate_pair, construct_closure, construct_enum,
     construct_project_struct, construct_struct, construct_tree_at, is_variant, iter_element,
@@ -540,7 +542,7 @@ impl NativeProgram {
         Ok(state)
     }
 
-    /// Keeps the state only when nothing it holds can outlive the task.
+    /// The retention of a finished state, only when nothing it holds can outlive the task.
     pub(super) fn keep_closure_state(&self, state: NativeState) {
         let arena_idle = Rc::strong_count(&state.tree_arena.storage) == 1
             && state.tree_arena.storage.borrow().fields.capacity() == 0;
@@ -898,7 +900,7 @@ pub fn transitions() -> NativeTransitions {
     TRANSITIONS.get()
 }
 
-/// Starts a fresh transition count on the calling OS thread.
+/// A fresh transition count on the calling OS thread.
 pub fn reset_transitions() {
     TRANSITIONS.set(NO_TRANSITIONS);
 }

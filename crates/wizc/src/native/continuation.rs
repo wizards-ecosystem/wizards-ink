@@ -537,7 +537,7 @@ impl NativeState {
         NativeContinuation { frames }
     }
 
-    /// Outermost first.
+    /// Admissions for the frames compiled code staged, outermost first.
     fn admit_staged_calls(&mut self, depth: &mut CallDepth) -> Result<(), String> {
         let inline = std::mem::take(&mut self.inline_calls) as usize;
         if std::mem::take(&mut self.staging_failed) {

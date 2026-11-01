@@ -20,7 +20,8 @@ use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 use super::aggregates::TreeSchema;
 use super::compile::NativeHelperRefs;
 use super::eligibility::DirectParameterKind;
-use super::fusion::{DirectGuardedReturn, FusedAggregatePair, FusedStruct, FusedTreeWrapper};
+use super::fusion::{FusedAggregatePair, FusedStruct, FusedTreeWrapper};
+use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{

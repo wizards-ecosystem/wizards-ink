@@ -27,6 +27,7 @@ use super::aggregates::{
     NativeIntMap, NativeIntMapData, PackedAggregate, PackedKind, TreeAggregate, TreeArena,
     TreeField, TreeStorage, count_fits_u32,
 };
+use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
 use super::dataflow::{
     entry_reaches_without_write, op_successors, reaching_writes, unique_reaching_assignment,
 };
@@ -40,7 +41,6 @@ use super::helpers::{materialize_tree_construction, take_materialized_slot};
 use super::objects::NativeCallFrame;
 use super::preparation::{borrowed_list_origin, register_kinds, scalar_kind_at};
 use super::regions::{guaranteed_tree_value, loop_regions};
-use super::registers::{abnormal_cleanup_publication, initialized_registers, owning_registers};
 use super::sign::SignFacts;
 use super::tasks::{NativeScalarClosure, NativeTaskArena, ScalarCapture};
 

@@ -4,9 +4,12 @@ use std::rc::{Rc, Weak};
 
 use crate::check::types::{EnumId, StructId};
 use crate::interp::value::{Heap, MapKey, Value as GuestValue, WzMap, take_field};
+use crate::vm::Program;
+use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 
-use super::helpers::{guest_field_tag, packed_field_tags};
+use super::fusion::aggregate_construction;
 use super::objects::{NativeObject, NativeOwned};
+use super::preparation::scalar_kind_at;
 use super::state::NativeView;
 use super::{NativeValue, SLOT_TREE_OBJECT, ScalarType, count_transition};
 
@@ -965,6 +968,89 @@ pub(super) fn count_fits_u32(current: usize, additional: usize) -> bool {
     current
         .checked_add(additional)
         .is_some_and(|total| u32::try_from(total).is_ok())
+}
+
+/// The tree field tag a guest value would be stored under.
+fn guest_field_tag(value: &GuestValue) -> u8 {
+    NativeValue::of_guest(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
+}
+
+/// A packed node's field tags: none, or its one aggregate child.
+fn packed_field_tags(child: bool) -> &'static [u8] {
+    const CHILD: [u8; 1] = [SLOT_TREE_OBJECT as u8];
+    if child { &CHILD } else { &[] }
+}
+
+/// The field tags a construction's schema records: each field's proven scalar kind, otherwise a tree.
+pub(super) fn construction_tags(
+    body: &Body,
+    program: &Program,
+    kinds: &[Option<ScalarType>],
+    pc: usize,
+    start: Reg,
+    count: u32,
+) -> Vec<u8> {
+    (start..start + count)
+        .map(|reg| {
+            scalar_kind_at(body, program, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarType::tag)
+                as u8
+        })
+        .collect()
+}
+
+pub(super) fn collect_tree_schemas(
+    program: &Program,
+    body_kinds: &[Vec<Option<ScalarType>>],
+) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
+    let mut schemas = Vec::new();
+    let mut schema_tags = Vec::new();
+    for (body, kinds) in program.bodies.iter().zip(body_kinds) {
+        for (pc, op) in body.code.iter().copied().enumerate() {
+            let Some(construction) = aggregate_construction(op, program) else {
+                continue;
+            };
+            let tags = construction_tags(
+                body,
+                program,
+                kinds,
+                pc,
+                construction.start,
+                construction.fields,
+            );
+            if TreeAggregate::simple_schema(&schemas, &schema_tags, construction.kind, &tags)
+                .is_none()
+            {
+                schemas
+                    .push(TreeSchema::simple(construction.kind, &tags).expect("field count fits"));
+                schema_tags.push(tags);
+            }
+        }
+    }
+    for (body, kinds) in program.bodies.iter().zip(body_kinds) {
+        for (pc, ops) in body.code.windows(3).enumerate() {
+            let Some(inner) = aggregate_construction(ops[0], program) else {
+                continue;
+            };
+            let Op::Assign(intermediate, local_operand!(moved, OperandMode::Move)) = ops[1] else {
+                continue;
+            };
+            let Some(outer) = aggregate_construction(ops[2], program) else {
+                continue;
+            };
+            if outer.fields != 1 || moved != inner.dst || outer.start != intermediate {
+                continue;
+            }
+            let tags = construction_tags(body, program, kinds, pc, inner.start, inner.fields);
+            let simple = TreeAggregate::simple_schema(&schemas, &schema_tags, inner.kind, &tags)
+                .expect("simple tree schema was collected first");
+            let schema = TreeSchema::wrapper(outer.kind, simple);
+            if !schemas.contains(&schema) {
+                schemas.push(schema);
+                schema_tags.push(vec![SLOT_TREE_OBJECT as u8]);
+            }
+        }
+    }
+    (schemas, schema_tags)
 }
 
 #[cfg(test)]

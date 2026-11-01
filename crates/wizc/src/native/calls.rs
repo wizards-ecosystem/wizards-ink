@@ -9,7 +9,7 @@ use super::emit::{
     EmitContext, direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate,
     fallback_if, store_exit,
 };
-use super::fusion::{DirectConstant, DirectGuardedReturn};
+use super::guarded_returns::{DirectConstant, DirectGuardedReturn};
 use super::registers::NativeRegisters;
 use super::state::{
     IMMUTABLE_MEMORY, STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR, STATE_TREE_VIEW,

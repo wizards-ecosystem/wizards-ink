@@ -2,11 +2,11 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::check::types::EnumId;
+use crate::native::aggregates::construction_tags;
 use crate::native::aggregates::{PackedKind, TreeAggregate, TreeSchema};
 use crate::native::dataflow::unique_reaching_assignment;
 use crate::native::eligibility::DirectParameterKind;
-use crate::native::fusion::{DirectConstant, DirectGuardedReturn, DirectPredicate};
-use crate::native::helpers::construction_tags;
+use crate::native::guarded_returns::{DirectConstant, DirectGuardedReturn, DirectPredicate};
 use crate::native::preparation::scalar_kind_at;
 use crate::native::regions::guaranteed_tree_value;
 use crate::native::registers::NativeRegisters;
