@@ -168,7 +168,6 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn finish_named_mutations(
         &mut self,
         call: ExprId,
-        actuals: ValueListId,
         function: FnId,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
@@ -184,7 +183,7 @@ impl<'budget> Checker<'budget, '_> {
                 function,
                 call,
                 receiver,
-                actuals,
+                work.actuals,
                 &mut work.env,
             )?;
         }
@@ -706,11 +705,7 @@ impl<'budget> Checker<'budget, '_> {
         {
             work.defer(
                 self.budget,
-                Frame::ApplyNamedMutations {
-                    call,
-                    actuals,
-                    function: id,
-                },
+                Frame::ApplyNamedMutations { call, function: id },
             )?;
             self.enter_named(
                 id,

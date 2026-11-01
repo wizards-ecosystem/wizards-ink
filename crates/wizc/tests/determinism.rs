@@ -474,6 +474,44 @@ fn helper_allocations_are_fresh_but_forwarded_channels_are_not() {
 }
 
 #[test]
+fn an_inout_reassignment_reaches_the_caller() {
+    let rejected = r#"
+fn retarget(c: inout Channel<Int>, d: Channel<Int>) {
+    c = d
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        retarget(&c, b)
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn retarget(c: inout Channel<Int>, d: Channel<Int>) {
+    c = d
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        retarget(&c, b)
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

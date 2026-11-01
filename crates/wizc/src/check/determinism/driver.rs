@@ -192,7 +192,6 @@ pub(super) enum Frame<'key> {
     },
     ApplyNamedMutations {
         call: ExprId,
-        actuals: ValueListId,
         function: FnId,
     },
     UnknownCallResult {
@@ -397,11 +396,9 @@ impl<'budget> Checker<'budget, '_> {
                 actuals,
                 kind,
             } => self.finish_builtin_mutation(call, actuals, kind, work),
-            Frame::ApplyNamedMutations {
-                call,
-                actuals,
-                function,
-            } => self.finish_named_mutations(call, actuals, function, work),
+            Frame::ApplyNamedMutations { call, function } => {
+                self.finish_named_mutations(call, function, work)
+            }
             Frame::UnknownCallResult { call } => self.finish_unknown_call(call, work),
             Frame::NamedDone {
                 function,
