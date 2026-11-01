@@ -1,9 +1,10 @@
 use std::cmp::Ordering;
+use std::ops::Range;
 
 use crate::check::determinism::Site;
 use crate::check::transaction::retire::{self, Retirement};
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, materialize};
 
 use super::{
     CanonicalCandidates, ChannelId, ContextId, IndexKey, KnownChannel, PathId, Projection, Segment,
@@ -106,22 +107,15 @@ impl<'paths> Workspace<'paths> {
         value: &mut ValueBuild,
         path: PathId,
     ) -> Result<(), CompilerError> {
-        let end = value.unknown.end(budget)?;
-        if end != self.unknown_paths.values.len() {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        if value.unknown.len != 0 {
-            let previous = self.unknown_paths.values[end - 1];
-            match self.path_cmp(budget, previous, path)? {
-                Ordering::Less => {}
-                Ordering::Equal => {
-                    budget.poll()?;
-                    return Ok(());
-                }
-                Ordering::Greater => {
-                    return Err(budget.stop_error(CompilerError::Invalidated));
-                }
-            }
+        let extends = extends_sorted_tail(
+            budget,
+            value.unknown,
+            &self.unknown_paths.values,
+            path,
+            |previous, path| self.path_cmp(budget, previous, path),
+        )?;
+        if !extends {
+            return Ok(());
         }
         self.append_built_unknown(budget, value, path)
     }
@@ -129,9 +123,19 @@ impl<'paths> Workspace<'paths> {
     pub(in crate::check::determinism) fn finish_value_build(
         &mut self,
         budget: &dyn Budget,
-        value: ValueBuild,
+        ValueBuild { known, unknown }: ValueBuild,
     ) -> Result<ValueId, CompilerError> {
-        self.finish_value(budget, value.known, value.unknown)
+        if known.end(budget)? != self.known_channels.values.len()
+            || unknown.end(budget)? != self.unknown_paths.values.len()
+        {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        if known.len == 0 && unknown.len == 0 {
+            return Ok(None);
+        }
+        self.values
+            .push_shallow(budget, || ValueRecord { known, unknown })
+            .map(Some)
     }
 
     pub(super) fn value_record(&self, value: ValueId) -> Option<ValueRecord> {
@@ -204,78 +208,24 @@ impl<'paths> Workspace<'paths> {
             .value_record(right)
             .expect("present right value record");
         let mut value = self.begin_value();
-        let mut left_at = 0usize;
-        let mut right_at = 0usize;
-        while left_at < left.known.len || right_at < right.known.len {
-            budget.work(1)?;
-            let candidate = match (
-                (left_at < left.known.len)
-                    .then(|| self.known_channels.values[left.known.start + left_at]),
-                (right_at < right.known.len)
-                    .then(|| self.known_channels.values[right.known.start + right_at]),
-            ) {
-                (Some(left), Some(right)) => match self.known_cmp(budget, left, right)? {
-                    Ordering::Less => {
-                        left_at += 1;
-                        left
-                    }
-                    Ordering::Equal => {
-                        left_at += 1;
-                        right_at += 1;
-                        left
-                    }
-                    Ordering::Greater => {
-                        right_at += 1;
-                        right
-                    }
-                },
-                (Some(left), None) => {
-                    left_at += 1;
-                    left
-                }
-                (None, Some(right)) => {
-                    right_at += 1;
-                    right
-                }
-                (None, None) => unreachable!("an unfinished known-value merge"),
-            };
+        let mut cursor = (0usize, 0usize);
+        while let Some(candidate) = next_merged(
+            budget,
+            self.known_slice(left.known),
+            self.known_slice(right.known),
+            &mut cursor,
+            |left, right| self.known_cmp(budget, left, right),
+        )? {
             self.append_built_known(budget, &mut value, candidate)?;
         }
-        left_at = 0;
-        right_at = 0;
-        while left_at < left.unknown.len || right_at < right.unknown.len {
-            budget.work(1)?;
-            let candidate = match (
-                (left_at < left.unknown.len)
-                    .then(|| self.unknown_paths.values[left.unknown.start + left_at]),
-                (right_at < right.unknown.len)
-                    .then(|| self.unknown_paths.values[right.unknown.start + right_at]),
-            ) {
-                (Some(left), Some(right)) => match self.path_cmp(budget, left, right)? {
-                    Ordering::Less => {
-                        left_at += 1;
-                        left
-                    }
-                    Ordering::Equal => {
-                        left_at += 1;
-                        right_at += 1;
-                        left
-                    }
-                    Ordering::Greater => {
-                        right_at += 1;
-                        right
-                    }
-                },
-                (Some(left), None) => {
-                    left_at += 1;
-                    left
-                }
-                (None, Some(right)) => {
-                    right_at += 1;
-                    right
-                }
-                (None, None) => unreachable!("an unfinished unknown-value merge"),
-            };
+        let mut cursor = (0usize, 0usize);
+        while let Some(candidate) = next_merged(
+            budget,
+            self.unknown_slice(left.unknown),
+            self.unknown_slice(right.unknown),
+            &mut cursor,
+            |left, right| self.path_cmp(budget, left, right),
+        )? {
             self.append_built_unknown(budget, &mut value, candidate)?;
         }
         self.finish_value_build(budget, value)
@@ -325,47 +275,31 @@ impl<'paths> Workspace<'paths> {
         ) {
             return self.value_projected_exact(budget, record, projection);
         }
-        let mut known = CanonicalCandidates::new(budget)?;
-        let mut unknown = match CanonicalCandidates::new(budget) {
-            Ok(unknown) => unknown,
-            Err(error) => return known.finish(budget, Err(error)),
-        };
-        let result = (|| {
+        self.build_from_candidates(budget, |workspace, known, unknown| {
             for index in 0..record.known.len {
                 budget.work(1)?;
-                let mut entry = self.known_channels.values[record.known.start + index];
-                let Some(first) = self.path_first(entry.path) else {
+                let mut entry = workspace.known_channels.values[record.known.start + index];
+                let Some(first) = workspace.path_first(entry.path) else {
                     continue;
                 };
-                if self.projections_overlap(budget, first, projection)? {
-                    entry.path = self.path_tail(entry.path);
+                if workspace.projections_overlap(budget, first, projection)? {
+                    entry.path = workspace.path_tail(entry.path);
                     known.push(budget, entry)?;
                 }
             }
             for index in 0..record.unknown.len {
                 budget.work(1)?;
-                let path = self.unknown_paths.values[record.unknown.start + index];
-                match self.path_first(path) {
+                let path = workspace.unknown_paths.values[record.unknown.start + index];
+                match workspace.path_first(path) {
                     None => unknown.push(budget, None)?,
-                    Some(first) if self.projections_overlap(budget, first, projection)? => {
-                        unknown.push(budget, self.path_tail(path))?;
+                    Some(first) if workspace.projections_overlap(budget, first, projection)? => {
+                        unknown.push(budget, workspace.path_tail(path))?;
                     }
                     Some(_) => {}
                 }
             }
-            self.publish_value_candidates(budget, &mut known, &mut unknown)
-        })();
-        match result {
-            Ok(value) => {
-                drop(unknown);
-                drop(known);
-                Ok(value)
-            }
-            Err(error) => {
-                let result = unknown.finish(budget, Err(error));
-                known.finish(budget, result)
-            }
-        }
+            Ok(())
+        })
     }
 
     pub(in crate::check::determinism) fn value_join_list(
@@ -373,47 +307,31 @@ impl<'paths> Workspace<'paths> {
         budget: &dyn Budget,
         values: ValueListId,
     ) -> Result<ValueId, CompilerError> {
-        let mut known = CanonicalCandidates::new(budget)?;
-        let mut unknown = match CanonicalCandidates::new(budget) {
-            Ok(unknown) => unknown,
-            Err(error) => return known.finish(budget, Err(error)),
-        };
-        let result = (|| {
-            for index in 0..self.value_list_len(values) {
+        self.build_from_candidates(budget, |workspace, known, unknown| {
+            for index in 0..workspace.value_list_len(values) {
                 budget.work(1)?;
-                let value = self
+                let value = workspace
                     .value_list_get(budget, values, index)?
                     .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                if let Some(record) = self.value_record(value) {
+                if let Some(record) = workspace.value_record(value) {
                     for index in 0..record.known.len {
                         budget.work(1)?;
                         known.push(
                             budget,
-                            self.known_channels.values[record.known.start + index],
+                            workspace.known_channels.values[record.known.start + index],
                         )?;
                     }
                     for index in 0..record.unknown.len {
                         budget.work(1)?;
                         unknown.push(
                             budget,
-                            self.unknown_paths.values[record.unknown.start + index],
+                            workspace.unknown_paths.values[record.unknown.start + index],
                         )?;
                     }
                 }
             }
-            self.publish_value_candidates(budget, &mut known, &mut unknown)
-        })();
-        match result {
-            Ok(value) => {
-                drop(unknown);
-                drop(known);
-                Ok(value)
-            }
-            Err(error) => {
-                let result = unknown.finish(budget, Err(error));
-                known.finish(budget, result)
-            }
-        }
+            Ok(())
+        })
     }
 
     pub(in crate::check::determinism) fn value_projected_path(
@@ -439,56 +357,40 @@ impl<'paths> Workspace<'paths> {
         path: PathId,
         replacement: ValueId,
     ) -> Result<ValueId, CompilerError> {
-        let mut known = CanonicalCandidates::new(budget)?;
-        let mut unknown = match CanonicalCandidates::new(budget) {
-            Ok(unknown) => unknown,
-            Err(error) => return known.finish(budget, Err(error)),
-        };
-        let result = (|| {
-            let precise = self.path_precise(budget, path)?;
-            if let Some(record) = self.value_record(base) {
+        self.build_from_candidates(budget, |workspace, known, unknown| {
+            let precise = workspace.path_precise(budget, path)?;
+            if let Some(record) = workspace.value_record(base) {
                 for index in 0..record.known.len {
                     budget.work(1)?;
-                    let entry = self.known_channels.values[record.known.start + index];
-                    if !precise || !self.path_starts_with(budget, entry.path, path)? {
+                    let entry = workspace.known_channels.values[record.known.start + index];
+                    if !precise || !workspace.path_starts_with(budget, entry.path, path)? {
                         known.push(budget, entry)?;
                     }
                 }
                 for index in 0..record.unknown.len {
                     budget.work(1)?;
-                    let candidate = self.unknown_paths.values[record.unknown.start + index];
-                    if !precise || !self.path_starts_with(budget, candidate, path)? {
+                    let candidate = workspace.unknown_paths.values[record.unknown.start + index];
+                    if !precise || !workspace.path_starts_with(budget, candidate, path)? {
                         unknown.push(budget, candidate)?;
                     }
                 }
             }
-            if let Some(record) = self.value_record(replacement) {
+            if let Some(record) = workspace.value_record(replacement) {
                 for index in 0..record.known.len {
                     budget.work(1)?;
-                    let mut entry = self.known_channels.values[record.known.start + index];
-                    entry.path = self.path_concat(budget, path, entry.path)?;
+                    let mut entry = workspace.known_channels.values[record.known.start + index];
+                    entry.path = workspace.path_concat(budget, path, entry.path)?;
                     known.push(budget, entry)?;
                 }
                 for index in 0..record.unknown.len {
                     budget.work(1)?;
-                    let candidate = self.unknown_paths.values[record.unknown.start + index];
-                    let prefixed = self.path_concat(budget, path, candidate)?;
+                    let candidate = workspace.unknown_paths.values[record.unknown.start + index];
+                    let prefixed = workspace.path_concat(budget, path, candidate)?;
                     unknown.push(budget, prefixed)?;
                 }
             }
-            self.publish_value_candidates(budget, &mut known, &mut unknown)
-        })();
-        match result {
-            Ok(value) => {
-                drop(unknown);
-                drop(known);
-                Ok(value)
-            }
-            Err(error) => {
-                let result = unknown.finish(budget, Err(error));
-                known.finish(budget, result)
-            }
-        }
+            Ok(())
+        })
     }
 
     pub(in crate::check::determinism) fn value_direct(
@@ -560,36 +462,17 @@ impl<'paths> Workspace<'paths> {
         if wide_unknown.iter().any(Option::is_none) {
             return Ok(true);
         }
-        let wide_known = self.known_slice(wide.known);
-        let mut at = 0usize;
-        for &entry in self.known_slice(narrow.known) {
-            loop {
-                budget.work(1)?;
-                let Some(&held) = wide_known.get(at) else {
-                    return Ok(false);
-                };
-                match self.known_cmp(budget, held, entry)? {
-                    Ordering::Less => at += 1,
-                    Ordering::Equal => break,
-                    Ordering::Greater => return Ok(false),
-                }
-            }
-        }
-        let mut at = 0usize;
-        for &path in self.unknown_slice(narrow.unknown) {
-            loop {
-                budget.work(1)?;
-                let Some(&held) = wide_unknown.get(at) else {
-                    return Ok(false);
-                };
-                match self.path_cmp(budget, held, path)? {
-                    Ordering::Less => at += 1,
-                    Ordering::Equal => break,
-                    Ordering::Greater => return Ok(false),
-                }
-            }
-        }
-        Ok(true)
+        Ok(sorted_covers(
+            budget,
+            self.known_slice(wide.known),
+            self.known_slice(narrow.known),
+            |held, entry| self.known_cmp(budget, held, entry),
+        )? && sorted_covers(
+            budget,
+            wide_unknown,
+            self.unknown_slice(narrow.unknown),
+            |held, path| self.path_cmp(budget, held, path),
+        )?)
     }
 
     fn push_built_known(
@@ -598,43 +481,17 @@ impl<'paths> Workspace<'paths> {
         value: &mut ValueBuild,
         channel: KnownChannel,
     ) -> Result<(), CompilerError> {
-        let end = value.known.end(budget)?;
-        if end != self.known_channels.values.len() {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        if value.known.len != 0 {
-            let previous = self.known_channels.values[end - 1];
-            match self.known_cmp(budget, previous, channel)? {
-                Ordering::Less => {}
-                Ordering::Equal => {
-                    budget.poll()?;
-                    return Ok(());
-                }
-                Ordering::Greater => {
-                    return Err(budget.stop_error(CompilerError::Invalidated));
-                }
-            }
+        let extends = extends_sorted_tail(
+            budget,
+            value.known,
+            &self.known_channels.values,
+            channel,
+            |previous, channel| self.known_cmp(budget, previous, channel),
+        )?;
+        if !extends {
+            return Ok(());
         }
         self.append_built_known(budget, value, channel)
-    }
-
-    fn finish_value(
-        &mut self,
-        budget: &dyn Budget,
-        known: Segment,
-        unknown: Segment,
-    ) -> Result<ValueId, CompilerError> {
-        if known.end(budget)? != self.known_channels.values.len()
-            || unknown.end(budget)? != self.unknown_paths.values.len()
-        {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        if known.len == 0 && unknown.len == 0 {
-            return Ok(None);
-        }
-        self.values
-            .push_shallow(budget, || ValueRecord { known, unknown })
-            .map(Some)
     }
 
     fn known_cmp(
@@ -655,14 +512,20 @@ impl<'paths> Workspace<'paths> {
         record: ValueRecord,
         projection: Projection<'paths>,
     ) -> Result<ValueId, CompilerError> {
-        let known_start = self.known_projection_bound(budget, record.known, projection, false)?;
-        let known_end = self.known_projection_bound(budget, record.known, projection, true)?;
-        let unknown_start =
-            self.unknown_projection_bound(budget, record.unknown, projection, false)?;
-        let unknown_end =
-            self.unknown_projection_bound(budget, record.unknown, projection, true)?;
+        let known = self.projection_range(
+            budget,
+            self.known_slice(record.known),
+            |entry| entry.path,
+            projection,
+        )?;
+        let unknown = self.projection_range(
+            budget,
+            self.unknown_slice(record.unknown),
+            |path| path,
+            projection,
+        )?;
         let mut projected = self.begin_value();
-        for index in known_start..known_end {
+        for index in known {
             budget.work(1)?;
             let mut entry = self.known_channels.values[record.known.start + index];
             entry.path = self.path_tail(entry.path);
@@ -673,7 +536,7 @@ impl<'paths> Workspace<'paths> {
         if direct_unknown {
             self.append_built_unknown(budget, &mut projected, None)?;
         }
-        for index in unknown_start..unknown_end {
+        for index in unknown {
             budget.work(1)?;
             let path = self.path_tail(self.unknown_paths.values[record.unknown.start + index]);
             if direct_unknown && path.is_none() {
@@ -707,20 +570,42 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
+    fn build_from_candidates(
+        &mut self,
+        budget: &dyn Budget,
+        collect: impl FnOnce(
+            &mut Self,
+            &mut CanonicalCandidates<KnownChannel>,
+            &mut CanonicalCandidates<PathId>,
+        ) -> Result<(), CompilerError>,
+    ) -> Result<ValueId, CompilerError> {
+        let mut known = CanonicalCandidates::new(budget)?;
+        let mut unknown = match CanonicalCandidates::new(budget) {
+            Ok(unknown) => unknown,
+            Err(error) => return known.finish(budget, Err(error)),
+        };
+        let result = collect(self, &mut known, &mut unknown)
+            .and_then(|()| self.publish_value_candidates(budget, &mut known, &mut unknown));
+        match result {
+            Ok(value) => {
+                drop(unknown);
+                drop(known);
+                Ok(value)
+            }
+            Err(error) => {
+                let result = unknown.finish(budget, Err(error));
+                known.finish(budget, result)
+            }
+        }
+    }
+
     fn publish_value_candidates(
         &mut self,
         budget: &dyn Budget,
         known: &mut CanonicalCandidates<KnownChannel>,
         unknown: &mut CanonicalCandidates<PathId>,
     ) -> Result<ValueId, CompilerError> {
-        known.sort_by(budget, |left, right| self.known_cmp(budget, left, right))?;
-        unknown.sort_by(budget, |left, right| self.path_cmp(budget, left, right))?;
-        known.dedup_by(budget, |left, right| {
-            Ok(self.known_cmp(budget, left, right)? == Ordering::Equal)
-        })?;
-        unknown.dedup_by(budget, |left, right| {
-            Ok(self.path_cmp(budget, left, right)? == Ordering::Equal)
-        })?;
+        self.canonicalize_value_candidates(budget, known, unknown)?;
 
         let retirement = retire::add(
             budget,
@@ -737,43 +622,11 @@ impl<'paths> Workspace<'paths> {
             return Ok(None);
         }
 
-        let known_start = self.known_channels.values.len();
-        let known_required = known_start
-            .checked_add(known.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut known_capacity = self.known_channels.capacity;
-        if known.len() != 0 {
-            materialize::reserve_vec(
-                budget,
-                &mut self.known_channels.values,
-                &mut known_capacity,
-                known_required,
-            )?;
-        }
-        let unknown_start = self.unknown_paths.values.len();
-        let unknown_required = unknown_start
-            .checked_add(unknown.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut unknown_capacity = self.unknown_paths.capacity;
-        if unknown.len() != 0 {
-            materialize::reserve_vec(
-                budget,
-                &mut self.unknown_paths.values,
-                &mut unknown_capacity,
-                unknown_required,
-            )?;
-        }
-        let value_index = self.values.values.len();
-        let value_required = value_index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut value_capacity = self.values.capacity;
-        materialize::reserve_vec(
-            budget,
-            &mut self.values.values,
-            &mut value_capacity,
-            value_required,
-        )?;
+        let (known_start, known_capacity) =
+            self.known_channels.reserve_tail(budget, known.len())?;
+        let (unknown_start, unknown_capacity) =
+            self.unknown_paths.reserve_tail(budget, unknown.len())?;
+        let (value_index, value_capacity) = self.values.reserve_tail(budget, 1)?;
 
         let nodes = count
             .checked_add(1)
@@ -816,6 +669,22 @@ impl<'paths> Workspace<'paths> {
         Ok(Some(value_index))
     }
 
+    fn canonicalize_value_candidates(
+        &self,
+        budget: &dyn Budget,
+        known: &mut CanonicalCandidates<KnownChannel>,
+        unknown: &mut CanonicalCandidates<PathId>,
+    ) -> Result<(), CompilerError> {
+        known.sort_by(budget, |left, right| self.known_cmp(budget, left, right))?;
+        unknown.sort_by(budget, |left, right| self.path_cmp(budget, left, right))?;
+        known.dedup_by(budget, |left, right| {
+            Ok(self.known_cmp(budget, left, right)? == Ordering::Equal)
+        })?;
+        unknown.dedup_by(budget, |left, right| {
+            Ok(self.path_cmp(budget, left, right)? == Ordering::Equal)
+        })
+    }
+
     fn path_precise(&self, budget: &dyn Budget, mut path: PathId) -> Result<bool, CompilerError> {
         while let Some(id) = path {
             budget.work(1)?;
@@ -839,20 +708,32 @@ impl<'paths> Workspace<'paths> {
         &self.unknown_paths.values[segment.start..segment.start + segment.len]
     }
 
-    fn known_projection_bound(
+    fn projection_range<T: Copy>(
         &self,
         budget: &dyn Budget,
-        segment: Segment,
+        entries: &[T],
+        path_of: impl Fn(T) -> PathId,
+        projection: Projection<'paths>,
+    ) -> Result<Range<usize>, CompilerError> {
+        let start = self.projection_bound(budget, entries, &path_of, projection, false)?;
+        let end = self.projection_bound(budget, entries, &path_of, projection, true)?;
+        Ok(start..end)
+    }
+
+    fn projection_bound<T: Copy>(
+        &self,
+        budget: &dyn Budget,
+        entries: &[T],
+        path_of: &impl Fn(T) -> PathId,
         projection: Projection<'paths>,
         upper: bool,
     ) -> Result<usize, CompilerError> {
         let mut low = 0usize;
-        let mut high = segment.len;
+        let mut high = entries.len();
         while low < high {
             budget.work(1)?;
             let middle = low + (high - low) / 2;
-            let entry = self.known_channels.values[segment.start + middle];
-            let ordering = match self.path_first(entry.path) {
+            let ordering = match self.path_first(path_of(entries[middle])) {
                 Some(first) => self.projection_cmp(budget, first, projection)?,
                 None => Ordering::Less,
             };
@@ -865,31 +746,82 @@ impl<'paths> Workspace<'paths> {
         budget.poll()?;
         Ok(low)
     }
+}
 
-    fn unknown_projection_bound(
-        &self,
-        budget: &dyn Budget,
-        segment: Segment,
-        projection: Projection<'paths>,
-        upper: bool,
-    ) -> Result<usize, CompilerError> {
-        let mut low = 0usize;
-        let mut high = segment.len;
-        while low < high {
+fn next_merged<T: Copy>(
+    budget: &dyn Budget,
+    left: &[T],
+    right: &[T],
+    (left_at, right_at): &mut (usize, usize),
+    mut compare: impl FnMut(T, T) -> Result<Ordering, CompilerError>,
+) -> Result<Option<T>, CompilerError> {
+    let left_next = left.get(*left_at).copied();
+    let right_next = right.get(*right_at).copied();
+    if left_next.is_none() && right_next.is_none() {
+        return Ok(None);
+    }
+    budget.work(1)?;
+    let ordering = match (left_next, right_next) {
+        (Some(left), Some(right)) => compare(left, right)?,
+        (Some(_), None) => Ordering::Less,
+        _ => Ordering::Greater,
+    };
+    if ordering != Ordering::Greater {
+        *left_at += 1;
+    }
+    if ordering != Ordering::Less {
+        *right_at += 1;
+    }
+    Ok(if ordering == Ordering::Greater {
+        right_next
+    } else {
+        left_next
+    })
+}
+
+fn sorted_covers<T: Copy>(
+    budget: &dyn Budget,
+    wide: &[T],
+    narrow: &[T],
+    mut compare: impl FnMut(T, T) -> Result<Ordering, CompilerError>,
+) -> Result<bool, CompilerError> {
+    let mut at = 0usize;
+    for &entry in narrow {
+        loop {
             budget.work(1)?;
-            let middle = low + (high - low) / 2;
-            let path = self.unknown_paths.values[segment.start + middle];
-            let ordering = match self.path_first(path) {
-                Some(first) => self.projection_cmp(budget, first, projection)?,
-                None => Ordering::Less,
+            let Some(&held) = wide.get(at) else {
+                return Ok(false);
             };
-            if ordering == Ordering::Less || (upper && ordering == Ordering::Equal) {
-                low = middle + 1;
-            } else {
-                high = middle;
+            match compare(held, entry)? {
+                Ordering::Less => at += 1,
+                Ordering::Equal => break,
+                Ordering::Greater => return Ok(false),
             }
         }
-        budget.poll()?;
-        Ok(low)
+    }
+    Ok(true)
+}
+
+fn extends_sorted_tail<T: Copy>(
+    budget: &dyn Budget,
+    segment: Segment,
+    tail: &[T],
+    item: T,
+    compare: impl FnOnce(T, T) -> Result<Ordering, CompilerError>,
+) -> Result<bool, CompilerError> {
+    let end = segment.end(budget)?;
+    if end != tail.len() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    if segment.len == 0 {
+        return Ok(true);
+    }
+    match compare(tail[end - 1], item)? {
+        Ordering::Less => Ok(true),
+        Ordering::Equal => {
+            budget.poll()?;
+            Ok(false)
+        }
+        Ordering::Greater => Err(budget.stop_error(CompilerError::Invalidated)),
     }
 }

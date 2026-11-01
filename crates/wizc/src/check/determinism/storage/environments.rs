@@ -1,6 +1,6 @@
 use crate::check::transaction::retire::{self, Retirement};
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, materialize};
 
 use super::{
     Binding, BindingBatch, CallableValueId, CaptureSnapshot, EnvId, EnvMergeBuild, EnvRecord,
@@ -502,12 +502,7 @@ impl Workspace<'_> {
 
     fn prepare_env(&mut self, budget: &dyn Budget) -> Result<PreparedEnv, CompilerError> {
         budget.work(1)?;
-        let index = self.envs.values.len();
-        let required = index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut capacity = self.envs.capacity;
-        materialize::reserve_vec(budget, &mut self.envs.values, &mut capacity, required)?;
+        let (index, capacity) = self.envs.reserve_tail(budget, 1)?;
         budget.nodes(1)?;
         let permit = RetirementPermit::new(budget, 1)?;
         Ok(PreparedEnv {

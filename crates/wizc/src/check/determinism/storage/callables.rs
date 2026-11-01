@@ -3,8 +3,8 @@ use std::cmp::Ordering;
 use crate::ast::ExprId;
 use crate::check::transaction::retire::Retirement;
 use crate::check::types::ModuleId;
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, materialize};
 
 use super::{
     BindingBatch, CallableRecord, CallableTarget, CallableValueId, CanonicalCandidates,
@@ -103,19 +103,12 @@ impl Workspace<'_> {
             return candidates.finish(budget, Err(error));
         }
 
-        let matches_left =
-            self.callable_candidates_match(budget, &candidates, unknown, left_record);
-        match matches_left {
-            Ok(true) => return candidates.finish(budget, Ok(left)),
-            Ok(false) => {}
-            Err(error) => return candidates.finish(budget, Err(error)),
-        }
-        let matches_right =
-            self.callable_candidates_match(budget, &candidates, unknown, right_record);
-        match matches_right {
-            Ok(true) => return candidates.finish(budget, Ok(right)),
-            Ok(false) => {}
-            Err(error) => return candidates.finish(budget, Err(error)),
+        for (record, value) in [(left_record, left), (right_record, right)] {
+            match self.callable_candidates_match(budget, &candidates, unknown, record) {
+                Ok(true) => return candidates.finish(budget, Ok(value)),
+                Ok(false) => {}
+                Err(error) => return candidates.finish(budget, Err(error)),
+            }
         }
 
         let result = self.publish_callable_candidates(budget, &candidates, unknown);
@@ -187,29 +180,8 @@ impl Workspace<'_> {
         budget: &dyn Budget,
     ) -> Result<PreparedCallable, CompilerError> {
         budget.work(2)?;
-        let target_index = self.callable_targets.values.len();
-        let target_required = target_index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut target_capacity = self.callable_targets.capacity;
-        materialize::reserve_vec(
-            budget,
-            &mut self.callable_targets.values,
-            &mut target_capacity,
-            target_required,
-        )?;
-
-        let callable_index = self.callables.values.len();
-        let callable_required = callable_index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut callable_capacity = self.callables.capacity;
-        materialize::reserve_vec(
-            budget,
-            &mut self.callables.values,
-            &mut callable_capacity,
-            callable_required,
-        )?;
+        let (target_index, target_capacity) = self.callable_targets.reserve_tail(budget, 1)?;
+        let (callable_index, callable_capacity) = self.callables.reserve_tail(budget, 1)?;
         budget.nodes(2)?;
         let permit = RetirementPermit::new(budget, 2)?;
         Ok(PreparedCallable {
@@ -324,31 +296,10 @@ impl Workspace<'_> {
             return Ok(None);
         }
 
-        let target_start = self.callable_targets.values.len();
-        let target_required = target_start
-            .checked_add(candidates.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut target_capacity = self.callable_targets.capacity;
-        if candidates.len() != 0 {
-            materialize::reserve_vec(
-                budget,
-                &mut self.callable_targets.values,
-                &mut target_capacity,
-                target_required,
-            )?;
-        }
-
-        let callable_index = self.callables.values.len();
-        let callable_required = callable_index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut callable_capacity = self.callables.capacity;
-        materialize::reserve_vec(
-            budget,
-            &mut self.callables.values,
-            &mut callable_capacity,
-            callable_required,
-        )?;
+        let (target_start, target_capacity) = self
+            .callable_targets
+            .reserve_tail(budget, candidates.len())?;
+        let (callable_index, callable_capacity) = self.callables.reserve_tail(budget, 1)?;
 
         let nodes = candidates
             .len()

@@ -505,15 +505,7 @@ impl<T: Copy> Plan<T> {
 
 impl<T: Copy> Retirement for Plan<T> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(4)?;
-        let entries = self
-            .branches
-            .len()
-            .checked_add(self.leaves.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let entries = u64::try_from(entries).map_err(|_| budget.overflow_error())?;
-        budget.work(entries)?;
-        retire::add(budget, 4, entries)
+        branches_and_leaves_retirement(budget, self.branches.len(), self.leaves.len())
     }
 }
 
@@ -999,16 +991,22 @@ impl<T: Copy> Default for Trie<T> {
 
 impl<T: Copy> Retirement for Trie<T> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(4)?;
-        let entries = self
-            .branches
-            .len()
-            .checked_add(self.leaves.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let entries = u64::try_from(entries).map_err(|_| budget.overflow_error())?;
-        budget.work(entries)?;
-        retire::add(budget, 4, entries)
+        branches_and_leaves_retirement(budget, self.branches.len(), self.leaves.len())
     }
+}
+
+fn branches_and_leaves_retirement(
+    budget: &dyn Budget,
+    branches: usize,
+    leaves: usize,
+) -> Result<u64, CompilerError> {
+    budget.work(4)?;
+    let entries = branches
+        .checked_add(leaves)
+        .ok_or_else(|| budget.overflow_error())?;
+    let entries = u64::try_from(entries).map_err(|_| budget.overflow_error())?;
+    budget.work(entries)?;
+    retire::add(budget, 4, entries)
 }
 
 fn partition_by_bit<T: Copy>(

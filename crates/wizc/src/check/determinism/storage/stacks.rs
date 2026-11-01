@@ -1,7 +1,7 @@
 use crate::check::determinism::Site;
 use crate::check::types::{FnId, Ty};
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, materialize};
 
 use super::{
     CleanupNominal, FnStackId, FnStackNode, NominalStackId, NominalStackNode, ReturnFrame,
@@ -122,12 +122,7 @@ impl<'paths> Workspace<'paths> {
             }
             None => TrieRoot::EMPTY,
         };
-        let index = self.fn_stacks.values.len();
-        let required = index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut capacity = self.fn_stacks.capacity;
-        materialize::reserve_vec(budget, &mut self.fn_stacks.values, &mut capacity, required)?;
+        let (index, capacity) = self.fn_stacks.reserve_tail(budget, 1)?;
         budget.nodes(1)?;
         let permit = RetirementPermit::new(budget, 1)?;
         let members = self
@@ -181,17 +176,7 @@ impl<'paths> Workspace<'paths> {
             }
             None => (TrieRoot::EMPTY, TrieRoot::EMPTY),
         };
-        let index = self.nominal_stacks.values.len();
-        let required = index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut capacity = self.nominal_stacks.capacity;
-        materialize::reserve_vec(
-            budget,
-            &mut self.nominal_stacks.values,
-            &mut capacity,
-            required,
-        )?;
+        let (index, capacity) = self.nominal_stacks.reserve_tail(budget, 1)?;
         budget.nodes(1)?;
         let permit = RetirementPermit::new(budget, 1)?;
         match nominal {

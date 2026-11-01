@@ -118,6 +118,22 @@ impl<T> Arena<T> {
         Ok(index)
     }
 
+    pub(super) fn reserve_tail(
+        &mut self,
+        budget: &dyn Budget,
+        additional: usize,
+    ) -> Result<(usize, u64), CompilerError> {
+        let start = self.values.len();
+        let required = start
+            .checked_add(additional)
+            .ok_or_else(|| budget.overflow_error())?;
+        let mut capacity = self.capacity;
+        if additional != 0 {
+            materialize::reserve_vec(budget, &mut self.values, &mut capacity, required)?;
+        }
+        Ok((start, capacity))
+    }
+
     pub(super) fn push_shallow(
         &mut self,
         budget: &dyn Budget,
