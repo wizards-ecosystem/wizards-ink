@@ -109,9 +109,6 @@ impl Vm<'_> {
             (Proj::Field(index), Value::Tuple(items)) => {
                 self.project_ref(&items[*index as usize], rest, base, site, as_place)
             }
-            (Proj::Field(index), Value::List(items)) => {
-                self.project_ref(&items[*index as usize], rest, base, site, as_place)
-            }
             (Proj::Field(index), Value::Enum { payload, .. }) => {
                 self.project_ref(&payload[*index as usize], rest, base, site, as_place)
             }
@@ -292,35 +289,6 @@ impl Vm<'_> {
 
     /// Moves the value at a path out of `target`, leaving a hole; each hop is uniquified exactly
     /// once.
-    pub(super) fn take_rvalue_projected(
-        &mut self,
-        value: &mut Value,
-        projs: &[Proj],
-        base: usize,
-        site: Site,
-    ) -> Trap<Value> {
-        if let [Proj::Key(reg)] = projs {
-            let key = MapKey::of(&self.read_reg(base, *reg)).expect("a checked map key");
-            if let Value::Map(map) = value {
-                let selected = if map.get(&key).is_some() {
-                    Some(
-                        map.make_mut()
-                            .insert(key, Value::Unit)
-                            .expect("an existing map key"),
-                    )
-                } else {
-                    None
-                };
-                return Ok(Value::Enum {
-                    id: self.checked.world.option,
-                    variant: u32::from(selected.is_none()),
-                    payload: Heap::from_values(selected.into_iter()),
-                });
-            }
-        }
-        self.take_projected(value, projs, base, site)
-    }
-
     pub(super) fn take_projected(
         &mut self,
         target: &mut Value,

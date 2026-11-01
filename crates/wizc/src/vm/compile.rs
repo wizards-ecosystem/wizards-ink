@@ -462,7 +462,6 @@ fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, Executi
     // A Copy default body was reserved in the first pass, when a Copy call first filled it.
     compiler.reserve_copy_bodies();
     compiler.compile_pending_bodies();
-    compiler.program.finish_places();
     crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
     compiler.program.complete_failure_metadata();
     Ok(compiler.program)

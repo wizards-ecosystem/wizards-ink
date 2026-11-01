@@ -910,7 +910,7 @@ impl Vm<'_> {
                     let mut value = self.take_reg(base, src);
                     let projs = self.program.paths[path as usize].clone();
                     let selected =
-                        self.take_rvalue_projected(&mut value, &projs, base, Site { module, span });
+                        self.take_projected(&mut value, &projs, base, Site { module, span });
                     self.set_reg(base, src, value);
                     selected?
                 };

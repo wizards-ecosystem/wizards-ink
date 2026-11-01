@@ -747,6 +747,7 @@ impl Program {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn finish_places(&mut self) {
         if self.paths.first().is_some_and(Vec::is_empty) {
             return;
