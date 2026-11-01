@@ -328,7 +328,7 @@ impl World {
                     ))?;
                 } else {
                     report(format_args!(
-                        "`std.{name}` does not exist yet \u{2014} std has fs, env, io, time, random, json"
+                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, json"
                     ))?;
                 }
                 Ok(None)
@@ -338,7 +338,7 @@ impl World {
                 meter.work(meter.add(1, name.len())?)?;
                 let Some(id) = user_modules.get(name) else {
                     report(format_args!(
-                        "cannot find module `{name}` \u{2014} expected `{name}.wzi` in this project"
+                        "cannot find module `{name}`: expected `{name}.wzi` in this project"
                     ))?;
                     return Ok(None);
                 };

@@ -166,7 +166,7 @@ fn written_implicit_and_marked_imports_have_independent_exact_bills() {
     for (path, binding, bound, marked, work, storage) in [
         (&["x"][..], Some("a"), "a", false, 37, 324),
         (&["x"][..], None, "x", false, 37, 324),
-        (&["z"][..], None, "z", true, 154, 436),
+        (&["z"][..], None, "z", true, 148, 436),
     ] {
         let diagnostics_limit = u64::from(marked);
         for (work_limit, storage_limit, success) in [
@@ -243,7 +243,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
     );
     assert_eq!(
         diagnostics[0].message,
-        "cannot find module `z` \u{2014} expected `z.wzi` in this project"
+        "cannot find module `z`: expected `z.wzi` in this project"
     );
     assert_eq!(
         diagnostics[1].message,
