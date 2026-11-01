@@ -136,3 +136,20 @@ fn the_query_table_is_the_runtime_parameter_contract() {
         "`format` parameter `file` must be a string"
     );
 }
+
+#[test]
+fn every_position_column_names_its_unit() {
+    for query in QUERIES {
+        for param in query.params {
+            if param.name.to_ascii_lowercase().ends_with("column") {
+                assert!(
+                    param.about.contains("Unicode scalar") || param.about.contains("UTF-16"),
+                    "{}.{}: {}",
+                    query.name,
+                    param.name,
+                    param.about
+                );
+            }
+        }
+    }
+}

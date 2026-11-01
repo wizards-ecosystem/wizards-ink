@@ -209,7 +209,7 @@ suffix. The prefix is immutable; every other source, the import graph, the sessi
 revision and the declared compiler profile stay fixed, and the answer names them: its
 `scope` carries the entry, the file, the byte offset, the file's revision and every
 loaded source with its revision, and its `profile` carries the accounting version and
-limits. The serve and MCP operation takes `file`, a zero-based `line` and `column`, and
+limits. The serve and MCP operation takes `file`, a zero-based `line` and Unicode scalar `column`, and
 a required `expectedRevision`; a revision the session has moved past fails with
 `compiler-invalidated` before any candidate is prepared. An editor client that sets
 `capabilities.experimental.wizzyPrefixTypability` to `true` in `initialize` receives the

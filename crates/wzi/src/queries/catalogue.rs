@@ -47,7 +47,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -58,7 +58,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -68,7 +68,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -78,7 +78,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -89,7 +89,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -99,7 +99,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -109,7 +109,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -119,7 +119,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
             text(
                 "new_name",
                 ParamRule::Required,
@@ -142,7 +142,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -154,7 +154,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
         ],
     },
     Query {
@@ -166,7 +166,7 @@ pub(crate) const QUERIES: &[Query] = &[
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
-            position("column", "zero-based column"),
+            position("column", "zero-based Unicode scalar column"),
             position(
                 "expectedRevision",
                 "the published source revision the answer must hold for",

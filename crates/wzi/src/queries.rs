@@ -780,7 +780,7 @@ impl Service {
         Ok(QueryAnswer::Sarif(report))
     }
 
-    /// A file and an offset from an editor's line and column.
+    /// A file and an offset from a zero-based line and Unicode scalar column.
     fn position_with_request<'params>(
         &self,
         request: &CompilerRequest,
