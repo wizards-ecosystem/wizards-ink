@@ -1191,8 +1191,10 @@ fn a_failed_pattern_keeps_its_names() {
         [
             "unknown-variant",
             "unknown-variant",
+            "unknown-variant",
             "unknown-field",
             "missing-fields",
+            "duplicate-field",
             "duplicate-field",
             "struct-pattern-field",
             "missing-fields",

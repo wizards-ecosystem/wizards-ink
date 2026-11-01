@@ -203,15 +203,25 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
 
     /// Every name a pattern introduces, bound with nothing known about it, for a value whose type is already marked.
     fn mark_pattern(&mut self, pat: PatId, shared: Option<&[(String, u32)]>) -> CheckResult<()> {
+        self.mark_names(pat, shared, false)
+    }
+
+    /// With `repeated`, a name this scope already binds is written again by the same mistake, not a second one.
+    fn mark_names(
+        &mut self,
+        pat: PatId,
+        shared: Option<&[(String, u32)]>,
+        repeated: bool,
+    ) -> CheckResult<()> {
         let mut pending = Vec::new();
         let mut capacity = 0;
         push_node(
             self.checker.budget,
             &mut pending,
             &mut capacity,
-            (pat, false),
+            (pat, repeated),
         )?;
-        while let Some((pat, alternative)) = pending.pop() {
+        while let Some((pat, repeated)) = pending.pop() {
             self.checker.budget.work(1)?;
             let span = self.checker.ast.pat(pat).span;
             match materialize::copy_pat_kind(self.checker.budget, &self.checker.ast.pat(pat).kind)?
@@ -222,7 +232,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                             self.checker.budget,
                             &mut pending,
                             &mut capacity,
-                            (pat, alternative),
+                            (pat, repeated),
                         )?;
                     }
                 }
@@ -244,7 +254,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                             self.checker.budget,
                             &mut pending,
                             &mut capacity,
-                            (arg.pat, alternative),
+                            (arg.pat, repeated),
                         )?;
                     }
                 }
@@ -256,7 +266,10 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                     && !character(self.checker.budget, &segments[0].text, 0)?
                         .is_some_and(|first| first.is_ascii_uppercase()) =>
                 {
-                    if alternative && self.checker.binding_exists(&segments[0].text)? {
+                    if repeated
+                        && shared.is_none()
+                        && self.checker.binding_exists(&segments[0].text)?
+                    {
                         continue;
                     }
                     let budget = self.checker.budget;
@@ -509,9 +522,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                         format_args!("field `{field_name}` matched twice"),
                     )?,
                 )?;
-                if arg.label.is_some() {
-                    self.mark_pattern(arg.pat, input.shared.as_deref().map(Vec::as_slice))?;
-                }
+                self.mark_names(arg.pat, input.shared.as_deref().map(Vec::as_slice), true)?;
                 continue;
             }
             self.checker.budget.nodes(1)?;

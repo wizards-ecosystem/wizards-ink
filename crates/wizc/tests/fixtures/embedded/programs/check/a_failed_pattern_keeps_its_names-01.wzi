@@ -1,5 +1,6 @@
 enum Shape {
     Circle(Int)
+    Ring((Int, Int))
     Square
 }
 
@@ -22,11 +23,18 @@ fn main() {
         Shape.Nada((x, 1) | (x, 2)) => x
         _ => 1
     }
+    let _ = match shape {
+        Shape.Ring((x, 1) | (x, 2)) | Shape.Nada((x, 1) | (x, 2)) => x
+        _ => 1
+    }
     let _ = match user {
         User(nope: x) => x
     }
     let _ = match user {
         User(name: x, name: y) => x + y
+    }
+    let _ = match user {
+        User(name: x, name: x) => x
     }
     let _ = match user {
         User(Some(x)) => x
