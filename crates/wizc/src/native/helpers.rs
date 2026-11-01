@@ -201,61 +201,13 @@ pub(super) unsafe extern "C" fn construct_struct(
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    let Some(end) = start.checked_add(count) else {
+    let Some(end) = construction_end(state, dst, start, count) else {
         return HELPER_FALLBACK;
     };
-    if dst as usize >= state.register_count() || end as usize > state.register_count() {
-        return HELPER_FALLBACK;
+    if construct_elided(state, dst, start, count, PackedKind::Struct(StructId(id))) {
+        return HELPER_SUCCESS;
     }
-    if (start..end).any(|reg| state.read(reg).is_none() && !state.owned(reg)) {
-        return HELPER_FALLBACK;
-    }
-    if !state.materialize_elided_allocations {
-        if count == 0 {
-            state.write_native_object(
-                dst,
-                NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(id)))),
-            );
-            return HELPER_SUCCESS;
-        }
-        if count == 1
-            && state
-                .object_handle(start)
-                .and_then(|handle| state.objects[handle].as_ref())
-                .is_some_and(
-                    |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(1)),
-                )
-        {
-            let NativeObject::Packed(value) = state
-                .take_native_object(start)
-                .expect("validated packed struct field is owned")
-            else {
-                unreachable!("a validated packed struct field")
-            };
-            state.write_native_object(
-                dst,
-                NativeObject::Packed(
-                    value
-                        .wrap(PackedKind::Struct(StructId(id)))
-                        .expect("prevalidated packed struct capacity"),
-                ),
-            );
-            return HELPER_SUCCESS;
-        }
-        if state.construct_tree(dst, start, count, PackedKind::Struct(StructId(id))) {
-            return HELPER_SUCCESS;
-        }
-    }
-    let fields = Heap::from_values((start..end).map(|reg| {
-        if let Some(value) = state.read(reg) {
-            state.clear_scalar(reg);
-            native_value(value)
-        } else {
-            state
-                .take_owned(reg)
-                .expect("validated native aggregate field is owned")
-        }
-    }));
+    let fields = take_construction_fields(state, start, end);
     state.write_object(
         dst,
         GuestValue::Struct {
@@ -279,61 +231,19 @@ pub(super) unsafe extern "C" fn construct_enum(
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    let Some(end) = start.checked_add(count) else {
+    let Some(end) = construction_end(state, dst, start, count) else {
         return HELPER_FALLBACK;
     };
-    if dst as usize >= state.register_count()
-        || end as usize > state.register_count()
-        || (start..end).any(|reg| state.read(reg).is_none() && !state.owned(reg))
-    {
-        return HELPER_FALLBACK;
+    if construct_elided(
+        state,
+        dst,
+        start,
+        count,
+        PackedKind::Enum(EnumId(id), variant),
+    ) {
+        return HELPER_SUCCESS;
     }
-    if !state.materialize_elided_allocations {
-        if count == 0 {
-            state.write_native_object(
-                dst,
-                NativeObject::Packed(PackedAggregate::new(PackedKind::Enum(EnumId(id), variant))),
-            );
-            return HELPER_SUCCESS;
-        }
-        if count == 1
-            && state
-                .object_handle(start)
-                .and_then(|handle| state.objects[handle].as_ref())
-                .is_some_and(
-                    |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(1)),
-                )
-        {
-            let NativeObject::Packed(value) = state
-                .take_native_object(start)
-                .expect("validated packed enum field is owned")
-            else {
-                unreachable!("a validated packed enum field")
-            };
-            state.write_native_object(
-                dst,
-                NativeObject::Packed(
-                    value
-                        .wrap(PackedKind::Enum(EnumId(id), variant))
-                        .expect("prevalidated packed enum capacity"),
-                ),
-            );
-            return HELPER_SUCCESS;
-        }
-        if state.construct_tree(dst, start, count, PackedKind::Enum(EnumId(id), variant)) {
-            return HELPER_SUCCESS;
-        }
-    }
-    let payload = Heap::from_values((start..end).map(|reg| {
-        if let Some(value) = state.read(reg) {
-            state.clear_scalar(reg);
-            native_value(value)
-        } else {
-            state
-                .take_owned(reg)
-                .expect("validated native enum field is owned")
-        }
-    }));
+    let payload = take_construction_fields(state, start, end);
     state.write_object(
         dst,
         GuestValue::Enum {
@@ -612,24 +522,9 @@ pub(super) unsafe extern "C" fn list_read(
     if retire > 1 || (retire == 1 && (dst == src || index == src)) {
         return HELPER_FALLBACK;
     }
-    if [dst, src, index]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return HELPER_FALLBACK;
-    }
-    let Some(NativeValue::Int(index)) = state.read(index) else {
+    let Some((handle, index)) = synced_indexed_source(state, dst, src, index) else {
         return HELPER_FALLBACK;
     };
-    let Ok(index) = usize::try_from(index) else {
-        return HELPER_FALLBACK;
-    };
-    let Some(handle) = state.object_handle(src) else {
-        return HELPER_FALLBACK;
-    };
-    if !state.sync_object(handle) {
-        return HELPER_FALLBACK;
-    }
     let value = match state.objects[handle].as_ref() {
         Some(NativeObject::Guest(GuestValue::List(list))) => list.get(index).and_then(scalar_ref),
         Some(NativeObject::IntList(list)) => {
@@ -923,16 +818,7 @@ pub(super) unsafe extern "C" fn iter_len(state: *mut NativeState, dst: u32, src:
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    if state.materialize_elided_allocations {
-        return HELPER_FALLBACK;
-    }
-    if [dst, src]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return HELPER_FALLBACK;
-    }
-    let Some(handle) = state.object_handle(src) else {
+    let Some(handle) = elided_source_handle(state, dst, src) else {
         return HELPER_FALLBACK;
     };
     if !state.sync_object(handle) {
@@ -965,24 +851,9 @@ pub(super) unsafe extern "C" fn iter_element(
     if state.materialize_elided_allocations {
         return HELPER_FALLBACK;
     }
-    if [dst, src, index]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return HELPER_FALLBACK;
-    }
-    let Some(NativeValue::Int(index)) = state.read(index) else {
+    let Some((handle, index)) = synced_indexed_source(state, dst, src, index) else {
         return HELPER_FALLBACK;
     };
-    let Ok(index) = usize::try_from(index) else {
-        return HELPER_FALLBACK;
-    };
-    let Some(handle) = state.object_handle(src) else {
-        return HELPER_FALLBACK;
-    };
-    if !state.sync_object(handle) {
-        return HELPER_FALLBACK;
-    }
     let value = match state.objects[handle].as_ref() {
         Some(NativeObject::Guest(GuestValue::List(list))) => {
             list.get(index).cloned().map(NativeObject::from_value)
@@ -1000,7 +871,7 @@ pub(super) unsafe extern "C" fn iter_element(
     };
     match value {
         NativeObject::Guest(value) if let Some(value) = scalar_ref(&value) => {
-            state.write(dst, value)
+            state.write(dst, value);
         }
         value => state.write_native_object(dst, value),
     }
@@ -1013,16 +884,7 @@ pub(super) unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    if state.materialize_elided_allocations {
-        return HELPER_FALLBACK;
-    }
-    if [dst, src]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return HELPER_FALLBACK;
-    }
-    let Some(handle) = state.object_handle(src) else {
+    let Some(handle) = elided_source_handle(state, dst, src) else {
         return HELPER_FALLBACK;
     };
     let result = match state.objects[handle].as_ref() {
@@ -1046,7 +908,6 @@ pub(super) unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src
     HELPER_SUCCESS
 }
 
-/// The tree field tag a guest value would be stored under.
 pub(super) fn guest_field_tag(value: &GuestValue) -> u8 {
     scalar_ref(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
 }
@@ -1188,6 +1049,73 @@ fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option
     Some(handle)
 }
 
+/// The tree field tag a guest value would be stored under.
+#[inline]
+fn construction_end(state: &NativeState, dst: u32, start: u32, count: u32) -> Option<u32> {
+    let end = start.checked_add(count)?;
+    let valid = (dst as usize) < state.register_count()
+        && end as usize <= state.register_count()
+        && (start..end).all(|reg| state.read(reg).is_some() || state.owned(reg));
+    valid.then_some(end)
+}
+
+/// Whether the aggregate was built as a packed value or a tree, with no guest allocation.
+#[inline]
+fn construct_elided(
+    state: &mut NativeState,
+    dst: u32,
+    start: u32,
+    count: u32,
+    kind: PackedKind,
+) -> bool {
+    if state.materialize_elided_allocations {
+        return false;
+    }
+    if count == 0 {
+        state.write_native_object(dst, NativeObject::Packed(PackedAggregate::new(kind)));
+        return true;
+    }
+    if count == 1
+        && state
+            .object_handle(start)
+            .and_then(|handle| state.objects[handle].as_ref())
+            .is_some_and(
+                |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(1)),
+            )
+    {
+        let NativeObject::Packed(value) = state
+            .take_native_object(start)
+            .expect("validated packed field is owned")
+        else {
+            unreachable!("a validated packed field")
+        };
+        state.write_native_object(
+            dst,
+            NativeObject::Packed(value.wrap(kind).expect("prevalidated packed capacity")),
+        );
+        return true;
+    }
+    state.construct_tree(dst, start, count, kind)
+}
+
+#[inline]
+fn take_construction_fields(
+    state: &mut NativeState,
+    start: u32,
+    end: u32,
+) -> Heap<Vec<GuestValue>> {
+    Heap::from_values((start..end).map(|reg| {
+        if let Some(value) = state.read(reg) {
+            state.clear_scalar(reg);
+            native_value(value)
+        } else {
+            state
+                .take_owned(reg)
+                .expect("validated native aggregate field is owned")
+        }
+    }))
+}
+
 fn wrap_guest(kind: PackedKind, value: GuestValue) -> GuestValue {
     kind.into_guest(Heap::from_values(std::iter::once(value)))
 }
@@ -1221,6 +1149,40 @@ fn push_object(
         return HELPER_FALLBACK;
     }
     push_guest_value(state, dst, list, value, writeback)
+}
+
+/// The synced handle of `src` and the index in `index`, when all three registers are in range.
+#[inline]
+fn synced_indexed_source(
+    state: &mut NativeState,
+    dst: u32,
+    src: u32,
+    index: u32,
+) -> Option<(usize, usize)> {
+    if [dst, src, index]
+        .into_iter()
+        .any(|reg| reg as usize >= state.register_count())
+    {
+        return None;
+    }
+    let Some(NativeValue::Int(index)) = state.read(index) else {
+        return None;
+    };
+    let index = usize::try_from(index).ok()?;
+    let handle = state.object_handle(src)?;
+    state.sync_object(handle).then_some((handle, index))
+}
+
+#[inline]
+fn elided_source_handle(state: &NativeState, dst: u32, src: u32) -> Option<usize> {
+    if state.materialize_elided_allocations
+        || [dst, src]
+            .into_iter()
+            .any(|reg| reg as usize >= state.register_count())
+    {
+        return None;
+    }
+    state.object_handle(src)
 }
 
 fn push_compact_task(
