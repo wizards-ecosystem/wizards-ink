@@ -1149,6 +1149,14 @@ fn a_constructor_argument_takes_no_ref() {
 }
 
 #[test]
+fn assigning_to_a_marked_import_reports_nothing_further() {
+    let codes = checked_codes(include_str!(
+        "fixtures/embedded/programs/check/assigning_to_a_marked_import_reports_nothing_further-01.wzi"
+    ));
+    assert_eq!(codes, ["unknown-module"]);
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),

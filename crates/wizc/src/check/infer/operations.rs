@@ -3,14 +3,12 @@ use crate::check::traits::Trait;
 use crate::check::transaction::retire;
 use crate::check::types::{MAX_TYPE_NODES, Ty, display_prepaid_in};
 use crate::check::{IndexKind, NameRes};
-use crate::compiler_control::materialize::{
-    Budget, append_text, format_text, reserve_next, reserve_vec,
-};
+use crate::compiler_control::materialize::{Budget, format_text, reserve_next, reserve_vec};
 use crate::numeric::{Exact, FloatKind, IntKind};
 use crate::span::Span;
 
 use super::exclusivity::{AccessPath, Exclusivity};
-use super::finalize::{UNKNOWN_ITERABLE, absent_value_in, named};
+use super::finalize::{UNKNOWN_ITERABLE, named};
 use super::obligations::Operator;
 use super::{CheckResult, Checker, Mutability, Resolved, materialize, walk};
 
@@ -405,22 +403,8 @@ impl Checker<'_> {
                 self.push_audit(span, self.copy_ty(&ty)?)?;
                 Ok(ty)
             }
-            _ => {
-                let mut message = String::new();
-                let mut capacity = 0;
-                append_text(self.budget, &mut message, &mut capacity, "cannot find `")?;
-                append_text(self.budget, &mut message, &mut capacity, name)?;
-                append_text(self.budget, &mut message, &mut capacity, "`")?;
-                if let Some(help) = absent_value_in(self.budget, name)? {
-                    append_text(self.budget, &mut message, &mut capacity, help)?;
-                } else if let Some(suggestion) = self.suggest(name)? {
-                    append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
-                    append_text(self.budget, &mut message, &mut capacity, suggestion)?;
-                    append_text(self.budget, &mut message, &mut capacity, "`?")?;
-                }
-                self.error("unknown-name", span, message)?;
-                materialize::error_type(self.budget)
-            }
+            Resolved::MarkedImport => materialize::error_type(self.budget),
+            _ => self.unknown_name(name, span),
         }
     }
 

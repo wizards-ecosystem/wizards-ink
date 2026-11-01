@@ -803,7 +803,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn unknown_name(&mut self, name: &str, span: Span) -> CheckResult<Ty> {
+    pub(super) fn unknown_name(&mut self, name: &str, span: Span) -> CheckResult<Ty> {
         // The parser reported a reserved word where it was written; a second report here
         // would invent a mistake and stop effect checking, hiding a real diagnostic.
         if reserved_in(self.budget, name)? {

@@ -1,0 +1,5 @@
+import std.nope as fs
+
+fn main() {
+    fs = 1
+}
