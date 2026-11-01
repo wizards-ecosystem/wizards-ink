@@ -212,35 +212,6 @@ impl Rebinding<'_> {
         Ok(crate::check::types::ModuleId(target))
     }
 
-    fn owned<T>(
-        &self,
-        make: impl FnOnce() -> Result<T, CompilerError>,
-    ) -> Result<T, CompilerError> {
-        self.budget.nodes(1)?;
-        let owner = RetirementPermit::new(self.budget, 1)?;
-        owner.create(make).into_inner()
-    }
-
-    fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
-        self.owned(|| Ok(value))
-    }
-
-    fn vector<T, U>(
-        &self,
-        values: &[T],
-        mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
-    ) -> Result<Vec<U>, CompilerError> {
-        self.owned(|| {
-            let mut output = Vec::new();
-            reserve_vec(self.budget, &mut output, &mut 0, values.len())?;
-            for value in values {
-                self.budget.work(1)?;
-                output.push(copy(value)?);
-            }
-            Ok(output)
-        })
-    }
-
     pub(in crate::check) fn diagnostic_transferred(
         &self,
         value: &Diagnostic,
@@ -469,31 +440,23 @@ impl Rebinding<'_> {
         self.semantic(Kind::Effect, &self.bindings.effects, id.0)
     }
 
-    fn row(
-        &self,
-        row: &crate::check::types::Row,
-    ) -> Result<crate::check::types::Row, CompilerError> {
-        crate::check::types::rebind_row(self.budget, |id| self.effect(id))(row)
-    }
-
     pub(in crate::check) fn function_id(&self, id: FnId) -> Result<FnId, CompilerError> {
         Ok(self.function(id)?.id)
     }
 
-    fn name(&self, name: NameRes) -> Result<NameRes, CompilerError> {
-        Ok(match name {
-            NameRes::Local(_) | NameRes::Capture(_) | NameRes::Builtin(_) => name,
-            NameRes::Fn(id) => NameRes::Fn(self.function(id)?.id),
-            NameRes::Const(id) => {
-                NameRes::Const(self.semantic(Kind::Constant, &self.bindings.constants, id.0)?)
-            }
-            NameRes::StructCtor(id) => {
-                NameRes::StructCtor(self.semantic(Kind::Struct, &self.bindings.structs, id.0)?)
-            }
-            NameRes::Variant(id, variant) => NameRes::Variant(
-                self.semantic(Kind::Enum, &self.bindings.enums, id.0)?,
-                variant,
-            ),
+    fn binding(&self, value: &Binding) -> Result<Binding, CompilerError> {
+        self.owned(|| {
+            Ok(Binding {
+                name: self.text(&value.name)?,
+                ty: self.ty(&value.ty)?,
+                declaration: self.span(value.declaration)?,
+                visible_from: self
+                    .span(Span::new(value.visible_from, value.visible_from))?
+                    .start,
+                over: self.span(value.over)?,
+                assignable: value.assignable,
+                parameter: value.parameter,
+            })
         })
     }
 
@@ -529,84 +492,24 @@ impl Rebinding<'_> {
         })
     }
 
-    fn argument(
-        &self,
-        target: CallTarget,
-        argument: ArgSource,
-    ) -> Result<ArgSource, CompilerError> {
-        Ok(match argument {
-            ArgSource::Default(expr) => {
-                let CallTarget::Fn(function) = target else {
-                    return Err(self.invalid());
-                };
-                ArgSource::Default(self.expr_in(self.function(function)?.source_module, expr)?)
-            }
-            ArgSource::Receiver | ArgSource::Given(_) => argument,
-        })
-    }
-
-    fn evidence(&self, evidence: Evidence) -> Result<Evidence, CompilerError> {
-        Ok(match evidence {
-            Evidence::Bound(_) => evidence,
-            Evidence::Conformance(id) => Evidence::Conformance(self.semantic(
-                Kind::Conformance,
-                &self.bindings.conformances,
-                id.0,
-            )?),
-        })
-    }
-
-    fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
-        self.budget.nodes(1)?;
-        let owner = RetirementPermit::new(self.budget, 1)?;
-        match pattern {
-            PatRes::Binding(slot) => Ok(owner.create(|| PatRes::Binding(*slot)).into_inner()),
-            PatRes::Variant {
-                enumeration,
-                variant,
-                fields,
-            } => {
-                let enumeration = self.semantic(Kind::Enum, &self.bindings.enums, enumeration.0)?;
-                let rebound = self.pattern_fields(fields)?;
-                Ok(owner
-                    .create(|| PatRes::Variant {
-                        enumeration,
-                        variant: *variant,
-                        fields: rebound,
-                    })
-                    .into_inner())
-            }
-            PatRes::Struct { id, fields } => {
-                let id = self.semantic(Kind::Struct, &self.bindings.structs, id.0)?;
-                let rebound = self.pattern_fields(fields)?;
-                Ok(owner
-                    .create(|| PatRes::Struct {
-                        id,
-                        fields: rebound,
-                    })
-                    .into_inner())
-            }
-        }
-    }
-
-    fn binding(&self, value: &Binding) -> Result<Binding, CompilerError> {
-        self.owned(|| {
-            Ok(Binding {
-                name: self.text(&value.name)?,
-                ty: self.ty(&value.ty)?,
-                declaration: self.span(value.declaration)?,
-                visible_from: self
-                    .span(Span::new(value.visible_from, value.visible_from))?
-                    .start,
-                over: self.span(value.over)?,
-                assignable: value.assignable,
-                parameter: value.parameter,
-            })
-        })
-    }
-
     fn text(&self, text: &str) -> Result<String, CompilerError> {
         self.owned(|| copy_text(self.budget, text))
+    }
+
+    fn vector<T, U>(
+        &self,
+        values: &[T],
+        mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
+    ) -> Result<Vec<U>, CompilerError> {
+        self.owned(|| {
+            let mut output = Vec::new();
+            reserve_vec(self.budget, &mut output, &mut 0, values.len())?;
+            for value in values {
+                self.budget.work(1)?;
+                output.push(copy(value)?);
+            }
+            Ok(output)
+        })
     }
 
     fn label(&self, value: &Label) -> Result<Label, CompilerError> {
@@ -626,6 +529,19 @@ impl Rebinding<'_> {
                 edits: self.vector(&value.edits, |edit| self.text_edit(edit))?,
             })
         })
+    }
+
+    fn owned<T>(
+        &self,
+        make: impl FnOnce() -> Result<T, CompilerError>,
+    ) -> Result<T, CompilerError> {
+        self.budget.nodes(1)?;
+        let owner = RetirementPermit::new(self.budget, 1)?;
+        owner.create(make).into_inner()
+    }
+
+    fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
+        self.owned(|| Ok(value))
     }
 
     fn map<K: Copy + Eq + Hash + Retirement, V>(
@@ -653,6 +569,23 @@ impl Rebinding<'_> {
             entry.insert(value);
         }
         Ok(())
+    }
+
+    fn name(&self, name: NameRes) -> Result<NameRes, CompilerError> {
+        Ok(match name {
+            NameRes::Local(_) | NameRes::Capture(_) | NameRes::Builtin(_) => name,
+            NameRes::Fn(id) => NameRes::Fn(self.function(id)?.id),
+            NameRes::Const(id) => {
+                NameRes::Const(self.semantic(Kind::Constant, &self.bindings.constants, id.0)?)
+            }
+            NameRes::StructCtor(id) => {
+                NameRes::StructCtor(self.semantic(Kind::Struct, &self.bindings.structs, id.0)?)
+            }
+            NameRes::Variant(id, variant) => NameRes::Variant(
+                self.semantic(Kind::Enum, &self.bindings.enums, id.0)?,
+                variant,
+            ),
+        })
     }
 
     fn marked_name(
@@ -700,6 +633,39 @@ impl Rebinding<'_> {
         self.vector(values, |evidence| self.scalar(self.evidence(*evidence)?))
     }
 
+    fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
+        self.budget.nodes(1)?;
+        let owner = RetirementPermit::new(self.budget, 1)?;
+        match pattern {
+            PatRes::Binding(slot) => Ok(owner.create(|| PatRes::Binding(*slot)).into_inner()),
+            PatRes::Variant {
+                enumeration,
+                variant,
+                fields,
+            } => {
+                let enumeration = self.semantic(Kind::Enum, &self.bindings.enums, enumeration.0)?;
+                let rebound = self.pattern_fields(fields)?;
+                Ok(owner
+                    .create(|| PatRes::Variant {
+                        enumeration,
+                        variant: *variant,
+                        fields: rebound,
+                    })
+                    .into_inner())
+            }
+            PatRes::Struct { id, fields } => {
+                let id = self.semantic(Kind::Struct, &self.bindings.structs, id.0)?;
+                let rebound = self.pattern_fields(fields)?;
+                Ok(owner
+                    .create(|| PatRes::Struct {
+                        id,
+                        fields: rebound,
+                    })
+                    .into_inner())
+            }
+        }
+    }
+
     fn body(&self, value: &BodyInfo) -> Result<BodyInfo, CompilerError> {
         self.owned(|| {
             Ok(BodyInfo {
@@ -721,6 +687,13 @@ impl Rebinding<'_> {
                 capture_cells: self.slots(&value.capture_cells)?,
             })
         })
+    }
+
+    fn row(
+        &self,
+        row: &crate::check::types::Row,
+    ) -> Result<crate::check::types::Row, CompilerError> {
+        crate::check::types::rebind_row(self.budget, |id| self.effect(id))(row)
     }
 
     fn expr_set(
@@ -826,6 +799,42 @@ impl Rebinding<'_> {
             .ok_or_else(|| self.invalid())
     }
 
+    fn text_edit(&self, value: &TextEdit) -> Result<TextEdit, CompilerError> {
+        self.owned(|| {
+            Ok(TextEdit {
+                span: self.span(value.span)?,
+                replacement: self.text(&value.replacement)?,
+            })
+        })
+    }
+
+    fn argument(
+        &self,
+        target: CallTarget,
+        argument: ArgSource,
+    ) -> Result<ArgSource, CompilerError> {
+        Ok(match argument {
+            ArgSource::Default(expr) => {
+                let CallTarget::Fn(function) = target else {
+                    return Err(self.invalid());
+                };
+                ArgSource::Default(self.expr_in(self.function(function)?.source_module, expr)?)
+            }
+            ArgSource::Receiver | ArgSource::Given(_) => argument,
+        })
+    }
+
+    fn evidence(&self, evidence: Evidence) -> Result<Evidence, CompilerError> {
+        Ok(match evidence {
+            Evidence::Bound(_) => evidence,
+            Evidence::Conformance(id) => Evidence::Conformance(self.semantic(
+                Kind::Conformance,
+                &self.bindings.conformances,
+                id.0,
+            )?),
+        })
+    }
+
     fn pattern_fields(&self, fields: &[(u32, PatId)]) -> Result<Vec<(u32, PatId)>, CompilerError> {
         self.budget.nodes(1)?;
         let mut rebound = retire::admit(self.budget, 1, Vec::new)?;
@@ -837,15 +846,6 @@ impl Rebinding<'_> {
             rebound.push(retire::admit(self.budget, 3, || (*field, pat))?);
         }
         Ok(rebound)
-    }
-
-    fn text_edit(&self, value: &TextEdit) -> Result<TextEdit, CompilerError> {
-        self.owned(|| {
-            Ok(TextEdit {
-                span: self.span(value.span)?,
-                replacement: self.text(&value.replacement)?,
-            })
-        })
     }
 
     fn slots(&self, values: &HashSet<u32>) -> Result<HashSet<u32>, CompilerError> {

@@ -556,17 +556,6 @@ impl<'budget> Checker<'budget, '_> {
         work.defer(self.budget, Frame::Cleanup(found.span))
     }
 
-    fn finish_task(
-        &mut self,
-        block: ExprId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let value = work.value;
-        work.defer(self.budget, Frame::RestoreFinished { expr: block, value })?;
-        let span = self.ast(work.module).expr(block).span;
-        work.defer(self.budget, Frame::TaskCleanup(span))
-    }
-
     fn restore_finished(
         &mut self,
         expr: ExprId,
@@ -585,5 +574,16 @@ impl<'budget> Checker<'budget, '_> {
         }
         work.value = value;
         self.budget.poll()
+    }
+
+    fn finish_task(
+        &mut self,
+        block: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let value = work.value;
+        work.defer(self.budget, Frame::RestoreFinished { expr: block, value })?;
+        let span = self.ast(work.module).expr(block).span;
+        work.defer(self.budget, Frame::TaskCleanup(span))
     }
 }

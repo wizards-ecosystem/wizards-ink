@@ -233,6 +233,13 @@ impl RunOutcome {
         }
     }
 
+    pub(super) fn failed(text: String) -> Self {
+        Self {
+            failure: Some(text),
+            ..Self::exited(1)
+        }
+    }
+
     fn exited(code: u8) -> Self {
         Self {
             code,
@@ -240,13 +247,6 @@ impl RunOutcome {
             failure: None,
             failure_detail: None,
             configuration_error: None,
-        }
-    }
-
-    pub(super) fn failed(text: String) -> Self {
-        Self {
-            failure: Some(text),
-            ..Self::exited(1)
         }
     }
 }

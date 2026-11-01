@@ -286,15 +286,6 @@ impl LookupRecorder {
         )
     }
 
-    fn type_path(
-        &self,
-        budget: &dyn Budget,
-        module: ModuleId,
-        path: &[crate::ast::Name],
-    ) -> Result<(), CompilerError> {
-        self.path_lookup(budget, path, |path| Lookup::Type { module, path })
-    }
-
     pub(in crate::check) fn type_tree(
         &self,
         budget: &dyn Budget,
@@ -387,21 +378,13 @@ impl LookupRecorder {
         Ok(())
     }
 
-    fn path_lookup(
+    fn type_path(
         &self,
         budget: &dyn Budget,
-        names: &[crate::ast::Name],
-        lookup: impl FnOnce(Vec<String>) -> Lookup,
+        module: ModuleId,
+        path: &[crate::ast::Name],
     ) -> Result<(), CompilerError> {
-        budget.nodes(2)?;
-        let owner = RetirementPermit::new(budget, 1)?;
-        let mut path = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut path, &mut 0, names.len())?;
-        for name in names {
-            budget.work(1)?;
-            path.push(owned_text(budget, &name.text)?);
-        }
-        self.push(budget, owner.create(|| lookup(path)).into_inner())
+        self.path_lookup(budget, path, |path| Lookup::Type { module, path })
     }
 
     fn effect_paths(
@@ -417,6 +400,23 @@ impl LookupRecorder {
             })?;
         }
         Ok(())
+    }
+
+    fn path_lookup(
+        &self,
+        budget: &dyn Budget,
+        names: &[crate::ast::Name],
+        lookup: impl FnOnce(Vec<String>) -> Lookup,
+    ) -> Result<(), CompilerError> {
+        budget.nodes(2)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let mut path = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut path, &mut 0, names.len())?;
+        for name in names {
+            budget.work(1)?;
+            path.push(owned_text(budget, &name.text)?);
+        }
+        self.push(budget, owner.create(|| lookup(path)).into_inner())
     }
 }
 
@@ -666,45 +666,6 @@ impl StableLookup {
         Self::type_fact(budget, output, keys, world.module(module).types.get(name))
     }
 
-    fn variant_facts(
-        budget: &dyn Budget,
-        output: &mut Outline,
-        world: &crate::check::world::World,
-        keys: &DefinitionKeys,
-        module: ModuleId,
-        name: &str,
-    ) -> Result<(), CompilerError> {
-        let info = world.module(module);
-        budget.lookup(name.len() as u64)?;
-        match info.variants.get(name) {
-            Some(variants) => {
-                output.scalar(
-                    budget,
-                    u64::try_from(variants.len()).map_err(|_| budget.overflow_error())?,
-                )?;
-                for (id, index) in variants {
-                    output.definition(budget, &keys.enums[id.0 as usize])?;
-                    output.scalar(budget, u64::from(*index))?;
-                }
-            }
-            None => output.scalar(budget, 0)?,
-        }
-        let types = sorted_entries(budget, &info.types)?;
-        let outcome = (|| {
-            for (_, definition) in &types {
-                budget.work(1)?;
-                if let TypeDef::Enum(id) = definition {
-                    let enumeration = world.enum_info(*id);
-                    if enumeration.module != module && !enumeration.opaque {
-                        output.definition(budget, &keys.enums[id.0 as usize])?;
-                    }
-                }
-            }
-            Ok(())
-        })();
-        retire::finish(budget, types, outcome)
-    }
-
     fn type_fact(
         budget: &dyn Budget,
         output: &mut Outline,
@@ -947,6 +908,45 @@ impl StableLookup {
                 output.scalar(budget, u64::from(*variant))
             }
         }
+    }
+
+    fn variant_facts(
+        budget: &dyn Budget,
+        output: &mut Outline,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<(), CompilerError> {
+        let info = world.module(module);
+        budget.lookup(name.len() as u64)?;
+        match info.variants.get(name) {
+            Some(variants) => {
+                output.scalar(
+                    budget,
+                    u64::try_from(variants.len()).map_err(|_| budget.overflow_error())?,
+                )?;
+                for (id, index) in variants {
+                    output.definition(budget, &keys.enums[id.0 as usize])?;
+                    output.scalar(budget, u64::from(*index))?;
+                }
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        let types = sorted_entries(budget, &info.types)?;
+        let outcome = (|| {
+            for (_, definition) in &types {
+                budget.work(1)?;
+                if let TypeDef::Enum(id) = definition {
+                    let enumeration = world.enum_info(*id);
+                    if enumeration.module != module && !enumeration.opaque {
+                        output.definition(budget, &keys.enums[id.0 as usize])?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        retire::finish(budget, types, outcome)
     }
 
     fn fingerprint(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
@@ -1466,6 +1466,16 @@ fn names_generic(
     Ok(false)
 }
 
+fn with_sorted_entries<V>(
+    budget: &dyn Budget,
+    values: &std::collections::HashMap<String, V>,
+    write: impl FnOnce(&[(&str, &V)]) -> Result<(), CompilerError>,
+) -> Result<(), CompilerError> {
+    let entries = sorted_entries(budget, values)?;
+    let outcome = write(&entries);
+    retire::finish(budget, entries, outcome)
+}
+
 fn sorted_entries<'values, V>(
     budget: &dyn Budget,
     values: &'values std::collections::HashMap<String, V>,
@@ -1489,14 +1499,4 @@ fn sorted_entries<'values, V>(
     entries.sort_by(|left, right| left.0.cmp(right.0));
     budget.poll()?;
     Ok(entries)
-}
-
-fn with_sorted_entries<V>(
-    budget: &dyn Budget,
-    values: &std::collections::HashMap<String, V>,
-    write: impl FnOnce(&[(&str, &V)]) -> Result<(), CompilerError>,
-) -> Result<(), CompilerError> {
-    let entries = sorted_entries(budget, values)?;
-    let outcome = write(&entries);
-    retire::finish(budget, entries, outcome)
 }

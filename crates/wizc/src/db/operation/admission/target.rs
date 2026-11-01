@@ -80,11 +80,6 @@ impl<S: BuildHasher> TargetRegistry<S> {
     }
 
     #[cfg(test)]
-    fn buckets(&self) -> usize {
-        self.buckets.len()
-    }
-
-    #[cfg(test)]
     pub(super) fn capacity(&self) -> u64 {
         self.values_capacity
     }
@@ -111,6 +106,11 @@ impl<S: BuildHasher> TargetRegistry<S> {
             None => state.write_u8(0),
         }
         Ok(state.finish())
+    }
+
+    #[cfg(test)]
+    fn buckets(&self) -> usize {
+        self.buckets.len()
     }
 
     fn hash_module(

@@ -525,6 +525,78 @@ impl Workspace<'_> {
         }
     }
 
+    /// The channels allocated in the loop `of` that a binding present at `entry` holds at `head`,
+    /// directly or in a closure's captures.
+    pub(super) fn collect_carried(
+        &self,
+        budget: &dyn Budget,
+        entry: EnvId,
+        head: EnvId,
+        first_bound: Option<u32>,
+        of: LoopAt,
+        held: &mut Stack<ChannelId>,
+    ) -> Result<(), CompilerError> {
+        let (entry, head) = (self.env_record(entry), self.env_record(head));
+        let mut callables = Stack::new(budget)?;
+        let collected = (|| {
+            for (entry_root, head_root, limit) in [
+                (entry.locals, head.locals, first_bound),
+                (entry.captures.root, head.captures.root, None),
+            ] {
+                self.bindings.for_each(budget, entry_root, |key, _| {
+                    if limit.is_some_and(|limit| key >= limit) {
+                        return budget.work(1);
+                    }
+                    let Some(binding) = self.bindings.get(budget, head_root, key)? else {
+                        return Ok(());
+                    };
+                    callables.push(budget, binding.callable)?;
+                    self.push_loop_channels(budget, binding.value, of, held)
+                })?;
+            }
+            while let Some(callable) = callables.pop(budget)? {
+                let (targets, _) = self.callable_info(callable);
+                for index in 0..targets.len {
+                    budget.work(1)?;
+                    let CallableTarget::Closure { captures, .. } =
+                        self.callable_target(targets, index)
+                    else {
+                        continue;
+                    };
+                    self.bindings
+                        .for_each(budget, captures.root, |_, binding| {
+                            callables.push(budget, binding.callable)?;
+                            self.push_loop_channels(budget, binding.value, of, held)
+                        })?;
+                }
+            }
+            Ok(())
+        })();
+        callables.finish(budget, collected)
+    }
+
+    pub(super) fn captures_cover(
+        &self,
+        budget: &dyn Budget,
+        wide: CaptureSnapshot,
+        narrow: CaptureSnapshot,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        if wide == narrow {
+            return Ok(true);
+        }
+        let mut covered = true;
+        self.bindings
+            .for_each(budget, narrow.root, |key, binding| {
+                if !covered {
+                    return budget.work(1);
+                }
+                covered = self.binding_covered(budget, wide.root, key, binding)?;
+                Ok(())
+            })?;
+        Ok(covered)
+    }
+
     fn prepare_env(&mut self, budget: &dyn Budget) -> Result<PreparedEnv, CompilerError> {
         budget.work(1)?;
         let (index, capacity) = self.envs.reserve_tail(budget, 1)?;
@@ -681,78 +753,6 @@ impl Workspace<'_> {
                 },
             },
         )))
-    }
-
-    /// The channels allocated in the loop `of` that a binding present at `entry` holds at `head`,
-    /// directly or in a closure's captures.
-    pub(super) fn collect_carried(
-        &self,
-        budget: &dyn Budget,
-        entry: EnvId,
-        head: EnvId,
-        first_bound: Option<u32>,
-        of: LoopAt,
-        held: &mut Stack<ChannelId>,
-    ) -> Result<(), CompilerError> {
-        let (entry, head) = (self.env_record(entry), self.env_record(head));
-        let mut callables = Stack::new(budget)?;
-        let collected = (|| {
-            for (entry_root, head_root, limit) in [
-                (entry.locals, head.locals, first_bound),
-                (entry.captures.root, head.captures.root, None),
-            ] {
-                self.bindings.for_each(budget, entry_root, |key, _| {
-                    if limit.is_some_and(|limit| key >= limit) {
-                        return budget.work(1);
-                    }
-                    let Some(binding) = self.bindings.get(budget, head_root, key)? else {
-                        return Ok(());
-                    };
-                    callables.push(budget, binding.callable)?;
-                    self.push_loop_channels(budget, binding.value, of, held)
-                })?;
-            }
-            while let Some(callable) = callables.pop(budget)? {
-                let (targets, _) = self.callable_info(callable);
-                for index in 0..targets.len {
-                    budget.work(1)?;
-                    let CallableTarget::Closure { captures, .. } =
-                        self.callable_target(targets, index)
-                    else {
-                        continue;
-                    };
-                    self.bindings
-                        .for_each(budget, captures.root, |_, binding| {
-                            callables.push(budget, binding.callable)?;
-                            self.push_loop_channels(budget, binding.value, of, held)
-                        })?;
-                }
-            }
-            Ok(())
-        })();
-        callables.finish(budget, collected)
-    }
-
-    pub(super) fn captures_cover(
-        &self,
-        budget: &dyn Budget,
-        wide: CaptureSnapshot,
-        narrow: CaptureSnapshot,
-    ) -> Result<bool, CompilerError> {
-        budget.work(1)?;
-        if wide == narrow {
-            return Ok(true);
-        }
-        let mut covered = true;
-        self.bindings
-            .for_each(budget, narrow.root, |key, binding| {
-                if !covered {
-                    return budget.work(1);
-                }
-                covered = self.binding_covered(budget, wide.root, key, binding)?;
-                Ok(())
-            })?;
-        Ok(covered)
     }
 
     fn binding_covered(

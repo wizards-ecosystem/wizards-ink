@@ -47,19 +47,6 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Never",
 ];
 
-pub(super) fn is_reserved_type_name<M: Materializer>(
-    meter: &M,
-    name: &str,
-) -> Result<bool, M::Error> {
-    for reserved in RESERVED_TYPE_NAMES {
-        meter.work(1)?;
-        if meter.text_eq(name, reserved)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Int",
     "Float",
@@ -265,6 +252,19 @@ struct BuiltinMetadata {
     bounds: &'static [(u32, Trait)],
     cleanup_params: &'static [u32],
     normal_cleanup_params: &'static [u32],
+}
+
+pub(super) fn is_reserved_type_name<M: Materializer>(
+    meter: &M,
+    name: &str,
+) -> Result<bool, M::Error> {
+    for reserved in RESERVED_TYPE_NAMES {
+        meter.work(1)?;
+        if meter.text_eq(name, reserved)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The queries whose receiver may hold a resource read it in place.

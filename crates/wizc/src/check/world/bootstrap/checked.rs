@@ -1,7 +1,6 @@
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
-
 use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature};
 
 use super::OPTION;

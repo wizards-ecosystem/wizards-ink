@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::RootDatabase;
 use crate::ast;
+use crate::compiler_control::CompilerControl;
 use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::next_len;
 use crate::compiler_control::materialize::{
     admit_collection_shell, copy_prepaid_text, retire_collection, retire_text, text_eq,
 };
@@ -22,8 +24,6 @@ use super::{
     path_extension_is_with_request, path_file_name_is_with_request, path_file_stem_is_with_request,
     path_text_with_request, publish_default, same_file_with_request,
 };
-use crate::compiler_control::CompilerControl;
-use crate::compiler_control::materialize::next_len;
 use access::{AmbientSourceAccess, InvalidSource, SourceAccess};
 
 type ModuleAnalyzer<'load> =
@@ -663,21 +663,6 @@ pub(crate) fn local_imports(
     Ok(imports)
 }
 
-fn module_name_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    failure: LoadFailureMode,
-) -> Result<String, CompilerError> {
-    let stem = module_stem_text_with_request(request, path)?;
-    let Some(stem) = stem else {
-        return Err(failure.resolve(
-            request.control(),
-            LoadError::invalid_module_path_in(request.control(), path),
-        ));
-    };
-    copy_prepaid_text(request.control(), stem)
-}
-
 /// The entry first, followed by its discovered local imports and prelude.
 pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, CompilerError> {
     load_program_with_sources(entry, &[])
@@ -800,6 +785,21 @@ fn new_module_collection(
 ) -> Result<(Vec<ModuleData>, u64), CompilerError> {
     admit_module_data_collection_owner(request)?;
     Ok((Vec::new(), 0))
+}
+
+fn module_name_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    failure: LoadFailureMode,
+) -> Result<String, CompilerError> {
+    let stem = module_stem_text_with_request(request, path)?;
+    let Some(stem) = stem else {
+        return Err(failure.resolve(
+            request.control(),
+            LoadError::invalid_module_path_in(request.control(), path),
+        ));
+    };
+    copy_prepaid_text(request.control(), stem)
 }
 
 fn program_search_directories(

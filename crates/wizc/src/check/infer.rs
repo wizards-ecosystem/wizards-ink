@@ -995,10 +995,6 @@ pub(super) fn check_fn_body(input: BodyInput<'_>, fn_id: FnId) -> CheckResult<Mo
     checker.finish()
 }
 
-fn is_plain_name(pattern: &ast::PatKind) -> bool {
-    matches!(pattern, ast::PatKind::Path { segments, args: None } if segments.len() == 1)
-}
-
 pub(super) fn check_test_body(
     input: BodyInput<'_>,
     test_index: usize,
@@ -1079,6 +1075,10 @@ fn fn_generic_names(
         }
     }
     Ok(Vec::new())
+}
+
+fn is_plain_name(pattern: &ast::PatKind) -> bool {
+    matches!(pattern, ast::PatKind::Path { segments, args: None } if segments.len() == 1)
 }
 
 #[cfg(test)]

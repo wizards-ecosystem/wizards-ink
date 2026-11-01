@@ -128,6 +128,12 @@ pub(super) fn solve_liveness(
     }
 }
 
+fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
+    if !registers.contains(&reg) {
+        registers.push(reg);
+    }
+}
+
 fn flow(op: &Op, tables: Tables<'_>) -> Flow {
     let mut flow = Flow::default();
     match *op {
@@ -262,12 +268,6 @@ fn flow(op: &Op, tables: Tables<'_>) -> Flow {
         }
     }
     flow
-}
-
-fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
-    if !registers.contains(&reg) {
-        registers.push(reg);
-    }
 }
 
 fn union(into: &mut [bool], from: &[bool]) {

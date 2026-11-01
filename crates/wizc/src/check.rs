@@ -860,18 +860,6 @@ pub(super) fn diverging_operands(
     Some(operands)
 }
 
-/// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
-fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
-        if never_yields(tables, ast, expr) {
-            return true;
-        }
-        pending.extend(operands(tables, ast, expr).into_iter().flatten());
-    }
-    false
-}
-
 pub(super) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
     matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
@@ -903,26 +891,6 @@ pub fn check_program(
     entry: usize,
 ) -> Result<Checked, CompilerError> {
     standalone::check(modules, entry, CompilerProfile::default())
-}
-
-fn check_program_with_prelude(
-    budget: &dyn Budget,
-    modules: &[(String, &ast::Module)],
-    entry: usize,
-    prelude: &ast::Module,
-) -> Result<PreparedChecked, CompilerError> {
-    let mut all = ModuleReferences::new(budget)?;
-    for (name, module) in modules {
-        all.push(budget, name, module)?;
-    }
-    let prelude_index = all.as_slice().len();
-    all.push(budget, crate::project::PRELUDE, prelude)?;
-    let standard = StandardModules {
-        prelude: prelude_index,
-        json: None,
-    };
-    let result = check_all(budget, all.as_slice(), entry, standard, None);
-    all.finish_checked(budget, result)
 }
 
 pub(super) fn check_loaded_program(
@@ -998,6 +966,18 @@ fn operands(
         ExprKind::List(items) | ExprKind::Tuple(items) => items.clone(),
         _ => return None,
     })
+}
+
+/// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
+fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        if never_yields(tables, ast, expr) {
+            return true;
+        }
+        pending.extend(operands(tables, ast, expr).into_iter().flatten());
+    }
+    false
 }
 
 fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, bool)> {
@@ -1263,6 +1243,26 @@ fn check_signatures(
         world.check_conformances_in(budget, id, &mut table.diagnostics, storage)?;
     }
     Ok(())
+}
+
+fn check_program_with_prelude(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    entry: usize,
+    prelude: &ast::Module,
+) -> Result<PreparedChecked, CompilerError> {
+    let mut all = ModuleReferences::new(budget)?;
+    for (name, module) in modules {
+        all.push(budget, name, module)?;
+    }
+    let prelude_index = all.as_slice().len();
+    all.push(budget, crate::project::PRELUDE, prelude)?;
+    let standard = StandardModules {
+        prelude: prelude_index,
+        json: None,
+    };
+    let result = check_all(budget, all.as_slice(), entry, standard, None);
+    all.finish_checked(budget, result)
 }
 
 #[cfg(test)]

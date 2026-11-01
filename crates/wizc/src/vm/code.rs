@@ -220,20 +220,20 @@ pub struct CleanupDrop {
     pub moved: Vec<Vec<u32>>,
 }
 
-impl From<&crate::check::linear::Drop> for CleanupDrop {
-    fn from(drop: &crate::check::linear::Drop) -> Self {
-        Self {
-            slot: drop.slot,
-            moved: drop.moved.clone(),
-        }
-    }
-}
-
 impl CleanupDrop {
     pub(crate) const fn intact(slot: u32) -> Self {
         Self {
             slot,
             moved: Vec::new(),
+        }
+    }
+}
+
+impl From<&crate::check::linear::Drop> for CleanupDrop {
+    fn from(drop: &crate::check::linear::Drop) -> Self {
+        Self {
+            slot: drop.slot,
+            moved: drop.moved.clone(),
         }
     }
 }

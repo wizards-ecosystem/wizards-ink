@@ -983,15 +983,6 @@ result_identities!(
     DeterminismResultIdentity(globals::StoredDiagnostics),
 );
 
-fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    budget.poll()?;
-    *count = count
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    Ok(())
-}
-
 pub(crate) fn with_inference_sources<R>(
     budget: &dyn Budget,
     modules: &[crate::project::ModuleData],
@@ -1039,6 +1030,15 @@ fn nonescaping_agrees(
     }
     budget.poll()?;
     Ok(true)
+}
+
+fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.poll()?;
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok(())
 }
 
 fn shared_identity<S, I>(

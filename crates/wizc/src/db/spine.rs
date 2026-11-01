@@ -99,22 +99,6 @@ impl Versions {
     }
 }
 
-/// `version`'s check, from its cell or computed by `work`; a miss admits publication first.
-#[cfg(test)]
-fn checked(
-    db: &dyn Db,
-    version: ProgramHandle,
-    work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,
-) -> Result<Arc<CheckedProgram>, CompilerError> {
-    checked_recording(db, version, || {
-        work().map(|(modules, ready)| CheckOutput {
-            modules,
-            ready,
-            inference: None,
-        })
-    })
-}
-
 pub(super) fn checked_recording(
     db: &dyn Db,
     version: ProgramHandle,
@@ -158,6 +142,22 @@ fn own(
     let root = ScopedRoot::new(Arc::clone(store), budget)?;
     store.adopt(budget, root.root(), Owned::Program(version.0))?;
     Ok(root)
+}
+
+/// `version`'s check, from its cell or computed by `work`; a miss admits publication first.
+#[cfg(test)]
+fn checked(
+    db: &dyn Db,
+    version: ProgramHandle,
+    work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,
+) -> Result<Arc<CheckedProgram>, CompilerError> {
+    checked_recording(db, version, || {
+        work().map(|(modules, ready)| CheckOutput {
+            modules,
+            ready,
+            inference: None,
+        })
+    })
 }
 
 #[cfg(test)]

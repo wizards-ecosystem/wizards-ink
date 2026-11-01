@@ -117,20 +117,6 @@ impl World {
         })())
     }
 
-    #[cfg(test)]
-    fn register_module_in(
-        &mut self,
-        budget: &dyn Budget,
-        name: &str,
-        module: &ast::Module,
-        diagnostics: &mut Vec<Diagnostic>,
-        storage: &TableStorage,
-    ) -> Result<ModuleId, CompilerError> {
-        let meter = Controlled(budget);
-        let staged = meter.diagnostic_staging()?;
-        self.register_module_with(&meter, name, module, diagnostics, storage, staged)
-    }
-
     pub(in crate::check) fn register_module_after_naming_in(
         &mut self,
         budget: &dyn Budget,
@@ -642,6 +628,20 @@ impl World {
         drop(key);
         push_staged(meter, functions, function_capacity, value)?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn register_module_in(
+        &mut self,
+        budget: &dyn Budget,
+        name: &str,
+        module: &ast::Module,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &TableStorage,
+    ) -> Result<ModuleId, CompilerError> {
+        let meter = Controlled(budget);
+        let staged = meter.diagnostic_staging()?;
+        self.register_module_with(&meter, name, module, diagnostics, storage, staged)
     }
 }
 

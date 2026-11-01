@@ -21,8 +21,6 @@ pub(super) enum Normalize<'ctor> {
     },
 }
 
-retire::scalars!(Normalize<'_>);
-
 impl<'world> Context<'world> {
     pub(super) fn marked(
         &self,
@@ -322,6 +320,8 @@ impl<'world> Workspace<'world> {
         self.normalize_fields.segment_from(budget, start)
     }
 }
+
+retire::scalars!(Normalize<'_>);
 
 #[cfg(test)]
 mod tests;

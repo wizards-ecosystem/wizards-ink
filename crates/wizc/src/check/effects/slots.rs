@@ -69,17 +69,6 @@ impl SlotEffects {
         self.effects_with(&Controlled(budget), key)
     }
 
-    fn effects_with<M: Materializer>(
-        &self,
-        meter: &M,
-        key: &SlotKey,
-    ) -> Result<Option<&FnEffects>, M::Error> {
-        meter.work(KEY_BYTES + 1)?;
-        let found = self.entries.get(key);
-        meter.poll()?;
-        Ok(found)
-    }
-
     pub(super) fn row_in(
         &self,
         budget: &dyn Budget,
@@ -123,6 +112,22 @@ impl SlotEffects {
         self.absorb_with(&Controlled(budget), key, found)
     }
 
+    pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        let work = self.retirement_work_with(&Controlled(budget))?;
+        u64::try_from(work).map_err(|_| budget.overflow_error())
+    }
+
+    fn effects_with<M: Materializer>(
+        &self,
+        meter: &M,
+        key: &SlotKey,
+    ) -> Result<Option<&FnEffects>, M::Error> {
+        meter.work(KEY_BYTES + 1)?;
+        let found = self.entries.get(key);
+        meter.poll()?;
+        Ok(found)
+    }
+
     fn absorb_with<M: Producer>(
         &mut self,
         meter: &M,
@@ -160,11 +165,6 @@ impl SlotEffects {
             "a new bound slot"
         );
         Ok(grew)
-    }
-
-    pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        let work = self.retirement_work_with(&Controlled(budget))?;
-        u64::try_from(work).map_err(|_| budget.overflow_error())
     }
 
     fn retirement_work_with<M: Materializer>(&self, meter: &M) -> Result<usize, M::Error> {

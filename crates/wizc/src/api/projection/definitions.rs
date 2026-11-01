@@ -149,37 +149,6 @@ impl<'session> Projection<'session, '_> {
         meter.poll()
     }
 
-    fn target_location(&mut self, target: CallTarget) -> Result<Option<Location>, CompilerError> {
-        let world = &self.view.checked.world;
-        let (module, span) = match target {
-            CallTarget::Fn(id) => {
-                let info = world.fn_info(id);
-                (info.module, info.name_span)
-            }
-            CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
-                let info = world.struct_info(id);
-                (info.module, info.name_span)
-            }
-            CallTarget::Variant(id, _) => {
-                let info = world.enum_info(id);
-                (info.module, info.name_span)
-            }
-            CallTarget::Requirement {
-                interface,
-                requirement,
-                ..
-            } => {
-                let info = world.interface_info(interface);
-                (
-                    info.module,
-                    info.requirements[requirement as usize].name_span,
-                )
-            }
-            CallTarget::Builtin(_) | CallTarget::Value => return Ok(None),
-        };
-        self.openable(module, span)
-    }
-
     pub(super) fn definition_at(
         &mut self,
         index: usize,
@@ -384,5 +353,36 @@ impl<'session> Projection<'session, '_> {
             return Ok(None);
         };
         self.fn_definition(id).map(Some)
+    }
+
+    fn target_location(&mut self, target: CallTarget) -> Result<Option<Location>, CompilerError> {
+        let world = &self.view.checked.world;
+        let (module, span) = match target {
+            CallTarget::Fn(id) => {
+                let info = world.fn_info(id);
+                (info.module, info.name_span)
+            }
+            CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
+                let info = world.struct_info(id);
+                (info.module, info.name_span)
+            }
+            CallTarget::Variant(id, _) => {
+                let info = world.enum_info(id);
+                (info.module, info.name_span)
+            }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => {
+                let info = world.interface_info(interface);
+                (
+                    info.module,
+                    info.requirements[requirement as usize].name_span,
+                )
+            }
+            CallTarget::Builtin(_) | CallTarget::Value => return Ok(None),
+        };
+        self.openable(module, span)
     }
 }

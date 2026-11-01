@@ -218,17 +218,6 @@ fn path_part_is(
     Ok(part == expected)
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn push_lexically_normal(output: &mut PathBuf, path: &Path) {
-    for component in path.components() {
-        if component == std::path::Component::ParentDir {
-            output.pop();
-        } else {
-            output.push(component);
-        }
-    }
-}
-
 fn new_path(
     request: &CompilerRequest,
     bytes: usize,
@@ -250,6 +239,17 @@ fn joined_bytes(
         .checked_add(right.len())
         .and_then(|bytes| bytes.checked_add(1))
         .ok_or_else(|| overflow(request))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn push_lexically_normal(output: &mut PathBuf, path: &Path) {
+    for component in path.components() {
+        if component == std::path::Component::ParentDir {
+            output.pop();
+        } else {
+            output.push(component);
+        }
+    }
 }
 
 fn prepare_path(request: &CompilerRequest, capacity: usize) -> Result<PathBuf, CompilerError> {

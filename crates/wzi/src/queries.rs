@@ -699,11 +699,6 @@ impl<'programs> WorkspaceView<'programs> {
         (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
     }
 
-    #[cfg(test)]
-    fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
-        self.get(self.find(file)?)
-    }
-
     pub(super) fn session_of_with_request(
         self,
         request: &CompilerRequest,
@@ -764,13 +759,6 @@ impl<'programs> WorkspaceView<'programs> {
         }
     }
 
-    #[cfg(test)]
-    fn find(self, file: &str) -> Option<usize> {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        self.find_with_request(&request, file)
-            .expect("an unlimited lookup succeeds")
-    }
-
     fn find_with_request(
         self,
         request: &CompilerRequest,
@@ -792,6 +780,18 @@ impl<'programs> WorkspaceView<'programs> {
         }
         request.poll()?;
         Ok(None)
+    }
+
+    #[cfg(test)]
+    fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
+        self.get(self.find(file)?)
+    }
+
+    #[cfg(test)]
+    fn find(self, file: &str) -> Option<usize> {
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
+        self.find_with_request(&request, file)
+            .expect("an unlimited lookup succeeds")
     }
 }
 

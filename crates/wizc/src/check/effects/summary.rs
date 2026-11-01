@@ -1,7 +1,6 @@
 mod facets;
 mod ordered;
 
-use facets::FacetSet;
 pub(in crate::check) use ordered::OrderedSet;
 
 use crate::check::definitions::rebind::Rebinding;
@@ -10,6 +9,7 @@ use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Produ
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
+use facets::FacetSet;
 use ordered::{origin_compare, scalar_compare};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

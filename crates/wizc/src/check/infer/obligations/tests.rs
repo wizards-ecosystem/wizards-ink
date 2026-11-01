@@ -14,45 +14,6 @@ use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
 use crate::diagnostics::Applicability;
 
-impl Checker<'_> {
-    pub(in crate::check::infer) fn push_obligation(
-        &mut self,
-        ty: Ty,
-        span: Span,
-        requirement: Demand,
-    ) -> CheckResult<()> {
-        match requirement {
-            Demand::Discarded => self.push_discarded_obligation(ty, span),
-            Demand::Interpolation(format) => self.push_interpolation_obligation(ty, span, format),
-            Demand::MapKey => self.push_map_key_obligation(ty, span),
-            Demand::SetElement => self.push_set_element_obligation(ty, span),
-            Demand::Bound { wanted, why } => self.push_bound_obligation(ty, span, wanted, &why),
-            Demand::Interface { interface, why } => self.obligations.push_interface(
-                ty,
-                span,
-                interface,
-                &why,
-                self.budget,
-                &mut self.resources.obligations,
-            ),
-            Demand::Operator(operator) => self.obligations.push_operator(
-                ty,
-                span,
-                operator,
-                self.budget,
-                &mut self.resources.obligations,
-            ),
-            Demand::Unreached(message) => self.obligations.push_unreached(
-                ty,
-                span,
-                &message,
-                self.budget,
-                &mut self.resources.obligations,
-            ),
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AdmissionBoundary {
     Admission(usize),
@@ -126,6 +87,45 @@ impl Budget for AdmissionBudget {
         self.admissions.borrow_mut().push(work);
         let admission = self.admissions.borrow().len();
         self.stop_at(AdmissionBoundary::Admission(admission))
+    }
+}
+
+impl Checker<'_> {
+    pub(in crate::check::infer) fn push_obligation(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        requirement: Demand,
+    ) -> CheckResult<()> {
+        match requirement {
+            Demand::Discarded => self.push_discarded_obligation(ty, span),
+            Demand::Interpolation(format) => self.push_interpolation_obligation(ty, span, format),
+            Demand::MapKey => self.push_map_key_obligation(ty, span),
+            Demand::SetElement => self.push_set_element_obligation(ty, span),
+            Demand::Bound { wanted, why } => self.push_bound_obligation(ty, span, wanted, &why),
+            Demand::Interface { interface, why } => self.obligations.push_interface(
+                ty,
+                span,
+                interface,
+                &why,
+                self.budget,
+                &mut self.resources.obligations,
+            ),
+            Demand::Operator(operator) => self.obligations.push_operator(
+                ty,
+                span,
+                operator,
+                self.budget,
+                &mut self.resources.obligations,
+            ),
+            Demand::Unreached(message) => self.obligations.push_unreached(
+                ty,
+                span,
+                &message,
+                self.budget,
+                &mut self.resources.obligations,
+            ),
+        }
     }
 }
 

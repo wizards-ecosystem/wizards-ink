@@ -419,39 +419,6 @@ fn schedule_block(
     Ok(())
 }
 
-// A target's place spine is written, never owned, so it takes no temp.
-fn schedule_assign_target(
-    budget: &dyn Budget,
-    ast: &ast::Module,
-    target: ExprId,
-    pending: &mut Pending<ExprId>,
-) -> Result<()> {
-    if matches!(ast.expr(target).kind, ExprKind::Name(_)) {
-        return Ok(());
-    }
-    let mut spine = Pending::new(budget)?;
-    spine.push(budget, || target)?;
-    while let Some(place) = spine.pop(budget)? {
-        budget.work(1)?;
-        match &ast.expr(place).kind {
-            ExprKind::Name(_) => {}
-            ExprKind::Field { base, .. } => spine.push(budget, || *base)?,
-            ExprKind::Index { base, index } => {
-                pending.push(budget, || *index)?;
-                spine.push(budget, || *base)?;
-            }
-            ExprKind::Tuple(items) => {
-                for item in items {
-                    budget.work(1)?;
-                    spine.push(budget, || *item)?;
-                }
-            }
-            _ => pending.push(budget, || place)?,
-        }
-    }
-    spine.finish(budget)
-}
-
 fn schedule_statement(
     budget: &dyn Budget,
     ast: &ast::Module,
@@ -491,4 +458,37 @@ fn schedule_statement(
         }
     }
     Ok(())
+}
+
+// A target's place spine is written, never owned, so it takes no temp.
+fn schedule_assign_target(
+    budget: &dyn Budget,
+    ast: &ast::Module,
+    target: ExprId,
+    pending: &mut Pending<ExprId>,
+) -> Result<()> {
+    if matches!(ast.expr(target).kind, ExprKind::Name(_)) {
+        return Ok(());
+    }
+    let mut spine = Pending::new(budget)?;
+    spine.push(budget, || target)?;
+    while let Some(place) = spine.pop(budget)? {
+        budget.work(1)?;
+        match &ast.expr(place).kind {
+            ExprKind::Name(_) => {}
+            ExprKind::Field { base, .. } => spine.push(budget, || *base)?,
+            ExprKind::Index { base, index } => {
+                pending.push(budget, || *index)?;
+                spine.push(budget, || *base)?;
+            }
+            ExprKind::Tuple(items) => {
+                for item in items {
+                    budget.work(1)?;
+                    spine.push(budget, || *item)?;
+                }
+            }
+            _ => pending.push(budget, || place)?,
+        }
+    }
+    spine.finish(budget)
 }

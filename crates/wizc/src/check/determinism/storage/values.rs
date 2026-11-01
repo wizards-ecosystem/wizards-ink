@@ -477,25 +477,6 @@ impl<'paths> Workspace<'paths> {
         )?)
     }
 
-    fn push_built_known(
-        &mut self,
-        budget: &dyn Budget,
-        value: &mut ValueBuild,
-        channel: KnownChannel,
-    ) -> Result<(), CompilerError> {
-        let extends = extends_sorted_tail(
-            budget,
-            value.known,
-            &self.known_channels.values,
-            channel,
-            |previous, channel| self.known_cmp(budget, previous, channel),
-        )?;
-        if !extends {
-            return Ok(());
-        }
-        self.append_built_known(budget, value, channel)
-    }
-
     /// Whether `value` holds a channel allocated under the call `context`.
     pub(in crate::check::determinism) fn value_fresh_in(
         &self,
@@ -536,6 +517,25 @@ impl<'paths> Workspace<'paths> {
             }
         }
         Ok(())
+    }
+
+    fn push_built_known(
+        &mut self,
+        budget: &dyn Budget,
+        value: &mut ValueBuild,
+        channel: KnownChannel,
+    ) -> Result<(), CompilerError> {
+        let extends = extends_sorted_tail(
+            budget,
+            value.known,
+            &self.known_channels.values,
+            channel,
+            |previous, channel| self.known_cmp(budget, previous, channel),
+        )?;
+        if !extends {
+            return Ok(());
+        }
+        self.append_built_known(budget, value, channel)
     }
 
     fn known_slice(&self, segment: Segment) -> &[KnownChannel] {

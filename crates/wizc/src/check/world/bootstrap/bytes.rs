@@ -2,11 +2,10 @@ use crate::bytes::{ENCODED, Operation, orders};
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
-use crate::numeric::{IntKind, Target};
-
 use crate::check::world::materialize::{
     WorldProducer, leaf, nominal, push, signature, tuple, unary,
 };
+use crate::numeric::{IntKind, Target};
 
 use super::{OPTION, RESULT, UTF8_ERROR};
 

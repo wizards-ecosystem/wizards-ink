@@ -85,6 +85,15 @@ pub(super) enum PreparedBegin {
     },
 }
 
+pub(in crate::db) struct Ledger {
+    control: CompilerControl,
+    pub(super) roles: HashMap<RoleHandle, RoleEntry>,
+    pub(super) roles_capacity: u64,
+    pub(super) entries: Vec<Entry>,
+    pub(super) entries_capacity: u64,
+    brand: Arc<()>,
+}
+
 impl Ledger {
     pub(in crate::db) fn new(control: CompilerControl) -> Self {
         Self {
@@ -546,6 +555,23 @@ impl Ledger {
     }
 }
 
+pub(in crate::db) struct PhaseAccount {
+    pub(super) brand: Arc<()>,
+    pub(super) index: usize,
+}
+
+pub(super) struct RoleEntry {
+    pub(super) phases: HashMap<PhaseKey, usize>,
+    pub(super) capacity: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Entry {
+    pub(super) charged: CompilerUsage,
+    pub(super) completed: Option<Arc<CompletedPhase>>,
+    pub(super) begun: bool,
+}
+
 fn prepare_entries(
     budget: &dyn Budget,
     plan: &GraphPlan<'_>,
@@ -586,30 +612,4 @@ fn prepare_entries(
         records,
         record_len,
     })
-}
-
-pub(in crate::db) struct Ledger {
-    control: CompilerControl,
-    pub(super) roles: HashMap<RoleHandle, RoleEntry>,
-    pub(super) roles_capacity: u64,
-    pub(super) entries: Vec<Entry>,
-    pub(super) entries_capacity: u64,
-    brand: Arc<()>,
-}
-
-pub(in crate::db) struct PhaseAccount {
-    pub(super) brand: Arc<()>,
-    pub(super) index: usize,
-}
-
-pub(super) struct RoleEntry {
-    pub(super) phases: HashMap<PhaseKey, usize>,
-    pub(super) capacity: u64,
-}
-
-#[derive(Default)]
-pub(super) struct Entry {
-    pub(super) charged: CompilerUsage,
-    pub(super) completed: Option<Arc<CompletedPhase>>,
-    pub(super) begun: bool,
 }

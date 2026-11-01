@@ -233,22 +233,6 @@ pub(super) fn prepare_legacy_tool_response<T: serde::Serialize + ?Sized>(
     }
 }
 
-fn prepare_legacy_object_response<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    id: &Value,
-    value: &T,
-) -> Result<String, QueryError> {
-    prepare_tool_reply(
-        request,
-        id,
-        ToolResult {
-            content: text_content(PrettyJson(value)),
-            failed: false,
-            structured_content: value,
-        },
-    )
-}
-
 pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,
@@ -418,6 +402,28 @@ fn prepare_modern_tool_error(
     )
 }
 
+fn serializes_as_object<T: serde::Serialize + ?Sized>(value: &T) -> bool {
+    let mut first = FirstByte(None);
+    let _ = serde_json::to_writer(&mut first, value);
+    first.0 == Some(b'{')
+}
+
+fn prepare_legacy_object_response<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    id: &Value,
+    value: &T,
+) -> Result<String, QueryError> {
+    prepare_tool_reply(
+        request,
+        id,
+        ToolResult {
+            content: text_content(PrettyJson(value)),
+            failed: false,
+            structured_content: value,
+        },
+    )
+}
+
 fn prepare_tool_reply<R: serde::Serialize>(
     request: &CompilerRequest,
     id: &Value,
@@ -431,12 +437,6 @@ fn prepare_tool_reply<R: serde::Serialize>(
             result,
         },
     )?)
-}
-
-fn serializes_as_object<T: serde::Serialize + ?Sized>(value: &T) -> bool {
-    let mut first = FirstByte(None);
-    let _ = serde_json::to_writer(&mut first, value);
-    first.0 == Some(b'{')
 }
 
 fn text_content<T>(text: T) -> [TextContent<T>; 1] {

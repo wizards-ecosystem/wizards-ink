@@ -161,6 +161,14 @@ pub(super) enum SchedulerTaskHandle {
 }
 
 impl SchedulerTaskHandle {
+    pub(super) fn is_unique(&self) -> bool {
+        match self {
+            Self::Heap(handle) => handle.is_unique(),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.is_unique(),
+        }
+    }
+
     fn set_running(&self, key: TaskKey) {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(key),
@@ -212,14 +220,6 @@ impl SchedulerTaskHandle {
             Self::Compact(handle) => {
                 matches!(handle.status(), crate::native::NativeTaskStatus::Done(_))
             }
-        }
-    }
-
-    pub(super) fn is_unique(&self) -> bool {
-        match self {
-            Self::Heap(handle) => handle.is_unique(),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.is_unique(),
         }
     }
 }

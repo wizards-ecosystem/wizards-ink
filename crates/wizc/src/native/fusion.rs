@@ -234,15 +234,15 @@ pub(super) fn fused_struct_projects(
     (fused, skipped)
 }
 
+fn unary_construction(op: Op) -> Option<AggregateConstruction> {
+    call_construction(op).filter(|construction| construction.fields == 1)
+}
+
 fn all_distinct(registers: &[Reg]) -> bool {
     registers
         .iter()
         .enumerate()
         .all(|(at, reg)| !registers[..at].contains(reg))
-}
-
-fn unary_construction(op: Op) -> Option<AggregateConstruction> {
-    call_construction(op).filter(|construction| construction.fields == 1)
 }
 
 fn run_can_fuse(run: FusionRun<'_>, covered: &[bool], pc: usize) -> bool {

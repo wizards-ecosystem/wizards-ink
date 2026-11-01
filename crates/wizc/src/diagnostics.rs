@@ -838,39 +838,6 @@ fn push_repeated(
     budget.poll()
 }
 
-fn push_carets(
-    budget: &dyn Budget,
-    output: &mut CompilerAnswer<'_>,
-    under: &str,
-) -> Result<(), CompilerError> {
-    let visible = under
-        .chars()
-        .any(|character| character != '\t' && character_columns(character) != 0);
-    if visible {
-        push_columns(budget, output, under, "^")?;
-    } else {
-        budget.work(1)?;
-        output.push_str("^")?;
-    }
-    budget.poll()
-}
-
-fn push_columns(
-    budget: &dyn Budget,
-    output: &mut CompilerAnswer<'_>,
-    text: &str,
-    mark: &'static str,
-) -> Result<(), CompilerError> {
-    for character in text.chars() {
-        let cell = if character == '\t' { "\t" } else { mark };
-        for _ in 0..character_columns(character) {
-            budget.work(1)?;
-            output.push_str(cell)?;
-        }
-    }
-    Ok(())
-}
-
 fn push_decimal(
     budget: &dyn Budget,
     output: &mut CompilerAnswer<'_>,
@@ -985,12 +952,37 @@ fn charge_visible_walk(budget: &dyn Budget, text: &str) -> Result<(), CompilerEr
     budget.poll()
 }
 
-fn character_columns(character: char) -> usize {
-    match character {
-        '\t' => 1,
-        control if control.is_control() => 8,
-        _ => unicode_width::UnicodeWidthChar::width(character).unwrap_or(0),
+fn push_columns(
+    budget: &dyn Budget,
+    output: &mut CompilerAnswer<'_>,
+    text: &str,
+    mark: &'static str,
+) -> Result<(), CompilerError> {
+    for character in text.chars() {
+        let cell = if character == '\t' { "\t" } else { mark };
+        for _ in 0..character_columns(character) {
+            budget.work(1)?;
+            output.push_str(cell)?;
+        }
     }
+    Ok(())
+}
+
+fn push_carets(
+    budget: &dyn Budget,
+    output: &mut CompilerAnswer<'_>,
+    under: &str,
+) -> Result<(), CompilerError> {
+    let visible = under
+        .chars()
+        .any(|character| character != '\t' && character_columns(character) != 0);
+    if visible {
+        push_columns(budget, output, under, "^")?;
+    } else {
+        budget.work(1)?;
+        output.push_str("^")?;
+    }
+    budget.poll()
 }
 
 fn retire_diagnostic_fields(
@@ -1018,6 +1010,14 @@ fn retire_diagnostic_fields(
             )
         },
     )
+}
+
+fn character_columns(character: char) -> usize {
+    match character {
+        '\t' => 1,
+        control if control.is_control() => 8,
+        _ => unicode_width::UnicodeWidthChar::width(character).unwrap_or(0),
+    }
 }
 
 #[cfg(test)]

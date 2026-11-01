@@ -249,6 +249,81 @@ impl<'session, 'request> Projection<'session, 'request> {
     }
 }
 
+impl Projection<'_, '_> {
+    pub(in crate::api) fn locate(
+        &mut self,
+        index: usize,
+        span: Span,
+    ) -> Result<Location, CompilerError> {
+        let meter = self.request.control();
+        meter.work(1)?;
+        if span.start > span.end {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        }
+        let (start, end) = if let Some(indices) = self.view.indices {
+            let admitted = indices
+                .get(index)
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            self.admit_program()?;
+            let start = admitted
+                .positions
+                .at(meter, span.start, Columns::Scalar)?
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            let end = admitted
+                .positions
+                .at(meter, span.end, Columns::Scalar)?
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            (start, end)
+        } else {
+            let slot = self.positions_slot(index)?;
+            let positions = &self.positions[slot].1;
+            let start = positions
+                .at(meter, span.start, Columns::Scalar)?
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+            let end = positions
+                .at(meter, span.end, Columns::Scalar)?
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+            (start, end)
+        };
+        admit_aggregate_owner(meter)?;
+        let file = copy_prepaid_text(meter, &self.view.modules[index].path)?;
+        meter.poll()?;
+        Ok(Location {
+            file,
+            span,
+            start,
+            end,
+        })
+    }
+
+    fn positions_slot(&mut self, index: usize) -> Result<usize, CompilerError> {
+        let meter = self.request.control();
+        for (slot, (module, _)) in self.positions.iter().enumerate() {
+            meter.work(1)?;
+            if *module == index {
+                return Ok(slot);
+            }
+        }
+        meter.work(1)?;
+        let source = self
+            .view
+            .modules
+            .get(index)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+            .source
+            .as_str();
+        let positions = Index::new(meter, source)?;
+        let slot = self.positions.len();
+        push_admitting_shell(
+            meter,
+            &mut self.positions,
+            &mut self.positions_capacity,
+            (index, positions),
+        )?;
+        Ok(slot)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DotReceiver<'ty> {
     pub(super) ty: &'ty Ty,
@@ -693,78 +768,3 @@ fn push_node<T>(
 
 #[cfg(test)]
 mod tests;
-
-impl Projection<'_, '_> {
-    pub(in crate::api) fn locate(
-        &mut self,
-        index: usize,
-        span: Span,
-    ) -> Result<Location, CompilerError> {
-        let meter = self.request.control();
-        meter.work(1)?;
-        if span.start > span.end {
-            return Err(meter.stop_error(CompilerError::Invalidated));
-        }
-        let (start, end) = if let Some(indices) = self.view.indices {
-            let admitted = indices
-                .get(index)
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            self.admit_program()?;
-            let start = admitted
-                .positions
-                .at(meter, span.start, Columns::Scalar)?
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            let end = admitted
-                .positions
-                .at(meter, span.end, Columns::Scalar)?
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            (start, end)
-        } else {
-            let slot = self.positions_slot(index)?;
-            let positions = &self.positions[slot].1;
-            let start = positions
-                .at(meter, span.start, Columns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            let end = positions
-                .at(meter, span.end, Columns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            (start, end)
-        };
-        admit_aggregate_owner(meter)?;
-        let file = copy_prepaid_text(meter, &self.view.modules[index].path)?;
-        meter.poll()?;
-        Ok(Location {
-            file,
-            span,
-            start,
-            end,
-        })
-    }
-
-    fn positions_slot(&mut self, index: usize) -> Result<usize, CompilerError> {
-        let meter = self.request.control();
-        for (slot, (module, _)) in self.positions.iter().enumerate() {
-            meter.work(1)?;
-            if *module == index {
-                return Ok(slot);
-            }
-        }
-        meter.work(1)?;
-        let source = self
-            .view
-            .modules
-            .get(index)
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
-            .source
-            .as_str();
-        let positions = Index::new(meter, source)?;
-        let slot = self.positions.len();
-        push_admitting_shell(
-            meter,
-            &mut self.positions,
-            &mut self.positions_capacity,
-            (index, positions),
-        )?;
-        Ok(slot)
-    }
-}

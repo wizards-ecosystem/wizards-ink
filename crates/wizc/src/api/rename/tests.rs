@@ -5,7 +5,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::api::RetireWithRequest;
 use crate::api::retirement::charge_collection_retirement_walk;
-
 use crate::ast;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};

@@ -45,17 +45,6 @@ impl<'input> Walk<'input> {
         })
     }
 
-    #[cfg(test)]
-    fn run_empty(
-        checker: &mut Checker<'input>,
-        enter: impl FnOnce(&mut Self) -> CheckResult<()>,
-    ) -> CheckResult<()> {
-        Self::run_with(checker, enter, |walk| {
-            assert!(walk.values.is_empty());
-            Ok(())
-        })
-    }
-
     pub(super) fn infer(&mut self, expr: ExprId, expected: Option<Ty>) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let potential_events = checker.probes.potential_events();
@@ -74,32 +63,6 @@ impl<'input> Walk<'input> {
             checker.span_hint = span;
             walk.publish_next(finish);
             walk.expression(checker, expr, expected)
-        })
-    }
-
-    fn argument(
-        &mut self,
-        expr: ExprId,
-        expected: Option<Ty>,
-        nonescaping: bool,
-    ) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            if matches!(checker.ast.expr(expr).kind, ExprKind::Closure { .. }) {
-                let potential_events = checker.probes.potential_events();
-                let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
-                walk.next(move |checker, walk| {
-                    let ty = checker.share_type(walk.take()?)?;
-                    let span = checker.ast.expr(expr).span;
-                    if let Some(expected) = finish_expected {
-                        checker.flow_into(expr, &ty, &expected, span, "this closure")?;
-                    }
-                    Self::record(checker, expr, span, &ty, potential_events)?;
-                    walk.result(ty)
-                })?;
-                walk.closure(expr, expected, !nonescaping)
-            } else {
-                walk.infer(expr, expected)
-            }
         })
     }
 
@@ -217,6 +180,43 @@ impl<'input> Walk<'input> {
             "prepared inference action slot"
         );
         self.pending.push(action);
+    }
+
+    #[cfg(test)]
+    fn run_empty(
+        checker: &mut Checker<'input>,
+        enter: impl FnOnce(&mut Self) -> CheckResult<()>,
+    ) -> CheckResult<()> {
+        Self::run_with(checker, enter, |walk| {
+            assert!(walk.values.is_empty());
+            Ok(())
+        })
+    }
+
+    fn argument(
+        &mut self,
+        expr: ExprId,
+        expected: Option<Ty>,
+        nonescaping: bool,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            if matches!(checker.ast.expr(expr).kind, ExprKind::Closure { .. }) {
+                let potential_events = checker.probes.potential_events();
+                let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
+                walk.next(move |checker, walk| {
+                    let ty = checker.share_type(walk.take()?)?;
+                    let span = checker.ast.expr(expr).span;
+                    if let Some(expected) = finish_expected {
+                        checker.flow_into(expr, &ty, &expected, span, "this closure")?;
+                    }
+                    Self::record(checker, expr, span, &ty, potential_events)?;
+                    walk.result(ty)
+                })?;
+                walk.closure(expr, expected, !nonescaping)
+            } else {
+                walk.infer(expr, expected)
+            }
+        })
     }
 
     fn take_many(&mut self, start: usize) -> CheckResult<Vec<Ty>> {

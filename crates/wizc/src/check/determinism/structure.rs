@@ -104,6 +104,27 @@ impl Checker<'_, '_> {
         Ok(())
     }
 
+    fn indexed_place_path(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        index: ExprId,
+        path: PathId,
+        value: &mut ValueId,
+    ) -> Result<Option<PathId>, CompilerError> {
+        self.budget.lookup(4)?;
+        match self.tables(module).index_kind.get(&expr) {
+            Some(IndexKind::ListIndex | IndexKind::MapKey) => {
+                let key = self.index_key(module, index);
+                self.workspace
+                    .path_prepend(self.budget, Projection::Element(key), path)
+                    .map(Some)
+            }
+            Some(IndexKind::ListSlice) => self.sliced_place_path(path, value),
+            None => Ok(None),
+        }
+    }
+
     fn bind_pattern_slots(
         &mut self,
         module: ModuleId,
@@ -147,25 +168,23 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn indexed_place_path(
+    fn sliced_place_path(
         &mut self,
-        module: ModuleId,
-        expr: ExprId,
-        index: ExprId,
-        path: PathId,
+        mut path: PathId,
         value: &mut ValueId,
     ) -> Result<Option<PathId>, CompilerError> {
-        self.budget.lookup(4)?;
-        match self.tables(module).index_kind.get(&expr) {
-            Some(IndexKind::ListIndex | IndexKind::MapKey) => {
-                let key = self.index_key(module, index);
-                self.workspace
-                    .path_prepend(self.budget, Projection::Element(key), path)
-                    .map(Some)
+        match self.workspace.path_first(path) {
+            Some(Projection::Element(_)) => path = self.workspace.path_tail(path),
+            None => {
+                *value =
+                    self.workspace
+                        .value_projected(self.budget, *value, Projection::ANY_ELEMENT)?;
             }
-            Some(IndexKind::ListSlice) => self.sliced_place_path(path, value),
-            None => Ok(None),
+            _ => return Ok(None),
         }
+        self.workspace
+            .path_prepend(self.budget, Projection::ANY_ELEMENT, path)
+            .map(Some)
     }
 
     fn push_pattern_parts(
@@ -207,25 +226,6 @@ impl Checker<'_, '_> {
             _ => {}
         }
         Ok(())
-    }
-
-    fn sliced_place_path(
-        &mut self,
-        mut path: PathId,
-        value: &mut ValueId,
-    ) -> Result<Option<PathId>, CompilerError> {
-        match self.workspace.path_first(path) {
-            Some(Projection::Element(_)) => path = self.workspace.path_tail(path),
-            None => {
-                *value =
-                    self.workspace
-                        .value_projected(self.budget, *value, Projection::ANY_ELEMENT)?;
-            }
-            _ => return Ok(None),
-        }
-        self.workspace
-            .path_prepend(self.budget, Projection::ANY_ELEMENT, path)
-            .map(Some)
     }
 
     fn push_path_pattern_parts(
@@ -387,28 +387,6 @@ pub(super) fn bind_type_arg<'template>(
     pending.finish(budget, result)
 }
 
-fn param_listed(budget: &dyn Budget, params: &[u32], index: u32) -> Result<bool, CompilerError> {
-    for param in params {
-        budget.work(1)?;
-        if *param == index {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn push_types_reversed<'ty>(
-    budget: &dyn Budget,
-    pending: &mut Stack<&'ty Ty>,
-    types: &'ty [Ty],
-) -> Result<(), CompilerError> {
-    for ty in types.iter().rev() {
-        budget.work(1)?;
-        pending.push(budget, ty)?;
-    }
-    Ok(())
-}
-
 pub(super) fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, CompilerError> {
     let mut pending = Stack::new(budget)?;
     if let Err(error) = pending.push(budget, (left, right)) {
@@ -464,6 +442,28 @@ pub(super) fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<boo
         Ok(true)
     })();
     pending.finish(budget, result)
+}
+
+fn param_listed(budget: &dyn Budget, params: &[u32], index: u32) -> Result<bool, CompilerError> {
+    for param in params {
+        budget.work(1)?;
+        if *param == index {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn push_types_reversed<'ty>(
+    budget: &dyn Budget,
+    pending: &mut Stack<&'ty Ty>,
+    types: &'ty [Ty],
+) -> Result<(), CompilerError> {
+    for ty in types.iter().rev() {
+        budget.work(1)?;
+        pending.push(budget, ty)?;
+    }
+    Ok(())
 }
 
 fn push_type_pairs<'ty>(

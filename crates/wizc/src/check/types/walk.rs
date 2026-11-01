@@ -121,10 +121,6 @@ pub(super) fn copy<M: Producer>(ty: &Ty, meter: &M) -> Result<Ty, M::Error> {
     rebuild_with(ty, meter, |ty| Ok(Rewrite::Descend(ty)))
 }
 
-pub(super) fn copy_prepaid<M: Producer>(ty: &Ty, meter: &M) -> Result<PrepaidTy, M::Error> {
-    rebuild_prepaid(ty, meter, |ty| Ok(Rewrite::Descend(ty)))
-}
-
 pub(super) fn instantiate<M: Producer>(ty: &Ty, args: &[Ty], meter: &M) -> Result<Ty, M::Error> {
     rebuild_with(ty, meter, |ty| match ty {
         Ty::Param(index) => {
@@ -141,6 +137,10 @@ pub(super) fn instantiate<M: Producer>(ty: &Ty, args: &[Ty], meter: &M) -> Resul
     })
 }
 
+pub(super) fn copy_prepaid<M: Producer>(ty: &Ty, meter: &M) -> Result<PrepaidTy, M::Error> {
+    rebuild_prepaid(ty, meter, |ty| Ok(Rewrite::Descend(ty)))
+}
+
 pub(super) fn rebuild_with<'ty, M: Producer>(
     ty: &'ty Ty,
     meter: &M,
@@ -149,14 +149,6 @@ pub(super) fn rebuild_with<'ty, M: Producer>(
     let value = rebuild_prepaid(ty, meter, rewrite)?;
     meter.poll()?;
     Ok(value.transfer())
-}
-
-fn rebuild_prepaid<'ty, M: Producer>(
-    ty: &'ty Ty,
-    meter: &M,
-    rewrite: impl FnMut(&'ty Ty) -> Result<Rewrite<'ty>, M::Error>,
-) -> Result<PrepaidTy, M::Error> {
-    rebuild_nominals(ty, meter, rewrite, Ok, Ok, copy_row, Ok)
 }
 
 /// The same row, which a rebuilt function type carries over.
@@ -424,6 +416,14 @@ pub(super) fn retirement_work_with<M: Producer>(ty: &Ty, meter: &M) -> Result<us
         Ok(work)
     })();
     pending.finish(meter, result)
+}
+
+fn rebuild_prepaid<'ty, M: Producer>(
+    ty: &'ty Ty,
+    meter: &M,
+    rewrite: impl FnMut(&'ty Ty) -> Result<Rewrite<'ty>, M::Error>,
+) -> Result<PrepaidTy, M::Error> {
+    rebuild_nominals(ty, meter, rewrite, Ok, Ok, copy_row, Ok)
 }
 
 fn prepaid_leaf<M: Producer>(ty: &Ty, meter: &M) -> Result<Option<PrepaidTy>, M::Error> {

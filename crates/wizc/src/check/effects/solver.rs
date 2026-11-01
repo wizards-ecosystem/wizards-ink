@@ -298,6 +298,11 @@ pub(in crate::check) fn check(
     Ok(analysis)
 }
 
+pub(super) fn retire_effects(budget: &dyn Budget, effects: FnEffects) -> Result<(), CompilerError> {
+    budget.work(effects.retirement_work_in(budget)?)?;
+    Ok(())
+}
+
 fn component_is_reusable(
     budget: &dyn Budget,
     group: &[usize],
@@ -895,11 +900,6 @@ fn copy_dependencies(
     }
     budget.poll()?;
     Ok(output)
-}
-
-pub(super) fn retire_effects(budget: &dyn Budget, effects: FnEffects) -> Result<(), CompilerError> {
-    budget.work(effects.retirement_work_in(budget)?)?;
-    Ok(())
 }
 
 fn walk_test(

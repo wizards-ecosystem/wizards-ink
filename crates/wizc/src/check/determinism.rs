@@ -90,13 +90,6 @@ enum TaskOwner {
     },
 }
 
-/// The part of a loop that repeats, and the call it runs in.
-#[derive(Clone, Copy, Debug)]
-struct LoopAt {
-    body: Site,
-    context: ContextId,
-}
-
 impl TaskOwner {
     fn same_role(self, other: Self) -> bool {
         match (self, other) {
@@ -117,6 +110,13 @@ impl TaskOwner {
             _ => false,
         }
     }
+}
+
+/// The part of a loop that repeats, and the call it runs in.
+#[derive(Clone, Copy, Debug)]
+struct LoopAt {
+    body: Site,
+    context: ContextId,
 }
 
 #[derive(Clone, Copy)]

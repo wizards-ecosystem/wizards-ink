@@ -749,6 +749,31 @@ pub(super) fn finish_member_access<T>(
     finish_owned(budget, access, result, retire_member_access)
 }
 
+pub(super) fn innermost_binding<'tables>(
+    budget: &dyn Budget,
+    bindings: &'tables [Binding],
+    name: &str,
+    at: u32,
+    declared: Option<Span>,
+) -> Result<Option<&'tables Binding>, CompilerError> {
+    let mut best: Option<(&Binding, (u32, u32))> = None;
+    for binding in bindings {
+        budget.work(1)?;
+        if !text_eq(budget, &binding.name, name)?
+            || binding.over.start > at
+            || at > binding.over.end
+            || binding.visible_from > at && declared != Some(binding.declaration)
+        {
+            continue;
+        }
+        let key = (binding.over.len(), u32::MAX - binding.declaration.start);
+        if best.is_none_or(|(_, best_key)| key < best_key) {
+            best = Some((binding, key));
+        }
+    }
+    Ok(best.map(|(binding, _)| binding))
+}
+
 fn enclosed_by_closure(
     meter: &CompilerControl,
     module: &ast::Module,
@@ -1010,38 +1035,13 @@ fn retire_member_access(budget: &dyn Budget, access: &MemberAccess) -> Result<()
     budget.poll()
 }
 
-pub(super) fn innermost_binding<'tables>(
-    budget: &dyn Budget,
-    bindings: &'tables [Binding],
-    name: &str,
-    at: u32,
-    declared: Option<Span>,
-) -> Result<Option<&'tables Binding>, CompilerError> {
-    let mut best: Option<(&Binding, (u32, u32))> = None;
-    for binding in bindings {
-        budget.work(1)?;
-        if !text_eq(budget, &binding.name, name)?
-            || binding.over.start > at
-            || at > binding.over.end
-            || binding.visible_from > at && declared != Some(binding.declaration)
-        {
-            continue;
-        }
-        let key = (binding.over.len(), u32::MAX - binding.declaration.start);
-        if best.is_none_or(|(_, best_key)| key < best_key) {
-            best = Some((binding, key));
-        }
-    }
-    Ok(best.map(|(binding, _)| binding))
-}
-
-fn is_member_operator(kind: TokenKind) -> bool {
-    matches!(kind, TokenKind::Dot | TokenKind::QuestionDot)
-}
-
 fn member_trivia(kind: TokenKind) -> bool {
     matches!(
         kind,
         TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment | TokenKind::DocComment
     )
+}
+
+fn is_member_operator(kind: TokenKind) -> bool {
+    matches!(kind, TokenKind::Dot | TokenKind::QuestionDot)
 }

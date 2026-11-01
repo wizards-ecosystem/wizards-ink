@@ -80,31 +80,6 @@ pub(in crate::check) struct ModuleCoordinates {
 }
 
 impl ModuleCoordinates {
-    fn owner_at(&self, budget: &dyn Budget, span: Span) -> Result<usize, CompilerError> {
-        let (mut low, mut high) = (1, self.owners.len());
-        while low < high {
-            budget.lookup(8)?;
-            let middle = low + (high - low) / 2;
-            if self.owners[middle].span.start <= span.start {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        if low > 1 {
-            let index = low - 1;
-            if span.end <= self.owners[index].span.end {
-                return Ok(index);
-            }
-        }
-        budget.lookup(1)?;
-        if span.end <= self.owners[0].span.end {
-            Ok(0)
-        } else {
-            Err(budget.stop_error(CompilerError::Invalidated))
-        }
-    }
-
     pub(super) fn expression(
         &self,
         budget: &dyn Budget,
@@ -141,6 +116,31 @@ impl ModuleCoordinates {
                 ordinal,
             })
             .copied())
+    }
+
+    fn owner_at(&self, budget: &dyn Budget, span: Span) -> Result<usize, CompilerError> {
+        let (mut low, mut high) = (1, self.owners.len());
+        while low < high {
+            budget.lookup(8)?;
+            let middle = low + (high - low) / 2;
+            if self.owners[middle].span.start <= span.start {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if low > 1 {
+            let index = low - 1;
+            if span.end <= self.owners[index].span.end {
+                return Ok(index);
+            }
+        }
+        budget.lookup(1)?;
+        if span.end <= self.owners[0].span.end {
+            Ok(0)
+        } else {
+            Err(budget.stop_error(CompilerError::Invalidated))
+        }
     }
 
     fn index_nodes(

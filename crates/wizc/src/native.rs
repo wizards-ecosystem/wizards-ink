@@ -316,17 +316,6 @@ pub enum NativeValue {
 }
 
 impl NativeValue {
-    fn kind(self) -> ScalarType {
-        match self {
-            Self::Int(_) => ScalarType::Int,
-            Self::Float(_) => ScalarType::Float,
-            Self::Fixed(value) => ScalarType::Fixed(value.kind()),
-            Self::Raw(value) => ScalarType::Raw(value.kind()),
-            Self::Bool(_) => ScalarType::Bool,
-            Self::Unit => ScalarType::Unit,
-        }
-    }
-
     pub(super) fn of_guest(value: &GuestValue) -> Option<Self> {
         Some(match value {
             GuestValue::Int(value) => Self::Int(*value),
@@ -347,6 +336,17 @@ impl NativeValue {
             Self::Raw(value) => GuestValue::Raw(value),
             Self::Bool(value) => GuestValue::Bool(value),
             Self::Unit => GuestValue::Unit,
+        }
+    }
+
+    fn kind(self) -> ScalarType {
+        match self {
+            Self::Int(_) => ScalarType::Int,
+            Self::Float(_) => ScalarType::Float,
+            Self::Fixed(value) => ScalarType::Fixed(value.kind()),
+            Self::Raw(value) => ScalarType::Raw(value.kind()),
+            Self::Bool(_) => ScalarType::Bool,
+            Self::Unit => ScalarType::Unit,
         }
     }
 
@@ -494,25 +494,6 @@ impl NativeProgram {
             })
     }
 
-    fn fresh_state(&self, body: BodyId, registers: u32) -> NativeState {
-        NativeState::new(
-            body,
-            registers,
-            Rc::clone(&self.closure_plans),
-            Rc::clone(&self.tree_schemas),
-            Rc::clone(&self.tree_schema_tags),
-            &self.tree_field_pool,
-        )
-    }
-
-    fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        if !compiled.closure_complete && !compiled.complete {
-            return Err(format!("body {} has no native closure lowering", body.0));
-        }
-        Ok(self.fresh_state(body, compiled.registers))
-    }
-
     pub(super) fn start_closure(
         &self,
         body: BodyId,
@@ -624,6 +605,35 @@ impl NativeProgram {
         result
     }
 
+    pub(super) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
+        let compiled = self.compiled(body)?;
+        count_transition(|count| count.region_starts += 1);
+        Ok(self.fresh_state(body, compiled.registers))
+    }
+
+    /// `observe` sees each body's generated function before Cranelift optimizes it.
+    fn compile_observed(
+        program: &Program,
+        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
+    ) -> Result<Self, String> {
+        Self::compile_bounded(program, observe, NATIVE_MAX_DIRECT_FRAME)
+    }
+
+    fn compiled(&self, body: BodyId) -> Result<&CompiledBody, String> {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| format!("body {} has no native lowering", body.0))
+    }
+
+    fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
+        let compiled = self.compiled(body)?;
+        if !compiled.closure_complete && !compiled.complete {
+            return Err(format!("body {} has no native closure lowering", body.0));
+        }
+        Ok(self.fresh_state(body, compiled.registers))
+    }
+
     fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
         if !compiled.complete {
@@ -659,25 +669,15 @@ impl NativeProgram {
         Ok(state)
     }
 
-    pub(super) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        count_transition(|count| count.region_starts += 1);
-        Ok(self.fresh_state(body, compiled.registers))
-    }
-
-    /// `observe` sees each body's generated function before Cranelift optimizes it.
-    fn compile_observed(
-        program: &Program,
-        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
-    ) -> Result<Self, String> {
-        Self::compile_bounded(program, observe, NATIVE_MAX_DIRECT_FRAME)
-    }
-
-    fn compiled(&self, body: BodyId) -> Result<&CompiledBody, String> {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| format!("body {} has no native lowering", body.0))
+    fn fresh_state(&self, body: BodyId, registers: u32) -> NativeState {
+        NativeState::new(
+            body,
+            registers,
+            Rc::clone(&self.closure_plans),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
+            &self.tree_field_pool,
+        )
     }
 
     fn compile_bounded(
@@ -836,6 +836,11 @@ struct DeclaredFunctions {
     functions: Vec<Option<FuncId>>,
     direct_functions: Vec<Option<FuncId>>,
     machine_stride: usize,
+}
+
+struct EntryDemands {
+    at_start: bool,
+    after_captures: bool,
 }
 
 impl ScalarType {
@@ -1273,11 +1278,6 @@ fn body_closure_plans<'program>(
             }
             _ => None,
         })
-}
-
-struct EntryDemands {
-    at_start: bool,
-    after_captures: bool,
 }
 
 fn body_entries(

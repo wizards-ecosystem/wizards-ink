@@ -113,6 +113,27 @@ pub(super) fn push<T: FixedRetirement + Retirement + Copy>(
     })
 }
 
+/// The id of the module at this position among the user's modules.
+pub(super) fn user_module_id(budget: &dyn Budget, index: usize) -> Result<ModuleId> {
+    index
+        .checked_add(STD_MODULES)
+        .and_then(|id| u32::try_from(id).ok())
+        .map(ModuleId)
+        .ok_or_else(|| budget.overflow_error())
+}
+
+/// The position of a module among `count` user modules, if it is one of them.
+pub(super) fn user_module_index(
+    budget: &dyn Budget,
+    module: ModuleId,
+    count: usize,
+) -> Result<Option<usize>> {
+    budget.work(1)?;
+    Ok((module.0 as usize)
+        .checked_sub(STD_MODULES)
+        .filter(|index| *index < count))
+}
+
 fn push_statement_children<'ast>(
     budget: &dyn Budget,
     pending: &mut TransferredVec<Node<'ast>>,
@@ -317,25 +338,4 @@ fn push_match_children(
         push(budget, pending, Node::Pat(arm.pat))?;
     }
     push(budget, pending, Node::Expr(scrutinee))
-}
-
-/// The id of the module at this position among the user's modules.
-pub(super) fn user_module_id(budget: &dyn Budget, index: usize) -> Result<ModuleId> {
-    index
-        .checked_add(STD_MODULES)
-        .and_then(|id| u32::try_from(id).ok())
-        .map(ModuleId)
-        .ok_or_else(|| budget.overflow_error())
-}
-
-/// The position of a module among `count` user modules, if it is one of them.
-pub(super) fn user_module_index(
-    budget: &dyn Budget,
-    module: ModuleId,
-    count: usize,
-) -> Result<Option<usize>> {
-    budget.work(1)?;
-    Ok((module.0 as usize)
-        .checked_sub(STD_MODULES)
-        .filter(|index| *index < count))
 }

@@ -214,13 +214,6 @@ impl EditedDocument<'_> {
 }
 
 impl Service {
-    #[cfg(test)]
-    fn change_buffer(&mut self, change: BufferChange<'_>) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        let changed = self.change_buffer_prepared_with_request(&request, change, || Ok(()));
-        super::publish_prepared_query(&request, changed)
-    }
-
     pub(super) fn change_buffer_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
@@ -458,6 +451,13 @@ impl Service {
     }
 
     #[cfg(test)]
+    fn change_buffer(&mut self, change: BufferChange<'_>) -> Result<(), QueryError> {
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
+        let changed = self.change_buffer_prepared_with_request(&request, change, || Ok(()));
+        super::publish_prepared_query(&request, changed)
+    }
+
+    #[cfg(test)]
     fn change_buffer_with(
         &mut self,
         change: BufferChange<'_>,
@@ -473,6 +473,22 @@ impl Service {
             |_| Ok(()),
         );
         super::publish_prepared_query(&request, changed)
+    }
+}
+
+pub(super) fn target_is_document_with_request(
+    request: &CompilerRequest,
+    target: &ProgramTarget,
+    file: &str,
+) -> Result<bool, CompilerError> {
+    match target {
+        ProgramTarget::File(entry) => wizc::project::same_file_with_request(
+            request,
+            path_text_with_request(request, entry)?,
+            file,
+        ),
+        ProgramTarget::Virtual(open) => wizc::project::same_file_with_request(request, open, file),
+        ProgramTarget::Project(_) => Ok(false),
     }
 }
 
@@ -671,22 +687,6 @@ fn count_retained(request: &CompilerRequest, retained: &[bool]) -> Result<usize,
         count = checked_capacity(request, count, usize::from(*keep))?;
     }
     Ok(count)
-}
-
-pub(super) fn target_is_document_with_request(
-    request: &CompilerRequest,
-    target: &ProgramTarget,
-    file: &str,
-) -> Result<bool, CompilerError> {
-    match target {
-        ProgramTarget::File(entry) => wizc::project::same_file_with_request(
-            request,
-            path_text_with_request(request, entry)?,
-            file,
-        ),
-        ProgramTarget::Virtual(open) => wizc::project::same_file_with_request(request, open, file),
-        ProgramTarget::Project(_) => Ok(false),
-    }
 }
 
 fn program_affects_with_request(

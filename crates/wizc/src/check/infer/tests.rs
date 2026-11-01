@@ -1,4 +1,3 @@
-use super::walk::calls;
 use super::*;
 
 use std::cell::{Cell, RefCell};
@@ -15,6 +14,7 @@ use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, 
 use super::obligations::Demand;
 use super::resources::TableStorage;
 use super::transactions::InferenceTransaction;
+use super::walk::calls;
 
 #[derive(Clone, Copy)]
 enum MemberFit {

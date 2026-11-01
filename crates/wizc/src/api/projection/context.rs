@@ -42,10 +42,6 @@ pub(super) struct PositionFacts {
 }
 
 impl Projection<'_, '_> {
-    fn body_owner_at(&self, index: usize, offset: u32) -> Result<Option<Owner>, CompilerError> {
-        body_owner(self.meter(), self.view, index, offset)
-    }
-
     pub(super) fn position_facts(
         &mut self,
         index: usize,
@@ -88,6 +84,10 @@ impl Projection<'_, '_> {
             ownership,
             suspension,
         })
+    }
+
+    fn body_owner_at(&self, index: usize, offset: u32) -> Result<Option<Owner>, CompilerError> {
+        body_owner(self.meter(), self.view, index, offset)
     }
 
     fn authority_in_scope(&self, owner: Owner) -> Result<AuthorityInScope, CompilerError> {

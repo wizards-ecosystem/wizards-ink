@@ -185,61 +185,6 @@ impl Unifier {
         .map(super::PrepaidTy::transfer)
     }
 
-    fn intern_fingerprint<M: Producer>(
-        &mut self,
-        value: super::PrepaidTy,
-        fingerprint: u64,
-        meter: &M,
-        storage: &UnifierStorage,
-    ) -> Result<super::PrepaidTy, M::Error> {
-        let ty = value.as_ref();
-        meter.work(4)?;
-        let previous = self.term_heads.get(&fingerprint).copied();
-        let mut cursor = previous;
-        while let Some(index) = cursor {
-            meter.work(1)?;
-            let Slot::Term {
-                ty: existing,
-                previous,
-                ..
-            } = &self.bindings[index as usize]
-            else {
-                unreachable!("a canonical bucket contains immutable terms")
-            };
-            if walk::equal(ty, existing, meter)? {
-                let reference = super::PrepaidTy::new(meter, || Ty::Var(index))?;
-                let work = ty.retirement_work_with(meter)?;
-                meter.work(work)?;
-                meter.poll()?;
-                drop(value);
-                return Ok(reference);
-            }
-            cursor = *previous;
-        }
-        let index = meter.index(self.bindings.len())?;
-        meter.nodes(1)?;
-        meter.prepay_retirement(8)?;
-        UnifierStorage::grow(meter, &mut self.bindings, &storage.bindings, 1)?;
-        if previous.is_none() {
-            meter.nodes(1)?;
-            meter.prepay_retirement(2)?;
-            let mut capacity = storage.term_heads.get();
-            let result = meter.grow_map(&mut self.term_heads, &mut capacity, 1);
-            storage.term_heads.set(capacity);
-            result?;
-        }
-        let reference = super::PrepaidTy::new(meter, || Ty::Var(index))?;
-        meter.work(5)?;
-        meter.poll()?;
-        self.bindings.push(Slot::Term {
-            ty: value.transfer(),
-            fingerprint,
-            previous,
-        });
-        self.term_heads.insert(fingerprint, index);
-        Ok(reference)
-    }
-
     pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
@@ -443,14 +388,6 @@ impl Unifier {
 
     pub(super) fn resolve_with<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Ty, M::Error> {
         Ok(self.resolve_prepaid_with(ty, meter)?.transfer())
-    }
-
-    fn resolve_prepaid_with<M: Producer>(
-        &self,
-        ty: &Ty,
-        meter: &M,
-    ) -> Result<super::PrepaidTy, M::Error> {
-        self.resolve_rows_with(ty, meter, |row| self.row_with(row, meter))
     }
 
     pub(super) fn resolve_settled_prepaid_with<M: Producer>(
@@ -750,6 +687,14 @@ impl Unifier {
         Ok(value)
     }
 
+    fn resolve_prepaid_with<M: Producer>(
+        &self,
+        ty: &Ty,
+        meter: &M,
+    ) -> Result<super::PrepaidTy, M::Error> {
+        self.resolve_rows_with(ty, meter, |row| self.row_with(row, meter))
+    }
+
     fn reaches_with<M: Producer>(
         &self,
         ty: &Ty,
@@ -780,6 +725,61 @@ impl Unifier {
         } else {
             drop(old);
         }
+    }
+
+    fn intern_fingerprint<M: Producer>(
+        &mut self,
+        value: super::PrepaidTy,
+        fingerprint: u64,
+        meter: &M,
+        storage: &UnifierStorage,
+    ) -> Result<super::PrepaidTy, M::Error> {
+        let ty = value.as_ref();
+        meter.work(4)?;
+        let previous = self.term_heads.get(&fingerprint).copied();
+        let mut cursor = previous;
+        while let Some(index) = cursor {
+            meter.work(1)?;
+            let Slot::Term {
+                ty: existing,
+                previous,
+                ..
+            } = &self.bindings[index as usize]
+            else {
+                unreachable!("a canonical bucket contains immutable terms")
+            };
+            if walk::equal(ty, existing, meter)? {
+                let reference = super::PrepaidTy::new(meter, || Ty::Var(index))?;
+                let work = ty.retirement_work_with(meter)?;
+                meter.work(work)?;
+                meter.poll()?;
+                drop(value);
+                return Ok(reference);
+            }
+            cursor = *previous;
+        }
+        let index = meter.index(self.bindings.len())?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(8)?;
+        UnifierStorage::grow(meter, &mut self.bindings, &storage.bindings, 1)?;
+        if previous.is_none() {
+            meter.nodes(1)?;
+            meter.prepay_retirement(2)?;
+            let mut capacity = storage.term_heads.get();
+            let result = meter.grow_map(&mut self.term_heads, &mut capacity, 1);
+            storage.term_heads.set(capacity);
+            result?;
+        }
+        let reference = super::PrepaidTy::new(meter, || Ty::Var(index))?;
+        meter.work(5)?;
+        meter.poll()?;
+        self.bindings.push(Slot::Term {
+            ty: value.transfer(),
+            fingerprint,
+            previous,
+        });
+        self.term_heads.insert(fingerprint, index);
+        Ok(reference)
     }
 }
 

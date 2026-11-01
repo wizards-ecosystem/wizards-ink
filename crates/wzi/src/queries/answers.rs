@@ -17,28 +17,6 @@ pub(crate) enum QueryError {
     Compiler(CompilerError),
 }
 
-impl RetireWithRequest for QueryError {
-    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
-        match self {
-            Self::Request(message) => message.retire_with_request(request),
-            Self::Compiler(CompilerError::Load(error)) => match request.poll() {
-                Ok(()) => error.retire_with_request(request),
-                Err(sticky) => {
-                    drop(error);
-                    Err(sticky)
-                }
-            },
-            Self::Compiler(error) => {
-                drop(error);
-                match request.poll() {
-                    Err(error) => Err(error),
-                    Ok(()) => Err(request.fail(CompilerError::Invalidated)),
-                }
-            }
-        }
-    }
-}
-
 impl From<CompilerError> for QueryError {
     fn from(error: CompilerError) -> Self {
         Self::Compiler(error)
@@ -62,6 +40,28 @@ impl serde::Serialize for QueryError {
             Self::Request(message) => serializer.serialize_str(message),
             Self::Compiler(CompilerError::Load(error)) => serializer.serialize_str(&error.message),
             Self::Compiler(error) => serde::Serialize::serialize(error, serializer),
+        }
+    }
+}
+
+impl RetireWithRequest for QueryError {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        match self {
+            Self::Request(message) => message.retire_with_request(request),
+            Self::Compiler(CompilerError::Load(error)) => match request.poll() {
+                Ok(()) => error.retire_with_request(request),
+                Err(sticky) => {
+                    drop(error);
+                    Err(sticky)
+                }
+            },
+            Self::Compiler(error) => {
+                drop(error);
+                match request.poll() {
+                    Err(error) => Err(error),
+                    Ok(()) => Err(request.fail(CompilerError::Invalidated)),
+                }
+            }
         }
     }
 }

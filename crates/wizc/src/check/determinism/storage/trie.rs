@@ -631,27 +631,6 @@ impl<T: Copy> Trie<T> {
             .into_inner())
     }
 
-    #[cfg(test)]
-    fn insert_sorted(
-        &mut self,
-        budget: &dyn Budget,
-        root: TrieRoot<T>,
-        updates: &[(u32, T)],
-    ) -> Result<TrieRoot<T>, CompilerError> {
-        self.insert_sorted_many(budget, [root], [updates])
-            .map(|roots| roots[0])
-    }
-
-    #[cfg(test)]
-    fn insert_sorted_many<const N: usize>(
-        &mut self,
-        budget: &dyn Budget,
-        roots: [TrieRoot<T>; N],
-        updates: [&[(u32, T)]; N],
-    ) -> Result<[TrieRoot<T>; N], CompilerError> {
-        self.insert_sorted_many_retiring(budget, roots, updates, 0)
-    }
-
     pub(super) fn insert_sorted_many_retiring<const N: usize>(
         &mut self,
         budget: &dyn Budget,
@@ -874,6 +853,27 @@ impl<T: Copy> Trie<T> {
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         budget.poll()?;
         visit(key, value)
+    }
+
+    #[cfg(test)]
+    fn insert_sorted(
+        &mut self,
+        budget: &dyn Budget,
+        root: TrieRoot<T>,
+        updates: &[(u32, T)],
+    ) -> Result<TrieRoot<T>, CompilerError> {
+        self.insert_sorted_many(budget, [root], [updates])
+            .map(|roots| roots[0])
+    }
+
+    #[cfg(test)]
+    fn insert_sorted_many<const N: usize>(
+        &mut self,
+        budget: &dyn Budget,
+        roots: [TrieRoot<T>; N],
+        updates: [&[(u32, T)]; N],
+    ) -> Result<[TrieRoot<T>; N], CompilerError> {
+        self.insert_sorted_many_retiring(budget, roots, updates, 0)
     }
 }
 

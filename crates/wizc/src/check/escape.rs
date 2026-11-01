@@ -273,8 +273,6 @@ enum Step {
     Bind(PatId),
 }
 
-scalars!(Step);
-
 struct Pending<'budget, T> {
     budget: &'budget dyn Budget,
     values: TransferredVec<T>,
@@ -315,6 +313,8 @@ impl<'budget, T: Publication> Pending<'budget, T> {
         self.values.finish().retire_in(self.budget)
     }
 }
+
+scalars!(Step);
 
 /// Which of `params` no closure can outlive, by index; only a closure argument asks.
 // Errs one way only, never calling an escaping parameter non-escaping. Passing one through

@@ -235,6 +235,49 @@ impl<'budget> Checker<'budget, '_> {
         work.expr(self.budget, body)
     }
 
+    /// Whether `head` adds nothing to the entry of `turn`; if it does, the turn is discarded.
+    pub(super) fn loop_settled(
+        &mut self,
+        turn: LoopTurn,
+        head: EnvId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<bool, CompilerError> {
+        if self.workspace.env_covers(self.budget, turn.entry, head)? {
+            return Ok(true);
+        }
+        self.discard_turn(turn, work)?;
+        work.env = if turn.number + 1 >= LOOP_TURNS {
+            self.workspace.env_widen(self.budget, turn.entry, head)?
+        } else {
+            head
+        };
+        Ok(false)
+    }
+
+    pub(super) fn discard_turn(
+        &mut self,
+        turn: LoopTurn,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if let (Some(mut facts), Some(mark)) = (work.state.facts, turn.facts) {
+            self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
+            work.state.facts = Some(facts);
+        }
+        self.workspace.finished_rewind(self.budget, turn.finished)?;
+        self.discard_diagnostics(turn.diagnostics)
+    }
+
+    pub(super) fn flow_mark(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
+        LoopTurn {
+            finished: self.workspace.finished_mark(),
+            entry: work.env,
+            entry_diverged: work.diverged,
+            number,
+            facts: work.state.facts,
+            diagnostics: self.workspace.diagnostic_log_len(),
+        }
+    }
+
     fn enter_loop(
         &mut self,
         kind: &ast::LoopKind,
@@ -274,116 +317,6 @@ impl<'budget> Checker<'budget, '_> {
             }
         }
         Ok(())
-    }
-
-    fn push_loop(
-        &mut self,
-        site: Site,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.state.loops = self.workspace.site_stack_push(
-            self.budget,
-            work.state.loops,
-            site,
-            work.state.call_context,
-            work.owner,
-            work.env,
-        )?;
-        work.defer(self.budget, Frame::LoopPop)
-    }
-
-    fn while_turn(
-        &mut self,
-        condition: ExprId,
-        body: ExprId,
-        number: u32,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let turn = self.loop_turn(number, work);
-        self.workspace.loop_set_header(work.state.loops, true);
-        work.defer(
-            self.budget,
-            Frame::WhileConditionDone {
-                condition,
-                body,
-                turn,
-            },
-        )?;
-        work.expr(self.budget, condition)
-    }
-
-    /// A channel still held from outside the loop at its head lives on into the next turn.
-    fn note_carried(
-        &mut self,
-        head: EnvId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let (Some(mut facts), Some(of)) =
-            (work.state.facts, self.workspace.loop_at(work.state.loops))
-        else {
-            return Ok(());
-        };
-        let entry = self.workspace.loop_entry(work.state.loops);
-        let first_bound = self.workspace.loop_first_bound(work.state.loops);
-        self.workspace
-            .fact_carried(self.budget, &mut facts, entry, head, first_bound, of)?;
-        work.state.facts = Some(facts);
-        Ok(())
-    }
-
-    fn loop_head(
-        &mut self,
-        reached: bool,
-        turn: LoopTurn,
-        work: &Traversal<'budget>,
-    ) -> Result<EnvId, CompilerError> {
-        let continues = self.workspace.loop_continues(work.state.loops);
-        let head = if reached {
-            self.workspace
-                .env_merge(self.budget, work.env, turn.entry)?
-        } else {
-            turn.entry
-        };
-        self.workspace.env_merge(self.budget, head, continues)
-    }
-
-    fn join_breaks(
-        &mut self,
-        breaks: EnvId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        if breaks.is_some() {
-            work.env = self.workspace.env_merge(self.budget, work.env, breaks)?;
-        }
-        Ok(())
-    }
-
-    fn write_back_element(
-        &mut self,
-        iter: IterLoop,
-        iterable_value: ValueId,
-        mut env: EnvId,
-        module: ModuleId,
-    ) -> Result<EnvId, CompilerError> {
-        self.budget.lookup(4)?;
-        let Some(PatRes::Binding(binder)) = self.tables(module).pattern_resolutions.get(&iter.pat)
-        else {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
-        };
-        let value = self
-            .workspace
-            .env_local(self.budget, env, *binder)?
-            .flatten();
-        let path = self
-            .workspace
-            .path_prepend(self.budget, Projection::ANY_ELEMENT, None)?;
-        let updated = self
-            .workspace
-            .value_replace(self.budget, iterable_value, path, value)?;
-        if !self.assign_place(module, iter.iterable, updated, &mut env)? {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
-        }
-        Ok(env)
     }
 
     /// Every element's value and callable is read before the first target is written.
@@ -460,6 +393,22 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
+    fn push_loop(
+        &mut self,
+        site: Site,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.state.loops = self.workspace.site_stack_push(
+            self.budget,
+            work.state.loops,
+            site,
+            work.state.call_context,
+            work.owner,
+            work.env,
+        )?;
+        work.defer(self.budget, Frame::LoopPop)
+    }
+
     fn iter_turn(
         &mut self,
         iter: IterLoop,
@@ -485,51 +434,102 @@ impl<'budget> Checker<'budget, '_> {
         work.defer(self.budget, Frame::Cleanup(span))
     }
 
-    /// Whether `head` adds nothing to the entry of `turn`; if it does, the turn is discarded.
-    pub(super) fn loop_settled(
+    fn write_back_element(
         &mut self,
-        turn: LoopTurn,
+        iter: IterLoop,
+        iterable_value: ValueId,
+        mut env: EnvId,
+        module: ModuleId,
+    ) -> Result<EnvId, CompilerError> {
+        self.budget.lookup(4)?;
+        let Some(PatRes::Binding(binder)) = self.tables(module).pattern_resolutions.get(&iter.pat)
+        else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let value = self
+            .workspace
+            .env_local(self.budget, env, *binder)?
+            .flatten();
+        let path = self
+            .workspace
+            .path_prepend(self.budget, Projection::ANY_ELEMENT, None)?;
+        let updated = self
+            .workspace
+            .value_replace(self.budget, iterable_value, path, value)?;
+        if !self.assign_place(module, iter.iterable, updated, &mut env)? {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        }
+        Ok(env)
+    }
+
+    /// A channel still held from outside the loop at its head lives on into the next turn.
+    fn note_carried(
+        &mut self,
         head: EnvId,
         work: &mut Traversal<'budget>,
-    ) -> Result<bool, CompilerError> {
-        if self.workspace.env_covers(self.budget, turn.entry, head)? {
-            return Ok(true);
-        }
-        self.discard_turn(turn, work)?;
-        work.env = if turn.number + 1 >= LOOP_TURNS {
-            self.workspace.env_widen(self.budget, turn.entry, head)?
-        } else {
-            head
+    ) -> Result<(), CompilerError> {
+        let (Some(mut facts), Some(of)) =
+            (work.state.facts, self.workspace.loop_at(work.state.loops))
+        else {
+            return Ok(());
         };
-        Ok(false)
+        let entry = self.workspace.loop_entry(work.state.loops);
+        let first_bound = self.workspace.loop_first_bound(work.state.loops);
+        self.workspace
+            .fact_carried(self.budget, &mut facts, entry, head, first_bound, of)?;
+        work.state.facts = Some(facts);
+        Ok(())
+    }
+
+    fn join_breaks(
+        &mut self,
+        breaks: EnvId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if breaks.is_some() {
+            work.env = self.workspace.env_merge(self.budget, work.env, breaks)?;
+        }
+        Ok(())
+    }
+
+    fn loop_head(
+        &mut self,
+        reached: bool,
+        turn: LoopTurn,
+        work: &Traversal<'budget>,
+    ) -> Result<EnvId, CompilerError> {
+        let continues = self.workspace.loop_continues(work.state.loops);
+        let head = if reached {
+            self.workspace
+                .env_merge(self.budget, work.env, turn.entry)?
+        } else {
+            turn.entry
+        };
+        self.workspace.env_merge(self.budget, head, continues)
+    }
+
+    fn while_turn(
+        &mut self,
+        condition: ExprId,
+        body: ExprId,
+        number: u32,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let turn = self.loop_turn(number, work);
+        self.workspace.loop_set_header(work.state.loops, true);
+        work.defer(
+            self.budget,
+            Frame::WhileConditionDone {
+                condition,
+                body,
+                turn,
+            },
+        )?;
+        work.expr(self.budget, condition)
     }
 
     fn loop_turn(&mut self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
         self.workspace.loop_clear_exits(work.state.loops);
         self.flow_mark(number, work)
-    }
-
-    pub(super) fn discard_turn(
-        &mut self,
-        turn: LoopTurn,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        if let (Some(mut facts), Some(mark)) = (work.state.facts, turn.facts) {
-            self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
-            work.state.facts = Some(facts);
-        }
-        self.workspace.finished_rewind(self.budget, turn.finished)?;
-        self.discard_diagnostics(turn.diagnostics)
-    }
-
-    pub(super) fn flow_mark(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
-        LoopTurn {
-            finished: self.workspace.finished_mark(),
-            entry: work.env,
-            entry_diverged: work.diverged,
-            number,
-            facts: work.state.facts,
-            diagnostics: self.workspace.diagnostic_log_len(),
-        }
     }
 }

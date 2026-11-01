@@ -402,37 +402,6 @@ impl Session {
         })
     }
 
-    fn effect_path_uses_import(
-        &self,
-        budget: &dyn Budget,
-        module: ModuleId,
-        target: ModuleId,
-        segments: &[ast::Name],
-    ) -> Result<bool, CompilerError> {
-        let world = &self.checked.world;
-        let Some((_, rest)) = segments.split_first() else {
-            return Ok(false);
-        };
-        if rest.is_empty() {
-            return Ok(false);
-        }
-        let path = dotted_path(budget, segments)?;
-        let uses_import = (|| {
-            if effect_lookup(budget, &world.effects, Some(module), &path)?.is_some() {
-                return Ok(false);
-            }
-            let relative = dotted_path(budget, rest)?;
-            let imported = imported_effect(budget, world, target, &relative);
-            let imported = finish_owned(budget, relative, imported, |budget, relative| {
-                retire_text(budget, relative)
-            })?;
-            Ok(imported.is_some() || effect_lookup(budget, &world.effects, None, &path)?.is_none())
-        })();
-        finish_owned(budget, path, uses_import, |budget, path| {
-            retire_text(budget, path)
-        })
-    }
-
     fn collect_interface_declaration(
         &self,
         budget: &dyn Budget,
@@ -720,6 +689,37 @@ impl Session {
             }
         }
         budget.poll()
+    }
+
+    fn effect_path_uses_import(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        target: ModuleId,
+        segments: &[ast::Name],
+    ) -> Result<bool, CompilerError> {
+        let world = &self.checked.world;
+        let Some((_, rest)) = segments.split_first() else {
+            return Ok(false);
+        };
+        if rest.is_empty() {
+            return Ok(false);
+        }
+        let path = dotted_path(budget, segments)?;
+        let uses_import = (|| {
+            if effect_lookup(budget, &world.effects, Some(module), &path)?.is_some() {
+                return Ok(false);
+            }
+            let relative = dotted_path(budget, rest)?;
+            let imported = imported_effect(budget, world, target, &relative);
+            let imported = finish_owned(budget, relative, imported, |budget, relative| {
+                retire_text(budget, relative)
+            })?;
+            Ok(imported.is_some() || effect_lookup(budget, &world.effects, None, &path)?.is_none())
+        })();
+        finish_owned(budget, path, uses_import, |budget, path| {
+            retire_text(budget, path)
+        })
     }
 
     fn requirement_position(

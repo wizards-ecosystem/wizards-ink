@@ -19,6 +19,77 @@ use super::{
 };
 
 impl Projection<'_, '_> {
+    pub(super) fn describe_hole(
+        &mut self,
+        index: usize,
+        hole: &crate::check::Hole,
+    ) -> Result<HoleAt, CompilerError> {
+        let meter = self.request.control();
+        let offset = hole.span.start;
+        let allowed_effects = self.allowed_effects_at(index, offset)?.unwrap_or_default();
+        let in_scope = self.symbols_at(index, offset)?;
+        let enclosing = self.fn_at(index, offset)?;
+        let fits = self.rank_fits(index, &hole.ty, &in_scope, &allowed_effects, enclosing)?;
+        let at = self.locate(index, hole.span)?;
+        let expected = self.hole_text(hole)?;
+        admit_aggregate_owner(meter)?;
+        meter.poll()?;
+        Ok(HoleAt {
+            at,
+            expected,
+            allowed_effects,
+            in_scope,
+            fits,
+        })
+    }
+
+    /// The expected type of the hole at `offset`, without ranking its fits.
+    pub(in crate::api) fn hole_type_at(
+        &mut self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<String>, CompilerError> {
+        let meter = self.request.control();
+        let Some(index) = self.index_of(file)? else {
+            return Ok(None);
+        };
+        for hole in &self.view.checked.module_tables[index].holes {
+            meter.work(1)?;
+            if hole.span.start <= offset && offset <= hole.span.end {
+                return self.hole_text(hole).map(Some);
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
+    pub(in crate::api) fn hole_at(
+        &mut self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<(HoleAt, Ty)>, CompilerError> {
+        let meter = self.request.control();
+        let Some(index) = self.index_of(file)? else {
+            return Ok(None);
+        };
+        let mut found = None;
+        for hole in &self.view.checked.module_tables[index].holes {
+            meter.work(1)?;
+            if hole.span.start <= offset && offset <= hole.span.end {
+                found = Some(hole);
+                break;
+            }
+        }
+        let Some(hole) = found else {
+            meter.poll()?;
+            return Ok(None);
+        };
+        let ty = copy_owned_ty(meter, &hole.ty)?;
+        let described = self.describe_hole(index, hole)?;
+        meter.poll()?;
+        Ok(Some((described, ty)))
+    }
+
     fn rank_fits(
         &self,
         index: usize,
@@ -89,79 +160,8 @@ impl Projection<'_, '_> {
         Ok(output)
     }
 
-    pub(super) fn describe_hole(
-        &mut self,
-        index: usize,
-        hole: &crate::check::Hole,
-    ) -> Result<HoleAt, CompilerError> {
-        let meter = self.request.control();
-        let offset = hole.span.start;
-        let allowed_effects = self.allowed_effects_at(index, offset)?.unwrap_or_default();
-        let in_scope = self.symbols_at(index, offset)?;
-        let enclosing = self.fn_at(index, offset)?;
-        let fits = self.rank_fits(index, &hole.ty, &in_scope, &allowed_effects, enclosing)?;
-        let at = self.locate(index, hole.span)?;
-        let expected = self.hole_text(hole)?;
-        admit_aggregate_owner(meter)?;
-        meter.poll()?;
-        Ok(HoleAt {
-            at,
-            expected,
-            allowed_effects,
-            in_scope,
-            fits,
-        })
-    }
-
     fn hole_text(&self, hole: &crate::check::Hole) -> Result<String, CompilerError> {
         copy_prepaid_text(self.meter(), hole.expected.as_deref().unwrap_or("_"))
-    }
-
-    /// The expected type of the hole at `offset`, without ranking its fits.
-    pub(in crate::api) fn hole_type_at(
-        &mut self,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<String>, CompilerError> {
-        let meter = self.request.control();
-        let Some(index) = self.index_of(file)? else {
-            return Ok(None);
-        };
-        for hole in &self.view.checked.module_tables[index].holes {
-            meter.work(1)?;
-            if hole.span.start <= offset && offset <= hole.span.end {
-                return self.hole_text(hole).map(Some);
-            }
-        }
-        meter.poll()?;
-        Ok(None)
-    }
-
-    pub(in crate::api) fn hole_at(
-        &mut self,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<(HoleAt, Ty)>, CompilerError> {
-        let meter = self.request.control();
-        let Some(index) = self.index_of(file)? else {
-            return Ok(None);
-        };
-        let mut found = None;
-        for hole in &self.view.checked.module_tables[index].holes {
-            meter.work(1)?;
-            if hole.span.start <= offset && offset <= hole.span.end {
-                found = Some(hole);
-                break;
-            }
-        }
-        let Some(hole) = found else {
-            meter.poll()?;
-            return Ok(None);
-        };
-        let ty = copy_owned_ty(meter, &hole.ty)?;
-        let described = self.describe_hole(index, hole)?;
-        meter.poll()?;
-        Ok(Some((described, ty)))
     }
 
     fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Result<Option<Ty>, CompilerError> {

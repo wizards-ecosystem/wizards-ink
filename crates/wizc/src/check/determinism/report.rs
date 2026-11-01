@@ -29,13 +29,6 @@ impl fmt::Display for SiteName<'_> {
     }
 }
 
-fn repeat_name(owner: TaskOwner) -> &'static str {
-    match owner {
-        TaskOwner::SpawnMany { of: None, .. } => "call",
-        _ => "turn",
-    }
-}
-
 struct TaskOwnerName<'world> {
     world: &'world World,
     owner: TaskOwner,
@@ -443,5 +436,12 @@ impl<'budget> Checker<'budget, '_> {
     fn paths_nest(&self, left: PathId, right: PathId) -> Result<bool, CompilerError> {
         Ok(self.workspace.path_starts_with(self.budget, left, right)?
             || self.workspace.path_starts_with(self.budget, right, left)?)
+    }
+}
+
+fn repeat_name(owner: TaskOwner) -> &'static str {
+    match owner {
+        TaskOwner::SpawnMany { of: None, .. } => "call",
+        _ => "turn",
     }
 }

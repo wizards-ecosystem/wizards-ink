@@ -12,14 +12,14 @@ use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{FnInfo, World, joined_text};
 
+type Scoped<'ty> = (Side, &'ty Ty);
+type Bindings<'scoped> = HashMap<(Side, u32), Scoped<'scoped>>;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Side {
     Left,
     Right,
 }
-
-type Scoped<'ty> = (Side, &'ty Ty);
-type Bindings<'scoped> = HashMap<(Side, u32), Scoped<'scoped>>;
 
 impl World {
     pub fn check_overloads(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {

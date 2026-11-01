@@ -679,60 +679,6 @@ fn context_accepts_quickfix(request: &CompilerRequest, params: &Value) -> Result
     Ok(accepts_quickfix)
 }
 
-// LSP: a character past the line end is the line length, and the length excludes the line break.
-fn clamped_offset(
-    request: &CompilerRequest,
-    positions: &SourcePositions<'_>,
-    session: &Session,
-    path: &str,
-    line: u32,
-    character: u32,
-) -> Result<Option<u32>, QueryError> {
-    if let Some(offset) = positions.utf16_offset(line, character)? {
-        // An unmetered read: a position this does not move keeps its exact bill.
-        let inside_terminator = session.source(path)?.is_some_and(|source| {
-            let bytes = source.as_bytes();
-            let at = offset as usize;
-            at > 0 && bytes.get(at) == Some(&b'\n') && bytes[at - 1] == b'\r'
-        });
-        return Ok(Some(offset - u32::from(inside_terminator)));
-    }
-    let Some(start) = positions.utf16_offset(line, 0)? else {
-        return Ok(None);
-    };
-    let rest = &open_source(request, session, path)?[start as usize..];
-    let mut length = rest.len();
-    for (index, byte) in rest.bytes().enumerate() {
-        request.work(1)?;
-        if byte == b'\n' {
-            length = if rest[..index].ends_with('\r') {
-                index - 1
-            } else {
-                index
-            };
-            break;
-        }
-    }
-    let end = start + length as u32;
-    let Some(line_end) = positions.utf16_at(end)? else {
-        return Ok(None);
-    };
-    Ok((character > line_end.column).then_some(end))
-}
-
-fn open_source<'session>(
-    request: &CompilerRequest,
-    session: &'session Session,
-    path: &str,
-) -> Result<&'session str, QueryError> {
-    session.source_with_request(request, path)?.ok_or_else(|| {
-        request_error(
-            request,
-            format_args!("position refers to a file outside the selected session"),
-        )
-    })
-}
-
 fn requested_offsets(
     request: &CompilerRequest,
     params: &Value,
@@ -899,6 +845,47 @@ fn u32_at_with_request(
     Ok(number as u32)
 }
 
+// LSP: a character past the line end is the line length, and the length excludes the line break.
+fn clamped_offset(
+    request: &CompilerRequest,
+    positions: &SourcePositions<'_>,
+    session: &Session,
+    path: &str,
+    line: u32,
+    character: u32,
+) -> Result<Option<u32>, QueryError> {
+    if let Some(offset) = positions.utf16_offset(line, character)? {
+        // An unmetered read: a position this does not move keeps its exact bill.
+        let inside_terminator = session.source(path)?.is_some_and(|source| {
+            let bytes = source.as_bytes();
+            let at = offset as usize;
+            at > 0 && bytes.get(at) == Some(&b'\n') && bytes[at - 1] == b'\r'
+        });
+        return Ok(Some(offset - u32::from(inside_terminator)));
+    }
+    let Some(start) = positions.utf16_offset(line, 0)? else {
+        return Ok(None);
+    };
+    let rest = &open_source(request, session, path)?[start as usize..];
+    let mut length = rest.len();
+    for (index, byte) in rest.bytes().enumerate() {
+        request.work(1)?;
+        if byte == b'\n' {
+            length = if rest[..index].ends_with('\r') {
+                index - 1
+            } else {
+                index
+            };
+            break;
+        }
+    }
+    let end = start + length as u32;
+    let Some(line_end) = positions.utf16_at(end)? else {
+        return Ok(None);
+    };
+    Ok((character > line_end.column).then_some(end))
+}
+
 fn reserve_first_sighting(
     request: &CompilerRequest,
     seen: &mut HashSet<String>,
@@ -992,6 +979,19 @@ fn checked_group_edits<'change>(
     })();
     positions.retire_with_request(request)?;
     edits
+}
+
+fn open_source<'session>(
+    request: &CompilerRequest,
+    session: &'session Session,
+    path: &str,
+) -> Result<&'session str, QueryError> {
+    session.source_with_request(request, path)?.ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("position refers to a file outside the selected session"),
+        )
+    })
 }
 
 fn refuse_overlapping_spans(

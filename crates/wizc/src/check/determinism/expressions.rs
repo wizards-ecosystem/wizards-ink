@@ -481,19 +481,6 @@ impl<'budget> Checker<'budget, '_> {
         )
     }
 
-    fn enter_match_body(
-        &mut self,
-        state: MatchState,
-        pat: ast::PatId,
-        body: ExprId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.defer(self.budget, Frame::MatchArmDone(state))?;
-        work.expr(self.budget, body)?;
-        let span = self.ast(work.module).pat(pat).span;
-        work.defer(self.budget, Frame::Cleanup(span))
-    }
-
     fn enter_missing(
         &mut self,
         children: &[ExprId],
@@ -698,6 +685,19 @@ impl<'budget> Checker<'budget, '_> {
                 values: ValueListId::EMPTY,
             }),
         )
+    }
+
+    fn enter_match_body(
+        &mut self,
+        state: MatchState,
+        pat: ast::PatId,
+        body: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.defer(self.budget, Frame::MatchArmDone(state))?;
+        work.expr(self.budget, body)?;
+        let span = self.ast(work.module).pat(pat).span;
+        work.defer(self.budget, Frame::Cleanup(span))
     }
 
     /// A converting `try` returns `Err(convert(error))`, an ordinary call of the `Err` payload.

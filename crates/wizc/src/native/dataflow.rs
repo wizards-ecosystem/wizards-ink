@@ -89,6 +89,69 @@ pub(super) fn reaching_writes(
     reaching(body, before, &|op| writes(op, program, reg))
 }
 
+pub(super) fn owning_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
+    let registers = body.registers as usize;
+    let mut entry = vec![false; registers];
+    for (slot, scalar) in entry
+        .iter_mut()
+        .zip(&body.scalar)
+        .take(body.param_count() as usize)
+    {
+        *slot = !*scalar;
+    }
+    for &reg in &body.cells {
+        entry[reg as usize] = true;
+    }
+    let step = |pc: usize, _: usize, input: &Vec<bool>| {
+        preserved_after(body, program, body.code[pc], input)
+    };
+    let fixpoint = forward(body, entry, step, |_, _, current, incoming| {
+        let mut changed = false;
+        for (slot, incoming) in current.iter_mut().zip(incoming) {
+            changed |= *incoming && !*slot;
+            *slot |= *incoming;
+        }
+        changed
+    });
+    let mut states: Vec<Vec<bool>> = fixpoint
+        .states(step)
+        .into_iter()
+        .map(|state| state.unwrap_or_else(|| vec![false; registers]))
+        .collect();
+    for state in &mut states {
+        for &reg in &body.cells {
+            state[reg as usize] = true;
+        }
+    }
+    states
+}
+
+/// Parameters and assignments, less what an instruction consumes.
+pub(super) fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>>> {
+    let mut entry = vec![false; body.registers as usize];
+    entry[..body.param_count() as usize].fill(true);
+    let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
+        let op = body.code[pc];
+        let mut output = input.clone();
+        for reg in kills(op, program) {
+            output[reg as usize] = false;
+        }
+        if let Some(dst) = op.assigned_reg() {
+            output[dst as usize] = true;
+        }
+        output
+    };
+    let join = |_: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {
+        let mut changed = false;
+        for (current, incoming) in current.iter_mut().zip(incoming) {
+            changed |= *current && !*incoming;
+            *current &= *incoming;
+        }
+        changed
+    };
+    forward(body, entry, transfer, join).states(transfer)
+}
+
 /// A block's outgoing states are computed before any join, so its edge to itself reads the old state.
 /// `join` learns whether its edge is retreating: its target does not come after its source in reverse
 /// postorder. Every cycle has such an edge.
@@ -202,6 +265,42 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     }
 }
 
+pub(super) fn abnormal_cleanup_publication(
+    body: &Body,
+    program: &Program,
+    owners: &[Vec<bool>],
+    initialized: &[Option<Vec<bool>>],
+) -> Result<Vec<Vec<bool>>, String> {
+    let mut publication = owners.to_vec();
+    for (pc, state) in initialized.iter().enumerate() {
+        let Some(state) = state else { continue };
+        let plan = body
+            .unwind
+            .get(pc)
+            .and_then(|&plan| program.cleanups.get(plan as usize))
+            .ok_or_else(|| format!("instruction {pc} has no declared unwind plan"))?;
+        for vacancy in &plan.vacancies {
+            let path = program
+                .paths
+                .get(vacancy.path as usize)
+                .ok_or_else(|| format!("instruction {pc} has no declared vacancy path"))?;
+            for projection in path {
+                let reg = match *projection {
+                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => reg as usize,
+                    Proj::Field(_) => continue,
+                };
+                if state.get(reg) != Some(&true) {
+                    return Err(format!(
+                        "instruction {pc} vacancy operand {reg} is not initialized"
+                    ));
+                }
+                publication[pc][reg] = true;
+            }
+        }
+    }
+    Ok(publication)
+}
+
 fn writes(op: Op, program: &Program, reg: Reg) -> bool {
     let mut written = false;
     each_kill(op, program, |killed| written |= killed == reg);
@@ -238,6 +337,18 @@ fn reaching(body: &Body, before: usize, blocks: &dyn Fn(Op) -> bool) -> Vec<(usi
                     .any(|successor| reaches_without(body, successor, before, blocks))
         })
         .collect()
+}
+
+fn preserved_after(body: &Body, program: &Program, op: Op, input: &[bool]) -> Vec<bool> {
+    let result = op
+        .assigned_reg()
+        .map(|dst| (dst, assignment_owns(body, op, dst, input)));
+    let mut state = input.to_vec();
+    release_consumed(body, program, op, &mut state);
+    if let Some((dst, owned)) = result {
+        state[dst as usize] = owned;
+    }
+    state
 }
 
 /// Whether each instruction starts a block: pc 0, a jump target, or after one that does more than fall through.
@@ -304,120 +415,6 @@ fn join_entry<D: Clone + PartialEq>(
     changed
 }
 
-#[cfg(test)]
-pub(super) mod test_support;
-
-pub(super) fn owning_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
-    let registers = body.registers as usize;
-    let mut entry = vec![false; registers];
-    for (slot, scalar) in entry
-        .iter_mut()
-        .zip(&body.scalar)
-        .take(body.param_count() as usize)
-    {
-        *slot = !*scalar;
-    }
-    for &reg in &body.cells {
-        entry[reg as usize] = true;
-    }
-    let step = |pc: usize, _: usize, input: &Vec<bool>| {
-        preserved_after(body, program, body.code[pc], input)
-    };
-    let fixpoint = forward(body, entry, step, |_, _, current, incoming| {
-        let mut changed = false;
-        for (slot, incoming) in current.iter_mut().zip(incoming) {
-            changed |= *incoming && !*slot;
-            *slot |= *incoming;
-        }
-        changed
-    });
-    let mut states: Vec<Vec<bool>> = fixpoint
-        .states(step)
-        .into_iter()
-        .map(|state| state.unwrap_or_else(|| vec![false; registers]))
-        .collect();
-    for state in &mut states {
-        for &reg in &body.cells {
-            state[reg as usize] = true;
-        }
-    }
-    states
-}
-
-/// Parameters and assignments, less what an instruction consumes.
-pub(super) fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>>> {
-    let mut entry = vec![false; body.registers as usize];
-    entry[..body.param_count() as usize].fill(true);
-    let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
-        let op = body.code[pc];
-        let mut output = input.clone();
-        for reg in kills(op, program) {
-            output[reg as usize] = false;
-        }
-        if let Some(dst) = op.assigned_reg() {
-            output[dst as usize] = true;
-        }
-        output
-    };
-    let join = |_: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {
-        let mut changed = false;
-        for (current, incoming) in current.iter_mut().zip(incoming) {
-            changed |= *current && !*incoming;
-            *current &= *incoming;
-        }
-        changed
-    };
-    forward(body, entry, transfer, join).states(transfer)
-}
-
-pub(super) fn abnormal_cleanup_publication(
-    body: &Body,
-    program: &Program,
-    owners: &[Vec<bool>],
-    initialized: &[Option<Vec<bool>>],
-) -> Result<Vec<Vec<bool>>, String> {
-    let mut publication = owners.to_vec();
-    for (pc, state) in initialized.iter().enumerate() {
-        let Some(state) = state else { continue };
-        let plan = body
-            .unwind
-            .get(pc)
-            .and_then(|&plan| program.cleanups.get(plan as usize))
-            .ok_or_else(|| format!("instruction {pc} has no declared unwind plan"))?;
-        for vacancy in &plan.vacancies {
-            let path = program
-                .paths
-                .get(vacancy.path as usize)
-                .ok_or_else(|| format!("instruction {pc} has no declared vacancy path"))?;
-            for projection in path {
-                let reg = match *projection {
-                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => reg as usize,
-                    Proj::Field(_) => continue,
-                };
-                if state.get(reg) != Some(&true) {
-                    return Err(format!(
-                        "instruction {pc} vacancy operand {reg} is not initialized"
-                    ));
-                }
-                publication[pc][reg] = true;
-            }
-        }
-    }
-    Ok(publication)
-}
-
-fn preserved_after(body: &Body, program: &Program, op: Op, input: &[bool]) -> Vec<bool> {
-    let result = op
-        .assigned_reg()
-        .map(|dst| (dst, assignment_owns(body, op, dst, input)));
-    let mut state = input.to_vec();
-    release_consumed(body, program, op, &mut state);
-    if let Some((dst, owned)) = result {
-        state[dst as usize] = owned;
-    }
-    state
-}
-
 fn assignment_owns(body: &Body, op: Op, dst: Reg, input: &[bool]) -> bool {
     match op {
         Op::Int(..)
@@ -481,6 +478,9 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
         _ => {}
     }
 }
+
+#[cfg(test)]
+pub(super) mod test_support;
 
 #[cfg(test)]
 mod tests;

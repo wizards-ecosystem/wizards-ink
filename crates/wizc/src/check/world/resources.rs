@@ -306,15 +306,6 @@ impl World {
         ordinary(self.holds_resource_with(ty, bounds, &Ordinary))
     }
 
-    fn holds_resource_with_bounds_in(
-        &self,
-        budget: &dyn Budget,
-        ty: &Ty,
-        bounds: &[TraitSet],
-    ) -> Result<bool, CompilerError> {
-        self.holds_resource_with(ty, bounds, &Controlled(budget))
-    }
-
     pub fn cleanup_params(&self, ty: &Ty) -> BTreeSet<u32> {
         ordinary(self.cleanup_params_with(ty, &Ordinary))
             .into_iter()
@@ -345,6 +336,15 @@ impl World {
         storage: &TableStorage,
     ) -> Result<(), CompilerError> {
         self.resolve_resource_cleanups_with(&Controlled(budget), module_id, diagnostics, storage)
+    }
+
+    fn holds_resource_with_bounds_in(
+        &self,
+        budget: &dyn Budget,
+        ty: &Ty,
+        bounds: &[TraitSet],
+    ) -> Result<bool, CompilerError> {
+        self.holds_resource_with(ty, bounds, &Controlled(budget))
     }
 
     fn holds_resource_with<M: Producer>(

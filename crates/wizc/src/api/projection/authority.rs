@@ -13,14 +13,14 @@ use crate::compiler_control::materialize::{
 use super::texts::add_len;
 use super::{Projection, push_node};
 
+const INCOMPLETE_SUMMARY: &str = "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here";
+
 #[derive(Clone, Copy)]
 enum ManifestKind {
     Program,
     Package,
     Tests,
 }
-
-const INCOMPLETE_SUMMARY: &str = "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here";
 
 impl Projection<'_, '_> {
     pub(super) fn authority_unsoundness(&self) -> Result<Option<String>, CompilerError> {
@@ -81,6 +81,93 @@ impl Projection<'_, '_> {
             }
         }
         Ok(None)
+    }
+
+    pub(super) fn authority_manifest(
+        &mut self,
+    ) -> Result<crate::authority::Manifest, CompilerError> {
+        let unsound = self.authority_unsoundness()?;
+        let program = self.authority_category(ManifestKind::Program)?;
+        let package = self.authority_category(ManifestKind::Package)?;
+        let tests = self.authority_category(ManifestKind::Tests)?;
+        let mut full_authority = false;
+        for row in program
+            .inferred
+            .iter()
+            .chain(&package.inferred)
+            .chain(&tests.inferred)
+        {
+            self.meter().work(1)?;
+            full_authority |= row.full_authority;
+        }
+        admit_aggregate_owner(self.meter())?;
+        Ok(crate::authority::Manifest {
+            program,
+            package,
+            tests,
+            full_authority,
+            unsound,
+        })
+    }
+
+    pub(super) fn effects(&mut self) -> Result<Vec<FnEffects>, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.view.checked.world;
+        if world.fns.len() > self.view.checked.effects.fns.len() {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        }
+        let mut rows = Vec::new();
+        let mut rows_capacity = 0;
+        for (index, info) in world.fns.iter().enumerate() {
+            meter.work(1)?;
+            let id = FnId(u32::try_from(index).map_err(|_| meter.overflow_error())?);
+            if world.is_standard_module(info.module) || world.is_derived(id) {
+                continue;
+            }
+            let CallableFacts {
+                inferred,
+                declared,
+                behavior,
+                unknown,
+                origins,
+                reserved,
+                forwards,
+                cleanup_forwards,
+                row: _,
+            } = self.function_facts(id)?;
+            retire_aggregate_owner(meter)?;
+            admit_aggregate_owner(meter)?;
+            let row = FnEffects {
+                module: copy_prepaid_text(meter, &world.module(info.module).name)?,
+                function: copy_prepaid_text(meter, &info.name)?,
+                public: info.public,
+                inferred,
+                declared,
+                behavior,
+                unknown,
+                origins,
+                reserved,
+                forwards,
+                cleanup_forwards,
+            };
+            push_admitting_shell(meter, &mut rows, &mut rows_capacity, row)?;
+        }
+        let mut key_bytes = 0u64;
+        for row in &rows {
+            meter.work(1)?;
+            add_len(meter, &mut key_bytes, row.module.len())?;
+            add_len(meter, &mut key_bytes, row.function.len())?;
+        }
+        meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
+        rows.sort_by(|left, right| {
+            (&left.module, &left.function, left.inferred.len()).cmp(&(
+                &right.module,
+                &right.function,
+                right.inferred.len(),
+            ))
+        });
+        meter.poll()?;
+        Ok(rows)
     }
 
     fn authority_category(
@@ -179,93 +266,6 @@ impl Projection<'_, '_> {
             inferred,
             declarations,
         })
-    }
-
-    pub(super) fn authority_manifest(
-        &mut self,
-    ) -> Result<crate::authority::Manifest, CompilerError> {
-        let unsound = self.authority_unsoundness()?;
-        let program = self.authority_category(ManifestKind::Program)?;
-        let package = self.authority_category(ManifestKind::Package)?;
-        let tests = self.authority_category(ManifestKind::Tests)?;
-        let mut full_authority = false;
-        for row in program
-            .inferred
-            .iter()
-            .chain(&package.inferred)
-            .chain(&tests.inferred)
-        {
-            self.meter().work(1)?;
-            full_authority |= row.full_authority;
-        }
-        admit_aggregate_owner(self.meter())?;
-        Ok(crate::authority::Manifest {
-            program,
-            package,
-            tests,
-            full_authority,
-            unsound,
-        })
-    }
-
-    pub(super) fn effects(&mut self) -> Result<Vec<FnEffects>, CompilerError> {
-        let meter = self.request.control();
-        let world = &self.view.checked.world;
-        if world.fns.len() > self.view.checked.effects.fns.len() {
-            return Err(meter.stop_error(CompilerError::Invalidated));
-        }
-        let mut rows = Vec::new();
-        let mut rows_capacity = 0;
-        for (index, info) in world.fns.iter().enumerate() {
-            meter.work(1)?;
-            let id = FnId(u32::try_from(index).map_err(|_| meter.overflow_error())?);
-            if world.is_standard_module(info.module) || world.is_derived(id) {
-                continue;
-            }
-            let CallableFacts {
-                inferred,
-                declared,
-                behavior,
-                unknown,
-                origins,
-                reserved,
-                forwards,
-                cleanup_forwards,
-                row: _,
-            } = self.function_facts(id)?;
-            retire_aggregate_owner(meter)?;
-            admit_aggregate_owner(meter)?;
-            let row = FnEffects {
-                module: copy_prepaid_text(meter, &world.module(info.module).name)?,
-                function: copy_prepaid_text(meter, &info.name)?,
-                public: info.public,
-                inferred,
-                declared,
-                behavior,
-                unknown,
-                origins,
-                reserved,
-                forwards,
-                cleanup_forwards,
-            };
-            push_admitting_shell(meter, &mut rows, &mut rows_capacity, row)?;
-        }
-        let mut key_bytes = 0u64;
-        for row in &rows {
-            meter.work(1)?;
-            add_len(meter, &mut key_bytes, row.module.len())?;
-            add_len(meter, &mut key_bytes, row.function.len())?;
-        }
-        meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
-        rows.sort_by(|left, right| {
-            (&left.module, &left.function, left.inferred.len()).cmp(&(
-                &right.module,
-                &right.function,
-                right.inferred.len(),
-            ))
-        });
-        meter.poll()?;
-        Ok(rows)
     }
 
     fn authority_declaration(

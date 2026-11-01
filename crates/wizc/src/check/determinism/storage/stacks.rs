@@ -168,18 +168,6 @@ impl Workspace<'_> {
         }
     }
 
-    // A `break` or `continue` in a while condition belongs to the loop around it.
-    fn exit_target(&self, mut stack: SiteStackId) -> SiteStackId {
-        while let Some(id) = stack {
-            let node = self.site_stacks.values[id];
-            if !node.in_header {
-                break;
-            }
-            stack = node.parent;
-        }
-        stack
-    }
-
     pub(in crate::check::determinism) fn loop_add_break(
         &mut self,
         budget: &dyn Budget,
@@ -281,17 +269,6 @@ impl Workspace<'_> {
         })
     }
 
-    /// The walks above `covered` now hold an allocation of a walk still in progress.
-    fn mark_through_covered(&mut self, mut stack: FnStackId, covered: usize) {
-        while let Some(id) = stack {
-            if id == covered {
-                break;
-            }
-            self.fn_stacks.values[id].through_covered = true;
-            stack = self.fn_stacks.values[id].parent;
-        }
-    }
-
     pub(in crate::check::determinism) fn fn_stack_through_covered(&self, stack: FnStackId) -> bool {
         stack.is_some_and(|id| self.fn_stacks.values[id].through_covered)
     }
@@ -390,52 +367,6 @@ impl Workspace<'_> {
 
     pub(in crate::check::determinism) fn finished_clear(&mut self) {
         self.finished_root = TrieRoot::EMPTY;
-    }
-
-    fn activation_covers(
-        &self,
-        budget: &dyn Budget,
-        wide: Activation,
-        narrow: Activation,
-    ) -> Result<bool, CompilerError> {
-        if !wide.owner.same_role(narrow.owner) || wide.innermost_loop != narrow.innermost_loop {
-            return Ok(false);
-        }
-        if wide.type_args.len != narrow.type_args.len {
-            return Ok(false);
-        }
-        for (held, given) in self
-            .type_slice(wide.type_args)
-            .iter()
-            .zip(self.type_slice(narrow.type_args))
-        {
-            if !ty_equal(budget, held, given)? {
-                return Ok(false);
-            }
-        }
-        for index in 0..narrow.actuals.len() {
-            budget.work(1)?;
-            let held = self.value_list_get(budget, wide.actuals, index)?.flatten();
-            let given = self
-                .value_list_get(budget, narrow.actuals, index)?
-                .flatten();
-            if !self.value_covers(budget, held, given)? {
-                return Ok(false);
-            }
-        }
-        for index in 0..narrow.callables.len as usize {
-            budget.work(1)?;
-            let held = self
-                .callable_list_get(budget, wide.callables, index)?
-                .flatten();
-            let given = self
-                .callable_list_get(budget, narrow.callables, index)?
-                .flatten();
-            if !self.callable_covers(budget, held, given)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     pub(in crate::check::determinism) fn fn_stack_push(
@@ -576,6 +507,75 @@ impl Workspace<'_> {
             CleanupNominal::Enum(index) => self.memberships.get(budget, roots.1, index)?,
         };
         Ok(found.is_some())
+    }
+
+    // A `break` or `continue` in a while condition belongs to the loop around it.
+    fn exit_target(&self, mut stack: SiteStackId) -> SiteStackId {
+        while let Some(id) = stack {
+            let node = self.site_stacks.values[id];
+            if !node.in_header {
+                break;
+            }
+            stack = node.parent;
+        }
+        stack
+    }
+
+    fn activation_covers(
+        &self,
+        budget: &dyn Budget,
+        wide: Activation,
+        narrow: Activation,
+    ) -> Result<bool, CompilerError> {
+        if !wide.owner.same_role(narrow.owner) || wide.innermost_loop != narrow.innermost_loop {
+            return Ok(false);
+        }
+        if wide.type_args.len != narrow.type_args.len {
+            return Ok(false);
+        }
+        for (held, given) in self
+            .type_slice(wide.type_args)
+            .iter()
+            .zip(self.type_slice(narrow.type_args))
+        {
+            if !ty_equal(budget, held, given)? {
+                return Ok(false);
+            }
+        }
+        for index in 0..narrow.actuals.len() {
+            budget.work(1)?;
+            let held = self.value_list_get(budget, wide.actuals, index)?.flatten();
+            let given = self
+                .value_list_get(budget, narrow.actuals, index)?
+                .flatten();
+            if !self.value_covers(budget, held, given)? {
+                return Ok(false);
+            }
+        }
+        for index in 0..narrow.callables.len as usize {
+            budget.work(1)?;
+            let held = self
+                .callable_list_get(budget, wide.callables, index)?
+                .flatten();
+            let given = self
+                .callable_list_get(budget, narrow.callables, index)?
+                .flatten();
+            if !self.callable_covers(budget, held, given)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The walks above `covered` now hold an allocation of a walk still in progress.
+    fn mark_through_covered(&mut self, mut stack: FnStackId, covered: usize) {
+        while let Some(id) = stack {
+            if id == covered {
+                break;
+            }
+            self.fn_stacks.values[id].through_covered = true;
+            stack = self.fn_stacks.values[id].parent;
+        }
     }
 }
 

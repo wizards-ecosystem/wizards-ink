@@ -361,6 +361,33 @@ impl Repl {
         }))
     }
 
+    /// A name like `x1` that the session does not already use anywhere.
+    fn fresh_name(
+        &self,
+        name: &str,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<String, CompilerError> {
+        let source = Self::render_with_request(&self.items, &self.statements, "", request)?;
+        let result = (|| {
+            let lexed = lex(request, db, &source)?;
+            let mut suffix = 1u64;
+            loop {
+                let candidate = request.format_temporary_text(format_args!("{name}{suffix}"))?;
+                if !names_identifier(request, &lexed.tokens, &source, &candidate)? {
+                    return Ok(candidate);
+                }
+                retire_owned_text(request.control(), candidate)?;
+                suffix = suffix
+                    .checked_add(1)
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+            }
+        })();
+        finish_owned(request.control(), source, result, |meter, source| {
+            retire_text(meter, source)
+        })
+    }
+
     fn render_through_statements(
         items: &[String],
         statements: &[String],
@@ -580,33 +607,6 @@ impl Repl {
         })();
         finish_owned(request.control(), fresh, result, |meter, fresh| {
             retire_text(meter, fresh)
-        })
-    }
-
-    /// A name like `x1` that the session does not already use anywhere.
-    fn fresh_name(
-        &self,
-        name: &str,
-        request: &CompilerRequest,
-        db: &RootDatabase,
-    ) -> Result<String, CompilerError> {
-        let source = Self::render_with_request(&self.items, &self.statements, "", request)?;
-        let result = (|| {
-            let lexed = lex(request, db, &source)?;
-            let mut suffix = 1u64;
-            loop {
-                let candidate = request.format_temporary_text(format_args!("{name}{suffix}"))?;
-                if !names_identifier(request, &lexed.tokens, &source, &candidate)? {
-                    return Ok(candidate);
-                }
-                retire_owned_text(request.control(), candidate)?;
-                suffix = suffix
-                    .checked_add(1)
-                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-            }
-        })();
-        finish_owned(request.control(), source, result, |meter, source| {
-            retire_text(meter, source)
         })
     }
 }
@@ -1029,6 +1029,40 @@ fn refused_entry(error: CompileError) -> Result<EntryAnswer, CompilerError> {
     }
 }
 
+fn lex(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    source: &str,
+) -> Result<std::sync::Arc<crate::syntax::lexer::Lexed>, CompilerError> {
+    request.admit_source("repl.wzi", source)?;
+    db.with_database(|db| {
+        let file = SourceFile::new(
+            request,
+            db,
+            &request.control().copy_text("repl.wzi")?,
+            &request.control().copy_text(source)?,
+        )?;
+        request.lex(db, file)
+    })
+}
+
+fn names_identifier(
+    request: &CompilerRequest,
+    tokens: &[Token],
+    source: &str,
+    name: &str,
+) -> Result<bool, CompilerError> {
+    for token in tokens {
+        request.work(1)?;
+        if token.kind == TokenKind::Ident
+            && text_eq(request.control(), token.span.text(source), name)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn render_repl_syntax_diagnostics(
     request: &CompilerRequest,
     module: &ModuleData,
@@ -1179,40 +1213,6 @@ fn rename(
     renamed.append(request.control(), &entry[copied_to..])?;
     request.poll()?;
     Ok(renamed.into_inner())
-}
-
-fn lex(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    source: &str,
-) -> Result<std::sync::Arc<crate::syntax::lexer::Lexed>, CompilerError> {
-    request.admit_source("repl.wzi", source)?;
-    db.with_database(|db| {
-        let file = SourceFile::new(
-            request,
-            db,
-            &request.control().copy_text("repl.wzi")?,
-            &request.control().copy_text(source)?,
-        )?;
-        request.lex(db, file)
-    })
-}
-
-fn names_identifier(
-    request: &CompilerRequest,
-    tokens: &[Token],
-    source: &str,
-    name: &str,
-) -> Result<bool, CompilerError> {
-    for token in tokens {
-        request.work(1)?;
-        if token.kind == TokenKind::Ident
-            && text_eq(request.control(), token.span.text(source), name)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn incomplete_with_request(

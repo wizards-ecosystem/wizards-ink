@@ -229,6 +229,27 @@ impl Machine<'_, '_> {
         }
     }
 
+    fn swap_tuple_part(
+        &mut self,
+        source: ExprId,
+        local: &mut Option<Value>,
+        path: &[u32],
+        value: Value,
+    ) -> Value {
+        if let Some(local) = local {
+            return Self::swap_tuple_path(local, path, value);
+        }
+        let slot = self
+            .ownership()
+            .linear_temp(source)
+            .expect("a moved tuple source has a temporary");
+        let frame = self.frames.last_mut().expect("active frame");
+        let mut tuple = frame.take_slot(slot);
+        let previous = Self::swap_tuple_path(&mut tuple, path, value);
+        frame.write_slot(slot, tuple);
+        previous
+    }
+
     fn static_place(&self, expr: ExprId) -> Option<Place> {
         let module = self.module();
         let span = self.interp.ast(module).expr(expr).span;
@@ -252,27 +273,6 @@ impl Machine<'_, '_> {
             projs: fields.into_iter().map(Proj::Field).collect(),
             span,
         })
-    }
-
-    fn swap_tuple_part(
-        &mut self,
-        source: ExprId,
-        local: &mut Option<Value>,
-        path: &[u32],
-        value: Value,
-    ) -> Value {
-        if let Some(local) = local {
-            return Self::swap_tuple_path(local, path, value);
-        }
-        let slot = self
-            .ownership()
-            .linear_temp(source)
-            .expect("a moved tuple source has a temporary");
-        let frame = self.frames.last_mut().expect("active frame");
-        let mut tuple = frame.take_slot(slot);
-        let previous = Self::swap_tuple_path(&mut tuple, path, value);
-        frame.write_slot(slot, tuple);
-        previous
     }
 
     fn swap_tuple_path(target: &mut Value, path: &[u32], value: Value) -> Value {

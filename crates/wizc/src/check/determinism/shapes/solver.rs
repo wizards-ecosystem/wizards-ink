@@ -33,16 +33,6 @@ impl Retirement for Edge {
     }
 }
 
-impl FixedRetirement for Segment {
-    const RETIREMENT_WORK: u64 = 1;
-}
-
-impl Retirement for Segment {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
-    }
-}
-
 struct Solver<'world> {
     edges: Vec<Edge>,
     edge_capacity: u64,
@@ -844,6 +834,16 @@ impl PreparedShapeOutput {
         );
         drop(self);
         result
+    }
+}
+
+impl FixedRetirement for Segment {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for Segment {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
     }
 }
 

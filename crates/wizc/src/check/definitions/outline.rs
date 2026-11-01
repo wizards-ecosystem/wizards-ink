@@ -143,19 +143,6 @@ impl Outline {
         retire::finish(budget, pending, outcome)
     }
 
-    fn effects(
-        &mut self,
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        effects: &crate::check::effects::EffectSet,
-    ) -> Result<(), CompilerError> {
-        self.count(budget, effects.iter().len())?;
-        for effect in effects.iter() {
-            self.effect(budget, world, effect)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn effect(
         &mut self,
         budget: &dyn Budget,
@@ -312,79 +299,6 @@ impl Outline {
         Ok(output)
     }
 
-    fn conformance(
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        keys: &DefinitionKeys,
-        index: usize,
-    ) -> Result<Self, CompilerError> {
-        let info = &world.conformances[index];
-        let mut output = Self::new(budget)?;
-        output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.witnesses(budget, world, keys, &info.witnesses)?;
-        let tag = match info.head {
-            None => 0,
-            Some(Head::Int) => 1,
-            Some(Head::Float) => 2,
-            Some(Head::Bool) => 3,
-            Some(Head::Str) => 4,
-            Some(Head::List) => 5,
-            Some(Head::Map) => 6,
-            Some(Head::Set) => 7,
-            Some(Head::Deque) => 8,
-            Some(Head::Heap) => 9,
-            Some(Head::Task) => 10,
-            Some(Head::Chan) => 11,
-            Some(Head::Struct(_)) => 12,
-            Some(Head::Enum(_)) => 13,
-            Some(Head::Bytes) => 14,
-            Some(Head::Fixed(_)) => 15,
-            Some(Head::Raw(_)) => 16,
-        };
-        output.scalar(budget, tag)?;
-        match info.head {
-            Some(Head::Fixed(kind)) => output.scalar(budget, kind as u64)?,
-            Some(Head::Raw(kind)) => output.scalar(budget, kind as u64)?,
-            Some(Head::Struct(id)) => output.definition(budget, &keys.structs[id.0 as usize])?,
-            Some(Head::Enum(id)) => output.definition(budget, &keys.enums[id.0 as usize])?,
-            _ => {}
-        }
-        match info.interface {
-            Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.interfaces[id.0 as usize])?;
-            }
-            None => output.scalar(budget, 0)?,
-        }
-        output.count(budget, info.args.len())?;
-        for arg in &info.args {
-            output.ty(budget, world, arg, keys)?;
-        }
-        output.count(budget, info.implementations.len())?;
-        for implementation in &info.implementations {
-            match implementation {
-                Some(id) => {
-                    output.scalar(budget, 1)?;
-                    output.definition(budget, &keys.functions[id.0 as usize])?;
-                }
-                None => output.scalar(budget, 0)?,
-            }
-        }
-        Ok(output)
-    }
-
-    fn constant(
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        keys: &DefinitionKeys,
-        index: usize,
-        inferred: &Ty,
-    ) -> Result<Self, CompilerError> {
-        let mut output = Self::constant_signature(budget, world, keys, index)?;
-        output.ty(budget, world, inferred, keys)?;
-        Ok(output)
-    }
-
     pub(super) fn constant_signature(
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -488,6 +402,19 @@ impl Outline {
         )
     }
 
+    fn effects(
+        &mut self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        effects: &crate::check::effects::EffectSet,
+    ) -> Result<(), CompilerError> {
+        self.count(budget, effects.iter().len())?;
+        for effect in effects.iter() {
+            self.effect(budget, world, effect)?;
+        }
+        Ok(())
+    }
+
     fn bounds(
         &mut self,
         budget: &dyn Budget,
@@ -545,6 +472,67 @@ impl Outline {
         Ok(())
     }
 
+    fn conformance(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        index: usize,
+    ) -> Result<Self, CompilerError> {
+        let info = &world.conformances[index];
+        let mut output = Self::new(budget)?;
+        output.bounds(budget, &info.bounds, &info.generic_names)?;
+        output.witnesses(budget, world, keys, &info.witnesses)?;
+        let tag = match info.head {
+            None => 0,
+            Some(Head::Int) => 1,
+            Some(Head::Float) => 2,
+            Some(Head::Bool) => 3,
+            Some(Head::Str) => 4,
+            Some(Head::List) => 5,
+            Some(Head::Map) => 6,
+            Some(Head::Set) => 7,
+            Some(Head::Deque) => 8,
+            Some(Head::Heap) => 9,
+            Some(Head::Task) => 10,
+            Some(Head::Chan) => 11,
+            Some(Head::Struct(_)) => 12,
+            Some(Head::Enum(_)) => 13,
+            Some(Head::Bytes) => 14,
+            Some(Head::Fixed(_)) => 15,
+            Some(Head::Raw(_)) => 16,
+        };
+        output.scalar(budget, tag)?;
+        match info.head {
+            Some(Head::Fixed(kind)) => output.scalar(budget, kind as u64)?,
+            Some(Head::Raw(kind)) => output.scalar(budget, kind as u64)?,
+            Some(Head::Struct(id)) => output.definition(budget, &keys.structs[id.0 as usize])?,
+            Some(Head::Enum(id)) => output.definition(budget, &keys.enums[id.0 as usize])?,
+            _ => {}
+        }
+        match info.interface {
+            Some(id) => {
+                output.scalar(budget, 1)?;
+                output.definition(budget, &keys.interfaces[id.0 as usize])?;
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        output.count(budget, info.args.len())?;
+        for arg in &info.args {
+            output.ty(budget, world, arg, keys)?;
+        }
+        output.count(budget, info.implementations.len())?;
+        for implementation in &info.implementations {
+            match implementation {
+                Some(id) => {
+                    output.scalar(budget, 1)?;
+                    output.definition(budget, &keys.functions[id.0 as usize])?;
+                }
+                None => output.scalar(budget, 0)?,
+            }
+        }
+        Ok(output)
+    }
+
     fn parameter_shape(
         &mut self,
         budget: &dyn Budget,
@@ -572,6 +560,18 @@ impl Outline {
             }
             None => self.scalar(budget, 0),
         }
+    }
+
+    fn constant(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        index: usize,
+        inferred: &Ty,
+    ) -> Result<Self, CompilerError> {
+        let mut output = Self::constant_signature(budget, world, keys, index)?;
+        output.ty(budget, world, inferred, keys)?;
+        Ok(output)
     }
 
     fn definitions(&self) -> impl Iterator<Item = &Arc<Identity>> {
@@ -1290,20 +1290,6 @@ pub(super) fn bind_namespace(
     Ok(owner.create(|| namespace).into_inner())
 }
 
-fn source_of<'sources, 'text>(
-    budget: &dyn Budget,
-    sources: &'sources [SourceModule<'text>],
-    module: crate::check::types::ModuleId,
-) -> Result<&'sources SourceModule<'text>, CompilerError> {
-    let index = (module.0 as usize)
-        .checked_sub(crate::check::world::STD_MODULES)
-        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-    budget.lookup(1)?;
-    sources
-        .get(index)
-        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-}
-
 fn ty_tag(ty: &Ty) -> u64 {
     match ty {
         Ty::Int => 0,
@@ -1329,4 +1315,18 @@ fn ty_tag(ty: &Ty) -> u64 {
         Ty::Raw(_) => 20,
         Ty::Bytes => 21,
     }
+}
+
+fn source_of<'sources, 'text>(
+    budget: &dyn Budget,
+    sources: &'sources [SourceModule<'text>],
+    module: crate::check::types::ModuleId,
+) -> Result<&'sources SourceModule<'text>, CompilerError> {
+    let index = (module.0 as usize)
+        .checked_sub(crate::check::world::STD_MODULES)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    budget.lookup(1)?;
+    sources
+        .get(index)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
 }

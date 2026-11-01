@@ -311,6 +311,29 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    fn schedule_pattern(
+        &mut self,
+        pat: ast::PatId,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        match &self.ast.pat(pat).kind {
+            ast::PatKind::Missing(_) => self.effects.unknown = true,
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                pending.extend(args.args.iter().rev().map(|arg| Step::Pattern(arg.pat)))?;
+            }
+            ast::PatKind::Tuple(parts)
+            | ast::PatKind::Or(parts)
+            | ast::PatKind::Wildcard(parts) => {
+                pending.extend(parts.iter().rev().copied().map(Step::Pattern))?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn schedule_assign(
         &mut self,
         target: ExprId,
@@ -371,52 +394,6 @@ impl<'budget> Walk<'budget> {
                 }
                 pending.push_value(target)?;
             }
-        }
-        Ok(())
-    }
-
-    fn schedule_assign_name(
-        &mut self,
-        target: ExprId,
-        value: Option<ExprId>,
-        pending: &mut Pending<'budget>,
-    ) -> Result<(), CompilerError> {
-        let Some(value) = value else {
-            return self.lend_slot(target);
-        };
-        self.budget.lookup(4)?;
-        let slot = match self.tables.name_resolutions.get(&target) {
-            Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, *slot)),
-            Some(NameRes::Capture(index)) => self.resolve_capture(self.scopes.len() - 1, *index)?,
-            _ => None,
-        };
-        if let Some((scope, slot)) = slot {
-            pending.push(|| Step::Expr(value, Position::Bind(scope, slot)))
-        } else {
-            pending.push_value(value)?;
-            pending.push_value(target)
-        }
-    }
-
-    fn schedule_pattern(
-        &mut self,
-        pat: ast::PatId,
-        pending: &mut Pending<'budget>,
-    ) -> Result<(), CompilerError> {
-        self.budget.work(1)?;
-        match &self.ast.pat(pat).kind {
-            ast::PatKind::Missing(_) => self.effects.unknown = true,
-            ast::PatKind::Path {
-                args: Some(args), ..
-            } => {
-                pending.extend(args.args.iter().rev().map(|arg| Step::Pattern(arg.pat)))?;
-            }
-            ast::PatKind::Tuple(parts)
-            | ast::PatKind::Or(parts)
-            | ast::PatKind::Wildcard(parts) => {
-                pending.extend(parts.iter().rev().copied().map(Step::Pattern))?;
-            }
-            _ => {}
         }
         Ok(())
     }
@@ -748,6 +725,29 @@ impl<'budget> Walk<'budget> {
             }
         }
         Ok(())
+    }
+
+    fn schedule_assign_name(
+        &mut self,
+        target: ExprId,
+        value: Option<ExprId>,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        let Some(value) = value else {
+            return self.lend_slot(target);
+        };
+        self.budget.lookup(4)?;
+        let slot = match self.tables.name_resolutions.get(&target) {
+            Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, *slot)),
+            Some(NameRes::Capture(index)) => self.resolve_capture(self.scopes.len() - 1, *index)?,
+            _ => None,
+        };
+        if let Some((scope, slot)) = slot {
+            pending.push(|| Step::Expr(value, Position::Bind(scope, slot)))
+        } else {
+            pending.push_value(value)?;
+            pending.push_value(target)
+        }
     }
 
     fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {

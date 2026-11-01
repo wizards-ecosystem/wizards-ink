@@ -390,14 +390,6 @@ fn reject_variant_arity(
     })
 }
 
-fn reject_constructor_ref(checker: &mut Checker<'_>, value: ExprId) -> CheckResult<()> {
-    checker.error(
-        "ref-not-inout",
-        checker.ast.expr(value).span,
-        "`&` is only for inout parameters",
-    )
-}
-
 fn positional_variant_argument(
     checker: &mut Checker<'_>,
     walk: &mut Walk<'_>,
@@ -442,6 +434,14 @@ fn has_struct_shape(
         }
     }
     Ok(false)
+}
+
+fn reject_constructor_ref(checker: &mut Checker<'_>, value: ExprId) -> CheckResult<()> {
+    checker.error(
+        "ref-not-inout",
+        checker.ast.expr(value).span,
+        "`&` is only for inout parameters",
+    )
 }
 
 fn labeled_field_type(

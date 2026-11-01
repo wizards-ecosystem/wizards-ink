@@ -16,6 +16,8 @@ use crate::lsp::protocol::ClientCapabilities;
 use crate::queries::QueryError;
 use crate::serve::test_support::{PROGRAM, scratch};
 
+const COMPLETION_LINE: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    let n = 3\n    let total: Int = \n    print(\"{total}{n}\")\n}\n";
+
 fn fitting_owner_boundary(warm: bool) {
     const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
     let file = "untitled:owned-fits";
@@ -132,6 +134,16 @@ fn assert_callable_text(text: &str, inferred: bool, expanded: bool) {
     assert!(!text.contains("Callable facts incomplete"), "{text}");
     assert!(text.contains("where pending cancellation is also delivered"));
     assert!(text.contains("this summary does not bound synchronous host-callback duration"));
+}
+
+fn completion_at(id: i64, path: &str, line: u32, character: u32) -> Value {
+    json!({
+        "jsonrpc": "2.0", "id": id, "method": "textDocument/completion",
+        "params": {
+            "textDocument": { "uri": to_uri(path) },
+            "position": { "line": line, "character": character },
+        },
+    })
 }
 
 #[test]
@@ -1956,18 +1968,6 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
         service.session_of(file).unwrap().source(file).unwrap(),
         Some(CALLABLE_TARGETS)
     );
-}
-
-const COMPLETION_LINE: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    let n = 3\n    let total: Int = \n    print(\"{total}{n}\")\n}\n";
-
-fn completion_at(id: i64, path: &str, line: u32, character: u32) -> Value {
-    json!({
-        "jsonrpc": "2.0", "id": id, "method": "textDocument/completion",
-        "params": {
-            "textDocument": { "uri": to_uri(path) },
-            "position": { "line": line, "character": character },
-        },
-    })
 }
 
 #[test]

@@ -337,170 +337,6 @@ impl Checker<'_> {
         Ok(true)
     }
 
-    fn report_sealed(
-        &mut self,
-        module: ModuleId,
-        name: &str,
-        nominal: OpaqueNominal,
-        span: Span,
-    ) -> CheckResult<()> {
-        self.budget.work(1)?;
-        let world = self.world;
-        let budget = self.budget;
-        let current_module = self.module_id;
-        let module_name = &world.module(module).name;
-        let imports = BorrowedCandidates::collect(budget, |imports| {
-            for (binding, target) in &world.module(current_module).imports {
-                budget.work(1)?;
-                imports.push_candidate(budget, binding, 0, *target == module)?;
-            }
-            Ok(())
-        })?;
-        let qualification = imports.with_sorted(budget, |imports| {
-            for candidate in imports {
-                budget.work(1)?;
-                if candidate.payload {
-                    return Ok(Some(candidate.name));
-                }
-            }
-            Ok(None)
-        })?;
-        let qualification = qualification.unwrap_or(module_name);
-        let operations = BorrowedCandidates::collect(budget, |operations| {
-            for function in &world.fns {
-                budget.work(1)?;
-                if function.module == module
-                    && function.public
-                    && contains_nominal_in(budget, &function.return_type, nominal)?
-                {
-                    operations.push_candidate(budget, &function.name, 0, true)?;
-                }
-            }
-            Ok(())
-        })?;
-        operations.with_sorted(budget, |operations| {
-            self.error_with("sealed-representation", span, |budget| {
-                let mut message = String::new();
-                let mut capacity = 0;
-                append_format(
-                    budget,
-                    &mut message,
-                    &mut capacity,
-                    format_args!(
-                        "`{qualification}.{name}` has a sealed representation outside module `{module_name}`: use its public operations; "
-                    ),
-                )?;
-                if operations.is_empty() {
-                    append_text(
-                        budget,
-                        &mut message,
-                        &mut capacity,
-                        "this module exposes no public operation that returns it yet",
-                    )?;
-                } else {
-                    append_text(
-                        budget,
-                        &mut message,
-                        &mut capacity,
-                        "public operations that return it: ",
-                    )?;
-                    let mut first = true;
-                    for_each_unique_candidate(budget, operations, |operation| {
-                        if !first {
-                            append_text(budget, &mut message, &mut capacity, ", ")?;
-                        }
-                        first = false;
-                        append_text(budget, &mut message, &mut capacity, "`")?;
-                        append_text(budget, &mut message, &mut capacity, qualification)?;
-                        append_text(budget, &mut message, &mut capacity, ".")?;
-                        append_text(budget, &mut message, &mut capacity, operation)?;
-                        append_text(budget, &mut message, &mut capacity, "`")
-                    })?;
-                }
-                Ok(message)
-            })
-        })
-    }
-
-    fn module_member(
-        &mut self,
-        expr: ExprId,
-        module: ModuleId,
-        name: &ast::Name,
-        span: Span,
-    ) -> CheckResult<Ty> {
-        if let Some(lookups) = self.lookup_dependencies {
-            lookups.value(self.budget, module, &name.text)?;
-        }
-        self.budget.work(1)?;
-        let world = self.world;
-        let module_name = &world.module(module).name;
-        match declared_type(self.budget, world, module, &name.text)? {
-            Some(TypeDef::Struct(id)) => {
-                return self.module_struct_constructor(expr, id, module_name, span);
-            }
-            Some(TypeDef::Enum(_)) => {
-                self.error(
-                    "type-as-value",
-                    span,
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "`{module_name}.{0}` is an enum: write `{module_name}.{0}.Variant`",
-                            name.text
-                        ),
-                    )?,
-                )?;
-                return materialize::error_type(self.budget);
-            }
-            None => {}
-        }
-        self.budget.lookup(name.text.len() as u64)?;
-        let Some(def) = world.module(module).values.get(&name.text) else {
-            self.error(
-                "unknown-name",
-                span,
-                format_text(
-                    self.budget,
-                    format_args!("module `{module_name}` has no `{}`", name.text),
-                )?,
-            )?;
-            return materialize::error_type(self.budget);
-        };
-        let def = materialize::copy_value_def(self.budget, def)?;
-        if self.value_is_private(&def)? {
-            self.error(
-                "private-item",
-                span,
-                format_text(
-                    self.budget,
-                    format_args!("`{module_name}.{}` is private: mark it `pub`", name.text),
-                )?,
-            )?;
-        }
-        match self.value_def_to_resolved(def)? {
-            Resolved::Value(resolution, ty) => {
-                if let NameRes::Fn(id) = resolution {
-                    self.reject_fn_value(id, Some(module_name), &name.text, span)?;
-                }
-                self.insert_name_resolution(expr, resolution)?;
-                Ok(ty)
-            }
-            Resolved::Ambiguous => {
-                self.error(
-                    "ambiguous-name",
-                    span,
-                    format_text(self.budget, format_args!(
-                        "`{module_name}.{0}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {module_name}.{0}(x) }}",
-                        name.text
-                    ))?,
-                )?;
-                materialize::error_type(self.budget)
-            }
-            _ => materialize::error_type(self.budget),
-        }
-    }
-
     pub(super) fn names_module_callable(&mut self, expr: ExprId) -> CheckResult<bool> {
         let ast = self.ast;
         let ExprKind::Field {
@@ -525,114 +361,6 @@ impl Checker<'_> {
             self.world.module(module).values.get(&name.text),
             Some(ValueDef::Fns(_) | ValueDef::Const(_) | ValueDef::Builtins(_))
         ))
-    }
-
-    fn variant_value(
-        &mut self,
-        expr: ExprId,
-        id: EnumId,
-        name: &ast::Name,
-        span: Span,
-    ) -> CheckResult<Ty> {
-        self.budget.work(1)?;
-        if self.sealed_enum(id, span)? {
-            return materialize::error_type(self.budget);
-        }
-        let world = self.world;
-        let info = world.enum_info(id);
-        for (index, (variant, _)) in info.variants.iter().enumerate() {
-            self.budget.work(1)?;
-            if text_eq(self.budget, variant, &name.text)? {
-                let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                return self.resolved_variant_value(expr, id, index);
-            }
-        }
-        let enum_name = &info.name;
-        self.error(
-            "unknown-variant",
-            span,
-            format_text(
-                self.budget,
-                format_args!("`{enum_name}` has no variant `{}`", name.text),
-            )?,
-        )?;
-        materialize::error_type(self.budget)
-    }
-
-    fn resolve_bare_variant_value(
-        &mut self,
-        expr: ExprId,
-        name: &str,
-        candidates: &[(EnumId, u32)],
-        span: Span,
-    ) -> CheckResult<Ty> {
-        self.budget.work(1)?;
-        let [candidate] = candidates else {
-            return self.ambiguous_variant(name, candidates, span);
-        };
-        self.resolved_variant_value(expr, candidate.0, candidate.1)
-    }
-
-    fn resolve_struct_variant_value(
-        &mut self,
-        expr: ExprId,
-        name: &str,
-        structure: StructId,
-        candidates: &[(EnumId, u32)],
-        expected: Option<&Ty>,
-        span: Span,
-    ) -> CheckResult<Ty> {
-        self.budget.work(1)?;
-        let [variant] = candidates else {
-            return self.ambiguous_variant(name, candidates, span);
-        };
-        let Some(expected) = expected else {
-            return self.ambiguous_struct_variant(name, structure, *variant, span);
-        };
-        if !self.is_resolved(expected)? {
-            return self.ambiguous_struct_variant(name, structure, *variant, span);
-        }
-        let structure_fits = self.struct_constructor_fits(structure, expected)?;
-        let variant_fits = self.variant_value_fits(*variant, expected)?;
-        match (structure_fits, variant_fits) {
-            (true, false) => self.struct_constructor_value(expr, structure),
-            (false, true) => self.resolved_variant_value(expr, variant.0, variant.1),
-            _ => self.ambiguous_struct_variant(name, structure, *variant, span),
-        }
-    }
-
-    fn struct_constructor_value(&mut self, expr: ExprId, id: StructId) -> CheckResult<Ty> {
-        self.budget.work(1)?;
-        if self.sealed_struct(id, self.ast.expr(expr).span)? {
-            return materialize::error_type(self.budget);
-        }
-        self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
-        let world = self.world;
-        let info = world.struct_info(id);
-        let args = self.instantiate(&info.bounds, &info.name)?;
-        let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
-            ty.instantiate_in(&args, self.budget)
-        })?;
-        let result =
-            materialize::struct_type(self.budget, id, materialize::copy_tys(self.budget, &args)?)?;
-        materialize::function_type(self.budget, fields, result, Row::free())
-    }
-
-    fn resolved_variant_value(
-        &mut self,
-        expr: ExprId,
-        enumeration: EnumId,
-        variant: u32,
-    ) -> CheckResult<Ty> {
-        self.budget.work(1)?;
-        if self.sealed_enum(enumeration, self.ast.expr(expr).span)? {
-            return materialize::error_type(self.budget);
-        }
-        self.insert_name_resolution(expr, NameRes::Variant(enumeration, variant))?;
-        let world = self.world;
-        let info = world.enum_info(enumeration);
-        let args = self.instantiate(&info.bounds, &info.name)?;
-        materialize::variant_value_type(self.budget, world, enumeration, variant, &args)
     }
 
     pub(super) fn struct_constructor_fits(&self, id: StructId, expected: &Ty) -> CheckResult<bool> {
@@ -725,24 +453,31 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
-    fn ambiguous_struct_variant(
-        &mut self,
-        name: &str,
-        structure: StructId,
-        variant: (EnumId, u32),
-        span: Span,
-    ) -> CheckResult<Ty> {
-        self.budget.work(1)?;
-
-        let structure = &self.world.struct_info(structure).name;
-        let enumeration = &self.world.enum_info(variant.0).name;
-        self.error(
-            "ambiguous-variant",
-            span,
-            format_text(self.budget, format_args!(
-                "`{name}` could mean the struct constructor `{structure}` or `{enumeration}.{name}`; qualify the variant or add a constraining type"
-            ))?,
-        )?;
+    pub(super) fn unknown_name(&mut self, name: &str, span: Span) -> CheckResult<Ty> {
+        // The parser reported a reserved word where it was written; a second report here
+        // would invent a mistake and stop effect checking, hiding a real diagnostic.
+        if reserved_in(self.budget, name)? {
+            return materialize::error_type(self.budget);
+        }
+        let mut message = String::new();
+        let mut capacity = 0;
+        append_text(self.budget, &mut message, &mut capacity, "cannot find `")?;
+        append_text(self.budget, &mut message, &mut capacity, name)?;
+        append_text(self.budget, &mut message, &mut capacity, "`")?;
+        if let Some(help) = absent_value_in(self.budget, name)? {
+            append_text(self.budget, &mut message, &mut capacity, help)?;
+        } else if let Some(enumeration) = self.enum_with_variant(name)? {
+            append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
+            append_text(self.budget, &mut message, &mut capacity, enumeration)?;
+            append_text(self.budget, &mut message, &mut capacity, ".")?;
+            append_text(self.budget, &mut message, &mut capacity, name)?;
+            append_text(self.budget, &mut message, &mut capacity, "`?")?;
+        } else if let Some(suggestion) = self.suggest(name)? {
+            append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
+            append_text(self.budget, &mut message, &mut capacity, suggestion)?;
+            append_text(self.budget, &mut message, &mut capacity, "`?")?;
+        }
+        self.error("unknown-name", span, message)?;
         materialize::error_type(self.budget)
     }
 
@@ -804,31 +539,296 @@ impl Checker<'_> {
         Ok(())
     }
 
-    pub(super) fn unknown_name(&mut self, name: &str, span: Span) -> CheckResult<Ty> {
-        // The parser reported a reserved word where it was written; a second report here
-        // would invent a mistake and stop effect checking, hiding a real diagnostic.
-        if reserved_in(self.budget, name)? {
+    fn resolve_bare_variant_value(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        candidates: &[(EnumId, u32)],
+        span: Span,
+    ) -> CheckResult<Ty> {
+        self.budget.work(1)?;
+        let [candidate] = candidates else {
+            return self.ambiguous_variant(name, candidates, span);
+        };
+        self.resolved_variant_value(expr, candidate.0, candidate.1)
+    }
+
+    fn resolve_struct_variant_value(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        structure: StructId,
+        candidates: &[(EnumId, u32)],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        self.budget.work(1)?;
+        let [variant] = candidates else {
+            return self.ambiguous_variant(name, candidates, span);
+        };
+        let Some(expected) = expected else {
+            return self.ambiguous_struct_variant(name, structure, *variant, span);
+        };
+        if !self.is_resolved(expected)? {
+            return self.ambiguous_struct_variant(name, structure, *variant, span);
+        }
+        let structure_fits = self.struct_constructor_fits(structure, expected)?;
+        let variant_fits = self.variant_value_fits(*variant, expected)?;
+        match (structure_fits, variant_fits) {
+            (true, false) => self.struct_constructor_value(expr, structure),
+            (false, true) => self.resolved_variant_value(expr, variant.0, variant.1),
+            _ => self.ambiguous_struct_variant(name, structure, *variant, span),
+        }
+    }
+
+    fn struct_constructor_value(&mut self, expr: ExprId, id: StructId) -> CheckResult<Ty> {
+        self.budget.work(1)?;
+        if self.sealed_struct(id, self.ast.expr(expr).span)? {
             return materialize::error_type(self.budget);
         }
-        let mut message = String::new();
-        let mut capacity = 0;
-        append_text(self.budget, &mut message, &mut capacity, "cannot find `")?;
-        append_text(self.budget, &mut message, &mut capacity, name)?;
-        append_text(self.budget, &mut message, &mut capacity, "`")?;
-        if let Some(help) = absent_value_in(self.budget, name)? {
-            append_text(self.budget, &mut message, &mut capacity, help)?;
-        } else if let Some(enumeration) = self.enum_with_variant(name)? {
-            append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
-            append_text(self.budget, &mut message, &mut capacity, enumeration)?;
-            append_text(self.budget, &mut message, &mut capacity, ".")?;
-            append_text(self.budget, &mut message, &mut capacity, name)?;
-            append_text(self.budget, &mut message, &mut capacity, "`?")?;
-        } else if let Some(suggestion) = self.suggest(name)? {
-            append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
-            append_text(self.budget, &mut message, &mut capacity, suggestion)?;
-            append_text(self.budget, &mut message, &mut capacity, "`?")?;
+        self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
+        let world = self.world;
+        let info = world.struct_info(id);
+        let args = self.instantiate(&info.bounds, &info.name)?;
+        let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
+            ty.instantiate_in(&args, self.budget)
+        })?;
+        let result =
+            materialize::struct_type(self.budget, id, materialize::copy_tys(self.budget, &args)?)?;
+        materialize::function_type(self.budget, fields, result, Row::free())
+    }
+
+    fn module_member(
+        &mut self,
+        expr: ExprId,
+        module: ModuleId,
+        name: &ast::Name,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, module, &name.text)?;
         }
-        self.error("unknown-name", span, message)?;
+        self.budget.work(1)?;
+        let world = self.world;
+        let module_name = &world.module(module).name;
+        match declared_type(self.budget, world, module, &name.text)? {
+            Some(TypeDef::Struct(id)) => {
+                return self.module_struct_constructor(expr, id, module_name, span);
+            }
+            Some(TypeDef::Enum(_)) => {
+                self.error(
+                    "type-as-value",
+                    span,
+                    format_text(
+                        self.budget,
+                        format_args!(
+                            "`{module_name}.{0}` is an enum: write `{module_name}.{0}.Variant`",
+                            name.text
+                        ),
+                    )?,
+                )?;
+                return materialize::error_type(self.budget);
+            }
+            None => {}
+        }
+        self.budget.lookup(name.text.len() as u64)?;
+        let Some(def) = world.module(module).values.get(&name.text) else {
+            self.error(
+                "unknown-name",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!("module `{module_name}` has no `{}`", name.text),
+                )?,
+            )?;
+            return materialize::error_type(self.budget);
+        };
+        let def = materialize::copy_value_def(self.budget, def)?;
+        if self.value_is_private(&def)? {
+            self.error(
+                "private-item",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!("`{module_name}.{}` is private: mark it `pub`", name.text),
+                )?,
+            )?;
+        }
+        match self.value_def_to_resolved(def)? {
+            Resolved::Value(resolution, ty) => {
+                if let NameRes::Fn(id) = resolution {
+                    self.reject_fn_value(id, Some(module_name), &name.text, span)?;
+                }
+                self.insert_name_resolution(expr, resolution)?;
+                Ok(ty)
+            }
+            Resolved::Ambiguous => {
+                self.error(
+                    "ambiguous-name",
+                    span,
+                    format_text(self.budget, format_args!(
+                        "`{module_name}.{0}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {module_name}.{0}(x) }}",
+                        name.text
+                    ))?,
+                )?;
+                materialize::error_type(self.budget)
+            }
+            _ => materialize::error_type(self.budget),
+        }
+    }
+
+    fn variant_value(
+        &mut self,
+        expr: ExprId,
+        id: EnumId,
+        name: &ast::Name,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        self.budget.work(1)?;
+        if self.sealed_enum(id, span)? {
+            return materialize::error_type(self.budget);
+        }
+        let world = self.world;
+        let info = world.enum_info(id);
+        for (index, (variant, _)) in info.variants.iter().enumerate() {
+            self.budget.work(1)?;
+            if text_eq(self.budget, variant, &name.text)? {
+                let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                return self.resolved_variant_value(expr, id, index);
+            }
+        }
+        let enum_name = &info.name;
+        self.error(
+            "unknown-variant",
+            span,
+            format_text(
+                self.budget,
+                format_args!("`{enum_name}` has no variant `{}`", name.text),
+            )?,
+        )?;
+        materialize::error_type(self.budget)
+    }
+
+    fn report_sealed(
+        &mut self,
+        module: ModuleId,
+        name: &str,
+        nominal: OpaqueNominal,
+        span: Span,
+    ) -> CheckResult<()> {
+        self.budget.work(1)?;
+        let world = self.world;
+        let budget = self.budget;
+        let current_module = self.module_id;
+        let module_name = &world.module(module).name;
+        let imports = BorrowedCandidates::collect(budget, |imports| {
+            for (binding, target) in &world.module(current_module).imports {
+                budget.work(1)?;
+                imports.push_candidate(budget, binding, 0, *target == module)?;
+            }
+            Ok(())
+        })?;
+        let qualification = imports.with_sorted(budget, |imports| {
+            for candidate in imports {
+                budget.work(1)?;
+                if candidate.payload {
+                    return Ok(Some(candidate.name));
+                }
+            }
+            Ok(None)
+        })?;
+        let qualification = qualification.unwrap_or(module_name);
+        let operations = BorrowedCandidates::collect(budget, |operations| {
+            for function in &world.fns {
+                budget.work(1)?;
+                if function.module == module
+                    && function.public
+                    && contains_nominal_in(budget, &function.return_type, nominal)?
+                {
+                    operations.push_candidate(budget, &function.name, 0, true)?;
+                }
+            }
+            Ok(())
+        })?;
+        operations.with_sorted(budget, |operations| {
+            self.error_with("sealed-representation", span, |budget| {
+                let mut message = String::new();
+                let mut capacity = 0;
+                append_format(
+                    budget,
+                    &mut message,
+                    &mut capacity,
+                    format_args!(
+                        "`{qualification}.{name}` has a sealed representation outside module `{module_name}`: use its public operations; "
+                    ),
+                )?;
+                if operations.is_empty() {
+                    append_text(
+                        budget,
+                        &mut message,
+                        &mut capacity,
+                        "this module exposes no public operation that returns it yet",
+                    )?;
+                } else {
+                    append_text(
+                        budget,
+                        &mut message,
+                        &mut capacity,
+                        "public operations that return it: ",
+                    )?;
+                    let mut first = true;
+                    for_each_unique_candidate(budget, operations, |operation| {
+                        if !first {
+                            append_text(budget, &mut message, &mut capacity, ", ")?;
+                        }
+                        first = false;
+                        append_text(budget, &mut message, &mut capacity, "`")?;
+                        append_text(budget, &mut message, &mut capacity, qualification)?;
+                        append_text(budget, &mut message, &mut capacity, ".")?;
+                        append_text(budget, &mut message, &mut capacity, operation)?;
+                        append_text(budget, &mut message, &mut capacity, "`")
+                    })?;
+                }
+                Ok(message)
+            })
+        })
+    }
+
+    fn resolved_variant_value(
+        &mut self,
+        expr: ExprId,
+        enumeration: EnumId,
+        variant: u32,
+    ) -> CheckResult<Ty> {
+        self.budget.work(1)?;
+        if self.sealed_enum(enumeration, self.ast.expr(expr).span)? {
+            return materialize::error_type(self.budget);
+        }
+        self.insert_name_resolution(expr, NameRes::Variant(enumeration, variant))?;
+        let world = self.world;
+        let info = world.enum_info(enumeration);
+        let args = self.instantiate(&info.bounds, &info.name)?;
+        materialize::variant_value_type(self.budget, world, enumeration, variant, &args)
+    }
+
+    fn ambiguous_struct_variant(
+        &mut self,
+        name: &str,
+        structure: StructId,
+        variant: (EnumId, u32),
+        span: Span,
+    ) -> CheckResult<Ty> {
+        self.budget.work(1)?;
+
+        let structure = &self.world.struct_info(structure).name;
+        let enumeration = &self.world.enum_info(variant.0).name;
+        self.error(
+            "ambiguous-variant",
+            span,
+            format_text(self.budget, format_args!(
+                "`{name}` could mean the struct constructor `{structure}` or `{enumeration}.{name}`; qualify the variant or add a constraining type"
+            ))?,
+        )?;
         materialize::error_type(self.budget)
     }
 
@@ -880,25 +880,6 @@ fn declared_type(
     Ok(world.declared_type(module, name))
 }
 
-fn for_each_unique_candidate<T>(
-    budget: &dyn Budget,
-    candidates: &[BorrowedCandidate<'_, T>],
-    mut use_candidate: impl FnMut(&str) -> CheckResult<()>,
-) -> CheckResult<()> {
-    let mut previous: Option<&str> = None;
-    for candidate in candidates {
-        budget.work(1)?;
-        if let Some(previous) = previous
-            && text_eq(budget, previous, candidate.name)?
-        {
-            continue;
-        }
-        use_candidate(candidate.name)?;
-        previous = Some(candidate.name);
-    }
-    budget.poll()
-}
-
 fn enum_qualifier_in<'world>(
     budget: &dyn Budget,
     world: &'world World,
@@ -928,4 +909,23 @@ fn enum_qualifier_in<'world>(
         Ok(None)
     })?;
     Ok(name.unwrap_or(&world.enum_info(enumeration).name))
+}
+
+fn for_each_unique_candidate<T>(
+    budget: &dyn Budget,
+    candidates: &[BorrowedCandidate<'_, T>],
+    mut use_candidate: impl FnMut(&str) -> CheckResult<()>,
+) -> CheckResult<()> {
+    let mut previous: Option<&str> = None;
+    for candidate in candidates {
+        budget.work(1)?;
+        if let Some(previous) = previous
+            && text_eq(budget, previous, candidate.name)?
+        {
+            continue;
+        }
+        use_candidate(candidate.name)?;
+        previous = Some(candidate.name);
+    }
+    budget.poll()
 }

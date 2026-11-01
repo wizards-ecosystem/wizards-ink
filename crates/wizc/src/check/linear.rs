@@ -448,32 +448,6 @@ pub(super) fn check(
     publish(budget, tables, table_storage, plans)
 }
 
-fn analyze_into(
-    budget: &dyn Budget,
-    pass: &mut Option<&mut crate::check::definitions::globals::AnalysisPass<'_>>,
-    definition: Definition,
-    check: impl FnOnce() -> Result<ModuleOutput>,
-    plan: &mut ModuleOutput,
-) -> Result<()> {
-    let result = match pass {
-        Some(pass) => pass.linearity_body(budget, definition, check)?,
-        None => check()?,
-    };
-    plan.append(budget, result)
-}
-
-fn analyze_definition(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    definition: Definition,
-) -> Result<ModuleOutput> {
-    let (module_plan, _) =
-        analyze_observing(budget, world, modules, tables, definition, None, None)?;
-    Ok(module_plan)
-}
-
 fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
     budget.nodes(1)?;
     admit(budget, 1, Vec::new)
@@ -584,6 +558,32 @@ fn required_table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Res
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
     Ok(index)
+}
+
+fn analyze_definition(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    definition: Definition,
+) -> Result<ModuleOutput> {
+    let (module_plan, _) =
+        analyze_observing(budget, world, modules, tables, definition, None, None)?;
+    Ok(module_plan)
+}
+
+fn analyze_into(
+    budget: &dyn Budget,
+    pass: &mut Option<&mut crate::check::definitions::globals::AnalysisPass<'_>>,
+    definition: Definition,
+    check: impl FnOnce() -> Result<ModuleOutput>,
+    plan: &mut ModuleOutput,
+) -> Result<()> {
+    let result = match pass {
+        Some(pass) => pass.linearity_body(budget, definition, check)?,
+        None => check()?,
+    };
+    plan.append(budget, result)
 }
 
 fn required_module_ast<'modules>(

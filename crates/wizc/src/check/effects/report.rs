@@ -251,22 +251,6 @@ impl Walk<'_> {
     }
 }
 
-fn emit_with(
-    budget: &dyn Budget,
-    report: bool,
-    output: &mut TransferredVec<Diagnostic>,
-    code: &'static str,
-    span: Span,
-    message: impl FnOnce() -> Result<String, CompilerError>,
-) -> Result<(), CompilerError> {
-    if !report {
-        return budget.poll();
-    }
-    output.try_push_with(budget, || {
-        retire::prepare_diagnostic(budget, Severity::Error, code, span)?.try_create(message)
-    })
-}
-
 pub(super) fn join_names(
     budget: &dyn Budget,
     names: &[&str],
@@ -339,6 +323,22 @@ fn forbidden_names<'world>(
     }
     budget.poll()?;
     Ok(forbidden)
+}
+
+fn emit_with(
+    budget: &dyn Budget,
+    report: bool,
+    output: &mut TransferredVec<Diagnostic>,
+    code: &'static str,
+    span: Span,
+    message: impl FnOnce() -> Result<String, CompilerError>,
+) -> Result<(), CompilerError> {
+    if !report {
+        return budget.poll();
+    }
+    output.try_push_with(budget, || {
+        retire::prepare_diagnostic(budget, Severity::Error, code, span)?.try_create(message)
+    })
 }
 
 #[cfg(test)]

@@ -155,6 +155,24 @@ pub(crate) fn new(
     new_with(meter, severity, code, span, || format_text(meter, message))
 }
 
+fn record(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {
+    meter.charge(CompilerUsage {
+        work: 1,
+        storage: LOGICAL_NODE_BYTES,
+        ..CompilerUsage::default()
+    })
+}
+
+fn prepaid_then_poll<T>(
+    meter: &(impl Budget + ?Sized),
+    work: u64,
+    make: impl FnOnce() -> Result<T, CompilerError>,
+) -> Result<Prepaid<T>, CompilerError> {
+    let created = RetirementPermit::new(meter, work)?.try_create(make);
+    meter.poll()?;
+    created
+}
+
 fn new_with(
     meter: &(impl Budget + ?Sized),
     severity: Severity,
@@ -179,24 +197,6 @@ fn new_with(
         })
     })?;
     Ok(diagnostic.into_inner())
-}
-
-fn prepaid_then_poll<T>(
-    meter: &(impl Budget + ?Sized),
-    work: u64,
-    make: impl FnOnce() -> Result<T, CompilerError>,
-) -> Result<Prepaid<T>, CompilerError> {
-    let created = RetirementPermit::new(meter, work)?.try_create(make);
-    meter.poll()?;
-    created
-}
-
-fn record(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {
-    meter.charge(CompilerUsage {
-        work: 1,
-        storage: LOGICAL_NODE_BYTES,
-        ..CompilerUsage::default()
-    })
 }
 
 #[cfg(test)]

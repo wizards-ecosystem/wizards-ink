@@ -52,10 +52,6 @@ impl Panic {
     }
 }
 
-fn span_json(span: Span) -> Value {
-    json!({ "start": span.start, "end": span.end })
-}
-
 fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
     let mut value = json!({
         "kind": failure.cause.kind(),
@@ -96,6 +92,10 @@ fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
         FailureCause::Panic | FailureCause::Deadlock | FailureCause::Cancellation => {}
     }
     value
+}
+
+fn span_json(span: Span) -> Value {
+    json!({ "start": span.start, "end": span.end })
 }
 
 #[cfg(test)]

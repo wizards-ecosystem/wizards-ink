@@ -99,17 +99,6 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(copied)
     }
 
-    fn contains_with<M: Materializer>(
-        &self,
-        meter: &M,
-        value: &T,
-        compare: impl Fn(&M, &T, &T) -> Result<Ordering, M::Error>,
-    ) -> Result<bool, M::Error> {
-        let result = self.position(meter, value, compare)?.is_ok();
-        meter.poll()?;
-        Ok(result)
-    }
-
     pub(super) fn insert_with<M: Producer>(
         &mut self,
         meter: &M,
@@ -181,6 +170,17 @@ impl<T: Copy + Ord> OrderedSet<T> {
         meter.poll()?;
         *self = next;
         Ok(true)
+    }
+
+    fn contains_with<M: Materializer>(
+        &self,
+        meter: &M,
+        value: &T,
+        compare: impl Fn(&M, &T, &T) -> Result<Ordering, M::Error>,
+    ) -> Result<bool, M::Error> {
+        let result = self.position(meter, value, compare)?.is_ok();
+        meter.poll()?;
+        Ok(result)
     }
 
     fn position<M: Materializer>(

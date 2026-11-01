@@ -60,6 +60,14 @@ impl<T: Key> Ordered<T> {
         Ok(true)
     }
 
+    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(3)?;
+        for _ in &self.items {
+            meter.work(T::RETIREMENT_WORK)?;
+        }
+        meter.poll()
+    }
+
     fn equal<M: Materializer>(&self, other: &Self, meter: &M) -> Result<bool, M::Error> {
         meter.work(1)?;
         if self.items.len() != other.items.len() {
@@ -72,14 +80,6 @@ impl<T: Key> Ordered<T> {
             }
         }
         Ok(true)
-    }
-
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        for _ in &self.items {
-            meter.work(T::RETIREMENT_WORK)?;
-        }
-        meter.poll()
     }
 }
 

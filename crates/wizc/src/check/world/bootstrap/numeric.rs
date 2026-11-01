@@ -2,9 +2,8 @@ use crate::check::types::Ty;
 use crate::check::types::materialize::Producer;
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
-use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
-
 use crate::check::world::materialize::{WorldProducer, leaf, nominal, push, signature, vector};
+use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 
 use super::OPTION;
 

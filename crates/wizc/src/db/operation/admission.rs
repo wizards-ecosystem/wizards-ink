@@ -1,8 +1,6 @@
 pub(super) mod module;
 pub(super) mod target;
 
-use module::AdmittedModule;
-
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
@@ -13,6 +11,7 @@ use crate::db::{Db, ModuleFile, Program, SourceFile};
 use crate::project::ModuleData;
 
 use super::{Request, RequestLease};
+use module::AdmittedModule;
 
 /// What admitting a program hands its operation: its files' modules, then its implicit prelude.
 pub(in crate::db) struct ProgramInputs {
@@ -154,18 +153,6 @@ impl Request {
             .map(|_| ())
     }
 
-    fn admit_module(
-        &self,
-        path: &str,
-        text: &str,
-        name: &str,
-        standard: bool,
-    ) -> Result<AdmittedModule, CompilerError> {
-        let source = self.admit_source(path, text)?;
-        self.module_registry()?
-            .admit(self.control(), source, path, name, standard)
-    }
-
     fn admit_stored_module(
         &self,
         store: &ArenaStore,
@@ -197,12 +184,24 @@ impl Request {
         )
     }
 
-    fn module_registry(&self) -> Result<RequestLease<'_, module::ModuleRegistry>, CompilerError> {
-        RequestLease::take(&self.control, &self.modules)
+    fn admit_module(
+        &self,
+        path: &str,
+        text: &str,
+        name: &str,
+        standard: bool,
+    ) -> Result<AdmittedModule, CompilerError> {
+        let source = self.admit_source(path, text)?;
+        self.module_registry()?
+            .admit(self.control(), source, path, name, standard)
     }
 
     fn target_registry(&self) -> Result<RequestLease<'_, target::TargetRegistry>, CompilerError> {
         RequestLease::take(&self.control, &self.targets)
+    }
+
+    fn module_registry(&self) -> Result<RequestLease<'_, module::ModuleRegistry>, CompilerError> {
+        RequestLease::take(&self.control, &self.modules)
     }
 }
 

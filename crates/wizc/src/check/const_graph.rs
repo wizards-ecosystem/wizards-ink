@@ -45,8 +45,6 @@ enum VisitState {
     Finished,
 }
 
-scalars!(VisitState);
-
 struct Dfs {
     state: Vec<VisitState>,
     cycle_roots: Vec<bool>,
@@ -167,6 +165,8 @@ impl Dfs {
     }
 }
 
+scalars!(VisitState);
+
 pub(super) fn check(
     budget: &dyn Budget,
     world: &World,
@@ -220,23 +220,6 @@ pub(super) fn check(
     Ok(graph)
 }
 
-fn push_scalar<T: FixedRetirement>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    make: impl FnOnce() -> T,
-) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    reserve_next(budget, values, capacity)?;
-    values.push(admit_fixed(budget, make)?);
-    Ok(())
-}
-
-fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>, CompilerError> {
-    admit(budget, OWNER_RETIREMENT, Vec::new)
-}
-
 pub(super) fn linear_constant(
     budget: &dyn Budget,
     span: Span,
@@ -262,6 +245,23 @@ pub(super) fn linear_constant(
     }
     prepared.publish(diagnostic)?;
     budget.poll()
+}
+
+fn push_scalar<T: FixedRetirement>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    make: impl FnOnce() -> T,
+) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    reserve_next(budget, values, capacity)?;
+    values.push(admit_fixed(budget, make)?);
+    Ok(())
+}
+
+fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>, CompilerError> {
+    admit(budget, OWNER_RETIREMENT, Vec::new)
 }
 
 #[cfg(test)]

@@ -378,21 +378,6 @@ pub(super) fn retire_definition(
     budget.poll()
 }
 
-fn retire_hole(budget: &dyn Budget, hole: &HoleAt) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_location(budget, &hole.at)?;
-    retire_text(budget, &hole.expected)?;
-    retire_text_collection(budget, &hole.allowed_effects)?;
-    retire_collection(
-        budget,
-        hole.in_scope.iter(),
-        !hole.in_scope.is_empty(),
-        retire_symbol,
-    )?;
-    retire_collection(budget, hole.fits.iter(), !hole.fits.is_empty(), retire_fit)?;
-    budget.poll()
-}
-
 pub(super) fn take_hole_expected(
     request: &CompilerRequest,
     mut hole: HoleAt,
@@ -484,6 +469,26 @@ pub(super) fn retire_callable(
     Ok(())
 }
 
+pub(super) fn charge_collection_retirement_walk(
+    budget: &dyn Budget,
+    capacity: u64,
+    length: usize,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
+}
+
+pub(super) fn retire_text_collection(
+    budget: &dyn Budget,
+    values: &[String],
+) -> Result<(), CompilerError> {
+    retire_collection(
+        budget,
+        values.iter(),
+        !values.is_empty(),
+        |budget, value| retire_text(budget, value),
+    )
+}
+
 fn retire_nominal_collection(
     budget: &dyn Budget,
     atoms: &[super::NominalAuthority],
@@ -498,30 +503,10 @@ fn retire_nominal_collection(
     })
 }
 
-pub(super) fn charge_collection_retirement_walk(
-    budget: &dyn Budget,
-    capacity: u64,
-    length: usize,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
-}
-
 fn retire_positions(budget: &dyn Budget, positions: &[u32]) -> Result<(), CompilerError> {
     retire_collection(budget, positions.iter(), !positions.is_empty(), |_, _| {
         Ok(())
     })
-}
-
-pub(super) fn retire_text_collection(
-    budget: &dyn Budget,
-    values: &[String],
-) -> Result<(), CompilerError> {
-    retire_collection(
-        budget,
-        values.iter(),
-        !values.is_empty(),
-        |budget, value| retire_text(budget, value),
-    )
 }
 
 fn retire_capture_origin(budget: &dyn Budget, origin: &CaptureOrigin) -> Result<(), CompilerError> {
@@ -576,6 +561,21 @@ fn retire_fn_effects(budget: &dyn Budget, effects: &FnEffects) -> Result<(), Com
     retire_text_collection(budget, &effects.reserved)?;
     retire_text_collection(budget, &effects.forwards)?;
     retire_text_collection(budget, &effects.cleanup_forwards)?;
+    budget.poll()
+}
+
+fn retire_hole(budget: &dyn Budget, hole: &HoleAt) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_location(budget, &hole.at)?;
+    retire_text(budget, &hole.expected)?;
+    retire_text_collection(budget, &hole.allowed_effects)?;
+    retire_collection(
+        budget,
+        hole.in_scope.iter(),
+        !hole.in_scope.is_empty(),
+        retire_symbol,
+    )?;
+    retire_collection(budget, hole.fits.iter(), !hole.fits.is_empty(), retire_fit)?;
     budget.poll()
 }
 

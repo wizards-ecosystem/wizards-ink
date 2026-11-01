@@ -78,30 +78,6 @@ impl UfcsCandidates {
         self
     }
 
-    fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.work(1)?;
-        budget.nodes(5)?;
-        Ok(RetirementPermit::new(budget, 5)?
-            .create(|| Self {
-                functions: Vec::new(),
-                builtins: Vec::new(),
-                rejected_functions: Vec::new(),
-                rejected_builtins: Vec::new(),
-                function_capacity: 0,
-                builtin_capacity: 0,
-                rejected_function_capacity: 0,
-                rejected_builtin_capacity: 0,
-            })
-            .into_inner())
-    }
-
-    fn has_receiver_match(&self) -> bool {
-        !self.functions.is_empty()
-            || !self.builtins.is_empty()
-            || !self.rejected_functions.is_empty()
-            || !self.rejected_builtins.is_empty()
-    }
-
     #[cfg(test)]
     pub(in crate::check) fn one_function_in(
         budget: &dyn Budget,
@@ -109,13 +85,6 @@ impl UfcsCandidates {
     ) -> Result<Self, CompilerError> {
         let mut value = Self::new_in(budget)?;
         let result = value.function(budget, id, false);
-        value.finish_build_in(budget, result)
-    }
-
-    #[cfg(test)]
-    fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self, CompilerError> {
-        let mut value = Self::new_in(budget)?;
-        let result = value.builtin(budget, id, false);
         value.finish_build_in(budget, result)
     }
 
@@ -138,6 +107,23 @@ impl UfcsCandidates {
 
     pub(in crate::check) fn retire_in(self, budget: &dyn Budget) -> Result<(), CompilerError> {
         self.finish_in(budget, Ok(()))
+    }
+
+    fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.work(1)?;
+        budget.nodes(5)?;
+        Ok(RetirementPermit::new(budget, 5)?
+            .create(|| Self {
+                functions: Vec::new(),
+                builtins: Vec::new(),
+                rejected_functions: Vec::new(),
+                rejected_builtins: Vec::new(),
+                function_capacity: 0,
+                builtin_capacity: 0,
+                rejected_function_capacity: 0,
+                rejected_builtin_capacity: 0,
+            })
+            .into_inner())
     }
 
     fn function(
@@ -169,6 +155,20 @@ impl UfcsCandidates {
             Ok(()) => Ok(self),
             Err(error) => finish_error(budget, self, error),
         }
+    }
+
+    fn has_receiver_match(&self) -> bool {
+        !self.functions.is_empty()
+            || !self.builtins.is_empty()
+            || !self.rejected_functions.is_empty()
+            || !self.rejected_builtins.is_empty()
+    }
+
+    #[cfg(test)]
+    fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self, CompilerError> {
+        let mut value = Self::new_in(budget)?;
+        let result = value.builtin(budget, id, false);
+        value.finish_build_in(budget, result)
     }
 
     fn builtin(

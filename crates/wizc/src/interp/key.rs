@@ -577,6 +577,23 @@ fn compare_nodes(
     Ordering::Equal
 }
 
+fn kind(node: &KeyNode) -> u8 {
+    match node {
+        KeyNode::Int(_) => 0,
+        KeyNode::Str(_) => 1,
+        KeyNode::Bool(_) => 2,
+        KeyNode::Tuple(_) => 3,
+        KeyNode::List(_) => 4,
+        KeyNode::Deque(_) => 5,
+        KeyNode::Struct(..) => 6,
+        KeyNode::Enum(..) => 7,
+        KeyNode::Map { .. } => 8,
+        KeyNode::Set { .. } => 9,
+        KeyNode::Fixed(_) => 10,
+        KeyNode::Bytes(_) => 11,
+    }
+}
+
 fn hash_sequence<H: Hasher>(items: &[usize], work: &mut Vec<usize>, state: &mut H) {
     items.len().hash(state);
     work.extend(items.iter().rev());
@@ -653,23 +670,6 @@ fn compare_pair<'arena>(
             Ordering::Equal
         }
         _ => unreachable!("equal key kinds have equal shapes"),
-    }
-}
-
-fn kind(node: &KeyNode) -> u8 {
-    match node {
-        KeyNode::Int(_) => 0,
-        KeyNode::Str(_) => 1,
-        KeyNode::Bool(_) => 2,
-        KeyNode::Tuple(_) => 3,
-        KeyNode::List(_) => 4,
-        KeyNode::Deque(_) => 5,
-        KeyNode::Struct(..) => 6,
-        KeyNode::Enum(..) => 7,
-        KeyNode::Map { .. } => 8,
-        KeyNode::Set { .. } => 9,
-        KeyNode::Fixed(_) => 10,
-        KeyNode::Bytes(_) => 11,
     }
 }
 

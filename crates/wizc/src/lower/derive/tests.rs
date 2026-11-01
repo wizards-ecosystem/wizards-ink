@@ -18,6 +18,17 @@ fn derived_functions(module: &Module) -> Vec<&str> {
         .collect()
 }
 
+fn checked_codes(source: &str) -> Vec<&'static str> {
+    let module = crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+    let modules = crate::project::with_prelude(vec![module]).unwrap();
+    crate::project::check_modules(&modules, 0)
+        .unwrap()
+        .module_tables()
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect()
+}
+
 #[test]
 fn each_struct_and_enum_derives_one_codec_block_after_the_written_items() {
     let source = "import std.json\n\nstruct Point {\n    x: Int as \"left\"\n}\n\nenum Shape {\n    Dot\n    Disc(radius: Float)\n}\n\nfn main() {}\n";
@@ -89,17 +100,6 @@ fn a_module_that_does_not_import_std_json_derives_no_codec() {
     assert!(module.derived.is_none());
     let typed = lowered("import std.json.Value\n\nstruct Point {\n    x: Int\n}\n");
     assert!(typed.derived.is_some());
-}
-
-fn checked_codes(source: &str) -> Vec<&'static str> {
-    let module = crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
-    let modules = crate::project::with_prelude(vec![module]).unwrap();
-    crate::project::check_modules(&modules, 0)
-        .unwrap()
-        .module_tables()
-        .iter()
-        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
-        .collect()
 }
 
 #[test]

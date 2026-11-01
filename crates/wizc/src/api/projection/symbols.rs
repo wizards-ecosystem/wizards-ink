@@ -429,188 +429,6 @@ impl Projection<'_, '_> {
     }
 }
 
-pub(super) fn dedup_symbols(
-    budget: &dyn Budget,
-    symbols: Vec<Symbol>,
-) -> Result<Vec<Symbol>, CompilerError> {
-    let symbols_owned = !symbols.is_empty();
-    let mut seen = HashSet::new();
-    let mut seen_capacity = 0;
-    let mut output = Vec::new();
-    let mut output_capacity = 0;
-    retire_collection(
-        budget,
-        symbols.into_iter(),
-        symbols_owned,
-        |budget, symbol| {
-            budget.lookup(u64_len(budget, symbol.name.len())?)?;
-            let key = (copy_prepaid_text(budget, &symbol.name)?, symbol.kind);
-            if seen.contains(&key) {
-                retire_text(budget, &key.0)?;
-                retire_symbol(budget, &symbol)?;
-                return Ok(());
-            }
-            let required = next_len(budget, seen.len())?;
-            admit_collection_growth(budget, seen_capacity, required)?;
-            budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-            reserve_set(budget, &mut seen, &mut seen_capacity, required)?;
-            budget.nodes(1)?;
-            budget.work(1)?;
-            seen.insert(key);
-            push_admitting_shell(budget, &mut output, &mut output_capacity, symbol)
-        },
-    )?;
-    retire_collection(
-        budget,
-        seen.iter(),
-        seen_capacity != 0,
-        |budget, (name, _)| {
-            retire_text(budget, name)?;
-            Ok(())
-        },
-    )?;
-    drop(seen);
-    Ok(output)
-}
-
-pub(super) fn sort_symbols(
-    budget: &dyn Budget,
-    mut symbols: Vec<Symbol>,
-) -> Result<Vec<Symbol>, CompilerError> {
-    let mut key_bytes = 0u64;
-    for symbol in &symbols {
-        budget.work(1)?;
-        key_bytes = key_bytes
-            .checked_add(u64_len(budget, symbol.name.len())?)
-            .ok_or_else(|| budget.overflow_error())?;
-    }
-    budget.sort(u64_len(budget, symbols.len())?, key_bytes)?;
-    symbols.sort_by(|left, right| left.name.cmp(&right.name));
-    budget.poll()?;
-    Ok(symbols)
-}
-
-pub(in crate::api) fn append_symbol(
-    request: &CompilerRequest,
-    output: &mut Vec<Symbol>,
-    capacity: &mut u64,
-    symbol: Symbol,
-) -> Result<(), CompilerError> {
-    push_admitting_shell(request.control(), output, capacity, symbol)
-}
-
-pub(super) fn prefer_variants(
-    budget: &dyn Budget,
-    output: Vec<Symbol>,
-) -> Result<Vec<Symbol>, CompilerError> {
-    let output_owned = !output.is_empty();
-    let mut variant_names = HashSet::new();
-    let mut variant_capacity = 0;
-    for symbol in &output {
-        budget.work(1)?;
-        if symbol.kind != SymbolKind::Variant {
-            continue;
-        }
-        let key = copy_prepaid_text(budget, &symbol.name)?;
-        budget.lookup(u64_len(budget, key.len())?)?;
-        if variant_names.contains(&key) {
-            retire_text(budget, &key)?;
-            continue;
-        }
-        let required = next_len(budget, variant_names.len())?;
-        admit_collection_growth(budget, variant_capacity, required)?;
-        budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-        reserve_set(budget, &mut variant_names, &mut variant_capacity, required)?;
-        budget.nodes(1)?;
-        budget.work(1)?;
-        variant_names.insert(key);
-    }
-    let mut filtered = Vec::new();
-    let mut capacity = 0;
-    retire_collection(
-        budget,
-        output.into_iter(),
-        output_owned,
-        |budget, symbol| {
-            let keep = if symbol.kind == SymbolKind::Variant {
-                true
-            } else {
-                budget.lookup(u64_len(budget, symbol.name.len())?)?;
-                !variant_names.contains(&symbol.name)
-            };
-            if keep {
-                push_admitting_shell(budget, &mut filtered, &mut capacity, symbol)?;
-            } else {
-                retire_symbol(budget, &symbol)?;
-            }
-            Ok(())
-        },
-    )?;
-    retire_string_set(budget, &variant_names, variant_capacity)?;
-    drop(variant_names);
-    Ok(filtered)
-}
-
-pub(super) fn symbol_key_bytes(
-    budget: &dyn Budget,
-    output: &[Symbol],
-    include_type: bool,
-) -> Result<u64, CompilerError> {
-    let mut total = 0u64;
-    for symbol in output {
-        budget.work(1)?;
-        total = total
-            .checked_add(u64_len(budget, symbol.name.len())?)
-            .ok_or_else(|| budget.overflow_error())?;
-        if include_type && let Some(ty) = &symbol.ty {
-            total = total
-                .checked_add(u64_len(budget, ty.len())?)
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-    }
-    Ok(total)
-}
-
-pub(super) fn symbol_hash_bytes(
-    budget: &dyn Budget,
-    symbol: &Symbol,
-) -> Result<u64, CompilerError> {
-    let mut total = u64_len(budget, symbol.name.len())?;
-    if let Some(ty) = &symbol.ty {
-        total = total
-            .checked_add(u64_len(budget, ty.len())?)
-            .ok_or_else(|| budget.overflow_error())?;
-    }
-    for effect in &symbol.required {
-        total = total
-            .checked_add(u64_len(budget, effect.len())?)
-            .ok_or_else(|| budget.overflow_error())?;
-    }
-    if let Some(location) = &symbol.declared_at {
-        total = total
-            .checked_add(u64_len(budget, location.file.len())?)
-            .ok_or_else(|| budget.overflow_error())?;
-    }
-    Ok(total)
-}
-
-fn named_symbol(
-    budget: &dyn Budget,
-    name: &str,
-    kind: SymbolKind,
-) -> Result<Symbol, CompilerError> {
-    admit_aggregate_owner(budget)?;
-    Ok(Symbol {
-        name: copy_prepaid_text(budget, name)?,
-        kind,
-        ty: None,
-        assignable: false,
-        required: Vec::new(),
-        callable: None,
-        declared_at: None,
-    })
-}
-
 impl Projection<'_, '_> {
     pub(in crate::api) fn fn_at(
         &self,
@@ -997,4 +815,186 @@ impl Projection<'_, '_> {
         meter.poll()?;
         Ok(output)
     }
+}
+
+pub(super) fn dedup_symbols(
+    budget: &dyn Budget,
+    symbols: Vec<Symbol>,
+) -> Result<Vec<Symbol>, CompilerError> {
+    let symbols_owned = !symbols.is_empty();
+    let mut seen = HashSet::new();
+    let mut seen_capacity = 0;
+    let mut output = Vec::new();
+    let mut output_capacity = 0;
+    retire_collection(
+        budget,
+        symbols.into_iter(),
+        symbols_owned,
+        |budget, symbol| {
+            budget.lookup(u64_len(budget, symbol.name.len())?)?;
+            let key = (copy_prepaid_text(budget, &symbol.name)?, symbol.kind);
+            if seen.contains(&key) {
+                retire_text(budget, &key.0)?;
+                retire_symbol(budget, &symbol)?;
+                return Ok(());
+            }
+            let required = next_len(budget, seen.len())?;
+            admit_collection_growth(budget, seen_capacity, required)?;
+            budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+            reserve_set(budget, &mut seen, &mut seen_capacity, required)?;
+            budget.nodes(1)?;
+            budget.work(1)?;
+            seen.insert(key);
+            push_admitting_shell(budget, &mut output, &mut output_capacity, symbol)
+        },
+    )?;
+    retire_collection(
+        budget,
+        seen.iter(),
+        seen_capacity != 0,
+        |budget, (name, _)| {
+            retire_text(budget, name)?;
+            Ok(())
+        },
+    )?;
+    drop(seen);
+    Ok(output)
+}
+
+pub(super) fn sort_symbols(
+    budget: &dyn Budget,
+    mut symbols: Vec<Symbol>,
+) -> Result<Vec<Symbol>, CompilerError> {
+    let mut key_bytes = 0u64;
+    for symbol in &symbols {
+        budget.work(1)?;
+        key_bytes = key_bytes
+            .checked_add(u64_len(budget, symbol.name.len())?)
+            .ok_or_else(|| budget.overflow_error())?;
+    }
+    budget.sort(u64_len(budget, symbols.len())?, key_bytes)?;
+    symbols.sort_by(|left, right| left.name.cmp(&right.name));
+    budget.poll()?;
+    Ok(symbols)
+}
+
+pub(in crate::api) fn append_symbol(
+    request: &CompilerRequest,
+    output: &mut Vec<Symbol>,
+    capacity: &mut u64,
+    symbol: Symbol,
+) -> Result<(), CompilerError> {
+    push_admitting_shell(request.control(), output, capacity, symbol)
+}
+
+pub(super) fn prefer_variants(
+    budget: &dyn Budget,
+    output: Vec<Symbol>,
+) -> Result<Vec<Symbol>, CompilerError> {
+    let output_owned = !output.is_empty();
+    let mut variant_names = HashSet::new();
+    let mut variant_capacity = 0;
+    for symbol in &output {
+        budget.work(1)?;
+        if symbol.kind != SymbolKind::Variant {
+            continue;
+        }
+        let key = copy_prepaid_text(budget, &symbol.name)?;
+        budget.lookup(u64_len(budget, key.len())?)?;
+        if variant_names.contains(&key) {
+            retire_text(budget, &key)?;
+            continue;
+        }
+        let required = next_len(budget, variant_names.len())?;
+        admit_collection_growth(budget, variant_capacity, required)?;
+        budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        reserve_set(budget, &mut variant_names, &mut variant_capacity, required)?;
+        budget.nodes(1)?;
+        budget.work(1)?;
+        variant_names.insert(key);
+    }
+    let mut filtered = Vec::new();
+    let mut capacity = 0;
+    retire_collection(
+        budget,
+        output.into_iter(),
+        output_owned,
+        |budget, symbol| {
+            let keep = if symbol.kind == SymbolKind::Variant {
+                true
+            } else {
+                budget.lookup(u64_len(budget, symbol.name.len())?)?;
+                !variant_names.contains(&symbol.name)
+            };
+            if keep {
+                push_admitting_shell(budget, &mut filtered, &mut capacity, symbol)?;
+            } else {
+                retire_symbol(budget, &symbol)?;
+            }
+            Ok(())
+        },
+    )?;
+    retire_string_set(budget, &variant_names, variant_capacity)?;
+    drop(variant_names);
+    Ok(filtered)
+}
+
+pub(super) fn symbol_key_bytes(
+    budget: &dyn Budget,
+    output: &[Symbol],
+    include_type: bool,
+) -> Result<u64, CompilerError> {
+    let mut total = 0u64;
+    for symbol in output {
+        budget.work(1)?;
+        total = total
+            .checked_add(u64_len(budget, symbol.name.len())?)
+            .ok_or_else(|| budget.overflow_error())?;
+        if include_type && let Some(ty) = &symbol.ty {
+            total = total
+                .checked_add(u64_len(budget, ty.len())?)
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+    }
+    Ok(total)
+}
+
+pub(super) fn symbol_hash_bytes(
+    budget: &dyn Budget,
+    symbol: &Symbol,
+) -> Result<u64, CompilerError> {
+    let mut total = u64_len(budget, symbol.name.len())?;
+    if let Some(ty) = &symbol.ty {
+        total = total
+            .checked_add(u64_len(budget, ty.len())?)
+            .ok_or_else(|| budget.overflow_error())?;
+    }
+    for effect in &symbol.required {
+        total = total
+            .checked_add(u64_len(budget, effect.len())?)
+            .ok_or_else(|| budget.overflow_error())?;
+    }
+    if let Some(location) = &symbol.declared_at {
+        total = total
+            .checked_add(u64_len(budget, location.file.len())?)
+            .ok_or_else(|| budget.overflow_error())?;
+    }
+    Ok(total)
+}
+
+fn named_symbol(
+    budget: &dyn Budget,
+    name: &str,
+    kind: SymbolKind,
+) -> Result<Symbol, CompilerError> {
+    admit_aggregate_owner(budget)?;
+    Ok(Symbol {
+        name: copy_prepaid_text(budget, name)?,
+        kind,
+        ty: None,
+        assignable: false,
+        required: Vec::new(),
+        callable: None,
+        declared_at: None,
+    })
 }

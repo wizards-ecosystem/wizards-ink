@@ -531,6 +531,34 @@ impl Builder<'_> {
         parts.push(self.budget, line_break)
     }
 
+    fn parenthesised_row(&mut self, row: Buffer<DocId>) -> Result<DocId, CompilerError> {
+        if row.is_empty() {
+            return self.arena.text(" ()");
+        }
+        let row = self.arena.concat(row)?;
+        let open = self.arena.text(" (")?;
+        let softline = self.arena.softline()?;
+        let inner = self.concat([softline, row])?;
+        let inner = self.arena.indent(inner)?;
+        let softline = self.arena.softline()?;
+        let close = self.arena.text(")")?;
+        let all = self.concat([open, inner, softline, close])?;
+        self.arena.group(all)
+    }
+
+    // Spec 01: a line continues after a comma, not after `uses`, so the first path stays.
+    fn bare_row(&mut self, mut row: Buffer<DocId>) -> Result<DocId, CompilerError> {
+        if row.is_empty() {
+            return self.arena.text(" ");
+        }
+        let space = self.arena.text(" ")?;
+        let head = row.remove(self.budget, 0)?;
+        let rest = self.arena.concat(row)?;
+        let rest = self.arena.indent(rest)?;
+        let all = self.concat([space, head, rest])?;
+        self.arena.group(all)
+    }
+
     fn generic_params(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
         let Delimited {
             open,
@@ -572,33 +600,5 @@ impl Builder<'_> {
             Emit::Param,
             Grouping::Ungrouped,
         )
-    }
-
-    fn parenthesised_row(&mut self, row: Buffer<DocId>) -> Result<DocId, CompilerError> {
-        if row.is_empty() {
-            return self.arena.text(" ()");
-        }
-        let row = self.arena.concat(row)?;
-        let open = self.arena.text(" (")?;
-        let softline = self.arena.softline()?;
-        let inner = self.concat([softline, row])?;
-        let inner = self.arena.indent(inner)?;
-        let softline = self.arena.softline()?;
-        let close = self.arena.text(")")?;
-        let all = self.concat([open, inner, softline, close])?;
-        self.arena.group(all)
-    }
-
-    // Spec 01: a line continues after a comma, not after `uses`, so the first path stays.
-    fn bare_row(&mut self, mut row: Buffer<DocId>) -> Result<DocId, CompilerError> {
-        if row.is_empty() {
-            return self.arena.text(" ");
-        }
-        let space = self.arena.text(" ")?;
-        let head = row.remove(self.budget, 0)?;
-        let rest = self.arena.concat(row)?;
-        let rest = self.arena.indent(rest)?;
-        let all = self.concat([space, head, rest])?;
-        self.arena.group(all)
     }
 }

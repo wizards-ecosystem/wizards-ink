@@ -656,10 +656,6 @@ impl Collector {
         }
     }
 
-    fn refuse(&mut self, reason: Refusal) {
-        self.refusal.get_or_insert(reason);
-    }
-
     fn admit(&mut self, observation: Observation) -> Option<(Category, Option<usize>, usize)> {
         let category = observation
             .kind
@@ -764,6 +760,10 @@ impl Collector {
             row.nanoseconds,
             row.max_nanoseconds
         )
+    }
+
+    fn refuse(&mut self, reason: Refusal) {
+        self.refusal.get_or_insert(reason);
     }
 
     fn reserve_rows(

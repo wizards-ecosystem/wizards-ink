@@ -1112,6 +1112,20 @@ pub(super) fn check_match<'world>(
     }
 }
 
+fn head_covers(
+    budget: &dyn Budget,
+    head: &Pattern<'_>,
+    ctor: Constructor<'_>,
+) -> Result<bool, CompilerError> {
+    if let Pattern::Ctor(found, _) = head {
+        ctor_eq(budget, *found, ctor)
+    } else {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(false)
+    }
+}
+
 fn ctor_covers(
     budget: &dyn Budget,
     found: Constructor<'_>,
@@ -1126,20 +1140,6 @@ fn ctor_covers(
     };
     budget.poll()?;
     Ok(covers)
-}
-
-fn head_covers(
-    budget: &dyn Budget,
-    head: &Pattern<'_>,
-    ctor: Constructor<'_>,
-) -> Result<bool, CompilerError> {
-    if let Pattern::Ctor(found, _) = head {
-        ctor_eq(budget, *found, ctor)
-    } else {
-        budget.work(1)?;
-        budget.poll()?;
-        Ok(false)
-    }
 }
 
 fn reject_diagnostics(

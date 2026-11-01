@@ -907,12 +907,6 @@ fn homes(program: &Program) -> Vec<Option<Home>> {
     homes
 }
 
-fn declared_sites(body: &Body) -> &[FailureSite] {
-    body.failure_metadata
-        .as_ref()
-        .map_or(&[], |metadata| metadata.sites.as_slice())
-}
-
 /// A Copy site takes the first unclaimed general site of its kind and origin, else shares the first.
 fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
     let mut claimed = vec![false; to.len()];
@@ -925,6 +919,12 @@ fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
             Some(target as u32)
         })
         .collect()
+}
+
+fn declared_sites(body: &Body) -> &[FailureSite] {
+    body.failure_metadata
+        .as_ref()
+        .map_or(&[], |metadata| metadata.sites.as_slice())
 }
 
 #[cfg(test)]

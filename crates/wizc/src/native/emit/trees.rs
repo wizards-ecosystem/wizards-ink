@@ -432,20 +432,6 @@ pub(super) fn emit_is_variant(
     builder.switch_to_block(joined);
 }
 
-fn emit_tree_is_variant(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    dst: Reg,
-    src: Reg,
-    id: EnumId,
-    variant: u32,
-) {
-    let handle = context.regs.value(builder, src);
-    let matches = emit_tree_variant_match(builder, context, handle, id, variant);
-    let matches = builder.ins().uextend(types::I64, matches);
-    store_reg(builder, context.regs, dst, matches, ScalarType::Bool);
-}
-
 fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: Value) -> Value {
     let pointer = builder.func.dfg.value_type(state);
     let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
@@ -598,4 +584,18 @@ fn emit_tree_variant_match(
         .icmp_imm_s(IntCC::Equal, schema_variant, i64::from(variant));
     let matches = builder.ins().band(is_enum, same_id);
     builder.ins().band(matches, same_variant)
+}
+
+fn emit_tree_is_variant(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    dst: Reg,
+    src: Reg,
+    id: EnumId,
+    variant: u32,
+) {
+    let handle = context.regs.value(builder, src);
+    let matches = emit_tree_variant_match(builder, context, handle, id, variant);
+    let matches = builder.ins().uextend(types::I64, matches);
+    store_reg(builder, context.regs, dst, matches, ScalarType::Bool);
 }

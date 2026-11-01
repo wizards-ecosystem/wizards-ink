@@ -139,37 +139,6 @@ pub enum Head {
 }
 
 impl Head {
-    fn of(ty: &Ty) -> Option<Self> {
-        Some(match ty {
-            Ty::Int => Self::Int,
-            Ty::Fixed(kind) => Self::Fixed(*kind),
-            Ty::Float => Self::Float,
-            Ty::Raw(kind) => Self::Raw(*kind),
-            Ty::Bool => Self::Bool,
-            Ty::Str => Self::Str,
-            Ty::Bytes => Self::Bytes,
-            Ty::List(_) => Self::List,
-            Ty::Map(..) => Self::Map,
-            Ty::Set(_) => Self::Set,
-            Ty::Deque(_) => Self::Deque,
-            Ty::Heap(_) => Self::Heap,
-            Ty::Task(_) => Self::Task,
-            Ty::Chan(_) => Self::Chan,
-            Ty::Struct(id, _) => Self::Struct(*id),
-            Ty::Enum(id, _) => Self::Enum(*id),
-            _ => return None,
-        })
-    }
-
-    /// The module that declared the type, or `None` for an intrinsic type.
-    fn owner(self, world: &World) -> Option<ModuleId> {
-        match self {
-            Self::Struct(id) => Some(world.struct_info(id).module),
-            Self::Enum(id) => Some(world.enum_info(id).module),
-            _ => None,
-        }
-    }
-
     /// The head applied to `Param(0..count)`: the conforming type as its own conformance sees it.
     pub(super) fn applied_to_params<M: Producer>(
         self,
@@ -206,6 +175,37 @@ impl Head {
             }
             Self::Struct(_) | Self::Enum(_) => unreachable!("nominal heads returned above"),
         })
+    }
+
+    fn of(ty: &Ty) -> Option<Self> {
+        Some(match ty {
+            Ty::Int => Self::Int,
+            Ty::Fixed(kind) => Self::Fixed(*kind),
+            Ty::Float => Self::Float,
+            Ty::Raw(kind) => Self::Raw(*kind),
+            Ty::Bool => Self::Bool,
+            Ty::Str => Self::Str,
+            Ty::Bytes => Self::Bytes,
+            Ty::List(_) => Self::List,
+            Ty::Map(..) => Self::Map,
+            Ty::Set(_) => Self::Set,
+            Ty::Deque(_) => Self::Deque,
+            Ty::Heap(_) => Self::Heap,
+            Ty::Task(_) => Self::Task,
+            Ty::Chan(_) => Self::Chan,
+            Ty::Struct(id, _) => Self::Struct(*id),
+            Ty::Enum(id, _) => Self::Enum(*id),
+            _ => return None,
+        })
+    }
+
+    /// The module that declared the type, or `None` for an intrinsic type.
+    fn owner(self, world: &World) -> Option<ModuleId> {
+        match self {
+            Self::Struct(id) => Some(world.struct_info(id).module),
+            Self::Enum(id) => Some(world.enum_info(id).module),
+            _ => None,
+        }
     }
 }
 
@@ -307,86 +307,6 @@ enum Mismatch {
 }
 
 impl World {
-    /// Where `implementation` parts from `requirement`, read with `Self` as the head and the interface's parameters as its arguments.
-    fn implementation_mismatch<M: Producer>(
-        meter: &M,
-        conformance: &ConformanceInfo,
-        requirement: &RequirementInfo,
-        implementation: &FnInfo,
-    ) -> Result<Option<Mismatch>, M::Error> {
-        let Some(head) = conformance.head else {
-            return Ok(None);
-        };
-        if implementation.generics != conformance.generics {
-            return Ok(Some(Mismatch::TypeParameters));
-        }
-        if implementation.params.len() != requirement.params.len() {
-            return Ok(Some(Mismatch::Arity));
-        }
-        let mut substitution = copy_tys(meter, &conformance.args)?;
-        let mut capacity = substitution.len() as u64;
-        meter.grow(&mut substitution, &mut capacity, 1)?;
-        substitution.push(head.applied_to_params(meter, conformance.generics)?);
-        let found = (|| {
-            for (index, (wanted, given)) in requirement
-                .params
-                .iter()
-                .zip(&implementation.params)
-                .enumerate()
-            {
-                meter.work(1)?;
-                if wanted.inout != given.inout {
-                    return Ok(Some(Mismatch::Inout(index)));
-                }
-                if wanted.read != given.read {
-                    return Ok(Some(Mismatch::Read(index)));
-                }
-                if index > 0 && wanted.label != given.label {
-                    return Ok(Some(Mismatch::Name(index)));
-                }
-                if given.default.is_some() {
-                    return Ok(Some(Mismatch::Default(index)));
-                }
-                let expected = wanted.ty.instantiate_with(&substitution, meter)?;
-                // A bare function parameter forwards whatever it is passed, so it accepts any row.
-                let agrees = match (&expected, &given.ty) {
-                    (
-                        Ty::Fn(wanted_params, wanted_return_type, _),
-                        Ty::Fn(given_params, given_return_type, Row::Forwarded),
-                    ) if wanted_params.len() == given_params.len() => {
-                        let mut agrees =
-                            wanted_return_type.agrees_with(given_return_type, meter)?;
-                        for (wanted, given) in wanted_params.iter().zip(given_params) {
-                            agrees = agrees && wanted.agrees_with(given, meter)?;
-                        }
-                        agrees
-                    }
-                    _ => expected.agrees_with(&given.ty, meter)?,
-                };
-                if !agrees {
-                    return Ok(Some(Mismatch::Type(index, expected)));
-                }
-                prepare_ty_drop(&expected, meter)?;
-                drop(expected);
-                if wanted.nonescaping && matches!(given.ty, Ty::Fn(..)) && !given.nonescaping {
-                    return Ok(Some(Mismatch::Escapes(index)));
-                }
-            }
-            let expected = requirement
-                .return_type
-                .instantiate_with(&substitution, meter)?;
-            if !expected.agrees_with(&implementation.return_type, meter)? {
-                return Ok(Some(Mismatch::Result(expected)));
-            }
-            prepare_ty_drop(&expected, meter)?;
-            drop(expected);
-            Ok(None)
-        })()?;
-        prepare_ty_vector_drop(&substitution, meter)?;
-        drop(substitution);
-        Ok(found)
-    }
-
     pub fn interface_info(&self, id: InterfaceId) -> &InterfaceInfo {
         &self.interfaces[id.0 as usize]
     }
@@ -604,48 +524,6 @@ impl World {
         Ok(text)
     }
 
-    /// The conformance before `id` for the same type and interface pair: one in a module `id`'s imports from first, then module and source order.
-    fn first_overlap<M: Producer>(
-        &self,
-        meter: &M,
-        id: ConformanceId,
-    ) -> Result<Option<ConformanceId>, M::Error> {
-        let info = self.conformance_info(id);
-        let (Some(head), Some(interface)) = (info.head, info.interface) else {
-            return Ok(None);
-        };
-        for (index, other) in self.conformances.iter().enumerate() {
-            meter.work(1)?;
-            if index == id.0 as usize
-                || other.head != Some(head)
-                || other.interface != Some(interface)
-            {
-                continue;
-            }
-            let first = if other.module == info.module {
-                index < id.0 as usize
-            } else if self.imports_from(meter, info.module, other.module)? {
-                true
-            } else if self.imports_from(meter, other.module, info.module)? {
-                false
-            } else {
-                index < id.0 as usize
-            };
-            if !first {
-                continue;
-            }
-            let left = applied(meter, info.generics, &info.args)?;
-            let right = applied(meter, other.generics, &other.args)?;
-            let overlaps = overlaps_with(meter, &left, &right)?;
-            meter.work(2)?;
-            drop((left, right));
-            if overlaps {
-                return Ok(Some(ConformanceId(meter.index(index)?)));
-            }
-        }
-        Ok(None)
-    }
-
     /// The checks on each conformance a module declares: ownership, no earlier cover of the pair, and each implementation's signature.
     pub(in crate::check) fn check_conformances_in(
         &self,
@@ -734,39 +612,6 @@ impl World {
             meter.append(&mut instance, &mut capacity, ">")?;
         }
         Ok((shown, instance))
-    }
-
-    /// Whether `from` imports `to`, or a type or an interface `to` declares.
-    fn imports_from<M: Producer>(
-        &self,
-        meter: &M,
-        from: ModuleId,
-        to: ModuleId,
-    ) -> Result<bool, M::Error> {
-        let info = self.module(from);
-        for target in info.imports.values() {
-            meter.work(1)?;
-            if *target == to {
-                return Ok(true);
-            }
-        }
-        for def in info.types.values() {
-            meter.work(1)?;
-            let owner = match *def {
-                TypeDef::Struct(id) => self.struct_info(id).module,
-                TypeDef::Enum(id) => self.enum_info(id).module,
-            };
-            if owner == to {
-                return Ok(true);
-            }
-        }
-        for id in info.interfaces.values() {
-            meter.work(1)?;
-            if self.interface_info(*id).module == to {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     fn check_conformances_with<M: DeclarationPolicy>(
@@ -878,6 +723,128 @@ impl World {
         Ok(false)
     }
 
+    /// The conformance before `id` for the same type and interface pair: one in a module `id`'s imports from first, then module and source order.
+    fn first_overlap<M: Producer>(
+        &self,
+        meter: &M,
+        id: ConformanceId,
+    ) -> Result<Option<ConformanceId>, M::Error> {
+        let info = self.conformance_info(id);
+        let (Some(head), Some(interface)) = (info.head, info.interface) else {
+            return Ok(None);
+        };
+        for (index, other) in self.conformances.iter().enumerate() {
+            meter.work(1)?;
+            if index == id.0 as usize
+                || other.head != Some(head)
+                || other.interface != Some(interface)
+            {
+                continue;
+            }
+            let first = if other.module == info.module {
+                index < id.0 as usize
+            } else if self.imports_from(meter, info.module, other.module)? {
+                true
+            } else if self.imports_from(meter, other.module, info.module)? {
+                false
+            } else {
+                index < id.0 as usize
+            };
+            if !first {
+                continue;
+            }
+            let left = applied(meter, info.generics, &info.args)?;
+            let right = applied(meter, other.generics, &other.args)?;
+            let overlaps = overlaps_with(meter, &left, &right)?;
+            meter.work(2)?;
+            drop((left, right));
+            if overlaps {
+                return Ok(Some(ConformanceId(meter.index(index)?)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Where `implementation` parts from `requirement`, read with `Self` as the head and the interface's parameters as its arguments.
+    fn implementation_mismatch<M: Producer>(
+        meter: &M,
+        conformance: &ConformanceInfo,
+        requirement: &RequirementInfo,
+        implementation: &FnInfo,
+    ) -> Result<Option<Mismatch>, M::Error> {
+        let Some(head) = conformance.head else {
+            return Ok(None);
+        };
+        if implementation.generics != conformance.generics {
+            return Ok(Some(Mismatch::TypeParameters));
+        }
+        if implementation.params.len() != requirement.params.len() {
+            return Ok(Some(Mismatch::Arity));
+        }
+        let mut substitution = copy_tys(meter, &conformance.args)?;
+        let mut capacity = substitution.len() as u64;
+        meter.grow(&mut substitution, &mut capacity, 1)?;
+        substitution.push(head.applied_to_params(meter, conformance.generics)?);
+        let found = (|| {
+            for (index, (wanted, given)) in requirement
+                .params
+                .iter()
+                .zip(&implementation.params)
+                .enumerate()
+            {
+                meter.work(1)?;
+                if wanted.inout != given.inout {
+                    return Ok(Some(Mismatch::Inout(index)));
+                }
+                if wanted.read != given.read {
+                    return Ok(Some(Mismatch::Read(index)));
+                }
+                if index > 0 && wanted.label != given.label {
+                    return Ok(Some(Mismatch::Name(index)));
+                }
+                if given.default.is_some() {
+                    return Ok(Some(Mismatch::Default(index)));
+                }
+                let expected = wanted.ty.instantiate_with(&substitution, meter)?;
+                // A bare function parameter forwards whatever it is passed, so it accepts any row.
+                let agrees = match (&expected, &given.ty) {
+                    (
+                        Ty::Fn(wanted_params, wanted_return_type, _),
+                        Ty::Fn(given_params, given_return_type, Row::Forwarded),
+                    ) if wanted_params.len() == given_params.len() => {
+                        let mut agrees =
+                            wanted_return_type.agrees_with(given_return_type, meter)?;
+                        for (wanted, given) in wanted_params.iter().zip(given_params) {
+                            agrees = agrees && wanted.agrees_with(given, meter)?;
+                        }
+                        agrees
+                    }
+                    _ => expected.agrees_with(&given.ty, meter)?,
+                };
+                if !agrees {
+                    return Ok(Some(Mismatch::Type(index, expected)));
+                }
+                prepare_ty_drop(&expected, meter)?;
+                drop(expected);
+                if wanted.nonescaping && matches!(given.ty, Ty::Fn(..)) && !given.nonescaping {
+                    return Ok(Some(Mismatch::Escapes(index)));
+                }
+            }
+            let expected = requirement
+                .return_type
+                .instantiate_with(&substitution, meter)?;
+            if !expected.agrees_with(&implementation.return_type, meter)? {
+                return Ok(Some(Mismatch::Result(expected)));
+            }
+            prepare_ty_drop(&expected, meter)?;
+            drop(expected);
+            Ok(None)
+        })()?;
+        prepare_ty_vector_drop(&substitution, meter)?;
+        drop(substitution);
+        Ok(found)
+    }
+
     fn report_mismatch<M: DeclarationPolicy>(
         &self,
         meter: &M,
@@ -961,6 +928,39 @@ impl World {
                 Ok(())
             }
         }
+    }
+
+    /// Whether `from` imports `to`, or a type or an interface `to` declares.
+    fn imports_from<M: Producer>(
+        &self,
+        meter: &M,
+        from: ModuleId,
+        to: ModuleId,
+    ) -> Result<bool, M::Error> {
+        let info = self.module(from);
+        for target in info.imports.values() {
+            meter.work(1)?;
+            if *target == to {
+                return Ok(true);
+            }
+        }
+        for def in info.types.values() {
+            meter.work(1)?;
+            let owner = match *def {
+                TypeDef::Struct(id) => self.struct_info(id).module,
+                TypeDef::Enum(id) => self.enum_info(id).module,
+            };
+            if owner == to {
+                return Ok(true);
+            }
+        }
+        for id in info.interfaces.values() {
+            meter.work(1)?;
+            if self.interface_info(*id).module == to {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

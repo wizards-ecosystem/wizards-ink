@@ -108,6 +108,12 @@ pub(super) enum Freed {
     Program(ProgramRecord),
 }
 
+pub(super) struct Keyed<R, C> {
+    arena: Arena<Stored<R, C>>,
+    index: HashMap<R, Handle<Stored<R, C>>>,
+    index_capacity: u64,
+}
+
 impl<R: Copy + Eq + Hash, C: Default> Keyed<R, C> {
     pub(super) fn find(
         &self,
@@ -188,6 +194,13 @@ impl<R, C> Default for Keyed<R, C> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Programs<S = RandomState> {
+    pub(super) arena: Arena<ProgramRecord>,
+    pub(super) buckets: Buckets<ProgramHandle>,
+    hasher: S,
+}
+
 impl<S: BuildHasher> Programs<S> {
     pub(super) fn fingerprint(
         &self,
@@ -261,6 +274,17 @@ impl<S: BuildHasher> Programs<S> {
         }
         Some(freed)
     }
+}
+
+#[derive(Default)]
+pub(super) struct Arenas {
+    pub(super) texts: Interner,
+    pub(super) sources: Keyed<SourceRecord, SourceCells>,
+    pub(super) modules: Keyed<ModuleRecord, ModuleCells>,
+    pub(super) programs: Programs,
+    pub(super) roles: Keyed<RoleRecord, ()>,
+    pub(super) roots: RootSet,
+    pub(super) cells: usize,
 }
 
 impl Arenas {
@@ -606,28 +630,4 @@ fn source_cell(key: PhaseKey) -> usize {
         PhaseKey::Lower(_) => 2,
         PhaseKey::Analyze { .. } => unreachable!("an analysis lives in its module's cell"),
     }
-}
-
-pub(super) struct Keyed<R, C> {
-    arena: Arena<Stored<R, C>>,
-    index: HashMap<R, Handle<Stored<R, C>>>,
-    index_capacity: u64,
-}
-
-#[derive(Default)]
-pub(super) struct Programs<S = RandomState> {
-    pub(super) arena: Arena<ProgramRecord>,
-    pub(super) buckets: Buckets<ProgramHandle>,
-    hasher: S,
-}
-
-#[derive(Default)]
-pub(super) struct Arenas {
-    pub(super) texts: Interner,
-    pub(super) sources: Keyed<SourceRecord, SourceCells>,
-    pub(super) modules: Keyed<ModuleRecord, ModuleCells>,
-    pub(super) programs: Programs,
-    pub(super) roles: Keyed<RoleRecord, ()>,
-    pub(super) roots: RootSet,
-    pub(super) cells: usize,
 }

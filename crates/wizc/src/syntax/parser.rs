@@ -166,6 +166,16 @@ impl<'source> Parser<'source, '_, '_> {
         })
     }
 
+    fn push_event(&mut self, event: Event) -> Result<(), CompilerError> {
+        self.meter.nodes(1)?;
+        self.meter.work(1)?;
+        let required = next_len(self.meter, self.events.len())?;
+        self.meter
+            .reserve_vec(&mut self.events, &mut self.event_capacity, required)?;
+        self.events.push(event);
+        Ok(())
+    }
+
     fn close(&mut self, mark: MarkOpened, kind: NodeKind) -> Result<MarkClosed, CompilerError> {
         self.meter.nodes(1)?;
         self.meter.work(1)?;
@@ -559,16 +569,6 @@ impl<'source> Parser<'source, '_, '_> {
             }
         }
         Ok(true)
-    }
-
-    fn push_event(&mut self, event: Event) -> Result<(), CompilerError> {
-        self.meter.nodes(1)?;
-        self.meter.work(1)?;
-        let required = next_len(self.meter, self.events.len())?;
-        self.meter
-            .reserve_vec(&mut self.events, &mut self.event_capacity, required)?;
-        self.events.push(event);
-        Ok(())
     }
 
     fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {

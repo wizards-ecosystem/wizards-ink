@@ -1,10 +1,9 @@
 use crate::check::traits::TraitSet;
 use crate::check::types::{ModuleId, Ty};
+use crate::check::world::materialize::{WorldProducer, leaf, record, text, text_record, unary};
 use crate::check::world::storage::WorldStorage;
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::span::Span;
-
-use crate::check::world::materialize::{WorldProducer, leaf, record, text, text_record, unary};
 
 pub(super) fn nominals<M: WorldProducer>(
     meter: &M,

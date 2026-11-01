@@ -13,24 +13,6 @@ use crate::span::Span;
 use super::{Projection, admit_ty_container_owner, retire_scalar_collection, retire_ty};
 
 impl Projection<'_, '_> {
-    fn hover_value(
-        &self,
-        what: String,
-        ty: Option<String>,
-        callable: Option<CallableFacts>,
-        docs: String,
-        span: Option<Location>,
-    ) -> Result<Hover, CompilerError> {
-        admit_aggregate_owner(self.meter())?;
-        Ok(Hover {
-            what,
-            ty,
-            callable,
-            docs,
-            span,
-        })
-    }
-
     pub(super) fn hover_at(
         &mut self,
         index: usize,
@@ -258,6 +240,24 @@ impl Projection<'_, '_> {
         let (what, callable, docs) = self.expression_summary(index, offset, expression, callee)?;
         let span = Some(self.locate(index, module.expr(expression).span)?);
         self.hover_value(what, ty, callable, docs, span)
+    }
+
+    fn hover_value(
+        &self,
+        what: String,
+        ty: Option<String>,
+        callable: Option<CallableFacts>,
+        docs: String,
+        span: Option<Location>,
+    ) -> Result<Hover, CompilerError> {
+        admit_aggregate_owner(self.meter())?;
+        Ok(Hover {
+            what,
+            ty,
+            callable,
+            docs,
+            span,
+        })
     }
 
     fn expression_summary(

@@ -401,18 +401,6 @@ fn width_of(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
     Ok(width)
 }
 
-fn first_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
-    let mut end = 0;
-    while end < text.len() {
-        budget.work(1)?;
-        if text.as_bytes()[end] == b'\n' {
-            break;
-        }
-        end += 1;
-    }
-    width_of(budget, &text[..end])
-}
-
 fn last_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
     let mut start = text.len();
     while start > 0 {
@@ -423,6 +411,18 @@ fn last_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
         start -= 1;
     }
     width_of(budget, &text[start..])
+}
+
+fn first_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
+    let mut end = 0;
+    while end < text.len() {
+        budget.work(1)?;
+        if text.as_bytes()[end] == b'\n' {
+            break;
+        }
+        end += 1;
+    }
+    width_of(budget, &text[..end])
 }
 
 fn trim_spaces(budget: &dyn Budget, text: &mut String) -> Result<(), CompilerError> {

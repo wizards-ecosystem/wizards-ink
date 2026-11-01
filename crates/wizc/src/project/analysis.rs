@@ -156,16 +156,6 @@ pub(crate) fn check_role_with_request(
     })
 }
 
-fn check_in_use(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    role: &AnalysisRole,
-    modules: &[ModuleData],
-    entry: usize,
-) -> Result<crate::check::Checked, CompilerError> {
-    db.with_database(|db| check_admitted(request, db, role, modules, entry))
-}
-
 pub(super) fn check_loaded(
     budget: &dyn Budget,
     modules: &[ModuleData],
@@ -226,41 +216,14 @@ fn analyze_input(
     value.copy_in(request.control())
 }
 
-fn check_admitted(
+fn check_in_use(
     request: &CompilerRequest,
-    db: &dyn Db,
+    db: &RootDatabase,
     role: &AnalysisRole,
     modules: &[ModuleData],
     entry: usize,
 ) -> Result<crate::check::Checked, CompilerError> {
-    for module in modules {
-        module.validate_analysis(request.control())?;
-    }
-    for module in modules {
-        request.control().charge_work(1)?;
-        request.admit_source(&module.path, &module.source)?;
-        let input = module_input(
-            request,
-            db,
-            module.input_name(),
-            &module.path,
-            &request.control().copy_text(&module.source)?,
-            module.is_standard(),
-        )?;
-        request.analyze_for_role(db, input, role)?;
-    }
-    let fallback = if prelude_position(request.control(), modules)?.is_some() {
-        None
-    } else {
-        Some(prelude_with_request(request, db, role)?)
-    };
-    request.admit_modules(modules, entry, fallback.as_ref())?;
-    request.control().poll()?;
-    let checked = check_loaded(request.control(), modules, entry, fallback.as_ref())
-        .map_err(|error| request.control().stop_error(error))?;
-    checked
-        .prepare_publish(request.control(), request.control().poll())
-        .map(check::ReadyChecked::publish)
+    db.with_database(|db| check_admitted(request, db, role, modules, entry))
 }
 
 fn check_loaded_with(
@@ -327,6 +290,43 @@ fn prelude_position(
         }
     }
     Ok(None)
+}
+
+fn check_admitted(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    role: &AnalysisRole,
+    modules: &[ModuleData],
+    entry: usize,
+) -> Result<crate::check::Checked, CompilerError> {
+    for module in modules {
+        module.validate_analysis(request.control())?;
+    }
+    for module in modules {
+        request.control().charge_work(1)?;
+        request.admit_source(&module.path, &module.source)?;
+        let input = module_input(
+            request,
+            db,
+            module.input_name(),
+            &module.path,
+            &request.control().copy_text(&module.source)?,
+            module.is_standard(),
+        )?;
+        request.analyze_for_role(db, input, role)?;
+    }
+    let fallback = if prelude_position(request.control(), modules)?.is_some() {
+        None
+    } else {
+        Some(prelude_with_request(request, db, role)?)
+    };
+    request.admit_modules(modules, entry, fallback.as_ref())?;
+    request.control().poll()?;
+    let checked = check_loaded(request.control(), modules, entry, fallback.as_ref())
+        .map_err(|error| request.control().stop_error(error))?;
+    checked
+        .prepare_publish(request.control(), request.control().poll())
+        .map(check::ReadyChecked::publish)
 }
 
 fn standard_position(

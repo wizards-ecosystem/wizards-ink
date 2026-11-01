@@ -5,10 +5,9 @@ use crate::check::types::materialize::{
     Controlled, Materializer, Ordinary, Producer, finish_owner, ordinary,
 };
 use crate::check::types::{EnumId, FnId, StructId, Ty};
+use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-
-use crate::check::world::World;
 
 pub(in crate::check::world) struct PrepaidSequence<T> {
     pub(in crate::check::world) values: Vec<T>,
@@ -32,6 +31,10 @@ impl<T> PrepaidSequence<T> {
         self.values.len()
     }
 
+    pub(in crate::check::world) fn into_inner(self) -> Vec<T> {
+        self.values
+    }
+
     fn pop_with<M: Producer>(&mut self, meter: &M) -> Result<PrepaidOption<T>, M::Error> {
         meter.prepay_retirement(1)?;
         meter.work(1)?;
@@ -47,10 +50,6 @@ impl<T> PrepaidSequence<T> {
         finish_owner(meter, self, result, |owner| {
             retire_sequence(meter, owner.values.len())
         })
-    }
-
-    pub(in crate::check::world) fn into_inner(self) -> Vec<T> {
-        self.values
     }
 }
 
@@ -243,54 +242,6 @@ fn push_type<M: Producer>(
     Ok(())
 }
 
-fn insert_found<M: Producer>(
-    meter: &M,
-    found: &mut PrepaidSequence<FnId>,
-    id: FnId,
-) -> Result<(), M::Error> {
-    let (mut low, mut high) = (0, found.len());
-    while low < high {
-        meter.work(2)?;
-        let middle = low + (high - low) / 2;
-        match found.values[middle].cmp(&id) {
-            Ordering::Less => low = middle + 1,
-            Ordering::Equal => {
-                meter.poll()?;
-                return Ok(());
-            }
-            Ordering::Greater => high = middle,
-        }
-    }
-    meter.work(1)?;
-    meter.nodes(1)?;
-    meter.grow(&mut found.values, &mut found.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(found.len() - low)?;
-    meter.poll()?;
-    found.values.insert(low, id);
-    Ok(())
-}
-
-fn remember<M: Producer>(meter: &M, seen: &mut PrepaidSet, id: u32) -> Result<bool, M::Error> {
-    meter.work(5)?;
-    if seen.values.contains(&id) {
-        meter.poll()?;
-        return Ok(false);
-    }
-    let required = meter.add(seen.values.len(), 1)?;
-    if required as u128 > u128::from(seen.capacity) {
-        let twice = meter.add(seen.values.len(), seen.values.len())?;
-        meter.work(meter.add(twice, twice)?)?;
-    }
-    meter.nodes(1)?;
-    meter.grow_set(&mut seen.values, &mut seen.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(6)?;
-    meter.poll()?;
-    seen.values.insert(id);
-    Ok(true)
-}
-
 fn append_types<M: Producer>(
     meter: &M,
     pending: &mut PrepaidSequence<PendingTy>,
@@ -344,6 +295,54 @@ fn push_boxed_types<M: Producer>(
 fn retire_type<M: Producer>(meter: &M, ty: &Ty) -> Result<(), M::Error> {
     meter.work(ty.retirement_work_with(meter)?)?;
     meter.poll()
+}
+
+fn insert_found<M: Producer>(
+    meter: &M,
+    found: &mut PrepaidSequence<FnId>,
+    id: FnId,
+) -> Result<(), M::Error> {
+    let (mut low, mut high) = (0, found.len());
+    while low < high {
+        meter.work(2)?;
+        let middle = low + (high - low) / 2;
+        match found.values[middle].cmp(&id) {
+            Ordering::Less => low = middle + 1,
+            Ordering::Equal => {
+                meter.poll()?;
+                return Ok(());
+            }
+            Ordering::Greater => high = middle,
+        }
+    }
+    meter.work(1)?;
+    meter.nodes(1)?;
+    meter.grow(&mut found.values, &mut found.capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    meter.work(found.len() - low)?;
+    meter.poll()?;
+    found.values.insert(low, id);
+    Ok(())
+}
+
+fn remember<M: Producer>(meter: &M, seen: &mut PrepaidSet, id: u32) -> Result<bool, M::Error> {
+    meter.work(5)?;
+    if seen.values.contains(&id) {
+        meter.poll()?;
+        return Ok(false);
+    }
+    let required = meter.add(seen.values.len(), 1)?;
+    if required as u128 > u128::from(seen.capacity) {
+        let twice = meter.add(seen.values.len(), seen.values.len())?;
+        meter.work(meter.add(twice, twice)?)?;
+    }
+    meter.nodes(1)?;
+    meter.grow_set(&mut seen.values, &mut seen.capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    meter.work(6)?;
+    meter.poll()?;
+    seen.values.insert(id);
+    Ok(true)
 }
 
 #[cfg(test)]

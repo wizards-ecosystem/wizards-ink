@@ -32,14 +32,6 @@ pub struct Report {
     pub sites: BTreeMap<&'static str, Site>,
 }
 
-pub fn require_default_stack_environment()
--> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-    if std::env::var_os("RUST_MIN_STACK").is_some() {
-        return Err("ordinary-stack measurements require RUST_MIN_STACK to be absent".into());
-    }
-    Ok(())
-}
-
 struct Active {
     baseline: usize,
     report: Report,
@@ -55,6 +47,14 @@ impl Drop for Guard {
             });
         }
     }
+}
+
+pub fn require_default_stack_environment()
+-> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
+    if std::env::var_os("RUST_MIN_STACK").is_some() {
+        return Err("ordinary-stack measurements require RUST_MIN_STACK to be absent".into());
+    }
+    Ok(())
 }
 
 /// A named checkpoint, recorded only in the innermost measurement on this thread.

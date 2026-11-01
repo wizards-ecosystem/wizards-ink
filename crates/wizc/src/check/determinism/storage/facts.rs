@@ -164,25 +164,6 @@ impl Workspace<'_> {
         self.context_extends(budget, context, activation)
     }
 
-    fn carried(
-        &self,
-        budget: &dyn Budget,
-        facts: ScopeFacts,
-        channel: ChannelId,
-        of: LoopAt,
-    ) -> Result<bool, CompilerError> {
-        for index in 0..facts.carried.len {
-            budget.work(1)?;
-            let fact = self.carried_facts.values[facts.carried.start + index];
-            if fact.body == of.body
-                && self.channel_cmp(budget, fact.channel, channel)? == Ordering::Equal
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub(in crate::check::determinism) fn facts_start(
         &self,
         module: ModuleId,
@@ -333,6 +314,40 @@ impl Workspace<'_> {
         self.unknown_facts.values[facts.unknown.start + index]
     }
 
+    pub(in crate::check::determinism) fn owner_cmp(
+        &self,
+        budget: &dyn Budget,
+        left: TaskOwner,
+        right: TaskOwner,
+    ) -> Result<Ordering, CompilerError> {
+        budget.work(1)?;
+        let (left_rank, left_site, left_of, left_context) = owner_key(left);
+        let (right_rank, right_site, right_of, right_context) = owner_key(right);
+        match (left_rank, left_site, left_of).cmp(&(right_rank, right_site, right_of)) {
+            Ordering::Equal => self.context_cmp(budget, left_context, right_context),
+            ordering => Ok(ordering),
+        }
+    }
+
+    fn carried(
+        &self,
+        budget: &dyn Budget,
+        facts: ScopeFacts,
+        channel: ChannelId,
+        of: LoopAt,
+    ) -> Result<bool, CompilerError> {
+        for index in 0..facts.carried.len {
+            budget.work(1)?;
+            let fact = self.carried_facts.values[facts.carried.start + index];
+            if fact.body == of.body
+                && self.channel_cmp(budget, fact.channel, channel)? == Ordering::Equal
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn canonicalize_driver_facts(
         &mut self,
         budget: &dyn Budget,
@@ -478,21 +493,6 @@ impl Workspace<'_> {
                 Ordering::Equal => self.owner_cmp(budget, left.owner, right.owner),
                 ordering => Ok(ordering),
             },
-            ordering => Ok(ordering),
-        }
-    }
-
-    pub(in crate::check::determinism) fn owner_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: TaskOwner,
-        right: TaskOwner,
-    ) -> Result<Ordering, CompilerError> {
-        budget.work(1)?;
-        let (left_rank, left_site, left_of, left_context) = owner_key(left);
-        let (right_rank, right_site, right_of, right_context) = owner_key(right);
-        match (left_rank, left_site, left_of).cmp(&(right_rank, right_site, right_of)) {
-            Ordering::Equal => self.context_cmp(budget, left_context, right_context),
             ordering => Ok(ordering),
         }
     }

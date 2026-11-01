@@ -19,6 +19,11 @@ use crate::span::Span;
 use super::finalize::retire_ty;
 use super::primitives::push;
 use super::{CheckResult, Checker, materialize};
+
+pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate it";
+
+pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Demand {
     Discarded,
@@ -1066,6 +1071,12 @@ impl Context<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum UnresolvedCall<'text> {
+    Function(&'text str),
+    Method(&'text str),
+}
+
 impl Snapshot<Obligations> for Appended {
     type Prepared = usize;
     type Saved = usize;
@@ -1098,10 +1109,6 @@ impl ControlledSnapshot<Obligations> for Appended {
     ) -> Result<u64, CompilerError> {
         Self::settlement_work(budget, &value.0, saved, rollback)
     }
-}
-
-pub(super) fn may_discard(ty: &Ty) -> bool {
-    ty.is_unit() || matches!(ty, Ty::Never | Ty::Error)
 }
 
 impl Checker<'_> {
@@ -1183,28 +1190,6 @@ impl Checker<'_> {
         self.world.builtin_param_bounds_in(id, self.budget)
     }
 
-    fn require_bounds(
-        &mut self,
-        args: &[Ty],
-        bounds: &[TraitSet],
-        what: &str,
-        span: Span,
-    ) -> CheckResult<()> {
-        for (arg, wanted) in args.iter().zip(bounds) {
-            self.budget.work(1)?;
-            for &wanted in wanted {
-                self.budget.work(1)?;
-                self.require(
-                    arg,
-                    wanted,
-                    span,
-                    format_text(self.budget, format_args!("`{what}` needs it"))?,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn lower_type(&mut self, ty: ast::TypeId) -> CheckResult<Ty> {
         if let Some(lookups) = self.lookup_dependencies {
             lookups.type_tree(
@@ -1248,24 +1233,6 @@ impl Checker<'_> {
             return Ok(true);
         }
         self.holds_a_mark(span)
-    }
-
-    fn inside_rejected_variant_call(&self, span: Span) -> CheckResult<bool> {
-        for expr in &self.ast.exprs {
-            self.budget.work(1)?;
-            if let ExprKind::MethodCall { name, .. } = &expr.kind
-                && expr.span.start <= span.start
-                && span.end <= expr.span.end
-            {
-                for diagnostic in &self.tables.diagnostics {
-                    self.budget.work(1)?;
-                    if diagnostic.code == "unknown-variant" && diagnostic.span == name.span {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-        Ok(false)
     }
 
     pub(super) fn holds_a_mark(&self, span: Span) -> CheckResult<bool> {
@@ -1350,16 +1317,50 @@ impl Checker<'_> {
             format_args!("{subject} isn't known yet, so `{name}` can't be resolved: annotate it"),
         )
     }
+
+    fn require_bounds(
+        &mut self,
+        args: &[Ty],
+        bounds: &[TraitSet],
+        what: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        for (arg, wanted) in args.iter().zip(bounds) {
+            self.budget.work(1)?;
+            for &wanted in wanted {
+                self.budget.work(1)?;
+                self.require(
+                    arg,
+                    wanted,
+                    span,
+                    format_text(self.budget, format_args!("`{what}` needs it"))?,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn inside_rejected_variant_call(&self, span: Span) -> CheckResult<bool> {
+        for expr in &self.ast.exprs {
+            self.budget.work(1)?;
+            if let ExprKind::MethodCall { name, .. } = &expr.kind
+                && expr.span.start <= span.start
+                && span.end <= expr.span.end
+            {
+                for diagnostic in &self.tables.diagnostics {
+                    self.budget.work(1)?;
+                    if diagnostic.code == "unknown-variant" && diagnostic.span == name.span {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
 }
 
-pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate it";
-
-pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
-
-#[derive(Clone, Copy)]
-pub(super) enum UnresolvedCall<'text> {
-    Function(&'text str),
-    Method(&'text str),
+pub(super) fn may_discard(ty: &Ty) -> bool {
+    ty.is_unit() || matches!(ty, Ty::Never | Ty::Error)
 }
 
 #[cfg(test)]

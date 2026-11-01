@@ -31,6 +31,10 @@ impl<T: Retirement> Scratch<T> {
         }
     }
 
+    fn reject(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
+        self.values.finish().reject_in(budget, error)
+    }
+
     fn with<R: Copy>(
         self,
         budget: &dyn Budget,
@@ -47,10 +51,6 @@ impl<T: Retirement> Scratch<T> {
     ) -> CheckResult<R> {
         let result = use_values(self.values.as_mut_slice());
         self.finish_in(budget, result)
-    }
-
-    fn reject(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
-        self.values.finish().reject_in(budget, error)
     }
 
     fn finish_in<R: Copy>(self, budget: &dyn Budget, result: CheckResult<R>) -> CheckResult<R> {
@@ -127,119 +127,24 @@ impl<T: Retirement> Retirement for BorrowedCandidate<'_, T> {
     }
 }
 
-fn near_in(budget: &dyn Budget, candidate: &str, written: &str) -> CheckResult<Option<usize>> {
-    if text_eq(budget, candidate, written)? || written.len() <= 2 {
-        return Ok(None);
+#[derive(Clone, Copy)]
+enum UfcsSuggestionSource<'value_def> {
+    Local(&'value_def ValueDef),
+    ReceiverHome(&'value_def ValueDef),
+    PreludeFunction,
+    PreludeValue(&'value_def ValueDef),
+}
+
+impl retire::FixedRetirement for UfcsSuggestionSource<'_> {
+    const RETIREMENT_WORK: u64 = 2;
+}
+
+impl retire::Retirement for UfcsSuggestionSource<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        let work = <Self as retire::FixedRetirement>::RETIREMENT_WORK;
+        budget.work(work)?;
+        Ok(work)
     }
-    budget.poll()?;
-    let folded = lowercase_edit_distance(budget, candidate, written)?
-        .checked_mul(2)
-        .ok_or_else(|| budget.overflow_error())?;
-    let exact = edit_distance_in(budget, candidate, written)?
-        .checked_mul(2)
-        .ok_or_else(|| budget.overflow_error())?;
-    let distance = folded
-        .min(exact)
-        .checked_add(usize::from(folded < exact))
-        .ok_or_else(|| budget.overflow_error())?;
-    Ok((distance <= 4).then_some(distance))
-}
-
-fn lowercase_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
-    let left = lowercase_text(budget, left)?;
-    left.with(budget, |left| {
-        let right = lowercase_text(budget, right)?;
-        right.with(budget, |right| {
-            edit_distance_in(budget, &left[0], &right[0])
-        })
-    })
-}
-
-fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
-    let left = codepoints(budget, left)?;
-    left.with(budget, |left| {
-        let right = codepoints(budget, right)?;
-        right.with(budget, |right| edit_distance_of(budget, left, right))
-    })
-}
-
-fn lowercase_text(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<String>> {
-    Scratch::collect(budget, |lowercase| {
-        let mut offset = 0;
-        let mut bytes = 0u64;
-        while let Some(value) = character(budget, text, offset)? {
-            for mapped in value.to_lowercase() {
-                budget.work(1)?;
-                bytes = bytes
-                    .checked_add(mapped.len_utf8() as u64)
-                    .ok_or_else(|| budget.overflow_error())?;
-            }
-            offset = offset
-                .checked_add(value.len_utf8())
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-        let capacity = logical_capacity_growth(0, bytes).ok_or_else(|| budget.overflow_error())?;
-        budget.storage(capacity)?;
-        lowercase.push_with(budget, || {
-            let value = text.to_lowercase();
-            debug_assert_eq!(value.len() as u64, bytes);
-            value
-        })
-    })
-}
-
-fn codepoints(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<u32>> {
-    Scratch::collect(budget, |values| {
-        let mut offset = 0;
-        while let Some(value) = character(budget, text, offset)? {
-            values.push_with(budget, || u32::from(value))?;
-            offset = offset
-                .checked_add(value.len_utf8())
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-        Ok(())
-    })
-}
-
-fn edit_distance_of(budget: &dyn Budget, left: &[u32], right: &[u32]) -> CheckResult<usize> {
-    let columns = right
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    let row = Scratch::collect(budget, |row| {
-        for index in 0..columns {
-            row.push_with(budget, || index)?;
-        }
-        Ok(())
-    })?;
-    row.with_mut(budget, |row| {
-        for (left_index, left_value) in left.iter().enumerate() {
-            budget.work(1)?;
-            let index = left_index
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            let mut diagonal = row[0];
-            row[0] = index;
-            for right_index in 1..columns {
-                budget.work(1)?;
-                let above = row[right_index];
-                let cost = usize::from(*left_value != right[right_index - 1]);
-                let inserted = row[right_index - 1];
-                row[right_index] = checked_step(budget, above, 1)?
-                    .min(checked_step(budget, inserted, 1)?)
-                    .min(checked_step(budget, diagonal, cost)?);
-                diagonal = above;
-            }
-        }
-        budget.work(1)?;
-        Ok(row[right.len()])
-    })
-}
-
-fn checked_step(budget: &dyn Budget, value: usize, step: usize) -> CheckResult<usize> {
-    value
-        .checked_add(step)
-        .ok_or_else(|| budget.overflow_error())
 }
 
 impl Checker<'_> {
@@ -488,24 +393,119 @@ impl Checker<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-enum UfcsSuggestionSource<'value_def> {
-    Local(&'value_def ValueDef),
-    ReceiverHome(&'value_def ValueDef),
-    PreludeFunction,
-    PreludeValue(&'value_def ValueDef),
-}
-
-impl retire::FixedRetirement for UfcsSuggestionSource<'_> {
-    const RETIREMENT_WORK: u64 = 2;
-}
-
-impl retire::Retirement for UfcsSuggestionSource<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
-        let work = <Self as retire::FixedRetirement>::RETIREMENT_WORK;
-        budget.work(work)?;
-        Ok(work)
+fn near_in(budget: &dyn Budget, candidate: &str, written: &str) -> CheckResult<Option<usize>> {
+    if text_eq(budget, candidate, written)? || written.len() <= 2 {
+        return Ok(None);
     }
+    budget.poll()?;
+    let folded = lowercase_edit_distance(budget, candidate, written)?
+        .checked_mul(2)
+        .ok_or_else(|| budget.overflow_error())?;
+    let exact = edit_distance_in(budget, candidate, written)?
+        .checked_mul(2)
+        .ok_or_else(|| budget.overflow_error())?;
+    let distance = folded
+        .min(exact)
+        .checked_add(usize::from(folded < exact))
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok((distance <= 4).then_some(distance))
+}
+
+fn lowercase_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
+    let left = lowercase_text(budget, left)?;
+    left.with(budget, |left| {
+        let right = lowercase_text(budget, right)?;
+        right.with(budget, |right| {
+            edit_distance_in(budget, &left[0], &right[0])
+        })
+    })
+}
+
+fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
+    let left = codepoints(budget, left)?;
+    left.with(budget, |left| {
+        let right = codepoints(budget, right)?;
+        right.with(budget, |right| edit_distance_of(budget, left, right))
+    })
+}
+
+fn lowercase_text(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<String>> {
+    Scratch::collect(budget, |lowercase| {
+        let mut offset = 0;
+        let mut bytes = 0u64;
+        while let Some(value) = character(budget, text, offset)? {
+            for mapped in value.to_lowercase() {
+                budget.work(1)?;
+                bytes = bytes
+                    .checked_add(mapped.len_utf8() as u64)
+                    .ok_or_else(|| budget.overflow_error())?;
+            }
+            offset = offset
+                .checked_add(value.len_utf8())
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+        let capacity = logical_capacity_growth(0, bytes).ok_or_else(|| budget.overflow_error())?;
+        budget.storage(capacity)?;
+        lowercase.push_with(budget, || {
+            let value = text.to_lowercase();
+            debug_assert_eq!(value.len() as u64, bytes);
+            value
+        })
+    })
+}
+
+fn codepoints(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<u32>> {
+    Scratch::collect(budget, |values| {
+        let mut offset = 0;
+        while let Some(value) = character(budget, text, offset)? {
+            values.push_with(budget, || u32::from(value))?;
+            offset = offset
+                .checked_add(value.len_utf8())
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+        Ok(())
+    })
+}
+
+fn edit_distance_of(budget: &dyn Budget, left: &[u32], right: &[u32]) -> CheckResult<usize> {
+    let columns = right
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    let row = Scratch::collect(budget, |row| {
+        for index in 0..columns {
+            row.push_with(budget, || index)?;
+        }
+        Ok(())
+    })?;
+    row.with_mut(budget, |row| {
+        for (left_index, left_value) in left.iter().enumerate() {
+            budget.work(1)?;
+            let index = left_index
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            let mut diagonal = row[0];
+            row[0] = index;
+            for right_index in 1..columns {
+                budget.work(1)?;
+                let above = row[right_index];
+                let cost = usize::from(*left_value != right[right_index - 1]);
+                let inserted = row[right_index - 1];
+                row[right_index] = checked_step(budget, above, 1)?
+                    .min(checked_step(budget, inserted, 1)?)
+                    .min(checked_step(budget, diagonal, cost)?);
+                diagonal = above;
+            }
+        }
+        budget.work(1)?;
+        Ok(row[right.len()])
+    })
+}
+
+fn checked_step(budget: &dyn Budget, value: usize, step: usize) -> CheckResult<usize> {
+    value
+        .checked_add(step)
+        .ok_or_else(|| budget.overflow_error())
 }
 
 #[cfg(test)]

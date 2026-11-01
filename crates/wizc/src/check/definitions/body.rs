@@ -282,25 +282,6 @@ impl retire::Retirement for Arc<StoredBody> {
     }
 }
 
-fn merge_vec<T>(
-    budget: &dyn Budget,
-    source: &mut Vec<T>,
-    target: &mut Vec<T>,
-    capacity: &Cell<u64>,
-) -> Result<(), CompilerError> {
-    let required = target
-        .len()
-        .checked_add(source.len())
-        .ok_or_else(|| budget.overflow_error())?;
-    let mut next = capacity.get();
-    reserve_vec(budget, target, &mut next, required)?;
-    budget.work(source.len() as u64)?;
-    budget.poll()?;
-    capacity.set(next);
-    target.append(source);
-    Ok(())
-}
-
 fn assemble(
     budget: &dyn Budget,
     source: &mut ModuleTables,
@@ -383,6 +364,25 @@ fn merge_set<K: Copy + Eq + Hash>(
     budget.poll()?;
     capacity.set(next);
     target.extend(source.drain());
+    Ok(())
+}
+
+fn merge_vec<T>(
+    budget: &dyn Budget,
+    source: &mut Vec<T>,
+    target: &mut Vec<T>,
+    capacity: &Cell<u64>,
+) -> Result<(), CompilerError> {
+    let required = target
+        .len()
+        .checked_add(source.len())
+        .ok_or_else(|| budget.overflow_error())?;
+    let mut next = capacity.get();
+    reserve_vec(budget, target, &mut next, required)?;
+    budget.work(source.len() as u64)?;
+    budget.poll()?;
+    capacity.set(next);
+    target.append(source);
     Ok(())
 }
 

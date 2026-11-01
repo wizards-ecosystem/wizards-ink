@@ -93,6 +93,24 @@ impl CompilerArgs {
     }
 }
 
+pub(super) fn charge_scalar_collection_retirement_walk(
+    request: &CompilerRequest,
+    capacity: u64,
+    length: usize,
+) -> Result<(), CompilerError> {
+    if capacity == 0 {
+        return Ok(());
+    }
+    charge_collection_retirement_walk(request, length)?;
+    request.poll()
+}
+
+pub(super) fn charge_owned_path_retirement_walk(
+    request: &CompilerRequest,
+) -> Result<(), CompilerError> {
+    request.work(1)
+}
+
 fn parse_profile(text: &str) -> Result<CompilerProfile, String> {
     use serde::{Deserialize, Deserializer};
     struct LimitsObject;
@@ -119,21 +137,3 @@ fn parse_profile(text: &str) -> Result<CompilerProfile, String> {
 
 #[cfg(test)]
 mod tests;
-
-pub(super) fn charge_scalar_collection_retirement_walk(
-    request: &CompilerRequest,
-    capacity: u64,
-    length: usize,
-) -> Result<(), CompilerError> {
-    if capacity == 0 {
-        return Ok(());
-    }
-    charge_collection_retirement_walk(request, length)?;
-    request.poll()
-}
-
-pub(super) fn charge_owned_path_retirement_walk(
-    request: &CompilerRequest,
-) -> Result<(), CompilerError> {
-    request.work(1)
-}

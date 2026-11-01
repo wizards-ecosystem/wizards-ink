@@ -323,23 +323,6 @@ pub(crate) fn append_text(
     )
 }
 
-fn append_text_with_charge(
-    meter: &(impl Budget + ?Sized),
-    output: &mut String,
-    logical_capacity: &mut u64,
-    text: &str,
-    charge: CompilerUsage,
-) -> Result<(), CompilerError> {
-    let (next, additional) =
-        admit_append(meter, output.len(), *logical_capacity, text.len(), charge)?;
-    output
-        .try_reserve_exact(additional)
-        .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
-    *logical_capacity = next;
-    output.push_str(text);
-    meter.poll()
-}
-
 pub(crate) fn copy_prepaid_text(
     meter: &(impl Budget + ?Sized),
     text: &str,
@@ -437,23 +420,6 @@ where
         |value| retire(budget, value),
         || budget.poll(),
     )
-}
-
-fn retire_admitted_collection<I, E>(
-    values: I,
-    mut charge: impl FnMut(u64) -> Result<(), E>,
-    mut retire: impl FnMut(I::Item) -> Result<(), E>,
-    mut poll: impl FnMut() -> Result<(), E>,
-) -> Result<(), E>
-where
-    I: Iterator,
-{
-    charge(COLLECTION_SHELL_RETIREMENT_WORK)?;
-    for value in values {
-        charge(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-        retire(value)?;
-    }
-    poll()
 }
 
 pub(crate) fn finish_owned<R, T, E>(
@@ -587,6 +553,23 @@ fn reserve(
     Ok((next, additional))
 }
 
+fn append_text_with_charge(
+    meter: &(impl Budget + ?Sized),
+    output: &mut String,
+    logical_capacity: &mut u64,
+    text: &str,
+    charge: CompilerUsage,
+) -> Result<(), CompilerError> {
+    let (next, additional) =
+        admit_append(meter, output.len(), *logical_capacity, text.len(), charge)?;
+    output
+        .try_reserve_exact(additional)
+        .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
+    *logical_capacity = next;
+    output.push_str(text);
+    meter.poll()
+}
+
 fn admit_append(
     meter: &(impl Budget + ?Sized),
     length: usize,
@@ -622,6 +605,23 @@ fn admit_append(
             .ok_or_else(|| meter.overflow_error())?,
     )?;
     Ok((next, additional))
+}
+
+fn retire_admitted_collection<I, E>(
+    values: I,
+    mut charge: impl FnMut(u64) -> Result<(), E>,
+    mut retire: impl FnMut(I::Item) -> Result<(), E>,
+    mut poll: impl FnMut() -> Result<(), E>,
+) -> Result<(), E>
+where
+    I: Iterator,
+{
+    charge(COLLECTION_SHELL_RETIREMENT_WORK)?;
+    for value in values {
+        charge(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        retire(value)?;
+    }
+    poll()
 }
 
 #[cfg(test)]

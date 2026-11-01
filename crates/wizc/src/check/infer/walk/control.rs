@@ -479,6 +479,37 @@ impl Checker<'_> {
 }
 
 impl Walk<'_> {
+    pub(in crate::check::infer) fn rejected_parameter_children(
+        &mut self,
+        pat: PatId,
+    ) -> CheckResult<()> {
+        self.result(materialize::unit_type(self.budget)?)?;
+        self.rejected_pattern_children(pat)
+    }
+
+    fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let children = missing_pattern_children(checker, pat)?;
+            for (child, boundary) in children.into_iter().rev() {
+                walk.next(move |checker, walk| {
+                    checker.push_body_mode(
+                        child,
+                        materialize::error_type(checker.budget)?,
+                        false,
+                        Some(boundary),
+                    )?;
+                    walk.next(|checker, walk| {
+                        let ty = walk.take()?;
+                        retire::finish(checker.budget, ty, Ok(()))?;
+                        checker.pop_body()
+                    })?;
+                    walk.infer(child, None)
+                })?;
+            }
+            Ok(())
+        })
+    }
+
     fn rejected_function(&mut self, function: ast::RejectedFunction) -> CheckResult<()> {
         self.next(move |checker, walk| {
             checker.bind_rejected_name(&function.name, function.span)?;
@@ -560,37 +591,6 @@ impl Walk<'_> {
                 if !is_plain_name(&checker.ast.pat(param.pat).kind) {
                     walk.rejected_pattern_children(param.pat)?;
                 }
-            }
-            Ok(())
-        })
-    }
-
-    pub(in crate::check::infer) fn rejected_parameter_children(
-        &mut self,
-        pat: PatId,
-    ) -> CheckResult<()> {
-        self.result(materialize::unit_type(self.budget)?)?;
-        self.rejected_pattern_children(pat)
-    }
-
-    fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let children = missing_pattern_children(checker, pat)?;
-            for (child, boundary) in children.into_iter().rev() {
-                walk.next(move |checker, walk| {
-                    checker.push_body_mode(
-                        child,
-                        materialize::error_type(checker.budget)?,
-                        false,
-                        Some(boundary),
-                    )?;
-                    walk.next(|checker, walk| {
-                        let ty = walk.take()?;
-                        retire::finish(checker.budget, ty, Ok(()))?;
-                        checker.pop_body()
-                    })?;
-                    walk.infer(child, None)
-                })?;
             }
             Ok(())
         })

@@ -70,21 +70,6 @@ impl<'checked> Interp<'checked> {
         &self.checked.world
     }
 
-    /// The domain the checker gave a numeric literal.
-    fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'checked Ty> {
-        self.tables(module).expr_tys.get(&expr)
-    }
-
-    fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Signal> {
-        Box::new(Signal::Panic(Panic::new(
-            message.into(),
-            FailureCause::Panic,
-            module,
-            span,
-            self.stack.clone(),
-        )))
-    }
-
     pub fn call_named_fn(&mut self, id: FnId) -> Flow<Value> {
         self.call_named_fn_with(id, Vec::new())
     }
@@ -124,58 +109,6 @@ impl<'checked> Interp<'checked> {
             span,
         };
         self.eval_entry(&mut frame, body, callee, &[]).map(|_| ())
-    }
-
-    fn some_value(&self, inner: Value) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 0,
-            payload: Heap::new(vec![inner]),
-        }
-    }
-
-    fn apply_binop(
-        &self,
-        op: BinOp,
-        l: Value,
-        r: Value,
-        module: ModuleId,
-        span: Span,
-    ) -> Flow<Value> {
-        use BinOp::{
-            Add, BitAnd, BitOr, BitXor, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Rem, Shl, Shr, Sub,
-        };
-        Ok(match (op, &l, &r) {
-            (Eq, ..) => Value::Bool(values_equal(&l, &r)),
-            (Ne, ..) => Value::Bool(!values_equal(&l, &r)),
-            (BitAnd | BitOr | BitXor | Shl | Shr, ..)
-            | (Add | Sub | Mul | Div | Rem, Value::Fixed(_) | Value::Raw(_), _) => {
-                let op = op.numeric().expect("an arithmetic or bit operator");
-                numeric_binary(op, &l, &r)
-                    .map_err(|message| self.panic_at(module, span, message))?
-            }
-            (op, Value::Int(a), Value::Int(b)) => self.int_binary(op, *a, *b, module, span)?,
-            (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
-                let value = float_binary(op, *a, *b)
-                    .map_err(|message| self.panic_at(module, span, message))?;
-                Value::Float(value)
-            }
-            // Comparison falls through to the derived numeric order.
-            (Lt | Le | Gt | Ge, a, b) => {
-                let ordering = compare_values(self.world().desc, a, b);
-                Value::Bool(match op {
-                    Lt => ordering.is_lt(),
-                    Le => ordering.is_le(),
-                    Gt => ordering.is_gt(),
-                    _ => ordering.is_ge(),
-                })
-            }
-            _ => unreachable!("operand types survived checking"),
-        })
-    }
-
-    fn tables(&self, module: ModuleId) -> &'checked ModuleTables {
-        self.checked.tables(module)
     }
 
     /// A frame for a body the checker walked, sized by what it found there.
@@ -266,45 +199,8 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    #[inline]
-    fn int_binary(&self, op: BinOp, a: i64, b: i64, module: ModuleId, span: Span) -> Flow<Value> {
-        use BinOp::{Add, Div, Ge, Gt, Le, Lt, Mul, Rem, Sub};
-        Ok(match op {
-            Add => Value::Int(
-                a.checked_add(b)
-                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `+`"))?,
-            ),
-            Sub => Value::Int(
-                a.checked_sub(b)
-                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `-`"))?,
-            ),
-            Mul => Value::Int(
-                a.checked_mul(b)
-                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `*`"))?,
-            ),
-            Div => {
-                if b == 0 {
-                    return Err(self.panic_at(module, span, "division by zero"));
-                }
-                Value::Int(
-                    a.checked_div(b)
-                        .ok_or_else(|| self.panic_at(module, span, "Int overflow in `/`"))?,
-                )
-            }
-            Rem => {
-                if b == 0 {
-                    return Err(self.panic_at(module, span, "modulo by zero"));
-                }
-                // `MIN % -1` is 0, which fits
-                // ([ADR-0013]).
-                Value::Int(a.wrapping_rem(b))
-            }
-            Lt => Value::Bool(a < b),
-            Le => Value::Bool(a <= b),
-            Gt => Value::Bool(a > b),
-            Ge => Value::Bool(a >= b),
-            _ => unreachable!("Int operator survived checking"),
-        })
+    fn tables(&self, module: ModuleId) -> &'checked ModuleTables {
+        self.checked.tables(module)
     }
 
     /// The ownership plan a frame runs.
@@ -493,6 +389,110 @@ impl<'checked> Interp<'checked> {
             },
             None => true,
         }
+    }
+
+    /// The domain the checker gave a numeric literal.
+    fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'checked Ty> {
+        self.tables(module).expr_tys.get(&expr)
+    }
+
+    fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Signal> {
+        Box::new(Signal::Panic(Panic::new(
+            message.into(),
+            FailureCause::Panic,
+            module,
+            span,
+            self.stack.clone(),
+        )))
+    }
+
+    fn some_value(&self, inner: Value) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 0,
+            payload: Heap::new(vec![inner]),
+        }
+    }
+
+    fn apply_binop(
+        &self,
+        op: BinOp,
+        l: Value,
+        r: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<Value> {
+        use BinOp::{
+            Add, BitAnd, BitOr, BitXor, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Rem, Shl, Shr, Sub,
+        };
+        Ok(match (op, &l, &r) {
+            (Eq, ..) => Value::Bool(values_equal(&l, &r)),
+            (Ne, ..) => Value::Bool(!values_equal(&l, &r)),
+            (BitAnd | BitOr | BitXor | Shl | Shr, ..)
+            | (Add | Sub | Mul | Div | Rem, Value::Fixed(_) | Value::Raw(_), _) => {
+                let op = op.numeric().expect("an arithmetic or bit operator");
+                numeric_binary(op, &l, &r)
+                    .map_err(|message| self.panic_at(module, span, message))?
+            }
+            (op, Value::Int(a), Value::Int(b)) => self.int_binary(op, *a, *b, module, span)?,
+            (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
+                let value = float_binary(op, *a, *b)
+                    .map_err(|message| self.panic_at(module, span, message))?;
+                Value::Float(value)
+            }
+            // Comparison falls through to the derived numeric order.
+            (Lt | Le | Gt | Ge, a, b) => {
+                let ordering = compare_values(self.world().desc, a, b);
+                Value::Bool(match op {
+                    Lt => ordering.is_lt(),
+                    Le => ordering.is_le(),
+                    Gt => ordering.is_gt(),
+                    _ => ordering.is_ge(),
+                })
+            }
+            _ => unreachable!("operand types survived checking"),
+        })
+    }
+
+    #[inline]
+    fn int_binary(&self, op: BinOp, a: i64, b: i64, module: ModuleId, span: Span) -> Flow<Value> {
+        use BinOp::{Add, Div, Ge, Gt, Le, Lt, Mul, Rem, Sub};
+        Ok(match op {
+            Add => Value::Int(
+                a.checked_add(b)
+                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `+`"))?,
+            ),
+            Sub => Value::Int(
+                a.checked_sub(b)
+                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `-`"))?,
+            ),
+            Mul => Value::Int(
+                a.checked_mul(b)
+                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `*`"))?,
+            ),
+            Div => {
+                if b == 0 {
+                    return Err(self.panic_at(module, span, "division by zero"));
+                }
+                Value::Int(
+                    a.checked_div(b)
+                        .ok_or_else(|| self.panic_at(module, span, "Int overflow in `/`"))?,
+                )
+            }
+            Rem => {
+                if b == 0 {
+                    return Err(self.panic_at(module, span, "modulo by zero"));
+                }
+                // `MIN % -1` is 0, which fits
+                // ([ADR-0013]).
+                Value::Int(a.wrapping_rem(b))
+            }
+            Lt => Value::Bool(a < b),
+            Le => Value::Bool(a <= b),
+            Gt => Value::Bool(a > b),
+            Ge => Value::Bool(a >= b),
+            _ => unreachable!("Int operator survived checking"),
+        })
     }
 
     fn run_builtin(

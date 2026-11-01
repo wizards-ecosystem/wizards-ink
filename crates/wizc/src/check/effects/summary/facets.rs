@@ -26,18 +26,23 @@ impl FacetSet {
     pub const fn new() -> Self {
         Self { bits: 0 }
     }
+
     pub fn len(&self) -> usize {
         self.bits.count_ones() as usize
     }
+
     pub fn is_empty(&self) -> bool {
         self.bits == 0
     }
+
     pub fn iter(&self) -> Iter {
         BitIter::new(self.bits, &ALL)
     }
+
     pub fn contains(&self, value: BehaviorFacet) -> bool {
         ordinary(self.contains_with(&Ordinary, value))
     }
+
     pub fn insert(&mut self, value: BehaviorFacet) -> bool {
         ordinary(self.insert_with(&Ordinary, value))
     }
@@ -49,6 +54,7 @@ impl FacetSet {
     ) -> Result<bool, CompilerError> {
         self.insert_with(&Controlled(budget), value)
     }
+
     pub(in crate::check::effects) fn contains_in(
         &self,
         budget: &dyn Budget,
@@ -63,16 +69,7 @@ impl FacetSet {
         meter.prepay_retirement(1)?;
         Ok(Self { bits: 0 })
     }
-    fn contains_with<M: Materializer>(
-        &self,
-        meter: &M,
-        value: BehaviorFacet,
-    ) -> Result<bool, M::Error> {
-        meter.work(1)?;
-        let contains = self.bits & bit(value) != 0;
-        meter.poll()?;
-        Ok(contains)
-    }
+
     pub(super) fn insert_with<M: Producer>(
         &mut self,
         meter: &M,
@@ -89,6 +86,7 @@ impl FacetSet {
         self.bits |= bit;
         Ok(true)
     }
+
     pub(super) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         let mut copied = Self::new_with(meter)?;
         for value in self {
@@ -100,6 +98,7 @@ impl FacetSet {
         meter.poll()?;
         Ok(copied)
     }
+
     pub(super) fn extend_with<M: Producer>(
         &mut self,
         meter: &M,
@@ -126,6 +125,7 @@ impl FacetSet {
         self.bits |= added;
         Ok(added != 0)
     }
+
     pub(super) fn equal_with<M: Materializer>(
         &self,
         meter: &M,
@@ -136,6 +136,7 @@ impl FacetSet {
         meter.poll()?;
         Ok(equal)
     }
+
     pub(super) fn retirement_work_with<M: Materializer>(
         &self,
         meter: &M,
@@ -145,6 +146,17 @@ impl FacetSet {
         meter.work(count)?;
         meter.poll()?;
         meter.add(1, count)
+    }
+
+    fn contains_with<M: Materializer>(
+        &self,
+        meter: &M,
+        value: BehaviorFacet,
+    ) -> Result<bool, M::Error> {
+        meter.work(1)?;
+        let contains = self.bits & bit(value) != 0;
+        meter.poll()?;
+        Ok(contains)
     }
 }
 

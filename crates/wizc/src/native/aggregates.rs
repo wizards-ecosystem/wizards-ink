@@ -970,34 +970,6 @@ pub(super) fn count_fits_u32(current: usize, additional: usize) -> bool {
         .is_some_and(|total| u32::try_from(total).is_ok())
 }
 
-/// The tree field tag a guest value would be stored under.
-fn guest_field_tag(value: &GuestValue) -> u8 {
-    NativeValue::of_guest(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
-}
-
-/// A packed node's field tags: none, or its one aggregate child.
-fn packed_field_tags(child: bool) -> &'static [u8] {
-    const CHILD: [u8; 1] = [SLOT_TREE_OBJECT as u8];
-    if child { &CHILD } else { &[] }
-}
-
-/// The field tags a construction's schema records: each field's proven scalar kind, otherwise a tree.
-pub(super) fn construction_tags(
-    body: &Body,
-    program: &Program,
-    kinds: &[Option<ScalarType>],
-    pc: usize,
-    start: Reg,
-    count: u32,
-) -> Vec<u8> {
-    (start..start + count)
-        .map(|reg| {
-            scalar_kind_at(body, program, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarType::tag)
-                as u8
-        })
-        .collect()
-}
-
 pub(super) fn collect_tree_schemas(
     program: &Program,
     body_kinds: &[Vec<Option<ScalarType>>],
@@ -1051,6 +1023,34 @@ pub(super) fn collect_tree_schemas(
         }
     }
     (schemas, schema_tags)
+}
+
+/// The field tags a construction's schema records: each field's proven scalar kind, otherwise a tree.
+pub(super) fn construction_tags(
+    body: &Body,
+    program: &Program,
+    kinds: &[Option<ScalarType>],
+    pc: usize,
+    start: Reg,
+    count: u32,
+) -> Vec<u8> {
+    (start..start + count)
+        .map(|reg| {
+            scalar_kind_at(body, program, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarType::tag)
+                as u8
+        })
+        .collect()
+}
+
+/// The tree field tag a guest value would be stored under.
+fn guest_field_tag(value: &GuestValue) -> u8 {
+    NativeValue::of_guest(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
+}
+
+/// A packed node's field tags: none, or its one aggregate child.
+fn packed_field_tags(child: bool) -> &'static [u8] {
+    const CHILD: [u8; 1] = [SLOT_TREE_OBJECT as u8];
+    if child { &CHILD } else { &[] }
 }
 
 #[cfg(test)]

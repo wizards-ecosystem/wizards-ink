@@ -196,27 +196,6 @@ pub(super) enum FinishFault {
 }
 
 impl Lowerer<'_, '_, '_> {
-    fn walk(&mut self, input: Input) -> Result<Built, CompilerError> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("lower.walk");
-        let boundary = self.pending.len();
-        let results = self.completed.len();
-        self.meter.nodes(1)?;
-        self.pend(Step::Enter(input))?;
-        while self.pending.len() > boundary {
-            self.meter.work(1)?;
-            match self.pending.pop().expect("a lowering continuation") {
-                Step::Enter(input) => self.enter(input)?,
-                Step::Finish(input, start) => {
-                    let value = self.finish_completed(input, start)?;
-                    self.complete(value)?;
-                }
-            }
-        }
-        debug_assert_eq!(self.completed.len(), results + 1);
-        Ok(self.completed.pop().expect("the lowered root"))
-    }
-
     pub(super) fn walk_node(&mut self, role: Role, node: NodeId) -> Result<Built, CompilerError> {
         self.walk(Input::new(self.meter, role, Some(node), self.span(node)?)?)
     }
@@ -288,6 +267,27 @@ impl Lowerer<'_, '_, '_> {
         operands.reverse();
         ops.reverse();
         Ok(Some(ComparisonChain { operands, ops }))
+    }
+
+    fn walk(&mut self, input: Input) -> Result<Built, CompilerError> {
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("lower.walk");
+        let boundary = self.pending.len();
+        let results = self.completed.len();
+        self.meter.nodes(1)?;
+        self.pend(Step::Enter(input))?;
+        while self.pending.len() > boundary {
+            self.meter.work(1)?;
+            match self.pending.pop().expect("a lowering continuation") {
+                Step::Enter(input) => self.enter(input)?,
+                Step::Finish(input, start) => {
+                    let value = self.finish_completed(input, start)?;
+                    self.complete(value)?;
+                }
+            }
+        }
+        debug_assert_eq!(self.completed.len(), results + 1);
+        Ok(self.completed.pop().expect("the lowered root"))
     }
 
     fn pend(&mut self, step: Step) -> Result<(), CompilerError> {

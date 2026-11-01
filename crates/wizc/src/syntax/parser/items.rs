@@ -11,90 +11,6 @@ use super::driver::Rule;
 use super::{Parser, T};
 
 impl Parser<'_, '_, '_> {
-    /// `interface Name<Params> { fn requirement(...) -> T uses ... }` ([ADR-0133]).
-    fn interface_item(&mut self) -> Result<(), CompilerError> {
-        let mark = self.open()?;
-        self.eat(T::Pub)?;
-        self.expect(T::Interface)?;
-        self.expect(T::Ident)?;
-        self.optional_generic_params()?;
-        self.expect(T::LBrace)?;
-        loop {
-            self.skip_newlines()?;
-            if self.at(T::RBrace)? || self.at_eof()? {
-                break;
-            }
-            if self.at(T::Fn)? {
-                self.requirement_item()?;
-            } else {
-                self.error_here(
-                    "expected-requirement",
-                    format_args!(
-                        "an interface holds function signatures: `fn name(value: Self) -> Type`"
-                    ),
-                )?;
-                self.sync_to_member()?;
-            }
-            self.end_member(format_args!("expected a newline after this requirement"))?;
-        }
-        self.expect(T::RBrace)?;
-        self.close(mark, InterfaceItem)?;
-        Ok(())
-    }
-
-    /// `conform Type<Params> to Interface<Args> { fn ... { body } }`.
-    fn conform_item(&mut self) -> Result<(), CompilerError> {
-        let mark = self.open()?;
-        if self.at(T::Pub)? {
-            self.error_here(
-                "pub-conformance",
-                format_args!(
-                    "a conformance has no visibility: it holds wherever its type \
-                     and interface can be named"
-                ),
-            )?;
-            self.advance()?;
-        }
-        self.expect(T::Conform)?;
-        let target = self.open()?;
-        self.expect(T::Ident)?;
-        self.path_rest()?;
-        self.optional_generic_params()?;
-        self.close(target, ConformTarget)?;
-        if self.at(T::Ident)? && self.spelled(self.current_text()?, "to")? {
-            self.advance()?;
-        } else {
-            self.error_here(
-                "expected",
-                format_args!("expected `to` and the interface: `conform Point to Describe`"),
-            )?;
-        }
-        self.type_ref()?;
-        self.expect(T::LBrace)?;
-        loop {
-            self.skip_newlines()?;
-            if self.at(T::RBrace)? || self.at_eof()? {
-                break;
-            }
-            if self.at(T::Fn)? || (self.at(T::Pub)? && self.nth(1)? == T::Fn) {
-                self.fn_item()?;
-            } else {
-                self.error_here(
-                    "expected-implementation",
-                    format_args!(
-                        "a `conform` block holds the functions that implement its \
-                         interface's requirements"
-                    ),
-                )?;
-                self.sync_to_member()?;
-            }
-            self.end_member(format_args!("expected a newline after this function"))?;
-        }
-        self.expect(T::RBrace)?;
-        self.close(mark, ConformItem)?;
-        Ok(())
-    }
-
     pub(super) fn module(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         loop {
@@ -119,62 +35,6 @@ impl Parser<'_, '_, '_> {
             }
         }
         self.close(mark, Module)?;
-        Ok(())
-    }
-
-    /// A signature with no body: what every conformance supplies.
-    fn requirement_item(&mut self) -> Result<(), CompilerError> {
-        let mark = self.open()?;
-        self.expect(T::Fn)?;
-        self.expect(T::Ident)?;
-        self.optional_generic_params()?;
-        self.parse_rule(Rule::Parameters)?;
-        if self.at_past_newlines(T::Arrow)? {
-            self.skip_newlines()?;
-            self.advance()?;
-            self.type_ref()?;
-        }
-        if self.at_past_newlines(T::Uses)? {
-            self.skip_newlines()?;
-            self.uses_clause()?;
-        }
-        if self.at(T::LBrace)? {
-            self.error_here(
-                "requirement-body",
-                format_args!(
-                    "a requirement is a signature: each `conform` block supplies its body"
-                ),
-            )?;
-            let body = self.open()?;
-            self.block()?;
-            self.close(body, ErrorTree)?;
-        }
-        self.close(mark, RequirementItem)?;
-        Ok(())
-    }
-
-    /// Recovers to the end of the line without taking the block's `}`, skipping anything bracketed.
-    fn sync_to_member(&mut self) -> Result<(), CompilerError> {
-        if self.at_member_end()? {
-            return Ok(());
-        }
-        let mark = self.open()?;
-        while !self.at_member_end()? {
-            if matches!(self.nth(0)?, T::LParen | T::LBracket | T::LBrace) {
-                self.skip_balanced(false)?;
-            } else {
-                self.advance()?;
-            }
-        }
-        self.close(mark, ErrorTree)?;
-        Ok(())
-    }
-
-    fn end_member(&mut self, missing: std::fmt::Arguments<'_>) -> Result<(), CompilerError> {
-        if !self.at_member_end()? {
-            self.error_here("expected", missing)?;
-            self.sync_to_member()?;
-        }
         Ok(())
     }
 
@@ -257,10 +117,6 @@ impl Parser<'_, '_, '_> {
         }
         self.close(mark, ErrorTree)?;
         Ok(())
-    }
-
-    fn at_member_end(&self) -> Result<bool, CompilerError> {
-        Ok(self.at(T::Newline)? || self.at(T::RBrace)? || self.at_eof()?)
     }
 
     fn import_item(&mut self) -> Result<(), CompilerError> {
@@ -375,6 +231,90 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
+    /// `interface Name<Params> { fn requirement(...) -> T uses ... }` ([ADR-0133]).
+    fn interface_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.eat(T::Pub)?;
+        self.expect(T::Interface)?;
+        self.expect(T::Ident)?;
+        self.optional_generic_params()?;
+        self.expect(T::LBrace)?;
+        loop {
+            self.skip_newlines()?;
+            if self.at(T::RBrace)? || self.at_eof()? {
+                break;
+            }
+            if self.at(T::Fn)? {
+                self.requirement_item()?;
+            } else {
+                self.error_here(
+                    "expected-requirement",
+                    format_args!(
+                        "an interface holds function signatures: `fn name(value: Self) -> Type`"
+                    ),
+                )?;
+                self.sync_to_member()?;
+            }
+            self.end_member(format_args!("expected a newline after this requirement"))?;
+        }
+        self.expect(T::RBrace)?;
+        self.close(mark, InterfaceItem)?;
+        Ok(())
+    }
+
+    /// `conform Type<Params> to Interface<Args> { fn ... { body } }`.
+    fn conform_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        if self.at(T::Pub)? {
+            self.error_here(
+                "pub-conformance",
+                format_args!(
+                    "a conformance has no visibility: it holds wherever its type \
+                     and interface can be named"
+                ),
+            )?;
+            self.advance()?;
+        }
+        self.expect(T::Conform)?;
+        let target = self.open()?;
+        self.expect(T::Ident)?;
+        self.path_rest()?;
+        self.optional_generic_params()?;
+        self.close(target, ConformTarget)?;
+        if self.at(T::Ident)? && self.spelled(self.current_text()?, "to")? {
+            self.advance()?;
+        } else {
+            self.error_here(
+                "expected",
+                format_args!("expected `to` and the interface: `conform Point to Describe`"),
+            )?;
+        }
+        self.type_ref()?;
+        self.expect(T::LBrace)?;
+        loop {
+            self.skip_newlines()?;
+            if self.at(T::RBrace)? || self.at_eof()? {
+                break;
+            }
+            if self.at(T::Fn)? || (self.at(T::Pub)? && self.nth(1)? == T::Fn) {
+                self.fn_item()?;
+            } else {
+                self.error_here(
+                    "expected-implementation",
+                    format_args!(
+                        "a `conform` block holds the functions that implement its \
+                         interface's requirements"
+                    ),
+                )?;
+                self.sync_to_member()?;
+            }
+            self.end_member(format_args!("expected a newline after this function"))?;
+        }
+        self.expect(T::RBrace)?;
+        self.close(mark, ConformItem)?;
+        Ok(())
+    }
+
     /// `.*` or `.{a, b}` after an import path; removing the list leaves the import of the path.
     fn import_list(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
@@ -460,6 +400,62 @@ impl Parser<'_, '_, '_> {
         self.restore_newlines(saved)
     }
 
+    /// A signature with no body: what every conformance supplies.
+    fn requirement_item(&mut self) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        self.expect(T::Fn)?;
+        self.expect(T::Ident)?;
+        self.optional_generic_params()?;
+        self.parse_rule(Rule::Parameters)?;
+        if self.at_past_newlines(T::Arrow)? {
+            self.skip_newlines()?;
+            self.advance()?;
+            self.type_ref()?;
+        }
+        if self.at_past_newlines(T::Uses)? {
+            self.skip_newlines()?;
+            self.uses_clause()?;
+        }
+        if self.at(T::LBrace)? {
+            self.error_here(
+                "requirement-body",
+                format_args!(
+                    "a requirement is a signature: each `conform` block supplies its body"
+                ),
+            )?;
+            let body = self.open()?;
+            self.block()?;
+            self.close(body, ErrorTree)?;
+        }
+        self.close(mark, RequirementItem)?;
+        Ok(())
+    }
+
+    /// Recovers to the end of the line without taking the block's `}`, skipping anything bracketed.
+    fn sync_to_member(&mut self) -> Result<(), CompilerError> {
+        if self.at_member_end()? {
+            return Ok(());
+        }
+        let mark = self.open()?;
+        while !self.at_member_end()? {
+            if matches!(self.nth(0)?, T::LParen | T::LBracket | T::LBrace) {
+                self.skip_balanced(false)?;
+            } else {
+                self.advance()?;
+            }
+        }
+        self.close(mark, ErrorTree)?;
+        Ok(())
+    }
+
+    fn end_member(&mut self, missing: std::fmt::Arguments<'_>) -> Result<(), CompilerError> {
+        if !self.at_member_end()? {
+            self.error_here("expected", missing)?;
+            self.sync_to_member()?;
+        }
+        Ok(())
+    }
+
     /// `as "key"` after a field's type: the name a format writes it under.
     fn external_name(&mut self) -> Result<(), CompilerError> {
         if !self.eat(T::As)? {
@@ -474,5 +470,9 @@ impl Parser<'_, '_, '_> {
             )?;
         }
         Ok(())
+    }
+
+    fn at_member_end(&self) -> Result<bool, CompilerError> {
+        Ok(self.at(T::Newline)? || self.at(T::RBrace)? || self.at_eof()?)
     }
 }

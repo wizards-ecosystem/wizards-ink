@@ -87,6 +87,53 @@ impl Lowerer<'_, '_, '_> {
         })
     }
 
+    pub(super) fn require_assign_target(
+        &mut self,
+        target: ExprId,
+        compound: bool,
+    ) -> Result<(), CompilerError> {
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        self.meter.nodes(1)?;
+        push(self.meter, &mut pending, &mut capacity, target)?;
+        let mut tuple_allowed = !compound;
+        while !pending.is_empty() {
+            self.meter.work(1)?;
+            let target = pending.pop().expect("an assignment target");
+            self.meter.work(1)?;
+            let expr = self.module.expr(target);
+            match &expr.kind {
+                ExprKind::Name(_) | ExprKind::Missing(_) => {}
+                ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ExprKind::Index { base, .. } => {
+                    self.meter.nodes(1)?;
+                    push(self.meter, &mut pending, &mut capacity, *base)?;
+                }
+                ExprKind::Tuple(elements) if tuple_allowed && !elements.is_empty() => {
+                    for &element in elements.iter().rev() {
+                        self.meter.work(1)?;
+                        self.meter.nodes(1)?;
+                        push(self.meter, &mut pending, &mut capacity, element)?;
+                    }
+                }
+                _ => self.error(
+                    "invalid-assign-target",
+                    expr.span,
+                    format_args!(
+                        "only a variable, a field path, an index, or a tuple of those can be \
+                         assigned"
+                    ),
+                )?,
+            }
+            tuple_allowed = true;
+        }
+        Ok(())
+    }
+
     fn finish_expr(
         &mut self,
         node: NodeId,
@@ -790,53 +837,6 @@ impl Lowerer<'_, '_, '_> {
         } else {
             None
         })
-    }
-
-    pub(super) fn require_assign_target(
-        &mut self,
-        target: ExprId,
-        compound: bool,
-    ) -> Result<(), CompilerError> {
-        let mut pending = Vec::new();
-        let mut capacity = 0;
-        self.meter.nodes(1)?;
-        push(self.meter, &mut pending, &mut capacity, target)?;
-        let mut tuple_allowed = !compound;
-        while !pending.is_empty() {
-            self.meter.work(1)?;
-            let target = pending.pop().expect("an assignment target");
-            self.meter.work(1)?;
-            let expr = self.module.expr(target);
-            match &expr.kind {
-                ExprKind::Name(_) | ExprKind::Missing(_) => {}
-                ExprKind::Field {
-                    base,
-                    optional: false,
-                    ..
-                }
-                | ExprKind::Index { base, .. } => {
-                    self.meter.nodes(1)?;
-                    push(self.meter, &mut pending, &mut capacity, *base)?;
-                }
-                ExprKind::Tuple(elements) if tuple_allowed && !elements.is_empty() => {
-                    for &element in elements.iter().rev() {
-                        self.meter.work(1)?;
-                        self.meter.nodes(1)?;
-                        push(self.meter, &mut pending, &mut capacity, element)?;
-                    }
-                }
-                _ => self.error(
-                    "invalid-assign-target",
-                    expr.span,
-                    format_args!(
-                        "only a variable, a field path, an index, or a tuple of those can be \
-                         assigned"
-                    ),
-                )?,
-            }
-            tuple_allowed = true;
-        }
-        Ok(())
     }
 
     fn move_update_base_first(&mut self, args: &mut Vec<Arg>) -> Result<(), CompilerError> {

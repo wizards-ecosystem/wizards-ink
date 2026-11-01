@@ -105,17 +105,6 @@ impl Effects {
         self.clause_with(&Controlled(budget), set)
     }
 
-    fn clause_with<M: Producer>(&self, meter: &M, set: &EffectSet) -> Result<String, M::Error> {
-        meter.work(1)?;
-        if set.is_empty() {
-            meter.prepay_retirement(1)?;
-            meter.poll()?;
-            Ok(String::new())
-        } else {
-            self.render_with(meter, set, true)
-        }
-    }
-
     pub(in crate::check) fn render_with<M: Producer>(
         &self,
         meter: &M,
@@ -154,6 +143,17 @@ impl Effects {
         retire_sequence(meter, paths.len())?;
         meter.poll()?;
         Ok(output)
+    }
+
+    fn clause_with<M: Producer>(&self, meter: &M, set: &EffectSet) -> Result<String, M::Error> {
+        meter.work(1)?;
+        if set.is_empty() {
+            meter.prepay_retirement(1)?;
+            meter.poll()?;
+            Ok(String::new())
+        } else {
+            self.render_with(meter, set, true)
+        }
     }
 }
 

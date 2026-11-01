@@ -606,13 +606,13 @@ impl Retirement for ExecutionModule {
     }
 }
 
-retire::scalars!(Arc<()>, AstIdentity, MainAbi);
-
 impl Retirement for MainEntry {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         record(budget, [&self.function, &self.abi])
     }
 }
+
+retire::scalars!(Arc<()>, AstIdentity, MainAbi);
 
 pub(super) fn freeze_world(budget: &dyn Budget, world: World) -> Result<Arc<World>, CompilerError> {
     budget.work(1)?;
@@ -648,17 +648,6 @@ pub(super) fn prepare_module_id(
     budget: &dyn Budget,
 ) -> Result<TransferProducer<'_, ModuleId>, CompilerError> {
     prepare_transfer_with(budget, 1)
-}
-
-fn module_reference<'module>(
-    budget: &dyn Budget,
-    name: &str,
-    module: &'module ast::Module,
-) -> Result<Transferred<(String, &'module ast::Module)>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    prepare_transfer::<(String, &ast::Module)>(budget)?
-        .try_create(|| Ok((copy_text(budget, name)?, module)))
 }
 
 pub(super) fn no_main(
@@ -864,6 +853,17 @@ fn publish_filename_diagnostics(
         table.diagnostics.push(entry.diagnostic);
     }
     Ok(())
+}
+
+fn module_reference<'module>(
+    budget: &dyn Budget,
+    name: &str,
+    module: &'module ast::Module,
+) -> Result<Transferred<(String, &'module ast::Module)>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    prepare_transfer::<(String, &ast::Module)>(budget)?
+        .try_create(|| Ok((copy_text(budget, name)?, module)))
 }
 
 fn execution_module(

@@ -232,6 +232,21 @@ pub(super) struct ModuleIndex {
 }
 
 impl ModuleIndex {
+    pub(super) fn validate_file(
+        &self,
+        budget: &dyn Budget,
+        module: &ModuleData,
+    ) -> Result<(), CompilerError> {
+        if text_eq(budget, &self.module.path, &module.path)?
+            && text_eq(budget, &self.module.name, &module.name)?
+            && self.module.is_standard() == module.is_standard()
+        {
+            Ok(())
+        } else {
+            Err(budget.stop_error(CompilerError::Invalidated))
+        }
+    }
+
     fn new(budget: &dyn Budget, module: &ModuleData) -> Result<Self, CompilerError> {
         budget.admit_retirement(9)?;
         let owned = module.copy_in(budget)?;
@@ -262,21 +277,6 @@ impl ModuleIndex {
             expressions,
             patterns,
         })
-    }
-
-    pub(super) fn validate_file(
-        &self,
-        budget: &dyn Budget,
-        module: &ModuleData,
-    ) -> Result<(), CompilerError> {
-        if text_eq(budget, &self.module.path, &module.path)?
-            && text_eq(budget, &self.module.name, &module.name)?
-            && self.module.is_standard() == module.is_standard()
-        {
-            Ok(())
-        } else {
-            Err(budget.stop_error(CompilerError::Invalidated))
-        }
     }
 
     fn validate(&self, budget: &dyn Budget, module: &ModuleData) -> Result<(), CompilerError> {

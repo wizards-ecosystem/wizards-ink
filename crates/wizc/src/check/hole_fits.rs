@@ -408,33 +408,9 @@ pub(crate) fn prepare_choice_text_transfer(
     }
 }
 
-#[cfg(test)]
-fn retire_choice_collection(
-    budget: &dyn Budget,
-    choices: Vec<Choice>,
-) -> Result<(), CompilerError> {
-    let retirement = retire_collection(budget, choices.iter(), true, |budget, choice| {
-        budget.work(CHOICE_RETIREMENT_WORK)?;
-        crate::compiler_control::materialize::retire_text(budget, &choice.text)
-    });
-    drop(choices);
-    retirement
-}
-
 fn prepay_retirement(budget: &dyn Budget, work: u64) -> Result<(), CompilerError> {
     budget.admit_retirement(work)?;
     budget.poll()
-}
-
-fn add(budget: &dyn Budget, left: usize, right: usize) -> Result<usize, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| budget.overflow_error())
-}
-
-fn sort(budget: &dyn Budget, items: usize, key_bytes: usize) -> Result<(), CompilerError> {
-    let items = u64::try_from(items).map_err(|_| budget.overflow_error())?;
-    let key_bytes = u64::try_from(key_bytes).map_err(|_| budget.overflow_error())?;
-    budget.sort(items, key_bytes)
 }
 
 fn text_retirement_work(text: &str) -> u64 {
@@ -518,6 +494,30 @@ fn shape_matches<'candidate>(
         Ok(true)
     })();
     pending.finish_bool(budget, result)
+}
+
+fn add(budget: &dyn Budget, left: usize, right: usize) -> Result<usize, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| budget.overflow_error())
+}
+
+fn sort(budget: &dyn Budget, items: usize, key_bytes: usize) -> Result<(), CompilerError> {
+    let items = u64::try_from(items).map_err(|_| budget.overflow_error())?;
+    let key_bytes = u64::try_from(key_bytes).map_err(|_| budget.overflow_error())?;
+    budget.sort(items, key_bytes)
+}
+
+#[cfg(test)]
+fn retire_choice_collection(
+    budget: &dyn Budget,
+    choices: Vec<Choice>,
+) -> Result<(), CompilerError> {
+    let retirement = retire_collection(budget, choices.iter(), true, |budget, choice| {
+        budget.work(CHOICE_RETIREMENT_WORK)?;
+        crate::compiler_control::materialize::retire_text(budget, &choice.text)
+    });
+    drop(choices);
+    retirement
 }
 
 #[cfg(test)]

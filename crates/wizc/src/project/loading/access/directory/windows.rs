@@ -268,36 +268,6 @@ pub(in crate::project) fn inspect_path_follow(
     inspect_handle(request, path, FILE_FLAG_BACKUP_SEMANTICS)
 }
 
-fn inspect_handle(
-    request: &CompilerRequest,
-    path: &Path,
-    flags: u32,
-) -> Result<PathKind, EntryError> {
-    let wide = wide_path(request, path)?;
-    request.work(2)?;
-    // SAFETY: `wide` is retained, initialized, and NUL terminated. The returned
-    // owned handle is immediately transferred to `File` on success.
-    let handle = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            flags,
-            std::ptr::null_mut(),
-        )
-    };
-    let error = (handle == INVALID_HANDLE_VALUE).then(std::io::Error::last_os_error);
-    request.poll()?;
-    if let Some(error) = error {
-        return Err(EntryError::Io(error));
-    }
-    // SAFETY: `CreateFileW` returned a fresh valid owned handle.
-    let file = unsafe { std::fs::File::from_raw_handle(handle) };
-    handle_kind(request, &file)
-}
-
 pub(in crate::project) fn open_directory_nofollow(
     request: &CompilerRequest,
     path: &Path,
@@ -489,6 +459,36 @@ fn wide_path(request: &CompilerRequest, path: &Path) -> Result<Vec<u16>, Compile
     Ok(wide)
 }
 
+fn inspect_handle(
+    request: &CompilerRequest,
+    path: &Path,
+    flags: u32,
+) -> Result<PathKind, EntryError> {
+    let wide = wide_path(request, path)?;
+    request.work(2)?;
+    // SAFETY: `wide` is retained, initialized, and NUL terminated. The returned
+    // owned handle is immediately transferred to `File` on success.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            flags,
+            std::ptr::null_mut(),
+        )
+    };
+    let error = (handle == INVALID_HANDLE_VALUE).then(std::io::Error::last_os_error);
+    request.poll()?;
+    if let Some(error) = error {
+        return Err(EntryError::Io(error));
+    }
+    // SAFETY: `CreateFileW` returned a fresh valid owned handle.
+    let file = unsafe { std::fs::File::from_raw_handle(handle) };
+    handle_kind(request, &file)
+}
+
 fn kind_from_attributes(attributes: u32, reparse_tag: u32) -> PathKind {
     if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         if reparse_tag & REPARSE_TAG_NAME_SURROGATE != 0 {
@@ -512,54 +512,6 @@ fn kind_from_attributes(attributes: u32, reparse_tag: u32) -> PathKind {
     } else {
         PathKind::Regular
     }
-}
-
-fn handle_kind(
-    request: &CompilerRequest,
-    file: &(impl AsRawHandle + ?Sized),
-) -> Result<PathKind, EntryError> {
-    let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    request.work(1)?;
-    // SAFETY: the handle remains borrowed and `information` is writable for its full size.
-    let succeeded =
-        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) };
-    let error = (succeeded == 0).then(std::io::Error::last_os_error);
-    request.poll()?;
-    if let Some(error) = error {
-        return Err(EntryError::Io(error));
-    }
-    let attributes = information.dwFileAttributes;
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-        return Ok(kind_from_attributes(attributes, 0));
-    }
-    Ok(kind_from_attributes(
-        attributes,
-        handle_reparse_tag(request, file)?,
-    ))
-}
-
-// FAT fails this query, so only a file with the reparse attribute makes it.
-fn handle_reparse_tag(
-    request: &CompilerRequest,
-    file: &(impl AsRawHandle + ?Sized),
-) -> Result<u32, EntryError> {
-    let mut information = FILE_ATTRIBUTE_TAG_INFO::default();
-    request.work(1)?;
-    // SAFETY: the handle remains borrowed and `information` is writable for its full size.
-    let succeeded = unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileAttributeTagInfo,
-            (&raw mut information).cast(),
-            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
-        )
-    };
-    let error = (succeeded == 0).then(std::io::Error::last_os_error);
-    request.poll()?;
-    if let Some(error) = error {
-        return Err(EntryError::Io(error));
-    }
-    Ok(information.ReparseTag)
 }
 
 fn open_directory(
@@ -602,6 +554,30 @@ fn open_native(
     }
     // SAFETY: `CreateFileW` returned a fresh valid owned handle.
     Ok(unsafe { std::fs::File::from_raw_handle(handle) })
+}
+
+fn handle_kind(
+    request: &CompilerRequest,
+    file: &(impl AsRawHandle + ?Sized),
+) -> Result<PathKind, EntryError> {
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    request.work(1)?;
+    // SAFETY: the handle remains borrowed and `information` is writable for its full size.
+    let succeeded =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) };
+    let error = (succeeded == 0).then(std::io::Error::last_os_error);
+    request.poll()?;
+    if let Some(error) = error {
+        return Err(EntryError::Io(error));
+    }
+    let attributes = information.dwFileAttributes;
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return Ok(kind_from_attributes(attributes, 0));
+    }
+    Ok(kind_from_attributes(
+        attributes,
+        handle_reparse_tag(request, file)?,
+    ))
 }
 
 fn decoded_path(request: &CompilerRequest, units: &[u16]) -> Result<PathBuf, EntryError> {
@@ -745,6 +721,30 @@ fn wide_units(bytes: &[u8]) -> impl Iterator<Item = u16> + Clone + '_ {
         .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
 }
 
+// FAT fails this query, so only a file with the reparse attribute makes it.
+fn handle_reparse_tag(
+    request: &CompilerRequest,
+    file: &(impl AsRawHandle + ?Sized),
+) -> Result<u32, EntryError> {
+    let mut information = FILE_ATTRIBUTE_TAG_INFO::default();
+    request.work(1)?;
+    // SAFETY: the handle remains borrowed and `information` is writable for its full size.
+    let succeeded = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&raw mut information).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    let error = (succeeded == 0).then(std::io::Error::last_os_error);
+    request.poll()?;
+    if let Some(error) = error {
+        return Err(EntryError::Io(error));
+    }
+    Ok(information.ReparseTag)
+}
+
 fn invalid_data() -> EntryError {
     EntryError::Io(std::io::Error::from_raw_os_error(ERROR_INVALID_DATA as i32))
 }
@@ -860,6 +860,10 @@ fn materialize_path(
     join_path_with_request(request, base, Path::new(&text))
 }
 
+fn is_dot_name(name: &[u8]) -> bool {
+    matches!(name, [b'.', 0] | [b'.', 0, b'.', 0])
+}
+
 fn materialize_ill_formed_path(
     request: &CompilerRequest,
     base: &Path,
@@ -878,6 +882,17 @@ fn materialize_ill_formed_path(
     }
     request.poll()?;
     join_path_with_request(request, base, Path::new(&text))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let value = bytes.get(offset..offset + size_of::<u32>())?;
+    Some(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
+}
+
+fn read_u16(bytes: &[u8], index: usize) -> Option<u16> {
+    let offset = index.checked_mul(size_of::<u16>())?;
+    let value = bytes.get(offset..offset + size_of::<u16>())?;
+    Some(u16::from_le_bytes([value[0], value[1]]))
 }
 
 fn charge_name_copy(
@@ -899,21 +914,6 @@ fn charge_name_copy(
         ..CompilerUsage::default()
     })?;
     Ok(capacity)
-}
-
-fn is_dot_name(name: &[u8]) -> bool {
-    matches!(name, [b'.', 0] | [b'.', 0, b'.', 0])
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let value = bytes.get(offset..offset + size_of::<u32>())?;
-    Some(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
-}
-
-fn read_u16(bytes: &[u8], index: usize) -> Option<u16> {
-    let offset = index.checked_mul(size_of::<u16>())?;
-    let value = bytes.get(offset..offset + size_of::<u16>())?;
-    Some(u16::from_le_bytes([value[0], value[1]]))
 }
 
 #[cfg(test)]

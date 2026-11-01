@@ -351,13 +351,6 @@ fn schedule_item_pairs<M: Producer>(
     schedule_pairs(meter, pending, left, right)
 }
 
-fn take_items(ty: &mut Ty) -> Vec<Ty> {
-    let (Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items)) = ty else {
-        unreachable!("matched types with item lists")
-    };
-    std::mem::take(items)
-}
-
 fn schedule_unary_pair<M: Producer>(
     meter: &M,
     pending: &mut PrepaidWorkspace<OwnedPair>,
@@ -370,19 +363,6 @@ fn schedule_unary_pair<M: Producer>(
         right: take_inner(&mut right),
     })?;
     Ok(())
-}
-
-fn take_inner(ty: &mut Ty) -> Ty {
-    let (Ty::List(inner)
-    | Ty::Set(inner)
-    | Ty::Deque(inner)
-    | Ty::Heap(inner)
-    | Ty::Task(inner)
-    | Ty::Chan(inner)) = ty
-    else {
-        unreachable!("matched unary types")
-    };
-    inner.take()
 }
 
 fn schedule_map_pairs<M: Producer>(
@@ -420,4 +400,24 @@ fn schedule_pairs<M: Producer>(
         pending.frame(meter, || OwnedPair { left, right })?;
     }
     Ok(())
+}
+
+fn take_items(ty: &mut Ty) -> Vec<Ty> {
+    let (Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items)) = ty else {
+        unreachable!("matched types with item lists")
+    };
+    std::mem::take(items)
+}
+
+fn take_inner(ty: &mut Ty) -> Ty {
+    let (Ty::List(inner)
+    | Ty::Set(inner)
+    | Ty::Deque(inner)
+    | Ty::Heap(inner)
+    | Ty::Task(inner)
+    | Ty::Chan(inner)) = ty
+    else {
+        unreachable!("matched unary types")
+    };
+    inner.take()
 }

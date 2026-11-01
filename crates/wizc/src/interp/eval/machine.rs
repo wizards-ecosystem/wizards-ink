@@ -1705,6 +1705,14 @@ pub(super) fn evaluate_refused(
     run_on_root(interp, frame, |_| Action::Signal(Signal::Panic(panic)))
 }
 
+#[inline]
+fn flow_action(result: Flow<Value>) -> Action {
+    match result {
+        Ok(value) => Action::Value(value),
+        Err(signal) => Action::Signal(*signal),
+    }
+}
+
 fn run_on_root<'checked>(
     interp: &mut Interp<'checked>,
     frame: &mut Frame,
@@ -1717,14 +1725,6 @@ fn run_on_root<'checked>(
     let (result, root) = machine.run_action(action);
     *frame = root;
     result
-}
-
-#[inline]
-fn flow_action(result: Flow<Value>) -> Action {
-    match result {
-        Ok(value) => Action::Value(value),
-        Err(signal) => Action::Signal(*signal),
-    }
 }
 
 #[cfg(test)]

@@ -6,12 +6,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::check::infer::TableStorage;
 use crate::check::types::Ty;
 use crate::check::world::SignatureTypeCheck;
+use crate::check::world::materialize::{function, leaf, map, tuple, unary};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
-
-use crate::check::world::materialize::{function, leaf, map, tuple, unary};
 
 struct StopAtPoll {
     control: CompilerControl,

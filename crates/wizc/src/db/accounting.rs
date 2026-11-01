@@ -3,9 +3,6 @@ mod ledger;
 mod plan;
 mod store;
 
-use arenas::Arenas;
-use ledger::RoleEntry;
-
 pub(super) use ledger::{Ledger, PhaseAccount};
 pub(super) use store::ArenaStore;
 #[cfg(test)]
@@ -23,6 +20,8 @@ use crate::syntax::parser::Parsed;
 use super::arena::Handle;
 use super::intern::TextHandle;
 use super::queries::CheckedProgram;
+use arenas::Arenas;
+use ledger::RoleEntry;
 
 const MAX_PHASE_NODES: usize = 4;
 const MAP_KEY_BYTES: u64 = 8;

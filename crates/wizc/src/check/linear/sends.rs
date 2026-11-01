@@ -12,6 +12,9 @@ use crate::diagnostics::Severity;
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
 
+// Distinct instances can double per declaration, so past this many the scan answers large and stays polynomial.
+const MAX_SCANNED_NOMINALS: usize = 1024;
+
 /// A nominal type under scan: its arguments, and the frame they and its enclosing nominals belong to.
 #[derive(Clone, Copy)]
 struct ScanFrame<'budget> {
@@ -55,9 +58,6 @@ enum Nominal {
     AlreadyScanned,
     Entered(usize),
 }
-
-// Distinct instances can double per declaration, so past this many the scan answers large and stays polynomial.
-const MAX_SCANNED_NOMINALS: usize = 1024;
 
 struct TypeScan<'budget> {
     budget: &'budget dyn Budget,

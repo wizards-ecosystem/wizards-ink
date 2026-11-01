@@ -90,41 +90,6 @@ pub(super) fn check(
     exit_code(clean)
 }
 
-fn render_diagnostics_into_with_request<'request, 'source>(
-    request: &'request CompilerRequest,
-    session: &'source Session,
-    found: &'source [wizc::api::FileDiagnostic],
-    output: &mut wizc::compiler_control::CompilerAnswer<'request>,
-) -> Result<(), CompilerError> {
-    let mut current: Option<wizc::diagnostics::SourceWithRequest<'request, 'source>> = None;
-    let mut current_file = "";
-    for entry in found {
-        request.work(1)?;
-        let changed = current.is_none() || !request.text_eq(current_file, &entry.file)?;
-        if changed {
-            if let Some(prepared) = current.take() {
-                prepared.retire_with_request()?;
-            }
-            let source = session
-                .source_with_request(request, &entry.file)?
-                .unwrap_or_default();
-            current = Some(wizc::diagnostics::Source::new_with_request(
-                request,
-                &entry.file,
-                source,
-            )?);
-            current_file = &entry.file;
-        }
-        let prepared = current.as_ref().expect("prepared just above");
-        prepared.render_into(&entry.diagnostic, output)?;
-        output.push_str("\n\n")?;
-    }
-    if let Some(prepared) = current {
-        prepared.retire_with_request()?;
-    }
-    request.poll()
-}
-
 /// Whether the program is clean, after printing every diagnostic to stderr.
 pub(super) fn report_clean(analyzed: &Analyzed) -> Result<bool, CompilerError> {
     let found = analyzed.session_diagnostics()?;
@@ -166,4 +131,39 @@ pub(super) fn rendered_diagnostics(
         rendered.push_str("\n\n");
     }
     Ok(rendered)
+}
+
+fn render_diagnostics_into_with_request<'request, 'source>(
+    request: &'request CompilerRequest,
+    session: &'source Session,
+    found: &'source [wizc::api::FileDiagnostic],
+    output: &mut wizc::compiler_control::CompilerAnswer<'request>,
+) -> Result<(), CompilerError> {
+    let mut current: Option<wizc::diagnostics::SourceWithRequest<'request, 'source>> = None;
+    let mut current_file = "";
+    for entry in found {
+        request.work(1)?;
+        let changed = current.is_none() || !request.text_eq(current_file, &entry.file)?;
+        if changed {
+            if let Some(prepared) = current.take() {
+                prepared.retire_with_request()?;
+            }
+            let source = session
+                .source_with_request(request, &entry.file)?
+                .unwrap_or_default();
+            current = Some(wizc::diagnostics::Source::new_with_request(
+                request,
+                &entry.file,
+                source,
+            )?);
+            current_file = &entry.file;
+        }
+        let prepared = current.as_ref().expect("prepared just above");
+        prepared.render_into(&entry.diagnostic, output)?;
+        output.push_str("\n\n")?;
+    }
+    if let Some(prepared) = current {
+        prepared.retire_with_request()?;
+    }
+    request.poll()
 }

@@ -525,93 +525,6 @@ impl Checker<'_> {
     }
 }
 
-fn positional_parameter(
-    checker: &mut Checker<'_>,
-    state: &FunctionCall,
-    index: usize,
-    offset: usize,
-    span: Span,
-) -> CheckResult<Option<usize>> {
-    if state.seen_label {
-        checker.error(
-            "positional-after-label",
-            span,
-            "positional arguments go before labeled ones",
-        )?;
-    }
-    let selected = index + offset;
-    if selected >= state.params.len() {
-        let takes = state.params.len();
-        checker.error_with("arity", span, |budget| {
-            budget.work(2)?;
-            format_text(
-                budget,
-                format_args!(
-                    "this takes {takes} argument{}, and there {} {}",
-                    if takes == 1 { "" } else { "s" },
-                    if state.args.len() + offset == 1 {
-                        "is"
-                    } else {
-                        "are"
-                    },
-                    state.args.len() + offset
-                ),
-            )
-        })?;
-        return Ok(None);
-    }
-    Ok(Some(selected))
-}
-
-fn labeled_parameter(
-    checker: &mut Checker<'_>,
-    params: &[ParamView],
-    label: &ast::Name,
-) -> CheckResult<Option<usize>> {
-    let mut selected = None;
-    for (index, param) in params.iter().enumerate() {
-        checker.budget.work(1)?;
-        if let Some(name) = &param.name
-            && text_eq(checker.budget, name, &label.text)?
-        {
-            selected = Some(index);
-            break;
-        }
-    }
-    if selected.is_none() {
-        let mut message = String::new();
-        let mut capacity = 0;
-        for param in params {
-            checker.budget.work(1)?;
-            if let Some(name) = &param.name {
-                if message.is_empty() {
-                    append_format(
-                        checker.budget,
-                        &mut message,
-                        &mut capacity,
-                        format_args!("no parameter named `{}`. Parameters are: ", label.text),
-                    )?;
-                } else {
-                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
-                }
-                append_text(checker.budget, &mut message, &mut capacity, name)?;
-            }
-        }
-        if message.is_empty() {
-            append_text(
-                checker.budget,
-                &mut message,
-                &mut capacity,
-                "built-in functions take positional arguments",
-            )?;
-        }
-        checker.error("unknown-label", label.span, &message)?;
-        checker.budget.work(1)?;
-        drop(message);
-    }
-    Ok(selected)
-}
-
 pub(in crate::check::infer) fn without_arg(
     budget: &dyn Budget,
     values: Vec<ast::Arg>,
@@ -750,4 +663,91 @@ pub(in crate::check::infer) fn used_bindings<'probes>(
     output.truncate(retained);
     budget.poll()?;
     Ok(output)
+}
+
+fn positional_parameter(
+    checker: &mut Checker<'_>,
+    state: &FunctionCall,
+    index: usize,
+    offset: usize,
+    span: Span,
+) -> CheckResult<Option<usize>> {
+    if state.seen_label {
+        checker.error(
+            "positional-after-label",
+            span,
+            "positional arguments go before labeled ones",
+        )?;
+    }
+    let selected = index + offset;
+    if selected >= state.params.len() {
+        let takes = state.params.len();
+        checker.error_with("arity", span, |budget| {
+            budget.work(2)?;
+            format_text(
+                budget,
+                format_args!(
+                    "this takes {takes} argument{}, and there {} {}",
+                    if takes == 1 { "" } else { "s" },
+                    if state.args.len() + offset == 1 {
+                        "is"
+                    } else {
+                        "are"
+                    },
+                    state.args.len() + offset
+                ),
+            )
+        })?;
+        return Ok(None);
+    }
+    Ok(Some(selected))
+}
+
+fn labeled_parameter(
+    checker: &mut Checker<'_>,
+    params: &[ParamView],
+    label: &ast::Name,
+) -> CheckResult<Option<usize>> {
+    let mut selected = None;
+    for (index, param) in params.iter().enumerate() {
+        checker.budget.work(1)?;
+        if let Some(name) = &param.name
+            && text_eq(checker.budget, name, &label.text)?
+        {
+            selected = Some(index);
+            break;
+        }
+    }
+    if selected.is_none() {
+        let mut message = String::new();
+        let mut capacity = 0;
+        for param in params {
+            checker.budget.work(1)?;
+            if let Some(name) = &param.name {
+                if message.is_empty() {
+                    append_format(
+                        checker.budget,
+                        &mut message,
+                        &mut capacity,
+                        format_args!("no parameter named `{}`. Parameters are: ", label.text),
+                    )?;
+                } else {
+                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
+                }
+                append_text(checker.budget, &mut message, &mut capacity, name)?;
+            }
+        }
+        if message.is_empty() {
+            append_text(
+                checker.budget,
+                &mut message,
+                &mut capacity,
+                "built-in functions take positional arguments",
+            )?;
+        }
+        checker.error("unknown-label", label.span, &message)?;
+        checker.budget.work(1)?;
+        drop(message);
+    }
+    Ok(selected)
 }

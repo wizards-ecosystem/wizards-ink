@@ -217,26 +217,6 @@ impl World {
         &self.trait_tables
     }
 
-    fn prepare_unsettle_trait_tables_with<M: Producer>(
-        &mut self,
-        meter: &M,
-    ) -> Result<PreparedTraitTableUnsettle, M::Error> {
-        if !self.trait_tables.is_settled() {
-            meter.poll()?;
-            return Ok(PreparedTraitTableUnsettle(None));
-        }
-        let trait_tables = traits::TableCache::unsettled(meter)?;
-        self.trait_tables.prepare_drop(meter)?;
-        meter.poll()?;
-        Ok(PreparedTraitTableUnsettle(Some(trait_tables)))
-    }
-
-    fn commit_unsettle_trait_tables(&mut self, prepared: PreparedTraitTableUnsettle) {
-        if let Some(trait_tables) = prepared.0 {
-            self.trait_tables = trait_tables;
-        }
-    }
-
     pub(super) fn is_linear_in(
         &self,
         budget: &dyn Budget,
@@ -504,6 +484,26 @@ impl World {
     /// Whether the compiler supplied `module` from its standard sources: the prelude or `std.json`.
     pub fn is_standard_module(&self, module: ModuleId) -> bool {
         self.is_prelude(module) || self.json_module == Some(module)
+    }
+
+    fn prepare_unsettle_trait_tables_with<M: Producer>(
+        &mut self,
+        meter: &M,
+    ) -> Result<PreparedTraitTableUnsettle, M::Error> {
+        if !self.trait_tables.is_settled() {
+            meter.poll()?;
+            return Ok(PreparedTraitTableUnsettle(None));
+        }
+        let trait_tables = traits::TableCache::unsettled(meter)?;
+        self.trait_tables.prepare_drop(meter)?;
+        meter.poll()?;
+        Ok(PreparedTraitTableUnsettle(Some(trait_tables)))
+    }
+
+    fn commit_unsettle_trait_tables(&mut self, prepared: PreparedTraitTableUnsettle) {
+        if let Some(trait_tables) = prepared.0 {
+            self.trait_tables = trait_tables;
+        }
     }
 }
 
@@ -917,29 +917,6 @@ fn prepare_bounds_drop<M: Materializer>(values: &[TraitSet], meter: &M) -> Resul
     Ok(())
 }
 
-fn joined_text<M: Producer>(meter: &M, parts: &[&str]) -> Result<String, M::Error> {
-    let mut text = materialize::text(meter, "")?;
-    let mut capacity = 0;
-    for part in parts {
-        meter.work(1)?;
-        meter.append(&mut text, &mut capacity, part)?;
-    }
-    Ok(text)
-}
-
-fn dotted_text<M: Producer>(meter: &M, segments: &[String]) -> Result<String, M::Error> {
-    let mut text = materialize::text(meter, "")?;
-    let mut capacity = 0;
-    for (index, segment) in segments.iter().enumerate() {
-        meter.work(1)?;
-        if index != 0 {
-            meter.append(&mut text, &mut capacity, ".")?;
-        }
-        meter.append(&mut text, &mut capacity, segment)?;
-    }
-    Ok(text)
-}
-
 fn prepare_field_vector_drop<M: Materializer>(
     values: &[(String, Ty)],
     meter: &M,
@@ -975,6 +952,29 @@ fn prepare_param_vector_drop<M: Materializer>(
         value.prepare_drop(meter)?;
     }
     Ok(())
+}
+
+fn joined_text<M: Producer>(meter: &M, parts: &[&str]) -> Result<String, M::Error> {
+    let mut text = materialize::text(meter, "")?;
+    let mut capacity = 0;
+    for part in parts {
+        meter.work(1)?;
+        meter.append(&mut text, &mut capacity, part)?;
+    }
+    Ok(text)
+}
+
+fn dotted_text<M: Producer>(meter: &M, segments: &[String]) -> Result<String, M::Error> {
+    let mut text = materialize::text(meter, "")?;
+    let mut capacity = 0;
+    for (index, segment) in segments.iter().enumerate() {
+        meter.work(1)?;
+        if index != 0 {
+            meter.append(&mut text, &mut capacity, ".")?;
+        }
+        meter.append(&mut text, &mut capacity, segment)?;
+    }
+    Ok(text)
 }
 
 fn prepare_ty_vector_drop<M: Materializer>(values: &[Ty], meter: &M) -> Result<(), M::Error> {

@@ -553,11 +553,6 @@ impl<'output> Server<'output> {
     }
 }
 
-#[cfg(test)]
-fn run(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> std::io::Result<()> {
-    run_with_profile(CompilerProfile::default(), input, output)
-}
-
 pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     input: impl BufRead + Send + 'static,
@@ -653,12 +648,6 @@ fn prepare_initialize<T: serde::Serialize + ?Sized>(
     Ok((response, warning))
 }
 
-fn document_key(request: &CompilerRequest, params: &Value) -> Result<(String, String), QueryError> {
-    let (_, path) = document_with_request(request, params)?;
-    let key = version_key_with_request(request, &path)?;
-    Ok((path, key))
-}
-
 fn opened_text_and_version<'params>(
     request: &CompilerRequest,
     params: &'params Value,
@@ -691,6 +680,12 @@ fn refuse_reopening(
         return Err(request_error(request, format_args!("it is already open")));
     }
     Ok(())
+}
+
+fn document_key(request: &CompilerRequest, params: &Value) -> Result<(String, String), QueryError> {
+    let (_, path) = document_with_request(request, params)?;
+    let key = version_key_with_request(request, &path)?;
+    Ok((path, key))
 }
 
 // Full sync: an empty list is a no-op, every event replaces the document and the last one wins.
@@ -874,6 +869,11 @@ fn open_version(
         .get(key)
         .copied()
         .ok_or_else(|| request_error(request, format_args!("it is not open")))
+}
+
+#[cfg(test)]
+fn run(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> std::io::Result<()> {
+    run_with_profile(CompilerProfile::default(), input, output)
 }
 
 #[cfg(test)]

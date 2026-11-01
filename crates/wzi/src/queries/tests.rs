@@ -8,12 +8,6 @@ use super::*;
 use serde_json::json;
 use wizc::compiler_control::CompilerProfile;
 
-fn open(service: &mut Service, file: &Path) {
-    service
-        .call("open", &json!({ "file": file.to_string_lossy() }))
-        .expect("program opens");
-}
-
 impl Service {
     pub(crate) fn session_of(&self, file: &str) -> Option<&Session> {
         self.find(file).map(|index| &self.programs[index].session)
@@ -23,15 +17,6 @@ impl Service {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let opened = self.open_buffer_with_request(&request, file, source);
         publish_prepared_query(&request, opened)
-    }
-
-    fn open_buffer_with_request(
-        &mut self,
-        request: &CompilerRequest,
-        file: &str,
-        source: String,
-    ) -> Result<(), QueryError> {
-        self.open_buffer_prepared_with_request(request, file, source, || Ok(()))
     }
 
     pub(super) fn open_buffer_prepared_with_request<R>(
@@ -50,25 +35,29 @@ impl Service {
         publish_prepared_query(&request, closed)
     }
 
+    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
+        self.call_with_transport(method, params, &[])
+    }
+
+    pub(crate) fn find(&self, file: &str) -> Option<usize> {
+        self.view().find(file)
+    }
+
+    fn open_buffer_with_request(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+        source: String,
+    ) -> Result<(), QueryError> {
+        self.open_buffer_prepared_with_request(request, file, source, || Ok(()))
+    }
+
     fn close_with_request(
         &mut self,
         request: &CompilerRequest,
         file: &str,
     ) -> Result<(), QueryError> {
         self.close_prepared_with_request(request, file, || Ok(()))
-    }
-
-    fn close_prepared_with_request<R>(
-        &mut self,
-        request: &CompilerRequest,
-        file: &str,
-        prepare: impl FnOnce() -> Result<R, QueryError>,
-    ) -> Result<R, QueryError> {
-        self.close_view_prepared_with_request(request, file, |_| prepare())
-    }
-
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
-        self.call_with_transport(method, params, &[])
     }
 
     /// Permits names owned by a frontend wrapper without copying its payload.
@@ -87,6 +76,15 @@ impl Service {
             })
         };
         publish_prepared_query(&request, answer)
+    }
+
+    fn close_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+        prepare: impl FnOnce() -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.close_view_prepared_with_request(request, file, |_| prepare())
     }
 
     fn call_with_request(
@@ -117,10 +115,6 @@ impl Service {
         prepare_query_answer(request, answer, |answer| Ok(answer.to_value()))
     }
 
-    pub(crate) fn find(&self, file: &str) -> Option<usize> {
-        self.view().find(file)
-    }
-
     #[must_use]
     fn with_limits(limits: ServiceLimits) -> Self {
         Self {
@@ -128,4 +122,10 @@ impl Service {
             ..Self::new()
         }
     }
+}
+
+fn open(service: &mut Service, file: &Path) {
+    service
+        .call("open", &json!({ "file": file.to_string_lossy() }))
+        .expect("program opens");
 }

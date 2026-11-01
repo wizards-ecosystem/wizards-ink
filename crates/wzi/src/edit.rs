@@ -158,17 +158,6 @@ fn validate_destinations(changes: &[CommitChange]) -> Result<(), (PathBuf, std::
     Ok(())
 }
 
-fn commit_failure(path: &Path, error: &std::io::Error, rollback: &[String]) -> Failure {
-    let rollback = rollback_summary(rollback);
-    Failure::Message {
-        code: "cannot-commit-edits",
-        message: format!(
-            "cannot commit edits at {}: {error}; {rollback}",
-            path.display()
-        ),
-    }
-}
-
 fn stage_changes(changes: &[CommitChange]) -> Result<Vec<StagedChange<'_>>, Failure> {
     let mut staged = Vec::with_capacity(changes.len());
     for change in changes {
@@ -253,14 +242,6 @@ fn remove_transaction_files(staged: &mut [StagedChange<'_>]) -> Result<(), Failu
         return Err(sync_failure("transaction cleanup", &final_sync, &[], true));
     }
     Ok(())
-}
-
-fn rollback_summary(failures: &[String]) -> String {
-    if failures.is_empty() {
-        "original files were restored".to_string()
-    } else {
-        format!("rollback also failed: {}", failures.join("; "))
-    }
 }
 
 fn stage_change<'change>(
@@ -613,6 +594,17 @@ fn roll_back_claimed(
     commit_failure(path, error, &rollback)
 }
 
+fn commit_failure(path: &Path, error: &std::io::Error, rollback: &[String]) -> Failure {
+    let rollback = rollback_summary(rollback);
+    Failure::Message {
+        code: "cannot-commit-edits",
+        message: format!(
+            "cannot commit edits at {}: {error}; {rollback}",
+            path.display()
+        ),
+    }
+}
+
 fn verify_prepared(item: &StagedChange<'_>) -> std::io::Result<()> {
     item.old_parent.verify()?;
     item.new_parent.verify()?;
@@ -778,6 +770,14 @@ fn cleanup_staged(staged: &mut [StagedChange<'_>]) -> Vec<String> {
         }
     }
     failures
+}
+
+fn rollback_summary(failures: &[String]) -> String {
+    if failures.is_empty() {
+        "original files were restored".to_string()
+    } else {
+        format!("rollback also failed: {}", failures.join("; "))
+    }
 }
 
 fn verify_stage(item: &StagedChange<'_>) -> std::io::Result<()> {

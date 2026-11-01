@@ -281,17 +281,6 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
-    fn reject_operator(
-        &mut self,
-        operator: Operator,
-        ty: &Ty,
-        shown: &str,
-        span: Span,
-    ) -> CheckResult<()> {
-        let (code, message) = operator.rejection(self.budget, ty, shown)?;
-        self.error(code, span, message)
-    }
-
     /// A name is where an inferred type can double ([ADR-0121]).
     pub(super) fn bounded_binding_type(&mut self, ty: Ty, span: Span) -> CheckResult<Ty> {
         self.bounded_type(ty, span, "this name's type")
@@ -473,6 +462,17 @@ impl Checker<'_> {
         let diagnostics =
             Exclusivity::new(self.budget, self.ast, &self.tables).iteration(body, held)?;
         self.extend_diagnostics(diagnostics)
+    }
+
+    fn reject_operator(
+        &mut self,
+        operator: Operator,
+        ty: &Ty,
+        shown: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        let (code, message) = operator.rejection(self.budget, ty, shown)?;
+        self.error(code, span, message)
     }
 
     fn iteration_element(

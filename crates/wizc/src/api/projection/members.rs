@@ -260,76 +260,6 @@ impl Projection<'_, '_> {
         meter.poll()
     }
 
-    fn boxed_ty(&self, value: Ty) -> Result<Box<Ty>, CompilerError> {
-        let meter = self.meter();
-        meter.work(AGGREGATE_RETIREMENT_WORK)?;
-        meter.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-        crate::compiler_control::allocation::prepare_box(meter).map(|slot| slot.write(value))
-    }
-
-    fn qualifier_value_types(
-        &self,
-        index: usize,
-        qualifier: &MemberQualifier,
-    ) -> Result<Vec<Ty>, CompilerError> {
-        let meter = self.meter();
-        let world = &self.view.checked.world;
-        let current = module_id(index);
-        let mut output = Vec::new();
-        let mut capacity = 0;
-        match &qualifier.module {
-            None => {
-                if self.visible_binding(index, &qualifier.name, qualifier.at)? {
-                    return Ok(output);
-                }
-                let variant = self.bare_variant_match(current, &qualifier.name)?;
-                if matches!(variant, VariantMatch::Many) {
-                    return Ok(output);
-                }
-                meter.lookup(u64_len(meter, qualifier.name.len())?)?;
-                if let Some(TypeDef::Struct(id)) = world.module(current).types.get(&qualifier.name)
-                {
-                    let info = world.struct_info(*id);
-                    if info.module == current || info.public && !info.opaque {
-                        let ty = self.struct_value_ty(*id)?;
-                        push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
-                    }
-                }
-                if let VariantMatch::One(id, variant) = variant {
-                    let info = world.enum_info(id);
-                    if info.module == current || info.public && !info.opaque {
-                        let ty = self.variant_value_ty(id, variant)?;
-                        push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
-                    }
-                }
-            }
-            Some((alias, alias_at)) => {
-                let module = world.module(current);
-                meter.lookup(u64_len(meter, alias.len())?)?;
-                if self.visible_binding(index, alias, *alias_at)?
-                    || module.values.contains_key(alias)
-                {
-                    return Ok(output);
-                }
-                meter.lookup(u64_len(meter, alias.len())?)?;
-                let Some(target) = module.imports.get(alias) else {
-                    return Ok(output);
-                };
-                let Some(TypeDef::Struct(id)) = self.declared_type(*target, &qualifier.name)?
-                else {
-                    return Ok(output);
-                };
-                let info = world.struct_info(id);
-                if info.public && !info.opaque {
-                    let ty = self.struct_value_ty(id)?;
-                    push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
-                }
-            }
-        }
-        meter.poll()?;
-        Ok(output)
-    }
-
     pub(in crate::api) fn append_qualifier_candidates(
         &mut self,
         index: usize,
@@ -370,71 +300,6 @@ impl Projection<'_, '_> {
         finish_collection(meter, types, allocated, result, retire_ty)
     }
 
-    fn ufcs_names(&self, module: ModuleId, receiver: &Ty) -> Result<Vec<String>, CompilerError> {
-        let meter = self.meter();
-        let world = &self.view.checked.world;
-        let mut names = HashSet::new();
-        let mut names_capacity = 0;
-        for (name, definition) in &world.module(module).values {
-            meter.work(1)?;
-            if !definition.fns().is_empty() {
-                insert_text(meter, &mut names, &mut names_capacity, name)?;
-            }
-        }
-        let home = match receiver {
-            Ty::Struct(id, _) => Some(world.struct_info(*id).module),
-            Ty::Enum(id, _) => Some(world.enum_info(*id).module),
-            _ => None,
-        };
-        if let Some(home) = home
-            && home != module
-        {
-            for (name, definition) in &world.module(home).values {
-                meter.work(1)?;
-                let mut visible = false;
-                for id in definition.fns() {
-                    meter.work(1)?;
-                    if world.fn_info(*id).public {
-                        visible = true;
-                        break;
-                    }
-                }
-                if visible {
-                    insert_text(meter, &mut names, &mut names_capacity, name)?;
-                }
-            }
-        }
-        for name in world.prelude_fns.keys() {
-            meter.work(1)?;
-            insert_text(meter, &mut names, &mut names_capacity, name)?;
-        }
-        for (name, definition) in &world.prelude_values {
-            meter.work(1)?;
-            if matches!(definition, ValueDef::Builtins(functions) if !functions.is_empty()) {
-                insert_text(meter, &mut names, &mut names_capacity, name)?;
-            }
-        }
-        let mut output = Vec::new();
-        let mut capacity = 0;
-        let mut key_bytes = 0u64;
-        retire_collection(
-            meter,
-            names.into_iter(),
-            names_capacity != 0,
-            |budget, name| {
-                budget.work(1)?;
-                key_bytes = key_bytes
-                    .checked_add(u64_len(budget, name.len())?)
-                    .ok_or_else(|| budget.overflow_error())?;
-                push_admitting_shell(budget, &mut output, &mut capacity, name)
-            },
-        )?;
-        meter.sort(u64_len(meter, output.len())?, key_bytes)?;
-        output.sort();
-        meter.poll()?;
-        Ok(output)
-    }
-
     pub(in crate::api) fn module_members(
         &mut self,
         target: ModuleId,
@@ -472,57 +337,6 @@ impl Projection<'_, '_> {
         }
         let output = dedup_symbols(meter, output)?;
         sort_symbols(meter, output)
-    }
-
-    fn append_dot_candidates(
-        &mut self,
-        module: ModuleId,
-        name: &str,
-        receiver: DotReceiver<'_>,
-        caller_bounds: &[TraitSet],
-        output: &mut Vec<Symbol>,
-        capacity: &mut u64,
-    ) -> Result<(), CompilerError> {
-        let meter = self.request.control();
-        let world = &self.view.checked.world;
-        let found = world.ufcs_candidates_for_use_in(
-            module,
-            name,
-            receiver.ty,
-            receiver.usage,
-            caller_bounds,
-            meter,
-        )?;
-        found.use_in(meter, |found| {
-            if !found.functions().is_empty() {
-                for &id in found.functions() {
-                    meter.work(1)?;
-                    let symbol = self.function_member(id)?;
-                    push_admitting_shell(meter, output, capacity, symbol)?;
-                }
-                return Ok(());
-            }
-            for &id in found.builtins() {
-                meter.work(1)?;
-                let signature = world.builtin(id);
-                let ty = self.show_signature(&signature.params, &signature.return_type, world)?;
-                let callable = self.builtin_facts(id)?;
-                let required =
-                    copy_selected_texts(meter, callable.inferred.iter().map(String::as_str))?;
-                admit_aggregate_owner(meter)?;
-                let symbol = Symbol {
-                    name: copy_prepaid_text(meter, name)?,
-                    kind: SymbolKind::Builtin,
-                    ty: Some(ty),
-                    assignable: false,
-                    required,
-                    callable: Some(callable),
-                    declared_at: None,
-                };
-                push_admitting_shell(meter, output, capacity, symbol)?;
-            }
-            meter.poll()
-        })
     }
 
     pub(in crate::api) fn append_ufcs_candidates(
@@ -613,50 +427,67 @@ impl Projection<'_, '_> {
         Ok(None)
     }
 
-    fn struct_value_ty(&self, id: StructId) -> Result<Ty, CompilerError> {
+    fn qualifier_value_types(
+        &self,
+        index: usize,
+        qualifier: &MemberQualifier,
+    ) -> Result<Vec<Ty>, CompilerError> {
         let meter = self.meter();
-        let info = self.view.checked.world.struct_info(id);
-        let args = self.generic_args(info.generics)?;
-        let mut fields = Vec::new();
+        let world = &self.view.checked.world;
+        let current = module_id(index);
+        let mut output = Vec::new();
         let mut capacity = 0;
-        for (_, field) in &info.fields {
-            meter.work(1)?;
-            let field = instantiate_owned_ty(meter, field, &args)?;
-            push_admitting_shell(meter, &mut fields, &mut capacity, field)?;
+        match &qualifier.module {
+            None => {
+                if self.visible_binding(index, &qualifier.name, qualifier.at)? {
+                    return Ok(output);
+                }
+                let variant = self.bare_variant_match(current, &qualifier.name)?;
+                if matches!(variant, VariantMatch::Many) {
+                    return Ok(output);
+                }
+                meter.lookup(u64_len(meter, qualifier.name.len())?)?;
+                if let Some(TypeDef::Struct(id)) = world.module(current).types.get(&qualifier.name)
+                {
+                    let info = world.struct_info(*id);
+                    if info.module == current || info.public && !info.opaque {
+                        let ty = self.struct_value_ty(*id)?;
+                        push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
+                    }
+                }
+                if let VariantMatch::One(id, variant) = variant {
+                    let info = world.enum_info(id);
+                    if info.module == current || info.public && !info.opaque {
+                        let ty = self.variant_value_ty(id, variant)?;
+                        push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
+                    }
+                }
+            }
+            Some((alias, alias_at)) => {
+                let module = world.module(current);
+                meter.lookup(u64_len(meter, alias.len())?)?;
+                if self.visible_binding(index, alias, *alias_at)?
+                    || module.values.contains_key(alias)
+                {
+                    return Ok(output);
+                }
+                meter.lookup(u64_len(meter, alias.len())?)?;
+                let Some(target) = module.imports.get(alias) else {
+                    return Ok(output);
+                };
+                let Some(TypeDef::Struct(id)) = self.declared_type(*target, &qualifier.name)?
+                else {
+                    return Ok(output);
+                };
+                let info = world.struct_info(id);
+                if info.public && !info.opaque {
+                    let ty = self.struct_value_ty(id)?;
+                    push_admitting_shell(meter, &mut output, &mut capacity, ty)?;
+                }
+            }
         }
-        admit_ty_vector_owner(meter, &args)?;
-        let result = Ty::Struct(id, args);
-        let result = self.boxed_ty(result)?;
-        admit_ty_vector_owner(meter, &fields)?;
         meter.poll()?;
-        Ok(Ty::Fn(fields, result, Row::free()))
-    }
-
-    fn variant_value_ty(&self, id: EnumId, variant: u32) -> Result<Ty, CompilerError> {
-        let meter = self.meter();
-        let info = self.view.checked.world.enum_info(id);
-        let args = self.generic_args(info.generics)?;
-        meter.work(1)?;
-        let Some((_, source)) = info.variants.get(variant as usize) else {
-            return Err(meter.stop_error(CompilerError::Invalidated));
-        };
-        let mut payload = Vec::new();
-        let mut capacity = 0;
-        for ty in source {
-            meter.work(1)?;
-            let ty = instantiate_owned_ty(meter, ty, &args)?;
-            push_admitting_shell(meter, &mut payload, &mut capacity, ty)?;
-        }
-        admit_ty_vector_owner(meter, &args)?;
-        let result = Ty::Enum(id, args);
-        if payload.is_empty() {
-            meter.poll()?;
-            return Ok(result);
-        }
-        let result = self.boxed_ty(result)?;
-        admit_ty_vector_owner(meter, &payload)?;
-        meter.poll()?;
-        Ok(Ty::Fn(payload, result, Row::free()))
+        Ok(output)
     }
 
     fn declared_type(
@@ -703,17 +534,166 @@ impl Projection<'_, '_> {
         }
     }
 
-    fn generic_args(&self, count: u32) -> Result<Vec<Ty>, CompilerError> {
+    fn ufcs_names(&self, module: ModuleId, receiver: &Ty) -> Result<Vec<String>, CompilerError> {
         let meter = self.meter();
-        let mut args = Vec::new();
-        let mut capacity = 0;
-        for index in 0..count {
+        let world = &self.view.checked.world;
+        let mut names = HashSet::new();
+        let mut names_capacity = 0;
+        for (name, definition) in &world.module(module).values {
             meter.work(1)?;
-            admit_ty_container_owner(meter, 0)?;
-            push_admitting_shell(meter, &mut args, &mut capacity, Ty::Var(index))?;
+            if !definition.fns().is_empty() {
+                insert_text(meter, &mut names, &mut names_capacity, name)?;
+            }
         }
+        let home = match receiver {
+            Ty::Struct(id, _) => Some(world.struct_info(*id).module),
+            Ty::Enum(id, _) => Some(world.enum_info(*id).module),
+            _ => None,
+        };
+        if let Some(home) = home
+            && home != module
+        {
+            for (name, definition) in &world.module(home).values {
+                meter.work(1)?;
+                let mut visible = false;
+                for id in definition.fns() {
+                    meter.work(1)?;
+                    if world.fn_info(*id).public {
+                        visible = true;
+                        break;
+                    }
+                }
+                if visible {
+                    insert_text(meter, &mut names, &mut names_capacity, name)?;
+                }
+            }
+        }
+        for name in world.prelude_fns.keys() {
+            meter.work(1)?;
+            insert_text(meter, &mut names, &mut names_capacity, name)?;
+        }
+        for (name, definition) in &world.prelude_values {
+            meter.work(1)?;
+            if matches!(definition, ValueDef::Builtins(functions) if !functions.is_empty()) {
+                insert_text(meter, &mut names, &mut names_capacity, name)?;
+            }
+        }
+        let mut output = Vec::new();
+        let mut capacity = 0;
+        let mut key_bytes = 0u64;
+        retire_collection(
+            meter,
+            names.into_iter(),
+            names_capacity != 0,
+            |budget, name| {
+                budget.work(1)?;
+                key_bytes = key_bytes
+                    .checked_add(u64_len(budget, name.len())?)
+                    .ok_or_else(|| budget.overflow_error())?;
+                push_admitting_shell(budget, &mut output, &mut capacity, name)
+            },
+        )?;
+        meter.sort(u64_len(meter, output.len())?, key_bytes)?;
+        output.sort();
         meter.poll()?;
-        Ok(args)
+        Ok(output)
+    }
+
+    fn append_dot_candidates(
+        &mut self,
+        module: ModuleId,
+        name: &str,
+        receiver: DotReceiver<'_>,
+        caller_bounds: &[TraitSet],
+        output: &mut Vec<Symbol>,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        let meter = self.request.control();
+        let world = &self.view.checked.world;
+        let found = world.ufcs_candidates_for_use_in(
+            module,
+            name,
+            receiver.ty,
+            receiver.usage,
+            caller_bounds,
+            meter,
+        )?;
+        found.use_in(meter, |found| {
+            if !found.functions().is_empty() {
+                for &id in found.functions() {
+                    meter.work(1)?;
+                    let symbol = self.function_member(id)?;
+                    push_admitting_shell(meter, output, capacity, symbol)?;
+                }
+                return Ok(());
+            }
+            for &id in found.builtins() {
+                meter.work(1)?;
+                let signature = world.builtin(id);
+                let ty = self.show_signature(&signature.params, &signature.return_type, world)?;
+                let callable = self.builtin_facts(id)?;
+                let required =
+                    copy_selected_texts(meter, callable.inferred.iter().map(String::as_str))?;
+                admit_aggregate_owner(meter)?;
+                let symbol = Symbol {
+                    name: copy_prepaid_text(meter, name)?,
+                    kind: SymbolKind::Builtin,
+                    ty: Some(ty),
+                    assignable: false,
+                    required,
+                    callable: Some(callable),
+                    declared_at: None,
+                };
+                push_admitting_shell(meter, output, capacity, symbol)?;
+            }
+            meter.poll()
+        })
+    }
+
+    fn struct_value_ty(&self, id: StructId) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let info = self.view.checked.world.struct_info(id);
+        let args = self.generic_args(info.generics)?;
+        let mut fields = Vec::new();
+        let mut capacity = 0;
+        for (_, field) in &info.fields {
+            meter.work(1)?;
+            let field = instantiate_owned_ty(meter, field, &args)?;
+            push_admitting_shell(meter, &mut fields, &mut capacity, field)?;
+        }
+        admit_ty_vector_owner(meter, &args)?;
+        let result = Ty::Struct(id, args);
+        let result = self.boxed_ty(result)?;
+        admit_ty_vector_owner(meter, &fields)?;
+        meter.poll()?;
+        Ok(Ty::Fn(fields, result, Row::free()))
+    }
+
+    fn variant_value_ty(&self, id: EnumId, variant: u32) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let info = self.view.checked.world.enum_info(id);
+        let args = self.generic_args(info.generics)?;
+        meter.work(1)?;
+        let Some((_, source)) = info.variants.get(variant as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        let mut payload = Vec::new();
+        let mut capacity = 0;
+        for ty in source {
+            meter.work(1)?;
+            let ty = instantiate_owned_ty(meter, ty, &args)?;
+            push_admitting_shell(meter, &mut payload, &mut capacity, ty)?;
+        }
+        admit_ty_vector_owner(meter, &args)?;
+        let result = Ty::Enum(id, args);
+        if payload.is_empty() {
+            meter.poll()?;
+            return Ok(result);
+        }
+        let result = self.boxed_ty(result)?;
+        admit_ty_vector_owner(meter, &payload)?;
+        meter.poll()?;
+        Ok(Ty::Fn(payload, result, Row::free()))
     }
 
     fn public_function_symbol(
@@ -743,6 +723,49 @@ impl Projection<'_, '_> {
             symbol.callable = Some(self.empty_callable(true, None)?);
         }
         Ok(Some(symbol))
+    }
+
+    fn generic_args(&self, count: u32) -> Result<Vec<Ty>, CompilerError> {
+        let meter = self.meter();
+        let mut args = Vec::new();
+        let mut capacity = 0;
+        for index in 0..count {
+            meter.work(1)?;
+            admit_ty_container_owner(meter, 0)?;
+            push_admitting_shell(meter, &mut args, &mut capacity, Ty::Var(index))?;
+        }
+        meter.poll()?;
+        Ok(args)
+    }
+
+    fn boxed_ty(&self, value: Ty) -> Result<Box<Ty>, CompilerError> {
+        let meter = self.meter();
+        meter.work(AGGREGATE_RETIREMENT_WORK)?;
+        meter.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        crate::compiler_control::allocation::prepare_box(meter).map(|slot| slot.write(value))
+    }
+}
+
+impl Projection<'_, '_> {
+    pub(super) fn function_ty<'params>(
+        &self,
+        params: impl IntoIterator<Item = &'params Ty>,
+        return_type: &Ty,
+        row: Row,
+    ) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let mut copied = Vec::new();
+        let mut capacity = 0;
+        for parameter in params {
+            meter.work(1)?;
+            let parameter = copy_owned_ty(meter, parameter)?;
+            push_admitting_shell(meter, &mut copied, &mut capacity, parameter)?;
+        }
+        let return_type = copy_owned_ty(meter, return_type)?;
+        let return_type = self.boxed_ty(return_type)?;
+        admit_ty_vector_owner(meter, &copied)?;
+        meter.poll()?;
+        Ok(Ty::Fn(copied, return_type, row))
     }
 }
 
@@ -872,27 +895,4 @@ fn retire_member_key(budget: &dyn Budget, key: &MemberKey) -> Result<(), Compile
         retire_text(budget, file)?;
     }
     budget.poll()
-}
-
-impl Projection<'_, '_> {
-    pub(super) fn function_ty<'params>(
-        &self,
-        params: impl IntoIterator<Item = &'params Ty>,
-        return_type: &Ty,
-        row: Row,
-    ) -> Result<Ty, CompilerError> {
-        let meter = self.meter();
-        let mut copied = Vec::new();
-        let mut capacity = 0;
-        for parameter in params {
-            meter.work(1)?;
-            let parameter = copy_owned_ty(meter, parameter)?;
-            push_admitting_shell(meter, &mut copied, &mut capacity, parameter)?;
-        }
-        let return_type = copy_owned_ty(meter, return_type)?;
-        let return_type = self.boxed_ty(return_type)?;
-        admit_ty_vector_owner(meter, &copied)?;
-        meter.poll()?;
-        Ok(Ty::Fn(copied, return_type, row))
-    }
 }

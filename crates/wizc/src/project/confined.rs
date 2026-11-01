@@ -209,11 +209,6 @@ fn forbidden_windows_path(_path: &Path) -> bool {
     false
 }
 
-fn has_parent_component(path: &Path) -> bool {
-    path.components()
-        .any(|component| matches!(component, Component::ParentDir))
-}
-
 fn absolute_path_with_request(
     request: &CompilerRequest,
     path: &Path,
@@ -226,6 +221,11 @@ fn absolute_path_with_request(
         join_path_with_request(request, ambient_base, path)
     };
     absolute.map_err(ConfinementError::Compiler)
+}
+
+fn has_parent_component(path: &Path) -> bool {
+    path.components()
+        .any(|component| matches!(component, Component::ParentDir))
 }
 
 #[cfg(windows)]

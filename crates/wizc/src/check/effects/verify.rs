@@ -81,25 +81,6 @@ pub(super) fn clauses(
     budget.poll()
 }
 
-fn has_hole(
-    budget: &dyn Budget,
-    tables: &ModuleTables,
-    info: &world::FnInfo,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    for hole in &tables.holes {
-        budget.work(2)?;
-        if info.span.start <= hole.span.start {
-            budget.work(1)?;
-            if hole.span.end <= info.span.end {
-                return Ok(true);
-            }
-        }
-    }
-    budget.poll()?;
-    Ok(false)
-}
-
 /// Each implementation's inferred authority held under its requirement's ceiling, where the conformance is declared.
 pub(super) fn ceilings(
     budget: &dyn Budget,
@@ -148,35 +129,23 @@ pub(super) fn ceilings(
     budget.poll()
 }
 
-/// The authority in `ground` that no effect of `ceiling` covers.
-fn outside_ceiling(
+fn has_hole(
     budget: &dyn Budget,
-    world: &World,
-    ceiling: &EffectSet,
-    ground: &EffectSet,
-) -> Result<EffectSet, CompilerError> {
-    let mut missing = EffectSet::new_in(budget)?;
-    let mut actuals = ground.iter();
-    loop {
-        budget.work(1)?;
-        let Some(actual) = actuals.next() else { break };
-        let mut covered = false;
-        let mut ceilings = ceiling.iter();
-        loop {
+    tables: &ModuleTables,
+    info: &world::FnInfo,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    for hole in &tables.holes {
+        budget.work(2)?;
+        if info.span.start <= hole.span.start {
             budget.work(1)?;
-            let Some(ceiling) = ceilings.next() else {
-                break;
-            };
-            if world.effects.covers_in(budget, ceiling, actual)? {
-                covered = true;
-                break;
+            if hole.span.end <= info.span.end {
+                return Ok(true);
             }
         }
-        if !covered {
-            missing.insert_in(budget, actual)?;
-        }
     }
-    Ok(missing)
+    budget.poll()?;
+    Ok(false)
 }
 
 fn verify_function(
@@ -216,6 +185,37 @@ fn discard_set(budget: &dyn Budget, set: EffectSet) -> Result<(), CompilerError>
     budget.poll()?;
     drop(set);
     Ok(())
+}
+
+/// The authority in `ground` that no effect of `ceiling` covers.
+fn outside_ceiling(
+    budget: &dyn Budget,
+    world: &World,
+    ceiling: &EffectSet,
+    ground: &EffectSet,
+) -> Result<EffectSet, CompilerError> {
+    let mut missing = EffectSet::new_in(budget)?;
+    let mut actuals = ground.iter();
+    loop {
+        budget.work(1)?;
+        let Some(actual) = actuals.next() else { break };
+        let mut covered = false;
+        let mut ceilings = ceiling.iter();
+        loop {
+            budget.work(1)?;
+            let Some(ceiling) = ceilings.next() else {
+                break;
+            };
+            if world.effects.covers_in(budget, ceiling, actual)? {
+                covered = true;
+                break;
+            }
+        }
+        if !covered {
+            missing.insert_in(budget, actual)?;
+        }
+    }
+    Ok(missing)
 }
 
 fn ceiling_diagnostic(

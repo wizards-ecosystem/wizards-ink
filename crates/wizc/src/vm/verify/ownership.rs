@@ -727,16 +727,6 @@ impl State {
     }
 }
 
-#[cfg(test)]
-fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
-    BLOCK_SLOT_CELLS.set(Some(0));
-    let verdict = verify(program);
-    let peak = BLOCK_SLOT_CELLS
-        .replace(None)
-        .expect("active block-state observation");
-    verdict.map(|()| peak)
-}
-
 pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
     for (left, right) in left.iter().zip(right) {
         match (left, right) {
@@ -1141,6 +1131,16 @@ fn entry_instruction(op: Op) -> bool {
             | Op::Assign(_, local_operand!(_, _))
             | Op::Store(Place { path: 0, .. }, local_operand!(_, _))
     )
+}
+
+#[cfg(test)]
+fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
+    BLOCK_SLOT_CELLS.set(Some(0));
+    let verdict = verify(program);
+    let peak = BLOCK_SLOT_CELLS
+        .replace(None)
+        .expect("active block-state observation");
+    verdict.map(|()| peak)
 }
 
 #[cfg(test)]

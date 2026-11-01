@@ -198,33 +198,6 @@ impl Workspace<'_> {
         Ok(true)
     }
 
-    /// A closure rebuilt from the same literal covers another when its captures hold as much.
-    fn callable_target_covers(
-        &self,
-        budget: &dyn Budget,
-        wide: CallableTarget,
-        narrow: CallableTarget,
-    ) -> Result<bool, CompilerError> {
-        if let (
-            CallableTarget::Closure {
-                module: wide_module,
-                expr: wide_expr,
-                captures: wide_captures,
-            },
-            CallableTarget::Closure {
-                module: narrow_module,
-                expr: narrow_expr,
-                captures: narrow_captures,
-            },
-        ) = (wide, narrow)
-            && wide_module == narrow_module
-            && wide_expr == narrow_expr
-        {
-            return self.captures_cover(budget, wide_captures, narrow_captures);
-        }
-        Ok(callable_target_cmp(budget, wide, narrow)? == Ordering::Equal)
-    }
-
     fn prepare_single_callable(
         &mut self,
         budget: &dyn Budget,
@@ -341,6 +314,33 @@ impl Workspace<'_> {
             })
             .into_inner();
         Ok(Some(callable_index))
+    }
+
+    /// A closure rebuilt from the same literal covers another when its captures hold as much.
+    fn callable_target_covers(
+        &self,
+        budget: &dyn Budget,
+        wide: CallableTarget,
+        narrow: CallableTarget,
+    ) -> Result<bool, CompilerError> {
+        if let (
+            CallableTarget::Closure {
+                module: wide_module,
+                expr: wide_expr,
+                captures: wide_captures,
+            },
+            CallableTarget::Closure {
+                module: narrow_module,
+                expr: narrow_expr,
+                captures: narrow_captures,
+            },
+        ) = (wide, narrow)
+            && wide_module == narrow_module
+            && wide_expr == narrow_expr
+        {
+            return self.captures_cover(budget, wide_captures, narrow_captures);
+        }
+        Ok(callable_target_cmp(budget, wide, narrow)? == Ordering::Equal)
     }
 }
 

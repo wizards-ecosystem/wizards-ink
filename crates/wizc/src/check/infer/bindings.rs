@@ -513,19 +513,6 @@ impl Checker<'_> {
             .try_publish(|| Ok((copy_text(budget, name)?, binding)))
     }
 
-    fn report_duplicate_binding(&mut self, name: &str, span: Span) -> CheckResult<()> {
-        self.error(
-            "duplicate-binding",
-            span,
-            format_text(
-                self.budget,
-                format_args!(
-                    "`{name}` is already defined in this scope: shadowing needs a new scope"
-                ),
-            )?,
-        )
-    }
-
     pub(super) fn declare(
         &mut self,
         name: &str,
@@ -894,6 +881,19 @@ impl Checker<'_> {
         let index = self.prepare_scope_span()?;
         self.commit_scope_span(index, span);
         Ok(())
+    }
+
+    fn report_duplicate_binding(&mut self, name: &str, span: Span) -> CheckResult<()> {
+        self.error(
+            "duplicate-binding",
+            span,
+            format_text(
+                self.budget,
+                format_args!(
+                    "`{name}` is already defined in this scope: shadowing needs a new scope"
+                ),
+            )?,
+        )
     }
 
     fn push_binding(&mut self, binding: BindingSpec<'_>) -> CheckResult<usize> {

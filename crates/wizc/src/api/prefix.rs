@@ -663,6 +663,15 @@ fn prefix_shape(budget: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, 
     Ok(Some(shape))
 }
 
+fn retire_shape(budget: &dyn Budget, shape: &Shape) -> Result<(), CompilerError> {
+    retire_collection(
+        budget,
+        shape.frames.iter(),
+        shape.capacity != 0,
+        |budget, _| budget.work(1),
+    )
+}
+
 fn string_depth_at(
     budget: &dyn Budget,
     tokens: &[Token],
@@ -738,15 +747,6 @@ fn complete(
     retired?;
     retire_scalars(budget, holes)?;
     Ok(completion)
-}
-
-fn retire_shape(budget: &dyn Budget, shape: &Shape) -> Result<(), CompilerError> {
-    retire_collection(
-        budget,
-        shape.frames.iter(),
-        shape.capacity != 0,
-        |budget, _| budget.work(1),
-    )
 }
 
 fn expects_operand(kind: TokenKind) -> bool {

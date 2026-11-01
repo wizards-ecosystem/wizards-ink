@@ -1,4 +1,3 @@
-use super::materialize;
 use super::*;
 
 use std::cell::{Cell, RefCell};
@@ -12,6 +11,7 @@ use crate::compiler_control::{
 };
 use crate::diagnostics::Diagnostic;
 
+use super::materialize;
 use super::overlap::overlaps;
 
 const LATE_SIGNATURES: &str = "interface Describe {

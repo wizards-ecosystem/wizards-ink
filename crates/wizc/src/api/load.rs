@@ -304,27 +304,6 @@ impl Session {
         })
     }
 
-    fn assemble(
-        request: &CompilerRequest,
-        role: AnalysisRole,
-        modules: Vec<ModuleData>,
-        entry: usize,
-        complete_project: bool,
-    ) -> Result<Self, CompilerError> {
-        request.poll()?;
-        let mut inputs = DatabaseModules::new(role);
-        let analyzed = {
-            let mut analyze = |name: &str, path: &str, source: &str, origin| {
-                inputs.analyze(request, name, path, source, origin)
-            };
-            analyze_temporary_modules(request, modules, &mut analyze)?
-        };
-        request.poll()?;
-        project::charge_module_data_collection_retirement_walk(request, &analyzed)?;
-        drop(analyzed);
-        Self::assemble_database(request, inputs, entry, complete_project)
-    }
-
     fn assemble_loaded_database(
         request: &CompilerRequest,
         inputs: DatabaseModules,
@@ -364,6 +343,27 @@ impl Session {
         };
         let (modules, entry) = loaded?;
         Self::assemble_loaded_database(request, inputs, modules, entry, true)
+    }
+
+    fn assemble(
+        request: &CompilerRequest,
+        role: AnalysisRole,
+        modules: Vec<ModuleData>,
+        entry: usize,
+        complete_project: bool,
+    ) -> Result<Self, CompilerError> {
+        request.poll()?;
+        let mut inputs = DatabaseModules::new(role);
+        let analyzed = {
+            let mut analyze = |name: &str, path: &str, source: &str, origin| {
+                inputs.analyze(request, name, path, source, origin)
+            };
+            analyze_temporary_modules(request, modules, &mut analyze)?
+        };
+        request.poll()?;
+        project::charge_module_data_collection_retirement_walk(request, &analyzed)?;
+        drop(analyzed);
+        Self::assemble_database(request, inputs, entry, complete_project)
     }
 
     fn push_candidate_files<E: From<CompilerError>>(

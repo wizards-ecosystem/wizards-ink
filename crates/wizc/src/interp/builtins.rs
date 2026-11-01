@@ -310,22 +310,6 @@ impl dyn Host + '_ {
         outcome
     }
 
-    fn some_value(&self, inner: Value) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 0,
-            payload: Heap::new(vec![inner]),
-        }
-    }
-
-    fn none_value(&self) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 1,
-            payload: Heap::new(Vec::new()),
-        }
-    }
-
     fn evaluate_builtin(
         &mut self,
         kind: Builtin,
@@ -1128,6 +1112,22 @@ impl dyn Host + '_ {
         let range_width = (i128::from(high) - i128::from(low) + 1) as u128;
         let draw = u128::from(self.driver().entropy()) % range_width;
         Ok((Value::Int((i128::from(low) + draw as i128) as i64), None))
+    }
+
+    fn none_value(&self) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 1,
+            payload: Heap::new(Vec::new()),
+        }
+    }
+
+    fn some_value(&self, inner: Value) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 0,
+            payload: Heap::new(vec![inner]),
+        }
     }
 
     fn exit(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {

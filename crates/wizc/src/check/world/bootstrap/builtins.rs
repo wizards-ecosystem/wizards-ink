@@ -1,9 +1,9 @@
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
+use crate::check::world::materialize::{WorldProducer, leaf, map, signature, tuple, unary, vector};
 
 use super::{bytes, checked, collections, numeric, runtime, strings};
-use crate::check::world::materialize::{WorldProducer, leaf, map, signature, tuple, unary, vector};
 
 pub(super) fn builtins<M: WorldProducer>(
     meter: &M,

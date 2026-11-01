@@ -75,15 +75,6 @@ pub fn check(
     Ok(diagnostics)
 }
 
-fn check_in(
-    budget: &dyn Budget,
-    world: &World,
-    diagnostics: &mut [Vec<Diagnostic>],
-    storage: &[TableStorage],
-) -> Result<(), CompilerError> {
-    check_slots(budget, world, diagnostics, storage)
-}
-
 pub(super) fn check_tables_in(
     budget: &dyn Budget,
     world: &World,
@@ -91,6 +82,15 @@ pub(super) fn check_tables_in(
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     check_slots(budget, world, tables, storage)
+}
+
+fn check_in(
+    budget: &dyn Budget,
+    world: &World,
+    diagnostics: &mut [Vec<Diagnostic>],
+    storage: &[TableStorage],
+) -> Result<(), CompilerError> {
+    check_slots(budget, world, diagnostics, storage)
 }
 
 fn check_slots<D: DiagnosticSlots + ?Sized>(

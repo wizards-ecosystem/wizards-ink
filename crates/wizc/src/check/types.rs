@@ -379,12 +379,6 @@ impl Unifier {
         prepared
     }
 
-    #[cfg(test)]
-    fn checkpoint(&mut self) -> UnifierCheckpoint {
-        let prepared = self.prepare_checkpoint();
-        self.open_checkpoint(prepared)
-    }
-
     pub(super) fn settlement_work_in(
         &self,
         checkpoint: &UnifierCheckpoint,
@@ -650,6 +644,12 @@ impl Unifier {
         budget: &dyn Budget,
     ) -> Result<Ty, CompilerError> {
         self.join_with(left, right, &Controlled(budget))
+    }
+
+    #[cfg(test)]
+    fn checkpoint(&mut self) -> UnifierCheckpoint {
+        let prepared = self.prepare_checkpoint();
+        self.open_checkpoint(prepared)
     }
 
     #[cfg(test)]

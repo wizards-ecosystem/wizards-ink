@@ -153,21 +153,6 @@ pub(super) fn new_project(name: &str) -> ExitCode {
     }
 }
 
-fn project(root: &Path, name: &str) -> Result<(), Failure> {
-    project_with(root, name, |_| {})
-}
-
-#[cfg(unix)]
-fn open_directory_for_sync(directory: &Path) -> std::io::Result<Option<std::fs::File>> {
-    std::fs::File::open(directory).map(Some)
-}
-
-#[cfg(not(unix))]
-#[expect(clippy::unnecessary_wraps, reason = "the signature Unix needs")]
-fn open_directory_for_sync(_directory: &Path) -> std::io::Result<Option<std::fs::File>> {
-    Ok(None)
-}
-
 fn sync_directory(path: &Path) -> std::io::Result<()> {
     if let Some(directory) = open_directory_for_sync(path)? {
         directory.sync_all()?;
@@ -280,6 +265,21 @@ fn project_name(name: &str) -> Result<(), Failure> {
         Some(_) if wizc::syntax::token::keyword(name).is_some() => refuse("it is a Wizzy keyword"),
         Some(_) => Ok(()),
     }
+}
+
+fn project(root: &Path, name: &str) -> Result<(), Failure> {
+    project_with(root, name, |_| {})
+}
+
+#[cfg(unix)]
+fn open_directory_for_sync(directory: &Path) -> std::io::Result<Option<std::fs::File>> {
+    std::fs::File::open(directory).map(Some)
+}
+
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "the signature Unix needs")]
+fn open_directory_for_sync(_directory: &Path) -> std::io::Result<Option<std::fs::File>> {
+    Ok(None)
 }
 
 fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<(), Failure> {

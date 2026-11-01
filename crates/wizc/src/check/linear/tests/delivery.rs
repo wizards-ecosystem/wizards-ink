@@ -1,4 +1,5 @@
 use super::*;
+
 use std::fmt::Write;
 
 fn checked_without_errors(source: String) -> crate::check::Checked {
