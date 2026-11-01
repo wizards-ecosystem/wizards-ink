@@ -1,63 +1,13 @@
 use super::*;
 
 use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::compiler_control::LOGICAL_NODE_BYTES;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::PollBudget;
+use crate::compiler_control::materialize::doubles::WorkAdmissionBudget;
+use crate::compiler_control::materialize::doubles::assert_stopped;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-struct PollBudget {
-    control: CompilerControl,
-    target: Option<(usize, InjectedStop)>,
-    polls: Cell<usize>,
-    triggered: Cell<bool>,
-}
-
-impl PollBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            polls: Cell::new(0),
-            triggered: Cell::new(false),
-        }
-    }
-}
-
-impl Budget for PollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        let Some((target, stop)) = self.target else {
-            return self.control.poll();
-        };
-        if poll != target {
-            return self.control.poll();
-        }
-        self.triggered.set(true);
-        match stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected trie poll {target}"),
-        }
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
 
 struct SecondRootPollBudget {
     control: CompilerControl,
@@ -121,62 +71,6 @@ impl Budget for SecondRootPollBudget {
             self.armed.set(true);
         }
         Ok(())
-    }
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: usize,
-    stop: InjectedStop,
-    seen: Cell<usize>,
-    triggered: Cell<bool>,
-}
-
-impl AdmissionBudget {
-    fn new(target: usize, stop: InjectedStop) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            stop,
-            seen: Cell::new(0),
-            triggered: Cell::new(false),
-        }
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        if seen != self.target {
-            return Ok(());
-        }
-        self.triggered.set(true);
-        match self.stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected trie retirement admission"),
-        }
     }
 }
 
@@ -246,12 +140,8 @@ fn stopped_update(stop: InjectedStop, target: usize) {
     let (mut trie, root) = seeded();
     let before = trie.logical_state();
     let budget = PollBudget::new(Some((target, stop)));
-    let mut run = || trie.insert(&budget, root, 9, 13);
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
+    let run = || trie.insert(&budget, root, 9, 13);
+    assert_stopped(stop, run);
     assert!(budget.triggered.get());
     assert_eq!(trie.logical_state(), before);
     assert_eq!(trie.get(&unlimited(), root, 7), Ok(Some(11)));
@@ -262,12 +152,8 @@ fn stopped_batch(stop: InjectedStop, target: usize) {
     let (mut trie, root) = batch_seeded();
     let before = trie.logical_state();
     let budget = PollBudget::new(Some((target, stop)));
-    let mut run = || trie.insert_sorted(&budget, root, &[(8, 12)]);
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
+    let run = || trie.insert_sorted(&budget, root, &[(8, 12)]);
+    assert_stopped(stop, run);
     assert!(budget.triggered.get());
     assert_eq!(trie.logical_state(), before);
     assert_eq!(trie.get(&unlimited(), root, 7), Ok(Some(11)));
@@ -278,12 +164,8 @@ fn stopped_merge_poll(stop: InjectedStop, target: usize) {
     let (mut trie, left, right) = overlapping_roots();
     let before = trie.logical_state();
     let budget = PollBudget::new(Some((target, stop)));
-    let mut run = || trie.merge_with(&budget, left, right, |_, left, right| Ok(left + right));
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
+    let run = || trie.merge_with(&budget, left, right, |_, left, right| Ok(left + right));
+    assert_stopped(stop, run);
     assert!(budget.triggered.get());
     assert_eq!(trie.logical_state(), before);
     assert_eq!(trie.get(&unlimited(), left, 7), Ok(Some(10)));
@@ -293,13 +175,9 @@ fn stopped_merge_poll(stop: InjectedStop, target: usize) {
 fn stopped_batch_admission(stop: InjectedStop, target: usize) {
     let (mut trie, root) = batch_seeded();
     let before = trie.logical_state();
-    let budget = AdmissionBudget::new(target, stop);
-    let mut run = || trie.insert_sorted(&budget, root, &[(8, 12)]);
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
+    let budget = WorkAdmissionBudget::new(target, stop);
+    let run = || trie.insert_sorted(&budget, root, &[(8, 12)]);
+    assert_stopped(stop, run);
     assert!(budget.triggered.get());
     assert_eq!(trie.logical_state(), before);
     assert_eq!(trie.get(&unlimited(), root, 7), Ok(Some(11)));
@@ -308,13 +186,9 @@ fn stopped_batch_admission(stop: InjectedStop, target: usize) {
 fn stopped_merge_admission(stop: InjectedStop, target: usize) {
     let (mut trie, left, right) = overlapping_roots();
     let before = trie.logical_state();
-    let budget = AdmissionBudget::new(target, stop);
-    let mut run = || trie.merge_with(&budget, left, right, |_, left, right| Ok(left + right));
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
+    let budget = WorkAdmissionBudget::new(target, stop);
+    let run = || trie.merge_with(&budget, left, right, |_, left, right| Ok(left + right));
+    assert_stopped(stop, run);
     assert!(budget.triggered.get());
     assert_eq!(trie.logical_state(), before);
     assert_eq!(trie.get(&unlimited(), left, 7), Ok(Some(10)));
@@ -649,18 +523,14 @@ fn a_poll_while_building_the_second_root_cannot_publish_the_first() {
         let second = trie.insert(&seed, TrieRoot::EMPTY, u32::MAX, 20).unwrap();
         let before = trie.logical_state();
         let budget = SecondRootPollBudget::new(stop);
-        let mut run = || {
+        let run = || {
             trie.insert_sorted_many(
                 &budget,
                 [first, second],
                 [&[(1, 11)], &[(u32::MAX - 1, 21)]],
             )
         };
-        match stop {
-            InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-            InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-        }
+        assert_stopped(stop, run);
         assert_eq!(budget.node_calls.get(), 3 + LEVELS + UPDATE_NODES as usize);
         assert!(budget.triggered.get());
         assert_eq!(trie.logical_state(), before);
@@ -738,7 +608,7 @@ fn a_failing_or_panicking_combiner_never_publishes_merge_nodes() {
         let (mut trie, left, right) = overlapping_roots();
         let before = trie.logical_state();
         let budget = unlimited();
-        let mut run = || {
+        let run = || {
             trie.merge_with(&budget, left, right, |_, _, _| match stop {
                 InjectedStop::Error => Err(budget.stop_error(CompilerError::Invalidated)),
                 InjectedStop::Cancel => {
@@ -749,11 +619,7 @@ fn a_failing_or_panicking_combiner_never_publishes_merge_nodes() {
                 InjectedStop::Panic => panic!("injected merge combiner panic"),
             })
         };
-        match stop {
-            InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-            InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-        }
+        assert_stopped(stop, run);
         assert_eq!(trie.logical_state(), before);
         assert_eq!(trie.get(&unlimited(), left, 7), Ok(Some(10)));
         assert_eq!(trie.get(&unlimited(), right, 7), Ok(Some(20)));
@@ -763,7 +629,7 @@ fn a_failing_or_panicking_combiner_never_publishes_merge_nodes() {
 #[test]
 fn every_batch_retirement_admission_precedes_publication() {
     let (mut trie, root) = batch_seeded();
-    let success = AdmissionBudget::new(usize::MAX, InjectedStop::Error);
+    let success = WorkAdmissionBudget::new(usize::MAX, InjectedStop::Error);
     trie.insert_sorted(&success, root, &[(8, 12)]).unwrap();
     let admissions = success.seen.get();
     assert!(admissions > 2);
@@ -782,7 +648,7 @@ fn every_batch_retirement_admission_precedes_publication() {
 #[test]
 fn every_merge_retirement_admission_precedes_publication() {
     let (mut trie, left, right) = overlapping_roots();
-    let success = AdmissionBudget::new(usize::MAX, InjectedStop::Error);
+    let success = WorkAdmissionBudget::new(usize::MAX, InjectedStop::Error);
     trie.merge_with(&success, left, right, |_, left, right| Ok(left + right))
         .unwrap();
     let admissions = success.seen.get();
@@ -808,13 +674,9 @@ fn retirement_admission_stops_before_any_node_is_published() {
     ] {
         let mut trie = Trie::new();
         let before = trie.logical_state();
-        let budget = AdmissionBudget::new(1, stop);
-        let mut run = || trie.insert(&budget, TrieRoot::EMPTY, 7, 11);
-        match stop {
-            InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-            InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-        }
+        let budget = WorkAdmissionBudget::new(1, stop);
+        let run = || trie.insert(&budget, TrieRoot::EMPTY, 7, 11);
+        assert_stopped(stop, run);
         assert!(budget.triggered.get());
         assert_eq!(trie.logical_state(), before);
     }

@@ -1,5 +1,7 @@
 use super::*;
 
+use std::cell::{Cell, RefCell};
+
 use crate::check::infer::TableStorage;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 use crate::compiler_control::materialize::Budget;
@@ -10,6 +12,75 @@ use crate::compiler_control::{
 use crate::diagnostics::Diagnostic;
 
 use super::overlap::overlaps;
+
+pub(super) struct AdmissionBudget {
+    pub(super) control: CompilerControl,
+    target: Option<(usize, InjectedStop)>,
+    pub(super) seen: Cell<usize>,
+    pub(super) admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    pub(super) fn new(target: Option<(usize, InjectedStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    pub(super) fn assert_stopped_without_cleanup_charge(&self, expected: &[u64]) {
+        assert_eq!(self.seen.get(), expected.len());
+        assert_eq!(self.admitted.borrow().as_slice(), expected);
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("admission stop usage")
+        );
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            InjectedStop::Panic => panic!("injected retirement admission {target}"),
+        }
+    }
+}
 
 const LATE_SIGNATURES: &str = "interface Describe {
     fn describe(value: Self) -> String

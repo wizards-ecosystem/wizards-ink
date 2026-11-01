@@ -1,17 +1,18 @@
-use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 
 use crate::check::determinism::ExprId;
 use crate::check::determinism::storage::{
     BindingBatch, CallableTarget, CallableValueId, CaptureSnapshot, Workspace,
 };
+use crate::check::determinism::tests::AdmissionBudget;
 use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, ModuleId};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::PollBudget;
 use crate::compiler_control::materialize::doubles::assert_stopped;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile};
 
 use super::callable_target_cmp;
 
@@ -27,115 +28,6 @@ struct CallableStorageState {
 struct ClosureStorageState {
     callables: CallableStorageState,
     bindings: (usize, u64, usize, u64),
-}
-
-struct PollBudget {
-    control: CompilerControl,
-    target: Option<(usize, InjectedStop)>,
-    polls: Cell<usize>,
-    triggered: Cell<bool>,
-}
-
-impl PollBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            polls: Cell::new(0),
-            triggered: Cell::new(false),
-        }
-    }
-}
-
-impl Budget for PollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        let Some((target, stop)) = self.target else {
-            return self.control.poll();
-        };
-        if poll != target {
-            return self.control.poll();
-        }
-        self.triggered.set(true);
-        match stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected callable poll {target}"),
-        }
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, InjectedStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        self.admitted.borrow_mut().push(work);
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if seen != target {
-            return Ok(());
-        }
-        match stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected callable admission {target}"),
-        }
-    }
 }
 
 fn unlimited() -> CompilerControl {

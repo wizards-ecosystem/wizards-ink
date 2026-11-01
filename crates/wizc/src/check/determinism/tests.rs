@@ -152,12 +152,12 @@ impl Budget for PollBudget {
 pub(super) struct AdmissionBudget {
     control: CompilerControl,
     target: Option<(usize, InjectedStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
+    pub(super) seen: Cell<usize>,
+    pub(super) admitted: RefCell<Vec<u64>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
+    pub(super) fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,

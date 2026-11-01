@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::StopAtPollBudget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 struct Owner {
@@ -61,54 +62,6 @@ impl Budget for ProbeBudget {
             polls.len()
         };
         assert_ne!(self.panic_at, Some(poll), "injected retirement panic");
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-struct StopAtPollBudget {
-    control: CompilerControl,
-    stop_at: usize,
-    stop: InjectedStop,
-    polls: Cell<usize>,
-}
-
-impl StopAtPollBudget {
-    fn new(stop_at: usize, stop: InjectedStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            stop_at,
-            stop,
-            polls: Cell::new(0),
-        }
-    }
-}
-
-impl Budget for StopAtPollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == self.stop_at {
-            return match self.stop {
-                InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                InjectedStop::Cancel => {
-                    self.control.cancel_handle().cancel();
-                    self.control.poll()
-                }
-                InjectedStop::Panic => panic!("injected publication panic"),
-            };
-        }
         self.control.poll()
     }
 
