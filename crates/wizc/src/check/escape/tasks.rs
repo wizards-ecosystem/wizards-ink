@@ -316,7 +316,12 @@ impl<'budget> Walk<'budget, '_> {
                     self.assign(target, region, span)?;
                 }
                 Step::AssignElement(target, value) => {
-                    self.schedule_assign(target, value, self.ast.expr(target).span)?;
+                    if !self.schedule_assign_pairs(target, value)? {
+                        let span = self.ast.expr(target).span;
+                        self.steps.push(|| Step::Assign(target, span))?;
+                        self.steps.push(|| Step::Carried(target))?;
+                        self.steps.push(|| Step::Expr(value))?;
+                    }
                 }
                 Step::Call(expr, count) => self.call(expr, count)?,
                 Step::Leave(expr, exit) => {
@@ -400,7 +405,11 @@ impl<'budget> Walk<'budget, '_> {
         Ok(match mode {
             Mode::Let => Slot {
                 declaration: self.depth,
-                region,
+                region: if region > 0 && self.pat_carries(pat)? {
+                    region
+                } else {
+                    0
+                },
             },
             Mode::Var => Slot {
                 declaration: self.depth,
@@ -455,25 +464,26 @@ impl<'budget> Walk<'budget, '_> {
         Ok(())
     }
 
-    fn schedule_assign(
+    /// Whether `target` and `value` are tuples of one length, whose elements are now scheduled in pairs.
+    fn schedule_assign_pairs(
         &mut self,
         target: ExprId,
         value: ExprId,
-        span: Span,
-    ) -> Result<(), CompilerError> {
+    ) -> Result<bool, CompilerError> {
         let ast = self.ast;
-        if let (ExprKind::Tuple(targets), ExprKind::Tuple(values)) =
+        let (ExprKind::Tuple(targets), ExprKind::Tuple(values)) =
             (&ast.expr(target).kind, &ast.expr(value).kind)
-            && targets.len() == values.len()
-        {
-            for (&target, &value) in targets.iter().zip(values).rev() {
-                self.budget.work(1)?;
-                self.steps.push(|| Step::AssignElement(target, value))?;
-            }
-            return Ok(());
+        else {
+            return Ok(false);
+        };
+        if targets.len() != values.len() {
+            return Ok(false);
         }
-        self.steps.push(|| Step::Assign(target, span))?;
-        self.steps.push(|| Step::Expr(value))
+        for (&target, &value) in targets.iter().zip(values).rev() {
+            self.budget.work(1)?;
+            self.steps.push(|| Step::AssignElement(target, value))?;
+        }
+        Ok(true)
     }
 
     fn assign(&mut self, target: ExprId, region: u32, span: Span) -> Result<(), CompilerError> {
@@ -513,7 +523,10 @@ impl<'budget> Walk<'budget, '_> {
             StmtKind::Assign { target, value, .. } => {
                 self.steps.push(|| Step::Discard)?;
                 self.steps.push(|| Step::Expr(*target))?;
-                self.schedule_assign(*target, *value, statement.span)?;
+                if !self.schedule_assign_pairs(*target, *value)? {
+                    self.steps.push(|| Step::Assign(*target, statement.span))?;
+                    self.steps.push(|| Step::Expr(*value))?;
+                }
             }
             StmtKind::Expr(expr) => {
                 self.steps.push(|| Step::Discard)?;

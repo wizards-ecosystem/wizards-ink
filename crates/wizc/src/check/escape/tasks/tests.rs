@@ -101,6 +101,26 @@ fn a_tuple_assignment_cannot_keep_a_handle_past_its_scope() {
             "fn main() { var x = 0\nscope {\nvar inner = None\nlet pair = (Some(spawn work()), 1)\n(inner, x) = pair\n}\n}",
             false,
         ),
+        (
+            "fn main() { var total = 0\nvar other = 0\nscope {\nlet (h, n) = (spawn work(), 5)\n(total, other) = (n, 1)\nlet _ = h.join()\n}\nlet _ = total + other\n}",
+            false,
+        ),
+        (
+            "fn main() { var total = 0\nscope {\nlet (h, n) = (spawn work(), 5)\ntotal = n\nlet _ = h.join()\n}\nlet _ = total\n}",
+            false,
+        ),
+        (
+            "fn main() { var total = 0\nscope {\nmatch (spawn work(), 5) {\n(h, n) => {\ntotal = n\nlet _ = h.join()\n}\n}\n}\nlet _ = total\n}",
+            false,
+        ),
+        (
+            "fn main() { var outer = None\nscope {\nlet (h, n) = (Some(spawn work()), 5)\nouter = h\nlet _ = n\n}\n}",
+            true,
+        ),
+        (
+            "fn main() { var outer = None\nscope {\nlet pair = (Some(spawn work()), 5)\nmatch pair {\n(h, _) => {\nouter = h\n}\n}\n}\n}",
+            true,
+        ),
     ] {
         let modules = crate::project::with_prelude(vec![
             crate::project::analyze_source("main", "main.wzi", format!("{declarations}{body}\n"))
