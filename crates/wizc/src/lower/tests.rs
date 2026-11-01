@@ -88,10 +88,14 @@ fn type_and_pattern_arenas_lower_on_an_ordinary_stack() {
                 children: vec![Child::Token(0)],
             }];
             for index in 1..=DEPTH {
+                let mut children = vec![Child::Node(NodeId(index as u32 - 1))];
+                if branch == N::TuplePat {
+                    children.push(Child::Node(NodeId(0)));
+                }
                 nodes.push(Node {
                     kind: branch,
                     span,
-                    children: vec![Child::Node(NodeId(index as u32 - 1))],
+                    children,
                 });
             }
             let tree = SyntaxTree {
@@ -118,7 +122,7 @@ fn type_and_pattern_arenas_lower_on_an_ordinary_stack() {
                         let PatKind::Tuple(children) = &lowerer.module.pat(id).kind else {
                             panic!("a tuple pattern layer was lost");
                         };
-                        assert_eq!(children.len(), 1);
+                        assert_eq!(children.len(), 2);
                         id = children[0];
                     }
                     assert!(matches!(
@@ -837,6 +841,40 @@ fn nested_lowering_diagnostics_keep_their_original_order() {
             "pattern-string-hole",
             "one-tuple"
         ]
+    );
+}
+
+#[test]
+fn a_one_element_tuple_type_or_pattern_is_refused_and_lowers_to_its_element() {
+    for source in [
+        "fn f(x: (Int)) {}\n",
+        "fn f(x: (Int,)) {}\n",
+        "fn main() {\n    let (x) = 1\n}\n",
+        "fn main() {\n    let (x,) = 1\n}\n",
+    ] {
+        assert_eq!(lower_codes(source), ["one-tuple"], "{source}");
+    }
+    let source = "fn f((x): (Int)) {}\n";
+    let lexed = crate::syntax::lex(source).unwrap();
+    let parsed = crate::syntax::parse(source).unwrap();
+    let module = lower(source, &lexed, &parsed.tree).module;
+    assert!(
+        !module
+            .types
+            .iter()
+            .any(|ty| matches!(ty.kind, TypeRefKind::Tuple(_)))
+    );
+    assert!(
+        !module
+            .pats
+            .iter()
+            .any(|pat| matches!(pat.kind, PatKind::Tuple(_)))
+    );
+    assert_eq!(lower_codes("fn f(x: ()) {}\n"), [] as [&str; 0]);
+    assert_eq!(lower_codes("fn f(x: (Int, Int)) {}\n"), [] as [&str; 0]);
+    assert_eq!(
+        lower_codes("fn main() {\n    let (a, b) = c\n}\n"),
+        [] as [&str; 0]
     );
 }
 

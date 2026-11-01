@@ -65,8 +65,16 @@ impl Lowerer<'_, '_, '_> {
                 Step::Finish(node, start) => {
                     let span = self.span(node)?;
                     let children = build::split(self.meter, &mut values, start)?;
-                    let kind = self.type_ref_kind(node, span, children)?;
-                    let ty = self.alloc_type(kind, span)?;
+                    let kind = self.kind(node)?;
+                    let ty = if kind == N::TupleType
+                        && let [element] = children[..]
+                    {
+                        self.refuse_one_element_tuple_type(span, element)?;
+                        element
+                    } else {
+                        let kind = self.type_ref_kind(kind, node, span, children)?;
+                        self.alloc_type(kind, span)?
+                    };
                     push(self.meter, &mut values, &mut values_capacity, ty)?;
                 }
             }
@@ -90,13 +98,32 @@ impl Lowerer<'_, '_, '_> {
         Ok(children)
     }
 
+    fn refuse_one_element_tuple_type(
+        &mut self,
+        span: Span,
+        element: TypeId,
+    ) -> Result<(), CompilerError> {
+        if matches!(
+            self.module.types[element.0 as usize].kind,
+            TypeRefKind::Missing
+        ) {
+            return Ok(());
+        }
+        self.error(
+            "one-tuple",
+            span,
+            format_args!("a one-element tuple does not exist: write the type without parentheses"),
+        )
+    }
+
     fn type_ref_kind(
         &mut self,
+        kind: NodeKind,
         node: NodeId,
         span: Span,
         mut children: Vec<TypeId>,
     ) -> Result<TypeRefKind, CompilerError> {
-        Ok(match self.kind(node)? {
+        Ok(match kind {
             N::PathType => TypeRefKind::Path {
                 segments: self.idents(node)?,
                 args: children,

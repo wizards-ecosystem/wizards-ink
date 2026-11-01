@@ -188,7 +188,8 @@ impl Lowerer<'_, '_, '_> {
         span: Span,
         mut children: std::vec::Drain<'_, Built>,
     ) -> Result<PatId, CompilerError> {
-        let string = if self.kind(node)? == N::LiteralPat {
+        let node_kind = self.kind(node)?;
+        let string = if node_kind == N::LiteralPat {
             self.string_child(node)?
         } else {
             None
@@ -197,6 +198,20 @@ impl Lowerer<'_, '_, '_> {
             self.string_pattern(string, children.next().expect("string parts").parts())?
         } else {
             let children = collect(self.meter, children.map(Built::pat))?;
+            if node_kind == N::TuplePat
+                && let [element] = children[..]
+            {
+                if !matches!(self.module.pat(element).kind, PatKind::Missing(_)) {
+                    self.error(
+                        "one-tuple",
+                        span,
+                        format_args!(
+                            "a one-element tuple does not exist: write the pattern without parentheses"
+                        ),
+                    )?;
+                }
+                return Ok(element);
+            }
             self.finish_pat(node, children)?
         };
         self.alloc_pat(kind, span)
