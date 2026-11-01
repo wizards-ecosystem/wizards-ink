@@ -94,6 +94,7 @@ impl Workspace<'_> {
         self.site_stacks
             .push_shallow(budget, || SiteStackNode {
                 site,
+                in_header: false,
                 breaks: None,
                 continues: None,
                 parent,
@@ -109,13 +110,31 @@ impl Workspace<'_> {
         stack.and_then(|id| self.site_stacks.values[id].parent)
     }
 
+    pub(in crate::check::determinism) fn loop_set_header(&mut self, stack: SiteStackId, on: bool) {
+        if let Some(id) = stack {
+            self.site_stacks.values[id].in_header = on;
+        }
+    }
+
+    // A `break` or `continue` in a while condition belongs to the loop around it.
+    fn exit_target(&self, mut stack: SiteStackId) -> SiteStackId {
+        while let Some(id) = stack {
+            let node = self.site_stacks.values[id];
+            if !node.in_header {
+                break;
+            }
+            stack = node.parent;
+        }
+        stack
+    }
+
     pub(in crate::check::determinism) fn loop_add_break(
         &mut self,
         budget: &dyn Budget,
         stack: SiteStackId,
         env: EnvId,
     ) -> Result<(), CompilerError> {
-        if let Some(id) = stack {
+        if let Some(id) = self.exit_target(stack) {
             let merged = self.env_merge(budget, self.site_stacks.values[id].breaks, env)?;
             self.site_stacks.values[id].breaks = merged;
         }
@@ -128,7 +147,7 @@ impl Workspace<'_> {
         stack: SiteStackId,
         env: EnvId,
     ) -> Result<(), CompilerError> {
-        if let Some(id) = stack {
+        if let Some(id) = self.exit_target(stack) {
             let merged = self.env_merge(budget, self.site_stacks.values[id].continues, env)?;
             self.site_stacks.values[id].continues = merged;
         }

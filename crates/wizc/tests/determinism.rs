@@ -1367,6 +1367,74 @@ fn main() {
 }
 
 #[test]
+fn a_loop_starts_after_its_header() {
+    let rejected = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let xs = [1]
+        var c = a
+        var i = 0
+        loop {
+            c = b
+            for x in if i > 0 {
+                break
+            } else {
+                xs
+            } {
+                i += x
+            }
+            c = a
+            i += 1
+        }
+        let t = spawn c.send(1)
+        b.send(2)
+        t.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let rejected_2 = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var i = 0
+        loop {
+            c = b
+            while if i > 0 {
+                break
+            } else {
+                i < 0
+            } {
+                i += 1
+            }
+            c = a
+            i += 1
+        }
+        let t = spawn c.send(1)
+        b.send(2)
+        t.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        for t in [spawn a.send(1)] {
+            t.join()
+        }
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

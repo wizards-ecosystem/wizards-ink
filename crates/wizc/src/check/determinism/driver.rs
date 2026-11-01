@@ -38,6 +38,7 @@ pub(super) struct ElementState {
 
 #[derive(Clone, Copy)]
 pub(super) struct IterLoop {
+    pub(super) site: Site,
     pub(super) pat: PatId,
     pub(super) iterable: ExprId,
     pub(super) body: ExprId,

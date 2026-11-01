@@ -366,6 +366,7 @@ struct CaptureWrite {
 #[derive(Clone, Copy)]
 struct SiteStackNode {
     site: Site,
+    in_header: bool,
     breaks: EnvId,
     continues: EnvId,
     parent: SiteStackId,
