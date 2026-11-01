@@ -97,7 +97,8 @@ the machine-readable exports. Regenerated, never edited by hand.
 
 1. Find the owner in the table above. If two files seem to own the same fact, the one in
    the table does; the other is a copy to remove or a link to restore.
-2. If the fact is a decision, do not edit the record. Write the superseding record
+2. If the fact is a decision, do not edit the record. Write the superseding or
+   amending record
    ([CONTRIBUTING.md](../CONTRIBUTING.md#how-decisions-get-made),
    [GOVERNANCE.md](../GOVERNANCE.md#supersession)) and update the decision index, the
    matrix row, the affected spec chapter and design pages, and the roadmap row in the same

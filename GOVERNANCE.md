@@ -36,7 +36,7 @@ proof conflict, or reproducible measurement. The owner resolves the conflict by 
 
 1. correcting the implementation or prose to match current law;
 2. recording an explicit limitation and moving the work to its owning milestone; or
-3. accepting a superseding ADR before the conflicting behavior lands.
+3. accepting a superseding or amending ADR before the conflicting behavior lands.
 
 Review disagreements follow the same evidence-based path. Conduct or safety concerns
 may be raised privately to the owner, separately from a proposal's technical merits.

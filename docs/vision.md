@@ -109,7 +109,7 @@ The dependent-types line moved once and is worth stating exactly, because
 decidable, quantifier-free predicates are **in**: `where`, `requires`, `ensures`, `spec`
 functions, inferred and checked without a solver in the default build. Dependent types,
 quantifiers, and Dafny-class proof authoring are **out**. A proposal that needs a
-quantifier needs a superseding ADR.
+quantifier needs a superseding or amending ADR.
 
 ## What's already decided
 
