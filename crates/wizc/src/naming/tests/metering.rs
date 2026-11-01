@@ -3,7 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
-use super::super::*;
+use crate::naming::*;
 
 #[derive(Clone, Copy)]
 enum AdmissionStop {

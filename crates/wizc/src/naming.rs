@@ -32,13 +32,13 @@ pub fn canonicalize(name: &str, class: NameClass) -> Option<String> {
         name,
         class,
         &mut |_| Ok(()),
-        &mut |output, _, text| {
-            output.push_str(text);
+        &mut |text, _, piece| {
+            text.push_str(piece);
             Ok(())
         },
         &mut || Ok(String::new()),
-        &mut |output| {
-            drop(output);
+        &mut |text| {
+            drop(text);
             Ok(())
         },
     );
@@ -55,17 +55,17 @@ pub(crate) fn canonicalize_in(
         name,
         class,
         &mut |work| budget.work(work),
-        &mut |output, capacity, text| append_text(budget, output, capacity, text),
+        &mut |text, capacity, piece| append_text(budget, text, capacity, piece),
         &mut || {
             Ok(RetirementPermit::new(budget, 1)?
                 .create(String::new)
                 .into_inner())
         },
-        &mut |output| {
+        &mut |text| {
             budget.poll()?;
             budget.work(1)?;
             budget.poll()?;
-            drop(output);
+            drop(text);
             Ok(())
         },
     )?;
@@ -79,53 +79,55 @@ fn canonical<E>(
     work: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
     work(1)?;
-    let mut bytes = name.as_bytes();
+    let bytes = name.as_bytes();
     match class {
-        NameClass::Snake | NameClass::Binder => {
-            if class == NameClass::Binder {
-                work(1)?;
-                if bytes.first() == Some(&b'_') {
-                    bytes = &bytes[1..];
-                }
-            }
-            let mut start = true;
-            let mut index = 0;
-            while index < bytes.len() {
-                work(1)?;
-                let byte = bytes[index];
-                index += 1;
-                if start {
-                    if !byte.is_ascii_lowercase() {
-                        return Ok(false);
-                    }
-                    start = false;
-                } else if byte == b'_' {
-                    start = true;
-                } else if !byte.is_ascii_lowercase() && !byte.is_ascii_digit() {
-                    return Ok(false);
-                }
-            }
-            Ok(!start)
-        }
-        NameClass::UpperCamel => {
+        NameClass::Snake => is_snake(bytes, work),
+        NameClass::Binder => {
             work(1)?;
-            if !bytes.first().is_some_and(u8::is_ascii_uppercase) {
+            is_snake(bytes.strip_prefix(b"_").unwrap_or(bytes), work)
+        }
+        NameClass::UpperCamel => is_upper_camel(bytes, work),
+    }
+}
+
+fn is_snake<E>(bytes: &[u8], work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
+    let mut start = true;
+    for &byte in bytes {
+        work(1)?;
+        if start {
+            if !byte.is_ascii_lowercase() {
                 return Ok(false);
             }
-            let mut previous_upper = true;
-            let mut index = 1;
-            while index < bytes.len() {
-                work(1)?;
-                let byte = bytes[index];
-                index += 1;
-                if !byte.is_ascii_alphanumeric() || byte.is_ascii_uppercase() && previous_upper {
-                    return Ok(false);
-                }
-                previous_upper = byte.is_ascii_uppercase();
-            }
-            Ok(true)
+            start = false;
+        } else if byte == b'_' {
+            start = true;
+        } else if !byte.is_ascii_lowercase() && !byte.is_ascii_digit() {
+            return Ok(false);
         }
     }
+    Ok(!start)
+}
+
+fn is_upper_camel<E>(bytes: &[u8], work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
+    work(1)?;
+    if !bytes.first().is_some_and(u8::is_ascii_uppercase) {
+        return Ok(false);
+    }
+    let mut previous_upper = true;
+    for &byte in &bytes[1..] {
+        work(1)?;
+        if !byte.is_ascii_alphanumeric() || byte.is_ascii_uppercase() && previous_upper {
+            return Ok(false);
+        }
+        previous_upper = byte.is_ascii_uppercase();
+    }
+    Ok(true)
+}
+
+struct Rendering {
+    text: String,
+    capacity: u64,
+    after_word: bool,
 }
 
 fn render<E>(
@@ -133,8 +135,8 @@ fn render<E>(
     class: NameClass,
     work: &mut impl FnMut(u64) -> Result<(), E>,
     append: &mut impl FnMut(&mut String, &mut u64, &str) -> Result<(), E>,
-    make_output: &mut impl FnMut() -> Result<String, E>,
-    discard_output: &mut impl FnMut(String) -> Result<(), E>,
+    make_text: &mut impl FnMut() -> Result<String, E>,
+    discard_text: &mut impl FnMut(String) -> Result<(), E>,
 ) -> Result<Option<String>, E> {
     work(1)?;
     let leading_underscore = class == NameClass::Binder && {
@@ -142,19 +144,20 @@ fn render<E>(
         name.as_bytes().first() == Some(&b'_')
     };
     let body = if leading_underscore { &name[1..] } else { name };
-    for index in 0..body.len() {
+    for &byte in body.as_bytes() {
         work(1)?;
-        let byte = body.as_bytes()[index];
         if !byte.is_ascii_alphanumeric() && byte != b'_' {
             return Ok(None);
         }
     }
-    let mut rendered = make_output()?;
-    let mut capacity = 0;
+    let mut rendering = Rendering {
+        text: make_text()?,
+        capacity: 0,
+        after_word: false,
+    };
     if leading_underscore {
-        append(&mut rendered, &mut capacity, "_")?;
+        append(&mut rendering.text, &mut rendering.capacity, "_")?;
     }
-    let mut after_word = false;
     let mut piece_start = 0;
     for end in 0..=body.len() {
         work(1)?;
@@ -166,92 +169,87 @@ fn render<E>(
         if piece.is_empty() {
             continue;
         }
-        let mut digits = true;
-        for index in 0..piece.len() {
-            work(1)?;
-            if !piece.as_bytes()[index].is_ascii_digit() {
-                digits = false;
-                break;
-            }
+        if !all_digits(piece, work)? {
+            render_words(piece, class, &mut rendering, work, append)?;
+        } else if rendering.after_word {
+            append(&mut rendering.text, &mut rendering.capacity, piece)?;
+        } else {
+            return refuse(rendering.text, work, discard_text);
         }
-        if digits {
-            if !after_word {
-                work(1)?;
-                discard_output(rendered)?;
-                return Ok(None);
-            }
-            append(&mut rendered, &mut capacity, piece)?;
-            continue;
-        }
-        let mut start = 0;
-        for index in 1..piece.len() {
-            work(2)?;
-            let previous = piece.as_bytes()[index - 1];
-            let current = piece.as_bytes()[index];
-            work(1)?;
-            let next_lower = piece
-                .as_bytes()
-                .get(index + 1)
-                .is_some_and(u8::is_ascii_lowercase);
-            let lower_to_upper = previous.is_ascii_lowercase() && current.is_ascii_uppercase();
-            let acronym_to_word = previous.is_ascii_uppercase()
-                && current.is_ascii_uppercase()
-                && next_lower
-                && index - start > 1;
-            if lower_to_upper || acronym_to_word {
-                render_word(
-                    &piece[start..index],
-                    class,
-                    after_word,
-                    &mut rendered,
-                    &mut capacity,
-                    work,
-                    append,
-                )?;
-                after_word = true;
-                start = index;
-            }
-        }
-        render_word(
-            &piece[start..],
-            class,
-            after_word,
-            &mut rendered,
-            &mut capacity,
-            work,
-            append,
-        )?;
-        after_word = true;
     }
-    if !after_word || !canonical(&rendered, class, work)? {
+    let Rendering {
+        text, after_word, ..
+    } = rendering;
+    if !after_word || !canonical(&text, class, work)? {
+        return refuse(text, work, discard_text);
+    }
+    work(text.len() as u64 + 1)?;
+    if token::keyword(&text).is_some() {
+        return refuse(text, work, discard_text);
+    }
+    Ok(Some(text))
+}
+
+fn refuse<E>(
+    text: String,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+    discard_text: &mut impl FnMut(String) -> Result<(), E>,
+) -> Result<Option<String>, E> {
+    work(1)?;
+    discard_text(text)?;
+    Ok(None)
+}
+
+fn all_digits<E>(piece: &str, work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {
+    for byte in piece.bytes() {
         work(1)?;
-        discard_output(rendered)?;
-        return Ok(None);
+        if !byte.is_ascii_digit() {
+            return Ok(false);
+        }
     }
-    work(rendered.len() as u64 + 1)?;
-    if token::keyword(&rendered).is_some() {
+    Ok(true)
+}
+
+fn render_words<E>(
+    piece: &str,
+    class: NameClass,
+    rendering: &mut Rendering,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+    append: &mut impl FnMut(&mut String, &mut u64, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    let bytes = piece.as_bytes();
+    let mut start = 0;
+    for index in 1..bytes.len() {
+        work(2)?;
+        let previous = bytes[index - 1];
+        let current = bytes[index];
         work(1)?;
-        discard_output(rendered)?;
-        return Ok(None);
+        let next_lower = bytes.get(index + 1).is_some_and(u8::is_ascii_lowercase);
+        let lower_to_upper = previous.is_ascii_lowercase() && current.is_ascii_uppercase();
+        let acronym_to_word = previous.is_ascii_uppercase()
+            && current.is_ascii_uppercase()
+            && next_lower
+            && index - start > 1;
+        if lower_to_upper || acronym_to_word {
+            render_word(&piece[start..index], class, rendering, work, append)?;
+            start = index;
+        }
     }
-    Ok(Some(rendered))
+    render_word(&piece[start..], class, rendering, work, append)
 }
 
 fn render_word<E>(
     word: &str,
     class: NameClass,
-    after_word: bool,
-    rendered: &mut String,
-    capacity: &mut u64,
+    rendering: &mut Rendering,
     work: &mut impl FnMut(u64) -> Result<(), E>,
     append: &mut impl FnMut(&mut String, &mut u64, &str) -> Result<(), E>,
 ) -> Result<(), E> {
-    if after_word && class != NameClass::UpperCamel {
-        append(rendered, capacity, "_")?;
+    if rendering.after_word && class != NameClass::UpperCamel {
+        append(&mut rendering.text, &mut rendering.capacity, "_")?;
     }
-    for index in 0..word.len() {
+    for (index, &byte) in word.as_bytes().iter().enumerate() {
         work(1)?;
-        let byte = word.as_bytes()[index];
         let letter = if index == 0 && class == NameClass::UpperCamel {
             byte.to_ascii_uppercase()
         } else {
@@ -259,11 +257,12 @@ fn render_word<E>(
         };
         let bytes = [letter];
         append(
-            rendered,
-            capacity,
+            &mut rendering.text,
+            &mut rendering.capacity,
             std::str::from_utf8(&bytes).expect("an ASCII name byte"),
         )?;
     }
+    rendering.after_word = true;
     Ok(())
 }
 
