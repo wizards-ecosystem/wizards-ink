@@ -588,8 +588,15 @@ impl<'budget> Checker<'budget, '_> {
         let body = *body;
         let site = Site::new(module, self.ast(module).expr(expr).span);
         let owner = match self.workspace.site_stack_top(work.state.loops) {
-            Some(of) => TaskOwner::SpawnMany { site, of },
-            None => TaskOwner::Spawn(site),
+            Some(of) => TaskOwner::SpawnMany {
+                site,
+                of,
+                context: work.state.call_context,
+            },
+            None => TaskOwner::Spawn {
+                site,
+                context: work.state.call_context,
+            },
         };
         let env = self.closure_env(module, thunk, work.env)?;
         let suspensions = work.state.suspensions;

@@ -225,7 +225,7 @@ impl Workspace<'_> {
         wide: Activation,
         narrow: Activation,
     ) -> Result<bool, CompilerError> {
-        if wide.owner != narrow.owner || wide.innermost_loop != narrow.innermost_loop {
+        if !wide.owner.same_role(narrow.owner) || wide.innermost_loop != narrow.innermost_loop {
             return Ok(false);
         }
         if wide.type_args.len != narrow.type_args.len {

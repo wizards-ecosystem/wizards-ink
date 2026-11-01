@@ -38,7 +38,7 @@ impl fmt::Display for TaskOwnerName<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.owner {
             TaskOwner::Scope(_) => formatter.write_str("the scope body"),
-            TaskOwner::Spawn(site) => write!(
+            TaskOwner::Spawn { site, .. } => write!(
                 formatter,
                 "spawn `{}`",
                 SiteName {

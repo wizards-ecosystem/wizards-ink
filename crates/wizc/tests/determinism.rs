@@ -1585,6 +1585,47 @@ fn main() uses io {
 }
 
 #[test]
+fn one_spawn_site_on_two_call_paths_is_two_owners() {
+    let rejected = r#"
+fn start(c: Channel<Int>) {
+    scope {
+        let _ = spawn c.send(1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let t1 = spawn start(a)
+        let t2 = spawn start(a)
+        t1.join()
+        t2.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn start(c: Channel<Int>) {
+    scope {
+        let _ = spawn c.send(1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let t1 = spawn start(a)
+        let t2 = spawn start(b)
+        t1.join()
+        t2.join()
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

@@ -67,11 +67,41 @@ impl Site {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+// ADR-0088 counts by task, so one spawn site reached by two call paths is two owners.
+#[derive(Clone, Copy, Debug)]
 enum TaskOwner {
     Scope(Site),
-    Spawn(Site),
-    SpawnMany { site: Site, of: Site },
+    Spawn {
+        site: Site,
+        context: ContextId,
+    },
+    SpawnMany {
+        site: Site,
+        of: Site,
+        context: ContextId,
+    },
+}
+
+impl TaskOwner {
+    fn same_role(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Scope(left), Self::Scope(right)) => left == right,
+            (Self::Spawn { site: left, .. }, Self::Spawn { site: right, .. }) => left == right,
+            (
+                Self::SpawnMany {
+                    site: left,
+                    of: left_of,
+                    ..
+                },
+                Self::SpawnMany {
+                    site: right,
+                    of: right_of,
+                    ..
+                },
+            ) => left == right && left_of == right_of,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

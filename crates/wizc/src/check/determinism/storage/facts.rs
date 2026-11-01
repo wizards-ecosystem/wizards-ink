@@ -7,8 +7,8 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
 use super::{
-    CanonicalCandidates, ChannelFact, ChannelId, ChannelRole, DriverFact, RetirementFact, Segment,
-    UnknownFact, UnknownKind, ValueId, Workspace,
+    CanonicalCandidates, ChannelFact, ChannelId, ChannelRole, ContextId, DriverFact,
+    RetirementFact, Segment, UnknownFact, UnknownKind, ValueId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -262,9 +262,11 @@ impl Workspace<'_> {
                 )?;
             }
             candidates.sort_by(budget, |left, right| {
-                owner_cmp(budget, left.owner, right.owner)
+                self.owner_cmp(budget, left.owner, right.owner)
             })?;
-            candidates.dedup_by(budget, |left, right| Ok(left.owner == right.owner))?;
+            candidates.dedup_by(budget, |left, right| {
+                Ok(self.owner_cmp(budget, left.owner, right.owner)? == Ordering::Equal)
+            })?;
             candidates.retirement_work(budget)
         })();
         let retirement = match result {
@@ -384,19 +386,33 @@ impl Workspace<'_> {
     ) -> Result<Ordering, CompilerError> {
         match self.channel_cmp(budget, left.channel, right.channel)? {
             Ordering::Equal => match left.role.cmp(&right.role) {
-                Ordering::Equal => owner_cmp(budget, left.owner, right.owner),
+                Ordering::Equal => self.owner_cmp(budget, left.owner, right.owner),
                 ordering => Ok(ordering),
             },
             ordering => Ok(ordering),
         }
     }
+
+    fn owner_cmp(
+        &self,
+        budget: &dyn Budget,
+        left: TaskOwner,
+        right: TaskOwner,
+    ) -> Result<Ordering, CompilerError> {
+        budget.work(1)?;
+        let (left_rank, left_site, left_of, left_context) = owner_key(left);
+        let (right_rank, right_site, right_of, right_context) = owner_key(right);
+        match (left_rank, left_site, left_of).cmp(&(right_rank, right_site, right_of)) {
+            Ordering::Equal => self.context_cmp(budget, left_context, right_context),
+            ordering => Ok(ordering),
+        }
+    }
 }
 
-fn owner_cmp(
-    budget: &dyn Budget,
-    left: TaskOwner,
-    right: TaskOwner,
-) -> Result<Ordering, CompilerError> {
-    budget.work(1)?;
-    Ok(left.cmp(&right))
+fn owner_key(owner: TaskOwner) -> (u8, Site, Option<Site>, ContextId) {
+    match owner {
+        TaskOwner::Scope(site) => (0, site, None, None),
+        TaskOwner::Spawn { site, context } => (1, site, None, context),
+        TaskOwner::SpawnMany { site, of, context } => (2, site, Some(of), context),
+    }
 }
