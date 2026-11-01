@@ -210,6 +210,50 @@ fn the_closed_syntax_teaches_its_replacement() {
 }
 
 #[test]
+fn a_refused_construct_after_pub_is_named_for_its_own_word() {
+    for (source, code, word) in [
+        (
+            "pub trait Foo {}
+fn main() {}
+",
+            "no-user-traits",
+            "trait",
+        ),
+        (
+            "pub impl Foo {}
+fn main() {}
+",
+            "no-user-traits",
+            "impl",
+        ),
+        (
+            "pub do {}
+fn main() {}
+",
+            "no-do-while",
+            "`do",
+        ),
+        (
+            "pub query fn f() {}
+fn main() {}
+",
+            "reserved-word",
+            "`query`",
+        ),
+    ] {
+        let lexed = lex(source);
+        let parsed = parse(source, &lexed);
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
+        let [diagnostic] = parsed.diagnostics.as_slice() else {
+            panic!("{source:?}: {:?}", parsed.diagnostics);
+        };
+        assert_eq!(diagnostic.code, code, "{source:?}");
+        assert!(diagnostic.message.contains(word), "{}", diagnostic.message);
+        assert_eq!(diagnostic.span.start, 4, "{source:?}");
+    }
+}
+
+#[test]
 fn opaque_in_a_name_position_is_an_ordinary_keyword_name_error() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/syntax-errors/type-syntax/opaque_is_a_keyword_not_a_name-01.wzi"

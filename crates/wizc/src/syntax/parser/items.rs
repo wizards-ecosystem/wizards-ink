@@ -196,9 +196,19 @@ impl Parser<'_, '_, '_> {
             T::Conform => self.conform_item()?,
             // A reserved word here names a whole construct Wizzy does not have, so the whole construct is refused.
             T::Reserved => {
+                let visibility = if after_pub == 1 {
+                    let mark = self.open()?;
+                    self.advance()?;
+                    Some(mark)
+                } else {
+                    None
+                };
                 let diagnostic = self.reserved_diagnostic()?;
                 self.push_diagnostic(diagnostic)?;
-                let mark = self.open()?;
+                let mark = match visibility {
+                    Some(mark) => mark,
+                    None => self.open()?,
+                };
                 self.advance()?;
                 while !self.at(T::Newline)? && !self.at(T::LBrace)? && !self.at_eof()? {
                     self.advance()?;
