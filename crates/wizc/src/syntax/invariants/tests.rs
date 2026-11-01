@@ -163,6 +163,28 @@ fn live_multiline_holes_and_nested_strings_keep_real_delimiters() {
 }
 
 #[test]
+fn rejected_markers_stranded_after_trivia_do_not_widen_the_module() {
+    for (source, end) in [
+        ("\"{\"a\"\"\"\n ", 8),
+        ("requires{\"\"\"{ ", 13),
+        ("unsafe\"\"{\"{\"\" ", 13),
+    ] {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+        let root = parsed.tree.root;
+        assert_eq!(parsed.tree.node(root).span, Span::new(0, end));
+        let mut widened = parsed.tree.clone();
+        widened.nodes[root.0 as usize].span.end = source.len() as u32;
+        let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
+            Ok(tree(source, &lexed, &parsed.tree, meter)?
+                && !tree(source, &lexed, &widened, meter)?)
+        });
+        assert!(result.unwrap(), "{source:?}");
+    }
+}
+
+#[test]
 fn source_and_recovered_trees_retain_exact_tokens_and_significant_spans() {
     for source in ["", "  \n", "\"界 {1 + @}\"", VALID, RECOVERED] {
         let lexed = crate::syntax::lex(source).unwrap();

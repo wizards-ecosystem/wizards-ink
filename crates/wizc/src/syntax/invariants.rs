@@ -56,6 +56,7 @@ pub(crate) fn tree(
             stack.pop();
             if let Some(parent) = stack.last_mut()
                 && let Some(extent) = extent
+                && !extent.is_empty()
             {
                 extend(&mut parent.significant, extent);
             }
