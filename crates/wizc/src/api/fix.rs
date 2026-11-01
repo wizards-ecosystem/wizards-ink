@@ -1,6 +1,8 @@
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::materialize::{Budget, retire_owned_text, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, EditSelection, apply_selected_with_request};
+
+use crate::project::ModuleData;
 
 use super::Session;
 
@@ -18,26 +20,10 @@ impl Session {
         index: usize,
     ) -> Result<MachineFixSource, CompilerError> {
         request.poll()?;
-        let module = self
-            .modules
-            .get(index)
-            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
         let mut edits = EditSelection::default();
-        let frontend_count = module
-            .visit_frontend_diagnostics_with_budget(request.control(), |diagnostic| {
-                collect_machine_edits(request, &mut edits, diagnostic)
-            })?;
-        if frontend_count == 0 {
-            let table = self
-                .checked
-                .module_tables()
-                .get(index)
-                .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-            for diagnostic in &table.diagnostics {
-                request.work(1)?;
-                collect_machine_edits(request, &mut edits, diagnostic)?;
-            }
-        }
+        let module = self.visit_fixable_diagnostics(request, index, |diagnostic| {
+            collect_machine_edits(request, &mut edits, diagnostic)
+        })?;
         if edits.is_empty() {
             request.poll()?;
             return Ok(MachineFixSource::None);
@@ -46,8 +32,7 @@ impl Session {
             return Ok(MachineFixSource::Overlapping);
         };
         if text_eq(request.control(), &source, &module.source)? {
-            charge_owned_text_retirement(request.control(), &source)?;
-            drop(source);
+            retire_owned_text(request.control(), source)?;
             Ok(MachineFixSource::None)
         } else {
             Ok(MachineFixSource::Changed(source))
@@ -60,15 +45,26 @@ impl Session {
         index: usize,
     ) -> Result<bool, CompilerError> {
         request.poll()?;
+        let mut found_fix = false;
+        self.visit_fixable_diagnostics(request, index, |diagnostic| {
+            inspect_machine_edits(request.control(), diagnostic, &mut found_fix)
+        })?;
+        request.poll()?;
+        Ok(found_fix)
+    }
+
+    fn visit_fixable_diagnostics<'session>(
+        &'session self,
+        request: &CompilerRequest,
+        index: usize,
+        mut visit: impl FnMut(&'session Diagnostic) -> Result<(), CompilerError>,
+    ) -> Result<&'session ModuleData, CompilerError> {
         let module = self
             .modules
             .get(index)
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-        let mut found_fix = false;
-        let frontend_count = module
-            .visit_frontend_diagnostics_with_budget(request.control(), |diagnostic| {
-                inspect_machine_edits(request.control(), diagnostic, &mut found_fix)
-            })?;
+        let frontend_count =
+            module.visit_frontend_diagnostics_with_budget(request.control(), &mut visit)?;
         if frontend_count == 0 {
             let table = self
                 .checked
@@ -77,11 +73,10 @@ impl Session {
                 .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
             for diagnostic in &table.diagnostics {
                 request.work(1)?;
-                inspect_machine_edits(request.control(), diagnostic, &mut found_fix)?;
+                visit(diagnostic)?;
             }
         }
-        request.poll()?;
-        Ok(found_fix)
+        Ok(module)
     }
 }
 
@@ -101,14 +96,6 @@ fn collect_machine_edits<'edits>(
         }
     }
     request.poll()
-}
-
-fn charge_owned_text_retirement(budget: &dyn Budget, text: &str) -> Result<(), CompilerError> {
-    if text.is_empty() {
-        Ok(())
-    } else {
-        budget.work(1)
-    }
 }
 
 fn inspect_machine_edits(

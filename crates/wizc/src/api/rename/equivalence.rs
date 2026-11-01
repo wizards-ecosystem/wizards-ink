@@ -3,6 +3,7 @@ use std::hash::Hash;
 use std::path::Path;
 
 use crate::api::load::CandidateModule;
+use crate::api::retirement::charge_collection_retirement_walk;
 use crate::api::{ProgramView, Session};
 use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
@@ -18,7 +19,7 @@ use crate::diagnostics::{Severity, TextEdit};
 use crate::project;
 
 use super::edits::apply_edits;
-use super::retirement::{charge_collection_retirement_walk, push_slot};
+use super::retirement::push_slot;
 use super::{
     Bucket, FileRename, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, RenameError, failure,
     failure_owned,

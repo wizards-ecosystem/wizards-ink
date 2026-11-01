@@ -690,14 +690,6 @@ fn push_node<T>(
     push_prepaid(budget, values, capacity, value)
 }
 
-fn retire_hash_set_structure(
-    budget: &dyn Budget,
-    capacity: u64,
-    length: usize,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
-}
-
 #[cfg(test)]
 mod tests;
 

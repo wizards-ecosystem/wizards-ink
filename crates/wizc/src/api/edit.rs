@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::check::Checked;
-use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::materialize::{Budget, text_eq, u64_len};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{ModuleFile, Program};
 use crate::project::{self, ModuleData};
@@ -238,7 +238,7 @@ impl Session {
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
         request.nodes(1)?;
         request.work(1)?;
-        let indices = super::positions::module_indices(
+        let indices = super::positions::ProgramIndices::new(
             request.control(),
             &modules,
             &self.indices.values,
@@ -343,15 +343,14 @@ fn add_retained_input_usage(
         usage.module_occurrences = usage
             .module_occurrences
             .checked_add(1)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+            .ok_or_else(|| request.control().overflow_error())?;
         for text in [&module.name, &module.path, &module.source] {
             request.work(1)?;
-            let bytes = u64::try_from(text.len())
-                .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+            let bytes = u64_len(request.control(), text.len())?;
             usage.text_bytes = usage
                 .text_bytes
                 .checked_add(bytes)
-                .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+                .ok_or_else(|| request.control().overflow_error())?;
         }
     }
     Ok(())
@@ -443,8 +442,8 @@ fn module_vec_retirement_work(
 ) -> Result<u64, CompilerError> {
     request.work(1)?;
     let mut work = 1;
-    for module in modules {
-        work = add_work(request, work, module_retirement_work(request, module)?)?;
+    for _ in modules {
+        work = add_work(request, work, module_retirement_work(request)?)?;
     }
     Ok(work)
 }
@@ -480,12 +479,9 @@ fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerErro
     Ok(1)
 }
 
-fn module_retirement_work(
-    request: &CompilerRequest,
-    _module: &ModuleData,
-) -> Result<u64, CompilerError> {
-    request.work(9)?;
-    Ok(9)
+fn module_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(project::MODULE_DATA_RETIREMENT_WORK)?;
+    Ok(project::MODULE_DATA_RETIREMENT_WORK)
 }
 
 /// An active owner and an optional spare one, each one scalar.

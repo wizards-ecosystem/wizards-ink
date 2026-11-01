@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::RootDatabase;
 use crate::compiler_control::materialize::{
-    Budget, finish_owned, retire_collection, retire_owned_text, text_eq,
+    Budget, finish_owned, next_len, retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
@@ -39,11 +39,7 @@ impl DatabaseModules {
         origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
         let meter = request.control();
-        let required = self
-            .files
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| meter.stop_error(meter.budget_error()))?;
+        let required = next_len(meter, self.files.len())?;
         request.reserve_vec(&mut self.files, &mut self.capacity, required)?;
         meter.charge_work(1)?;
         let db = self.db.database();
@@ -428,7 +424,7 @@ impl Session {
         meter.charge_storage(2 * LOGICAL_NODE_BYTES + LOGICAL_SLOT_BYTES)?;
         meter.charge_work(2)?;
         request.poll()?;
-        let indices = positions::module_indices(request.control(), &modules, &[], &checked)?;
+        let indices = positions::ProgramIndices::new(request.control(), &modules, &[], &checked)?;
         Ok(Self {
             modules,
             checked,

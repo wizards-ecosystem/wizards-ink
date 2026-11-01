@@ -255,7 +255,10 @@ fn member_access_owners_have_exact_and_abnormal_boundaries() {
         .unwrap();
     let qualifier = access.qualifier.as_ref().unwrap();
     assert_eq!(qualifier.name, "item");
-    assert_eq!(qualifier.module.as_deref(), Some("module"));
+    assert_eq!(
+        qualifier.module.as_ref().map(|(module, _)| module.as_str()),
+        Some("module")
+    );
     let construction = recoverable.usage();
     let result: Result<(), CompilerError> = finish_member_access(
         recoverable.control(),

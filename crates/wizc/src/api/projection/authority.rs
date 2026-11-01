@@ -19,6 +19,8 @@ pub(super) enum ManifestKind {
     Tests,
 }
 
+const INCOMPLETE_SUMMARY: &str = "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here";
+
 impl Projection<'_, '_> {
     pub(super) fn authority_unsoundness(&self) -> Result<Option<String>, CompilerError> {
         let meter = self.meter();
@@ -67,14 +69,14 @@ impl Projection<'_, '_> {
                     .get(index)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 if found.unknown {
-                    return copy_owned_text(meter, "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here").map(Some);
+                    return copy_owned_text(meter, INCOMPLETE_SUMMARY).map(Some);
                 }
             }
         }
         for found in &self.view.checked.effects.tests {
             meter.work(1)?;
             if found.unknown {
-                return copy_owned_text(meter, "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here").map(Some);
+                return copy_owned_text(meter, INCOMPLETE_SUMMARY).map(Some);
             }
         }
         Ok(None)
@@ -229,9 +231,7 @@ impl Projection<'_, '_> {
                 forwards,
                 cleanup_forwards,
                 row: _,
-            } = self.function_facts(FnId(
-                u32::try_from(index).map_err(|_| meter.overflow_error())?,
-            ))?;
+            } = self.function_facts(id)?;
             retire_aggregate_owner(meter)?;
             admit_aggregate_owner(meter)?;
             let row = FnEffects {

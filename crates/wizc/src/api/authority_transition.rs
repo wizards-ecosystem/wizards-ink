@@ -2,8 +2,8 @@ use crate::ast;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::{FnId, Ty};
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, admit_collection_growth, copy_owned_text, push_prepaid,
-    reserve_vec, text_eq, u64_len,
+    Budget, admit_aggregate_owner, admit_collection_growth, copy_owned_text, next_len,
+    push_prepaid, reserve_vec, text_eq, u64_len,
 };
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerRequest,
@@ -459,7 +459,7 @@ fn selected_declaration(
     let mut selected = None;
     for (index, info) in view.checked.world.fns.iter().enumerate() {
         meter.work(1)?;
-        if info.module.0 as usize != module + crate::check::world::STD_MODULES
+        if info.module != super::module_id(module)
             || info.conformance.is_some()
             || !matches!(info.site, ast::ItemId::Item(_))
             || offset < info.name_span.start
@@ -743,8 +743,7 @@ fn nominal_authorities(
             continue;
         }
         let owner = effects.declaration_owner(id).map(|(module, _)| module);
-        let owner_index = owner
-            .and_then(|module| (module.0 as usize).checked_sub(crate::check::world::STD_MODULES));
+        let owner_index = owner.and_then(|module| view.index_of_module(module));
         let module = owner.map_or("std", |module| {
             view.checked.world.module(module).name.as_str()
         });
@@ -832,10 +831,7 @@ fn push_value<T>(
     value: T,
 ) -> Result<(), CompilerError> {
     let meter = request.control();
-    let needed = output
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| meter.overflow_error())?;
+    let needed = next_len(meter, output.len())?;
     admit_collection_growth(meter, *capacity, needed)?;
     reserve_vec(meter, output, capacity, needed)?;
     meter.admit_retirement(1)?;

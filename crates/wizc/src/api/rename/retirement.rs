@@ -46,14 +46,6 @@ pub(super) fn push_slot<T>(
     budget.poll()
 }
 
-pub(super) fn charge_collection_retirement_walk(
-    budget: &dyn Budget,
-    capacity: u64,
-    length: usize,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
-}
-
 pub(super) fn retire_occurrences(
     budget: &dyn Budget,
     occurrences: &Occurrences,

@@ -1,8 +1,15 @@
 pub(super) use crate::diagnostics::PositionColumns as Columns;
 
-use crate::compiler_control::materialize::{Budget, admit_aggregate_owner, retire_aggregate_owner};
+use std::sync::Arc;
+
+use crate::check::Checked;
+use crate::compiler_control::materialize::{
+    Budget, admit_aggregate_owner, admit_collection_growth, push_prepared, reserve_vec,
+    retire_aggregate_owner, retire_collection, retire_text, text_eq, u64_len,
+};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{SourceIndex, SourcePosition};
+use crate::project::{self, ModuleData};
 use crate::span::Span;
 
 use super::At;
@@ -175,7 +182,6 @@ impl Ranges {
         spans: impl ExactSizeIterator<Item = Span>,
         length: u32,
     ) -> Result<Self, CompilerError> {
-        use crate::compiler_control::materialize::{admit_collection_growth, reserve_vec, u64_len};
         admit_aggregate_owner(budget)?;
         let mut values = Vec::new();
         let mut capacity = 0;
@@ -205,7 +211,6 @@ impl Ranges {
     }
 
     fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        use crate::compiler_control::materialize::retire_collection;
         retire_aggregate_owner(budget)?;
         retire_collection(
             budget,
@@ -218,7 +223,7 @@ impl Ranges {
 
 #[derive(Debug)]
 pub(super) struct ModuleIndex {
-    pub(super) module: crate::project::ModuleData,
+    pub(super) module: ModuleData,
     pub(super) file: String,
     pub(super) positions: Index,
     pub(super) expressions: Ranges,
@@ -226,12 +231,43 @@ pub(super) struct ModuleIndex {
 }
 
 impl ModuleIndex {
+    fn new(budget: &dyn Budget, module: &ModuleData) -> Result<Self, CompilerError> {
+        budget.admit_retirement(9)?;
+        let owned = module.copy_with_meter(budget)?;
+        let file = project::file_key_with_budget(budget, &module.path)?;
+        let positions = Index::new(budget, &module.source)?;
+        // Derived source has no position in the file, so nothing indexes it.
+        let ast = module.ast();
+        let placed = |span: Span| match &ast.derived {
+            Some(derived) if span.start >= derived.text.start => Span::new(0, 0),
+            _ => span,
+        };
+        let expressions = Ranges::new(
+            budget,
+            ast.exprs.iter().map(|expr| placed(expr.span)),
+            u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
+        )?;
+        let patterns = Ranges::new(
+            budget,
+            ast.pats.iter().map(|pat| placed(pat.span)),
+            u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
+        )?;
+        admit_aggregate_owner(budget)?;
+        budget.admit_retirement(2)?;
+        Ok(Self {
+            module: owned,
+            file,
+            positions,
+            expressions,
+            patterns,
+        })
+    }
+
     pub(super) fn validate_file(
         &self,
         budget: &dyn Budget,
-        module: &crate::project::ModuleData,
+        module: &ModuleData,
     ) -> Result<(), CompilerError> {
-        use crate::compiler_control::materialize::text_eq;
         if text_eq(budget, &self.module.path, &module.path)?
             && text_eq(budget, &self.module.name, &module.name)?
             && self.module.is_standard() == module.is_standard()
@@ -245,7 +281,7 @@ impl ModuleIndex {
     pub(super) fn validate(
         &self,
         budget: &dyn Budget,
-        module: &crate::project::ModuleData,
+        module: &ModuleData,
     ) -> Result<(), CompilerError> {
         if self.matches(budget, module)? {
             Ok(())
@@ -255,7 +291,6 @@ impl ModuleIndex {
     }
 
     pub(super) fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        use crate::compiler_control::materialize::retire_text;
         budget.work(9)?;
         retire_aggregate_owner(budget)?;
         retire_text(budget, &self.file)?;
@@ -264,13 +299,7 @@ impl ModuleIndex {
         self.patterns.retire(budget)
     }
 
-    fn matches(
-        &self,
-        budget: &dyn Budget,
-        module: &crate::project::ModuleData,
-    ) -> Result<bool, CompilerError> {
-        use crate::compiler_control::materialize::text_eq;
-        use std::sync::Arc;
+    fn matches(&self, budget: &dyn Budget, module: &ModuleData) -> Result<bool, CompilerError> {
         budget.work(4)?;
         Ok(Arc::ptr_eq(&self.module.lowered, &module.lowered)
             && Arc::ptr_eq(&self.module.lexed, &module.lexed)
@@ -284,16 +313,50 @@ impl ModuleIndex {
 
 #[derive(Debug)]
 pub(super) struct ProgramIndices {
-    pub(super) values: Vec<std::sync::Arc<ModuleIndex>>,
-    checked: std::sync::Weak<crate::check::Checked>,
+    pub(super) values: Vec<Arc<ModuleIndex>>,
+    checked: std::sync::Weak<Checked>,
 }
 
 impl ProgramIndices {
+    pub(super) fn new(
+        budget: &dyn Budget,
+        modules: &[ModuleData],
+        previous: &[Arc<ModuleIndex>],
+        checked: &Arc<Checked>,
+    ) -> Result<Self, CompilerError> {
+        admit_aggregate_owner(budget)?;
+        if !modules.is_empty() {
+            budget.admit_retirement(1)?;
+        }
+        let mut indices = Vec::new();
+        let mut capacity = 0;
+        reserve_vec(budget, &mut indices, &mut capacity, modules.len())?;
+        for (index, module) in modules.iter().enumerate() {
+            let reused = match previous.get(index) {
+                Some(old) => old.matches(budget, module)?,
+                None => false,
+            };
+            let prepared = if reused {
+                budget.admit_retirement(2)?;
+                Arc::clone(&previous[index])
+            } else {
+                Arc::new(ModuleIndex::new(budget, module)?)
+            };
+            push_prepared(budget, &mut indices, &mut capacity, prepared)?;
+        }
+        budget.poll()?;
+        budget.admit_retirement(2)?;
+        Ok(Self {
+            values: indices,
+            checked: Arc::downgrade(checked),
+        })
+    }
+
     pub(super) fn validate_snapshot(
         &self,
         budget: &dyn Budget,
-        modules: &[crate::project::ModuleData],
-        checked: &crate::check::Checked,
+        modules: &[ModuleData],
+        checked: &Checked,
     ) -> Result<(), CompilerError> {
         self.validate(budget, checked)?;
         budget.work(1)?;
@@ -310,7 +373,7 @@ impl ProgramIndices {
     pub(super) fn validate(
         &self,
         budget: &dyn Budget,
-        checked: &crate::check::Checked,
+        checked: &Checked,
     ) -> Result<(), CompilerError> {
         budget.work(1)?;
         if std::ptr::eq(self.checked.as_ptr(), checked) {
@@ -320,7 +383,6 @@ impl ProgramIndices {
         }
     }
     pub(super) fn prepare_retirement(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        use crate::compiler_control::materialize::retire_collection;
         budget.work(3)?;
         retire_collection(
             budget,
@@ -333,7 +395,7 @@ impl ProgramIndices {
         )
     }
 
-    pub(super) fn get(&self, index: usize) -> Option<&std::sync::Arc<ModuleIndex>> {
+    pub(super) fn get(&self, index: usize) -> Option<&Arc<ModuleIndex>> {
         self.values.get(index)
     }
 }
@@ -359,70 +421,6 @@ pub(super) fn snapshot_text_eq(
         }
     }
     Ok(true)
-}
-
-pub(super) fn module_indices(
-    budget: &dyn Budget,
-    modules: &[crate::project::ModuleData],
-    previous: &[std::sync::Arc<ModuleIndex>],
-    checked: &std::sync::Arc<crate::check::Checked>,
-) -> Result<ProgramIndices, CompilerError> {
-    use crate::compiler_control::materialize::{push_prepared, reserve_vec};
-    use std::sync::Arc;
-    admit_aggregate_owner(budget)?;
-    if !modules.is_empty() {
-        budget.admit_retirement(1)?;
-    }
-    let mut indices = Vec::new();
-    let mut capacity = 0;
-    reserve_vec(budget, &mut indices, &mut capacity, modules.len())?;
-    for (index, module) in modules.iter().enumerate() {
-        let reused = match previous.get(index) {
-            Some(old) => old.matches(budget, module)?,
-            None => false,
-        };
-        let prepared = if reused {
-            budget.admit_retirement(2)?;
-            Arc::clone(&previous[index])
-        } else {
-            budget.admit_retirement(9)?;
-            let owned = module.copy_with_meter(budget)?;
-            let file = crate::project::file_key_with_budget(budget, &module.path)?;
-            let positions = Index::new(budget, &module.source)?;
-            // Derived source has no position in the file, so nothing indexes it.
-            let ast = module.ast();
-            let placed = |span: Span| match &ast.derived {
-                Some(derived) if span.start >= derived.text.start => Span::new(0, 0),
-                _ => span,
-            };
-            let expressions = Ranges::new(
-                budget,
-                ast.exprs.iter().map(|expr| placed(expr.span)),
-                u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
-            )?;
-            let patterns = Ranges::new(
-                budget,
-                ast.pats.iter().map(|pat| placed(pat.span)),
-                u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
-            )?;
-            admit_aggregate_owner(budget)?;
-            budget.admit_retirement(2)?;
-            Arc::new(ModuleIndex {
-                module: owned,
-                file,
-                positions,
-                expressions,
-                patterns,
-            })
-        };
-        push_prepared(budget, &mut indices, &mut capacity, prepared)?;
-    }
-    budget.poll()?;
-    budget.admit_retirement(2)?;
-    Ok(ProgramIndices {
-        values: indices,
-        checked: std::sync::Arc::downgrade(checked),
-    })
 }
 
 fn at(position: SourcePosition) -> At {

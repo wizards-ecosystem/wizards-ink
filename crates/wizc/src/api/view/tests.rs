@@ -118,9 +118,13 @@ fn indexed_diagnostics_preserve_payloads_and_omit_exact_index_rebuild_cost() {
     let (modules, checked) = program();
     let checked = Arc::new(checked);
     let preparation = CompilerRequest::new(CompilerProfile::default());
-    let indices =
-        super::super::positions::module_indices(preparation.control(), &modules, &[], &checked)
-            .unwrap();
+    let indices = super::super::positions::ProgramIndices::new(
+        preparation.control(),
+        &modules,
+        &[],
+        &checked,
+    )
+    .unwrap();
     let indexed = ProgramView::indexed(&modules, &checked, &indices);
     let measured = CompilerRequest::new(CompilerProfile::default());
     let expected = indexed.diagnostics_with_request(&measured).unwrap();

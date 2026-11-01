@@ -3,6 +3,7 @@ use std::hash::Hash;
 
 use crate::api::member_access::{MapPlaceProjection, MemberQualifier};
 use crate::api::retirement::retire_symbol;
+use crate::api::retirement::retire_text_collection;
 use crate::api::{Symbol, SymbolKind, module_id};
 use crate::ast::{self, ExprId};
 use crate::check::traits::TraitSet;
@@ -11,8 +12,8 @@ use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::check::{IndexKind, index_projection_in};
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner,
-    admit_collection_growth, copy_owned_text, finish_collection, push_prepaid, reserve_set,
-    retire_collection, retire_text, text_eq, u64_len,
+    admit_collection_growth, copy_owned_text, finish_collection, next_len, push_prepaid,
+    reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
@@ -20,7 +21,7 @@ use super::symbols::VariantMatch;
 use super::symbols::{
     dedup_symbols, prefer_variants, sort_symbols, symbol_hash_bytes, symbol_key_bytes,
 };
-use super::texts::{copy_selected_texts, insert_text, retire_text_collection};
+use super::texts::{copy_selected_texts, insert_text};
 use super::{
     DotReceiver, Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty,
     finish_scalar_buffer, instantiate_owned_ty, pop_slot, push_slot, retire_scalar_collection,
@@ -301,10 +302,10 @@ impl Projection<'_, '_> {
                     }
                 }
             }
-            Some(alias) => {
+            Some((alias, alias_at)) => {
                 let module = world.module(current);
                 meter.lookup(u64_len(meter, alias.len())?)?;
-                if self.visible_binding(index, alias, qualifier.module_at)?
+                if self.visible_binding(index, alias, *alias_at)?
                     || module.values.contains_key(alias)
                 {
                     return Ok(output);
@@ -799,10 +800,7 @@ fn unique_members<K: Eq + Hash>(
                 retire_symbol(budget, &symbol)?;
                 return Ok(());
             }
-            let required = seen
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
+            let required = next_len(budget, seen.len())?;
             admit_collection_growth(budget, seen_capacity, required)?;
             budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
             reserve_set(budget, &mut seen, &mut seen_capacity, required)?;

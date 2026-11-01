@@ -1,3 +1,4 @@
+use crate::api::retirement::retire_text_collection;
 use crate::api::{CallableFacts, CaptureOrigin, module_id};
 use crate::ast;
 use crate::check::types::{FnId, Row, Ty};
@@ -8,7 +9,7 @@ use crate::compiler_control::materialize::{
     u64_len,
 };
 
-use super::texts::{add_len, copy_selected_texts, copy_sorted_texts, retire_text_collection};
+use super::texts::{add_len, copy_selected_texts, copy_sorted_texts};
 use super::{Projection, push_node};
 
 impl Projection<'_, '_> {

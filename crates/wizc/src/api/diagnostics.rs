@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, admit_collection_growth, reserve_map, reserve_vec, retire_collection,
-    retire_owned_text, text_eq,
+    Budget, RetirementPermit, admit_collection_growth, next_len, reserve_map, reserve_vec,
+    retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Diagnostic;
@@ -50,22 +50,14 @@ impl Diagnostics {
                 }
             }
         }
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
+        let required = next_len(budget, self.values.len())?;
         admit_collection_growth(budget, self.value_capacity, required)?;
         reserve_vec(budget, &mut self.values, &mut self.value_capacity, required)?;
         admit_collection_growth(budget, self.file_capacity, required)?;
         reserve_vec(budget, &mut self.files, &mut self.file_capacity, required)?;
         budget.lookup(8)?;
         if !self.buckets.contains_key(&hash) {
-            let required = self
-                .buckets
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
+            let required = next_len(budget, self.buckets.len())?;
             admit_collection_growth(budget, self.bucket_capacity, required)?;
             reserve_map(
                 budget,
@@ -83,11 +75,7 @@ impl Diagnostics {
             .buckets
             .get_mut(&hash)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let required = bucket
-            .indices
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
+        let required = next_len(budget, bucket.indices.len())?;
         admit_collection_growth(budget, bucket.capacity, required)?;
         reserve_vec(budget, &mut bucket.indices, &mut bucket.capacity, required)?;
         let index = self.values.len();

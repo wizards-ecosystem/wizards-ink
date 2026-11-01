@@ -8,7 +8,7 @@ use crate::check::types::{EnumId, FnId, ModuleId, Ty, TypeNames, WithParams};
 use crate::check::world::{FnInfo, RequirementNames, TypeDef, ValueDef};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    append_owned_text, copy_owned_text, format_owned_text, push_prepaid, reserve_set,
+    append_owned_text, copy_owned_text, format_owned_text, next_len, push_prepaid, reserve_set,
     retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -449,10 +449,7 @@ pub(super) fn dedup_symbols(
                 retire_symbol(budget, &symbol)?;
                 return Ok(());
             }
-            let required = seen
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
+            let required = next_len(budget, seen.len())?;
             admit_collection_growth(budget, seen_capacity, required)?;
             budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
             reserve_set(budget, &mut seen, &mut seen_capacity, required)?;
@@ -519,10 +516,7 @@ pub(super) fn prefer_variants(
             retire_text(budget, &key)?;
             continue;
         }
-        let required = variant_names
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
+        let required = next_len(budget, variant_names.len())?;
         admit_collection_growth(budget, variant_capacity, required)?;
         budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
         reserve_set(budget, &mut variant_names, &mut variant_capacity, required)?;

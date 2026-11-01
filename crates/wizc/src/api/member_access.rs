@@ -27,8 +27,7 @@ pub(super) struct MemberAccess {
 }
 
 pub(super) struct MemberQualifier {
-    pub(super) module: Option<String>,
-    pub(super) module_at: u32,
+    pub(super) module: Option<(String, u32)>,
     pub(super) name: String,
     pub(super) at: u32,
 }
@@ -565,7 +564,9 @@ impl ProgramView<'_> {
         let current = module_id(index);
         let id = match &qualifier.module {
             None => self.unqualified_enum(projection, index, qualifier)?,
-            Some(alias) => self.aliased_enum(projection, index, alias, qualifier)?,
+            Some((alias, alias_at)) => {
+                self.aliased_enum(projection, index, alias, *alias_at, qualifier)?
+            }
         };
         let Some(id) = id else {
             return Ok(None);
@@ -633,11 +634,12 @@ impl ProgramView<'_> {
         projection: &projection::Projection<'_, '_>,
         index: usize,
         alias: &str,
+        alias_at: u32,
         qualifier: &MemberQualifier,
     ) -> Result<Option<EnumId>, CompilerError> {
         let meter = projection.meter();
         let info = self.checked.world.module(module_id(index));
-        if projection.visible_binding(index, alias, qualifier.module_at)? {
+        if projection.visible_binding(index, alias, alias_at)? {
             return Ok(None);
         }
         charge_name_lookup(meter, alias)?;
@@ -979,14 +981,13 @@ fn member_qualifier(
         None
     };
     let name = copy_temporary_text(meter, name)?;
-    let module_at = module.map_or(0, |(_, at)| at);
-    let module = module
-        .map(|(text, _)| copy_temporary_text(meter, text))
-        .transpose()?;
+    let module = match module {
+        Some((text, at)) => Some((copy_temporary_text(meter, text)?, at)),
+        None => None,
+    };
     admit_aggregate_owner(meter)?;
     Ok(Some(MemberQualifier {
         module,
-        module_at,
         name,
         at: receiver.span.start,
     }))
@@ -996,7 +997,7 @@ fn retire_member_access(budget: &dyn Budget, access: &MemberAccess) -> Result<()
     retire_aggregate_owner(budget)?;
     if let Some(qualifier) = &access.qualifier {
         retire_aggregate_owner(budget)?;
-        if let Some(module) = &qualifier.module {
+        if let Some((module, _)) = &qualifier.module {
             retire_text(budget, module)?;
         }
         retire_text(budget, &qualifier.name)?;

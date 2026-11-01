@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::api::retirement::charge_collection_retirement_walk;
 use crate::api::{Definition, Location, module_id};
 use crate::ast;
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
@@ -8,15 +9,14 @@ use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    append_owned_text, copy_owned_text, format_owned_text, push_prepaid, reserve_set, text_eq,
-    u64_len,
+    append_owned_text, copy_owned_text, format_owned_text, next_len, push_prepaid, reserve_set,
+    text_eq, u64_len,
 };
 use crate::span::Span;
 
 use super::texts::append_temporary_text;
 use super::{
-    Projection, pop_slot, push_slot, retire_empty_collection, retire_hash_set_structure,
-    retire_scalar_collection, retire_ty,
+    Projection, pop_slot, push_slot, retire_empty_collection, retire_scalar_collection, retire_ty,
 };
 
 impl<'session> Projection<'session, '_> {
@@ -83,10 +83,7 @@ impl<'session> Projection<'session, '_> {
             if seen.contains(&id.0) {
                 continue;
             }
-            let required = seen
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| meter.overflow_error())?;
+            let required = next_len(meter, seen.len())?;
             admit_collection_growth(meter, *seen_capacity, required)?;
             meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
             reserve_set(meter, seen, seen_capacity, required)?;
@@ -281,10 +278,7 @@ impl<'session> Projection<'session, '_> {
                 Ty::Struct(id, args) => {
                     meter.lookup(4)?;
                     if !seen.contains(&id.0) {
-                        let required = seen
-                            .len()
-                            .checked_add(1)
-                            .ok_or_else(|| meter.overflow_error())?;
+                        let required = next_len(meter, seen.len())?;
                         admit_collection_growth(meter, seen_capacity, required)?;
                         meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
                         reserve_set(meter, &mut seen, &mut seen_capacity, required)?;
@@ -339,7 +333,7 @@ impl<'session> Projection<'session, '_> {
             }
         }
         retire_empty_collection(meter, pending_capacity)?;
-        retire_hash_set_structure(meter, seen_capacity, seen.len())?;
+        charge_collection_retirement_walk(meter, seen_capacity, seen.len())?;
         meter.poll()?;
         Ok(output)
     }

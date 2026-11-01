@@ -497,13 +497,24 @@ fn retire_nominal_collection(
     })
 }
 
+pub(super) fn charge_collection_retirement_walk(
+    budget: &dyn Budget,
+    capacity: u64,
+    length: usize,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
+}
+
 fn retire_positions(budget: &dyn Budget, positions: &[u32]) -> Result<(), CompilerError> {
     retire_collection(budget, positions.iter(), !positions.is_empty(), |_, _| {
         Ok(())
     })
 }
 
-fn retire_text_collection(budget: &dyn Budget, values: &[String]) -> Result<(), CompilerError> {
+pub(super) fn retire_text_collection(
+    budget: &dyn Budget,
+    values: &[String],
+) -> Result<(), CompilerError> {
     retire_collection(
         budget,
         values.iter(),

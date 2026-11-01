@@ -354,7 +354,7 @@ fn persistent_index_owners_have_exact_limits_and_all_publication_stops() {
         calls: std::cell::Cell::new(0),
         stop: None,
     };
-    let built = module_indices(&measured, modules, &[], &session.checked).unwrap();
+    let built = ProgramIndices::new(&measured, modules, &[], &session.checked).unwrap();
     let usage = meter.usage();
     drop(built);
     assert_eq!(std::sync::Arc::strong_count(&modules[0].lowered), owners);
@@ -365,7 +365,7 @@ fn persistent_index_owners_have_exact_limits_and_all_publication_stops() {
     ] {
         let meter = control(work, storage);
         assert_eq!(
-            module_indices(&meter, modules, &[], &session.checked).is_ok(),
+            ProgramIndices::new(&meter, modules, &[], &session.checked).is_ok(),
             success
         );
         assert_eq!(std::sync::Arc::strong_count(&modules[0].lowered), owners);
@@ -379,7 +379,7 @@ fn persistent_index_owners_have_exact_limits_and_all_publication_stops() {
                 stop: Some((call, mode)),
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                module_indices(&boundary, modules, &[], &session.checked)
+                ProgramIndices::new(&boundary, modules, &[], &session.checked)
             }));
             if mode == 2 {
                 assert!(result.is_err());

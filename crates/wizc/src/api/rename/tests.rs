@@ -4,6 +4,8 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::api::RetireWithRequest;
+use crate::api::retirement::charge_collection_retirement_walk;
+
 use crate::ast;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
@@ -14,8 +16,8 @@ use super::edits::{
 use super::equivalence::renamed_path;
 use super::occurrences::{checked_module_id, push};
 use super::retirement::{
-    charge_collection_retirement_walk, push_owned_node, push_slot, retire_change_map,
-    retire_edit_bucket_map, retire_file_renames, retire_occurrences, retire_selected_bucket,
+    push_owned_node, push_slot, retire_change_map, retire_edit_bucket_map, retire_file_renames,
+    retire_occurrences, retire_selected_bucket,
 };
 
 const REQUIREMENT: &str = "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nstruct Label {\n    text: String\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nconform Label to Describe {\n    fn describe(label: Label) -> String {\n        label.text\n    }\n}\n\nfn twice<T: Describe>(value: T) -> String {\n    value.describe()\n}\n\nfn show() -> String {\n    let label = Label(text: \"a\")\n    \"{Point(x: 1).describe()} {describe(label)}\"\n}\n";

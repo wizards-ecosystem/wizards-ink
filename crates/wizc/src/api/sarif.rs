@@ -1,5 +1,5 @@
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, admit_aggregate_owner, admit_collection_shell, reserve_vec,
+    Budget, OwnedText, admit_aggregate_owner, admit_collection_shell, next_len, reserve_vec,
     retire_aggregate_owner, retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -320,11 +320,7 @@ impl<T> OwnedVec<T> {
     }
 
     fn reserve_slot(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
+        let required = next_len(budget, self.values.len())?;
         budget.work(1)?;
         reserve_vec(budget, &mut self.values, &mut self.capacity, required)
     }

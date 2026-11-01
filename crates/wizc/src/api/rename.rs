@@ -12,6 +12,7 @@ use std::hash::Hash;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::api::retirement::charge_collection_retirement_walk;
 use crate::check::effects::EffectId;
 use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
 use crate::compiler_control::materialize::{
@@ -32,8 +33,8 @@ use edits::{
 };
 use identities::{follow_implicit_imports, identity_key, target_at};
 use retirement::{
-    charge_collection_retirement_walk, push_owned_node, push_slot, retire_change_map,
-    retire_edit_bucket_map, retire_file_renames, retire_occurrences, retire_selected_bucket,
+    push_owned_node, push_slot, retire_change_map, retire_edit_bucket_map, retire_file_renames,
+    retire_occurrences, retire_selected_bucket,
 };
 
 const IDENTITY_KEY_BYTES: u64 = 24;

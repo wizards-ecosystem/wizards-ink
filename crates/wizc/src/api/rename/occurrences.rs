@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::api::Session;
+use crate::api::retirement::charge_collection_retirement_walk;
 use crate::ast::{self, ExprId, PatId, TypeId};
 use crate::check::types::{ConstId, EnumId, InterfaceId, ModuleId, StructId};
 use crate::check::world::TypeDef;
@@ -16,9 +17,7 @@ use super::identities::{
     dotted_path, effect_lookup, identity_key, imported_effect, map_get, resolve_effect,
     type_identity,
 };
-use super::retirement::{
-    charge_collection_retirement_walk, push_owned_node, push_slot, retire_role,
-};
+use super::retirement::{push_owned_node, push_slot, retire_role};
 use super::{
     Bucket, DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES,
     Occurrence, Occurrences, Role, SPAN_KEY_BYTES, module_index,
@@ -209,15 +208,15 @@ impl Session {
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
-        // A derived codec is generated from its declaration and has no reference of its own.
-        let mut next = 0;
+        let mut next_interface = 0;
         for ty in 0..module.types.len() {
             budget.work(1)?;
             let ty = TypeId(u32::try_from(ty).map_err(|_| budget.overflow_error())?);
-            if interfaces.get(next) == Some(&ty) {
-                next += 1;
+            if interfaces.get(next_interface) == Some(&ty) {
+                next_interface += 1;
                 continue;
             }
+            // A derived codec is generated from its declaration and has no reference of its own.
             if module.is_derived_span(module.ty(ty).span) {
                 continue;
             }
@@ -872,9 +871,8 @@ impl Session {
         }
         push_reference(budget, occurrences, identity, index, span)?;
         if let NameRes::Variant(enumeration, _) = resolution
-            && let Some(span) = enum_qualifier_span(module, expr)
+            && let Some((span, bare)) = enum_qualifier(module, expr)
         {
-            let bare = enum_qualifier_is_bare(module, expr);
             self.collect_enum_qualifier(budget, index, enumeration, span, bare, occurrences)?;
         }
         Ok(())
@@ -920,9 +918,8 @@ impl Session {
             push_reference(budget, occurrences, identity, index, name)?;
         }
         if let CallTarget::Variant(enumeration, _) = call.target
-            && let Some(span) = terminal_name_span(module.expr(base))
+            && let Some((span, bare)) = qualifier_name(module.expr(base))
         {
-            let bare = matches!(module.expr(base).kind, ast::ExprKind::Name(_));
             self.collect_enum_qualifier(budget, index, enumeration, span, bare, occurrences)?;
         }
         self.collect_call_arguments(budget, index, call.target, &call.args, args, occurrences)
@@ -955,9 +952,8 @@ impl Session {
             push_reference(budget, occurrences, identity, index, span)?;
         }
         if let CallTarget::Variant(enumeration, _) = call.target
-            && let Some(span) = enum_qualifier_span(module, callee)
+            && let Some((span, bare)) = enum_qualifier(module, callee)
         {
-            let bare = enum_qualifier_is_bare(module, callee);
             self.collect_enum_qualifier(budget, index, enumeration, span, bare, occurrences)?;
         }
         self.collect_call_arguments(budget, index, call.target, &call.args, args, occurrences)
@@ -1398,20 +1394,18 @@ fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {
     }
 }
 
-fn enum_qualifier_span(module: &ast::Module, expr: &ast::Expr) -> Option<Span> {
-    let base = match &expr.kind {
-        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
-        _ => return None,
-    };
-    terminal_name_span(module.expr(base))
+fn enum_qualifier(module: &ast::Module, expr: &ast::Expr) -> Option<(Span, bool)> {
+    match &expr.kind {
+        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => {
+            qualifier_name(module.expr(*base))
+        }
+        _ => None,
+    }
 }
 
-fn enum_qualifier_is_bare(module: &ast::Module, expr: &ast::Expr) -> bool {
-    let base = match &expr.kind {
-        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
-        _ => return false,
-    };
-    matches!(module.expr(base).kind, ast::ExprKind::Name(_))
+fn qualifier_name(base: &ast::Expr) -> Option<(Span, bool)> {
+    let span = terminal_name_span(base)?;
+    Some((span, matches!(base.kind, ast::ExprKind::Name(_))))
 }
 
 fn collect_shorthand(

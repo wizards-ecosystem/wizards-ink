@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_owned_text,
-    copy_owned_text, push_prepaid, reserve_set, retire_collection, retire_text, text_eq, u64_len,
+    copy_owned_text, next_len, push_prepaid, reserve_set, retire_collection, retire_text, text_eq,
+    u64_len,
 };
 
 use super::push_node;
@@ -59,15 +60,6 @@ pub(super) fn retire_string_set(
     })
 }
 
-pub(super) fn retire_text_collection(
-    budget: &dyn Budget,
-    values: &[String],
-) -> Result<(), CompilerError> {
-    retire_collection(budget, values.iter(), !values.is_empty(), |budget, text| {
-        retire_text(budget, text)
-    })
-}
-
 pub(super) fn dedup_sorted_texts(
     budget: &dyn Budget,
     values: Vec<String>,
@@ -97,10 +89,7 @@ pub(super) fn insert_text(
     if values.contains(value) {
         return Ok(());
     }
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
+    let required = next_len(budget, values.len())?;
     admit_collection_growth(budget, *capacity, required)?;
     budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
     reserve_set(budget, values, capacity, required)?;

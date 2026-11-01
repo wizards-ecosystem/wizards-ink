@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::api::retirement::charge_collection_retirement_walk;
 use crate::api::retirement::retire_definition;
 use crate::api::{Fit, HoleAt, HoleContext, Symbol, SymbolKind, module_id};
 use crate::check::types::{FnId, Row, Ty};
@@ -13,7 +14,7 @@ use super::callables::copy_callable_facts;
 use super::texts::{copy_selected_texts, fit_name, insert_text, retire_string_set};
 use super::{
     Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty,
-    retire_hash_set_structure, retire_scalar_collection, retire_ty, type_retirement_work,
+    retire_scalar_collection, retire_ty, type_retirement_work,
 };
 
 impl Projection<'_, '_> {
@@ -304,7 +305,7 @@ impl Projection<'_, '_> {
             insert_text(meter, &mut seen, &mut seen_capacity, &definition.what)?;
             push_prepaid(meter, &mut related, &mut related_capacity, definition)?;
         }
-        retire_hash_set_structure(meter, seen_types_capacity, seen_types.len())?;
+        charge_collection_retirement_walk(meter, seen_types_capacity, seen_types.len())?;
         drop(seen_types);
         retire_string_set(meter, &seen, seen_capacity)?;
         drop(seen);

@@ -1,7 +1,7 @@
 use crate::check::Checked;
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_owned_text,
-    retire_collection, retire_owned_text, text_eq,
+    next_len, retire_collection, retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
 use crate::diagnostics::Diagnostic;
@@ -128,10 +128,7 @@ impl<'modules> ProgramView<'modules> {
             if module.is_standard() {
                 continue;
             }
-            let required = files
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| meter.overflow_error())?;
+            let required = next_len(meter, files.len())?;
             admit_collection_growth(meter, capacity, required)?;
             request.reserve_vec(&mut files, &mut capacity, required)?;
             let slot = RetirementPermit::new(meter, 1)?;

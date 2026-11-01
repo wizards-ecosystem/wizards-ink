@@ -404,10 +404,9 @@ impl Session {
             Ok(Some(hole))
         })?;
         if let Some(found) = found {
-            request.control().charge_work(
-                u64::try_from(found.expected.len())
-                    .map_err(|_| request.control().stop_error(CompilerError::Invalidated))?,
-            )?;
+            request
+                .control()
+                .charge_work(u64_len(request.control(), found.expected.len())?)?;
             if settled(&found.expected) {
                 return Ok(Some(found));
             }

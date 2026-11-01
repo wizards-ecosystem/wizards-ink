@@ -5,7 +5,7 @@ mod plan;
 
 use crate::ast;
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, admit_aggregate_owner, admit_collection_growth, copy_owned_text,
+    Budget, OwnedText, admit_aggregate_owner, admit_collection_growth, copy_owned_text, next_len,
     push_prepaid, reserve_vec, retire_collection, retire_owned_text, retire_text, text_eq,
 };
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest};
@@ -175,11 +175,7 @@ impl Writer<'_> {
 
     fn skip(&mut self) -> Result<(), CompilerError> {
         let meter = self.meter;
-        let required = self
-            .slots
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| meter.overflow_error())?;
+        let required = next_len(meter, self.slots.len())?;
         admit_collection_growth(meter, self.capacity, required)?;
         reserve_vec(meter, &mut self.slots, &mut self.capacity, required)?;
         meter.admit_retirement(1)?;
@@ -202,12 +198,7 @@ impl Writer<'_> {
         match self.filled.as_ref().map(|filled| filled.values.get(index)) {
             Some(Some(Some(value))) => {
                 let value = value.as_str();
-                self.text.append(meter, value)?;
-                self.written = self
-                    .written
-                    .checked_add(value.len())
-                    .ok_or_else(|| meter.overflow_error())?;
-                Ok(())
+                self.push(value)
             }
             Some(_) => Err(meter.stop_error(CompilerError::Invalidated)),
             None => self.push(HOLE),
@@ -334,12 +325,7 @@ impl Session {
                 return Ok(Decision::unknown(UNBALANCED));
             };
             let found = self.search(request, index, offset, &shape);
-            let retired = retire_collection(
-                request.control(),
-                shape.frames.iter(),
-                shape.capacity != 0,
-                |budget, _| budget.work(1),
-            );
+            let retired = retire_shape(request.control(), &shape);
             let found = found?;
             retired?;
             Ok(match found {
@@ -409,10 +395,7 @@ impl Session {
             meter.work(1)?;
             if let ast::Item::Import(import) = item {
                 imports_after |= import.span.end > offset;
-                let required = import_spans
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| meter.overflow_error())?;
+                let required = next_len(meter, import_spans.len())?;
                 admit_collection_growth(meter, import_capacity, required)?;
                 reserve_vec(meter, &mut import_spans, &mut import_capacity, required)?;
                 meter.admit_retirement(1)?;
@@ -626,11 +609,7 @@ fn prefix_shape(budget: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, 
             _ => None,
         };
         if let Some(opened) = opened {
-            let required = shape
-                .frames
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
+            let required = next_len(budget, shape.frames.len())?;
             admit_collection_growth(budget, shape.capacity, required)?;
             reserve_vec(budget, &mut shape.frames, &mut shape.capacity, required)?;
             budget.admit_retirement(1)?;
@@ -761,7 +740,7 @@ fn complete(
 }
 
 fn retire_shape(budget: &dyn Budget, shape: &Shape) -> Result<(), CompilerError> {
-    crate::compiler_control::materialize::retire_collection(
+    retire_collection(
         budget,
         shape.frames.iter(),
         shape.capacity != 0,
@@ -824,12 +803,7 @@ fn visit_program_diagnostics(
             .iter()
             .try_for_each(|diagnostic| visit(index, diagnostic));
         let allocated = syntax.capacity() != 0;
-        crate::compiler_control::materialize::retire_collection(
-            budget,
-            syntax.iter(),
-            allocated,
-            retire_diagnostic,
-        )?;
+        retire_collection(budget, syntax.iter(), allocated, retire_diagnostic)?;
         visited?;
         for diagnostic in &view.checked.module_tables[index].diagnostics {
             visit(index, diagnostic)?;
@@ -893,7 +867,7 @@ fn render(
 
 fn retire_texts(budget: &dyn Budget, values: Vec<Option<String>>) -> Result<(), CompilerError> {
     let allocated = values.capacity() != 0;
-    crate::compiler_control::materialize::retire_collection(
+    retire_collection(
         budget,
         values.iter(),
         allocated,
@@ -906,12 +880,9 @@ fn retire_texts(budget: &dyn Budget, values: Vec<Option<String>>) -> Result<(), 
 
 fn retire_uses(budget: &dyn Budget, values: Uses) -> Result<(), CompilerError> {
     let allocated = values.capacity() != 0;
-    crate::compiler_control::materialize::retire_collection(
-        budget,
-        values.iter(),
-        allocated,
-        |budget, (_, name)| retire_text(budget, name),
-    )
+    retire_collection(budget, values.iter(), allocated, |budget, (_, name)| {
+        retire_text(budget, name)
+    })
 }
 
 fn retire_scalars<T>(budget: &dyn Budget, values: Vec<T>) -> Result<(), CompilerError> {
