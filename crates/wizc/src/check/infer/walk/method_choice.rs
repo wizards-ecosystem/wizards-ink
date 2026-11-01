@@ -27,7 +27,7 @@ impl<'input> Walk<'input> {
             || candidate_probes.iter().any(|(_, probe)| probe.missing)
         {
             apply_probed_uses(checker, field_probe, candidate_probes, false)?;
-            self.result(materialize::error_type(self.budget)?)?;
+            self.result(materialize::error_type(checker.budget)?)?;
             return Ok(());
         }
         if let Some((_, field_ty)) = &field
@@ -36,7 +36,7 @@ impl<'input> Walk<'input> {
         {
             apply_probed_uses(checker, field_probe, candidate_probes, true)?;
             Self::ambiguous_field_call(checker, &state, field_ty, &viable_candidates)?;
-            self.result(materialize::error_type(self.budget)?)?;
+            self.result(materialize::error_type(checker.budget)?)?;
             return Ok(());
         }
 
@@ -155,7 +155,7 @@ impl<'input> Walk<'input> {
                         input.name.text
                     ),
                 )?;
-                self.result(materialize::error_type(self.budget)?)?;
+                self.result(materialize::error_type(checker.budget)?)?;
             }
             _ => {
                 checker.error(
@@ -166,7 +166,7 @@ impl<'input> Walk<'input> {
                         input.name.text
                     ),
                 )?;
-                self.result(materialize::error_type(self.budget)?)?;
+                self.result(materialize::error_type(checker.budget)?)?;
             }
         }
         Ok(())
@@ -237,7 +237,7 @@ impl<'input> Walk<'input> {
             drop(message);
             Ok(())
         })?;
-        self.result(materialize::error_type(self.budget)?)?;
+        self.result(materialize::error_type(checker.budget)?)?;
         self.ignored_arguments(materialize::copy_args(checker.budget, &input.call.args)?)
     }
 }

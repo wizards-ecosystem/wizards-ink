@@ -55,7 +55,7 @@ impl<'input> Walk<'input> {
                         span,
                         "expected a variable, field path, or index",
                     )?;
-                    walk.result(materialize::error_type(walk.budget)?)?;
+                    walk.result(materialize::error_type(checker.budget)?)?;
                 }
             }
             Ok(())
@@ -105,7 +105,7 @@ impl<'input> Walk<'input> {
                 ExprKind::Missing(_) => walk.infer(target, None)?,
                 _ => {
                     checker.error("invalid-assign-target", span, INVALID_ASSIGN_TARGET)?;
-                    walk.result(materialize::error_type(walk.budget)?)?;
+                    walk.result(materialize::error_type(checker.budget)?)?;
                 }
             }
             Ok(())
@@ -148,21 +148,21 @@ impl<'input> Walk<'input> {
                 self.next(move |checker, walk| walk.string_index(checker, write, span))?;
                 self.infer(index, None)?;
             }
-            Ty::Never => self.result(materialize::never_type(self.budget)?)?,
-            Ty::Error => self.result(materialize::error_type(self.budget)?)?,
+            Ty::Never => self.result(materialize::never_type(checker.budget)?)?,
+            Ty::Error => self.result(materialize::error_type(checker.budget)?)?,
             Ty::Var(_) if open => {
                 self.result(checker.unreached(base_ty, span, UNKNOWN_HERE)?)?;
             }
             Ty::Var(_) => {
                 checker.error("cannot-infer", span, UNKNOWN_HERE)?;
-                self.result(materialize::error_type(self.budget)?)?;
+                self.result(materialize::error_type(checker.budget)?)?;
             }
             other => {
                 let shown = checker.show(other)?;
                 shown.retire_in(checker.budget, |shown| {
                     checker.error("bad-index", span, format_args!("{shown} is not indexable"))
                 })?;
-                self.result(materialize::error_type(self.budget)?)?;
+                self.result(materialize::error_type(checker.budget)?)?;
             }
         }
         Ok(())
@@ -237,6 +237,6 @@ impl<'input> Walk<'input> {
                 "strings aren't bracket-indexable: iterate `chars()` or use `s.slice(range)` / `s.byte_slice(range)`",
             )?;
         }
-        self.result(materialize::error_type(self.budget)?)
+        self.result(materialize::error_type(checker.budget)?)
     }
 }

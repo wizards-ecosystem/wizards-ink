@@ -41,7 +41,7 @@ impl<'input> Walk<'input> {
             span,
             "`..base` updates a struct: write `Type(..base, field: value)` with a struct type",
         )?;
-        self.result(materialize::error_type(self.budget)?)?;
+        self.result(materialize::error_type(checker.budget)?)?;
         self.ignored_arguments(args)
     }
 

@@ -314,9 +314,9 @@ impl<'input> Walk<'input> {
             if matches!(receiver, Ty::Error | Ty::Never) {
                 walk.commit(checker, state.scope)?;
                 walk.result(if matches!(receiver, Ty::Never) {
-                    materialize::never_type(walk.budget)?
+                    materialize::never_type(checker.budget)?
                 } else {
-                    materialize::error_type(walk.budget)?
+                    materialize::error_type(checker.budget)?
                 })?;
                 walk.ignored_arguments(materialize::copy_args(
                     checker.budget,
@@ -334,7 +334,7 @@ impl<'input> Walk<'input> {
         state: Method,
     ) -> CheckResult<()> {
         if !self.transaction_open(state.scope) {
-            self.result(materialize::error_type(self.budget)?)?;
+            self.result(materialize::error_type(checker.budget)?)?;
             return self.ignored_arguments(materialize::copy_args(
                 checker.budget,
                 &state.input.call.args,
@@ -355,7 +355,7 @@ impl<'input> Walk<'input> {
                         input.expected,
                     )?;
                 } else {
-                    walk.result(materialize::error_type(walk.budget)?)?;
+                    walk.result(materialize::error_type(checker.budget)?)?;
                     walk.ignored_arguments(materialize::copy_args(
                         checker.budget,
                         &input.call.args,
@@ -392,11 +392,11 @@ impl<'input> Walk<'input> {
                 )?;
                 if !read.is_empty() && !place.is_empty() {
                     if checker.probes.potential(checker.budget)? {
-                        self.result(materialize::error_type(self.budget)?)?;
+                        self.result(materialize::error_type(checker.budget)?)?;
                         return Ok(());
                     }
                     if checker.recover_call_inputs(state.input.call.expr, &state.input.call.args)? {
-                        self.result(materialize::error_type(self.budget)?)?;
+                        self.result(materialize::error_type(checker.budget)?)?;
                         return Ok(());
                     }
                     self.method_map_choices(state, place_ty, read, place)?;
@@ -448,7 +448,7 @@ impl<'input> Walk<'input> {
                             let outcomes = probes().map(|(_, probe)| probe);
                             let used = calls::used_bindings(checker.budget, outcomes, false)?;
                             checker.apply_used(&used)?;
-                            walk.result(materialize::error_type(walk.budget)?)?;
+                            walk.result(materialize::error_type(checker.budget)?)?;
                             return Ok(());
                         }
                         let possible =
@@ -541,7 +541,7 @@ impl<'input> Walk<'input> {
             let message =
                 checker.unresolved_call(UnresolvedCall::Method(&state.input.name.text))?;
             checker.error("cannot-infer", state.input.call.span, message)?;
-            self.result(materialize::error_type(self.budget)?)?;
+            self.result(materialize::error_type(checker.budget)?)?;
             self.ignored_arguments(materialize::copy_args(
                 checker.budget,
                 &state.input.call.args,
@@ -555,11 +555,11 @@ impl<'input> Walk<'input> {
         };
         if field.is_some() && !state.candidates.is_empty() {
             if checker.probes.potential(checker.budget)? {
-                self.result(materialize::error_type(self.budget)?)?;
+                self.result(materialize::error_type(checker.budget)?)?;
                 return Ok(());
             }
             if checker.recover_call_inputs(state.input.call.expr, &state.input.call.args)? {
-                self.result(materialize::error_type(self.budget)?)?;
+                self.result(materialize::error_type(checker.budget)?)?;
                 return Ok(());
             }
         }

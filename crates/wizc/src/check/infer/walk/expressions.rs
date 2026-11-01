@@ -21,7 +21,7 @@ impl<'input> Walk<'input> {
         let kind = materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)?;
         if checker.const_mode && !const_allowed(&kind) {
             checker.error("const-expr", span, "this must be compile-time evaluable: literals, constants, constructors, arithmetic, and collections of those")?;
-            self.result(materialize::error_type(self.budget)?)?;
+            self.result(materialize::error_type(checker.budget)?)?;
             return Ok(());
         }
         match kind {
@@ -36,7 +36,7 @@ impl<'input> Walk<'input> {
             ExprKind::Float(value) => {
                 self.result(checker.float_literal(value, expected.as_ref(), span)?)?;
             }
-            ExprKind::Bool(_) => self.result(materialize::bool_type(self.budget)?)?,
+            ExprKind::Bool(_) => self.result(materialize::bool_type(checker.budget)?)?,
             ExprKind::Name(name) => {
                 self.result(checker.infer_name(expr, &name, span, expected.as_ref())?)?;
             }
@@ -108,9 +108,9 @@ impl<'input> Walk<'input> {
 
     fn missing(&mut self, checker: &mut Checker<'input>, children: Vec<ExprId>) -> CheckResult<()> {
         checker.probes.missing(checker.budget)?;
-        self.result(materialize::error_type(self.budget)?)?;
+        self.result(materialize::error_type(checker.budget)?)?;
         for child in children.into_iter().rev() {
-            self.budget.work(1)?;
+            checker.budget.work(1)?;
             self.discard()?;
             self.infer(child, None)?;
         }
@@ -130,7 +130,7 @@ impl<'input> Walk<'input> {
                 format_args!("`{what}` only makes sense inside a loop"),
             )?;
         }
-        self.result(materialize::never_type(self.budget)?)
+        self.result(materialize::never_type(checker.budget)?)
     }
 
     fn return_expr(
@@ -143,7 +143,7 @@ impl<'input> Walk<'input> {
         if let Some(value) = value {
             self.next(|_, walk| {
                 walk.take()?;
-                walk.result(materialize::never_type(walk.budget)?)
+                walk.result(materialize::never_type(checker.budget)?)
             })?;
             self.infer(value, Some(return_type))?;
         } else {
@@ -154,7 +154,7 @@ impl<'input> Walk<'input> {
                 retire::finish(budget, unit, result)
             })();
             retire::finish(budget, return_type, result)?;
-            self.result(materialize::never_type(self.budget)?)?;
+            self.result(materialize::never_type(checker.budget)?)?;
         }
         Ok(())
     }
@@ -477,7 +477,7 @@ impl<'input> Walk<'input> {
                         checker.ast.expr(then_branch).span,
                         "an `if` without `else` produces no value, so its body",
                     )?;
-                    walk.result(materialize::unit_type(walk.budget)?)?;
+                    walk.result(materialize::unit_type(checker.budget)?)?;
                 }
                 Ok(())
             })?;
@@ -552,7 +552,7 @@ impl<'input> Walk<'input> {
                     format_args!("`try` unwraps a Result, but this has type {shown}"),
                 )
             })?;
-            self.result(materialize::error_type(self.budget)?)?;
+            self.result(materialize::error_type(checker.budget)?)?;
             return Ok(());
         }
         let return_type = checker.copy_ty(&checker.body().return_type)?;

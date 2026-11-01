@@ -137,7 +137,7 @@ impl<'input> Walk<'input> {
                     walk.function_value_call(checker, expr, params, return_type, args, span)?;
                 }
                 Ty::Never => {
-                    walk.result(materialize::never_type(walk.budget)?)?;
+                    walk.result(materialize::never_type(checker.budget)?)?;
                     walk.ignored_arguments(args)?;
                 }
                 Ty::Error => {
@@ -349,7 +349,7 @@ impl<'input> Walk<'input> {
                         "`{name}` is a requirement of more than one bound here, and nothing it is passed chooses between them"
                     ),
                 )?;
-                self.result(materialize::error_type(self.budget)?)?;
+                self.result(materialize::error_type(checker.budget)?)?;
                 self.ignored_arguments(call.args)?;
             }
         }

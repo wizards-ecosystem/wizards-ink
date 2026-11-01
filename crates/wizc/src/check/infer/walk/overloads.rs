@@ -241,7 +241,7 @@ impl<'input> Walk<'input> {
             } = state;
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
                 walk.commit(checker, scope)?;
-                walk.result(materialize::error_type(walk.budget)?)?;
+                walk.result(materialize::error_type(checker.budget)?)?;
                 walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
@@ -260,7 +260,7 @@ impl<'input> Walk<'input> {
                 walk.commit(checker, scope)?;
                 let message = checker.unresolved_call(UnresolvedCall::Function(&name))?;
                 checker.error("cannot-infer", span, message)?;
-                walk.result(materialize::error_type(walk.budget)?)?;
+                walk.result(materialize::error_type(checker.budget)?)?;
                 walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
@@ -285,7 +285,7 @@ impl<'input> Walk<'input> {
                     [] => {
                         walk.commit(checker, scope)?;
                         reject_named_overload(checker, &first_ty, &name, span)?;
-                        walk.result(materialize::error_type(walk.budget)?)?;
+                        walk.result(materialize::error_type(checker.budget)?)?;
                         walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                     }
                     _ => {
@@ -295,7 +295,7 @@ impl<'input> Walk<'input> {
                             span,
                             format_args!("`{name}` matches more than one function in that module"),
                         )?;
-                        walk.result(materialize::error_type(walk.budget)?)?;
+                        walk.result(materialize::error_type(checker.budget)?)?;
                         walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                     }
                 }
@@ -328,7 +328,7 @@ impl<'input> Walk<'input> {
             walk.commit(checker, scope)?;
             let result = match unreached {
                 Some(ty) => ty,
-                None => materialize::error_type(walk.budget)?,
+                None => materialize::error_type(checker.budget)?,
             };
             walk.result(result)
         })?;

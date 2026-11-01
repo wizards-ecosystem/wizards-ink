@@ -73,7 +73,7 @@ impl<'input> Walk<'input> {
                 if finished_arms.is_empty() {
                     walk.take()?;
                     checker.error("empty-match", span, "match needs at least one arm")?;
-                    walk.result(materialize::error_type(walk.budget)?)?;
+                    walk.result(materialize::error_type(checker.budget)?)?;
                     return Ok(());
                 }
                 let open = matches!(checker.shallow(&settled_by_arms)?, Ty::Var(_));
@@ -121,7 +121,7 @@ impl<'input> Walk<'input> {
                 body,
             } = materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)?
             else {
-                walk.result(materialize::error_type(walk.budget)?)?;
+                walk.result(materialize::error_type(checker.budget)?)?;
                 return Ok(());
             };
             let span = checker.ast.expr(expr).span;
@@ -277,7 +277,7 @@ impl<'input> Walk<'input> {
             }
             walk.next(|_, walk| {
                 walk.take()?;
-                walk.result(materialize::unit_type(walk.budget)?)
+                walk.result(materialize::unit_type(checker.budget)?)
             })?;
             walk.infer(value, Some(target_ty))
         })?;
@@ -359,11 +359,11 @@ impl<'input> Walk<'input> {
             if let Some(message) = message {
                 walk.next(|_, walk| {
                     walk.take()?;
-                    walk.result(materialize::unit_type(walk.budget)?)
+                    walk.result(materialize::unit_type(checker.budget)?)
                 })?;
                 walk.infer(message, Some(materialize::str_type(checker.budget)?))?;
             } else {
-                walk.result(materialize::unit_type(walk.budget)?)?;
+                walk.result(materialize::unit_type(checker.budget)?)?;
             }
             Ok(())
         })?;
@@ -455,7 +455,7 @@ impl<'input> Walk<'input> {
                 let ty = walk.take()?;
                 checker.discard_loop_body(body, ty)?;
                 checker.set_loop_depth(checker.body().loop_depth - 1)?;
-                walk.result(materialize::unit_type(walk.budget)?)
+                walk.result(materialize::unit_type(checker.budget)?)
             })?;
             walk.infer(body, None)
         })
