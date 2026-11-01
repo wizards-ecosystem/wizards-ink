@@ -29,6 +29,13 @@ impl fmt::Display for SiteName<'_> {
     }
 }
 
+fn repeat_name(owner: TaskOwner) -> &'static str {
+    match owner {
+        TaskOwner::SpawnRecursive { .. } => "call",
+        _ => "turn",
+    }
+}
+
 struct TaskOwnerName<'world> {
     world: &'world World,
     owner: TaskOwner,
@@ -49,6 +56,14 @@ impl fmt::Display for TaskOwnerName<'_> {
             TaskOwner::SpawnMany { site, .. } => write!(
                 formatter,
                 "every loop turn's spawn `{}`",
+                SiteName {
+                    world: self.world,
+                    site,
+                },
+            ),
+            TaskOwner::SpawnRecursive { site, .. } => write!(
+                formatter,
+                "every recursive call's spawn `{}`",
                 SiteName {
                     world: self.world,
                     site,
@@ -170,7 +185,10 @@ impl<'budget> Checker<'budget, '_> {
         for index in 0..facts.drivers.len {
             self.budget.work(1)?;
             let fact = self.workspace.driver_fact(facts, index);
-            if matches!(fact.owner, TaskOwner::SpawnMany { .. }) {
+            if matches!(
+                fact.owner,
+                TaskOwner::SpawnMany { .. } | TaskOwner::SpawnRecursive { .. }
+            ) {
                 plural = Some(fact);
                 break;
             }
@@ -178,13 +196,14 @@ impl<'budget> Checker<'budget, '_> {
         if let Some(fact) = plural {
             let owner = self.owner_name(fact.owner);
             self.read_site_names();
+            let repeat = repeat_name(fact.owner);
             return self.push_scope_error(
                 facts,
                 "nondeterministic-driver",
-                format_args!("runtime-driver operations belong to {owner}, one task per turn"),
+                format_args!("runtime-driver operations belong to {owner}, one task per {repeat}"),
                 &[(
                     fact.operation,
-                    format_args!("each turn's task crosses the runtime driver here"),
+                    format_args!("each {repeat}'s task crosses the runtime driver here"),
                 )],
             );
         }
@@ -352,8 +371,9 @@ impl<'budget> Checker<'budget, '_> {
         for index in start..end {
             self.budget.work(1)?;
             let fact = self.workspace.channel_fact(facts, index);
-            if let TaskOwner::SpawnMany { of, .. } = fact.owner
-                && !self.workspace.loop_fresh(self.budget, channel, of)?
+            if !self
+                .workspace
+                .fresh_per_task(self.budget, channel, fact.owner)?
             {
                 plural = Some(fact);
                 break;
@@ -362,15 +382,16 @@ impl<'budget> Checker<'budget, '_> {
         if let Some(fact) = plural {
             let owner = self.owner_name(fact.owner);
             self.read_site_names();
+            let repeat = repeat_name(fact.owner);
             return self.push_scope_error(
                 facts,
                 "nondeterministic-channel",
                 format_args!(
-                    "{channel_name} has {role} operations from {owner}, one task per turn"
+                    "{channel_name} has {role} operations from {owner}, one task per {repeat}"
                 ),
                 &[(
                     fact.operation,
-                    format_args!("each turn's task performs the {role} here"),
+                    format_args!("each {repeat}'s task performs the {role} here"),
                 )],
             );
         }

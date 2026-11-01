@@ -98,6 +98,23 @@ impl Workspace<'_> {
         Ok(anchor.module == of.module && of.start <= anchor.start && anchor.end <= of.end)
     }
 
+    /// Whether each repeat of the plural `owner` gets its own `channel`.
+    pub(in crate::check::determinism) fn fresh_per_task(
+        &self,
+        budget: &dyn Budget,
+        channel: ChannelId,
+        owner: TaskOwner,
+    ) -> Result<bool, CompilerError> {
+        match (owner, channel) {
+            (TaskOwner::SpawnMany { of, .. }, _) => self.loop_fresh(budget, channel, of),
+            (TaskOwner::SpawnRecursive { activation, .. }, ChannelId::Created { context, .. }) => {
+                self.context_extends(budget, context, activation)
+            }
+            (TaskOwner::SpawnRecursive { .. }, _) => Ok(false),
+            (TaskOwner::Scope(_) | TaskOwner::Spawn { .. }, _) => Ok(true),
+        }
+    }
+
     pub(in crate::check::determinism) fn facts_start(
         &self,
         module: ModuleId,
@@ -414,5 +431,6 @@ fn owner_key(owner: TaskOwner) -> (u8, Site, Option<Site>, ContextId) {
         TaskOwner::Scope(site) => (0, site, None, None),
         TaskOwner::Spawn { site, context } => (1, site, None, context),
         TaskOwner::SpawnMany { site, of, context } => (2, site, Some(of), context),
+        TaskOwner::SpawnRecursive { site, context, .. } => (3, site, None, context),
     }
 }

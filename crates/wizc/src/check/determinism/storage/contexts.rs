@@ -43,6 +43,24 @@ impl Workspace<'_> {
         context.map(|id| self.contexts.values[id].anchor)
     }
 
+    pub(super) fn context_extends(
+        &self,
+        budget: &dyn Budget,
+        mut context: ContextId,
+        prefix: ContextId,
+    ) -> Result<bool, CompilerError> {
+        let target = prefix.map_or(0, |id| self.contexts.values[id].len);
+        while let Some(id) = context {
+            let node = self.contexts.values[id];
+            if node.len <= target {
+                break;
+            }
+            budget.work(1)?;
+            context = node.parent;
+        }
+        Ok(self.context_cmp(budget, context, prefix)? == Ordering::Equal)
+    }
+
     pub(super) fn context_cmp(
         &self,
         budget: &dyn Budget,

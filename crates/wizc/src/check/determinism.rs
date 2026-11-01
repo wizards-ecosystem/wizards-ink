@@ -80,6 +80,11 @@ enum TaskOwner {
         of: Site,
         context: ContextId,
     },
+    SpawnRecursive {
+        site: Site,
+        activation: ContextId,
+        context: ContextId,
+    },
 }
 
 impl TaskOwner {
@@ -99,6 +104,9 @@ impl TaskOwner {
                     ..
                 },
             ) => left == right && left_of == right_of,
+            (Self::SpawnRecursive { site: left, .. }, Self::SpawnRecursive { site: right, .. }) => {
+                left == right
+            }
             _ => false,
         }
     }
@@ -131,6 +139,9 @@ struct WalkState {
     type_args: TypeStackId,
     loops: SiteStackId,
     suspensions: u64,
+    spawns: u64,
+    /// The recursive activation whose every call repeats the spawns under it.
+    recursive: ContextId,
 }
 
 impl WalkState {
@@ -144,6 +155,8 @@ impl WalkState {
             type_args,
             loops: None,
             suspensions: 0,
+            spawns: 0,
+            recursive: None,
         }
     }
 
@@ -157,6 +170,8 @@ impl WalkState {
             type_args,
             loops: None,
             suspensions: 0,
+            spawns: 0,
+            recursive: None,
         }
     }
 }

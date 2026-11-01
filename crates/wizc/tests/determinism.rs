@@ -1835,6 +1835,62 @@ fn main() {
 }
 
 #[test]
+fn a_spawn_under_a_recursive_call_is_one_task_per_call() {
+    let rejected = r#"
+fn start(c: Channel<Int>, n: Int) {
+    if n > 0 {
+        scope {
+            let _ = spawn c.send(n)
+            start(c, n - 1)
+        }
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        start(a, 2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn start(n: Int) {
+    if n > 0 {
+        scope {
+            let c: Channel<Int> = channel(1)
+            let _ = spawn c.send(n)
+            start(n - 1)
+        }
+    }
+}
+
+fn main() {
+    scope deterministic {
+        start(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let accepted_2 = r#"
+fn fork(n: Int) {
+    if n > 0 {
+        scope {
+            let _ = spawn fork(n - 1)
+        }
+    }
+}
+
+fn main() {
+    scope deterministic {
+        fork(2)
+    }
+}
+"#;
+    assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

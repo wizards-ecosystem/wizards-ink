@@ -4,7 +4,7 @@ use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::{ArgSource, CallTarget, PatRes, world};
 use crate::compiler_control::CompilerError;
 
-use super::driver::{CallArgs, Caller, Frame, LoopTurn, NamedCall, Traversal};
+use super::driver::{CallArgs, Caller, Frame, LoopTurn, NamedCall, NamedWalk, Traversal};
 use super::storage::{
     Activation, AggregateKind, CallSummary, CallableListId, CallableValueId, EnvId, Projection,
     Recursion, Segment, TypeStackId, UnknownKind, ValueId, ValueListId,
@@ -237,13 +237,14 @@ impl<'budget> Checker<'budget, '_> {
             type_args,
             call_site,
         };
-        self.enter_named_turn(call, CallSummary::EMPTY, 0, work)
+        self.enter_named_turn(call, CallSummary::EMPTY, false, 0, work)
     }
 
     fn enter_named_turn(
         &mut self,
         call: NamedCall,
         summary: CallSummary,
+        plural: bool,
         number: u32,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
@@ -289,6 +290,8 @@ impl<'budget> Checker<'budget, '_> {
             }
         }
         let turn = self.flow_mark(number, work);
+        let spawns = work.state.spawns;
+        let recursive = work.state.recursive;
 
         work.state.active_calls = self.workspace.fn_stack_push(
             self.budget,
@@ -322,6 +325,9 @@ impl<'budget> Checker<'budget, '_> {
         work.state.call_context =
             self.workspace
                 .context_push(self.budget, work.state.call_context, call_site)?;
+        if plural {
+            work.state.recursive = work.state.call_context;
+        }
         let discover = std::mem::replace(&mut work.state.discover_scopes, false);
         let caller = work.enter(info.module, work.owner, env);
         work.defer(
@@ -329,6 +335,9 @@ impl<'budget> Checker<'budget, '_> {
             Frame::NamedDone {
                 call,
                 summary,
+                plural,
+                spawns,
+                recursive,
                 turn,
                 discover,
                 caller,
@@ -342,8 +351,7 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn finish_named(
         &mut self,
         call: NamedCall,
-        summary: CallSummary,
-        turn: LoopTurn,
+        walk: NamedWalk,
         discover: bool,
         caller: Caller,
         work: &mut Traversal<'budget>,
@@ -370,16 +378,21 @@ impl<'budget> Checker<'budget, '_> {
         work.state.call_context = self.workspace.context_parent(work.state.call_context);
         work.state.type_args = self.workspace.type_stack_pop(work.state.type_args);
         work.state.active_calls = self.workspace.fn_stack_pop(work.state.active_calls);
+        work.state.recursive = walk.recursive;
         work.actuals = post_actuals;
         work.restore(caller);
         if !reentered {
             return Ok(());
         }
-        let Some(grown) = self.grown_summary(id, summary, post_actuals, turn.number, work)? else {
+        let number = walk.turn.number;
+        let grown = self.grown_summary(id, walk.summary, post_actuals, number, work)?;
+        let spawned = work.state.spawns != walk.spawns;
+        if grown.is_none() && (walk.plural || !spawned) {
             return Ok(());
-        };
-        self.discard_turn(turn, work)?;
-        self.enter_named_turn(call, grown, turn.number + 1, work)
+        }
+        self.discard_turn(walk.turn, work)?;
+        let summary = grown.unwrap_or(walk.summary);
+        self.enter_named_turn(call, summary, walk.plural || spawned, number + 1, work)
     }
 
     pub(super) fn call_type_args(

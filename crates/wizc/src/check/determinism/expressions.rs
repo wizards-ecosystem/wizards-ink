@@ -630,11 +630,21 @@ impl<'budget> Checker<'budget, '_> {
                 of,
                 context: work.state.call_context,
             },
+            None if work.state.recursive.is_some() => TaskOwner::SpawnRecursive {
+                site,
+                activation: work.state.recursive,
+                context: work.state.call_context,
+            },
             None => TaskOwner::Spawn {
                 site,
                 context: work.state.call_context,
             },
         };
+        work.state.spawns = work
+            .state
+            .spawns
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
         let env = self.closure_env(module, thunk, work.env)?;
         let suspensions = work.state.suspensions;
         let caller = work.enter(module, owner, env);
