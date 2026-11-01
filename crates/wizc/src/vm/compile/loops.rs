@@ -107,55 +107,69 @@ impl Compiler<'_> {
             linear,
             span,
         };
-        if is_range {
-            if literal_range {
-                let ExprKind::Range {
-                    start,
-                    end,
-                    inclusive,
-                } = self.ast(module).expr(iterable).kind
-                else {
-                    unreachable!("a literal Range expression")
-                };
-                self.after_temp(start, move |this, start| {
-                    this.after_temp(end, move |this, end| {
-                        this.emit(
-                            Op::Assign(index, Operand::local(start, OperandMode::Copy)),
-                            span,
-                        );
-                        this.emit(
-                            Op::Assign(limit, Operand::local(end, OperandMode::Copy)),
-                            span,
-                        );
-                        this.enter_for_body(
-                            for_loop,
-                            if inclusive {
-                                LoopLimit::Inclusive
-                            } else {
-                                LoopLimit::Exclusive
-                            },
-                        );
-                    });
-                });
-            } else {
-                let inclusive = self.temp();
-                self.after_expr(iterable, collection, move |this| {
-                    for bound in [index, limit, inclusive] {
-                        this.note_ownership(bound, OwnershipClass::Counted);
-                    }
-                    this.emit_field(index, collection, OperandMode::Copy, 0, span);
-                    this.emit_field(limit, collection, OperandMode::Copy, 1, span);
-                    this.emit_field(inclusive, collection, OperandMode::Copy, 2, span);
-                    this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive));
-                });
-            }
-        } else {
+        if !is_range {
             self.after_expr(iterable, collection, move |this| {
                 this.emit(Op::Int(index, 0), span);
                 this.emit(Op::IterLen(limit, collection), span);
                 this.enter_for_body(for_loop, LoopLimit::Exclusive);
             });
+        } else if literal_range {
+            self.for_literal_range(iterable, for_loop);
+        } else {
+            self.for_range_value(iterable, for_loop);
         }
+    }
+
+    fn for_literal_range(&mut self, iterable: ExprId, for_loop: ForLoop) {
+        let ForLoop {
+            index, limit, span, ..
+        } = for_loop;
+        let ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } = self.ast(self.module()).expr(iterable).kind
+        else {
+            unreachable!("a literal Range expression")
+        };
+        let limit_kind = if inclusive {
+            LoopLimit::Inclusive
+        } else {
+            LoopLimit::Exclusive
+        };
+        self.after_temp(start, move |this, start| {
+            this.after_temp(end, move |this, end| {
+                this.emit(
+                    Op::Assign(index, Operand::local(start, OperandMode::Copy)),
+                    span,
+                );
+                this.emit(
+                    Op::Assign(limit, Operand::local(end, OperandMode::Copy)),
+                    span,
+                );
+                this.enter_for_body(for_loop, limit_kind);
+            });
+        });
+    }
+
+    fn for_range_value(&mut self, iterable: ExprId, for_loop: ForLoop) {
+        let ForLoop {
+            index,
+            limit,
+            collection,
+            span,
+            ..
+        } = for_loop;
+        let inclusive = self.temp();
+        self.after_expr(iterable, collection, move |this| {
+            for bound in [index, limit, inclusive] {
+                this.note_ownership(bound, OwnershipClass::Counted);
+            }
+            this.emit_field(index, collection, OperandMode::Copy, 0, span);
+            this.emit_field(limit, collection, OperandMode::Copy, 1, span);
+            this.emit_field(inclusive, collection, OperandMode::Copy, 2, span);
+            this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive));
+        });
     }
 
     fn while_loop(&mut self, condition: ExprId, body: ExprId, span: Span) {

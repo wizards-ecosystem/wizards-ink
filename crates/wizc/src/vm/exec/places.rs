@@ -199,19 +199,17 @@ impl Vm<'_> {
                 ) => fields[*index as usize].clone(),
                 (Proj::Index(reg), Value::List(items)) => {
                     let at = self.read_int(base, *reg);
-                    match usize::try_from(at)
+                    let Some(index) = usize::try_from(at)
                         .ok()
                         .filter(|index| *index < items.len())
-                    {
-                        Some(index) => items[index].clone(),
-                        None => {
-                            return Err(self.raise_boxed(
-                                module,
-                                span,
-                                format!("index {at} is out of bounds (length {})", items.len()),
-                            ));
-                        }
-                    }
+                    else {
+                        return Err(self.raise_boxed(
+                            module,
+                            span,
+                            format!("index {at} is out of bounds (length {})", items.len()),
+                        ));
+                    };
+                    items[index].clone()
                 }
                 (Proj::Index(reg), Value::Bytes(bytes)) => {
                     self.read_byte(bytes, *reg, base, site)?
@@ -412,7 +410,6 @@ impl Vm<'_> {
     }
 
     pub(super) fn retire_vacancy(&mut self, place: Place, site: Site) -> Trap<()> {
-        use crate::interp::value::ValueProjection;
         let frame = self.frames.len() - 1;
         let base = self.frames[frame].base;
         let path = &self.program.paths[place.path as usize];
@@ -420,38 +417,35 @@ impl Vm<'_> {
             Root::Local(slot) => self.take_cleanup_reg(base, slot),
             Root::Capture(_) => self.take_root(frame, place.root),
         };
-        let result = (|| {
-            let mut resolved = Vec::with_capacity(path.len());
-            for projection in path {
-                resolved.push(match projection {
-                    Proj::Field(field) => ValueProjection::Field(*field as usize),
-                    Proj::Index(index) => {
-                        ValueProjection::Index(self.read_int(base, *index) as usize)
-                    }
-                    Proj::Key(key) => ValueProjection::Key(
-                        MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
-                    ),
-                    Proj::Slice(range) => {
-                        let len = root.selected_list_len(&resolved).ok_or_else(|| {
-                            self.raise_boxed(
-                                site.module,
-                                site.span,
-                                "invalid list vacancy".to_string(),
-                            )
-                        })?;
-                        let (start, end) = self.slice_bounds(base, *range, len, site)?;
-                        ValueProjection::Slice(start, end)
-                    }
-                });
-            }
-            if root.remove_selected_vacancy(&resolved) {
-                Ok(())
-            } else {
-                Err(self.raise_boxed(site.module, site.span, "invalid list vacancy".to_string()))
-            }
-        })();
+        let result = self.remove_vacancy(&mut root, path, base, site);
         self.write_root(place.root, root);
         result
+    }
+
+    fn remove_vacancy(&self, root: &mut Value, path: &[Proj], base: usize, site: Site) -> Trap<()> {
+        use crate::interp::value::ValueProjection;
+        let invalid =
+            || self.raise_boxed(site.module, site.span, "invalid list vacancy".to_string());
+        let mut resolved = Vec::with_capacity(path.len());
+        for projection in path {
+            resolved.push(match projection {
+                Proj::Field(field) => ValueProjection::Field(*field as usize),
+                Proj::Index(index) => ValueProjection::Index(self.read_int(base, *index) as usize),
+                Proj::Key(key) => ValueProjection::Key(
+                    MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
+                ),
+                Proj::Slice(range) => {
+                    let len = root.selected_list_len(&resolved).ok_or_else(invalid)?;
+                    let (start, end) = self.slice_bounds(base, *range, len, site)?;
+                    ValueProjection::Slice(start, end)
+                }
+            });
+        }
+        if root.remove_selected_vacancy(&resolved) {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
     }
 
     fn resolve_projection(
@@ -471,16 +465,13 @@ impl Vm<'_> {
                         .selected_list_len(&resolved)
                         .expect("checked list base");
                     let at = self.read_int(base, *reg);
-                    let index = usize::try_from(at)
-                        .ok()
-                        .filter(|index| *index < len)
-                        .ok_or_else(|| {
-                            self.raise_boxed(
-                                site.module,
-                                site.span,
-                                format!("index {at} is out of bounds (length {len})"),
-                            )
-                        })?;
+                    let Some(index) = usize::try_from(at).ok().filter(|index| *index < len) else {
+                        return Err(self.raise_boxed(
+                            site.module,
+                            site.span,
+                            format!("index {at} is out of bounds (length {len})"),
+                        ));
+                    };
                     ValueProjection::Index(index)
                 }
                 Proj::Key(reg) => ValueProjection::Key(

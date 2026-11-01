@@ -50,66 +50,57 @@ impl Compiler<'_> {
                 let direct = this.program.paths[path as usize].is_empty();
                 let finish = move |this: &mut Self, new| {
                     this.abandon_residue(target, root, path);
-                    if direct {
-                        this.emit(
-                            Op::Store(Place { root, path: 0 }, Operand::local(new, source_mode)),
-                            span,
-                        );
+                    let source = Operand::local(new, source_mode);
+                    let write = if direct {
+                        Op::Store(Place { root, path: 0 }, source)
                     } else {
-                        this.emit(
-                            Op::WritePath(Place { root, path }, Operand::local(new, source_mode)),
-                            span,
-                        );
-                    }
+                        Op::WritePath(Place { root, path }, source)
+                    };
+                    this.emit(write, span);
                 };
-                if let Some(op) = op {
-                    let current = this.temp();
-                    this.note_ownership(current, OwnershipClass::Counted);
-                    if direct {
-                        this.emit(
-                            Op::Load(current, Operand::at(root, 0, OperandMode::Copy)),
-                            span,
-                        );
-                    } else {
-                        this.emit(
-                            Op::Load(current, Operand::at(root, path, OperandMode::Copy)),
-                            span,
-                        );
-                    }
-                    this.after_temp(value, move |this, rhs| {
-                        let dst = this.temp();
-                        let float = this.is_float(value);
-                        let numeric = op.numeric().and_then(|numeric| {
-                            Some(Numeric {
-                                op: numeric,
-                                kind: this.numeric_kind(value, numeric)?,
-                            })
-                        });
-                        let compound = match (op, float) {
-                            _ if let Some(numeric) = numeric => {
-                                Op::Numeric(dst, current, rhs, numeric)
-                            }
-                            (BinOp::Add, false) => Op::AddInt(dst, current, rhs),
-                            (BinOp::Sub, false) => Op::SubInt(dst, current, rhs),
-                            (BinOp::Mul, false) => Op::MulInt(dst, current, rhs),
-                            (BinOp::Div, false) => Op::DivInt(dst, current, rhs),
-                            (BinOp::Rem, false) => Op::RemInt(dst, current, rhs),
-                            (BinOp::Add, true) => Op::AddFloat(dst, current, rhs),
-                            (BinOp::Sub, true) => Op::SubFloat(dst, current, rhs),
-                            (BinOp::Mul, true) => Op::MulFloat(dst, current, rhs),
-                            (BinOp::Div, true) => Op::DivFloat(dst, current, rhs),
-                            (BinOp::Rem, true) => Op::RemFloat(dst, current, rhs),
-                            _ => unreachable!("compound assignment is arithmetic"),
-                        };
-                        this.emit(compound, span);
-
-                        finish(this, dst);
-                    });
-                } else {
+                let Some(op) = op else {
                     this.after_temp(value, finish);
-                }
+                    return;
+                };
+                let current = this.temp();
+                this.note_ownership(current, OwnershipClass::Counted);
+                let read_path = if direct { 0 } else { path };
+                this.emit(
+                    Op::Load(current, Operand::at(root, read_path, OperandMode::Copy)),
+                    span,
+                );
+                this.after_temp(value, move |this, rhs| {
+                    let dst = this.temp();
+                    let compound = this.compound_op(op, value, dst, current, rhs);
+                    this.emit(compound, span);
+                    finish(this, dst);
+                });
             }),
         );
+    }
+
+    fn compound_op(&self, op: BinOp, value: ExprId, dst: Reg, current: Reg, rhs: Reg) -> Op {
+        let float = self.is_float(value);
+        let numeric = op.numeric().and_then(|numeric| {
+            Some(Numeric {
+                op: numeric,
+                kind: self.numeric_kind(value, numeric)?,
+            })
+        });
+        match (op, float) {
+            _ if let Some(numeric) = numeric => Op::Numeric(dst, current, rhs, numeric),
+            (BinOp::Add, false) => Op::AddInt(dst, current, rhs),
+            (BinOp::Sub, false) => Op::SubInt(dst, current, rhs),
+            (BinOp::Mul, false) => Op::MulInt(dst, current, rhs),
+            (BinOp::Div, false) => Op::DivInt(dst, current, rhs),
+            (BinOp::Rem, false) => Op::RemInt(dst, current, rhs),
+            (BinOp::Add, true) => Op::AddFloat(dst, current, rhs),
+            (BinOp::Sub, true) => Op::SubFloat(dst, current, rhs),
+            (BinOp::Mul, true) => Op::MulFloat(dst, current, rhs),
+            (BinOp::Div, true) => Op::DivFloat(dst, current, rhs),
+            (BinOp::Rem, true) => Op::RemFloat(dst, current, rhs),
+            _ => unreachable!("compound assignment is arithmetic"),
+        }
     }
 
     fn assertion(&mut self, condition: ExprId, message: Option<ExprId>, span: Span) {

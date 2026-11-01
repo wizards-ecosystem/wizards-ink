@@ -312,25 +312,7 @@ impl Compiler<'_> {
             body,
             info_key: body,
             bounds_key,
-            params: self
-                .tables(module)
-                .bodies
-                .get(&body)
-                .into_iter()
-                .flat_map(|info| {
-                    info.slot_tys
-                        .iter()
-                        .take(params as usize)
-                        .map(|ty| ParamDecl {
-                            mode: ParamMode::ByValue,
-                            ownership: self.ownership_class(
-                                module,
-                                ty,
-                                self.copy_bounds(copy_variant).unwrap_or(&info.param_bounds),
-                            ),
-                        })
-                })
-                .collect(),
+            params: self.body_params(module, body, params, copy_variant),
             dictionaries: None,
             lexical_fn,
             copy_variant,
@@ -339,6 +321,27 @@ impl Compiler<'_> {
             closure: None,
             patterns: Vec::new(),
         }
+    }
+
+    fn body_params(
+        &self,
+        module: ModuleId,
+        body: ExprId,
+        params: u32,
+        copy_variant: Option<FnId>,
+    ) -> Vec<ParamDecl> {
+        let Some(info) = self.tables(module).bodies.get(&body) else {
+            return Vec::new();
+        };
+        let bounds = self.copy_bounds(copy_variant).unwrap_or(&info.param_bounds);
+        info.slot_tys
+            .iter()
+            .take(params as usize)
+            .map(|ty| ParamDecl {
+                mode: ParamMode::ByValue,
+                ownership: self.ownership_class(module, ty, bounds),
+            })
+            .collect()
     }
 
     fn closure_plan(

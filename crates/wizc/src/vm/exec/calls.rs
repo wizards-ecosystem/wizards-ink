@@ -153,7 +153,7 @@ impl Vm<'_> {
                     RetainMask::default()
                 };
                 let args = self.collect(base, start, count, restartable);
-                if let Some(result) = self.enter_value(value, args, retain, dst, base, site)? {
+                if let Some(result) = self.enter_value(value, args, &retain, dst, base, site)? {
                     if restartable {
                         self.clear_argument_window(base, start, count);
                     }
@@ -413,7 +413,7 @@ impl Vm<'_> {
         &mut self,
         value: Value,
         args: Vec<Value>,
-        retain: RetainMask,
+        retain: &RetainMask,
         dst: Reg,
         base: usize,
         site: Site,
@@ -467,19 +467,17 @@ impl Vm<'_> {
             Value::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
-                    return match outcome {
-                        Err(panic) => self.fail_handoff(
-                            DeliveryTarget {
-                                frame: self.frames.len() - 1,
-                                base,
-                                dst,
-                                site,
-                            },
-                            args,
-                            panic,
-                        ),
-                        outcome => outcome,
+                    let Err(panic) = outcome else {
+                        return outcome;
                     };
+                    let frame = self.frames.len() - 1;
+                    let target = DeliveryTarget {
+                        frame,
+                        base,
+                        dst,
+                        site,
+                    };
+                    return self.fail_handoff(target, args, panic);
                 }
                 let host: &mut dyn Host = self;
                 let called = host.builtin(kind, args, retain.as_slice(), module, span);

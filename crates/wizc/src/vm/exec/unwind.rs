@@ -369,41 +369,36 @@ impl Vm<'_> {
 
     /// An unstarted frame owns its parameters and its linear captures.
     fn entry_unwind_cursor(&mut self, site: Site) -> FrameUnwind {
-        match self
+        let Some((base, count)) = self
             .frames
             .last_mut()
             .and_then(|frame| frame.entry_params.take().map(|count| (frame.base, count)))
-        {
-            Some((base, count)) => {
-                let leaves = self.entry_capture_leaves();
-                let anchor = self.frames.last().and_then(|frame| {
-                    frame.observed_call.or_else(|| {
-                        self.coverage
-                            .as_ref()
-                            .map(|_| crate::vm::coverage::CodeAnchor {
-                                body: frame.body.0,
-                                pc: None,
-                            })
+        else {
+            return self.unwind_cursor(site);
+        };
+        let leaves = self.entry_capture_leaves();
+        let anchor = self.frames.last().and_then(|frame| {
+            frame.observed_call.or_else(|| {
+                self.coverage
+                    .as_ref()
+                    .map(|_| crate::vm::coverage::CodeAnchor {
+                        body: frame.body.0,
+                        pc: None,
                     })
-                });
-                let observations = self.cleanup_observations(
-                    anchor,
-                    crate::vm::coverage::CleanupMode::Unwind,
-                    &leaves,
-                );
-                FrameUnwind {
-                    site,
-                    anchor,
-                    observations,
-                    vacancies: Vec::new(),
-                    drops: parameter_drops(&self.regs[base..base + count]),
-                    next: 0,
-                    retiring: None,
-                    leaves,
-                    arg: 0,
-                }
-            }
-            None => self.unwind_cursor(site),
+            })
+        });
+        let observations =
+            self.cleanup_observations(anchor, crate::vm::coverage::CleanupMode::Unwind, &leaves);
+        FrameUnwind {
+            site,
+            anchor,
+            observations,
+            vacancies: Vec::new(),
+            drops: parameter_drops(&self.regs[base..base + count]),
+            next: 0,
+            retiring: None,
+            leaves,
+            arg: 0,
         }
     }
 

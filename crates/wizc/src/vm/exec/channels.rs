@@ -246,18 +246,7 @@ impl Vm<'_> {
 
         let taken = chan.borrow_mut().queue.pop_front();
         if let Some(value) = taken {
-            let sender = {
-                let mut state = chan.borrow_mut();
-                loop {
-                    let Some(sender) = state.senders.pop_front() else {
-                        break None;
-                    };
-                    if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
-                        break Some(sender);
-                    }
-                }
-            };
-            if let Some(sender) = sender {
+            if let Some(sender) = self.next_parked_sender(&chan, id) {
                 // The parked sender's register and its entry hold it.
                 self.observe_crossing(CrossingSite::Send, &sender.value, 2);
                 chan.borrow_mut().queue.push_back(sender.value);
@@ -273,18 +262,7 @@ impl Vm<'_> {
             return Ok(Some(self.some(value)));
         }
 
-        let sender = {
-            let mut state = chan.borrow_mut();
-            loop {
-                let Some(sender) = state.senders.pop_front() else {
-                    break None;
-                };
-                if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
-                    break Some(sender);
-                }
-            }
-        };
-        if let Some(sender) = sender {
+        if let Some(sender) = self.next_parked_sender(&chan, id) {
             // A rendezvous completes the send first; the parked copy of its value drops with the
             // entry.
             assert!(
@@ -308,6 +286,16 @@ impl Vm<'_> {
             return Err(panic);
         }
         Ok(None)
+    }
+
+    fn next_parked_sender(&self, chan: &RefCell<ChanState>, id: u64) -> Option<ChanSender> {
+        let mut state = chan.borrow_mut();
+        while let Some(sender) = state.senders.pop_front() {
+            if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
+                return Some(sender);
+            }
+        }
+        None
     }
 
     fn chan_close(&mut self, handle: &Value) -> Trap<Option<Value>> {

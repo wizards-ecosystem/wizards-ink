@@ -436,24 +436,7 @@ impl State {
                 payload.is_some_and(|value| !value.borrowed && !value.retiring),
                 CLAIM,
             )?;
-            let payload = payload.expect("checked claimed owner");
-            let mut fields: Vec<Vec<u32>> = payload
-                .holes
-                .iter()
-                .filter_map(|path| {
-                    path.path
-                        .iter()
-                        .map(|step| {
-                            if let Proj::Field(field) = step {
-                                Some(*field)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect()
-                })
-                .collect();
-            fields.sort();
+            let fields = moved_fields(payload.expect("checked claimed owner"));
             let mut claimed = drop.moved.clone();
             claimed.sort();
             site.require(fields == claimed, CLAIM)?;
@@ -764,16 +747,14 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     for (index, body) in program.bodies.iter().enumerate() {
         for (pc, op) in body.code.iter().enumerate() {
             if let Op::CallDefault(_, default) = *op {
-                Site::in_body(index).at(pc).require(
-                    returned
-                        .get(default.0 as usize)
-                        .is_some_and(|classes: &Vec<Class>| {
-                            classes
-                                .iter()
-                                .all(|&class| compatible(class, body.result_ownership[pc]))
-                        }),
-                    CLASS,
-                )?;
+                let fits = returned
+                    .get(default.0 as usize)
+                    .is_some_and(|classes: &Vec<Class>| {
+                        classes
+                            .iter()
+                            .all(|&class| compatible(class, body.result_ownership[pc]))
+                    });
+                Site::in_body(index).at(pc).require(fits, CLASS)?;
             }
         }
     }
@@ -925,6 +906,27 @@ fn step(
         state.assign(program, dst, produced, op, site)?;
     }
     Ok(())
+}
+
+fn moved_fields(payload: &Payload) -> Vec<Vec<u32>> {
+    let mut fields: Vec<Vec<u32>> = payload
+        .holes
+        .iter()
+        .filter_map(|hole| {
+            hole.path
+                .iter()
+                .map(|step| {
+                    if let Proj::Field(field) = step {
+                        Some(*field)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    fields.sort();
+    fields
 }
 
 fn compatible(actual: Class, declared: Class) -> bool {

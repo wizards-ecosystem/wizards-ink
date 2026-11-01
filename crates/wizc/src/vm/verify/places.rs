@@ -488,21 +488,11 @@ impl Places {
 
     fn index_changed(&mut self, reg: Reg, cursor: fn(Cursor, Reg) -> Cursor) {
         for holes in self.owners.values_mut() {
-            if holes
-                .paths
-                .iter()
-                .any(|path| path.contains(&Step::Element(Some(reg))))
-            {
+            let element = Step::Element(Some(reg));
+            if holes.paths.iter().any(|path| path.contains(&element)) {
                 holes.paths = std::mem::take(&mut holes.paths)
                     .into_iter()
-                    .map(|mut path| {
-                        for step in &mut path {
-                            if *step == Step::Element(Some(reg)) {
-                                *step = Step::Element(None);
-                            }
-                        }
-                        path
-                    })
+                    .map(|path| forget_element(path, element))
                     .collect();
             }
             if let Some(current) = holes.cursor {
@@ -622,6 +612,15 @@ impl Places {
         }
         Ok(())
     }
+}
+
+fn forget_element(mut path: Vec<Step>, element: Step) -> Vec<Step> {
+    for step in &mut path {
+        if *step == element {
+            *step = Step::Element(None);
+        }
+    }
+    path
 }
 
 fn opens_hole(op: Op) -> bool {

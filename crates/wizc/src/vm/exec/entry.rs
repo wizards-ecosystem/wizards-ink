@@ -13,6 +13,23 @@ use crate::vm::code::{BodyId, Program};
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};
 use super::{FUEL, Frame, MainState, Site, Slot, Teardown, Trap, Vm};
 
+fn session_cell(held: Slot) -> Slot {
+    match held {
+        Slot::Int(value) => Slot::Cell(Heap::new(RefCell::new(Value::Int(value)))),
+        Slot::Float(value) => Slot::Cell(Heap::new(RefCell::new(Value::Float(value)))),
+        Slot::Bool(value) => Slot::Cell(Heap::new(RefCell::new(Value::Bool(value)))),
+        Slot::Unit => Slot::Cell(Heap::new(RefCell::new(Value::Unit))),
+        Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
+        #[cfg(not(target_family = "wasm"))]
+        Slot::Native(value) => Slot::Cell(Heap::new(RefCell::new(value.into_value()))),
+        Slot::Uninit => Slot::Uninit,
+        Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
+        Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
+            unreachable!("session state stores values, not runtime borrows")
+        }
+    }
+}
+
 impl<'program> Vm<'program> {
     pub fn new(
         program: &'program Program,
@@ -212,36 +229,14 @@ impl<'program> Vm<'program> {
             }
         };
         self.fuel = self.fuel.saturating_sub(1);
-        self.regs = state
-            .slots
-            .iter()
-            .map(|slot| match slot {
-                Some(value) => Slot::from_value(value.clone()),
-                None => Slot::Uninit,
-            })
-            .collect();
-        self.regs.resize_with(registers, || Slot::Uninit);
+        self.restore_main_registers(state, registers);
         let cells: HashSet<u32> = self.program.body(body).cells.iter().copied().collect();
         for &slot in &cells {
             let slot = slot as usize;
-            if slot >= state.slots.len() {
-                continue;
+            if slot < state.slots.len() {
+                let held = std::mem::replace(&mut self.regs[slot], Slot::Uninit);
+                self.regs[slot] = session_cell(held);
             }
-            let held = std::mem::replace(&mut self.regs[slot], Slot::Uninit);
-            self.regs[slot] = match held {
-                Slot::Int(value) => Slot::Cell(Heap::new(RefCell::new(Value::Int(value)))),
-                Slot::Float(value) => Slot::Cell(Heap::new(RefCell::new(Value::Float(value)))),
-                Slot::Bool(value) => Slot::Cell(Heap::new(RefCell::new(Value::Bool(value)))),
-                Slot::Unit => Slot::Cell(Heap::new(RefCell::new(Value::Unit))),
-                Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
-                #[cfg(not(target_family = "wasm"))]
-                Slot::Native(value) => Slot::Cell(Heap::new(RefCell::new(value.into_value()))),
-                Slot::Uninit => Slot::Uninit,
-                Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
-                Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
-                    unreachable!("session state stores values, not runtime borrows")
-                }
-            };
         }
         self.frames.push(Frame {
             heap: FrameContext::new(self.program.body(body).reuse_capacity as usize),
@@ -284,6 +279,18 @@ impl<'program> Vm<'program> {
             .saved_main
             .take()
             .expect("a resumed main returns its logical locals"))
+    }
+
+    fn restore_main_registers(&mut self, state: &MainState, registers: usize) {
+        self.regs = state
+            .slots
+            .iter()
+            .map(|slot| match slot {
+                Some(value) => Slot::from_value(value.clone()),
+                None => Slot::Uninit,
+            })
+            .collect();
+        self.regs.resize_with(registers, || Slot::Uninit);
     }
 
     pub fn call_test(&mut self, index: usize) -> Trap<()> {

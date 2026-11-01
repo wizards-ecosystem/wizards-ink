@@ -56,23 +56,10 @@ impl<'checked> Compiler<'checked> {
         while let Some(pat) = pending.pop() {
             match &self.ast(module).pat(pat).kind {
                 ast::PatKind::Wildcard(_) => {
-                    if let Some(PatRes::Binding(slot)) =
+                    if let Some(&PatRes::Binding(slot)) =
                         self.tables(module).pattern_resolutions.get(&pat)
                     {
-                        let mark = self.mark();
-                        let unit = self.temp();
-                        self.emit(Op::Unit(unit), span);
-                        self.emit(
-                            Op::Store(
-                                Place {
-                                    root: Root::Local(*slot),
-                                    path: 0,
-                                },
-                                Operand::local(unit, OperandMode::Copy),
-                            ),
-                            span,
-                        );
-                        self.release(mark);
+                        self.store_unit(slot, span);
                     }
                 }
                 ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
@@ -84,6 +71,21 @@ impl<'checked> Compiler<'checked> {
                 _ => {}
             }
         }
+    }
+
+    fn store_unit(&mut self, slot: Reg, span: Span) {
+        let mark = self.mark();
+        let unit = self.temp();
+        self.emit(Op::Unit(unit), span);
+        let place = Place {
+            root: Root::Local(slot),
+            path: 0,
+        };
+        self.emit(
+            Op::Store(place, Operand::local(unit, OperandMode::Copy)),
+            span,
+        );
+        self.release(mark);
     }
 
     pub(super) fn pattern(

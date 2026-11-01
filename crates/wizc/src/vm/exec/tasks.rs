@@ -667,7 +667,13 @@ impl Vm<'_> {
         let Some(reason) = old_wait else {
             return false;
         };
-        self.unlink_wait(key, &reason);
+        self.leave_wait(key, &reason);
+        self.enqueue_ready(key.slot as usize);
+        true
+    }
+
+    fn leave_wait(&mut self, key: TaskKey, reason: &WaitReason) {
+        self.unlink_wait(key, reason);
         self.observe_transition(
             key,
             crate::runtime::observations::Kind::WaitAbandoned {
@@ -679,8 +685,6 @@ impl Vm<'_> {
             },
             None,
         );
-        self.enqueue_ready(key.slot as usize);
-        true
     }
 
     pub(super) fn cancel_machine(&mut self, initiator: usize) {
@@ -872,18 +876,7 @@ impl Vm<'_> {
             .expect("the owner stays live")
             .state = state;
         if let Some(reason) = old_wait {
-            self.unlink_wait(key, &reason);
-            self.observe_transition(
-                key,
-                crate::runtime::observations::Kind::WaitAbandoned {
-                    wait: reason.token().observation(),
-                    instance: self
-                        .task_by_key(key)
-                        .expect("the task stays live")
-                        .observation_wait,
-                },
-                None,
-            );
+            self.leave_wait(key, &reason);
         }
         if was_ready {
             self.remove_ready(key.slot as usize);
