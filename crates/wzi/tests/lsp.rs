@@ -372,7 +372,7 @@ fn an_edit_is_rechecked() {
 }
 
 #[test]
-fn malformed_framing_is_answered_rather_than_fatal() {
+fn malformed_framing_is_answered_and_a_lost_boundary_fails_the_exit() {
     for (what, input) in [
         ("no header at all", &b"{\"jsonrpc\":\"2.0\",\"id\":1}"[..]),
         (

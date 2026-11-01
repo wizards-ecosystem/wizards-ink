@@ -71,6 +71,7 @@ impl Service {
         self.call_with_transport(method, params, &[])
     }
 
+    /// Permits names owned by a frontend wrapper without copying its payload.
     pub(crate) fn call_with_transport(
         &mut self,
         method: &str,

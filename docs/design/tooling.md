@@ -606,14 +606,15 @@ CLI surface), and fuzzing.
    ([ADR-0099](../decisions/0099-compiler-protocol-input-is-bounded.md)).
    LSP admits at most 64 queued frames and 64 MiB of aggregate queued message bodies.
    Valid cancellation notifications bypass that capacity so they can still stop admitted
-   work; overload drains the admitted queue, emits one `-32000` error, and closes. The
-   queue lock protects only queue state, never parsing, input, cancellation, or compiler
+   work; overload drains the admitted queue, emits one `-32000` error, and closes with a
+   failing exit status, as does a framing failure that loses the message boundary after
+   its `-32700` error. The queue lock protects only queue state, never parsing, input, cancellation, or compiler
    work
    ([ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md)).
    The LSP boundary also validates JSON-RPC lifecycle and positions before dispatch (a
    character past a line end means the line end, and only a missing line or a split
-   surrogate pair is refused), retains each client's exact document URI spelling separately from compiler path
-   identity, publishes document versions, and chooses `changes`, `documentChanges`, and
+   surrogate pair is refused), retains each client's exact document URI spelling
+   separately from compiler path identity, publishes document versions, and chooses `changes`, `documentChanges`, and
    file operations only from advertised client capabilities. Extensible capability enums
    accept well-formed vendor values while selecting only representations the server emits
    ([ADR-0109](../decisions/0109-editor-protocol-state-is-lossless-and-negotiated.md)).
@@ -628,9 +629,11 @@ CLI surface), and fuzzing.
    tool results
    ([ADR-0110](../decisions/0110-tool-protocol-state-and-query-schemas-are-one-contract.md),
    [ADR-0113](../decisions/0113-mcp-eras-and-application-state-are-explicit.md)).
-   A legacy result's `structuredContent` is always an object, as those schemas require, so
-   an answer that is not one arrives as `{"result": ...}` with the same JSON as its text
-   twin. The modern schema admits any JSON value and carries the answer as it is.
+   A legacy result's `structuredContent` is always an object, because the 2025-06-18 and
+   2025-11-25 schemas declare it one; the earlier negotiated versions do not declare the
+   field, and their open result type lets it pass. An answer that is not an object arrives
+   as `{"result": ...}` with the same JSON as its text twin. The modern schema admits any
+   JSON value and carries the answer as it is.
 3. Tools never guess: they read WIR-H facts. If a tool wants information the IR lost,
    the fix is to stop erasing it, not to re-derive it heuristically.
 4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic

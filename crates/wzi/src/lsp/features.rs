@@ -762,7 +762,12 @@ fn requested_offsets(
         start_line,
         start_character,
     )?
-    .ok_or_else(|| request_error(request, format_args!("range.start is outside the document")))?;
+    .ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("range.start is outside the document or inside a UTF-16 surrogate pair"),
+        )
+    })?;
     let end = match clamped_offset(request, positions, session, path, end_line, end_character)? {
         Some(end) => Some(end),
         // LSP: a range holding a line's break ends at the next line's start, even past the last line.
@@ -774,7 +779,12 @@ fn requested_offsets(
         }
         None => None,
     }
-    .ok_or_else(|| request_error(request, format_args!("range.end is outside the document")))?;
+    .ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("range.end is outside the document or inside a UTF-16 surrogate pair"),
+        )
+    })?;
     if start > end {
         return Err(request_error(
             request,

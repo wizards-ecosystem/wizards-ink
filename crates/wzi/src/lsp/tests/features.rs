@@ -2070,7 +2070,7 @@ fn a_code_action_range_may_end_on_the_line_after_an_unterminated_last_line() {
     for id in [4, 5] {
         assert_eq!(
             reply(&out, id)["error"]["message"],
-            "range.end is outside the document"
+            "range.end is outside the document or inside a UTF-16 surrogate pair"
         );
     }
 }

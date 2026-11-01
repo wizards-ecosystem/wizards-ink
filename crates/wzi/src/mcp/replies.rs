@@ -220,7 +220,7 @@ pub(super) fn publish_modern_tool_error(
     )
 }
 
-// The legacy schemas declare `structuredContent` an object; the modern one admits any JSON value.
+// 2025-06-18 and 2025-11-25 declare `structuredContent` an object; earlier versions do not declare it.
 pub(super) fn prepare_legacy_tool_response<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,

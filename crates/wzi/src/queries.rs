@@ -140,7 +140,6 @@ impl Service {
         )
     }
 
-    /// Permits names owned by a frontend wrapper without copying its payload.
     pub(super) fn open_project_recoverable_prepared_with_request<'request, R>(
         &mut self,
         request: &'request CompilerRequest,
