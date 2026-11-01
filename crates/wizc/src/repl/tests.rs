@@ -276,15 +276,12 @@ fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
 
 #[test]
 fn source_rendering_has_exact_storage_and_retirement_boundaries() {
-    let repl = Repl::new();
     let items = ["fn helper() -> Int { 1 }".to_string()];
     let statements = ["let n = helper()".to_string(), "print(\"{n}\")".to_string()];
     let expected = "fn helper() -> Int { 1 }\n\nfn main() uses io {\n    let n = helper()\n    print(\"{n}\")\n}\n";
 
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let rendered = repl
-        .render_with_request(&items, &statements, "uses io", &measured)
-        .unwrap();
+    let rendered = Repl::render_with_request(&items, &statements, "uses io", &measured).unwrap();
     assert_eq!(rendered, expected);
     let construction = measured.usage();
     retire_owned_text(measured.control(), rendered).unwrap();
@@ -293,9 +290,7 @@ fn source_rendering_has_exact_storage_and_retirement_boundaries() {
     measured.try_publish().unwrap();
 
     let exact = CompilerRequest::new(exact_profile(complete));
-    let actual = repl
-        .render_with_request(&items, &statements, "uses io", &exact)
-        .unwrap();
+    let actual = Repl::render_with_request(&items, &statements, "uses io", &exact).unwrap();
     assert_eq!(actual, expected);
     assert_eq!(exact.usage(), construction);
     retire_owned_text(exact.control(), actual).unwrap();
@@ -306,9 +301,7 @@ fn source_rendering_has_exact_storage_and_retirement_boundaries() {
         work: complete.work - 1,
         ..complete
     }));
-    let rendered = repl
-        .render_with_request(&items, &statements, "uses io", &one_under)
-        .unwrap();
+    let rendered = Repl::render_with_request(&items, &statements, "uses io", &one_under).unwrap();
     assert_eq!(one_under.usage(), construction);
     let error = retire_owned_text(one_under.control(), rendered).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -318,16 +311,14 @@ fn source_rendering_has_exact_storage_and_retirement_boundaries() {
         storage: construction.storage - 1,
         ..complete
     }));
-    let error = repl
-        .render_with_request(&items, &statements, "uses io", &no_storage)
-        .unwrap_err();
+    let error = Repl::render_with_request(&items, &statements, "uses io", &no_storage).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(no_storage.try_publish(), Err(error));
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        repl.render_with_request(&items, &statements, "uses io", &cancelled),
+        Repl::render_with_request(&items, &statements, "uses io", &cancelled),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
@@ -428,25 +419,25 @@ fn syntax_rejection_report_has_exact_and_one_under_boundaries() {
     assert!(expected_diagnostics.len() > 1);
 
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected = render_repl_syntax_diagnostics(&measured, &module)
+    let rendered = render_repl_syntax_diagnostics(&measured, &module)
         .unwrap()
         .expect("syntax rejection");
     let complete = measured.usage();
     assert_eq!(
-        expected
+        rendered
             .1
             .lines()
             .filter(|line| line.starts_with("error["))
             .count(),
         expected_diagnostics.len()
     );
-    assert_eq!(complete.answer_bytes, expected.1.len() as u64);
+    assert_eq!(complete.answer_bytes, rendered.1.len() as u64);
     measured.try_publish().unwrap();
 
     let exact = CompilerRequest::new(exact_profile(complete));
     assert_eq!(
         render_repl_syntax_diagnostics(&exact, &module).unwrap(),
-        Some(expected)
+        Some(rendered)
     );
     assert_eq!(exact.usage(), complete);
     exact.try_publish().unwrap();
@@ -549,9 +540,8 @@ fn source_fallback_has_answer_and_retirement_boundaries() {
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     let db = RootDatabase::default();
-    let prepared = repl
-        .render_with_request(&repl.items, &repl.statements, &repl.clause, &cancelled)
-        .unwrap();
+    let prepared =
+        Repl::render_with_request(&repl.items, &repl.statements, &repl.clause, &cancelled).unwrap();
     assert_eq!(prepared, fallback);
     let formatted = crate::fmt::format_with_request(&cancelled, &db, &prepared);
     assert!(matches!(
@@ -644,9 +634,6 @@ fn entry_profiles_refuse_then_allow_fresh_sessions_and_preserve_saved_locals() {
     assert_eq!(printed(&mut two, entries[3]), "1\n");
 }
 
-/// A compile is one use of its database: the check reads the analyses
-/// `repl_modules` made, so every phase of the session's module and the
-/// prelude runs once, and the use leaves the database empty.
 #[test]
 fn a_compile_computes_each_phase_once_and_leaves_its_database_empty() {
     let repl = Repl::new();
@@ -665,9 +652,6 @@ fn a_compile_computes_each_phase_once_and_leaves_its_database_empty() {
     );
 }
 
-/// The flags `run` takes, applied to every entry: what `main` would
-/// then need is checked before the entry runs, and a refused entry
-/// leaves the session as it was.
 #[test]
 fn a_session_is_attenuated_like_a_launch() {
     let mut repl = Repl::with_grants(&[], true).expect("nothing to grant is a grant");
@@ -693,8 +677,6 @@ fn a_session_is_attenuated_like_a_launch() {
 
 #[test]
 fn a_multi_line_entry_is_canonically_indented() {
-    // The session accumulates entries as they were typed, at one level of
-    // indentation each; what a saved file needs is the formatter's answer.
     let mut repl = Repl::new();
     printed(&mut repl, "let xs = [1, 2, 3]");
     printed(&mut repl, "for x in xs {\n    print(\"{x}\")\n}");
@@ -1071,7 +1053,6 @@ fn a_return_would_end_a_session_that_keeps_going() {
             "{entry}: {report}"
         );
     }
-    // A closure's `return` is a different body, and is fine.
     printed(&mut repl, "let f = fn() -> Int { return 3 }");
     assert_eq!(printed(&mut repl, "f()"), "3\n");
     assert_eq!(printed(&mut repl, "n"), "1\n");
@@ -1197,8 +1178,6 @@ fn a_failed_sort_by_key_leaves_the_list_in_its_original_order() {
     assert_eq!(printed(&mut repl, "values"), "[3, 1, 2]\n");
 }
 
-/// Each entry is a declaration, not a statement inside `main`, and the
-/// conformance's function is called like any other.
 #[test]
 fn an_interface_and_a_conformance_entry_join_the_session() {
     let mut repl = Repl::new();
@@ -1235,7 +1214,6 @@ fn a_session_is_a_file_you_could_have_written() {
     assert!(source.contains("fn twice(x: Int) -> Int"));
     assert!(source.contains("let n = 21"));
     assert!(source.contains("fn main()"));
-    // And it is a real program: checking it says nothing.
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("s", "s.wzi", source).unwrap(),
     ])
@@ -1250,7 +1228,6 @@ fn a_block_takes_as_many_lines_as_it_takes() {
     assert!(incomplete("fn f() {\n    1").unwrap());
     assert!(!incomplete("fn f() {\n    1\n}").unwrap());
     assert!(!incomplete("let n = 1").unwrap());
-    // A brace inside a string is text, not structure.
     assert!(!incomplete("print(\"{n}\")").unwrap());
     assert!(incomplete("let text = \"\"\"").unwrap());
     assert!(incomplete("let text = \"\"\"\nbody").unwrap());
@@ -1261,8 +1238,7 @@ fn a_block_takes_as_many_lines_as_it_takes() {
 fn a_value_with_no_text_form_is_still_bound() {
     let mut repl = Repl::new();
     printed(&mut repl, "let f = fn(x: Int) -> Int { x }");
-    // A closure has no `Show`, so there is nothing to print, but the
-    // binding is worth keeping.
+    // A closure has no `Show`, so nothing prints, but the binding stays.
     assert_eq!(printed(&mut repl, "f(41) + 1"), "42\n");
 }
 
@@ -1273,7 +1249,6 @@ fn a_name_written_again_takes_over() {
     assert_eq!(printed(&mut repl, "x"), "1\n");
     printed(&mut repl, "let x = 2");
     assert_eq!(printed(&mut repl, "x"), "2\n");
-    // Including at a different type, which is what a prompt is for.
     printed(&mut repl, "let x = \"third\"");
     assert_eq!(printed(&mut repl, "x"), "third\n");
 }
@@ -1293,9 +1268,6 @@ fn a_declaration_written_again_takes_over_too() {
     assert_eq!(printed(&mut repl, "p.a"), "hi\n");
 }
 
-/// What held the name keeps its value, so the statements that ran against
-/// it still do, which is what makes `:source` a file that does what the
-/// session did.
 #[test]
 fn what_held_the_name_keeps_its_value() {
     let mut repl = Repl::new();
@@ -1316,8 +1288,6 @@ fn what_held_the_name_keeps_its_value() {
     assert!(!checked.has_errors());
 }
 
-/// Over tokens, not over text: the word inside a string is prose, and the
-/// one inside an interpolation hole is a name.
 #[test]
 fn taking_a_name_over_does_not_reach_into_a_string() {
     let mut repl = Repl::new();
@@ -1328,8 +1298,6 @@ fn taking_a_name_over_does_not_reach_into_a_string() {
     assert!(source.contains("\"the letter x is {x1}\""), "{source}");
 }
 
-/// A rename that does not make the session compile is not an answer: the
-/// refusal the entry actually earned stands.
 #[test]
 fn an_entry_that_is_wrong_for_another_reason_is_still_refused() {
     let mut repl = Repl::new();
@@ -1339,22 +1307,16 @@ fn an_entry_that_is_wrong_for_another_reason_is_still_refused() {
     assert_eq!(printed(&mut repl, "x"), "1\n");
 }
 
-/// The session decides where an entry ends, and the language decides where
-/// a line does. `incomplete` used to answer with bracket depth alone,
-/// which is one of the four rules spec/01 states.
 #[test]
 fn an_entry_ends_where_the_language_says_a_line_does() {
-    // Rule 1, as before.
     assert!(incomplete("for i in 1..=3 {").unwrap());
     assert!(!incomplete("let n = 1").unwrap());
-    // Rule 2: a line ending on something that continues it.
     assert!(incomplete("let x = 1 +").unwrap());
     assert!(incomplete("let xs = [").unwrap());
     assert!(incomplete("let x =").unwrap());
     assert!(incomplete("f(a,").unwrap());
     assert!(incomplete("let x = value.").unwrap());
     assert!(incomplete("let x = value?.").unwrap());
-    // Rule 4, and the body every declaration needs.
     assert!(incomplete("fn f()").unwrap());
     assert!(incomplete("interface Describe").unwrap());
     assert!(incomplete("conform Point to Describe").unwrap());
@@ -1364,7 +1326,6 @@ fn an_entry_ends_where_the_language_says_a_line_does() {
         !incomplete("interface Describe {\n    fn describe(value: Self) -> String\n}").unwrap()
     );
     assert!(incomplete("struct P {").unwrap());
-    // A brace inside a string is text, not structure.
     assert!(!incomplete("print(\"{n}\")").unwrap());
 }
 
@@ -1399,17 +1360,13 @@ fn a_leading_chain_cannot_rewrite_an_entry_that_ran() {
         repl.source().unwrap()
     );
 
-    // A binary operator leads a line the same way ([ADR-0096]), and a
-    // flush `-` is negation, so it opens an entry rather than continuing
-    // one.
+    // A flush `-` is negation ([ADR-0096]), so it opens an entry.
     let mut numbers = Repl::new();
     printed(&mut numbers, "let n = 5");
     assert!(rejected(&mut numbers, "    && true").contains("continues the entry before it"));
     assert_eq!(printed(&mut numbers, "-n"), "-5\n");
 }
 
-/// A generic function's closure has a body for each plan; the session keeps
-/// both declarations and compares each against its own counterpart.
 #[test]
 fn a_generic_closure_keeps_both_plans_across_entries() {
     let mut repl = Repl::new();
