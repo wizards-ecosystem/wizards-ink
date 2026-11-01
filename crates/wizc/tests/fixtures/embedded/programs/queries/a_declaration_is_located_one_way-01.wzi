@@ -9,3 +9,11 @@ fn helper() -> Int {
 fn first() -> Point {
     Point(x: helper())
 }
+
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+fn third<T: Describe>(value: T) -> String {
+    value.describe()
+}

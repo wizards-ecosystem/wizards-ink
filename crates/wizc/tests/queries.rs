@@ -2196,6 +2196,12 @@ fn a_declaration_is_located_and_named_one_way() {
         nth(source, "helper() ->", 0)
     );
 
+    let requirement = shown(nth(source, "describe()", 0));
+    assert_eq!(
+        requirement.span.expect("a span").span.start,
+        nth(source, "describe(value", 0)
+    );
+
     let symbols = session
         .symbols("main.wzi", nth(source, "Point(x: helper())", 0))
         .unwrap();
