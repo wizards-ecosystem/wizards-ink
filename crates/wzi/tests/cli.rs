@@ -1937,3 +1937,19 @@ fn constant_callables_and_inout_slots_report_their_rows() {
     }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn documentation_is_produced_for_a_program_with_only_warnings() {
+    let root = project("doc-warnings");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "pub fn answer() -> Int {\n    ???\n}\n\nfn main() {}\n",
+    )
+    .unwrap();
+    let output = wzi(&root, &["doc"]);
+    assert!(output.status.success(), "{}", combined_output(&output));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("answer"));
+    std::fs::write(root.join("src/main.wzi"), "fn main() { missing }\n").unwrap();
+    let refused = wzi(&root, &["doc"]);
+    assert!(!refused.status.success(), "{}", combined_output(&refused));
+}

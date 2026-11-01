@@ -567,7 +567,10 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
         Ok(found) => found,
         Err(error) => return fail(Format::of(json), error),
     };
-    if !found.is_empty() {
+    if found
+        .iter()
+        .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error)
+    {
         if let Err(error) = report_diagnostics(&session, &found, Format::of(json)) {
             return fail(Format::of(json), error);
         }
