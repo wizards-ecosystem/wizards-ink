@@ -144,7 +144,7 @@ impl Builder<'_> {
                 }
                 if let Some(row) = row {
                     this.push_space(&mut parts)?;
-                    parts.push(this.meter, this.uses_clause(row)?)?;
+                    parts.push(this.meter, this.uses_clause(row)?.0)?;
                 }
                 this.complete_parts(parts)
             })?;

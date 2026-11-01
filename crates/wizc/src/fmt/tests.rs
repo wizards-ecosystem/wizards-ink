@@ -781,3 +781,11 @@ fn a_comment_in_a_type_row_stays_inside_its_parentheses() {
         "fn f(\n    g: fn() uses (\n        a,\n        b // c\n    ),\n    h: Int,\n) {}\n"
     );
 }
+
+#[test]
+fn a_comment_after_a_clause_that_ends_on_one_keeps_its_own_line() {
+    assert_eq!(
+        idempotent("fn f() uses io, // a\n    fs.read // b\n{\n    let x = 1\n}\n"),
+        "fn f()\n    uses fs.read, io // a\n// b\n{\n    let x = 1\n}\n"
+    );
+}

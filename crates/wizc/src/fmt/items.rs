@@ -120,7 +120,8 @@ impl Builder<'_> {
     }
 
     /// Effects are sorted, so `wzi fmt` and `wzi fix` spell one set alike (docs/design/effects.md).
-    pub(super) fn uses_clause(&mut self, node: NodeId) -> FResult<DocId> {
+    /// The clause, and whether it ends on a comment, which nothing may follow on its line.
+    pub(super) fn uses_clause(&mut self, node: NodeId) -> FResult<(DocId, bool)> {
         // A row in a function type keeps its parentheses: they tell its comma from a parameter's.
         let parenthesised = self.has_token(node, T::LParen)?;
         let mut parts = Buffer::new();
@@ -141,6 +142,7 @@ impl Builder<'_> {
         }
         sort_paths(self.meter, &mut paths)?;
         let mut row = self.effect_row(&paths)?;
+        let mut ends_on_comment = false;
         // A comment in the row goes last: among the paths it would swallow one, and past the `)`
         // whatever follows the type, so only a bare row, which ends its line, puts it outside.
         if parenthesised {
@@ -150,9 +152,10 @@ impl Builder<'_> {
         } else {
             let row = self.bare_row(row)?;
             parts.push(self.meter, row)?;
+            ends_on_comment = !stray.is_empty();
             self.push_stray_comments(stray, &mut parts)?;
         }
-        self.arena.concat(parts)
+        Ok((self.arena.concat(parts)?, ends_on_comment))
     }
 
     /// `T`, or `T: Ord + Hash`, or `I: Iterator<Int>`.
@@ -396,9 +399,13 @@ impl Builder<'_> {
     ) -> FResult<DocId> {
         // A comment on the signature's line stays about the signature, not the effects.
         let same_line = self.trailing_comment_or_nil()?;
-        let uses = self.uses_clause(clause)?;
+        let (uses, ends_on_comment) = self.uses_clause(clause)?;
         // A comment after the clause joins the header, wherever a newline put it.
-        let trailing = self.trailing_comment_or_nil()?;
+        let (trailing, below) = match self.trailing_comment_before_break()? {
+            Some(comment) if ends_on_comment => (self.arena.nil()?, Some(comment)),
+            Some(comment) => (comment, None),
+            None => (self.arena.nil()?, None),
+        };
         let line = self.arena.line()?;
         let inner = self.concat([line, uses, trailing])?;
         let inner = self.arena.indent(inner)?;
@@ -407,6 +414,13 @@ impl Builder<'_> {
             self.arena.line()?
         } else {
             self.arena.nil()?
+        };
+        let tail = match below {
+            Some(comment) => {
+                let line_end = self.arena.hardline()?;
+                self.concat([line_end, comment, tail])?
+            }
+            None => tail,
         };
         let group = self.concat([signature, same_line, inner, tail])?;
         self.arena.group(group)
