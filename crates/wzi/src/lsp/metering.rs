@@ -6,7 +6,7 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    request_size,
+    charge_lookup,
 };
 
 pub(super) fn retire_source_positions(
@@ -63,6 +63,6 @@ pub(super) fn json_field_with_request<'value>(
     name: &str,
 ) -> Result<Option<&'value Value>, CompilerError> {
     request.work(1)?;
-    request.lookup(request_size(request, name.len())?)?;
+    charge_lookup(request, name.len())?;
     Ok(value.as_object().and_then(|object| object.get(name)))
 }

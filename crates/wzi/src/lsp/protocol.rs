@@ -5,7 +5,7 @@ use serde_json::Value;
 use wizc::api::{At, CallableFacts, Hover};
 use wizc::compiler_control::CompilerRequest;
 
-use crate::compiler::request_size;
+use crate::compiler::charge_lookup;
 use crate::queries::{QueryError, request_error};
 
 use super::metering::{json_field_with_request, json_path_with_request};
@@ -584,7 +584,7 @@ fn require_utf16_positions(request: &CompilerRequest, params: &Value) -> Result<
                     format_args!("general.positionEncodings must contain strings"),
                 )
             })?;
-            request.lookup(request_size(request, encoding.len())?)?;
+            charge_lookup(request, encoding.len())?;
             utf16 |= encoding == "utf-16";
         }
         if !utf16 {
@@ -640,7 +640,7 @@ fn supports_file_renames(request: &CompilerRequest, params: &Value) -> Result<bo
                 format_args!("workspaceEdit.resourceOperations must contain strings"),
             )
         })?;
-        request.lookup(request_size(request, operation.len())?)?;
+        charge_lookup(request, operation.len())?;
         rename |= operation == "rename";
     }
     Ok(rename)
@@ -664,7 +664,7 @@ fn supports_code_action_literals(
             format_args!("textDocument.codeAction must be an object"),
         )
     })?;
-    request.lookup(request_size(request, "codeActionLiteralSupport".len())?)?;
+    charge_lookup(request, "codeActionLiteralSupport".len())?;
     let Some(support) = code_action.get("codeActionLiteralSupport") else {
         return Ok(false);
     };
@@ -683,7 +683,7 @@ fn validate_code_action_literal_support(
         )
     })?;
     request.work(1)?;
-    request.lookup(request_size(request, "codeActionKind".len())?)?;
+    charge_lookup(request, "codeActionKind".len())?;
     let kind = support
         .get("codeActionKind")
         .and_then(Value::as_object)
@@ -693,7 +693,7 @@ fn validate_code_action_literal_support(
                 format_args!("codeActionLiteralSupport.codeActionKind.valueSet must be an array"),
             )
         })?;
-    request.lookup(request_size(request, "valueSet".len())?)?;
+    charge_lookup(request, "valueSet".len())?;
     let kinds = kind
         .get("valueSet")
         .and_then(Value::as_array)

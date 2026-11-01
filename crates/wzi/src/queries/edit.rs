@@ -4,7 +4,7 @@ use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    checked_sum, request_capacity, request_size,
+    charge_lookup, checked_sum, request_capacity, request_size,
 };
 
 use super::{
@@ -753,7 +753,7 @@ fn target_covers_with_request(
             let Some(name) = parent.file_name().and_then(|name| name.to_str()) else {
                 return Ok(false);
             };
-            request.lookup(request_size(request, name.len())?)?;
+            charge_lookup(request, name.len())?;
             if name != "src" && name != "tests" {
                 return Ok(false);
             }

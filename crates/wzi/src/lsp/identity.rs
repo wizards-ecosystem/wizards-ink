@@ -6,7 +6,7 @@ use wizc::compiler_control::CompilerRequest;
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
 };
 use crate::queries::{QueryError, request_error};
 
@@ -62,7 +62,7 @@ pub(super) fn uri_for_with_request(
     document_uris: &HashMap<String, String>,
 ) -> Result<String, QueryError> {
     let key = version_key_with_request(request, path)?;
-    request.lookup(request_size(request, key.len())?)?;
+    charge_lookup(request, key.len())?;
     match document_uris.get(&key) {
         Some(uri) => request.copy_temporary_text(uri).map_err(QueryError::from),
         None => to_uri_with_request(request, path),

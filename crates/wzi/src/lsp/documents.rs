@@ -7,7 +7,7 @@ use wizc::diagnostics::Severity;
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
 };
 use crate::queries::{
     QueryError, Service, WorkspaceView, prepare_json, publish_when_prepared, request_error,
@@ -108,7 +108,7 @@ impl WorkspaceFiles {
             for path in &session_files {
                 request.work(1)?;
                 let key = version_key_with_request(request, path)?;
-                request.lookup(request_size(request, key.len())?)?;
+                charge_lookup(request, key.len())?;
                 if !self.seen.contains(&key) {
                     if !self.owners_admitted {
                         admit_temporary_lsp_collection(request)?;
@@ -175,7 +175,7 @@ pub(super) fn remove_entry<V>(
     let next_entries = precharged_entries
         .checked_sub(1)
         .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-    request.lookup(request_size(request, key.len())?)?;
+    charge_lookup(request, key.len())?;
     request.work(1)?;
     if map.remove(key).is_some() {
         *precharged_entries = next_entries;
@@ -227,7 +227,7 @@ pub(super) fn copy_document_maps(
         request.work(1)?;
         let key = request.copy_text(key)?;
         let uri = request.copy_text(uri)?;
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         request.nodes(1)?;
         copied_uris.insert(key, uri);
     }
@@ -238,7 +238,7 @@ pub(super) fn copy_document_maps(
     for (key, version) in versions {
         request.work(1)?;
         let key = request.copy_text(key)?;
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         request.nodes(1)?;
         copied_versions.insert(key, *version);
     }
@@ -395,7 +395,7 @@ pub(super) fn diagnostic_publications<'diagnostics>(
     for file in workspace.files {
         request.work(1)?;
         let key = version_key_with_request(request, &file)?;
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         let mine = match by_file.remove(&key) {
             Some((mine, _)) => mine,
             None => {
@@ -403,12 +403,12 @@ pub(super) fn diagnostic_publications<'diagnostics>(
                 Vec::new()
             }
         };
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         let uri = match document_uris.get(&key) {
             Some(uri) => request.copy_temporary_text(uri)?,
             None => to_uri_with_request(request, &file)?,
         };
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         let version = versions.get(&key).copied();
         admit_scalar_owner(request)?;
         request.nodes(2)?;
@@ -449,7 +449,7 @@ fn insert_entry<V>(
     value: V,
 ) -> Result<(), QueryError> {
     precharge_document_entry_retirement(request, 1)?;
-    request.lookup(request_size(request, key.len())?)?;
+    charge_lookup(request, key.len())?;
     let next_entries = if map.contains_key(&key) {
         None
     } else {
@@ -513,7 +513,7 @@ fn next_published_uris(
         request.work(1)?;
         let key = request.copy_text(key)?;
         let uri = request.copy_text(&params.uri)?;
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         if next_uris.contains_key(&key) {
             return Err(request_error(
                 request,
@@ -536,7 +536,7 @@ fn sorted_stale_uris(
     let mut stale_uris_capacity = 0;
     for (key, uri) in published_uris {
         request.work(1)?;
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         if next_uris.get(key) != Some(uri) {
             let uri = request.copy_temporary_text(uri)?;
             charge_owned_text_retirement_walk(request, &uri)?;
@@ -637,7 +637,7 @@ fn cached_positions<'positions, 'diagnostics, 'view>(
     index: usize,
     file: &'diagnostics str,
 ) -> Result<&'positions SourcePositions<'view>, QueryError> {
-    request.lookup(request_size(request, file.len())?)?;
+    charge_lookup(request, file.len())?;
     if !positions_by_spelling.contains_key(file) {
         let required = request_capacity(request, positions_by_spelling.len(), 1)?;
         request.reserve_map(positions_by_spelling, positions_capacity, required)?;
@@ -651,7 +651,7 @@ fn cached_positions<'positions, 'diagnostics, 'view>(
         request.nodes(1)?;
         positions_by_spelling.insert(file, positions);
     }
-    request.lookup(request_size(request, file.len())?)?;
+    charge_lookup(request, file.len())?;
     positions_by_spelling.get(file).ok_or_else(|| {
         request_error(
             request,
@@ -666,7 +666,7 @@ fn diagnostic_group<'groups, 'diagnostics>(
     by_file_capacity: &mut u64,
     key: &str,
 ) -> Result<&'groups mut (Vec<LspDiagnostic<'diagnostics>>, u64), QueryError> {
-    request.lookup(request_size(request, key.len())?)?;
+    charge_lookup(request, key.len())?;
     if !by_file.contains_key(key) {
         let required = request_capacity(request, by_file.len(), 1)?;
         request.reserve_map(by_file, by_file_capacity, required)?;
@@ -677,7 +677,7 @@ fn diagnostic_group<'groups, 'diagnostics>(
         request.nodes(1)?;
         by_file.insert(owned_key, (Vec::new(), 0));
     }
-    request.lookup(request_size(request, key.len())?)?;
+    charge_lookup(request, key.len())?;
     by_file
         .get_mut(key)
         .ok_or_else(|| request_error(request, format_args!("diagnostic file group is missing")))

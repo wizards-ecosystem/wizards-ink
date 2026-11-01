@@ -23,7 +23,7 @@ use serde_json::Value;
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
-use crate::compiler::request_size;
+use crate::compiler::charge_lookup;
 use crate::queries::{QueryError, Service, prepare_json, prepare_query_error, request_error};
 use crate::wire::{
     BACKLOG_EXCEEDED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NOT_INITIALIZED,
@@ -727,7 +727,7 @@ fn refuse_reopening(
     versions: &HashMap<String, i64>,
     key: &str,
 ) -> Result<(), QueryError> {
-    charge_key_lookup(request, key)?;
+    charge_lookup(request, key.len())?;
     if versions.contains_key(key) {
         return Err(request_error(request, format_args!("it is already open")));
     }
@@ -802,7 +802,7 @@ fn require_closable(
     key: &str,
 ) -> Result<(), QueryError> {
     open_version(request, versions, key)?;
-    charge_key_lookup(request, key)?;
+    charge_lookup(request, key.len())?;
     if !document_uris.contains_key(key) {
         return Err(request_error(
             request,
@@ -864,17 +864,12 @@ fn refuse_misshapen_message(
     Ok(false)
 }
 
-fn charge_key_lookup(request: &CompilerRequest, key: &str) -> Result<(), QueryError> {
-    let length = request_size(request, key.len())?;
-    Ok(request.lookup(length)?)
-}
-
 fn open_version(
     request: &CompilerRequest,
     versions: &HashMap<String, i64>,
     key: &str,
 ) -> Result<i64, QueryError> {
-    charge_key_lookup(request, key)?;
+    charge_lookup(request, key.len())?;
     versions
         .get(key)
         .copied()

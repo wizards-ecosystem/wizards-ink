@@ -13,7 +13,7 @@ use wizc::span::Span;
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
+    charge_lookup, charge_owned_text_retirement_walk, checked_sum, request_capacity, request_size,
 };
 use crate::queries::{QueryError, Service, request_error};
 
@@ -91,7 +91,7 @@ impl<'change> WorkspaceEditOutput<'change> {
                 }),
             )?;
         } else {
-            request.lookup(request_size(request, uri.len())?)?;
+            charge_lookup(request, uri.len())?;
             request.nodes(1)?;
             self.changes_key_bytes = checked_sum(
                 request,
@@ -221,7 +221,7 @@ pub(super) fn completion_items<'symbols>(
             }
         }
         let name = &fit.text[..end];
-        request.lookup(request_size(request, name.len())?)?;
+        charge_lookup(request, name.len())?;
         if let std::collections::hash_map::Entry::Vacant(entry) = ranks.entry(name) {
             admit_scalar_owner(request)?;
             request.nodes(1)?;
@@ -236,7 +236,7 @@ pub(super) fn completion_items<'symbols>(
         request.work(1)?;
         let name = symbol.name.as_str();
         let kind = completion_kind(symbol.kind, capabilities);
-        request.lookup(request_size(request, name.len())?)?;
+        charge_lookup(request, name.len())?;
         let rank = ranks.get(name).copied();
         admit_temporary_lsp_scalar(request)?;
         request.nodes(1)?;
@@ -546,7 +546,7 @@ pub(super) fn workspace_edit<'change>(
             ));
         }
         let edits = checked_group_edits(request, service, file_edits)?;
-        request.lookup(request_size(request, key.len())?)?;
+        charge_lookup(request, key.len())?;
         let version = versions.get(&key).copied();
         let uri = uri_for_with_request(request, file, document_uris)?;
         charge_owned_text_retirement_walk(request, &uri)?;
@@ -811,7 +811,7 @@ fn reserve_first_sighting(
     seen_capacity: &mut u64,
     key: &str,
 ) -> Result<bool, QueryError> {
-    request.lookup(request_size(request, key.len())?)?;
+    charge_lookup(request, key.len())?;
     if seen.contains(key) {
         return Ok(false);
     }
