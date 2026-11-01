@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-use super::{Failure, open_parent_directory};
+use super::{Failure, Format, fail, open_parent_directory};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Point {
@@ -137,6 +138,20 @@ impl Drop for Scaffold {
     }
 }
 
+pub(super) fn new_project(name: &str) -> ExitCode {
+    if let Err(failure) = project_name(name) {
+        return fail(Format::Human, failure);
+    }
+    let root = PathBuf::from(name);
+    match project(&root, name) {
+        Ok(()) => {
+            println!("created {name}/");
+            ExitCode::SUCCESS
+        }
+        Err(failure) => fail(Format::Human, failure),
+    }
+}
+
 pub(super) fn project(root: &Path, name: &str) -> Result<(), Failure> {
     project_with(root, name, |_| {})
 }
@@ -232,6 +247,44 @@ fn remove_claimed(claimed: ClaimedPath, directory: bool, failures: &mut Vec<Stri
     }
 }
 
+fn failure(name: &str, error: std::io::Error, cleanup: Vec<String>) -> Failure {
+    let cleanup = if cleanup.is_empty() {
+        "the incomplete scaffold was removed".to_string()
+    } else {
+        format!(
+            "cleanup retained unverified or nonempty paths: {}",
+            cleanup.join("; ")
+        )
+    };
+    Failure::Message {
+        code: "cannot-write",
+        message: format!("could not scaffold {name}: {error}; {cleanup}"),
+    }
+}
+
+// The name is both a directory and an identifier, so it is checked before anything is written.
+fn project_name(name: &str) -> Result<(), Failure> {
+    let refuse = |why: &str| {
+        Err(Failure::Message {
+            code: "bad-project-name",
+            message: format!(
+                "`{name}` is not a project name: {why}. A project name is a Wizzy \
+                 identifier: a letter, then letters, digits or `_`."
+            ),
+        })
+    };
+    let mut chars = name.chars();
+    match chars.next() {
+        None => refuse("it is empty"),
+        Some(first) if !first.is_ascii_alphabetic() => refuse("it must start with a letter"),
+        Some(_) if !chars.all(|letter| letter.is_ascii_alphanumeric() || letter == '_') => {
+            refuse("it may only contain letters, digits and `_`")
+        }
+        Some(_) if wizc::syntax::token::keyword(name).is_some() => refuse("it is a Wizzy keyword"),
+        Some(_) => Ok(()),
+    }
+}
+
 fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<(), Failure> {
     let mut scaffold = match Scaffold::claim(root) {
         Ok(scaffold) => scaffold,
@@ -259,26 +312,26 @@ language level in the snapshot metadata.\n\n\
   user approval.\n\
 - Keep changes inside this project unless the user explicitly expands the scope.\n";
     let claude = "@AGENTS.md\n";
-    let result = scaffold
+    let progress = scaffold
         .verify_root()
         .and_then(|()| scaffold.directory(root.join("src")))
         .and_then(|()| scaffold.directory(root.join("tests")));
-    if result.is_ok() {
+    if progress.is_ok() {
         at(Point::DirectoriesClaimed);
     }
-    let result = result
+    let progress = progress
         .and_then(|()| scaffold.verify_all())
         .and_then(|()| scaffold.file(root.join("src/main.wzi"), main.as_bytes()));
-    if result.is_ok() {
+    if progress.is_ok() {
         at(Point::SourceWritten);
     }
-    let result = result
+    let progress = progress
         .and_then(|()| scaffold.file(root.join("tests/main_test.wzi"), test.as_bytes()))
         .and_then(|()| scaffold.file(root.join("AGENTS.md"), agents.as_bytes()))
         .and_then(|()| scaffold.file(root.join("CLAUDE.md"), claude.as_bytes()))
         .and_then(|()| scaffold.sync());
 
-    match result {
+    match progress {
         Ok(()) => {
             scaffold.commit();
             Ok(())
@@ -287,21 +340,6 @@ language level in the snapshot metadata.\n\n\
             let cleanup = scaffold.abandon();
             Err(failure(name, error, cleanup))
         }
-    }
-}
-
-fn failure(name: &str, error: std::io::Error, cleanup: Vec<String>) -> Failure {
-    let cleanup = if cleanup.is_empty() {
-        "the incomplete scaffold was removed".to_string()
-    } else {
-        format!(
-            "cleanup retained unverified or nonempty paths: {}",
-            cleanup.join("; ")
-        )
-    };
-    Failure::Message {
-        code: "cannot-write",
-        message: format!("could not scaffold {name}: {error}; {cleanup}"),
     }
 }
 

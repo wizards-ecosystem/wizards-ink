@@ -2,14 +2,252 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use wizc::api::RetireWithRequest;
-use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use wizc::diagnostics::{Diagnostic, FixIt, Label, Severity};
 use wizc::project;
+use wizc::project::{FormatSource, LoadError};
 
 use super::{
-    CommitChange, Format, admit_collection_element, charge_owned_path_retirement_walk,
+    CommitChange, Format, MeteredVec, charge_owned_path_retirement_walk,
     charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk, commit_changes,
-    compiler, fail, fail_request,
+    compiler, exit_code, fail, fail_request, plural,
 };
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Problem {
+    Failure {
+        code: &'static str,
+        error: String,
+        file: String,
+    },
+    Diagnostic {
+        code: &'static str,
+        file: String,
+        fixits: Vec<FixIt>,
+        labels: Vec<Label>,
+        message: String,
+        severity: Severity,
+        span: wizc::span::Span,
+    },
+}
+
+#[derive(serde::Serialize)]
+struct Report<'changed> {
+    applied: bool,
+    changed: &'changed [String],
+    checked: usize,
+    problems: &'changed [Problem],
+}
+
+struct FormatRun<'request> {
+    request: &'request CompilerRequest,
+    json: bool,
+    output: compiler::Output<'request>,
+    changed: MeteredVec<String>,
+    changes: MeteredVec<CommitChange>,
+    problems: MeteredVec<Problem>,
+    checked: usize,
+    failed: bool,
+}
+
+impl<'request> FormatRun<'request> {
+    fn new(request: &'request CompilerRequest, json: bool) -> Result<Self, CompilerError> {
+        Ok(Self {
+            request,
+            json,
+            output: compiler::Output::new(request)?,
+            changed: MeteredVec::new(),
+            changes: MeteredVec::new(),
+            problems: MeteredVec::new(),
+            checked: 0,
+            failed: false,
+        })
+    }
+
+    fn format_source(
+        &mut self,
+        db: &wizc::RootDatabase,
+        source: FormatSource,
+    ) -> Result<(), CompilerError> {
+        let request = self.request;
+        request.work(1)?;
+        self.checked += 1;
+        let (name, file) = source.into_parts_with_request(request)?;
+        let (target, source) = match file {
+            Ok(file) => file.into_parts_with_request(request)?,
+            Err(error) => return self.record_unreadable(name, error),
+        };
+        let target_name = project::path_display_with_request(request, &target)?;
+        let formatted = wizc::fmt::format_file_with_request(request, db, &target_name, &source);
+        if request.poll().is_ok() {
+            charge_owned_text_retirement_walk(request, &target_name)?;
+        }
+        drop(target_name);
+        match formatted {
+            Ok(formatted) => {
+                if request.text_eq(&formatted, &source)? {
+                    for text in [&formatted, &source, &name] {
+                        charge_owned_text_retirement_walk(request, text)?;
+                    }
+                    charge_owned_path_retirement_walk(request)
+                } else {
+                    self.record_change(name, target, source, formatted)
+                }
+            }
+            Err(wizc::fmt::FormatError::Compiler(error)) => Err(error),
+            Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
+                self.record_diagnostics(&name, &source, diagnostics)
+            }
+        }
+    }
+
+    fn record_unreadable(&mut self, name: String, error: LoadError) -> Result<(), CompilerError> {
+        let request = self.request;
+        self.failed = true;
+        if !self.json {
+            self.output
+                .stderr()
+                .push_format(format_args!("error: {}\n", error.message))?;
+        }
+        let code = error.code;
+        let message = request.copy_temporary_text(&error.message)?;
+        error.retire_with_request(request)?;
+        self.problems.push(
+            request,
+            Problem::Failure {
+                code,
+                error: message,
+                file: name,
+            },
+        )
+    }
+
+    fn record_change(
+        &mut self,
+        name: String,
+        target: PathBuf,
+        original: String,
+        source: String,
+    ) -> Result<(), CompilerError> {
+        let request = self.request;
+        let old_path = project::copy_path_with_request(request, &target)?;
+        self.changes.push(
+            request,
+            CommitChange {
+                old_path,
+                new_path: target,
+                original,
+                source,
+            },
+        )?;
+        self.changed.push(request, name)
+    }
+
+    fn record_diagnostics(
+        &mut self,
+        name: &str,
+        source: &str,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        let request = self.request;
+        self.failed = true;
+        let prepared = wizc::diagnostics::Source::new_with_request(request, name, source)?;
+        charge_scalar_collection_retirement_walk(
+            request,
+            u64::from(!diagnostics.is_empty()),
+            diagnostics.len(),
+        )?;
+        for diagnostic in diagnostics {
+            if !self.json {
+                prepared.render_into_with_request(&diagnostic, self.output.stdout())?;
+                self.output.stdout().push_str("\n\n")?;
+            }
+            let Diagnostic {
+                code,
+                severity,
+                span,
+                message,
+                labels,
+                fixits,
+            } = diagnostic;
+            let file = request.copy_temporary_text(name)?;
+            self.problems.push(
+                request,
+                Problem::Diagnostic {
+                    code,
+                    file,
+                    fixits,
+                    labels,
+                    message,
+                    severity,
+                    span,
+                },
+            )?;
+        }
+        prepared.retire_with_request()?;
+        for text in [source, name] {
+            charge_owned_text_retirement_walk(request, text)?;
+        }
+        charge_owned_path_retirement_walk(request)
+    }
+
+    fn finish(mut self, check_only: bool) -> Result<FormatPlan, CompilerError> {
+        if self.json {
+            self.render_json(check_only)?;
+        } else {
+            self.render_human(check_only)?;
+        }
+        Ok(FormatPlan {
+            changes: self.changes.items,
+            output: self.output.finish()?,
+            failed: self.failed,
+        })
+    }
+
+    fn render_json(&mut self, check_only: bool) -> Result<(), CompilerError> {
+        self.output.stdout().push_json_pretty(&Report {
+            applied: !check_only && !self.failed,
+            changed: &self.changed.items,
+            checked: self.checked,
+            problems: &self.problems.items,
+        })?;
+        self.output.stdout().push_str("\n")
+    }
+
+    fn render_human(&mut self, check_only: bool) -> Result<(), CompilerError> {
+        let changed = &self.changed.items;
+        if check_only || !self.failed {
+            for path in changed {
+                self.output.stdout().push_format(format_args!("{path}\n"))?;
+            }
+        }
+        if self.failed && !check_only {
+            self.output.stderr().push_str("no files were changed\n")
+        } else if check_only && !changed.is_empty() {
+            self.output.stderr().push_format(format_args!(
+                "{} file{} would be reformatted\n",
+                changed.len(),
+                plural(changed.len())
+            ))
+        } else if !check_only {
+            self.output.stdout().push_format(format_args!(
+                "formatted {} of {} file{}\n",
+                changed.len(),
+                self.checked,
+                plural(self.checked)
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+struct FormatPlan {
+    changes: Vec<CommitChange>,
+    output: compiler::PreparedOutput,
+    failed: bool,
+}
 
 pub(super) fn fmt(
     profile: CompilerProfile,
@@ -17,292 +255,37 @@ pub(super) fn fmt(
     check_only: bool,
     json: bool,
 ) -> ExitCode {
+    let format = Format::of(json);
     let request = CompilerRequest::new(profile);
-    let mut output = match compiler::Output::new(&request) {
-        Ok(output) => output,
-        Err(error) => return fail_request(Format::of(json), &request, error),
-    };
-    let files = match project::discover_format_sources_with_request(&request, paths) {
-        Ok(files) => match project::FormatSource::transfer_collection_with_request(&request, files)
-        {
-            Ok(files) => files,
-            Err(error) => return fail_request(Format::of(json), &request, error),
-        },
-        Err(error) => return fail_request(Format::of(json), &request, error),
-    };
-    let db = wizc::RootDatabase::default();
-    let mut changed: Vec<String> = Vec::new();
-    let mut changed_capacity = 0;
-    let mut changes: Vec<CommitChange> = Vec::new();
-    let mut changes_capacity = 0;
-    #[derive(serde::Serialize)]
-    #[serde(untagged)]
-    enum Problem {
-        Failure {
-            code: &'static str,
-            error: String,
-            file: String,
-        },
-        Diagnostic {
-            code: &'static str,
-            file: String,
-            fixits: Vec<wizc::diagnostics::FixIt>,
-            labels: Vec<wizc::diagnostics::Label>,
-            message: String,
-            severity: wizc::diagnostics::Severity,
-            span: wizc::span::Span,
-        },
-    }
-    let mut problems: Vec<Problem> = Vec::new();
-    let mut problems_capacity = 0;
-    let mut checked = 0;
-    let mut failed = false;
-    for source in files {
-        if let Err(error) = request.work(1) {
-            return fail_request(Format::of(json), &request, error);
-        }
-        checked += 1;
-        let (name, file) = match source.into_parts_with_request(&request) {
-            Ok(parts) => parts,
-            Err(error) => return fail_request(Format::of(json), &request, error),
-        };
-        let (target, source) = match file {
-            Ok(file) => match file.into_parts_with_request(&request) {
-                Ok(parts) => parts,
-                Err(error) => return fail_request(Format::of(json), &request, error),
-            },
-            Err(error) => {
-                failed = true;
-                if !json
-                    && let Err(error) = output
-                        .stderr()
-                        .push_format(format_args!("error: {}\n", error.message))
-                {
-                    return fail_request(Format::Human, &request, error);
-                }
-                let code = error.code;
-                let message = match request.copy_temporary_text(&error.message) {
-                    Ok(message) => message,
-                    Err(error) => return fail_request(Format::of(json), &request, error),
-                };
-                if let Err(error) = error.retire_with_request(&request) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                if let Err(error) = admit_collection_element(&request, problems_capacity) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                if let Err(error) = request.push_vec(
-                    &mut problems,
-                    &mut problems_capacity,
-                    Problem::Failure {
-                        code,
-                        error: message,
-                        file: name,
-                    },
-                ) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                continue;
-            }
-        };
-        let target_name = match project::path_display_with_request(&request, &target) {
-            Ok(name) => name,
-            Err(error) => return fail_request(Format::of(json), &request, error),
-        };
-        let formatted = wizc::fmt::format_file_with_request(&request, &db, &target_name, &source);
-        if request.poll().is_ok()
-            && let Err(error) = charge_owned_text_retirement_walk(&request, &target_name)
-        {
-            return fail_request(Format::of(json), &request, error);
-        }
-        drop(target_name);
-        match formatted {
-            Ok(formatted)
-                if match request.text_eq(&formatted, &source) {
-                    Ok(same) => same,
-                    Err(error) => return fail_request(Format::of(json), &request, error),
-                } =>
-            {
-                for text in [&formatted, &source, &name] {
-                    if let Err(error) = charge_owned_text_retirement_walk(&request, text) {
-                        return fail_request(Format::of(json), &request, error);
-                    }
-                }
-                if let Err(error) = charge_owned_path_retirement_walk(&request) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                drop((formatted, source, name, target));
-            }
-            Ok(formatted) => {
-                let old_path = match project::copy_path_with_request(&request, &target) {
-                    Ok(path) => path,
-                    Err(error) => return fail_request(Format::of(json), &request, error),
-                };
-                if let Err(error) = admit_collection_element(&request, changes_capacity) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                if let Err(error) = request.push_vec(
-                    &mut changes,
-                    &mut changes_capacity,
-                    CommitChange {
-                        old_path,
-                        new_path: target,
-                        original: source,
-                        source: formatted,
-                    },
-                ) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                if let Err(error) = admit_collection_element(&request, changed_capacity) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                if let Err(error) = request.push_vec(&mut changed, &mut changed_capacity, name) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-            }
-            Err(wizc::fmt::FormatError::Compiler(error)) => {
-                return fail_request(Format::of(json), &request, error);
-            }
-            Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
-                failed = true;
-                let prepared =
-                    match wizc::diagnostics::Source::new_with_request(&request, &name, &source) {
-                        Ok(value) => value,
-                        Err(error) => return fail_request(Format::of(json), &request, error),
-                    };
-                if let Err(error) = charge_scalar_collection_retirement_walk(
-                    &request,
-                    u64::from(!diagnostics.is_empty()),
-                    diagnostics.len(),
-                ) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                for diagnostic in diagnostics {
-                    if !json {
-                        if let Err(error) =
-                            prepared.render_into_with_request(&diagnostic, output.stdout())
-                        {
-                            return fail_request(Format::Human, &request, error);
-                        }
-                        if let Err(error) = output.stdout().push_str("\n\n") {
-                            return fail_request(Format::Human, &request, error);
-                        }
-                    }
-                    let wizc::diagnostics::Diagnostic {
-                        code,
-                        severity,
-                        span,
-                        message,
-                        labels,
-                        fixits,
-                    } = diagnostic;
-                    let file = match request.copy_temporary_text(&name) {
-                        Ok(file) => file,
-                        Err(error) => return fail_request(Format::of(json), &request, error),
-                    };
-                    if let Err(error) = admit_collection_element(&request, problems_capacity) {
-                        return fail_request(Format::of(json), &request, error);
-                    }
-                    if let Err(error) = request.push_vec(
-                        &mut problems,
-                        &mut problems_capacity,
-                        Problem::Diagnostic {
-                            code,
-                            file,
-                            fixits,
-                            labels,
-                            message,
-                            severity,
-                            span,
-                        },
-                    ) {
-                        return fail_request(Format::of(json), &request, error);
-                    }
-                }
-                if let Err(error) = prepared.retire_with_request() {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                for text in [&source, &name] {
-                    if let Err(error) = charge_owned_text_retirement_walk(&request, text) {
-                        return fail_request(Format::of(json), &request, error);
-                    }
-                }
-                if let Err(error) = charge_owned_path_retirement_walk(&request) {
-                    return fail_request(Format::of(json), &request, error);
-                }
-                drop((source, name, target));
-            }
-        }
-    }
-
-    let prepared = if json {
-        #[derive(serde::Serialize)]
-        struct Report<'changed> {
-            applied: bool,
-            changed: &'changed [String],
-            checked: usize,
-            problems: &'changed [Problem],
-        }
-        if let Err(error) = output.stdout().push_json_pretty(&Report {
-            applied: !check_only && !failed,
-            changed: &changed,
-            checked,
-            problems: &problems,
-        }) {
-            return fail_request(Format::Json, &request, error);
-        }
-        if let Err(error) = output.stdout().push_str("\n") {
-            return fail_request(Format::Json, &request, error);
-        }
-        output.finish()
-    } else {
-        if check_only || !failed {
-            for path in &changed {
-                if let Err(error) = output.stdout().push_format(format_args!("{path}\n")) {
-                    return fail_request(Format::Human, &request, error);
-                }
-            }
-        }
-        if failed && !check_only {
-            if let Err(error) = output.stderr().push_str("no files were changed\n") {
-                return fail_request(Format::Human, &request, error);
-            }
-        } else if check_only && !changed.is_empty() {
-            if let Err(error) = output.stderr().push_format(format_args!(
-                "{} file{} would be reformatted\n",
-                changed.len(),
-                if changed.len() == 1 { "" } else { "s" }
-            )) {
-                return fail_request(Format::Human, &request, error);
-            }
-        } else if !check_only
-            && let Err(error) = output.stdout().push_format(format_args!(
-                "formatted {} of {} file{}\n",
-                changed.len(),
-                checked,
-                if checked == 1 { "" } else { "s" }
-            ))
-        {
-            return fail_request(Format::Human, &request, error);
-        }
-        output.finish()
-    };
-    let output = match prepared {
-        Ok(output) => output,
-        Err(error) => return fail_request(Format::of(json), &request, error),
+    let plan = match plan_formatting(&request, paths, check_only, json) {
+        Ok(plan) => plan,
+        Err(error) => return fail_request(format, &request, error),
     };
     if let Err(error) = request.try_publish() {
-        return fail(Format::of(json), error);
+        return fail(format, error);
     }
     if !check_only
-        && !failed
-        && let Err(error) = commit_changes(&changes)
+        && !plan.failed
+        && let Err(error) = commit_changes(&plan.changes)
     {
-        return fail(Format::of(json), error);
+        return fail(format, error);
     }
-    output.print();
-    if failed || (check_only && !changed.is_empty()) {
-        return ExitCode::FAILURE;
+    plan.output.print();
+    exit_code(!plan.failed && (!check_only || plan.changes.is_empty()))
+}
+
+fn plan_formatting(
+    request: &CompilerRequest,
+    paths: &[PathBuf],
+    check_only: bool,
+    json: bool,
+) -> Result<FormatPlan, CompilerError> {
+    let mut run = FormatRun::new(request, json)?;
+    let files = project::discover_format_sources_with_request(request, paths)?;
+    let files = FormatSource::transfer_collection_with_request(request, files)?;
+    let db = wizc::RootDatabase::default();
+    for source in files {
+        run.format_source(&db, source)?;
     }
-    ExitCode::SUCCESS
+    run.finish(check_only)
 }

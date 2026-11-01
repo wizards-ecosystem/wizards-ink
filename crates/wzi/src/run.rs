@@ -2,7 +2,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use wizc::authority::Launch;
+use wizc::execution::ExecutionProfile;
 use wizc::interp;
+use wizc::interp::{ModuleUnit, RunOutcome};
+use wizc::runtime::RuntimeDriver;
 
 use super::{
     Analyzed, ExecutionArgs, Format, analyze_at, fail, observations, output, report, units,
@@ -32,12 +35,10 @@ pub(super) fn run(
         Ok(profile) => profile,
         Err(error) => return fail(Format::Human, error),
     };
-    // Every run has a seed. Picking one is how a failure is reproduced; not
-    // picking one is how a fleet of runs explores
-    // ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+    // [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md): every run has a seed.
     let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let analyzed = match analyze_at(file, Format::Human) {
-        Ok(a) => a,
+        Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
     match report(&analyzed) {
@@ -52,7 +53,6 @@ pub(super) fn run(
             return ExitCode::FAILURE;
         }
     };
-    // Nothing to run is a usage error, not a program that failed.
     let what = match file {
         Some(file) => file.display().to_string(),
         None => ".".to_string(),
@@ -95,59 +95,22 @@ pub(super) fn run(
                 Limits::default(),
             );
             let mut observed = ObservedDriver::new(&mut driver, collector);
-            let outcome = if tree_walk {
-                interp::run_main_with_profile(
-                    &analyzed.checked,
-                    &units,
-                    &launch,
-                    &mut observed,
-                    profile,
-                )
-            } else {
-                wizc::vm::run_main_with_profile(
-                    &analyzed.checked,
-                    &units,
-                    &launch,
-                    &mut observed,
-                    profile,
-                )
-            };
+            let outcome = run_main(
+                &analyzed,
+                &units,
+                &launch,
+                &mut observed,
+                profile,
+                tree_walk,
+            );
             observed.collector.finish(&outcome);
             observation_error = destination.publish(&observed.collector).err();
             outcome
-        } else if tree_walk {
-            interp::run_main_with_profile(&analyzed.checked, &units, &launch, &mut driver, profile)
         } else {
-            wizc::vm::run_main_with_profile(
-                &analyzed.checked,
-                &units,
-                &launch,
-                &mut driver,
-                profile,
-            )
+            run_main(&analyzed, &units, &launch, &mut driver, profile, tree_walk)
         }
     };
-    if let Some(error) = &outcome.entry_error {
-        eprint!("{error}");
-    }
-    if let Some(failure) = &outcome.failure {
-        eprint!("{failure}");
-        // A failure you cannot reproduce is a failure you cannot fix.
-        if uses_random(&analyzed) {
-            eprintln!("  reproduce with --seed {seed}");
-        }
-    }
-    if let Some(error) = &observation_error {
-        eprintln!(
-            "error: observation publication (guest exit {}): {error}",
-            outcome.code
-        );
-    }
-    ExitCode::from(if outcome.code == 0 && observation_error.is_some() {
-        1
-    } else {
-        outcome.code
-    })
+    report_outcome(&analyzed, &outcome, seed, observation_error.as_ref())
 }
 
 pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {
@@ -209,9 +172,15 @@ pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String
     }
 }
 
-/// Launch-time attenuation: `--allow` shrinks what the program may do before it
-/// starts, and what it permits becomes the root capability `main` receives
-/// ([docs/design/authority.md]).
+pub(super) fn allow_flags(missing: &[String]) -> String {
+    missing
+        .iter()
+        .map(|effect| format!("--allow {effect}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The root capability `main` receives after `--allow` attenuation ([docs/design/authority.md]).
 fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
     use wizc::authority::{Allowance, LaunchRefusal};
     let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
@@ -221,19 +190,55 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<La
         Err(LaunchRefusal::Withheld(missing)) => Err(format!(
             "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
             missing.join(", "),
-            missing
-                .iter()
-                .map(|effect| format!("--allow {effect}"))
-                .collect::<Vec<_>>()
-                .join(" ")
+            allow_flags(&missing)
         )),
     }
 }
 
+fn run_main(
+    analyzed: &Analyzed,
+    units: &[ModuleUnit<'_>],
+    launch: &Launch,
+    driver: &mut dyn RuntimeDriver,
+    profile: ExecutionProfile,
+    tree_walk: bool,
+) -> RunOutcome {
+    if tree_walk {
+        interp::run_main_with_profile(&analyzed.checked, units, launch, driver, profile)
+    } else {
+        wizc::vm::run_main_with_profile(&analyzed.checked, units, launch, driver, profile)
+    }
+}
+
+fn report_outcome(
+    analyzed: &Analyzed,
+    outcome: &RunOutcome,
+    seed: u64,
+    observation_error: Option<&observations::Error>,
+) -> ExitCode {
+    if let Some(error) = &outcome.entry_error {
+        eprint!("{error}");
+    }
+    if let Some(failure) = &outcome.failure {
+        eprint!("{failure}");
+        if uses_random(analyzed) {
+            eprintln!("  reproduce with --seed {seed}");
+        }
+    }
+    if let Some(error) = observation_error {
+        eprintln!(
+            "error: observation publication (guest exit {}): {error}",
+            outcome.code
+        );
+    }
+    ExitCode::from(if outcome.code == 0 && observation_error.is_some() {
+        1
+    } else {
+        outcome.code
+    })
+}
+
 /// Whether anything this program can reach draws from `std.random`.
-///
-/// The seed only matters to a program that uses it, and a line about seeds on
-/// a program that does not is noise.
 fn uses_random(analyzed: &Analyzed) -> bool {
     let world = analyzed.checked.world();
     let Some(random) = world.effects.lookup("random") else {

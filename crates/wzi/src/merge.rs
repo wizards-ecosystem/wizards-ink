@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::{Format, fail, output, same_path};
+use super::{Format, exit_code, fail, output, same_path};
 
 pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
     let read = |path: &Path| match std::fs::read_to_string(path) {
@@ -24,18 +24,10 @@ pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>)
     let expected = target_is_ours.then_some(ours_text.as_bytes());
     match wizc::merge::merge(&base_text, &ours_text, &theirs_text) {
         Ok(wizc::merge::Outcome::Merged(text)) => {
-            if publish_merge(target, text.as_bytes(), expected) {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            exit_code(publish_merge(target, text.as_bytes(), expected))
         }
-        // Declining is not the same as doing nothing. Git marks the path
-        // unmerged and then leaves whatever the driver wrote, so a driver
-        // that writes nothing hands back a clean-looking file with the other
-        // branch's work missing from it. A file the fallback resolves is a
-        // success, so the reason for declining is said only when it is left.
-        Ok(wizc::merge::Outcome::Conflict(why)) => {
+        // Git keeps what the driver wrote on an unmerged path, so declining must still write the fallback.
+        Ok(wizc::merge::Outcome::Conflict(reason)) => {
             let (text, clean) = fallback_merge(base, ours, theirs, &ours_text, &theirs_text);
             if !publish_merge(target, &text, expected) {
                 return ExitCode::FAILURE;
@@ -43,7 +35,7 @@ pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>)
             if clean {
                 ExitCode::SUCCESS
             } else {
-                eprintln!("wzi merge: {why}. Left for you to resolve");
+                eprintln!("wzi merge: {reason}. Left for you to resolve");
                 ExitCode::FAILURE
             }
         }
@@ -127,7 +119,7 @@ fn whole_file_markers(ours: &str, theirs: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Text with a trailing newline, so a conflict marker starts its own line.
+// A conflict marker starts its own line.
 fn ending(text: &str) -> String {
     if text.ends_with('\n') {
         text.to_string()

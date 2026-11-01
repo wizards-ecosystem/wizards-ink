@@ -332,79 +332,7 @@ fn replace(
     stage: ClaimedFile,
     at: &mut impl FnMut(Point),
 ) -> Result<Publication, Failure> {
-    at(Point::BeforeWithdraw);
-    if let Err(error) = parent
-        .verify()
-        .and_then(|()| stage.verify())
-        .and_then(|()| verify_original_io(&original.file, expected))
-    {
-        return Err(io_failure(path, error, cleanup_files([stage])));
-    }
-
-    let rollback_claim = match claim_sibling(path, "output-rollback") {
-        Ok(claim) => claim,
-        Err(error) => return Err(io_failure(path, error, cleanup_files([stage]))),
-    };
-    if let Err(error) = original.file.identity.as_file().unlock() {
-        return Err(io_failure(
-            path,
-            error,
-            cleanup_files([rollback_claim, stage]),
-        ));
-    }
-    at(Point::BeforeMove);
-    let rollback_path = rollback_claim.path.clone();
-    let moved = std::fs::rename(path, &rollback_path);
-    if let Err(error) = moved {
-        return Err(io_failure(
-            path,
-            error,
-            cleanup_files([rollback_claim, stage]),
-        ));
-    }
-    drop(rollback_claim);
-    let moved = match claim_existing(&rollback_path) {
-        Ok(moved) => moved,
-        Err(error) => {
-            let mut cleanup = vec![format!(
-                "concurrent output retained at {}",
-                rollback_path.display()
-            )];
-            cleanup.extend(cleanup_files([stage]));
-            return Err(io_failure(path, error, cleanup));
-        }
-    };
-    if moved.identity != original.file.identity {
-        let detail = restore(path, parent, moved);
-        return Err(io_failure(
-            path,
-            std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "the output changed identity at the commit boundary",
-            ),
-            with_cleanup(detail, stage),
-        ));
-    }
-    let rollback = ClaimedFile {
-        path: rollback_path,
-        identity: original.file.identity,
-    };
-    match rollback.identity.as_file().try_lock() {
-        Ok(()) => {}
-        Err(error) => {
-            let detail = restore(path, parent, rollback);
-            return Err(io_failure(
-                path,
-                lock_error(error),
-                with_cleanup(detail, stage),
-            ));
-        }
-    }
-    if let Err(error) = verify_original_io(&rollback, expected) {
-        let detail = restore(path, parent, rollback);
-        return Err(io_failure(path, error, with_cleanup(detail, stage)));
-    }
-    at(Point::Withdrawn);
+    let (rollback, stage) = withdraw_original(path, expected, parent, original, stage, at)?;
 
     if let Err(error) = parent
         .verify()
@@ -533,19 +461,88 @@ fn cleanup_files(files: impl IntoIterator<Item = ClaimedFile>) -> Vec<String> {
     failures
 }
 
-fn claim_existing(path: &Path) -> std::io::Result<ClaimedFile> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("{} changed kind", path.display()),
+fn withdraw_original(
+    path: &Path,
+    expected: Option<&[u8]>,
+    parent: &Parent,
+    original: Original,
+    stage: ClaimedFile,
+    at: &mut impl FnMut(Point),
+) -> Result<(ClaimedFile, ClaimedFile), Failure> {
+    at(Point::BeforeWithdraw);
+    if let Err(error) = parent
+        .verify()
+        .and_then(|()| stage.verify())
+        .and_then(|()| verify_original_io(&original.file, expected))
+    {
+        return Err(io_failure(path, error, cleanup_files([stage])));
+    }
+
+    let rollback_claim = match claim_sibling(path, "output-rollback") {
+        Ok(claim) => claim,
+        Err(error) => return Err(io_failure(path, error, cleanup_files([stage]))),
+    };
+    if let Err(error) = original.file.identity.as_file().unlock() {
+        return Err(io_failure(
+            path,
+            error,
+            cleanup_files([rollback_claim, stage]),
         ));
     }
-    let identity = same_file::Handle::from_path(path)?;
-    Ok(ClaimedFile {
-        path: path.to_path_buf(),
-        identity,
-    })
+    at(Point::BeforeMove);
+    let rollback_path = rollback_claim.path.clone();
+    let moved = std::fs::rename(path, &rollback_path);
+    if let Err(error) = moved {
+        return Err(io_failure(
+            path,
+            error,
+            cleanup_files([rollback_claim, stage]),
+        ));
+    }
+    drop(rollback_claim);
+    let moved = match claim_existing(&rollback_path) {
+        Ok(moved) => moved,
+        Err(error) => {
+            let mut cleanup = vec![format!(
+                "concurrent output retained at {}",
+                rollback_path.display()
+            )];
+            cleanup.extend(cleanup_files([stage]));
+            return Err(io_failure(path, error, cleanup));
+        }
+    };
+    if moved.identity != original.file.identity {
+        let detail = restore(path, parent, moved);
+        return Err(io_failure(
+            path,
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "the output changed identity at the commit boundary",
+            ),
+            with_cleanup(detail, stage),
+        ));
+    }
+    let rollback = ClaimedFile {
+        path: rollback_path,
+        identity: original.file.identity,
+    };
+    match rollback.identity.as_file().try_lock() {
+        Ok(()) => {}
+        Err(error) => {
+            let detail = restore(path, parent, rollback);
+            return Err(io_failure(
+                path,
+                lock_error(error),
+                with_cleanup(detail, stage),
+            ));
+        }
+    }
+    if let Err(error) = verify_original_io(&rollback, expected) {
+        let detail = restore(path, parent, rollback);
+        return Err(io_failure(path, error, with_cleanup(detail, stage)));
+    }
+    at(Point::Withdrawn);
+    Ok((rollback, stage))
 }
 
 fn restore(path: &Path, parent: &Parent, rollback: ClaimedFile) -> Vec<String> {
@@ -599,6 +596,21 @@ fn verify_installed(path: &Path, installed: &ClaimedFile) -> std::io::Result<()>
             "installed output changed identity",
         ))
     }
+}
+
+fn claim_existing(path: &Path) -> std::io::Result<ClaimedFile> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} changed kind", path.display()),
+        ));
+    }
+    let identity = same_file::Handle::from_path(path)?;
+    Ok(ClaimedFile {
+        path: path.to_path_buf(),
+        identity,
+    })
 }
 
 #[cfg(test)]

@@ -95,15 +95,15 @@ fn path_with_name(path: &Path, name: &str) -> Result<PathBuf, Error> {
             "observation destination exceeds path capacity",
         ));
     }
-    let mut result = PathBuf::new();
-    result
+    let mut joined = PathBuf::new();
+    joined
         .try_reserve_exact(bytes + name.len() + 1)
         .map_err(|_| Error::Destination("observation path allocation refused"))?;
-    result.push(path);
+    joined.push(path);
     if !name.is_empty() {
-        result.push(name);
+        joined.push(name);
     }
-    Ok(result)
+    Ok(joined)
 }
 
 #[cfg(test)]

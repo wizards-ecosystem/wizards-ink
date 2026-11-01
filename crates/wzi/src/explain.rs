@@ -1,15 +1,13 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::{Failure, Format, fail, open_session, report_diagnostics};
+use super::{Failure, Format, exit_code, fail, open_session, report_diagnostics};
 
 pub(super) fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
     let session = match open_session(file, Format::of(json)) {
         Ok(session) => session,
         Err(code) => return code,
     };
-    // What the engine decided is only meaningful for a program that checks:
-    // there is no compiled code to read decisions out of otherwise.
     let found = match session.diagnostics() {
         Ok(found) => found,
         Err(error) => return fail(Format::of(json), error),
@@ -80,11 +78,7 @@ pub(super) fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
             }))
             .expect("explanation serializes")
         );
-        return if wizc::explain::explain(code).is_some() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+        return exit_code(wizc::explain::explain(code).is_some());
     }
     match wizc::explain::explain(code) {
         Some(text) => {

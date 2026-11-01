@@ -36,7 +36,8 @@ use explain::{explain, explain_memory};
 use fix::fix;
 use fmt::fmt;
 use merge::merge;
-use run::{RunSettings, allowance_error, build, open_parent_directory, run};
+use run::{RunSettings, allow_flags, allowance_error, build, open_parent_directory, run};
+use scaffold::new_project;
 use testing::{TestRun, test};
 
 #[derive(Parser)]
@@ -46,8 +47,6 @@ struct Cli {
     command: Command,
 }
 
-/// How diagnostics leave the tool. The human text is a rendering of the data,
-/// never the other way round ([docs/design/tooling.md]).
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Format {
     Human,
@@ -62,12 +61,7 @@ impl Format {
     }
 }
 
-/// Why the tool could not do the job, as data.
-///
-/// A caller that passed `--json` and gets prose on stderr has to parse prose to
-/// find out anything at all, which is the one thing the JSON twin exists to
-/// prevent ([docs/design/tooling.md] rule 1). Failures leave through here so
-/// that every command answers in the shape it was asked to.
+/// Why the tool could not do the job, as data ([docs/design/tooling.md] rule 1).
 enum Failure {
     Message { code: &'static str, message: String },
     Compiler(CompilerError),
@@ -401,6 +395,28 @@ enum Command {
     },
 }
 
+struct MeteredVec<T> {
+    items: Vec<T>,
+    capacity: u64,
+}
+
+impl<T> MeteredVec<T> {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            capacity: 0,
+        }
+    }
+
+    fn push(&mut self, request: &CompilerRequest, item: T) -> Result<(), CompilerError> {
+        if self.capacity == 0 {
+            admit_scalar_collection_owner(request)?;
+        }
+        admit_scalar_owner(request)?;
+        request.push_vec(&mut self.items, &mut self.capacity, item)
+    }
+}
+
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Check {
@@ -409,19 +425,13 @@ fn main() -> ExitCode {
             json,
             format,
             deny_warnings,
-        } => {
-            // `--json` is the twin every answering command has; `--format`
-            // additionally names the SARIF emitter. An explicit `--format` is
-            // what the caller actually asked for, which is why it has no
-            // default: a defaulted `human` used to be indistinguishable from a
-            // written one, so `--json --format human` gave JSON.
-            check(
-                compiler.profile(),
-                file.as_deref(),
-                format.unwrap_or(Format::of(json)),
-                deny_warnings,
-            )
-        }
+        } => check(
+            compiler.profile(),
+            file.as_deref(),
+            // An explicit `--format` beats `--json`, so `--format` has no clap default.
+            format.unwrap_or(Format::of(json)),
+            deny_warnings,
+        ),
         Command::Run {
             file,
             seed,
@@ -471,14 +481,8 @@ fn main() -> ExitCode {
         } => authority_transition(
             &file,
             &replacement,
-            wizc::api::At {
-                line: before_line - 1,
-                column: before_column - 1,
-            },
-            wizc::api::At {
-                line: after_line - 1,
-                column: after_column - 1,
-            },
+            zero_based_at(before_line, before_column),
+            zero_based_at(after_line, after_column),
             json,
         ),
         Command::Doc {
@@ -499,32 +503,15 @@ fn main() -> ExitCode {
             allow,
             deny_all,
             execution,
-        } => {
-            let profile = match execution.profile() {
-                Ok(profile) => profile,
-                Err(error) => return fail(Format::Human, error),
-            };
-            match wizc::repl::Repl::with_grants_and_profile(&allow, deny_all, profile) {
-                Ok(repl) => stdio(|mut input, out| wizc::repl::run(repl, &mut input, out)),
-                Err(wizc::repl::ReplError::Allowance(error)) => {
-                    eprintln!("{}", allowance_error(&error));
-                    ExitCode::FAILURE
-                }
-                Err(wizc::repl::ReplError::Compiler(error)) => fail(Format::Human, error),
-                Err(wizc::repl::ReplError::Rejected(error)) => {
-                    eprintln!("{error}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        Command::Serve { compiler } => {
-            stdio(|mut input, out| serve::run_with_profile(compiler.profile(), &mut input, out))
-        }
+        } => repl(&allow, deny_all, &execution),
+        Command::Serve { compiler } => stdio(|mut input, output| {
+            serve::run_with_profile(compiler.profile(), &mut input, output)
+        }),
         Command::Lsp { compiler } => {
-            stdio(|input, out| lsp::run_with_profile(compiler.profile(), input, out))
+            stdio(|input, output| lsp::run_with_profile(compiler.profile(), input, output))
         }
-        Command::Mcp { compiler, root } => stdio(|mut input, out| {
-            mcp::run_with_profile(compiler.profile(), &root, &mut input, out)
+        Command::Mcp { compiler, root } => stdio(|mut input, output| {
+            mcp::run_with_profile(compiler.profile(), &root, &mut input, output)
         }),
     }
 }
@@ -561,17 +548,10 @@ fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn new_project(name: &str) -> ExitCode {
-    if let Err(failure) = project_name(name) {
-        return fail(Format::Human, failure);
-    }
-    let root = PathBuf::from(name);
-    match scaffold::project(&root, name) {
-        Ok(()) => {
-            println!("created {name}/");
-            ExitCode::SUCCESS
-        }
-        Err(failure) => fail(Format::Human, failure),
+fn zero_based_at(line: u32, column: u32) -> wizc::api::At {
+    wizc::api::At {
+        line: line - 1,
+        column: column - 1,
     }
 }
 
@@ -580,8 +560,6 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
         Ok(session) => session,
         Err(code) => return code,
     };
-    // Documentation is what the compiler knows, so a program that does not
-    // check has nothing trustworthy to say about itself.
     let found = match session.diagnostics() {
         Ok(found) => found,
         Err(error) => return fail(Format::of(json), error),
@@ -616,15 +594,33 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
     }
 }
 
-/// Runs one of the stdio frontends until its client hangs up. The input is
-/// handed over whole, so a frontend may read it from a thread of its own.
+fn repl(allow: &[String], deny_all: bool, execution: &ExecutionArgs) -> ExitCode {
+    let profile = match execution.profile() {
+        Ok(profile) => profile,
+        Err(error) => return fail(Format::Human, error),
+    };
+    match wizc::repl::Repl::with_grants_and_profile(allow, deny_all, profile) {
+        Ok(repl) => stdio(|mut input, output| wizc::repl::run(repl, &mut input, output)),
+        Err(wizc::repl::ReplError::Allowance(error)) => {
+            eprintln!("{}", allowance_error(&error));
+            ExitCode::FAILURE
+        }
+        Err(wizc::repl::ReplError::Compiler(error)) => fail(Format::Human, error),
+        Err(wizc::repl::ReplError::Rejected(error)) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// The input is handed over whole, so a frontend may read it from a thread of its own.
 fn stdio(
     run: impl FnOnce(std::io::BufReader<std::io::Stdin>, &mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> ExitCode {
     let input = std::io::BufReader::new(std::io::stdin());
     let stdout = std::io::stdout();
-    let mut out = stdout.lock();
-    match run(input, &mut out) {
+    let mut output = stdout.lock();
+    match run(input, &mut output) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -633,37 +629,6 @@ fn stdio(
     }
 }
 
-/// A project name is a Wizzy identifier, and nothing else is one.
-///
-/// The name is two things at once: a directory and what the project is called.
-/// Anything that is not an identifier breaks at least one of them: `wzi new ""`
-/// scaffolded into the working directory and overwrote the `src/main.wzi` that
-/// was already there, and `wzi new ../x` wrote outside it. Checking the shape
-/// once, before anything is written, answers both.
-fn project_name(name: &str) -> Result<(), Failure> {
-    let refuse = |why: &str| {
-        Err(Failure::Message {
-            code: "bad-project-name",
-            message: format!(
-                "`{name}` is not a project name: {why}. A project name is a Wizzy \
-                 identifier: a letter, then letters, digits or `_`."
-            ),
-        })
-    };
-    let mut chars = name.chars();
-    match chars.next() {
-        None => refuse("it is empty"),
-        Some(first) if !first.is_ascii_alphabetic() => refuse("it must start with a letter"),
-        Some(_) if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') => {
-            refuse("it may only contain letters, digits and `_`")
-        }
-        Some(_) if wizc::syntax::token::keyword(name).is_some() => refuse("it is a Wizzy keyword"),
-        Some(_) => Ok(()),
-    }
-}
-
-/// An entry file, a project directory, or the project in the working
-/// directory when there is neither.
 fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode> {
     let request = CompilerRequest::new(CompilerProfile::default());
     let session = open_session_with_request(&request, file)
@@ -672,14 +637,6 @@ fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode
     Ok(session)
 }
 
-/// Reports why a command could not do its job, in the shape it was asked for.
-///
-/// A caller that passed `--json` and gets prose has to parse prose to find out
-/// anything at all, which is the one thing the JSON twin exists to prevent
-/// ([docs/design/tooling.md] rule 1). `effects --json` used to print the
-/// rendered diagnostics to stdout and then the JSON after it, so the whole
-/// stream parsed as neither; `test`, `doc` and `explain-memory` printed prose
-/// and no JSON at all.
 fn report_diagnostics(
     session: &Session,
     found: &[wizc::api::FileDiagnostic],
@@ -692,8 +649,7 @@ fn report_diagnostics(
         );
         return Ok(());
     }
-    // To stderr: these commands produce something else, and a page or a tree
-    // should be redirectable without diagnostics landing in it.
+    // These commands produce a page or a tree on stdout, so diagnostics go to stderr.
     eprint!("{}", rendered_diagnostics(&session.modules, found)?);
     Ok(())
 }
@@ -788,11 +744,16 @@ fn failure_with_request(
     })
 }
 
-fn admit_collection_element(request: &CompilerRequest, capacity: u64) -> Result<(), CompilerError> {
-    if capacity == 0 {
-        admit_scalar_collection_owner(request)?;
+fn exit_code(succeeded: bool) -> ExitCode {
+    if succeeded {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
-    admit_scalar_owner(request)
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 fn charge_scalar_collection_retirement_walk(
