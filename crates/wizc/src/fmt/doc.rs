@@ -134,6 +134,7 @@ impl<'budget> Arena<'budget> {
             text: String::new(),
             capacity: 0,
             column: 0,
+            line_indent: 0,
         };
         self.budget.nodes(1)?;
         let mut stack: Buffer<Frame> = Buffer::from_iter(
@@ -155,6 +156,7 @@ impl<'budget> Arena<'budget> {
                 Node::VerbatimBlock(text) => {
                     output.append(text)?;
                     output.column = last_width(self.budget, text)?;
+                    output.line_indent = 0;
                 }
                 Node::Line if mode == Mode::Flat => {
                     output.append(" ")?;
@@ -168,7 +170,7 @@ impl<'budget> Arena<'budget> {
                 }
                 Node::Blank => output.blank_line(indent)?,
                 Node::BreakParent => {}
-                Node::SoftSpace => output.soft_space(indent)?,
+                Node::SoftSpace => output.soft_space()?,
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
                     output.append(text)?;
@@ -320,6 +322,7 @@ struct Output<'budget> {
     text: String,
     capacity: u64,
     column: usize,
+    line_indent: usize,
 }
 
 impl Output<'_> {
@@ -333,6 +336,7 @@ impl Output<'_> {
             self.append(" ")?;
         }
         self.column = indent;
+        self.line_indent = indent;
         Ok(())
     }
 
@@ -361,8 +365,8 @@ impl Output<'_> {
         self.indent_to(indent)
     }
 
-    fn soft_space(&mut self, indent: usize) -> Result<(), CompilerError> {
-        if self.column > indent && !ends_with(self.budget, &self.text, b' ')? {
+    fn soft_space(&mut self) -> Result<(), CompilerError> {
+        if self.column > self.line_indent && !ends_with(self.budget, &self.text, b' ')? {
             self.append(" ")?;
             self.column += 1;
         }

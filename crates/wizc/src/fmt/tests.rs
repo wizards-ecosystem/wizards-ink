@@ -805,3 +805,11 @@ fn a_comment_ending_a_chain_link_adds_no_blank_line() {
     let blank = "fn f() {\n    let x = y\n        .first() // one\n\n        // two\n        .second()\n        .third()\n}\n";
     assert_eq!(idempotent(blank), blank);
 }
+
+#[test]
+fn a_comment_on_a_short_receiver_keeps_its_space() {
+    for receiver in ["x", "user", "abcde"] {
+        let source = format!("fn f() {{\n    {receiver} // c\n        .describe()\n}}\n");
+        assert_eq!(idempotent(&source), source);
+    }
+}
