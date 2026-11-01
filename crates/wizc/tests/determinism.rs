@@ -1074,6 +1074,51 @@ fn main() {
 }
 
 #[test]
+fn a_call_in_an_assignment_target_reaches_a_deterministic_scope() {
+    let rejected = r#"
+fn pick(a: Channel<Int>, b: Channel<Int>) -> Int {
+    scope deterministic {
+        let _ = spawn a.send(1)
+        b.send(1)
+    }
+    0
+}
+
+fn outer(a: Channel<Int>, b: Channel<Int>) {
+    var xs = [0]
+    xs[pick(a, b)] = 1
+}
+
+fn main() {
+    let c: Channel<Int> = channel(4)
+    outer(c, c)
+}
+"#;
+    assert_eq!(codes(rejected), ["deterministic-channel-aliased"]);
+    let accepted = r#"
+fn pick(a: Channel<Int>, b: Channel<Int>) -> Int {
+    scope deterministic {
+        let _ = spawn a.send(1)
+        b.send(1)
+    }
+    0
+}
+
+fn outer(a: Channel<Int>, b: Channel<Int>) {
+    var xs = [0]
+    xs[pick(a, b)] = 1
+}
+
+fn main() {
+    let c: Channel<Int> = channel(4)
+    let d: Channel<Int> = channel(4)
+    outer(c, d)
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

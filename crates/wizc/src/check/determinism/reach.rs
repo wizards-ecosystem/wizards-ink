@@ -231,7 +231,11 @@ fn push_statement_children(
 ) -> Result<(), CompilerError> {
     match &statement.kind {
         StmtKind::RejectedFunction(_) => {}
-        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => push(*value)?,
+        StmtKind::Let { value, .. } => push(*value)?,
+        StmtKind::Assign { target, value, .. } => {
+            push(*value)?;
+            push(*target)?;
+        }
         StmtKind::Expr(expr) => push(*expr)?,
         StmtKind::Loop(loop_) => match loop_ {
             ast::LoopKind::Iter { iterable, body, .. } => {
