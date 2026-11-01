@@ -534,10 +534,12 @@ impl Walk<'_> {
             checker.bind_rejected_name(&function.name, function.span)?;
             let (signature, diagnostics) = checker.world.lower_rejected_signature(
                 checker.budget,
-                checker.module_id,
-                checker.ast,
-                &checker.generic_names,
-                &checker.param_bounds,
+                crate::check::world::TypeLoweringScope {
+                    module_id: checker.module_id,
+                    module: checker.ast,
+                    generics: &checker.generic_names,
+                    bounds: &checker.param_bounds,
+                },
                 checker.active_witnesses(),
                 &function,
             )?;

@@ -6,7 +6,7 @@ use crate::check::traits::{Trait, TraitSet};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::{MapStorage, retire};
 use crate::check::types::{BuiltinId, Row, Ty, with_display_in};
-use crate::check::world::{BoundScope, Entailment, TypeDef, ValueDef};
+use crate::check::world::{BoundScope, Entailment, TypeDef, TypeLoweringScope, ValueDef};
 use crate::check::{CallTarget, InoutMode, InoutSource, ModuleTables};
 use crate::compiler_control::materialize::{
     Budget, copy_text, format_text, reserve_set, reserve_vec, text_eq,
@@ -282,10 +282,12 @@ impl Checker<'_> {
         // A bare function type written in a body leaves its row to inference.
         let (lowered, diagnostics) = world.lower_type(
             self.budget,
-            self.module_id,
-            self.ast,
-            &generics,
-            &bounds,
+            TypeLoweringScope {
+                module_id: self.module_id,
+                module: self.ast,
+                generics: &generics,
+                bounds: &bounds,
+            },
             ty,
             &mut || self.fresh_row(),
         )?;

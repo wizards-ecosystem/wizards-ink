@@ -623,10 +623,12 @@ fn lower_missing_type(profile: CompilerProfile) -> Result<CompilerUsage, Compile
     let module = missing_type_module();
     let (ty, diagnostics) = World::new().lower_type(
         &budget,
-        ModuleId(0),
-        &module,
-        &[],
-        &[],
+        TypeLoweringScope {
+            module_id: ModuleId(0),
+            module: &module,
+            generics: &[],
+            bounds: &[],
+        },
         ast::TypeId(0),
         &mut || Ok(Row::free()),
     )?;
@@ -1039,10 +1041,12 @@ fn controlled_type_lowering_retires_diagnostics_on_abnormal_append_exit() {
         let run = || {
             World::new().lower_type(
                 &budget,
-                ModuleId(0),
-                &module,
-                &[],
-                &[],
+                TypeLoweringScope {
+                    module_id: ModuleId(0),
+                    module: &module,
+                    generics: &[],
+                    bounds: &[],
+                },
                 ast::TypeId(0),
                 &mut || Ok(Row::free()),
             )
@@ -1082,10 +1086,12 @@ fn signature_walks_fit_an_ordinary_stack() {
         let (lowered, diagnostics) = world
             .lower_type(
                 &budget,
-                ModuleId(0),
-                &module,
-                &[],
-                &[],
+                TypeLoweringScope {
+                    module_id: ModuleId(0),
+                    module: &module,
+                    generics: &[],
+                    bounds: &[],
+                },
                 ast::TypeId(20_000),
                 &mut || Ok(Row::free()),
             )
@@ -1163,10 +1169,12 @@ fn type_lowering_reports_a_row_after_the_types_it_follows() {
     let (ty, diagnostics) = World::new()
         .lower_type(
             &budget,
-            ModuleId(0),
-            &module,
-            &[],
-            &[],
+            TypeLoweringScope {
+                module_id: ModuleId(0),
+                module: &module,
+                generics: &[],
+                bounds: &[],
+            },
             ast::TypeId(4),
             &mut || Ok(Row::free()),
         )

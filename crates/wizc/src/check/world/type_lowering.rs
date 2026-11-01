@@ -181,11 +181,11 @@ pub(super) enum TypeCheckMode<'checks> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct TypeLoweringScope<'module> {
-    pub(super) module_id: ModuleId,
-    pub(super) module: &'module ast::Module,
-    pub(super) generics: &'module [String],
-    pub(super) bounds: &'module [TraitSet],
+pub(in crate::check) struct TypeLoweringScope<'module> {
+    pub(in crate::check) module_id: ModuleId,
+    pub(in crate::check) module: &'module ast::Module,
+    pub(in crate::check) generics: &'module [String],
+    pub(in crate::check) bounds: &'module [TraitSet],
 }
 
 impl<'module> TypeLoweringScope<'module> {
@@ -318,17 +318,19 @@ impl World {
         )
     }
 
-    #[expect(clippy::too_many_arguments)]
     pub(in crate::check) fn lower_rejected_signature(
         &self,
         budget: &dyn Budget,
-        module_id: ModuleId,
-        module: &ast::Module,
-        leading_names: &[String],
-        leading_bounds: &[TraitSet],
+        leading: TypeLoweringScope<'_>,
         leading_witnesses: &[BoundWitness],
         function: &ast::RejectedFunction,
     ) -> Result<(RejectedSignature, Transferred<Vec<Diagnostic>>), CompilerError> {
+        let TypeLoweringScope {
+            module_id,
+            module,
+            generics: leading_names,
+            bounds: leading_bounds,
+        } = leading;
         let meter = Controlled(budget);
         let mut diagnostics = TransferredVec::new(budget)?;
         let owner = RetirementPermit::new(budget, 1)?;
@@ -394,14 +396,10 @@ impl World {
     }
 
     /// `bare_row` is the row of a function type written without one.
-    #[expect(clippy::too_many_arguments)]
     pub(in crate::check) fn lower_type(
         &self,
         budget: &dyn Budget,
-        module_id: ModuleId,
-        module: &ast::Module,
-        generics: &[String],
-        bounds: &[TraitSet],
+        scope: TypeLoweringScope<'_>,
         ty: ast::TypeId,
         bare_row: &mut dyn FnMut() -> Result<Row, CompilerError>,
     ) -> Result<(Ty, Transferred<Vec<Diagnostic>>), CompilerError> {
@@ -409,12 +407,7 @@ impl World {
         let mut diagnostics = TransferredVec::new(budget)?;
         let lowered = self.lower_type_with(
             &meter,
-            TypeLoweringScope {
-                module_id,
-                module,
-                generics,
-                bounds,
-            },
+            scope,
             ty,
             &mut TypeLoweringOutput {
                 diagnostics: &mut diagnostics,

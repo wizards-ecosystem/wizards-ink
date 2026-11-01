@@ -30,6 +30,7 @@ pub use conformances::{
 pub use declarations::key_of;
 pub use functions::FunctionSet;
 pub(crate) use receiver::{UfcsCandidates, UfcsSelection};
+pub(in crate::check) use type_lowering::TypeLoweringScope;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
