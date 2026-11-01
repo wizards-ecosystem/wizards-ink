@@ -5,7 +5,8 @@ examples first, implementation second, and no later milestone is declared held u
 gate is met. Nothing on this roadmap silently overrides an accepted decision: records live
 in [docs/decisions/](docs/decisions/), revisiting one requires new evidence and a
 superseding record. The [reconciliation record](docs/research/godfile-reconciliation-2026-09-04.md)
-accounts for the planning document this program absorbed.
+accounts for the planning document, described in the [program map](#program-map), that this
+program absorbed.
 [STATUS.md](STATUS.md) states what is true of the tree today; this file owns future work.
 
 Start with the [program map](#program-map), then the
@@ -132,9 +133,11 @@ After interfaces, the remaining accepted surface comprises D17's six forms
 systems numerics and `Bytes` ([ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)),
 stored-function effect rows, and `Transfer`
 ([ADR-0132](docs/decisions/0132-a-resource-may-move-between-tasks-atomically.md)). Their rows
-carry the remaining dependencies. D17 lands as one package, and under G-055 no further
-syntax enters before the baseline, which ADR-0136 calls closing the syntax faucet; no
-additional surface is admitted by this sequencing.
+carry the remaining dependencies. D17's six forms landed together in M1. Under G-055, which
+ADR-0136 calls closing the syntax faucet, no further syntax enters before the baseline without
+a superseding owner decision and an accepted program;
+[ADR-0164](docs/decisions/0164-a-query-reads-its-receiver.md) records
+`read` as such an exception. No additional surface is admitted by this sequencing.
 
 **Compiler query API (the queries below ship; partial-program execution is deferred)**
 ([spec/04](docs/spec/04-expressions-and-control-flow.md),
@@ -143,9 +146,9 @@ additional surface is admitted by this sequencing.
 exempt their function's `uses` clause from checking, and trap identically on both
 backends when reached; `holes` and `fits` rank what would fill one (what already has
 the type, then what would after a call) and drop any candidate whose effects the
-enclosing clause does not allow. `expectedType` and `allowedEffects`, which answer for a
-position, shipped with the query API, and `contextFor`, which answers for a hole, joins
-them ([ADR-0029](docs/decisions/0029-marked-core.md)). Partial-program execution
+enclosing clause does not allow. `expectedType`, `allowedEffects` and `contextFor` each take
+a file, line and column and answer for that position, whether or not a hole is written there;
+all three have shipped ([ADR-0029](docs/decisions/0029-marked-core.md)). Partial-program execution
 (running *around* a hole rather than trapping at it, the marked calculus taken all the
 way to execution) is deferred from active scope under
 [Roadmap subtraction](#roadmap-subtraction); M1 ships the queries and the M1 checker
@@ -154,7 +157,7 @@ repairs keep the hole machinery inside the G-021 transaction. The other half of
 was built in M1 as G-031 (decided 2026-09-06).
 
 **Effect rows in function types** (`fn() -> T uses net`), so an effectful function
-value can be stored or returned, the rank-1 boundary v0.2 draws. Rows are ordered by
+value can be stored or returned, which is the boundary of rank-1 inference. Rows are ordered by
 set inclusion, and that is the only subtyping in the language
 ([ADR-0037](docs/decisions/0037-surface-forks.md) §4). By-value and `read` parameter
 callbacks stay implicitly capture-polymorphic; a bare `fn(A) -> B` that is stored, or that
@@ -329,7 +332,8 @@ for exactly what the check needed and the flags covered
 Still unbuilt above the root: attenuation (`caps.fs.read_only(path)`),
 capability-taking standard-library operations, and the *scoped* grant
 ([docs/design/authority.md](docs/design/authority.md)). Portable bytecode v1 refuses the
-capability entry; `fn main()` and the v0.1/v0.2 corpus stay ambient. A conventional host
+capability entry; `fn main()` and the programs under `examples/v0.1/` and `examples/v0.2/`
+stay ambient. A conventional host
 runs open by default, audit mode reports, and restricted mode mints only scoped grants;
 ordinary `wzi run` never prompts
 ([ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)).
@@ -515,7 +519,7 @@ fixtures do not create an earlier compatibility epoch
 
 ## v0.5: First public preview (M5)
 
-The first public preview ships as one package, and it is not a finished language:
+The first public preview is not a finished language. It delivers these together:
 installable signed and checksummed artifacts, the self-hosted compiler, the package,
 authority, and interop demonstration, the backend crucible, the algorithm corpus, an
 editor path, concise docs, governance, a security contact, and scoped contributor tasks.

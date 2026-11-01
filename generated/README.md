@@ -1,7 +1,7 @@
 # The generated corpus
 
 This directory holds the generated evidence of
-[ADR-0041](../docs/decisions/0041-evidence-source.md). Language models write Wizzy programs
+[ADR-0041](../docs/decisions/0041-evidence-source.md). Agents write Wizzy programs
 against the specification and the compiler; the harness
 ([crates/wizc/tests/generated.rs](../crates/wizc/tests/generated.rs)) runs everything they
 write through `check`, `fmt`, `run` and `test` on both backends and sorts what fails.

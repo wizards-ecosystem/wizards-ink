@@ -30,9 +30,9 @@ secondary. Launch only when a person on a clean supported machine can:
 
 At this gate a reader can run the whole authority path on a real package, from inferred
 effects through approval to a denied operation. Launching earlier would expose substantial
-compiler work but leave that path as a promise. The preview ships as one package: installable
-artifacts, the self-hosted compiler, the package and authority demonstration, a backend
-system, the algorithm corpus, and the governance surface arrive together, and repository
+compiler work but leave that path as a promise. The preview delivers its parts together:
+installable artifacts, the self-hosted compiler, the package and authority demonstration, a
+backend system, the algorithm corpus, and the governance surface. Repository
 visibility and the promoted preview release are one coordinated change, so there is no
 dead public repository phase (G-115).
 
@@ -52,11 +52,7 @@ one immutable commit. Nothing about Gate 1 is a public action.
 
 D01 to D18 are the eighteen owner decisions of the retired planning record. The
 [reconciliation record](../research/godfile-reconciliation-2026-09-04.md) maps each decision
-to its current ADR or reaffirmation, which is the evidence for the first box. M1 holds evidence
-the others read, and they stay unticked until it is read against them: the
-[M1 declaration](../research/milestone-declarations-2026-10-29.md) holds G-040 to G-045,
-the six forms, and G-046 to G-052, the interfaces, effect rows, numerics, `Bytes`, and
-`Transfer`.
+to its current ADR or reaffirmation, which is the evidence for the first box.
 
 - [x] Every decision D01 to D18 is represented by a current ADR or an explicit
   reaffirmation.
@@ -78,7 +74,7 @@ the six forms, and G-046 to G-052, the interfaces, effect rows, numerics, `Bytes
   ([declaration](../research/milestone-declarations-2026-10-29.md)).
 - [ ] Compiler service scale meets the Tier B thresholds at 1M lines published in
   [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds); Tier A at
-  100K lines was G-028's own acceptance and opened the M1 surface batch.
+  100K lines is G-028's own acceptance.
 - [x] Independent semantic-preservation checks cover every active lowering boundary
   under the pass contracts G-023 names: G-023 is held
   ([declaration](../research/milestone-declarations-2026-10-29.md)).
@@ -100,8 +96,10 @@ the six forms, and G-046 to G-052, the interfaces, effect rows, numerics, `Bytes
 
 ### Crucibles
 
-A crucible is a demanding program the language must serve before the baseline; G-110 names
-the four permanent ones.
+A crucible is a real program or corpus that presses on the language's claims and judges every
+feature. G-110 names four permanent ones, which keep judging features after this gate: the
+algorithm corpus, a package and interop application, a backend artifact store, and the compiler
+itself.
 
 - [ ] The algorithm corpus breadth and quality threshold holds, with a complete
   [WZAUDIT](../../evals/leetcode/README.md) catalog disposition, reviewed solutions,

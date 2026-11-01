@@ -95,7 +95,7 @@ edit directly.
 
 **Roadmap trigger:** a retained result that answers one sharp question with a stable
 method. Candidate order is a capability-security result first, query/compiler architecture
-second, performance third. Choose one, not a mixed victory lap.
+second, performance third. Choose one; do not combine them in one announcement.
 
 **What must be true:** The question, threat or performance model, baseline, corpus,
 environment, method, stop rule and limitations are written before or with measurement.

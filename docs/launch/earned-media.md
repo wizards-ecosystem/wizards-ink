@@ -1,6 +1,6 @@
 # Earned-media strategy
 
-The campaign is an evaluation sequence, not an announcement blast. Public evidence comes
+The campaign is an evaluation sequence: public evidence comes
 first; community discussion and editorial attention are consequences of a result that
 other people can test.
 
