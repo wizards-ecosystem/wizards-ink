@@ -1,9 +1,5 @@
-//! The fixed-width integer and raw IEEE domains
-//! ([ADR-0134](../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md),
-//! [ADR-0157](../../../docs/decisions/0157-numeric-domains-preserve-their-values.md)).
-//!
-//! Every backend computes these domains through this module, so a value, a
-//! trap, and a bit pattern mean one thing everywhere.
+//! The fixed-width integer and raw IEEE domains, which every backend computes through this module
+//! ([ADR-0134](../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md), [ADR-0157](../../../docs/decisions/0157-numeric-domains-preserve-their-values.md)).
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -36,8 +32,7 @@ impl IntKind {
         Self::U128,
     ];
 
-    /// The canonical type name; `Int64` is spelled `Int` and `Uint8` keeps its
-    /// own name, with `Byte` as its alias.
+    /// The canonical type name: `Int64` is `Int`, and `Uint8` keeps its name beside the alias `Byte`.
     pub fn name(self) -> &'static str {
         match self {
             Self::I8 => "Int8",
@@ -235,8 +230,7 @@ impl Target {
     }
 }
 
-/// How an integer operation answers when the exact result is outside its
-/// domain: no answer, the result modulo the width, or the nearer bound.
+/// How an integer operation answers when the exact result is outside its domain.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Family {
     Checked,
@@ -288,8 +282,7 @@ impl IntOp {
         }
     }
 
-    /// Whether the operation exists in the family at that domain: wrapping
-    /// and saturating forms exist only where the operation can overflow.
+    /// Whether the operation exists in the family at that domain: wrapping and saturating need overflow.
     pub fn exists(self, family: Family, kind: IntKind) -> bool {
         match self {
             Self::Add | Self::Sub | Self::Mul => true,
@@ -303,8 +296,7 @@ impl IntOp {
         matches!(self, Self::Neg | Self::Abs)
     }
 
-    /// The operation's answer, or `Ok(None)` when it has none; `Err` names a
-    /// failure every family shares, such as a zero divisor.
+    /// The operation's answer, or `Ok(None)` when it has none; `Err` is a failure every family shares.
     pub fn apply(
         self,
         family: Family,
@@ -361,8 +353,7 @@ impl Exact {
         Self::new(value < 0, u128::from(value.unsigned_abs()))
     }
 
-    /// Reads decimal digits, or hexadecimal after `0x` and binary after
-    /// `0b`, with `_` separators.
+    /// Decimal digits, or hexadecimal after `0x` and binary after `0b`, with `_` separators.
     pub fn parse(text: &str) -> Result<Self, LiteralFault> {
         let (radix, digits) = match text.get(..2) {
             Some("0x") => (16, &text[2..]),
@@ -474,13 +465,11 @@ pub enum IntFault {
     DivideByZero,
 }
 
-/// A value of one fixed-width integer domain.
-///
-/// The bits above the width are always zero, so equal values have equal
-/// fields. Two `u64` halves keep the alignment of a machine word.
+/// A value of one fixed-width integer domain, zero above the width so equal values have equal fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FixedInt {
     kind: IntKind,
+    // Two `u64` halves keep the alignment of a machine word.
     low: u64,
     high: u64,
 }
@@ -537,8 +526,7 @@ impl FixedInt {
         }
     }
 
-    /// The value as one machine word, sign-extended on a signed domain and
-    /// zero-extended on an unsigned one; only domains of at most 64 bits fit.
+    /// The value as one machine word, extended by its domain's sign; only widths up to 64 bits fit.
     pub fn word(self) -> i64 {
         debug_assert!(self.kind.bits() <= 64);
         if self.kind.signed() {
@@ -588,11 +576,11 @@ impl FixedInt {
             return Err(IntFault::DivideByZero);
         }
         Ok(if self.kind.signed() {
-            let (a, b) = self.signed_pair(other);
-            Self::wrap(self.kind, a.wrapping_rem(b) as u128)
+            let (left, right) = self.signed_pair(other);
+            Self::wrap(self.kind, left.wrapping_rem(right) as u128)
         } else {
-            let (a, b) = self.unsigned_pair(other);
-            Self::wrap(self.kind, a % b)
+            let (left, right) = self.unsigned_pair(other);
+            Self::wrap(self.kind, left % right)
         })
     }
 
@@ -675,8 +663,7 @@ impl FixedInt {
         }
     }
 
-    /// Bits shifted past the width are discarded; a count outside the width
-    /// has no answer ([ADR-0073]).
+    /// Bits shifted past the width are discarded; a count outside the width has no answer ([ADR-0073]).
     pub fn shift_left(self, count: i64) -> Option<Self> {
         let count = self.shift_count(count)?;
         Some(Self::wrap(self.kind, self.bits() << count))
@@ -725,8 +712,7 @@ impl FixedInt {
         }
     }
 
-    /// Truncates toward zero; `None` for a non-finite value or one the domain
-    /// cannot hold.
+    /// The value truncated toward zero; `None` when it is non-finite or the domain cannot hold it.
     pub fn from_float(kind: IntKind, value: f64) -> Option<Self> {
         let truncated = value.trunc();
         if !truncated.is_finite() {
@@ -764,11 +750,11 @@ impl FixedInt {
     ) -> Option<Self> {
         let kind = self.kind;
         if kind.signed() {
-            let (a, b) = self.signed_pair(other);
-            signed(a, b).and_then(|value| Self::from_signed(kind, value))
+            let (left, right) = self.signed_pair(other);
+            signed(left, right).and_then(|value| Self::from_signed(kind, value))
         } else {
-            let (a, b) = self.unsigned_pair(other);
-            unsigned(a, b).and_then(|value| Self::from_unsigned(kind, value))
+            let (left, right) = self.unsigned_pair(other);
+            unsigned(left, right).and_then(|value| Self::from_unsigned(kind, value))
         }
     }
 
@@ -896,8 +882,7 @@ impl RawFloat {
         }
     }
 
-    /// A width change is arithmetic too: binary64 to binary32 rounds to
-    /// nearest, and a NaN becomes canonical.
+    /// A width change is arithmetic: binary64 to binary32 rounds to nearest, and a NaN becomes canonical.
     #[must_use]
     pub fn convert(self, to: FloatKind) -> Self {
         if self.value().is_nan() {
@@ -921,9 +906,7 @@ impl RawFloat {
         value.is_finite().then_some(value)
     }
 
-    /// A signed integer whose order is IEEE 754 `totalOrder`: negative NaNs,
-    /// negative infinity, the negative numbers, `-0`, `+0`, the positive
-    /// numbers, positive infinity, positive NaNs.
+    /// A signed integer whose order is IEEE 754 `totalOrder`.
     pub fn total_key(self) -> FixedInt {
         let kind = self.kind.key_kind();
         let width = kind.bits();
@@ -959,9 +942,7 @@ impl RawFloat {
     }
 }
 
-/// `Show` for a raw float: a finite value as the shortest decimal that reads
-/// back to the same bits in its own width, always with a point or exponent;
-/// `inf` and `-inf`; a NaN as `nan(0x...)` with its whole bit pattern.
+/// `Show` for a raw float: a finite value is the shortest decimal that reads back to the same bits.
 impl fmt::Display for RawFloat {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let value = self.value();

@@ -1,6 +1,5 @@
-//! The numbers a `Bytes` value reads and writes at an offset, and their byte
-//! order ([ADR-0134](../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
-//! One spelling per width and order: `read_uint32_le`.
+//! The numbers a `Bytes` value reads and writes at an offset, and their byte order
+//! ([ADR-0134](../../../docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
 
 use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat, Target};
 
@@ -35,8 +34,7 @@ macro_rules! spelled {
     };
 }
 
-/// What reads and writes as a fixed number of bytes. `Uint8` is not here:
-/// a `Byte` is `b[i]`, `b.get(i)` and `b.push(v)`.
+/// What reads and writes as a fixed number of bytes; a `Byte` is `b[i]`, `b.get(i)` and `b.push(v)`.
 pub const ENCODED: [Target; 11] = [
     Target::Int(IntKind::I8),
     Target::Int(IntKind::I16),
@@ -89,8 +87,7 @@ pub fn orders(target: Target) -> &'static [Endian] {
     }
 }
 
-/// `read_uint32_le`, `write_int8`, `push_float64_be`: the operation, the
-/// encoded type with its width, and the order when there is one.
+/// `read_uint32_le`, `write_int8`, `push_float64_be`: operation, type with width, order if it has one.
 pub fn name(operation: Operation, target: Target, endian: Endian) -> &'static str {
     match operation {
         Operation::Read => spelled!("read", target, endian),
@@ -126,7 +123,7 @@ pub fn decode(target: Target, endian: Endian, bytes: &[u8]) -> Encoded {
 /// The bytes that encode `bits`, the value's two's-complement or IEEE pattern.
 pub fn encode(target: Target, endian: Endian, bits: u128) -> Vec<u8> {
     let width = width(target);
-    let little = (0..width).map(|at| (bits >> (8 * at)) as u8);
+    let little = (0..width).map(|index| (bits >> (8 * index)) as u8);
     match endian {
         Endian::Little => little.collect(),
         Endian::Big => {

@@ -150,8 +150,8 @@ impl OwnedText {
             output: self,
             error: None,
         };
-        let result = run_external_callback(meter, || fmt::write(&mut output, arguments));
-        finish_format(meter, result, output.error.as_ref())
+        let formatted = run_external_callback(meter, || fmt::write(&mut output, arguments));
+        finish_format(meter, formatted, output.error.as_ref())
     }
 
     pub(crate) fn into_inner(self) -> String {
@@ -555,8 +555,8 @@ pub(crate) fn append_format(
         capacity,
         error: None,
     };
-    let result = run_external_callback(meter, || fmt::write(&mut output, arguments));
-    finish_format(meter, result, output.error.as_ref())
+    let formatted = run_external_callback(meter, || fmt::write(&mut output, arguments));
+    finish_format(meter, formatted, output.error.as_ref())
 }
 
 pub(crate) fn run_external_callback<M: Budget + ?Sized, R>(
@@ -564,9 +564,9 @@ pub(crate) fn run_external_callback<M: Budget + ?Sized, R>(
     callback: impl FnOnce() -> R,
 ) -> R {
     let guard = InvalidateOnDrop::new(meter);
-    let result = callback();
+    let returned = callback();
     guard.disarm();
-    result
+    returned
 }
 
 pub(super) fn finish_format(

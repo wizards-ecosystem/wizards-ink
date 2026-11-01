@@ -97,22 +97,34 @@ fn default_profile_is_the_explicit_v1_profile() {
 fn each_limit_accepts_zero_and_refuses_one_above_its_range() {
     type Set = fn(&mut CompilerLimits, u64);
     let fields: [(LimitField, u64, Set); 9] = [
-        (LimitField::SourceBytes, 134_217_728, |l, n| {
-            l.source_bytes = n
+        (LimitField::SourceBytes, 134_217_728, |limits, value| {
+            limits.source_bytes = value
         }),
-        (LimitField::OperationSourceBytes, 268_435_456, |l, n| {
-            l.operation_source_bytes = n
+        (
+            LimitField::OperationSourceBytes,
+            268_435_456,
+            |limits, value| limits.operation_source_bytes = value,
+        ),
+        (LimitField::Modules, 4_096, |limits, value| {
+            limits.modules = value
         }),
-        (LimitField::Modules, 4_096, |l, n| l.modules = n),
-        (LimitField::ImportEdges, 65_536, |l, n| l.import_edges = n),
-        (LimitField::ProgramTargets, 128, |l, n| {
-            l.program_targets = n
+        (LimitField::ImportEdges, 65_536, |limits, value| {
+            limits.import_edges = value
         }),
-        (LimitField::Work, 4_294_967_296, |l, n| l.work = n),
-        (LimitField::Storage, 34_359_738_368, |l, n| l.storage = n),
-        (LimitField::Diagnostics, 1_024, |l, n| l.diagnostics = n),
-        (LimitField::AnswerBytes, 16_777_216, |l, n| {
-            l.answer_bytes = n
+        (LimitField::ProgramTargets, 128, |limits, value| {
+            limits.program_targets = value
+        }),
+        (LimitField::Work, 4_294_967_296, |limits, value| {
+            limits.work = value
+        }),
+        (LimitField::Storage, 34_359_738_368, |limits, value| {
+            limits.storage = value
+        }),
+        (LimitField::Diagnostics, 1_024, |limits, value| {
+            limits.diagnostics = value
+        }),
+        (LimitField::AnswerBytes, 16_777_216, |limits, value| {
+            limits.answer_bytes = value
         }),
     ];
     for (field, supported_max, set) in fields {

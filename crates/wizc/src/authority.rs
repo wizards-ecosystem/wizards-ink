@@ -1,14 +1,5 @@
-//! Authority: what a program may do, computed rather than promised.
-//!
-//! Layer 4 of [docs/design/authority.md]: a manifest is **derived from the
-//! effect system**, so it cannot lie. Layer 3 is the launch flags below, which
-//! shrink what a program is permitted before it starts.
-//!
-//! A flag is enforced entirely before `main`: a program that would exceed it
-//! does not start. Nothing traps at runtime, and nothing needs to: the
-//! effects a run can have are the ones the clause proves it has. What that
-//! check admits it now also materializes, as the [`Launch`] carrying the root
-//! capability. Attenuating that root is still Layer 2 work and unbuilt.
+//! What a program may do: manifests derived from the effect system, and the launch flags that shrink it.
+//! A flag is enforced entirely before `main`, since the effects a run can have are the ones its clause proves.
 
 use std::collections::BTreeSet;
 
@@ -18,17 +9,14 @@ use crate::check::effects::EffectSet;
 use crate::check::world::World;
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
-/// Effects that are not peers of `fs.read`: reaching one is equivalent to
-/// holding every authority there is, so a manifest says so rather than listing
-/// it beside the others (the hole the NDSS Deno study found).
+/// Effects equivalent to holding every authority, so a manifest says so instead of listing them as peers.
 const FULL_AUTHORITY: &[&str] = &["unsafe", "ffi", "proc"];
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Requirement {
     pub effect: String,
-    /// Whether reaching it is equivalent to full authority.
     pub full_authority: bool,
-    /// Public functions that need it, so a reader can see where it comes from.
+    /// Public functions that need it.
     pub reached_by: Vec<String>,
 }
 
@@ -36,26 +24,12 @@ pub struct Requirement {
 pub struct Manifest {
     /// What running `fn main()` can do.
     pub program: ManifestCategory,
-    /// What a caller of this package's public API can cause, which is the
-    /// union of its `pub` functions' ground effects.
+    /// What a caller of this package's public API can cause: the union of its `pub` functions' ground effects.
     pub package: ManifestCategory,
-    /// What `wzi test` can do.
-    ///
-    /// A `test` block may do whatever the program declares (that is the
-    /// point of one) so its body carries no clause of its own. It is still
-    /// code that runs on a machine, and an auditor reading a dependency needs
-    /// to know: a test that reads a file and posts it is a test that reads a
-    /// file and posts it.
+    /// What `wzi test` can do; a `test` block carries no clause of its own.
     pub tests: ManifestCategory,
-    /// True when anything here is full-authority-equivalent.
     pub full_authority: bool,
-    /// Why this manifest might understate, when it might.
-    ///
-    /// A manifest is derived from *inferred* effects, so a wrong `uses` clause
-    /// does not weaken it: the clause is what is wrong, and the inference is
-    /// what the manifest reads. An unresolved call is different: its effects
-    /// are unknown, so anything downstream of it is missing.
-    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md))
+    /// Why this manifest might understate: inference reads past a wrong `uses` clause but not an unresolved call ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     pub unsound: Option<String>,
 }
 
@@ -73,24 +47,22 @@ pub struct ManifestDeclaration {
     pub callable: CallableFacts,
 }
 
-/// What a launch was allowed to do. `None` means every effect the program
-/// declares: no flag, no attenuation.
+/// What a launch was allowed to do; `None` means every effect the program declares.
 #[derive(Clone, Default, Debug)]
 pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,
 }
 
 impl Allowance {
-    /// Reads `--allow` flags. `deny_all` starts from nothing, so a program with
-    /// any effect at all is refused.
+    /// The allowance `--allow` flags grant; `deny_all` starts from nothing, so any effect is refused.
     pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {
         if allow.is_empty() && !deny_all {
             return Ok(Self { effects: None });
         }
         let mut effects = BTreeSet::new();
         for grant in allow {
-            if let Some((path, scope)) = grant.split_once(':') {
-                return Err(AllowanceError::Scoped(format!("{path}:{scope}")));
+            if grant.contains(':') {
+                return Err(AllowanceError::Scoped(grant.clone()));
             }
             if world.effects.lookup(grant).is_none() {
                 return Err(AllowanceError::Unknown(grant.clone()));
@@ -102,8 +74,7 @@ impl Allowance {
         })
     }
 
-    /// Whether an effect is inside what was granted. `--allow fs` covers
-    /// `fs.read`, because a grant is a namespace and not a leaf.
+    /// Whether an effect is inside what was granted; `--allow fs` covers `fs.read`.
     pub fn permits(&self, world: &World, effect: &str) -> bool {
         let Some(granted) = &self.effects else {
             return true;
@@ -119,32 +90,30 @@ impl Allowance {
         })
     }
 
-    /// What a program needs and was not given. Empty means it may start.
+    /// What a program needs and was not given; empty means it may start.
     pub fn missing(&self, world: &World, needed: &EffectSet) -> Vec<String> {
         if self.effects.is_none() {
             return Vec::new();
         }
-        let mut out: Vec<String> = needed
+        let mut missing: Vec<String> = needed
             .iter()
             .map(|id| world.effects.path(id).to_string())
             .filter(|path| !self.permits(world, path))
             .collect();
-        out.sort();
-        out.dedup();
-        out
+        missing.sort();
+        missing.dedup();
+        missing
     }
 }
 
 #[derive(Debug)]
 pub enum AllowanceError {
-    /// A scoped grant like `net:api.example.com`, which needs capability
-    /// values to mean anything.
+    /// A scoped grant like `net:api.example.com`, which needs capability values to mean anything.
     Scoped(String),
     Unknown(String),
 }
 
-/// The ground effects the checked entry needs and the allowance covered,
-/// canonical: least authority, not the command line's spelling ([ADR-0123]).
+/// The ground effects the checked entry needs and the allowance covered, in canonical form ([ADR-0123]).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RootGrant {
     effects: Vec<String>,
@@ -156,25 +125,20 @@ impl RootGrant {
     }
 }
 
-/// A launch that was authorized, and therefore may mint a root capability.
+/// A launch that was authorized, which may mint a root capability.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Launch {
     root: RootGrant,
 }
 
 impl Launch {
-    /// A program with no entry to check gets an empty root; whether that is a
-    /// usage error belongs to whoever asked to run it.
+    /// A program with no entry gets an empty root; whether that is a usage error is the caller's call.
     pub fn authorize(checked: &Checked, allowance: &Allowance) -> Result<Self, LaunchRefusal> {
         let missing = allowance.missing(checked.world(), &required(checked));
         if !missing.is_empty() {
             return Err(LaunchRefusal::Withheld(missing));
         }
-        Ok(Self {
-            root: RootGrant {
-                effects: granted(checked),
-            },
-        })
+        Ok(Self::unflagged(checked))
     }
 
     /// The launch a run with no narrowing flags performs.
@@ -207,16 +171,16 @@ pub(crate) fn leaves_inference_complete(code: &str) -> bool {
 
 pub fn unsoundness(session: &Session) -> Result<Option<String>, CompilerError> {
     let request = CompilerRequest::new(CompilerProfile::default());
-    let result = session.authority_unsoundness_with_request(&request)?;
+    let unsoundness = session.authority_unsoundness_with_request(&request)?;
     request.try_publish()?;
-    Ok(result)
+    Ok(unsoundness)
 }
 
 pub fn manifest(session: &Session) -> Result<Manifest, CompilerError> {
     let request = CompilerRequest::new(CompilerProfile::default());
-    let result = manifest_with_request(session, &request)?;
+    let manifest = manifest_with_request(session, &request)?;
     request.try_publish()?;
-    Ok(result)
+    Ok(manifest)
 }
 
 pub fn manifest_with_request(

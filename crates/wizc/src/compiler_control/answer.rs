@@ -47,8 +47,8 @@ impl<'control> CompilerAnswer<'control> {
     ) -> Result<(), CompilerError> {
         self.control.poll()?;
         let control = self.control.clone();
-        let result = materialize::run_external_callback(&control, || render(self));
-        materialize::finish_format(self.control, result, self.refusal.as_ref())
+        let rendered = materialize::run_external_callback(&control, || render(self));
+        materialize::finish_format(self.control, rendered, self.refusal.as_ref())
     }
 
     pub fn push_json_pretty<T: serde::Serialize + ?Sized>(
@@ -98,14 +98,14 @@ impl<'control> CompilerAnswer<'control> {
             answer: self,
             refusal: None,
         };
-        let result = materialize::run_external_callback(&control, || {
+        let serialized = materialize::run_external_callback(&control, || {
             let mut serializer = serde_json::Serializer::with_formatter(&mut writer, formatter);
             value.serialize(&mut serializer)
         });
         if let Some(error) = writer.refusal {
             return Err(error);
         }
-        match result {
+        match serialized {
             Ok(()) => self.control.poll(),
             Err(_) => Err(self.control.stop_error(CompilerError::Invalidated)),
         }

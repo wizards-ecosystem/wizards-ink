@@ -4,8 +4,7 @@ use super::{
     CallAdmission, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
 };
 
-/// Distinguishes every task execution's call depth, so a permit retires only
-/// in the execution that admitted it.
+/// Distinguishes every task execution's call depth, so a permit retires only where it was admitted.
 static IDENTITIES: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct CallDepth {
