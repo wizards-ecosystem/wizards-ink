@@ -34,12 +34,16 @@ impl<'budget> Walk<'budget> {
                 } else {
                     None
                 };
+                let lone_target = source.is_none();
                 work.push(|| Frame::AssignTarget {
                     target: *target,
                     gives_linear,
                     source,
                 })?;
                 work.push(|| Frame::Expr(*value, Use::Value))?;
+                if lone_target {
+                    self.push_assign_place(*target, work)?;
+                }
             }
             StmtKind::Expr(expr) => {
                 work.push(|| Frame::Discard(*expr, statement.span))?;
@@ -85,6 +89,7 @@ impl<'budget> Walk<'budget> {
             path.finish(self.budget)?;
         }
         let tuple = matches!(self.expr_kind(target)?, ExprKind::Tuple(_));
+        let element = source.is_some();
         let source = if tuple {
             source
         } else {
@@ -98,7 +103,7 @@ impl<'budget> Walk<'budget> {
             None
         };
         match self.expr_kind(target)? {
-            ExprKind::Field { base, .. } => {
+            ExprKind::Field { .. } => {
                 if gives_linear {
                     self.report_fixit(
                         "linear-element-overwritten",
@@ -107,9 +112,8 @@ impl<'budget> Walk<'budget> {
                         "move the containing value out before assigning its replacement",
                     )?;
                 }
-                work.push(|| Frame::Expr(*base, Use::Borrow))?;
             }
-            ExprKind::Index { base, index } => {
+            ExprKind::Index { .. } => {
                 if gives_linear {
                     self.report_fixit(
                         "linear-element-overwritten",
@@ -118,13 +122,33 @@ impl<'budget> Walk<'budget> {
                         "remove the old element with a consuming operation before inserting the new one",
                     )?;
                 }
-                work.push(|| Frame::Expr(*index, Use::Value))?;
-                work.push(|| Frame::Expr(*base, Use::Borrow))?;
             }
             ExprKind::Tuple(targets) => self.start_tuple_assignment(targets, source, work)?,
             _ => {}
         }
+        if element {
+            self.push_assign_place(target, work)?;
+        }
         Ok(())
+    }
+
+    /// The walk of what a dynamic target evaluates: both backends do it before a lone target's value.
+    fn push_assign_place(&mut self, target: ExprId, work: &mut Work<'budget>) -> Result<()> {
+        let (base, index) = match self.expr_kind(target)? {
+            ExprKind::Field { base, .. } => (*base, None),
+            ExprKind::Index { base, index } => (*base, Some(*index)),
+            _ => return Ok(()),
+        };
+        if let Some((root, path)) = self.place(target)? {
+            path.finish(self.budget)?;
+            if matches!(root, PlaceRoot::Local(_)) {
+                return Ok(());
+            }
+        }
+        if let Some(index) = index {
+            work.push(|| Frame::Expr(index, Use::Value))?;
+        }
+        work.push(|| Frame::Expr(base, Use::Borrow))
     }
 
     fn start_tuple_assignment(

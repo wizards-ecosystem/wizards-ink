@@ -311,7 +311,8 @@ and `(x,)` there are `one-tuple`.
 
 Destructuring also works on **assignment** to existing `var`s
 ([ADR-0022](../decisions/0022-shortcuts.md)): the right side is evaluated fully first,
-then targets are assigned left-to-right.
+then targets are assigned left-to-right. A single target evaluates the other way round: its
+base and index first, then the right side, then the write, on the tree walker and the VM alike.
 
 ```wzi
 (a, b) = (b, a)          // swap without a temp

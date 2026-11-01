@@ -1333,6 +1333,31 @@ xs[make(\"direct\").n + 9] = 3
 }
 
 #[test]
+fn an_assignment_walks_its_target_before_its_value_as_the_backends_do() {
+    let declarations = "fn consume_n(l: Ledger) -> Int uses io {\nclose(l)\n0\n}\nfn read_n(l: read Ledger) -> Int { 0 }\nfn consume(l: Ledger) -> Int uses io {\nclose(l)\n7\n}\nfn boom() -> Int {\npanic(\"boom\")\n}\n";
+    assert_eq!(
+        codes(&format!(
+            "{declarations}fn main() uses io {{\nvar xs = [1]\nlet r = Ledger(name: \"r\")\nxs[consume_n(r)] = read_n(r)\n}}\n"
+        )),
+        vec!["use-after-move".to_string()]
+    );
+    everywhere(
+        &format!(
+            "{declarations}fn main() uses io {{\nvar xs = [1]\nlet r = Ledger(name: \"r\")\nxs[read_n(r)] = consume(r)\nprint(\"{{xs[0]}}\")\n}}\n"
+        ),
+        "closed r\n7\n",
+        None,
+    );
+    everywhere(
+        &format!(
+            "{declarations}fn main() uses io {{\nvar xs = [1]\nlet r = Ledger(name: \"r\")\nxs[boom()] = consume(r)\n}}\n"
+        ),
+        "closed r\n",
+        Some("panic: boom"),
+    );
+}
+
+#[test]
 fn a_field_read_borrows_without_consuming() {
     clean(include_str!(
         "fixtures/embedded/programs/resources/a_field_read_borrows_without_consuming-01.wzi"

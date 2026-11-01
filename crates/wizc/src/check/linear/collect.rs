@@ -463,8 +463,13 @@ fn schedule_statement(
             pending.push(budget, || *value)?;
         }
         StmtKind::Assign { target, value, .. } => {
-            schedule_assign_target(budget, ast, *target, pending)?;
-            pending.push(budget, || *value)?;
+            if matches!(ast.expr(*target).kind, ExprKind::Tuple(_)) {
+                schedule_assign_target(budget, ast, *target, pending)?;
+                pending.push(budget, || *value)?;
+            } else {
+                pending.push(budget, || *value)?;
+                schedule_assign_target(budget, ast, *target, pending)?;
+            }
         }
         StmtKind::Loop(loop_) => match loop_ {
             ast::LoopKind::Iter { iterable, body, .. } => {
