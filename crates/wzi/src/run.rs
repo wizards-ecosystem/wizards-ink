@@ -8,7 +8,7 @@ use wizc::interp::{ModuleUnit, RunOutcome};
 use wizc::runtime::RuntimeDriver;
 
 use super::{
-    Analyzed, ExecutionArgs, Format, analyze_at, fail, observations, output, report, units,
+    Analyzed, ExecutionArgs, Format, analyze, fail, observations, output, report_clean, units,
 };
 
 pub(super) struct RunSettings<'directory> {
@@ -37,11 +37,11 @@ pub(super) fn run(
     };
     // [ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md): every run has a seed.
     let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
-    let analyzed = match analyze_at(file, Format::Human) {
+    let analyzed = match analyze(file, Format::Human) {
         Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
-    match report(&analyzed) {
+    match report_clean(&analyzed) {
         Ok(true) => {}
         Ok(false) => return ExitCode::FAILURE,
         Err(error) => return fail(Format::Human, error),
@@ -114,11 +114,11 @@ pub(super) fn run(
 }
 
 pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {
-    let analyzed = match analyze_at(file, Format::Human) {
+    let analyzed = match analyze(file, Format::Human) {
         Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
-    match report(&analyzed) {
+    match report_clean(&analyzed) {
         Ok(true) => {}
         Ok(false) => return ExitCode::FAILURE,
         Err(error) => return fail(Format::Human, error),
@@ -141,16 +141,6 @@ pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {
     publication.report();
     println!("wrote {} bytes to {}", bytes.len(), output.display());
     ExitCode::SUCCESS
-}
-
-#[cfg(unix)]
-pub(super) fn open_parent_directory(parent: &Path) -> std::io::Result<Option<std::fs::File>> {
-    std::fs::File::open(parent).map(Some)
-}
-
-#[cfg(not(unix))]
-pub(super) fn open_parent_directory(_parent: &Path) -> std::io::Result<Option<std::fs::File>> {
-    Ok(None)
 }
 
 /// Why a `--allow` flag could not be read, in the words every frontend uses.

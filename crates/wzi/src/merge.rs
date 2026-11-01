@@ -4,9 +4,8 @@ use std::process::ExitCode;
 use super::{Format, exit_code, fail, output, same_path};
 
 pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
-    let read = |path: &Path| match std::fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
     };
     let sides = read(base).and_then(|base| {
         read(ours).and_then(|ours| read(theirs).map(|theirs| (base, ours, theirs)))

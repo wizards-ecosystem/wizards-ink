@@ -3,6 +3,7 @@
 mod authority;
 mod check;
 mod compiler;
+mod doc;
 mod edit;
 mod explain;
 mod fix;
@@ -13,6 +14,7 @@ mod merge;
 mod observations;
 mod output;
 mod queries;
+mod repl;
 mod run;
 mod scaffold;
 mod serve;
@@ -29,17 +31,16 @@ use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::project;
 
 use authority::{authority_transition, capabilities, effects};
-use check::{Analyzed, analyze_at, check, rendered_diagnostics, report, units};
-use compiler::{
-    CompilerArgs, admit_scalar_collection_owner, admit_scalar_owner,
-    charge_collection_retirement_walk,
-};
+use check::{Analyzed, analyze, check, rendered_diagnostics, report_clean, units};
+use compiler::CompilerArgs;
+use doc::doc;
 use edit::{CommitChange, commit_changes};
 use explain::{explain, explain_memory};
 use fix::fix;
 use fmt::fmt;
 use merge::merge;
-use run::{RunSettings, allow_flags, allowance_error, build, open_parent_directory, run};
+use repl::repl;
+use run::{RunSettings, allow_flags, allowance_error, build, run};
 use scaffold::new_project;
 use testing::{TestRun, test};
 
@@ -398,28 +399,6 @@ enum Command {
     },
 }
 
-struct MeteredVec<T> {
-    items: Vec<T>,
-    capacity: u64,
-}
-
-impl<T> MeteredVec<T> {
-    fn new() -> Self {
-        Self {
-            items: Vec::new(),
-            capacity: 0,
-        }
-    }
-
-    fn push(&mut self, request: &CompilerRequest, item: T) -> Result<(), CompilerError> {
-        if self.capacity == 0 {
-            admit_scalar_collection_owner(request)?;
-        }
-        admit_scalar_owner(request)?;
-        request.push_vec(&mut self.items, &mut self.capacity, item)
-    }
-}
-
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Check {
@@ -555,70 +534,6 @@ fn zero_based_at(line: u32, column: u32) -> wizc::api::At {
     wizc::api::At {
         line: line - 1,
         column: column - 1,
-    }
-}
-
-fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
-    let session = match open_session(file, Format::of(json)) {
-        Ok(session) => session,
-        Err(code) => return code,
-    };
-    let found = match session.diagnostics() {
-        Ok(found) => found,
-        Err(error) => return fail(Format::of(json), error),
-    };
-    if found
-        .iter()
-        .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error)
-    {
-        if let Err(error) = report_diagnostics(&session, &found, Format::of(json)) {
-            return fail(Format::of(json), error);
-        }
-        return ExitCode::FAILURE;
-    }
-    let visibility = if private {
-        wizc::docgen::Visibility::IncludingPrivate
-    } else {
-        wizc::docgen::Visibility::PublicOnly
-    };
-    let page = if json {
-        let modules = wizc::docgen::collect(&session, visibility);
-        let mut text = serde_json::to_string_pretty(&modules).expect("documentation serializes");
-        text.push('\n');
-        text
-    } else {
-        wizc::docgen::render(&session, visibility)
-    };
-    let Some(path) = out else {
-        print!("{page}");
-        return ExitCode::SUCCESS;
-    };
-    match output::publish(path, page.as_bytes(), None) {
-        Ok(publication) => {
-            publication.report();
-            println!("{}", path.display());
-            ExitCode::SUCCESS
-        }
-        Err(failure) => fail(Format::of(json), failure),
-    }
-}
-
-fn repl(allow: &[String], deny_all: bool, execution: &ExecutionArgs) -> ExitCode {
-    let profile = match execution.profile() {
-        Ok(profile) => profile,
-        Err(error) => return fail(Format::Human, error),
-    };
-    match wizc::repl::Repl::with_grants_and_profile(allow, deny_all, profile) {
-        Ok(repl) => stdio(|mut input, output| wizc::repl::run(repl, &mut input, output)),
-        Err(wizc::repl::ReplError::Allowance(error)) => {
-            eprintln!("{}", allowance_error(&error));
-            ExitCode::FAILURE
-        }
-        Err(wizc::repl::ReplError::Compiler(error)) => fail(Format::Human, error),
-        Err(wizc::repl::ReplError::Rejected(error)) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        }
     }
 }
 
@@ -763,22 +678,6 @@ fn exit_code(succeeded: bool) -> ExitCode {
 
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
-}
-
-fn charge_scalar_collection_retirement_walk(
-    request: &CompilerRequest,
-    capacity: u64,
-    length: usize,
-) -> Result<(), CompilerError> {
-    if capacity == 0 {
-        return Ok(());
-    }
-    charge_collection_retirement_walk(request, length)?;
-    request.poll()
-}
-
-fn charge_owned_path_retirement_walk(request: &CompilerRequest) -> Result<(), CompilerError> {
-    request.work(1)
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {

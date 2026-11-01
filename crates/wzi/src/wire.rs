@@ -42,9 +42,12 @@ pub(super) enum DetailedLine {
     TooLong,
 }
 
-pub(super) fn write_line<T: Display + ?Sized>(out: &mut dyn Write, payload: &T) -> io::Result<()> {
-    writeln!(out, "{payload}")?;
-    out.flush()
+pub(super) fn write_line<T: Display + ?Sized>(
+    output: &mut dyn Write,
+    payload: &T,
+) -> io::Result<()> {
+    writeln!(output, "{payload}")?;
+    output.flush()
 }
 
 pub(super) fn read_line_with_limit(input: &mut dyn BufRead, limit: usize) -> io::Result<Line> {

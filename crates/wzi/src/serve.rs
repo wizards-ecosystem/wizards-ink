@@ -28,21 +28,21 @@ struct ErrorResponse<'id> {
 pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
 ) -> std::io::Result<()> {
     #[cfg(feature = "stack-profile")]
     wizc::stack_profile::sample("service.serve");
-    run_with_limits(profile, input, out, MAX_MESSAGE_BYTES)
+    run_with_limits(profile, input, output, MAX_MESSAGE_BYTES)
 }
 
 fn run_with_limits(
     profile: CompilerProfile,
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     message_limit: usize,
 ) -> std::io::Result<()> {
     let mut service = Service::new();
-    write_line(out, &banner())?;
+    write_line(output, &banner())?;
 
     loop {
         let line = match crate::wire::read_line_with_limit(input, message_limit)? {
@@ -50,7 +50,7 @@ fn run_with_limits(
             Line::Eof => return Ok(()),
             Line::TooLong => {
                 respond_error(
-                    out,
+                    output,
                     &Value::Null,
                     &format!("bad request: message exceeds the {message_limit}-byte limit"),
                 )?;
@@ -63,14 +63,14 @@ fn run_with_limits(
         let request: Value = match serde_json::from_slice(&line) {
             Ok(value) => value,
             Err(error) => {
-                respond_error(out, &Value::Null, &format!("bad request: {error}"))?;
+                respond_error(output, &Value::Null, &format!("bad request: {error}"))?;
                 continue;
             }
         };
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
         if method == "shutdown" {
-            respond_success(out, &id, &json!({ "ok": true }))?;
+            respond_success(output, &id, &json!({ "ok": true }))?;
             return Ok(());
         }
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -80,8 +80,8 @@ fn run_with_limits(
                 prepare_response(&operation, &id, result)
             });
         match result {
-            Ok(payload) => write_line(out, &payload)?,
-            Err(error) => respond_with_request(out, &operation, &id, error)?,
+            Ok(payload) => write_line(output, &payload)?,
+            Err(error) => respond_with_request(output, &operation, &id, error)?,
         }
     }
 }
@@ -95,15 +95,15 @@ fn banner() -> Value {
 }
 
 fn respond_error<E: serde::Serialize + ?Sized>(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     id: &Value,
     error: &E,
 ) -> std::io::Result<()> {
-    write_line(out, &json!({ "id": id, "ok": false, "error": error }))
+    write_line(output, &json!({ "id": id, "ok": false, "error": error }))
 }
 
-fn respond_success(out: &mut dyn Write, id: &Value, result: &Value) -> std::io::Result<()> {
-    write_line(out, &json!({ "id": id, "ok": true, "result": result }))
+fn respond_success(output: &mut dyn Write, id: &Value, result: &Value) -> std::io::Result<()> {
+    write_line(output, &json!({ "id": id, "ok": true, "result": result }))
 }
 
 fn prepare_response<T: serde::Serialize + ?Sized>(
@@ -122,7 +122,7 @@ fn prepare_response<T: serde::Serialize + ?Sized>(
 }
 
 fn respond_with_request(
-    out: &mut dyn Write,
+    output: &mut dyn Write,
     request: &CompilerRequest,
     id: &Value,
     error: QueryError,
@@ -141,8 +141,8 @@ fn respond_with_request(
         }),
     );
     match prepared {
-        Ok(payload) => write_line(out, &payload),
-        Err(refusal) => respond_error(out, id, &refusal),
+        Ok(payload) => write_line(output, &payload),
+        Err(refusal) => respond_error(output, id, &refusal),
     }
 }
 

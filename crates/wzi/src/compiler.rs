@@ -12,6 +12,28 @@ use wizc::compiler_control::{
     CompilerAnswer, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
 };
 
+pub(super) struct MeteredVec<T> {
+    pub(super) items: Vec<T>,
+    pub(super) capacity: u64,
+}
+
+impl<T> MeteredVec<T> {
+    pub(super) fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            capacity: 0,
+        }
+    }
+
+    pub(super) fn push(&mut self, request: &CompilerRequest, item: T) -> Result<(), CompilerError> {
+        if self.capacity == 0 {
+            admit_scalar_collection_owner(request)?;
+        }
+        admit_scalar_owner(request)?;
+        request.push_vec(&mut self.items, &mut self.capacity, item)
+    }
+}
+
 pub(super) struct Output<'request> {
     stdout: CompilerAnswer<'request>,
     stderr: CompilerAnswer<'request>,
@@ -25,15 +47,15 @@ impl<'request> Output<'request> {
         })
     }
 
-    pub(crate) fn stdout(&mut self) -> &mut CompilerAnswer<'request> {
+    pub(super) fn stdout(&mut self) -> &mut CompilerAnswer<'request> {
         &mut self.stdout
     }
 
-    pub(crate) fn stderr(&mut self) -> &mut CompilerAnswer<'request> {
+    pub(super) fn stderr(&mut self) -> &mut CompilerAnswer<'request> {
         &mut self.stderr
     }
 
-    pub(crate) fn finish(self) -> Result<PreparedOutput, CompilerError> {
+    pub(super) fn finish(self) -> Result<PreparedOutput, CompilerError> {
         Ok(PreparedOutput {
             stdout: self.stdout.finish()?,
             stderr: self.stderr.finish()?,
@@ -97,3 +119,21 @@ fn parse_profile(text: &str) -> Result<CompilerProfile, String> {
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn charge_scalar_collection_retirement_walk(
+    request: &CompilerRequest,
+    capacity: u64,
+    length: usize,
+) -> Result<(), CompilerError> {
+    if capacity == 0 {
+        return Ok(());
+    }
+    charge_collection_retirement_walk(request, length)?;
+    request.poll()
+}
+
+pub(super) fn charge_owned_path_retirement_walk(
+    request: &CompilerRequest,
+) -> Result<(), CompilerError> {
+    request.work(1)
+}

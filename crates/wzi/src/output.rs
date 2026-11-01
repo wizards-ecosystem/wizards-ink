@@ -25,12 +25,12 @@ enum Point {
     Installed,
 }
 
-struct Parent {
+struct DirectoryClaim {
     path: PathBuf,
     identity: same_file::Handle,
 }
 
-impl Parent {
+impl DirectoryClaim {
     fn open(path: &Path) -> Result<Self, Failure> {
         if path.file_name().is_none() {
             return Err(cannot_write(path, "the output path has no filename"));
@@ -277,7 +277,7 @@ fn publish_with(
     expected: Option<&[u8]>,
     mut at: impl FnMut(Point),
 ) -> Result<Publication, Failure> {
-    let parent = Parent::open(path)?;
+    let parent = DirectoryClaim::open(path)?;
     let original = Original::open(path, expected)?;
     if original.is_some() {
         at(Point::OriginalClaimed);
@@ -306,7 +306,7 @@ fn publish_new_with(
     contents: &[u8],
     mut at: impl FnMut(Point),
 ) -> Result<Publication, Failure> {
-    let parent = Parent::open(path)?;
+    let parent = DirectoryClaim::open(path)?;
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Ok(_) => return Err(cannot_write(path, "the output path already exists")),
@@ -377,7 +377,7 @@ fn prepare_stage(
 fn replace(
     path: &Path,
     expected: Option<&[u8]>,
-    parent: &Parent,
+    parent: &DirectoryClaim,
     original: Original,
     stage: ClaimedFile,
     at: &mut impl FnMut(Point),
@@ -421,7 +421,7 @@ fn replace(
 
 fn install_new(
     path: &Path,
-    parent: &Parent,
+    parent: &DirectoryClaim,
     stage: ClaimedFile,
     at: &mut impl FnMut(Point),
 ) -> Result<Publication, Failure> {
@@ -488,7 +488,7 @@ fn cleanup_files(files: impl IntoIterator<Item = ClaimedFile>) -> Vec<String> {
 fn withdraw_original(
     path: &Path,
     expected: Option<&[u8]>,
-    parent: &Parent,
+    parent: &DirectoryClaim,
     original: Original,
     stage: ClaimedFile,
     at: &mut impl FnMut(Point),
@@ -569,7 +569,7 @@ fn withdraw_original(
     Ok((rollback, stage))
 }
 
-fn restore(path: &Path, parent: &Parent, rollback: ClaimedFile) -> Vec<String> {
+fn restore(path: &Path, parent: &DirectoryClaim, rollback: ClaimedFile) -> Vec<String> {
     let mut detail = Vec::new();
     let restored = rollback
         .verify()

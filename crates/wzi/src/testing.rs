@@ -11,7 +11,7 @@ use wizc::vm::fault_matrix::{
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
 
 use super::{
-    Analyzed, ExecutionArgs, Failure, Format, allow_flags, allowance_error, analyze_at, exit_code,
+    Analyzed, ExecutionArgs, Failure, Format, allow_flags, allowance_error, analyze, exit_code,
     fail, plural, rendered_diagnostics, units,
 };
 
@@ -85,7 +85,7 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let profile = run.execution.profile()?;
     let filter = run.filter.as_deref();
     let seed = run.seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
-    let analyzed = match analyze_at(run.file.as_deref(), Format::of(run.json)) {
+    let analyzed = match analyze(run.file.as_deref(), Format::of(run.json)) {
         Ok(analyzed) => analyzed,
         Err(code) => return Ok(code),
     };
@@ -148,7 +148,7 @@ fn matrix_options(run: &TestRun) -> Result<MatrixOptions, Failure> {
     let options = MatrixOptions {
         steps_per_phase: run
             .matrix_steps_per_phase
-            .unwrap_or(MatrixOptions::default().steps_per_phase),
+            .unwrap_or(MatrixOptions::DEFAULT_STEPS_PER_PHASE),
         max_fault_cases: run
             .matrix_max_cases
             .unwrap_or(MatrixOptions::DEFAULT_MAX_FAULT_CASES),
@@ -563,18 +563,15 @@ fn print_matrix_case(case: &CaseReport, units: &[ModuleUnit<'_>]) {
     if !case.complete {
         println!("  incomplete: {}", case.incomplete_reasons.join(", "));
     }
-    match &case.publication_assessment {
-        assessment if !assessment.assessed => {
-            println!("  publication: unassessed (no program contract supplied)");
-        }
-        assessment if assessment.violations.is_empty() => {
-            println!("  publication: assessed; no contract violation");
-        }
-        assessment => {
-            println!("  publication: assessed; contract violated");
-            for violation in &assessment.violations {
-                println!("    {violation}");
-            }
+    let assessment = &case.publication_assessment;
+    if !assessment.assessed {
+        println!("  publication: unassessed (no program contract supplied)");
+    } else if assessment.violations.is_empty() {
+        println!("  publication: assessed; no contract violation");
+    } else {
+        println!("  publication: assessed; contract violated");
+        for violation in &assessment.violations {
+            println!("    {violation}");
         }
     }
     if let Some(refusal) = &case.facts.refusal {

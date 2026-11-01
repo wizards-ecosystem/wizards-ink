@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use super::output::parent_directory;
-use super::{Failure, Format, fail, open_parent_directory};
+use super::output::{exact_contents, parent_directory};
+use super::{Failure, Format, fail};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Point {
@@ -16,7 +16,7 @@ struct ClaimedPath {
     identity: same_file::Handle,
 }
 
-struct ClaimedFile {
+struct PendingFile {
     claimed: ClaimedPath,
     contents: Vec<u8>,
 }
@@ -24,8 +24,8 @@ struct ClaimedFile {
 struct Scaffold {
     root: Option<ClaimedPath>,
     directories: Vec<ClaimedPath>,
-    files: Vec<ClaimedFile>,
-    committed: bool,
+    files: Vec<PendingFile>,
+    settled: bool,
 }
 
 impl Scaffold {
@@ -45,7 +45,7 @@ impl Scaffold {
             }),
             directories: Vec::new(),
             files: Vec::new(),
-            committed: false,
+            settled: false,
         })
     }
 
@@ -67,7 +67,7 @@ impl Scaffold {
             .create_new(true)
             .open(&path)?;
         let identity = same_file::Handle::from_file(file)?;
-        self.files.push(ClaimedFile {
+        self.files.push(PendingFile {
             claimed: ClaimedPath { path, identity },
             contents: bytes.to_vec(),
         });
@@ -95,7 +95,7 @@ impl Scaffold {
     }
 
     fn commit(&mut self) {
-        self.committed = true;
+        self.settled = true;
     }
 
     fn verify_root(&self) -> std::io::Result<()> {
@@ -126,14 +126,14 @@ impl Scaffold {
         if let Some(root) = self.root.take() {
             remove_claimed(&root, true, &mut failures);
         }
-        self.committed = true;
+        self.settled = true;
         failures
     }
 }
 
 impl Drop for Scaffold {
     fn drop(&mut self) {
-        if !self.committed {
+        if !self.settled {
             let _ = self.abandon();
         }
     }
@@ -157,8 +157,18 @@ pub(super) fn project(root: &Path, name: &str) -> Result<(), Failure> {
     project_with(root, name, |_| {})
 }
 
+#[cfg(unix)]
+fn open_directory_for_sync(directory: &Path) -> std::io::Result<Option<std::fs::File>> {
+    std::fs::File::open(directory).map(Some)
+}
+
+#[cfg(not(unix))]
+fn open_directory_for_sync(_directory: &Path) -> std::io::Result<Option<std::fs::File>> {
+    Ok(None)
+}
+
 fn sync_directory(path: &Path) -> std::io::Result<()> {
-    if let Some(directory) = open_parent_directory(path)? {
+    if let Some(directory) = open_directory_for_sync(path)? {
         directory.sync_all()?;
     }
     Ok(())
@@ -189,17 +199,8 @@ fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io
     }
 }
 
-fn verify_contents(file: &ClaimedFile) -> std::io::Result<()> {
-    use std::io::{Read, Seek};
-
-    let mut current = file.claimed.identity.as_file();
-    current.seek(std::io::SeekFrom::Start(0))?;
-    let mut contents = vec![0; file.contents.len()];
-    let matches = current.read_exact(&mut contents).is_ok()
-        && contents == file.contents
-        && current.read(&mut [0]).is_ok_and(|read| read == 0);
-    current.seek(std::io::SeekFrom::Start(0))?;
-    if matches {
+fn verify_contents(file: &PendingFile) -> std::io::Result<()> {
+    if exact_contents(file.claimed.identity.as_file(), &file.contents)? {
         Ok(())
     } else {
         Err(std::io::Error::new(

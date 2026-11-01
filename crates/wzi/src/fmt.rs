@@ -7,12 +7,13 @@ use wizc::diagnostics::{Diagnostic, FixIt, Label, Severity};
 use wizc::project;
 use wizc::project::{FormatSource, LoadError};
 
-use crate::compiler::charge_owned_text_retirement_walk;
+use crate::compiler::{
+    MeteredVec, charge_owned_path_retirement_walk, charge_owned_text_retirement_walk,
+    charge_scalar_collection_retirement_walk,
+};
 
 use super::{
-    CommitChange, Format, MeteredVec, charge_owned_path_retirement_walk,
-    charge_scalar_collection_retirement_walk, commit_changes, compiler, exit_code, fail,
-    fail_request, plural,
+    CommitChange, Format, commit_changes, compiler, exit_code, fail, fail_request, plural,
 };
 
 #[derive(serde::Serialize)]
@@ -129,8 +130,8 @@ impl<'request> FormatRun<'request> {
         &mut self,
         name: String,
         target: PathBuf,
-        original: String,
         source: String,
+        formatted: String,
     ) -> Result<(), CompilerError> {
         let request = self.request;
         let old_path = project::copy_path_with_request(request, &target)?;
@@ -139,8 +140,8 @@ impl<'request> FormatRun<'request> {
             CommitChange {
                 old_path,
                 new_path: target,
-                original,
-                source,
+                original: source,
+                source: formatted,
             },
         )?;
         self.changed.push(request, name)

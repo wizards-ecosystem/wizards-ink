@@ -7,7 +7,9 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::interp::ModuleUnit;
 use wizc::project::ModuleData;
 
-use super::{Format, compiler, exit_code, fail, fail_request, open_session_with_request};
+use super::{
+    Format, compiler, exit_code, fail, fail_request, open_session, open_session_with_request,
+};
 
 pub(super) struct Analyzed {
     pub(super) modules: Vec<ModuleData>,
@@ -22,11 +24,8 @@ impl Analyzed {
     }
 }
 
-pub(super) fn analyze_at(entry: Option<&Path>, format: Format) -> Result<Analyzed, ExitCode> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let session = open_session_with_request(&request, entry)
-        .map_err(|error| fail_request(format, &request, error))?;
-    request.try_publish().map_err(|error| fail(format, error))?;
+pub(super) fn analyze(file: Option<&Path>, format: Format) -> Result<Analyzed, ExitCode> {
+    let session = open_session(file, format)?;
     Ok(Analyzed {
         modules: session.modules,
         checked: session.checked,
@@ -127,7 +126,7 @@ pub(super) fn render_diagnostics_into_with_request<'request, 'source>(
 }
 
 /// Whether the program is clean, after printing every diagnostic to stderr.
-pub(super) fn report(analyzed: &Analyzed) -> Result<bool, CompilerError> {
+pub(super) fn report_clean(analyzed: &Analyzed) -> Result<bool, CompilerError> {
     let found = analyzed.session_diagnostics()?;
     // `run` and `build` produce output of their own, so diagnostics stay off stdout.
     eprint!("{}", rendered_diagnostics(&analyzed.modules, &found)?);

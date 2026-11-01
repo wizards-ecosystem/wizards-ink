@@ -6,12 +6,13 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::project;
 use wizc::project::ModuleData;
 
-use crate::compiler::charge_owned_text_retirement_walk;
+use crate::compiler::{
+    MeteredVec, charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk,
+};
 
 use super::{
-    CommitChange, Failure, Format, MeteredVec, charge_scalar_collection_retirement_walk,
-    commit_changes, compiler, exit_code, fail, fail_request, failure_with_request,
-    open_session_classified_with_request, plural,
+    CommitChange, Failure, Format, commit_changes, compiler, exit_code, fail, fail_request,
+    failure_with_request, open_session_classified_with_request, plural,
 };
 
 const FIX_ROUNDS: usize = 8;
@@ -54,8 +55,8 @@ fn plan_fixes(
     let formatted = formatted_modules(request, db, &session, &originals)?;
     apply_pending_edits(request, &mut session, formatted)?;
     refuse_reintroduced_fixes(request, &session)?;
-    let (changes, changed) = changed_modules(request, &session, &originals)?;
-    let output = fix_report(request, &changed.items, check_only, json)?;
+    let (changes, shown_paths) = changed_modules(request, &session, &originals)?;
+    let output = fix_report(request, &shown_paths.items, check_only, json)?;
     Ok((changes.items, output))
 }
 
@@ -201,7 +202,7 @@ fn changed_modules(
     originals: &MeteredVec<Option<(String, String)>>,
 ) -> Result<(MeteredVec<CommitChange>, MeteredVec<String>), CompilerError> {
     let mut changes = MeteredVec::new();
-    let mut changed = MeteredVec::new();
+    let mut shown_paths = MeteredVec::new();
     for (index, module) in session.modules.iter().enumerate() {
         request.work(1)?;
         let Some((old_path, old_source)) = &originals.items[index] else {
@@ -225,9 +226,9 @@ fn changed_modules(
                 source,
             },
         )?;
-        changed.push(request, shown)?;
+        shown_paths.push(request, shown)?;
     }
-    Ok((changes, changed))
+    Ok((changes, shown_paths))
 }
 
 fn fix_report(
@@ -289,7 +290,7 @@ fn pending_machine_fixes(
                     "overlapping-fixes",
                     format_args!("overlapping fixes in {}", module.path),
                 )?;
-                retire_pending_fixes(request, &pending)?;
+                charge_pending_fixes_retirement(request, &pending)?;
                 return Err(failure);
             }
         };
@@ -378,12 +379,12 @@ fn edit_candidate(
 ) -> Result<(), Failure> {
     let prepared = session
         .prepare_edit_with_request(request, path, source)?
-        .ok_or(CompilerError::Invalidated)?;
+        .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
     prepared.commit();
     Ok(())
 }
 
-fn retire_pending_fixes(
+fn charge_pending_fixes_retirement(
     request: &CompilerRequest,
     pending: &MeteredVec<(String, String)>,
 ) -> Result<(), CompilerError> {
@@ -428,7 +429,7 @@ fn format_machine_fix(
             charge_owned_text_retirement_walk(request, &formatted)?;
             drop(formatted);
             charge_owned_text_retirement_walk(request, &patched)?;
-            retire_pending_fixes(request, pending)?;
+            charge_pending_fixes_retirement(request, pending)?;
             Err(failure)
         }
         Err(wizc::fmt::FormatError::Compiler(error)) => Err(error.into()),

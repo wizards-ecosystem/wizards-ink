@@ -229,9 +229,6 @@ fn remove_transaction_files(staged: &mut [StagedChange<'_>]) -> Result<(), Failu
     for item in staged.iter_mut() {
         remove_staged(item, &mut cleanup);
         remove_removed_copy(item, &mut cleanup);
-        if !item.removed_exists {
-            item.source_removed = false;
-        }
     }
     let final_sync = sync_directories(staged);
     if !cleanup.is_empty() {
