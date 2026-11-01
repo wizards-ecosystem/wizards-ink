@@ -296,29 +296,11 @@ fn dispatch<P: Platform>(
     mut frames: Vec<Frame>,
     mut budget: ExecutionBudget,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
+    use Instruction as I;
+
     loop {
         budget.step().map_err(ExecutionError::Trap)?;
-        let instruction = {
-            let frame = frames
-                .last_mut()
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-            let body = image
-                .bodies()
-                .get(frame.body as usize)
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-            let instruction = body
-                .code()
-                .get(frame.pc)
-                .copied()
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-            frame.pc = frame
-                .pc
-                .checked_add(1)
-                .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-            instruction
-        };
-
-        use Instruction as I;
+        let instruction = fetch(image, &mut frames)?;
         match instruction {
             I::Nop => {}
             I::Int { dst, value } => set(&mut frames, dst, Value::Int(value))?,
@@ -428,19 +410,8 @@ fn dispatch<P: Platform>(
                 &mut budget,
             )?,
             I::Return { src } => {
-                let value = take(&mut frames, src)?;
-                let frame = frames
-                    .pop()
-                    .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-                budget.live_registers = budget
-                    .live_registers
-                    .checked_sub(frame.registers.len())
-                    .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-                match (frames.last_mut(), frame.return_to) {
-                    (Some(caller), Some(dst)) => write_register(caller, dst, value)?,
-                    (None, None) if value == Value::Unit => return Ok(Outcome),
-                    (None, None) => return Err(ExecutionError::Trap(Trap::EntryReturnedValue)),
-                    _ => return Err(ExecutionError::Trap(Trap::InvalidState)),
+                if let Some(outcome) = return_from_frame(&mut frames, src, &mut budget)? {
+                    return Ok(outcome);
                 }
             }
         }
@@ -476,6 +447,27 @@ fn blank_registers(count: u32) -> Result<Vec<Value>, Trap> {
         .map_err(|_| Trap::AllocationFailed)?;
     registers.resize(count, Value::Uninitialized);
     Ok(registers)
+}
+
+#[inline]
+fn fetch<E>(image: &Image, frames: &mut [Frame]) -> Result<Instruction, ExecutionError<E>> {
+    let frame = frames
+        .last_mut()
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    let body = image
+        .bodies()
+        .get(frame.body as usize)
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    let instruction = body
+        .code()
+        .get(frame.pc)
+        .copied()
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    frame.pc = frame
+        .pc
+        .checked_add(1)
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    Ok(instruction)
 }
 
 fn set<E>(frames: &mut [Frame], register: u32, value: Value) -> Result<(), ExecutionError<E>> {
@@ -722,6 +714,29 @@ fn call_builtin<P: Platform>(
         }
     }
     set(frames, dst, Value::Unit)
+}
+
+#[inline]
+fn return_from_frame<E>(
+    frames: &mut Vec<Frame>,
+    src: u32,
+    budget: &mut ExecutionBudget,
+) -> Result<Option<Outcome>, ExecutionError<E>> {
+    let value = take(frames, src)?;
+    let frame = frames
+        .pop()
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    budget.live_registers = budget
+        .live_registers
+        .checked_sub(frame.registers.len())
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    match (frames.last_mut(), frame.return_to) {
+        (Some(caller), Some(dst)) => write_register(caller, dst, value)?,
+        (None, None) if value == Value::Unit => return Ok(Some(Outcome)),
+        (None, None) => return Err(ExecutionError::Trap(Trap::EntryReturnedValue)),
+        _ => return Err(ExecutionError::Trap(Trap::InvalidState)),
+    }
+    Ok(None)
 }
 
 fn write_register<E>(

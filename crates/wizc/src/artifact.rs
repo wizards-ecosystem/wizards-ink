@@ -122,7 +122,7 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
     let reachable = reachable_bodies(&program, entry)?;
     refuse_domains(checked, units, &program, &reachable)?;
     let signatures = portable_signatures(checked, &program, &reachable)?;
-    encode_program(&program, entry, reachable, signatures)
+    encode_program(&program, entry, &reachable, signatures)
 }
 
 fn reachable_bodies(program: &Program, entry: BodyId) -> Result<Vec<usize>, BuildError> {
@@ -243,14 +243,14 @@ fn portable_signatures(
 fn encode_program(
     program: &Program,
     entry: BodyId,
-    reachable: Vec<usize>,
+    reachable: &[usize],
     mut signatures: Vec<Option<PortableSignature>>,
 ) -> Result<Vec<u8>, BuildError> {
-    let body_map = dense_body_map(program.bodies.len(), &reachable)?;
-    let (strings, string_map) = canonical_strings(program, &reachable)?;
+    let body_map = dense_body_map(program.bodies.len(), reachable)?;
+    let (strings, string_map) = canonical_strings(program, reachable)?;
 
     let mut bodies = reserved(reachable.len())?;
-    for old in &reachable {
+    for old in reachable {
         let source = reachable_body(program, *old)?;
         if !source.cells.is_empty() || source.has_linear() {
             return Err(BuildError::UnsupportedBodyState {
@@ -553,15 +553,15 @@ fn lower_instruction(
 
 fn lower_local_transfer(instruction: Op) -> Option<Instruction> {
     let (dst, operand, borrow_copies) = match instruction {
-        Op::Assign(dst, operand) => (dst, operand, false),
-        Op::Load(dst, operand) => (dst, operand, true),
-        Op::Store(
+        Op::Assign(dst, operand)
+        | Op::Store(
             Place {
                 root: Root::Local(dst),
                 path: 0,
             },
             operand,
         ) => (dst, operand, false),
+        Op::Load(dst, operand) => (dst, operand, true),
         _ => return None,
     };
     let Place {

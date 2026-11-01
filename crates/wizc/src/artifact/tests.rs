@@ -127,14 +127,14 @@ fn artifact_bytes_ignore_body_string_and_duplicate_pool_allocation() {
     let first = encode_program(
         &first,
         first_entry,
-        first_reachable,
+        &first_reachable,
         signatures(first.bodies.len()),
     )
     .unwrap();
     let second = encode_program(
         &second,
         second_entry,
-        second_reachable,
+        &second_reachable,
         signatures(second.bodies.len()),
     )
     .unwrap();

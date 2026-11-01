@@ -7,7 +7,7 @@ pub mod value;
 
 pub(super) use crate::execution::CallAdmission;
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io::Write;
 
 use crate::ast;
@@ -516,15 +516,18 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
         FailureCause::ResourceLimit(limit) => format!("{limit}\n"),
         _ => format!("panic: {}\n", panic.message),
     };
-    rendered.push_str(&format!("  --> {}\n", failure_location(panic, units)));
+    writeln!(rendered, "  --> {}", failure_location(panic, units))
+        .expect("a String accepts every write");
     // A runaway recursion repeats one frame, so only the two ends print and the middle is counted.
     let frames: Vec<&StackEntry> = panic.stack.iter().rev().collect();
     let frame = |entry: &StackEntry, rendered: &mut String| {
-        rendered.push_str(&format!(
-            "  in {} at {}\n",
+        writeln!(
+            rendered,
+            "  in {} at {}",
             entry.name,
             locate(units, entry.module, entry.span)
-        ));
+        )
+        .expect("a String accepts every write");
     };
     if frames.len() <= TRACE_ENDS * 2 + 1 {
         for entry in frames {
@@ -534,10 +537,12 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
         for entry in &frames[..TRACE_ENDS] {
             frame(entry, &mut rendered);
         }
-        rendered.push_str(&format!(
-            "  ... {} more frames ...\n",
+        writeln!(
+            rendered,
+            "  ... {} more frames ...",
             frames.len() - TRACE_ENDS * 2
-        ));
+        )
+        .expect("a String accepts every write");
         for entry in &frames[frames.len() - TRACE_ENDS..] {
             frame(entry, &mut rendered);
         }
@@ -573,10 +578,12 @@ fn render_suppressed(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     let mut rendered = String::new();
     for suppressed in suppressed_causes(panic) {
         if let Some(code) = suppressed.cause.termination() {
-            rendered.push_str(&format!(
-                "suppressed exit({code})\n  --> {}\n",
+            writeln!(
+                rendered,
+                "suppressed exit({code})\n  --> {}",
                 locate(units, suppressed.module, suppressed.span)
-            ));
+            )
+            .expect("a String accepts every write");
         } else if !suppressed.cause.is_cancellation() {
             render_one_suppressed(suppressed, units, &mut rendered);
         }
@@ -604,8 +611,10 @@ fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
 
 fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], rendered: &mut String) {
     match &panic.cause {
-        FailureCause::ResourceLimit(limit) => rendered.push_str(&format!("suppressed {limit}\n")),
-        _ => rendered.push_str(&format!("suppressed panic: {}\n", panic.message)),
+        FailureCause::ResourceLimit(limit) => writeln!(rendered, "suppressed {limit}"),
+        _ => writeln!(rendered, "suppressed panic: {}", panic.message),
     }
-    rendered.push_str(&format!("  --> {}\n", failure_location(panic, units)));
+    .expect("a String accepts every write");
+    writeln!(rendered, "  --> {}", failure_location(panic, units))
+        .expect("a String accepts every write");
 }

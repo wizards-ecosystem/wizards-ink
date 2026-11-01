@@ -59,9 +59,7 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    pub(super) const fn arity(self) -> u32 {
-        1
-    }
+    const ARITY: u32 = 1;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -506,7 +504,7 @@ impl Image {
                 .get(target as usize)
                 .ok_or(ValidationError::BodyOutOfBounds { body, pc })?
                 .params(),
-            Callee::Builtin(builtin) => builtin.arity(),
+            Callee::Builtin(_) => Builtin::ARITY,
         };
         if count != arity {
             return Err(ValidationError::ArityMismatch { body, pc });

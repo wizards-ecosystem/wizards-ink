@@ -658,7 +658,7 @@ impl Collector {
         Stamp {
             sequence: self.observed,
             nanoseconds: (self.timing == Timing::Monotonic)
-                .then(|| self.started.elapsed().as_nanos().min(u64::MAX as u128) as u64),
+                .then(|| self.started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64),
             site: None,
         }
     }
@@ -983,9 +983,9 @@ impl RuntimeDriver for ObservedDriver<'_> {
         host!(self, Now, self.inner.now_ms(), |_| HostOutcome::Returned)
     }
     fn sleep_ms(&mut self, ms: u64) {
-        host!(self, Sleep, self.inner.sleep_ms(ms), |_| {
+        host!(self, Sleep, self.inner.sleep_ms(ms), |&()| {
             HostOutcome::Returned
-        })
+        });
     }
     fn entropy(&mut self) -> u64 {
         host!(self, Entropy, self.inner.entropy(), |_| {
@@ -993,9 +993,9 @@ impl RuntimeDriver for ObservedDriver<'_> {
         })
     }
     fn request_exit(&mut self, code: u8) {
-        host!(self, Exit, self.inner.request_exit(code), |_| {
+        host!(self, Exit, self.inner.request_exit(code), |&()| {
             HostOutcome::Returned
-        })
+        });
     }
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
         self.inner.choose_task(runnable, event)

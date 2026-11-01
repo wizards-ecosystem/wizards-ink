@@ -62,9 +62,9 @@ impl Recording {
     ) -> Self {
         Self {
             seed,
-            profile,
             decisions,
             effects,
+            profile,
         }
     }
 }
@@ -208,12 +208,11 @@ pub trait RuntimeDriver {
     fn request_exit(&mut self, code: u8);
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize;
     fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
-        match runnable.as_slices() {
-            (front, []) => self.choose_task(front, event),
-            _ => {
-                let runnable: Vec<_> = runnable.iter().copied().collect();
-                self.choose_task(&runnable, event)
-            }
+        if let (front, []) = runnable.as_slices() {
+            self.choose_task(front, event)
+        } else {
+            let runnable: Vec<_> = runnable.iter().copied().collect();
+            self.choose_task(&runnable, event)
         }
     }
     fn effect_trace(&self) -> &[EffectEvent];
@@ -793,12 +792,11 @@ impl RuntimeDriver for SimulationDriver {
             text: text.to_string(),
         };
         let request = host.operation();
-        let result = match self.fault(&request, host) {
-            Some(error) => Err(error),
-            None => {
-                self.stdout.push_str(text);
-                Ok(())
-            }
+        let result = if let Some(error) = self.fault(&request, host) {
+            Err(error)
+        } else {
+            self.stdout.push_str(text);
+            Ok(())
         };
         self.finish_host(&request, result)
     }
@@ -808,12 +806,11 @@ impl RuntimeDriver for SimulationDriver {
             text: text.to_string(),
         };
         let request = host.operation();
-        let result = match self.fault(&request, host) {
-            Some(error) => Err(error),
-            None => {
-                self.stderr.push_str(text);
-                Ok(())
-            }
+        let result = if let Some(error) = self.fault(&request, host) {
+            Err(error)
+        } else {
+            self.stderr.push_str(text);
+            Ok(())
         };
         self.finish_host(&request, result)
     }
@@ -961,12 +958,11 @@ impl RuntimeDriver for SimulationDriver {
             self.record_choice(runnable[0]);
             return 0;
         }
-        match runnable.as_slices() {
-            (front, []) => self.choose_task(front, event),
-            _ => {
-                let runnable: Vec<_> = runnable.iter().copied().collect();
-                self.choose_task(&runnable, event)
-            }
+        if let (front, []) = runnable.as_slices() {
+            self.choose_task(front, event)
+        } else {
+            let runnable: Vec<_> = runnable.iter().copied().collect();
+            self.choose_task(&runnable, event)
         }
     }
 
