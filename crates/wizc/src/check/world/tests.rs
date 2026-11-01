@@ -342,7 +342,7 @@ impl LateFixture {
                 let budget = CompilerControl::new(CompilerProfile::default());
                 let mut lowered = Vec::new();
                 world
-                    .lower_signatures(
+                    .lower_signatures_in(
                         &budget,
                         module_id,
                         &module,
@@ -369,7 +369,7 @@ impl LateFixture {
         match self.kind {
             LateBoundary::LowerSignatures => self
                 .world
-                .lower_signatures(
+                .lower_signatures_in(
                     budget,
                     self.module_id,
                     &self.module,
@@ -1424,7 +1424,7 @@ fn lowering_refused_bounds_stops_cleanly_at_every_admission_and_poll() {
         },
         |(world, module_id, diagnostics), budget| {
             world
-                .lower_signatures(
+                .lower_signatures_in(
                     budget,
                     *module_id,
                     &module,

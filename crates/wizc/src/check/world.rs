@@ -47,7 +47,7 @@ use crate::check::types::{
     Row, StructId, Ty, TypeNames, with_display_in,
 };
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_next};
 use crate::span::Span;
 
 use materialize::prepare_ty_drop;
@@ -343,6 +343,45 @@ impl World {
             }
         }
         bounds
+    }
+
+    pub(in crate::check) fn builtin_param_bounds_in(
+        &self,
+        id: BuiltinId,
+        budget: &dyn Budget,
+    ) -> Result<Vec<TraitSet>, CompilerError> {
+        budget.work(1)?;
+        let info = self.builtin(id);
+        budget.work(1)?;
+        budget.nodes(1)?;
+        let mut param_bounds = RetirementPermit::new(budget, 1)?
+            .create(Vec::new)
+            .into_inner();
+        let mut capacity = 0;
+        for _ in 0..info.generics {
+            budget.work(1)?;
+            let bounds = TraitSet::new_in(budget)?;
+            reserve_next(budget, &mut param_bounds, &mut capacity)?;
+            budget.work(1)?;
+            param_bounds.push(bounds);
+        }
+        budget.work(1)?;
+        for &(index, wanted) in builtin_bounds(info.kind) {
+            budget.work(2)?;
+            if let Some(slot) = param_bounds.get_mut(index as usize) {
+                let closed = traits::close_in(budget, &[wanted])?;
+                let copied = (|| {
+                    for value in &closed {
+                        budget.work(1)?;
+                        slot.insert_in(budget, *value)?;
+                    }
+                    Ok(())
+                })();
+                retire::finish(budget, closed, copied)?;
+            }
+        }
+        budget.poll()?;
+        Ok(param_bounds)
     }
 
     pub fn bare_variants(&self, module: ModuleId, name: &str) -> Vec<(EnumId, u32)> {
@@ -813,19 +852,6 @@ impl ReceiverUse {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ReceiverViability {
-    Mismatch,
-    MissingBound,
-    Viable,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReceiverCandidateScope {
-    Direct,
-    Dot,
-}
-
 impl TypeNames for std::sync::Arc<World> {
     fn struct_name(&self, id: StructId) -> &str {
         self.as_ref().struct_name(id)
@@ -978,36 +1004,36 @@ fn copy_ty_vector<M: materialize::WorldProducer>(
     values: &[Ty],
     meter: &M,
 ) -> Result<Vec<Ty>, M::Error> {
-    let mut output = materialize::vector(meter)?;
-    meter.grow(&mut output, &mut 0, values.len())?;
+    let mut types = materialize::vector(meter)?;
+    meter.grow(&mut types, &mut 0, values.len())?;
     for value in values {
-        output.push(copy_ty_for_world(value, meter)?);
+        types.push(copy_ty_for_world(value, meter)?);
     }
-    Ok(output)
+    Ok(types)
 }
 
 fn copy_bounds_for_world<M: Producer>(
     values: &[TraitSet],
     meter: &M,
 ) -> Result<Vec<TraitSet>, M::Error> {
-    let mut output = materialize::vector(meter)?;
-    meter.grow(&mut output, &mut 0, values.len())?;
+    let mut bounds = materialize::vector(meter)?;
+    meter.grow(&mut bounds, &mut 0, values.len())?;
     for value in values {
-        output.push(value.copy_with(meter)?);
+        bounds.push(value.copy_with(meter)?);
     }
-    Ok(output)
+    Ok(bounds)
 }
 
 fn copy_names_for_world<M: Producer>(
     values: &[String],
     meter: &M,
 ) -> Result<Vec<String>, M::Error> {
-    let mut output = materialize::vector(meter)?;
-    meter.grow(&mut output, &mut 0, values.len())?;
+    let mut names = materialize::vector(meter)?;
+    meter.grow(&mut names, &mut 0, values.len())?;
     for value in values {
-        output.push(materialize::text_record(meter, value)?);
+        names.push(materialize::text_record(meter, value)?);
     }
-    Ok(output)
+    Ok(names)
 }
 
 #[cfg(test)]

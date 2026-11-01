@@ -439,25 +439,25 @@ impl World {
                     None
                 }
                 Ty::Param(param) => {
-                    let mut hit = None;
+                    let mut found = None;
                     for (index, bound) in scope.interfaces.iter().enumerate() {
                         meter.work(1)?;
                         if bound.param == *param
                             && bound.interface == interface
                             && equal_tys(meter, &bound.args, &args)?
                         {
-                            hit = Some(Evidence::Bound(meter.index(index)?));
+                            found = Some(Evidence::Bound(meter.index(index)?));
                             break;
                         }
                     }
-                    if hit.is_none() {
+                    if found.is_none() {
                         if unsettled(meter, None, &args)? {
                             unknown = true;
                         } else {
                             missing = true;
                         }
                     }
-                    hit
+                    found
                 }
                 _ => match self.conformance_for(meter, ty, interface, &args, scope)? {
                     None => {
@@ -472,13 +472,13 @@ impl World {
                         let actual = arguments_of(meter, ty)?;
                         for bound in self.conformance_info(id).witnesses.iter().rev() {
                             meter.work(1)?;
-                            let theta = actual
+                            let subject = actual
                                 .get(bound.param as usize)
                                 .copied()
                                 .expect("a bound names a conformance parameter");
                             let wanted = instantiate_tys(meter, &bound.args, &actual)?;
                             meter.grow(&mut pending, &mut pending_capacity, 1)?;
-                            pending.push((theta, bound.interface, wanted));
+                            pending.push((subject, bound.interface, wanted));
                         }
                         meter.work(1)?;
                         drop(actual);

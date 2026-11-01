@@ -39,7 +39,7 @@ impl StopBudget {
         }
     }
 
-    fn stop(&self, at: StopAt) -> std::result::Result<(), CompilerError> {
+    fn stop(&self, at: StopAt) -> Result<(), CompilerError> {
         let Some((target, stop)) = self.target else {
             return Ok(());
         };
@@ -59,11 +59,11 @@ impl StopBudget {
 }
 
 impl Budget for StopBudget {
-    fn charge(&self, usage: CompilerUsage) -> std::result::Result<(), CompilerError> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)
     }
 
-    fn poll(&self) -> std::result::Result<(), CompilerError> {
+    fn poll(&self) -> Result<(), CompilerError> {
         let poll = self.polls.get() + 1;
         self.polls.set(poll);
         self.stop(StopAt::Poll(poll))?;
@@ -78,7 +78,7 @@ impl Budget for StopBudget {
         self.control.overflow_error()
     }
 
-    fn admit_retirement(&self, work: u64) -> std::result::Result<(), CompilerError> {
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
         self.control.admit_retirement(work)?;
         self.admitted.borrow_mut().push(work);
         let admission = self.admissions.get() + 1;
@@ -106,11 +106,11 @@ impl RecoverablePollBudget {
 }
 
 impl Budget for RecoverablePollBudget {
-    fn charge(&self, usage: CompilerUsage) -> std::result::Result<(), CompilerError> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)
     }
 
-    fn poll(&self) -> std::result::Result<(), CompilerError> {
+    fn poll(&self) -> Result<(), CompilerError> {
         let poll = self.polls.get() + 1;
         self.polls.set(poll);
         if poll == self.target && self.usage_at_error.get().is_none() {
@@ -128,7 +128,7 @@ impl Budget for RecoverablePollBudget {
         self.control.overflow_error()
     }
 
-    fn admit_retirement(&self, work: u64) -> std::result::Result<(), CompilerError> {
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
         self.control.admit_retirement(work)
     }
 }
@@ -155,7 +155,7 @@ struct CancelAtCandidateAllocation {
 }
 
 impl Budget for CancelAtCandidateAllocation {
-    fn charge(&self, usage: CompilerUsage) -> std::result::Result<(), CompilerError> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)?;
         if self.control.usage().storage > 5 * LOGICAL_NODE_BYTES {
             self.control.cancel_handle().cancel();
@@ -163,7 +163,7 @@ impl Budget for CancelAtCandidateAllocation {
         Ok(())
     }
 
-    fn poll(&self) -> std::result::Result<(), CompilerError> {
+    fn poll(&self) -> Result<(), CompilerError> {
         self.control.poll()
     }
 
@@ -186,7 +186,7 @@ fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
 fn assert_stopped(
     budget: &StopBudget,
     stop: InjectedStop,
-    run: impl FnOnce() -> std::result::Result<ReceiverViability, CompilerError>,
+    run: impl FnOnce() -> Result<ReceiverViability, CompilerError>,
 ) {
     match stop {
         InjectedStop::Error => {
@@ -218,7 +218,7 @@ fn assert_stopped(
 fn assert_unit_stopped(
     budget: &StopBudget,
     stop: InjectedStop,
-    run: impl FnOnce() -> std::result::Result<(), CompilerError>,
+    run: impl FnOnce() -> Result<(), CompilerError>,
 ) {
     match stop {
         InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
@@ -235,7 +235,7 @@ fn run_receiver_case(
     world: &World,
     budget: &dyn Budget,
     case: ReceiverCase,
-) -> std::result::Result<ReceiverViability, CompilerError> {
+) -> Result<ReceiverViability, CompilerError> {
     match case {
         ReceiverCase::Viable => world.receiver_viability(
             ModuleId(0),
@@ -277,10 +277,7 @@ fn builtin_id(world: &World, kind: Builtin) -> BuiltinId {
     BuiltinId(u32::try_from(index).expect("builtin index"))
 }
 
-fn resolve_and_retire_set_bounds(
-    world: &World,
-    budget: &dyn Budget,
-) -> std::result::Result<(), CompilerError> {
+fn resolve_and_retire_set_bounds(world: &World, budget: &dyn Budget) -> Result<(), CompilerError> {
     let bounds = world.builtin_param_bounds_in(builtin_id(world, Builtin::SetNew), budget)?;
     retire::finish(budget, bounds, Ok(()))
 }
@@ -309,7 +306,7 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn compose_candidate_tiers(budget: &dyn Budget) -> Result<()> {
+fn compose_candidate_tiers(budget: &dyn Budget) -> Result<(), CompilerError> {
     let mut tiers = CandidateTiers::new_in(budget)?;
     let selected = (|| {
         let candidates = UfcsCandidates::one_function_in(budget, FnId(7))?;
@@ -321,7 +318,7 @@ fn compose_candidate_tiers(budget: &dyn Budget) -> Result<()> {
     tiers.finish(budget, selected)?.retire_in(budget)
 }
 
-fn compose_function_buffer(budget: &dyn Budget) -> Result<()> {
+fn compose_function_buffer(budget: &dyn Budget) -> Result<(), CompilerError> {
     let mut functions = FunctionBuffer::new_in(budget)?;
     let candidates = (|| {
         functions.push(budget, FnId(7))?;
@@ -468,12 +465,12 @@ fn candidate_tiers_and_function_buffer_own_every_composition_stop() {
         (
             5,
             11,
-            compose_candidate_tiers as fn(&dyn Budget) -> Result<()>,
+            compose_candidate_tiers as fn(&dyn Budget) -> Result<(), CompilerError>,
         ),
         (
             4,
             8,
-            compose_function_buffer as fn(&dyn Budget) -> Result<()>,
+            compose_function_buffer as fn(&dyn Budget) -> Result<(), CompilerError>,
         ),
     ] {
         for target in lifecycle_targets(admissions, polls) {
@@ -493,11 +490,11 @@ fn candidate_tiers_and_function_buffer_own_every_composition_stop() {
 fn composition_errors_rescue_every_prepaid_carrier() {
     for (compose, storage) in [
         (
-            compose_candidate_tiers as fn(&dyn Budget) -> Result<()>,
+            compose_candidate_tiers as fn(&dyn Budget) -> Result<(), CompilerError>,
             9 * LOGICAL_NODE_BYTES,
         ),
         (
-            compose_function_buffer as fn(&dyn Budget) -> Result<()>,
+            compose_function_buffer as fn(&dyn Budget) -> Result<(), CompilerError>,
             9 * LOGICAL_NODE_BYTES + 8 * LOGICAL_SLOT_BYTES,
         ),
     ] {
@@ -597,7 +594,8 @@ fn candidate_error_cleanup_uses_prepaid_rescue_and_preserves_a_sticky_stop() {
     let recoverable = CompilerControl::new(CompilerProfile::default());
     let candidates = UfcsCandidates::one_function_in(&recoverable, FnId(7)).unwrap();
     let before = recoverable.usage();
-    let result: Result<()> = candidates.finish_in(&recoverable, Err(CompilerError::Invalidated));
+    let result: Result<(), CompilerError> =
+        candidates.finish_in(&recoverable, Err(CompilerError::Invalidated));
     assert_eq!(result, Err(CompilerError::Invalidated));
     assert_eq!(recoverable.usage(), before);
     assert_eq!(recoverable.poll(), Ok(()));
@@ -605,7 +603,8 @@ fn candidate_error_cleanup_uses_prepaid_rescue_and_preserves_a_sticky_stop() {
     let exact = exact_candidate_control();
     let candidates = UfcsCandidates::one_function_in(&exact, FnId(7)).unwrap();
     let exhausted = exact.usage();
-    let result: Result<()> = candidates.finish_in(&exact, Err(CompilerError::Invalidated));
+    let result: Result<(), CompilerError> =
+        candidates.finish_in(&exact, Err(CompilerError::Invalidated));
     assert_eq!(result, Err(CompilerError::Invalidated));
     assert_eq!(exact.usage(), exhausted);
     assert_eq!(exact.poll(), Ok(()));
@@ -614,7 +613,8 @@ fn candidate_error_cleanup_uses_prepaid_rescue_and_preserves_a_sticky_stop() {
     let candidates = UfcsCandidates::one_builtin_in(&cancelled, BuiltinId(3)).unwrap();
     let at_cancel = cancelled.usage();
     assert!(cancelled.cancel_handle().cancel());
-    let result: Result<()> = candidates.finish_in(&cancelled, Err(CompilerError::Invalidated));
+    let result: Result<(), CompilerError> =
+        candidates.finish_in(&cancelled, Err(CompilerError::Invalidated));
     assert_eq!(result, Err(CompilerError::Cancelled));
     assert_eq!(cancelled.usage(), at_cancel);
 }

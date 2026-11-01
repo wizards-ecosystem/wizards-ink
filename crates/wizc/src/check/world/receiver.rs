@@ -9,10 +9,20 @@ use crate::compiler_control::materialize::{
     Budget, Prepaid, RetirementPermit, reserve_map, reserve_next, reserve_vec,
 };
 
-use super::builtins::builtin_bounds;
-use super::{PrepaidTy, ReceiverCandidateScope, ReceiverUse, ReceiverViability, ValueDef, World};
+use super::{PrepaidTy, ReceiverUse, ValueDef, World};
 
-type Result<T> = std::result::Result<T, CompilerError>;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReceiverViability {
+    Mismatch,
+    MissingBound,
+    Viable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiverCandidateScope {
+    Direct,
+    Dot,
+}
 
 #[must_use = "inspect candidates through their typed accessors, then finish or retire the owner"]
 pub(crate) struct UfcsCandidates {
@@ -20,7 +30,10 @@ pub(crate) struct UfcsCandidates {
     builtins: Vec<BuiltinId>,
     rejected_functions: Vec<FnId>,
     rejected_builtins: Vec<BuiltinId>,
-    capacities: [u64; 4],
+    function_capacity: u64,
+    builtin_capacity: u64,
+    rejected_function_capacity: u64,
+    rejected_builtin_capacity: u64,
 }
 
 impl UfcsCandidates {
@@ -52,13 +65,19 @@ impl UfcsCandidates {
         if self.is_empty() {
             std::mem::swap(&mut self.functions, &mut self.rejected_functions);
             std::mem::swap(&mut self.builtins, &mut self.rejected_builtins);
-            self.capacities.swap(0, 2);
-            self.capacities.swap(1, 3);
+            std::mem::swap(
+                &mut self.function_capacity,
+                &mut self.rejected_function_capacity,
+            );
+            std::mem::swap(
+                &mut self.builtin_capacity,
+                &mut self.rejected_builtin_capacity,
+            );
         }
         self
     }
 
-    fn new_in(budget: &dyn Budget) -> Result<Self> {
+    fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(5)?;
         Ok(RetirementPermit::new(budget, 5)?
@@ -67,7 +86,10 @@ impl UfcsCandidates {
                 builtins: Vec::new(),
                 rejected_functions: Vec::new(),
                 rejected_builtins: Vec::new(),
-                capacities: [0; 4],
+                function_capacity: 0,
+                builtin_capacity: 0,
+                rejected_function_capacity: 0,
+                rejected_builtin_capacity: 0,
             })
             .into_inner())
     }
@@ -78,18 +100,22 @@ impl UfcsCandidates {
             || !self.rejected_functions.is_empty()
             || !self.rejected_builtins.is_empty()
     }
-}
 
-impl UfcsCandidates {
     #[cfg(test)]
-    pub(in crate::check) fn one_function_in(budget: &dyn Budget, id: FnId) -> Result<Self> {
+    pub(in crate::check) fn one_function_in(
+        budget: &dyn Budget,
+        id: FnId,
+    ) -> Result<Self, CompilerError> {
         let mut value = Self::new_in(budget)?;
         let result = value.function(budget, id, false);
         value.finish_build_in(budget, result)
     }
 
     #[cfg(test)]
-    pub(super) fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self> {
+    pub(super) fn one_builtin_in(
+        budget: &dyn Budget,
+        id: BuiltinId,
+    ) -> Result<Self, CompilerError> {
         let mut value = Self::new_in(budget)?;
         let result = value.builtin(budget, id, false);
         value.finish_build_in(budget, result)
@@ -98,29 +124,37 @@ impl UfcsCandidates {
     pub(in crate::check) fn finish_in<R: Copy>(
         self,
         budget: &dyn Budget,
-        result: Result<R>,
-    ) -> Result<R> {
+        result: Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
         retire::finish(budget, self, result)
     }
 
     pub(crate) fn use_in<R: Copy>(
         self,
         budget: &dyn Budget,
-        use_candidates: impl FnOnce(&Self) -> Result<R>,
-    ) -> Result<R> {
+        use_candidates: impl FnOnce(&Self) -> Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
         let result = use_candidates(&self);
         self.finish_in(budget, result)
     }
 
-    pub(in crate::check) fn retire_in(self, budget: &dyn Budget) -> Result<()> {
+    pub(in crate::check) fn retire_in(self, budget: &dyn Budget) -> Result<(), CompilerError> {
         self.finish_in(budget, Ok(()))
     }
 
-    fn function(&mut self, budget: &dyn Budget, id: FnId, rejected: bool) -> Result<()> {
+    fn function(
+        &mut self,
+        budget: &dyn Budget,
+        id: FnId,
+        rejected: bool,
+    ) -> Result<(), CompilerError> {
         let (values, capacity) = if rejected {
-            (&mut self.rejected_functions, &mut self.capacities[2])
+            (
+                &mut self.rejected_functions,
+                &mut self.rejected_function_capacity,
+            )
         } else {
-            (&mut self.functions, &mut self.capacities[0])
+            (&mut self.functions, &mut self.function_capacity)
         };
         if !contains(budget, values, &id)? {
             push_scalar(budget, values, capacity, || id)?;
@@ -128,42 +162,64 @@ impl UfcsCandidates {
         Ok(())
     }
 
-    fn finish_build_in(self, budget: &dyn Budget, result: Result<()>) -> Result<Self> {
+    fn finish_build_in(
+        self,
+        budget: &dyn Budget,
+        result: Result<(), CompilerError>,
+    ) -> Result<Self, CompilerError> {
         match result {
             Ok(()) => Ok(self),
             Err(error) => finish_error(budget, self, error),
         }
     }
 
-    fn builtin(&mut self, budget: &dyn Budget, id: BuiltinId, rejected: bool) -> Result<()> {
+    fn builtin(
+        &mut self,
+        budget: &dyn Budget,
+        id: BuiltinId,
+        rejected: bool,
+    ) -> Result<(), CompilerError> {
         let (values, capacity) = if rejected {
-            (&mut self.rejected_builtins, &mut self.capacities[3])
+            (
+                &mut self.rejected_builtins,
+                &mut self.rejected_builtin_capacity,
+            )
         } else {
-            (&mut self.builtins, &mut self.capacities[1])
+            (&mut self.builtins, &mut self.builtin_capacity)
         };
         push_scalar(budget, values, capacity, || id)
     }
 
-    fn append(&mut self, budget: &dyn Budget, other: &Self) -> Result<()> {
+    fn append(&mut self, budget: &dyn Budget, other: &Self) -> Result<(), CompilerError> {
         for id in &other.functions {
-            push_scalar(budget, &mut self.functions, &mut self.capacities[0], || *id)?;
+            push_scalar(
+                budget,
+                &mut self.functions,
+                &mut self.function_capacity,
+                || *id,
+            )?;
         }
         for id in &other.rejected_functions {
             push_scalar(
                 budget,
                 &mut self.rejected_functions,
-                &mut self.capacities[2],
+                &mut self.rejected_function_capacity,
                 || *id,
             )?;
         }
         for id in &other.builtins {
-            push_scalar(budget, &mut self.builtins, &mut self.capacities[1], || *id)?;
+            push_scalar(
+                budget,
+                &mut self.builtins,
+                &mut self.builtin_capacity,
+                || *id,
+            )?;
         }
         for id in &other.rejected_builtins {
             push_scalar(
                 budget,
                 &mut self.rejected_builtins,
-                &mut self.capacities[3],
+                &mut self.rejected_builtin_capacity,
                 || *id,
             )?;
         }
@@ -184,7 +240,7 @@ impl fmt::Debug for UfcsCandidates {
 }
 
 impl Retirement for UfcsCandidates {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(5)?;
         let count = self
             .functions
@@ -214,7 +270,7 @@ struct CandidateTiers {
 }
 
 impl CandidateTiers {
-    fn new_in(budget: &dyn Budget) -> Result<Self> {
+    fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(2)?;
         Ok(RetirementPermit::new(budget, 2)?
@@ -225,7 +281,7 @@ impl CandidateTiers {
             .into_inner())
     }
 
-    fn push(&mut self, budget: &dyn Budget, value: UfcsCandidates) -> Result<()> {
+    fn push(&mut self, budget: &dyn Budget, value: UfcsCandidates) -> Result<(), CompilerError> {
         push_transferred(budget, &mut self.values, &mut self.capacity, value)
     }
 
@@ -233,18 +289,22 @@ impl CandidateTiers {
         self.values.iter()
     }
 
-    fn take(&mut self, budget: &dyn Budget, index: usize) -> Result<UfcsCandidates> {
+    fn take(&mut self, budget: &dyn Budget, index: usize) -> Result<UfcsCandidates, CompilerError> {
         budget.work(1)?;
         Ok(self.values.swap_remove(index))
     }
 
-    fn finish(self, budget: &dyn Budget, result: Result<UfcsCandidates>) -> Result<UfcsCandidates> {
+    fn finish(
+        self,
+        budget: &dyn Budget,
+        result: Result<UfcsCandidates, CompilerError>,
+    ) -> Result<UfcsCandidates, CompilerError> {
         finish_with_candidates(budget, self, result)
     }
 }
 
 impl Retirement for CandidateTiers {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(2)?;
         let mut work = 2;
         for value in &self.values {
@@ -260,7 +320,7 @@ struct FunctionBuffer {
 }
 
 impl FunctionBuffer {
-    fn new_in(budget: &dyn Budget) -> Result<Self> {
+    fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(2)?;
         Ok(RetirementPermit::new(budget, 2)?
@@ -271,7 +331,7 @@ impl FunctionBuffer {
             .into_inner())
     }
 
-    fn push(&mut self, budget: &dyn Budget, id: FnId) -> Result<()> {
+    fn push(&mut self, budget: &dyn Budget, id: FnId) -> Result<(), CompilerError> {
         push_scalar(budget, &mut self.values, &mut self.capacity, || id)
     }
 
@@ -279,13 +339,17 @@ impl FunctionBuffer {
         &self.values
     }
 
-    fn finish(self, budget: &dyn Budget, result: Result<UfcsCandidates>) -> Result<UfcsCandidates> {
+    fn finish(
+        self,
+        budget: &dyn Budget,
+        result: Result<UfcsCandidates, CompilerError>,
+    ) -> Result<UfcsCandidates, CompilerError> {
         finish_with_candidates(budget, self, result)
     }
 }
 
 impl Retirement for FunctionBuffer {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(2)?;
         let count = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
         budget.work(count)?;
@@ -310,7 +374,7 @@ impl World {
         receiver: &Ty,
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         self.receiver_candidates(
             ReceiverQuery {
                 module,
@@ -330,7 +394,7 @@ impl World {
         receiver: &Ty,
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         self.receiver_candidates(
             ReceiverQuery {
                 module,
@@ -351,7 +415,7 @@ impl World {
         receiver_use: ReceiverUse,
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         self.shadowed_candidates(
             ReceiverQuery {
                 module,
@@ -372,7 +436,7 @@ impl World {
         receiver: &Ty,
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         self.shadowed_candidates(
             ReceiverQuery {
                 module,
@@ -394,7 +458,7 @@ impl World {
         receiver_use: ReceiverUse,
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         let found = self.ufcs_candidates_in(module, name, receiver, caller_bounds, budget)?;
         self.restrict_to_use(found, receiver_use, budget)
     }
@@ -404,7 +468,7 @@ impl World {
         module: ModuleId,
         name: &str,
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         let mut found = UfcsCandidates::new_in(budget)?;
         let result = (|| {
             for info in &self.modules {
@@ -446,7 +510,7 @@ impl World {
         receiver: &Ty,
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         budget.work(1)?;
         let mut candidates = UfcsCandidates::new_in(budget)?;
         if matches!(receiver, Ty::Error) {
@@ -477,50 +541,11 @@ impl World {
         candidates.finish_build_in(budget, result)
     }
 
-    pub(in crate::check) fn builtin_param_bounds_in(
-        &self,
-        id: BuiltinId,
-        budget: &dyn Budget,
-    ) -> Result<Vec<TraitSet>> {
-        budget.work(1)?;
-        let info = self.builtin(id);
-        budget.work(1)?;
-        budget.nodes(1)?;
-        let mut param_bounds = RetirementPermit::new(budget, 1)?
-            .create(Vec::new)
-            .into_inner();
-        let mut capacity = 0;
-        for _ in 0..info.generics {
-            budget.work(1)?;
-            let bounds = TraitSet::new_in(budget)?;
-            reserve_next(budget, &mut param_bounds, &mut capacity)?;
-            budget.work(1)?;
-            param_bounds.push(bounds);
-        }
-        budget.work(1)?;
-        for &(index, wanted) in builtin_bounds(info.kind) {
-            budget.work(2)?;
-            if let Some(slot) = param_bounds.get_mut(index as usize) {
-                let closed = traits::close_in(budget, &[wanted])?;
-                let copied = (|| {
-                    for value in &closed {
-                        budget.work(1)?;
-                        slot.insert_in(budget, *value)?;
-                    }
-                    Ok(())
-                })();
-                retire::finish(budget, closed, copied)?;
-            }
-        }
-        budget.poll()?;
-        Ok(param_bounds)
-    }
-
     fn receiver_candidates(
         &self,
         query: ReceiverQuery<'_>,
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         let mut tiers = self.receiver_candidate_tiers(query, budget)?;
         let result = (|| {
             let mut selected = None;
@@ -544,7 +569,7 @@ impl World {
         query: ReceiverQuery<'_>,
         receiver_use: ReceiverUse,
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         let tiers = self.receiver_candidate_tiers(query, budget)?;
         let mut shadowed = match UfcsCandidates::new_in(budget) {
             Ok(shadowed) => shadowed,
@@ -577,7 +602,7 @@ impl World {
         mut found: UfcsCandidates,
         receiver_use: ReceiverUse,
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         let result = self.restrict_candidates_to_use(&mut found, receiver_use, budget);
         found.finish_build_in(budget, result)
     }
@@ -590,7 +615,7 @@ impl World {
         bounds: &[TraitSet],
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<ReceiverViability> {
+    ) -> Result<ReceiverViability, CompilerError> {
         Unifier::with_temporary_in(budget, |probe, storage| {
             let args = probe.fresh_many_in(bounds.len(), budget, storage)?;
             budget.nodes(1)?;
@@ -647,7 +672,7 @@ impl World {
         &self,
         query: ReceiverQuery<'_>,
         budget: &dyn Budget,
-    ) -> Result<CandidateTiers> {
+    ) -> Result<CandidateTiers, CompilerError> {
         budget.work(1)?;
         let mut tiers = CandidateTiers::new_in(budget)?;
         if matches!(query.receiver, Ty::Error) {
@@ -670,7 +695,7 @@ impl World {
         found: &mut UfcsCandidates,
         receiver_use: ReceiverUse,
         budget: &dyn Budget,
-    ) -> Result<()> {
+    ) -> Result<(), CompilerError> {
         for functions in [&mut found.functions, &mut found.rejected_functions] {
             retain_candidates(budget, functions, |id| {
                 receiver_use.accepts(
@@ -696,7 +721,7 @@ impl World {
         wanted: &TraitSet,
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
-    ) -> Result<bool> {
+    ) -> Result<bool, CompilerError> {
         for wanted in wanted {
             budget.work(1)?;
             if !traits::holds_from_in(budget, self, module, arg, *wanted, caller_bounds)? {
@@ -710,7 +735,7 @@ impl World {
         &self,
         query: ReceiverQuery<'_>,
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         budget.lookup(query.name.len() as u64)?;
         match self.module(query.module).values.get(query.name) {
             Some(definition) => self.function_candidates_in(
@@ -728,7 +753,7 @@ impl World {
         &self,
         query: ReceiverQuery<'_>,
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         let ReceiverQuery {
             module,
             name,
@@ -770,7 +795,7 @@ impl World {
         &self,
         query: ReceiverQuery<'_>,
         budget: &dyn Budget,
-    ) -> Result<UfcsCandidates> {
+    ) -> Result<UfcsCandidates, CompilerError> {
         let mut builtins = UfcsCandidates::new_in(budget)?;
         let builtins_result = (|| {
             budget.lookup(query.name.len() as u64)?;
@@ -812,7 +837,11 @@ impl World {
     }
 }
 
-fn contains<T: PartialEq>(budget: &dyn Budget, values: &[T], value: &T) -> Result<bool> {
+fn contains<T: PartialEq>(
+    budget: &dyn Budget,
+    values: &[T],
+    value: &T,
+) -> Result<bool, CompilerError> {
     for old in values {
         budget.work(1)?;
         if old == value {
@@ -827,7 +856,7 @@ fn push_scalar<T: FixedRetirement>(
     values: &mut Vec<T>,
     capacity: &mut u64,
     make: impl FnOnce() -> T,
-) -> Result<()> {
+) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     reserve_next(budget, values, capacity)?;
@@ -839,7 +868,7 @@ fn finish_error<T: Retirement, R>(
     budget: &dyn Budget,
     owner: T,
     error: CompilerError,
-) -> Result<R> {
+) -> Result<R, CompilerError> {
     Err(retire::reject_owner(budget, owner, error))
 }
 
@@ -848,7 +877,7 @@ fn push_transferred(
     values: &mut Vec<UfcsCandidates>,
     capacity: &mut u64,
     value: UfcsCandidates,
-) -> Result<()> {
+) -> Result<(), CompilerError> {
     let result = (|| {
         budget.work(1)?;
         let required = values
@@ -869,8 +898,8 @@ fn push_transferred(
 fn finish_with_candidates<T: Retirement>(
     budget: &dyn Budget,
     owner: T,
-    result: Result<UfcsCandidates>,
-) -> Result<UfcsCandidates> {
+    result: Result<UfcsCandidates, CompilerError>,
+) -> Result<UfcsCandidates, CompilerError> {
     match result {
         Ok(result) => {
             retire::finish(budget, owner, Ok(()))?;
@@ -883,8 +912,8 @@ fn finish_with_candidates<T: Retirement>(
 fn finish_key_with_ty(
     budget: &dyn Budget,
     key: Prepaid<u32>,
-    result: Result<PrepaidTy>,
-) -> Result<PrepaidTy> {
+    result: Result<PrepaidTy, CompilerError>,
+) -> Result<PrepaidTy, CompilerError> {
     match result {
         Ok(result) => {
             retire::finish(budget, key.into_inner(), Ok(()))?;
@@ -898,7 +927,7 @@ fn retain_candidates<T>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
     keep: impl Fn(&T) -> bool,
-) -> Result<()> {
+) -> Result<(), CompilerError> {
     let mut removed = 0u64;
     for value in values.iter() {
         budget.work(1)?;

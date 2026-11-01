@@ -12,8 +12,14 @@ use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{FnInfo, World, joined_text};
 
-type Scoped<'ty> = (bool, &'ty Ty);
-type Bindings<'scoped> = HashMap<(bool, u32), Scoped<'scoped>>;
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Side {
+    Left,
+    Right,
+}
+
+type Scoped<'ty> = (Side, &'ty Ty);
+type Bindings<'scoped> = HashMap<(Side, u32), Scoped<'scoped>>;
 
 impl World {
     pub fn check_overloads(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
@@ -48,8 +54,12 @@ impl World {
                     meter.work(1)?;
                     for earlier in &set[..position] {
                         meter.work(1)?;
-                        let (a, b) = (&self.fns[earlier.0 as usize], &self.fns[later.0 as usize]);
-                        self.check_overload_pair(meter, staged, a, b)?;
+                        self.check_overload_pair(
+                            meter,
+                            staged,
+                            &self.fns[earlier.0 as usize],
+                            &self.fns[later.0 as usize],
+                        )?;
                     }
                 }
             }
@@ -61,26 +71,28 @@ impl World {
         &self,
         meter: &M,
         staged: &mut M::DiagnosticStaging,
-        a: &FnInfo,
-        b: &FnInfo,
+        earlier: &FnInfo,
+        later: &FnInfo,
     ) -> Result<(), M::Error> {
-        // Two functions one block names alike are reported as a duplicate implementation.
-        if a.conformance.is_some() && a.conformance == b.conformance {
+        // Two functions one block names alike are reported as earlier duplicate implementation.
+        if earlier.conformance.is_some() && earlier.conformance == later.conformance {
             return Ok(());
         }
-        let clash = match (a.params.first(), b.params.first()) {
-            (Some(x), Some(y)) => overlaps_with(meter, &x.ty, &y.ty)?,
+        let clash = match (earlier.params.first(), later.params.first()) {
+            (Some(earlier_first), Some(later_first)) => {
+                overlaps_with(meter, &earlier_first.ty, &later_first.ty)?
+            }
             _ => true,
         };
         if !clash {
             return Ok(());
         }
-        let why = if a.params.is_empty() || b.params.is_empty() {
+        let why = if earlier.params.is_empty() || later.params.is_empty() {
             joined_text(
                 meter,
                 &[
                     "`",
-                    &b.name,
+                    &later.name,
                     "` is already defined, and takes no parameters",
                 ],
             )?
@@ -89,20 +101,20 @@ impl World {
                 meter,
                 &[
                     "`",
-                    &b.name,
-                    "` already takes a first parameter this one could also match",
+                    &later.name,
+                    "` already takes earlier first parameter this one could also match",
                 ],
             )?
         };
-        let other = self.overload_clash_note(meter, a, b)?;
+        let other = self.overload_clash_note(meter, earlier, later)?;
         meter.staged_diagnostic_with_fixit_and_label(
             staged,
             "duplicate-name",
-            b.name_span,
+            later.name_span,
             format_args!("{why}"),
-            format_args!("two functions share a name only when no single argument fits both"),
+            format_args!("two functions share earlier name only when no single argument fits both"),
             Applicability::MaybeIncorrect,
-            a.name_span,
+            earlier.name_span,
             format_args!("{other}"),
         )
     }
@@ -110,27 +122,29 @@ impl World {
     fn overload_clash_note<M: DeclarationPolicy>(
         &self,
         meter: &M,
-        a: &FnInfo,
-        b: &FnInfo,
+        earlier: &FnInfo,
+        later: &FnInfo,
     ) -> Result<String, M::Error> {
-        let (Some(x), Some(y)) = (a.params.first(), b.params.first()) else {
+        let (Some(earlier_first), Some(later_first)) =
+            (earlier.params.first(), later.params.first())
+        else {
             return materialize::text(
                 meter,
-                "this one: a name carries several functions only when a first parameter tells them apart",
+                "this one: earlier name carries several functions only when earlier first parameter tells them apart",
             );
         };
         let mine = meter.type_text(
-            &x.ty,
+            &earlier_first.ty,
             &crate::check::types::WithParams {
                 names: self,
-                params: &a.generic_names,
+                params: &earlier.generic_names,
             },
         )?;
         let theirs = meter.type_text(
-            &y.ty,
+            &later_first.ty,
             &crate::check::types::WithParams {
                 names: self,
-                params: &b.generic_names,
+                params: &later.generic_names,
             },
         )?;
         if meter.text_eq(&mine, &theirs)? {
@@ -151,11 +165,15 @@ impl World {
 }
 
 #[cfg(test)]
-pub(super) fn overlaps(a: &Ty, b: &Ty) -> bool {
-    ordinary(overlaps_with(&Ordinary, a, b))
+pub(super) fn overlaps(left: &Ty, right: &Ty) -> bool {
+    ordinary(overlaps_with(&Ordinary, left, right))
 }
 
-pub(super) fn overlaps_with<M: Producer>(meter: &M, a: &Ty, b: &Ty) -> Result<bool, M::Error> {
+pub(super) fn overlaps_with<M: Producer>(
+    meter: &M,
+    left: &Ty,
+    right: &Ty,
+) -> Result<bool, M::Error> {
     meter.nodes(2)?;
     meter.prepay_retirement(2)?;
     let mut bound = Bindings::new();
@@ -163,87 +181,83 @@ pub(super) fn overlaps_with<M: Producer>(meter: &M, a: &Ty, b: &Ty) -> Result<bo
     let mut pending = Vec::new();
     let mut pending_capacity = 0;
     meter.grow(&mut pending, &mut pending_capacity, 1)?;
-    pending.push(((true, a), (false, b)));
+    pending.push(((Side::Left, left), (Side::Right, right)));
     while !pending.is_empty() {
         meter.work(1)?;
         meter.poll()?;
-        let (a, b) = pending.pop().expect("a pending overlap pair");
-        let (sa, a) = settle(meter, a, &bound)?;
-        let (sb, b) = settle(meter, b, &bound)?;
-        match (a, b) {
-            (Ty::Param(i), Ty::Param(j)) if sa == sb && i == j => {}
-            (Ty::Param(i), _) => {
-                if occurs(meter, (sa, *i), (sb, b), &bound)? {
+        let (left, right) = pending.pop().expect("left pending overlap pair");
+        let (left_side, left) = settle(meter, left, &bound)?;
+        let (right_side, right) = settle(meter, right, &bound)?;
+        match (left, right) {
+            (Ty::Param(left_index), Ty::Param(right_index))
+                if left_side == right_side && left_index == right_index => {}
+            (Ty::Param(left_index), _) => {
+                if occurs(meter, (left_side, *left_index), (right_side, right), &bound)? {
                     meter.poll()?;
                     return Ok(false);
                 }
                 meter.grow_map(&mut bound, &mut bound_capacity, 1)?;
-                bound.insert((sa, *i), (sb, b));
+                bound.insert((left_side, *left_index), (right_side, right));
             }
-            (_, Ty::Param(j)) => {
-                if occurs(meter, (sb, *j), (sa, a), &bound)? {
+            (_, Ty::Param(right_index)) => {
+                if occurs(meter, (right_side, *right_index), (left_side, left), &bound)? {
                     meter.poll()?;
                     return Ok(false);
                 }
                 meter.grow_map(&mut bound, &mut bound_capacity, 1)?;
-                bound.insert((sb, *j), (sa, a));
+                bound.insert((right_side, *right_index), (left_side, left));
             }
             (Ty::Error, _) | (_, Ty::Error) => {}
-            (Ty::List(x), Ty::List(y))
-            | (Ty::Set(x), Ty::Set(y))
-            | (Ty::Deque(x), Ty::Deque(y))
-            | (Ty::Heap(x), Ty::Heap(y))
-            | (Ty::Task(x), Ty::Task(y))
-            | (Ty::Chan(x), Ty::Chan(y)) => {
+            (Ty::List(left_inner), Ty::List(right_inner))
+            | (Ty::Set(left_inner), Ty::Set(right_inner))
+            | (Ty::Deque(left_inner), Ty::Deque(right_inner))
+            | (Ty::Heap(left_inner), Ty::Heap(right_inner))
+            | (Ty::Task(left_inner), Ty::Task(right_inner))
+            | (Ty::Chan(left_inner), Ty::Chan(right_inner)) => {
                 meter.grow(&mut pending, &mut pending_capacity, 1)?;
-                pending.push(((sa, x), (sb, y)));
+                pending.push(((left_side, left_inner), (right_side, right_inner)));
             }
-            (Ty::Map(k1, v1), Ty::Map(k2, v2)) => {
+            (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
                 meter.grow(&mut pending, &mut pending_capacity, 2)?;
-                pending.push(((sa, v1), (sb, v2)));
-                pending.push(((sa, k1), (sb, k2)));
+                pending.push(((left_side, left_value), (right_side, right_value)));
+                pending.push(((left_side, left_key), (right_side, right_key)));
             }
-            (Ty::Tuple(x), Ty::Tuple(y)) if x.len() == y.len() => {
-                meter.grow(&mut pending, &mut pending_capacity, x.len())?;
-                pending.extend(
-                    x.iter()
-                        .zip(y)
-                        .rev()
-                        .map(|(left, right)| ((sa, left), (sb, right))),
-                );
-            }
-            (Ty::Fn(p1, r1, row1), Ty::Fn(p2, r2, row2))
-                if p1.len() == p2.len() && row1 == row2 =>
+            (Ty::Tuple(left_items), Ty::Tuple(right_items))
+                if left_items.len() == right_items.len() =>
             {
-                let additional = meter.add(p1.len(), 1)?;
+                meter.grow(&mut pending, &mut pending_capacity, left_items.len())?;
+                pending.extend(left_items.iter().zip(right_items).rev().map(
+                    |(left_item, right_item)| ((left_side, left_item), (right_side, right_item)),
+                ));
+            }
+            (
+                Ty::Fn(left_params, left_result, left_row),
+                Ty::Fn(right_params, right_result, right_row),
+            ) if left_params.len() == right_params.len() && left_row == right_row => {
+                let additional = meter.add(left_params.len(), 1)?;
                 meter.grow(&mut pending, &mut pending_capacity, additional)?;
-                pending.push(((sa, r1), (sb, r2)));
-                pending.extend(
-                    p1.iter()
-                        .zip(p2)
-                        .rev()
-                        .map(|(left, right)| ((sa, left), (sb, right))),
-                );
+                pending.push(((left_side, left_result), (right_side, right_result)));
+                pending.extend(left_params.iter().zip(right_params).rev().map(
+                    |(left_item, right_item)| ((left_side, left_item), (right_side, right_item)),
+                ));
             }
-            (Ty::Struct(i, x), Ty::Struct(j, y)) if i == j && x.len() == y.len() => {
-                meter.grow(&mut pending, &mut pending_capacity, x.len())?;
-                pending.extend(
-                    x.iter()
-                        .zip(y)
-                        .rev()
-                        .map(|(left, right)| ((sa, left), (sb, right))),
-                );
+            (Ty::Struct(left_id, left_items), Ty::Struct(right_id, right_items))
+                if left_id == right_id && left_items.len() == right_items.len() =>
+            {
+                meter.grow(&mut pending, &mut pending_capacity, left_items.len())?;
+                pending.extend(left_items.iter().zip(right_items).rev().map(
+                    |(left_item, right_item)| ((left_side, left_item), (right_side, right_item)),
+                ));
             }
-            (Ty::Enum(i, x), Ty::Enum(j, y)) if i == j && x.len() == y.len() => {
-                meter.grow(&mut pending, &mut pending_capacity, x.len())?;
-                pending.extend(
-                    x.iter()
-                        .zip(y)
-                        .rev()
-                        .map(|(left, right)| ((sa, left), (sb, right))),
-                );
+            (Ty::Enum(left_id, left_items), Ty::Enum(right_id, right_items))
+                if left_id == right_id && left_items.len() == right_items.len() =>
+            {
+                meter.grow(&mut pending, &mut pending_capacity, left_items.len())?;
+                pending.extend(left_items.iter().zip(right_items).rev().map(
+                    |(left_item, right_item)| ((left_side, left_item), (right_side, right_item)),
+                ));
             }
-            _ if a == b => {}
+            _ if left == right => {}
             _ => {
                 meter.poll()?;
                 return Ok(false);
@@ -271,7 +285,7 @@ fn settle<'scoped, M: Producer>(
 
 fn occurs<M: Producer>(
     meter: &M,
-    key: (bool, u32),
+    key: (Side, u32),
     ty: Scoped<'_>,
     bound: &Bindings<'_>,
 ) -> Result<bool, M::Error> {

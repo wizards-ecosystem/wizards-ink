@@ -78,7 +78,7 @@ struct SignaturePlan {
 }
 
 impl World {
-    pub(in crate::check) fn lower_signatures(
+    pub(in crate::check) fn lower_signatures_in(
         &mut self,
         budget: &dyn Budget,
         module_id: ModuleId,

@@ -1238,7 +1238,7 @@ fn check_signatures(
     let mut signature_checks = transaction::retire::admit(budget, 1, Vec::new)?;
     reserve_vec(budget, &mut signature_checks, &mut 0, modules.len())?;
     for ((_, module), (id, table, storage)) in modules.iter().zip(slots.each()) {
-        signature_checks.push(world.lower_signatures(
+        signature_checks.push(world.lower_signatures_in(
             budget,
             id,
             module,
