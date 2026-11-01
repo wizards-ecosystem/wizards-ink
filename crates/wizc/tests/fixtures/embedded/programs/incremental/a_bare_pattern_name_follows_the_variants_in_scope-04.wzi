@@ -1,0 +1,13 @@
+let Circle = 1
+
+enum Shape {
+    Circle(Int)
+}
+
+fn area(shape: Shape) -> Int {
+    match shape {
+        Circle(r) => r
+    }
+}
+
+fn main() {}

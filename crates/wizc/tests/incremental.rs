@@ -959,7 +959,18 @@ fn a_bare_pattern_name_follows_the_variants_in_scope() {
     let second = include_str!(
         "fixtures/embedded/programs/incremental/a_bare_pattern_name_follows_the_variants_in_scope-02.wzi"
     );
-    for (from, to, code) in [(first, second, "ambiguous-variant"), (second, first, "")] {
+    let third = include_str!(
+        "fixtures/embedded/programs/incremental/a_bare_pattern_name_follows_the_variants_in_scope-03.wzi"
+    );
+    let fourth = include_str!(
+        "fixtures/embedded/programs/incremental/a_bare_pattern_name_follows_the_variants_in_scope-04.wzi"
+    );
+    for (from, to, ambiguous) in [
+        (first, second, true),
+        (second, first, false),
+        (third, fourth, false),
+        (fourth, third, true),
+    ] {
         let mut session = fresh_session(from);
         session.edit("main.wzi", to).unwrap();
         let fresh = fresh_session(to);
@@ -974,7 +985,7 @@ fn a_bare_pattern_name_follows_the_variants_in_scope() {
                 .unwrap()
                 .iter()
                 .any(|diagnostic| diagnostic.diagnostic.code == "ambiguous-variant"),
-            !code.is_empty()
+            ambiguous
         );
     }
 }

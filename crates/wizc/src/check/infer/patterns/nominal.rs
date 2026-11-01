@@ -201,7 +201,7 @@ impl Patterns<'_, '_> {
         if (uppercase || args.is_some())
             && let Some(lookups) = self.checker.lookup_dependencies
         {
-            lookups.value(self.checker.budget, self.checker.module_id, &name.text)?;
+            lookups.pattern_name(self.checker.budget, self.checker.module_id, &name.text)?;
         }
         let variants = if uppercase {
             self.checker
