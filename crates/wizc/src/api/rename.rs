@@ -135,8 +135,7 @@ enum Identity {
     Effect(EffectId),
     /// An interface, by the module and name span of its declaration.
     Interface(usize, Span),
-    /// A requirement together with every function that implements it: one
-    /// name, so they are renamed together.
+    /// A requirement together with every function that implements it.
     Requirement(InterfaceId, u32),
 }
 
@@ -153,8 +152,7 @@ enum Role {
     ImplicitImport {
         segment: String,
     },
-    /// A written `as` binding, with the last path segment it would repeat
-    /// and that segment's span.
+    /// A written `as` binding, with the last path segment it would repeat and its span.
     Alias {
         segment: String,
         path: (u32, u32),
@@ -399,52 +397,13 @@ impl Session {
         let changed = (|| -> Result<WorkspaceChange, RenameError> {
             let mut changes = HashMap::new();
             let mut changes_capacity = 0;
-            for occurrence in &occurrences.values {
-                meter.work(1)?;
-                if !occurrence.declaration {
-                    continue;
-                }
-                meter.lookup(IDENTITY_KEY_BYTES)?;
-                if changes.contains_key(&occurrence.identity) {
-                    continue;
-                }
-                let Some((name, class)) = self.identity_name(meter, occurrence.identity)? else {
-                    continue;
-                };
-                if !is_canonical_in(meter, name, class)?
-                    && let Some(canonical) = canonicalize_in(meter, name, class)?
-                {
-                    insert_change(
-                        meter,
-                        &mut changes,
-                        &mut changes_capacity,
-                        occurrence.identity,
-                        canonical,
-                    )?;
-                }
-            }
-            for (index, module) in self.modules.iter().enumerate() {
-                meter.work(1)?;
-                if module.is_standard() {
-                    continue;
-                }
-                meter.work(u64_len(meter, module.path.len())?)?;
-                let Some(stem) = Path::new(&module.path).file_stem().and_then(|s| s.to_str())
-                else {
-                    continue;
-                };
-                if !is_canonical_in(meter, stem, NameClass::Snake)?
-                    && let Some(canonical) = canonicalize_in(meter, stem, NameClass::Snake)?
-                {
-                    insert_change(
-                        meter,
-                        &mut changes,
-                        &mut changes_capacity,
-                        Identity::Module(index),
-                        canonical,
-                    )?;
-                }
-            }
+            self.collect_canonical_declarations(
+                meter,
+                &occurrences.values,
+                &mut changes,
+                &mut changes_capacity,
+            )?;
+            self.collect_canonical_modules(meter, &mut changes, &mut changes_capacity)?;
             if changes.is_empty() {
                 admit_aggregate_owner(meter)?;
                 meter.poll()?;
@@ -491,7 +450,6 @@ impl Session {
         mut changes_capacity: u64,
     ) -> Result<WorkspaceChange, RenameError> {
         let meter = request.control();
-        let all = occurrences;
         if let Err(error) =
             follow_implicit_imports(meter, occurrences, &mut changes, &mut changes_capacity)
         {
@@ -502,370 +460,14 @@ impl Session {
         let mut ordered_changes = Vec::new();
         let mut ordered_changes_capacity = 0;
         let built = (|| -> Result<WorkspaceChange, RenameError> {
-            for (identity, new_name) in &changes {
-                push_slot(
-                    meter,
-                    &mut ordered_changes,
-                    &mut ordered_changes_capacity,
-                    (identity, new_name),
-                )?;
-            }
-            meter.sort(
-                u64_len(meter, ordered_changes.len())?,
-                u64_len(meter, ordered_changes.len())?
-                    .checked_mul(IDENTITY_KEY_BYTES)
-                    .ok_or_else(|| meter.overflow_error())?,
+            order_changes(
+                meter,
+                &changes,
+                &mut ordered_changes,
+                &mut ordered_changes_capacity,
             )?;
-            ordered_changes.sort_by_key(|(identity, _)| identity_key(**identity));
-            for &(identity, new_name) in &ordered_changes {
-                meter.work(1)?;
-                let (_, class) = self.identity_name(meter, *identity)?.ok_or_else(|| {
-                    failure(
-                        meter,
-                        "not-renamable",
-                        "the selected name has no writable declaration",
-                    )
-                })?;
-                let canonical = is_canonical_in(meter, new_name, class)?;
-                meter.work(
-                    u64_len(meter, new_name.len())?
-                        .checked_add(1)
-                        .ok_or_else(|| meter.overflow_error())?,
-                )?;
-                if !canonical || crate::syntax::token::keyword(new_name).is_some() {
-                    let message = format_owned_text(
-                        meter,
-                        format_args!(
-                            "`{new_name}` is not a canonical, unreserved name for this declaration"
-                        ),
-                    )?;
-                    return Err(failure_owned(meter, "invalid-rename", message));
-                }
-            }
-
-            let mut selected: HashMap<(usize, u32, u32), Bucket<&Occurrence>> = HashMap::new();
-            let mut selected_capacity = 0;
-            for occurrence in occurrences {
-                meter.work(1)?;
-                meter.lookup(IDENTITY_KEY_BYTES)?;
-                if changes.contains_key(&occurrence.identity) {
-                    let key = (
-                        occurrence.module,
-                        occurrence.span.start,
-                        occurrence.span.end,
-                    );
-                    ensure_bucket(
-                        meter,
-                        &mut selected,
-                        &mut selected_capacity,
-                        key,
-                        SPAN_KEY_BYTES,
-                    )?;
-                    meter.lookup(SPAN_KEY_BYTES)?;
-                    let bucket = selected
-                        .get_mut(&key)
-                        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                    push_slot(meter, &mut bucket.values, &mut bucket.capacity, occurrence)?;
-                }
-            }
-
-            let mut ordered_selected = Vec::new();
-            let mut ordered_selected_capacity = 0;
-            charge_collection_retirement_walk(meter, selected_capacity, selected.len())?;
-            for entry in selected {
-                push_slot(
-                    meter,
-                    &mut ordered_selected,
-                    &mut ordered_selected_capacity,
-                    entry,
-                )?;
-            }
-            meter.sort(
-                u64_len(meter, ordered_selected.len())?,
-                u64_len(meter, ordered_selected.len())?
-                    .checked_mul(SPAN_KEY_BYTES)
-                    .ok_or_else(|| meter.overflow_error())?,
-            )?;
-            ordered_selected.sort_by_key(|(key, _)| *key);
-            let mut ordered_selected =
-                SelectedBuckets::new(ordered_selected, ordered_selected_capacity);
-
-            let mut by_module: HashMap<usize, Bucket<TextEdit>> = HashMap::new();
-            let mut by_module_capacity = 0;
-            let edits_prepared = (|| -> Result<(), RenameError> {
-                while let Some(((module, start, end), occurrences)) =
-                    ordered_selected.next(meter)?
-                {
-                    meter.work(1)?;
-                    let prepared = (|| -> Result<(), RenameError> {
-                        if let Some((span, replacement)) = import_replacement(
-                            meter,
-                            &occurrences.values,
-                            all,
-                            &changes,
-                            Span::new(start, end),
-                        )? {
-                            ensure_bucket(
-                                meter,
-                                &mut by_module,
-                                &mut by_module_capacity,
-                                module,
-                                MODULE_KEY_BYTES,
-                            )?;
-                            meter.lookup(MODULE_KEY_BYTES)?;
-                            let bucket = by_module
-                                .get_mut(&module)
-                                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                            let edit = TextEdit { span, replacement };
-                            push_node(meter, &mut bucket.values, &mut bucket.capacity, edit)?;
-                            return Ok(());
-                        }
-                        let mut has_shorthand = false;
-                        for occurrence in &occurrences.values {
-                            meter.work(1)?;
-                            if occurrence.role != Role::Token {
-                                has_shorthand = true;
-                                break;
-                            }
-                        }
-                        let mut replacements = HashSet::new();
-                        let mut replacements_capacity = 0;
-                        let mut renamed_explicit = None;
-                        for occurrence in &occurrences.values {
-                            meter.work(1)?;
-                            let Role::ShorthandExplicit { .. } = &occurrence.role else {
-                                continue;
-                            };
-                            meter.lookup(IDENTITY_KEY_BYTES)?;
-                            renamed_explicit =
-                                changes.get(&occurrence.identity).map(String::as_str);
-                            break;
-                        }
-                        let mut renamed_field = None;
-                        for occurrence in &occurrences.values {
-                            meter.work(1)?;
-                            let Role::ShorthandField { .. } = &occurrence.role else {
-                                continue;
-                            };
-                            meter.lookup(IDENTITY_KEY_BYTES)?;
-                            renamed_field = changes.get(&occurrence.identity).map(String::as_str);
-                            break;
-                        }
-                        if let (Some(explicit), Some(field)) = (renamed_explicit, renamed_field) {
-                            let replacement =
-                                format_owned_text(meter, format_args!("{field}: {explicit}"))?;
-                            insert_replacement(
-                                meter,
-                                &mut replacements,
-                                &mut replacements_capacity,
-                                replacement,
-                            )?;
-                        }
-                        for occurrence in &occurrences.values {
-                            meter.work(1)?;
-                            if has_shorthand && occurrence.role == Role::Token {
-                                continue;
-                            }
-                            if renamed_explicit.is_some() && renamed_field.is_some() {
-                                continue;
-                            }
-                            meter.lookup(IDENTITY_KEY_BYTES)?;
-                            let new_name = changes
-                                .get(&occurrence.identity)
-                                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                            let replacement = match &occurrence.role {
-                                Role::Token | Role::Alias { .. } | Role::ImplicitImport { .. } => {
-                                    copy_owned_text(meter, new_name)?
-                                }
-                                Role::ShorthandExplicit { field } => {
-                                    format_owned_text(meter, format_args!("{field}: {new_name}"))?
-                                }
-                                Role::ShorthandField { explicit } => format_owned_text(
-                                    meter,
-                                    format_args!("{new_name}: {explicit}"),
-                                )?,
-                            };
-                            insert_replacement(
-                                meter,
-                                &mut replacements,
-                                &mut replacements_capacity,
-                                replacement,
-                            )?;
-                        }
-                        let replacement =
-                            take_replacement(meter, replacements, replacements_capacity)?;
-                        ensure_bucket(
-                            meter,
-                            &mut by_module,
-                            &mut by_module_capacity,
-                            module,
-                            MODULE_KEY_BYTES,
-                        )?;
-                        meter.lookup(MODULE_KEY_BYTES)?;
-                        let bucket = by_module
-                            .get_mut(&module)
-                            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                        let edit = TextEdit {
-                            span: Span::new(start, end),
-                            replacement,
-                        };
-                        push_node(meter, &mut bucket.values, &mut bucket.capacity, edit)?;
-                        Ok(())
-                    })();
-                    finish_owned(meter, occurrences, prepared, retire_selected_bucket)?;
-                }
-                Ok(())
-            })();
-            let edits_prepared = ordered_selected.finish(meter, edits_prepared);
-            if let Err(error) = edits_prepared {
-                return finish_owned(meter, by_module, Err(error), |meter, by_module| {
-                    retire_edit_bucket_map(meter, by_module, by_module_capacity)
-                });
-            }
-
-            let mut renames = Vec::new();
-            let mut renames_capacity = 0;
-            let renames_prepared = (|| -> Result<(), RenameError> {
-                for &(identity, new_name) in &ordered_changes {
-                    meter.work(1)?;
-                    let Identity::Module(index) = identity else {
-                        continue;
-                    };
-                    let old_file = &self.modules[*index].path;
-                    let file_name = format_owned_text(meter, format_args!("{new_name}.wzi"))?;
-                    let new = project::replace_file_name_with_request(
-                        request,
-                        Path::new(old_file),
-                        file_name.as_ref(),
-                    );
-                    let new = finish_owned(meter, file_name, new, |meter, file_name| {
-                        retire_text(meter, file_name)
-                    })?;
-                    let prepared = (|| -> Result<Option<FileRename>, RenameError> {
-                        let new_file = project::path_text_with_request(request, &new)?;
-                        if text_eq(meter, old_file, &new_file)? {
-                            retire_owned_text(meter, new_file)?;
-                            return Ok(None);
-                        }
-                        let same_destination = same_path(request, old_file, &new_file)?;
-                        let mut destination_exists = false;
-                        for (other, module) in self.modules.iter().enumerate() {
-                            meter.work(1)?;
-                            if other != *index && same_path(request, &module.path, &new_file)? {
-                                destination_exists = true;
-                                break;
-                            }
-                        }
-                        if !same_destination {
-                            meter.work(1)?;
-                            meter.poll()?;
-                            match std::fs::symlink_metadata(&new) {
-                                Ok(_) => destination_exists = true,
-                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                                Err(error) => {
-                                    let message = format_owned_text(
-                                        meter,
-                                        format_args!(
-                                            "cannot inspect rename destination {}: {error}",
-                                            new.display()
-                                        ),
-                                    )?;
-                                    let failure = failure_owned(
-                                        meter,
-                                        "rename-destination-unreadable",
-                                        message,
-                                    );
-                                    retire_owned_text(meter, new_file)?;
-                                    return Err(failure);
-                                }
-                            }
-                            meter.poll()?;
-                        }
-                        if destination_exists {
-                            let message = format_owned_text(
-                                meter,
-                                format_args!(
-                                    "cannot rename {} to {} because the destination exists",
-                                    old_file, new_file
-                                ),
-                            )?;
-                            let failure =
-                                failure_owned(meter, "rename-destination-exists", message);
-                            retire_owned_text(meter, new_file)?;
-                            return Err(failure);
-                        }
-                        Ok(Some(FileRename {
-                            old_file: copy_owned_text(meter, old_file)?,
-                            new_file,
-                            revision: self.revisions[*index],
-                        }))
-                    })();
-                    let prepared = finish_owned(meter, new, prepared, |meter, _| {
-                        project::charge_path_retirement_walk(request)?;
-                        meter.poll()
-                    })?;
-                    if let Some(rename) = prepared {
-                        push_node(meter, &mut renames, &mut renames_capacity, rename)?;
-                    }
-                }
-                Ok(())
-            })();
-            if let Err(error) = renames_prepared {
-                let result = finish_owned(meter, renames, Err(error), |meter, renames| {
-                    retire_file_renames(meter, renames, renames_capacity)
-                });
-                return finish_owned(meter, by_module, result, |meter, by_module| {
-                    retire_edit_bucket_map(meter, by_module, by_module_capacity)
-                });
-            }
-
-            if let Err(error) = self.validate_virtual(request, role, &by_module, &renames, &changes)
-            {
-                let result = finish_owned(meter, renames, Err(error), |meter, renames| {
-                    retire_file_renames(meter, renames, renames_capacity)
-                });
-                return finish_owned(meter, by_module, result, |meter, by_module| {
-                    retire_edit_bucket_map(meter, by_module, by_module_capacity)
-                });
-            }
-
-            let mut ordered = Vec::new();
-            let mut ordered_capacity = 0;
-            charge_collection_retirement_walk(meter, by_module_capacity, by_module.len())?;
-            for entry in by_module {
-                push_slot(meter, &mut ordered, &mut ordered_capacity, entry)?;
-            }
-            meter.sort(
-                u64_len(meter, ordered.len())?,
-                u64_len(meter, ordered.len())?
-                    .checked_mul(MODULE_KEY_BYTES)
-                    .ok_or_else(|| meter.overflow_error())?,
-            )?;
-            ordered.sort_by_key(|(module, _)| *module);
-            charge_collection_retirement_walk(meter, ordered_capacity, ordered.len())?;
-            let mut edits = Vec::new();
-            let mut edits_capacity = 0;
-            for (module, bucket) in ordered {
-                meter.work(1)?;
-                let value = WorkspaceEdits {
-                    file: copy_owned_text(meter, &self.modules[module].path)?,
-                    revision: self.revisions[module],
-                    edits: bucket.values,
-                };
-                push_node(meter, &mut edits, &mut edits_capacity, value)?;
-            }
-            let mut rename_key_bytes = 0u64;
-            for rename in &renames {
-                meter.work(1)?;
-                rename_key_bytes = rename_key_bytes
-                    .checked_add(u64_len(meter, rename.old_file.len())?)
-                    .ok_or_else(|| meter.overflow_error())?;
-            }
-            meter.sort(u64_len(meter, renames.len())?, rename_key_bytes)?;
-            renames.sort_by(|left, right| left.old_file.cmp(&right.old_file));
-            admit_aggregate_owner(meter)?;
-            meter.poll()?;
-            Ok(WorkspaceChange { edits, renames })
+            self.require_valid_new_names(meter, &ordered_changes)?;
+            self.build_change(request, role, occurrences, &changes, &ordered_changes)
         })();
         let built = finish_owned(meter, ordered_changes, built, |meter, ordered_changes| {
             retire_collection(
@@ -878,6 +480,286 @@ impl Session {
         finish_owned(meter, changes, built, |meter, changes| {
             retire_change_map(meter, changes, changes_capacity)
         })
+    }
+
+    fn collect_canonical_declarations(
+        &self,
+        budget: &dyn Budget,
+        occurrences: &[Occurrence],
+        changes: &mut HashMap<Identity, String>,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        for occurrence in occurrences {
+            budget.work(1)?;
+            if !occurrence.declaration {
+                continue;
+            }
+            budget.lookup(IDENTITY_KEY_BYTES)?;
+            if changes.contains_key(&occurrence.identity) {
+                continue;
+            }
+            let Some((name, class)) = self.identity_name(budget, occurrence.identity)? else {
+                continue;
+            };
+            insert_canonical(budget, changes, capacity, occurrence.identity, name, class)?;
+        }
+        Ok(())
+    }
+
+    fn collect_canonical_modules(
+        &self,
+        budget: &dyn Budget,
+        changes: &mut HashMap<Identity, String>,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        for (index, module) in self.modules.iter().enumerate() {
+            budget.work(1)?;
+            if module.is_standard() {
+                continue;
+            }
+            budget.work(u64_len(budget, module.path.len())?)?;
+            let Some(stem) = Path::new(&module.path)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+            else {
+                continue;
+            };
+            insert_canonical(
+                budget,
+                changes,
+                capacity,
+                Identity::Module(index),
+                stem,
+                NameClass::Snake,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn require_valid_new_names(
+        &self,
+        budget: &dyn Budget,
+        ordered_changes: &[(&Identity, &String)],
+    ) -> Result<(), RenameError> {
+        for &(identity, new_name) in ordered_changes {
+            budget.work(1)?;
+            let (_, class) = self.identity_name(budget, *identity)?.ok_or_else(|| {
+                failure(
+                    budget,
+                    "not-renamable",
+                    "the selected name has no writable declaration",
+                )
+            })?;
+            let canonical = is_canonical_in(budget, new_name, class)?;
+            budget.work(
+                u64_len(budget, new_name.len())?
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?,
+            )?;
+            if !canonical || crate::syntax::token::keyword(new_name).is_some() {
+                let message = format_owned_text(
+                    budget,
+                    format_args!(
+                        "`{new_name}` is not a canonical, unreserved name for this declaration"
+                    ),
+                )?;
+                return Err(failure_owned(budget, "invalid-rename", message));
+            }
+        }
+        Ok(())
+    }
+
+    fn build_change(
+        &self,
+        request: &CompilerRequest,
+        role: &AnalysisRole,
+        occurrences: &[Occurrence],
+        changes: &HashMap<Identity, String>,
+        ordered_changes: &[(&Identity, &String)],
+    ) -> Result<WorkspaceChange, RenameError> {
+        let meter = request.control();
+        let mut selected = select_occurrences(meter, occurrences, changes)?;
+        let mut by_module: HashMap<usize, Bucket<TextEdit>> = HashMap::new();
+        let mut by_module_capacity = 0;
+        let edits_prepared = prepare_edits(
+            meter,
+            &mut selected,
+            occurrences,
+            changes,
+            &mut by_module,
+            &mut by_module_capacity,
+        );
+        let edits_prepared = selected.finish(meter, edits_prepared);
+        if let Err(error) = edits_prepared {
+            return finish_owned(meter, by_module, Err(error), |meter, by_module| {
+                retire_edit_bucket_map(meter, by_module, by_module_capacity)
+            });
+        }
+
+        let mut renames = Vec::new();
+        let mut renames_capacity = 0;
+        let prepared = self
+            .prepare_file_renames(
+                request,
+                ordered_changes,
+                &mut renames,
+                &mut renames_capacity,
+            )
+            .and_then(|()| self.validate_virtual(request, role, &by_module, &renames, changes));
+        if let Err(error) = prepared {
+            let result = finish_owned(meter, renames, Err(error), |meter, renames| {
+                retire_file_renames(meter, renames, renames_capacity)
+            });
+            return finish_owned(meter, by_module, result, |meter, by_module| {
+                retire_edit_bucket_map(meter, by_module, by_module_capacity)
+            });
+        }
+        let edits = self.workspace_edits(meter, by_module, by_module_capacity)?;
+        sort_file_renames(meter, &mut renames)?;
+        admit_aggregate_owner(meter)?;
+        meter.poll()?;
+        Ok(WorkspaceChange { edits, renames })
+    }
+
+    fn prepare_file_renames(
+        &self,
+        request: &CompilerRequest,
+        ordered_changes: &[(&Identity, &String)],
+        renames: &mut Vec<FileRename>,
+        capacity: &mut u64,
+    ) -> Result<(), RenameError> {
+        let meter = request.control();
+        for &(identity, new_name) in ordered_changes {
+            meter.work(1)?;
+            let Identity::Module(index) = identity else {
+                continue;
+            };
+            if let Some(rename) = self.file_rename(request, *index, new_name)? {
+                push_node(meter, renames, capacity, rename)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn workspace_edits(
+        &self,
+        budget: &dyn Budget,
+        by_module: HashMap<usize, Bucket<TextEdit>>,
+        by_module_capacity: u64,
+    ) -> Result<Vec<WorkspaceEdits>, CompilerError> {
+        let mut ordered = Vec::new();
+        let mut ordered_capacity = 0;
+        charge_collection_retirement_walk(budget, by_module_capacity, by_module.len())?;
+        for entry in by_module {
+            push_slot(budget, &mut ordered, &mut ordered_capacity, entry)?;
+        }
+        budget.sort(
+            u64_len(budget, ordered.len())?,
+            u64_len(budget, ordered.len())?
+                .checked_mul(MODULE_KEY_BYTES)
+                .ok_or_else(|| budget.overflow_error())?,
+        )?;
+        ordered.sort_by_key(|(module, _)| *module);
+        charge_collection_retirement_walk(budget, ordered_capacity, ordered.len())?;
+        let mut edits = Vec::new();
+        let mut edits_capacity = 0;
+        for (module, bucket) in ordered {
+            budget.work(1)?;
+            let value = WorkspaceEdits {
+                file: copy_owned_text(budget, &self.modules[module].path)?,
+                revision: self.revisions[module],
+                edits: bucket.values,
+            };
+            push_node(budget, &mut edits, &mut edits_capacity, value)?;
+        }
+        Ok(edits)
+    }
+
+    fn file_rename(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+        new_name: &str,
+    ) -> Result<Option<FileRename>, RenameError> {
+        let meter = request.control();
+        let old_file = &self.modules[index].path;
+        let file_name = format_owned_text(meter, format_args!("{new_name}.wzi"))?;
+        let new = project::replace_file_name_with_request(
+            request,
+            Path::new(old_file),
+            file_name.as_ref(),
+        );
+        let new = finish_owned(meter, file_name, new, |meter, file_name| {
+            retire_text(meter, file_name)
+        })?;
+        let prepared = self.file_rename_to(request, index, &new);
+        finish_owned(meter, new, prepared, |meter, _| {
+            project::charge_path_retirement_walk(request)?;
+            meter.poll()
+        })
+    }
+
+    fn file_rename_to(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+        new: &Path,
+    ) -> Result<Option<FileRename>, RenameError> {
+        let meter = request.control();
+        let old_file = &self.modules[index].path;
+        let new_file = project::path_text_with_request(request, new)?;
+        if text_eq(meter, old_file, &new_file)? {
+            retire_owned_text(meter, new_file)?;
+            return Ok(None);
+        }
+        let same_destination = project::same_file_with_request(request, old_file, &new_file)?;
+        let mut destination_exists = false;
+        for (other, module) in self.modules.iter().enumerate() {
+            meter.work(1)?;
+            if other != index && project::same_file_with_request(request, &module.path, &new_file)?
+            {
+                destination_exists = true;
+                break;
+            }
+        }
+        if !same_destination {
+            meter.work(1)?;
+            meter.poll()?;
+            match std::fs::symlink_metadata(new) {
+                Ok(_) => destination_exists = true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    let message = format_owned_text(
+                        meter,
+                        format_args!(
+                            "cannot inspect rename destination {}: {error}",
+                            new.display()
+                        ),
+                    )?;
+                    let failure = failure_owned(meter, "rename-destination-unreadable", message);
+                    retire_owned_text(meter, new_file)?;
+                    return Err(failure);
+                }
+            }
+            meter.poll()?;
+        }
+        if destination_exists {
+            let message = format_owned_text(
+                meter,
+                format_args!(
+                    "cannot rename {} to {} because the destination exists",
+                    old_file, new_file
+                ),
+            )?;
+            let failure = failure_owned(meter, "rename-destination-exists", message);
+            retire_owned_text(meter, new_file)?;
+            return Err(failure);
+        }
+        Ok(Some(FileRename {
+            old_file: copy_owned_text(meter, old_file)?,
+            new_file,
+            revision: self.revisions[index],
+        }))
     }
 }
 
@@ -905,6 +787,41 @@ fn failure(budget: &dyn Budget, code: &'static str, message: &str) -> RenameErro
     }
 }
 
+fn insert_canonical(
+    budget: &dyn Budget,
+    changes: &mut HashMap<Identity, String>,
+    capacity: &mut u64,
+    identity: Identity,
+    name: &str,
+    class: NameClass,
+) -> Result<(), CompilerError> {
+    if !is_canonical_in(budget, name, class)?
+        && let Some(canonical) = canonicalize_in(budget, name, class)?
+    {
+        insert_change(budget, changes, capacity, identity, canonical)?;
+    }
+    Ok(())
+}
+
+fn order_changes<'changes>(
+    budget: &dyn Budget,
+    changes: &'changes HashMap<Identity, String>,
+    ordered: &mut Vec<(&'changes Identity, &'changes String)>,
+    capacity: &mut u64,
+) -> Result<(), CompilerError> {
+    for (identity, new_name) in changes {
+        push_slot(budget, ordered, capacity, (identity, new_name))?;
+    }
+    budget.sort(
+        u64_len(budget, ordered.len())?,
+        u64_len(budget, ordered.len())?
+            .checked_mul(IDENTITY_KEY_BYTES)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    ordered.sort_by_key(|(identity, _)| identity_key(**identity));
+    Ok(())
+}
+
 fn failure_owned(budget: &dyn Budget, code: &'static str, message: String) -> RenameError {
     match admit_aggregate_owner(budget) {
         Ok(()) => RenameError::Rejected(RenameFailure { code, message }),
@@ -912,8 +829,194 @@ fn failure_owned(budget: &dyn Budget, code: &'static str, message: String) -> Re
     }
 }
 
-fn same_path(request: &CompilerRequest, left: &str, right: &str) -> Result<bool, CompilerError> {
-    project::same_file_with_request(request, left, right)
+fn select_occurrences<'values>(
+    budget: &dyn Budget,
+    occurrences: &'values [Occurrence],
+    changes: &HashMap<Identity, String>,
+) -> Result<SelectedBuckets<'values>, CompilerError> {
+    let mut selected: HashMap<SelectedKey, Bucket<&Occurrence>> = HashMap::new();
+    let mut selected_capacity = 0;
+    for occurrence in occurrences {
+        budget.work(1)?;
+        budget.lookup(IDENTITY_KEY_BYTES)?;
+        if changes.contains_key(&occurrence.identity) {
+            let key = (
+                occurrence.module,
+                occurrence.span.start,
+                occurrence.span.end,
+            );
+            ensure_bucket(
+                budget,
+                &mut selected,
+                &mut selected_capacity,
+                key,
+                SPAN_KEY_BYTES,
+            )?;
+            budget.lookup(SPAN_KEY_BYTES)?;
+            let bucket = selected
+                .get_mut(&key)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            push_slot(budget, &mut bucket.values, &mut bucket.capacity, occurrence)?;
+        }
+    }
+
+    let mut ordered_selected = Vec::new();
+    let mut ordered_selected_capacity = 0;
+    charge_collection_retirement_walk(budget, selected_capacity, selected.len())?;
+    for entry in selected {
+        push_slot(
+            budget,
+            &mut ordered_selected,
+            &mut ordered_selected_capacity,
+            entry,
+        )?;
+    }
+    budget.sort(
+        u64_len(budget, ordered_selected.len())?,
+        u64_len(budget, ordered_selected.len())?
+            .checked_mul(SPAN_KEY_BYTES)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    ordered_selected.sort_by_key(|(key, _)| *key);
+    Ok(SelectedBuckets::new(
+        ordered_selected,
+        ordered_selected_capacity,
+    ))
+}
+
+fn prepare_edits(
+    budget: &dyn Budget,
+    selected: &mut SelectedBuckets<'_>,
+    all: &[Occurrence],
+    changes: &HashMap<Identity, String>,
+    by_module: &mut HashMap<usize, Bucket<TextEdit>>,
+    by_module_capacity: &mut u64,
+) -> Result<(), RenameError> {
+    while let Some(((module, start, end), bucket)) = selected.next(budget)? {
+        budget.work(1)?;
+        let prepared = (|| -> Result<(), RenameError> {
+            let token = Span::new(start, end);
+            let edit = match import_replacement(budget, &bucket.values, all, changes, token)? {
+                Some((span, replacement)) => TextEdit { span, replacement },
+                None => TextEdit {
+                    span: token,
+                    replacement: token_replacement(budget, &bucket.values, changes)?,
+                },
+            };
+            push_module_edit(budget, by_module, by_module_capacity, module, edit)?;
+            Ok(())
+        })();
+        finish_owned(budget, bucket, prepared, retire_selected_bucket)?;
+    }
+    Ok(())
+}
+
+fn sort_file_renames(budget: &dyn Budget, renames: &mut [FileRename]) -> Result<(), CompilerError> {
+    let mut rename_key_bytes = 0u64;
+    for rename in renames.iter() {
+        budget.work(1)?;
+        rename_key_bytes = rename_key_bytes
+            .checked_add(u64_len(budget, rename.old_file.len())?)
+            .ok_or_else(|| budget.overflow_error())?;
+    }
+    budget.sort(u64_len(budget, renames.len())?, rename_key_bytes)?;
+    renames.sort_by(|left, right| left.old_file.cmp(&right.old_file));
+    Ok(())
+}
+
+fn token_replacement(
+    budget: &dyn Budget,
+    occurrences: &[&Occurrence],
+    changes: &HashMap<Identity, String>,
+) -> Result<String, RenameError> {
+    let mut has_shorthand = false;
+    for occurrence in occurrences {
+        budget.work(1)?;
+        if occurrence.role != Role::Token {
+            has_shorthand = true;
+            break;
+        }
+    }
+    let mut replacements = HashSet::new();
+    let mut replacements_capacity = 0;
+    let renamed_explicit = renamed_shorthand(budget, occurrences, changes, |role| {
+        matches!(role, Role::ShorthandExplicit { .. })
+    })?;
+    let renamed_field = renamed_shorthand(budget, occurrences, changes, |role| {
+        matches!(role, Role::ShorthandField { .. })
+    })?;
+    if let (Some(explicit), Some(field)) = (renamed_explicit, renamed_field) {
+        let replacement = format_owned_text(budget, format_args!("{field}: {explicit}"))?;
+        insert_replacement(
+            budget,
+            &mut replacements,
+            &mut replacements_capacity,
+            replacement,
+        )?;
+    }
+    for occurrence in occurrences {
+        budget.work(1)?;
+        if has_shorthand && occurrence.role == Role::Token {
+            continue;
+        }
+        if renamed_explicit.is_some() && renamed_field.is_some() {
+            continue;
+        }
+        budget.lookup(IDENTITY_KEY_BYTES)?;
+        let new_name = changes
+            .get(&occurrence.identity)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let replacement = match &occurrence.role {
+            Role::Token | Role::Alias { .. } | Role::ImplicitImport { .. } => {
+                copy_owned_text(budget, new_name)?
+            }
+            Role::ShorthandExplicit { field } => {
+                format_owned_text(budget, format_args!("{field}: {new_name}"))?
+            }
+            Role::ShorthandField { explicit } => {
+                format_owned_text(budget, format_args!("{new_name}: {explicit}"))?
+            }
+        };
+        insert_replacement(
+            budget,
+            &mut replacements,
+            &mut replacements_capacity,
+            replacement,
+        )?;
+    }
+    take_replacement(budget, replacements, replacements_capacity)
+}
+
+fn push_module_edit(
+    budget: &dyn Budget,
+    by_module: &mut HashMap<usize, Bucket<TextEdit>>,
+    capacity: &mut u64,
+    module: usize,
+    edit: TextEdit,
+) -> Result<(), CompilerError> {
+    ensure_bucket(budget, by_module, capacity, module, MODULE_KEY_BYTES)?;
+    budget.lookup(MODULE_KEY_BYTES)?;
+    let bucket = by_module
+        .get_mut(&module)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    push_node(budget, &mut bucket.values, &mut bucket.capacity, edit)
+}
+
+fn renamed_shorthand<'changes>(
+    budget: &dyn Budget,
+    occurrences: &[&Occurrence],
+    changes: &'changes HashMap<Identity, String>,
+    is_side: impl Fn(&Role) -> bool,
+) -> Result<Option<&'changes str>, CompilerError> {
+    for occurrence in occurrences {
+        budget.work(1)?;
+        if !is_side(&occurrence.role) {
+            continue;
+        }
+        budget.lookup(IDENTITY_KEY_BYTES)?;
+        return Ok(changes.get(&occurrence.identity).map(String::as_str));
+    }
+    Ok(None)
 }
 
 fn module_index(

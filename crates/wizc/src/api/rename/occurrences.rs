@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 
 use crate::api::Session;
 use crate::ast::{self, ExprId, PatId, TypeId};
-use crate::check::types::{ConstId, EnumId, ModuleId, StructId};
+use crate::check::types::{ConstId, EnumId, InterfaceId, ModuleId, StructId};
 use crate::check::world::TypeDef;
-use crate::check::{ArgSource, CallTarget, NameRes, PatRes};
+use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, append_owned_text, copy_owned_text, finish_owned,
@@ -15,8 +15,8 @@ use crate::span::Span;
 use super::identities::{effect_lookup, identity_key, map_get, resolve_effect, type_identity};
 use super::retirement::{charge_collection_retirement_walk, push_node, push_slot, retire_role};
 use super::{
-    DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, Occurrence,
-    Occurrences, Role, SPAN_KEY_BYTES, module_index,
+    Bucket, DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES,
+    Occurrence, Occurrences, Role, SPAN_KEY_BYTES, module_index,
 };
 
 impl Session {
@@ -25,7 +25,7 @@ impl Session {
         budget: &dyn Budget,
     ) -> Result<Occurrences, CompilerError> {
         budget.work(1)?;
-        let mut out = Occurrences::default();
+        let mut occurrences = Occurrences::default();
         let declarations = DeclarationIndex::new(budget, &self.checked.world)?;
         let collected = (|| {
             for index in 0..self.modules.len() {
@@ -33,7 +33,7 @@ impl Session {
                 if self.modules[index].is_standard() {
                     continue;
                 }
-                self.collect_module_occurrences(budget, index, &declarations, &mut out)?;
+                self.collect_module_occurrences(budget, index, &declarations, &mut occurrences)?;
             }
             Ok::<(), CompilerError>(())
         })();
@@ -41,17 +41,17 @@ impl Session {
             declarations.retire(budget)
         })?;
         let mut key_bytes = 0u64;
-        for occurrence in &out.values {
+        for occurrence in &occurrences.values {
             budget.work(1)?;
             key_bytes = key_bytes
                 .checked_add(occurrence_key_bytes(budget, occurrence)?)
                 .ok_or_else(|| budget.overflow_error())?;
         }
-        budget.sort(u64_len(budget, out.values.len())?, key_bytes)?;
-        out.values.sort_by(occurrence_cmp);
-        budget.work(u64_len(budget, out.values.len())?)?;
+        budget.sort(u64_len(budget, occurrences.values.len())?, key_bytes)?;
+        occurrences.values.sort_by(occurrence_cmp);
+        budget.work(u64_len(budget, occurrences.values.len())?)?;
         let mut duplicates = 0usize;
-        for pair in out.values.windows(2) {
+        for pair in occurrences.values.windows(2) {
             if pair[0] == pair[1] {
                 duplicates = duplicates
                     .checked_add(1)
@@ -64,9 +64,9 @@ impl Session {
                 .checked_mul(COLLECTION_ELEMENT_RETIREMENT_WORK)
                 .ok_or_else(|| budget.overflow_error())?,
         )?;
-        out.values.dedup();
+        occurrences.values.dedup();
         budget.poll()?;
-        Ok(out)
+        Ok(occurrences)
     }
 
     fn collect_module_occurrences(
@@ -74,422 +74,225 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         declarations: &DeclarationIndex,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
-        let module_id = module_id(budget, index)?;
         let module = &self.modules[index].lowered.module;
-        let world = &self.checked.world;
         let tables = &self.checked.module_tables[index];
 
         for binding in &tables.bindings {
             budget.work(1)?;
-            push(
+            push_declaration(
                 budget,
-                out,
+                occurrences,
                 Identity::Binding(index, binding.decl),
                 index,
                 binding.decl,
-                Role::Token,
-                true,
             )?;
         }
 
-        // A bound or a conformance's interface names an interface, never a
-        // type, so the type walk below leaves these to `collect_interface`.
-        let mut interfaces = Vec::new();
-        let mut interfaces_capacity = 0;
+        // These name interfaces, never types, so the type walk leaves them to `collect_interface`.
+        let mut interfaces = Bucket::default();
         let collected = (|| -> Result<(), CompilerError> {
             for item in module.written_items() {
                 budget.work(1)?;
-                match item {
-                    ast::Item::Import(import) => {
-                        if let Some(binding) = import.bound_name()
-                            && let Some(last) = import.path.last()
-                        {
-                            let identity = Identity::ImportBinding(index, binding.span);
-                            let segment = copy_owned_text(budget, &last.text)?;
-                            let role = if import.binding.is_some() {
-                                Role::Alias {
-                                    segment,
-                                    path: (last.span.start, last.span.end),
-                                }
-                            } else {
-                                Role::ImplicitImport { segment }
-                            };
-                            push(budget, out, identity, index, binding.span, role, true)?;
-                            if let [module, _] = import.path.as_slice()
-                                && let Some(target) = self.project_module(budget, &module.text)?
-                            {
-                                push(
-                                    budget,
-                                    out,
-                                    Identity::Module(target),
-                                    index,
-                                    module.span,
-                                    Role::Token,
-                                    false,
-                                )?;
-                            }
-                            if let Some(definition) =
-                                self.imported_type(budget, index, &binding.text)?
-                                && let Some(segment) = import.path.last()
-                            {
-                                push(
-                                    budget,
-                                    out,
-                                    type_identity(definition),
-                                    index,
-                                    segment.span,
-                                    Role::Token,
-                                    false,
-                                )?;
-                            } else if let Some(target) =
-                                map_get(budget, &world.module(module_id).imports, &binding.text)?
-                                && let Some(target) =
-                                    module_index(budget, self.modules.len(), *target)?
-                                && let Some(segment) = import.path.last()
-                            {
-                                push(
-                                    budget,
-                                    out,
-                                    Identity::Module(target),
-                                    index,
-                                    segment.span,
-                                    Role::Token,
-                                    false,
-                                )?;
-                            } else if let Some(identity) =
-                                self.imported_interface(budget, import)?
-                                && let Some(segment) = import.path.last()
-                            {
-                                push(
-                                    budget,
-                                    out,
-                                    identity,
-                                    index,
-                                    segment.span,
-                                    Role::Token,
-                                    false,
-                                )?;
-                            }
-                        }
-                    }
-                    ast::Item::Struct(def) => {
-                        if let Some(id) = declarations.get(
-                            budget,
-                            DeclarationKind::Struct,
-                            module_id,
-                            def.name.span,
-                        )? {
-                            let id = StructId(id);
-                            push(
-                                budget,
-                                out,
-                                Identity::Struct(id),
-                                index,
-                                def.name.span,
-                                Role::Token,
-                                true,
-                            )?;
-                            for (field, declared) in def.fields.iter().enumerate() {
-                                budget.work(1)?;
-                                let field =
-                                    u32::try_from(field).map_err(|_| budget.overflow_error())?;
-                                push(
-                                    budget,
-                                    out,
-                                    Identity::Field(id, field),
-                                    index,
-                                    declared.name.span,
-                                    Role::Token,
-                                    true,
-                                )?;
-                            }
-                        }
-                        self.collect_generic_declarations(budget, index, &def.generics, out)?;
-                        self.collect_bounds(
-                            budget,
-                            index,
-                            &def.generics,
-                            out,
-                            (&mut interfaces, &mut interfaces_capacity),
-                        )?;
-                    }
-                    ast::Item::Enum(def) => {
-                        if let Some(id) = declarations.get(
-                            budget,
-                            DeclarationKind::Enum,
-                            module_id,
-                            def.name.span,
-                        )? {
-                            let id = EnumId(id);
-                            push(
-                                budget,
-                                out,
-                                Identity::Enum(id),
-                                index,
-                                def.name.span,
-                                Role::Token,
-                                true,
-                            )?;
-                            for (variant, declared) in def.variants.iter().enumerate() {
-                                budget.work(1)?;
-                                let variant =
-                                    u32::try_from(variant).map_err(|_| budget.overflow_error())?;
-                                push(
-                                    budget,
-                                    out,
-                                    Identity::Variant(id, variant),
-                                    index,
-                                    declared.name.span,
-                                    Role::Token,
-                                    true,
-                                )?;
-                                for (field, label) in declared.labels.iter().enumerate() {
-                                    budget.work(1)?;
-                                    let field = u32::try_from(field)
-                                        .map_err(|_| budget.overflow_error())?;
-                                    push(
-                                        budget,
-                                        out,
-                                        Identity::VariantField(id, variant, field),
-                                        index,
-                                        label.span,
-                                        Role::Token,
-                                        true,
-                                    )?;
-                                }
-                            }
-                        }
-                        self.collect_generic_declarations(budget, index, &def.generics, out)?;
-                        self.collect_bounds(
-                            budget,
-                            index,
-                            &def.generics,
-                            out,
-                            (&mut interfaces, &mut interfaces_capacity),
-                        )?;
-                    }
-                    ast::Item::Fn(def) => {
-                        budget.lookup(8)?;
-                        let id = world.fn_id(module_id, def.site);
-                        push(
-                            budget,
-                            out,
-                            self.function_identity(budget, id)?,
-                            index,
-                            def.name.span,
-                            Role::Token,
-                            true,
-                        )?;
-                        self.collect_generic_declarations(budget, index, &def.generics, out)?;
-                        self.collect_bounds(
-                            budget,
-                            index,
-                            &def.generics,
-                            out,
-                            (&mut interfaces, &mut interfaces_capacity),
-                        )?;
-                        if let Some(uses) = &def.uses {
-                            self.collect_uses(budget, index, uses, out)?;
-                        }
-                    }
-                    ast::Item::Const(def) => {
-                        if let Some(id) = declarations.get(
-                            budget,
-                            DeclarationKind::Constant,
-                            module_id,
-                            def.name.span,
-                        )? {
-                            let id = ConstId(id);
-                            push(
-                                budget,
-                                out,
-                                Identity::Constant(id),
-                                index,
-                                def.name.span,
-                                Role::Token,
-                                true,
-                            )?;
-                        }
-                    }
-                    ast::Item::Effect(def) => {
-                        self.collect_effect_paths(budget, index, &def.path, true, out)?;
-                    }
-                    ast::Item::Test(_) => {}
-                    ast::Item::Interface(def) => {
-                        if !def.name.text.is_empty() {
-                            push(
-                                budget,
-                                out,
-                                Identity::Interface(index, def.name.span),
-                                index,
-                                def.name.span,
-                                Role::Token,
-                                true,
-                            )?;
-                        }
-                        self.collect_generic_declarations(budget, index, &def.generics, out)?;
-                        self.collect_bounds(
-                            budget,
-                            index,
-                            &def.generics,
-                            out,
-                            (&mut interfaces, &mut interfaces_capacity),
-                        )?;
-                        let declared = self.declared_interface(budget, module_id, def)?;
-                        for requirement in &def.requirements {
-                            budget.work(1)?;
-                            if let Some(interface) = declared {
-                                let info = world.interface_info(interface);
-                                let mut found = None;
-                                for (position, registered) in info.requirements.iter().enumerate() {
-                                    budget.work(1)?;
-                                    if registered.span == requirement.span {
-                                        found = Some(position);
-                                        break;
-                                    }
-                                }
-                                if let Some(position) = found {
-                                    push(
-                                        budget,
-                                        out,
-                                        Identity::Requirement(
-                                            interface,
-                                            u32::try_from(position)
-                                                .map_err(|_| budget.overflow_error())?,
-                                        ),
-                                        index,
-                                        requirement.name.span,
-                                        Role::Token,
-                                        true,
-                                    )?;
-                                }
-                            }
-                            self.collect_generic_declarations(
-                                budget,
-                                index,
-                                &requirement.generics,
-                                out,
-                            )?;
-                            self.collect_bounds(
-                                budget,
-                                index,
-                                &requirement.generics,
-                                out,
-                                (&mut interfaces, &mut interfaces_capacity),
-                            )?;
-                            if let Some(uses) = &requirement.uses {
-                                self.collect_uses(budget, index, uses, out)?;
-                            }
-                        }
-                    }
-                    ast::Item::Conform(def) => {
-                        self.collect_type_path(budget, index, &def.target, out)?;
-                        self.collect_generic_declarations(budget, index, &def.generics, out)?;
-                        self.collect_bounds(
-                            budget,
-                            index,
-                            &def.generics,
-                            out,
-                            (&mut interfaces, &mut interfaces_capacity),
-                        )?;
-                        push_slot(
-                            budget,
-                            &mut interfaces,
-                            &mut interfaces_capacity,
-                            def.interface,
-                        )?;
-                        self.collect_interface(budget, index, def.interface, out)?;
-                    }
-                }
+                self.collect_item(
+                    budget,
+                    index,
+                    item,
+                    declarations,
+                    occurrences,
+                    &mut interfaces,
+                )?;
             }
-
-            if interfaces.len() > 1 {
+            if interfaces.values.len() > 1 {
                 budget.sort(
-                    u64_len(budget, interfaces.len())?,
-                    u64_len(budget, interfaces.len())?
+                    u64_len(budget, interfaces.values.len())?,
+                    u64_len(budget, interfaces.values.len())?
                         .checked_mul(4)
                         .ok_or_else(|| budget.overflow_error())?,
                 )?;
-                interfaces.sort_unstable_by_key(|id| id.0);
+                interfaces.values.sort_unstable_by_key(|id| id.0);
             }
-            // A derived codec is generated from its declaration, so it has no
-            // reference of its own to rename.
-            let mut next = 0;
-            for ty in 0..module.types.len() {
-                budget.work(1)?;
-                let ty = TypeId(u32::try_from(ty).map_err(|_| budget.overflow_error())?);
-                if interfaces.get(next) == Some(&ty) {
-                    next += 1;
-                    continue;
-                }
-                if module.is_derived_span(module.ty(ty).span) {
-                    continue;
-                }
-                self.collect_type(budget, index, ty, out)?;
-            }
-            for pat in 0..module.pats.len() {
-                budget.work(1)?;
-                let pat = PatId(u32::try_from(pat).map_err(|_| budget.overflow_error())?);
-                if module.is_derived_span(module.pat(pat).span) {
-                    continue;
-                }
-                self.collect_pattern(budget, index, pat, out)?;
-            }
-            for expr in 0..module.exprs.len() {
-                budget.work(1)?;
-                let expr = ExprId(u32::try_from(expr).map_err(|_| budget.overflow_error())?);
-                if module.is_derived_span(module.expr(expr).span) {
-                    continue;
-                }
-                self.collect_expr(budget, index, expr, out)?;
-            }
-            budget.poll()
+            self.collect_module_references(budget, index, &interfaces.values, occurrences)
         })();
         finish_owned(budget, interfaces, collected, |budget, interfaces| {
-            charge_collection_retirement_walk(budget, interfaces_capacity, interfaces.len())
+            charge_collection_retirement_walk(budget, interfaces.capacity, interfaces.values.len())
         })
     }
 
-    fn collect_generic_declarations(
+    fn collect_item(
         &self,
         budget: &dyn Budget,
         index: usize,
-        generics: &[ast::GenericParam],
-        out: &mut Occurrences,
+        item: &ast::Item,
+        declarations: &DeclarationIndex,
+        occurrences: &mut Occurrences,
+        interfaces: &mut Bucket<TypeId>,
     ) -> Result<(), CompilerError> {
-        for generic in generics {
+        match item {
+            ast::Item::Import(import) => self.collect_import(budget, index, import, occurrences),
+            ast::Item::Struct(def) => {
+                collect_struct_declaration(budget, index, def, declarations, occurrences)?;
+                self.collect_generics(budget, index, &def.generics, occurrences, interfaces)
+            }
+            ast::Item::Enum(def) => {
+                collect_enum_declaration(budget, index, def, declarations, occurrences)?;
+                self.collect_generics(budget, index, &def.generics, occurrences, interfaces)
+            }
+            ast::Item::Fn(def) => {
+                budget.lookup(8)?;
+                let id = self
+                    .checked
+                    .world
+                    .fn_id(module_id(budget, index)?, def.site);
+                push_declaration(
+                    budget,
+                    occurrences,
+                    self.function_identity(budget, id)?,
+                    index,
+                    def.name.span,
+                )?;
+                self.collect_generics(budget, index, &def.generics, occurrences, interfaces)?;
+                if let Some(uses) = &def.uses {
+                    self.collect_uses(budget, index, uses, occurrences)?;
+                }
+                Ok(())
+            }
+            ast::Item::Const(def) => {
+                if let Some(id) = declarations.get(
+                    budget,
+                    DeclarationKind::Constant,
+                    module_id(budget, index)?,
+                    def.name.span,
+                )? {
+                    push_declaration(
+                        budget,
+                        occurrences,
+                        Identity::Constant(ConstId(id)),
+                        index,
+                        def.name.span,
+                    )?;
+                }
+                Ok(())
+            }
+            ast::Item::Effect(def) => {
+                self.collect_effect_paths(budget, index, &def.path, true, occurrences)
+            }
+            ast::Item::Test(_) => Ok(()),
+            ast::Item::Interface(def) => {
+                self.collect_interface_declaration(budget, index, def, occurrences, interfaces)
+            }
+            ast::Item::Conform(def) => {
+                self.collect_type_path(budget, index, &def.target, occurrences)?;
+                self.collect_generics(budget, index, &def.generics, occurrences, interfaces)?;
+                push_slot(
+                    budget,
+                    &mut interfaces.values,
+                    &mut interfaces.capacity,
+                    def.interface,
+                )?;
+                self.collect_interface(budget, index, def.interface, occurrences)
+            }
+        }
+    }
+
+    fn collect_module_references(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        interfaces: &[TypeId],
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        // A derived codec is generated from its declaration and has no reference of its own.
+        let mut next = 0;
+        for ty in 0..module.types.len() {
             budget.work(1)?;
-            push(
-                budget,
-                out,
-                Identity::Generic(index, generic.name.span),
-                index,
-                generic.name.span,
-                Role::Token,
-                true,
-            )?;
+            let ty = TypeId(u32::try_from(ty).map_err(|_| budget.overflow_error())?);
+            if interfaces.get(next) == Some(&ty) {
+                next += 1;
+                continue;
+            }
+            if module.is_derived_span(module.ty(ty).span) {
+                continue;
+            }
+            self.collect_type(budget, index, ty, occurrences)?;
+        }
+        for pat in 0..module.pats.len() {
+            budget.work(1)?;
+            let pat = PatId(u32::try_from(pat).map_err(|_| budget.overflow_error())?);
+            if module.is_derived_span(module.pat(pat).span) {
+                continue;
+            }
+            self.collect_pattern(budget, index, pat, occurrences)?;
+        }
+        for expr in 0..module.exprs.len() {
+            budget.work(1)?;
+            let expr = ExprId(u32::try_from(expr).map_err(|_| budget.overflow_error())?);
+            if module.is_derived_span(module.expr(expr).span) {
+                continue;
+            }
+            self.collect_expr(budget, index, expr, occurrences)?;
         }
         budget.poll()
     }
 
-    fn collect_bounds(
+    fn collect_import(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        import: &ast::Import,
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let (Some(binding), Some(last)) = (import.bound_name(), import.path.last()) else {
+            return Ok(());
+        };
+        let identity = Identity::ImportBinding(index, binding.span);
+        let segment = copy_owned_text(budget, &last.text)?;
+        let role = if import.binding.is_some() {
+            Role::Alias {
+                segment,
+                path: (last.span.start, last.span.end),
+            }
+        } else {
+            Role::ImplicitImport { segment }
+        };
+        push(
+            budget,
+            occurrences,
+            identity,
+            index,
+            binding.span,
+            role,
+            true,
+        )?;
+        if let [module, _] = import.path.as_slice()
+            && let Some(target) = self.project_module(budget, &module.text)?
+        {
+            push_reference(
+                budget,
+                occurrences,
+                Identity::Module(target),
+                index,
+                module.span,
+            )?;
+        }
+        if let Some(identity) = self.imported_item_identity(budget, index, import, &binding.text)? {
+            push_reference(budget, occurrences, identity, index, last.span)?;
+        }
+        Ok(())
+    }
+
+    fn collect_generics(
         &self,
         budget: &dyn Budget,
         index: usize,
         generics: &[ast::GenericParam],
-        out: &mut Occurrences,
-        (interfaces, capacity): (&mut Vec<TypeId>, &mut u64),
+        occurrences: &mut Occurrences,
+        interfaces: &mut Bucket<TypeId>,
     ) -> Result<(), CompilerError> {
-        for generic in generics {
-            for bound in &generic.bounds {
-                budget.work(1)?;
-                push_slot(budget, interfaces, capacity, *bound)?;
-                self.collect_interface(budget, index, *bound, out)?;
-            }
-        }
-        budget.poll()
+        self.collect_generic_declarations(budget, index, generics, occurrences)?;
+        self.collect_bounds(budget, index, generics, occurrences, interfaces)
     }
 
     fn collect_uses(
@@ -497,11 +300,11 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         uses: &ast::UsesClause,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         for effect in &uses.effects {
             budget.work(1)?;
-            self.collect_effect_paths(budget, index, &effect.segments, false, out)?;
+            self.collect_effect_paths(budget, index, &effect.segments, false, occurrences)?;
         }
         budget.poll()
     }
@@ -512,7 +315,7 @@ impl Session {
         index: usize,
         segments: &[ast::Name],
         declaration: bool,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = module_id(budget, index)?;
         if !declaration
@@ -520,7 +323,7 @@ impl Session {
             && let Some(target) = self.import_target(budget, index, &first.text)?
         {
             if let Some(identity) = self.import_identity(budget, index, &first.text)? {
-                push(budget, out, identity, index, first.span, Role::Token, false)?;
+                push_reference(budget, occurrences, identity, index, first.span)?;
             }
             let standard = target.0 < crate::check::world::STD_MODULES as u32;
             let mut relative = String::new();
@@ -550,14 +353,12 @@ impl Session {
                         effect_lookup(budget, &self.checked.world.effects, Some(target), &relative)?
                     };
                     if let Some(id) = id {
-                        push(
+                        push_reference(
                             budget,
-                            out,
+                            occurrences,
                             Identity::Effect(id),
                             index,
                             segments[end - 1].span,
-                            Role::Token,
-                            false,
                         )?;
                     }
                 }
@@ -591,7 +392,7 @@ impl Session {
                 if let Some(id) = id {
                     push(
                         budget,
-                        out,
+                        occurrences,
                         Identity::Effect(id),
                         index,
                         segment.span,
@@ -607,38 +408,83 @@ impl Session {
         })
     }
 
-    /// A type path, which a conformance's target is too.
+    fn collect_interface_declaration(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        def: &ast::InterfaceDef,
+        occurrences: &mut Occurrences,
+        interfaces: &mut Bucket<TypeId>,
+    ) -> Result<(), CompilerError> {
+        if !def.name.text.is_empty() {
+            push_declaration(
+                budget,
+                occurrences,
+                Identity::Interface(index, def.name.span),
+                index,
+                def.name.span,
+            )?;
+        }
+        self.collect_generics(budget, index, &def.generics, occurrences, interfaces)?;
+        let declared = self.declared_interface(budget, module_id(budget, index)?, def)?;
+        for requirement in &def.requirements {
+            budget.work(1)?;
+            if let Some(interface) = declared
+                && let Some(position) = self.requirement_position(budget, interface, requirement)?
+            {
+                push_declaration(
+                    budget,
+                    occurrences,
+                    Identity::Requirement(interface, position),
+                    index,
+                    requirement.name.span,
+                )?;
+            }
+            self.collect_generics(
+                budget,
+                index,
+                &requirement.generics,
+                occurrences,
+                interfaces,
+            )?;
+            if let Some(uses) = &requirement.uses {
+                self.collect_uses(budget, index, uses, occurrences)?;
+            }
+        }
+        Ok(())
+    }
+
     fn collect_type_path(
         &self,
         budget: &dyn Budget,
         index: usize,
         segments: &[ast::Name],
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         match segments {
             [name] => {
                 if let Some(generic) =
                     self.generic_identity(budget, index, &name.text, name.span.start)?
                 {
-                    push(budget, out, generic, index, name.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, generic, index, name.span)?;
                 } else if let Some(identity) =
                     self.imported_type_identity(budget, index, &name.text)?
                 {
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, identity, index, name.span)?;
                 } else if let Some(identity) =
                     self.local_type_identity(budget, index, &name.text)?
                 {
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, identity, index, name.span)?;
                 }
             }
             [binding, name] => {
                 if let Some(import) = self.import_identity(budget, index, &binding.text)? {
-                    push(budget, out, import, index, binding.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, import, index, binding.span)?;
                     if let Some(target) = self.import_target(budget, index, &binding.text)?
                         && let Some(identity) =
                             self.module_type_identity(budget, target, &name.text)?
                     {
-                        push(budget, out, identity, index, name.span, Role::Token, false)?;
+                        push_reference(budget, occurrences, identity, index, name.span)?;
                     }
                 }
             }
@@ -647,15 +493,13 @@ impl Session {
         budget.poll()
     }
 
-    /// A bound or a conformance's interface. A derived trait is not an
-    /// interface even where an interface of that name is declared, because the
-    /// checker reads it as the trait.
+    /// A derived trait is no interface even where one has its name: the checker reads the trait.
     fn collect_interface(
         &self,
         budget: &dyn Budget,
         index: usize,
         id: TypeId,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         budget.work(1)?;
         let module = &self.modules[index].lowered.module;
@@ -665,21 +509,21 @@ impl Session {
         match segments.as_slice() {
             [name] if crate::check::traits::Trait::parse(&name.text).is_none() => {
                 if let Some(identity) = self.local_interface(budget, index, &name.text)? {
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, identity, index, name.span)?;
                 } else if let Some(identity) =
                     self.imported_interface_binding(budget, index, &name.text)?
                 {
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, identity, index, name.span)?;
                 }
             }
             [binding, name] => {
                 if let Some(import) = self.import_identity(budget, index, &binding.text)? {
-                    push(budget, out, import, index, binding.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, import, index, binding.span)?;
                     if let Some(target) = self.import_target(budget, index, &binding.text)?
                         && let Some(target) = module_index(budget, self.modules.len(), target)?
                         && let Some(identity) = self.local_interface(budget, target, &name.text)?
                     {
-                        push(budget, out, identity, index, name.span, Role::Token, false)?;
+                        push_reference(budget, occurrences, identity, index, name.span)?;
                     }
                 }
             }
@@ -693,7 +537,7 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         id: TypeId,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         budget.work(1)?;
         let module = &self.modules[index].lowered.module;
@@ -702,11 +546,11 @@ impl Session {
                 uses: Some(uses), ..
             } = &module.ty(id).kind
             {
-                self.collect_uses(budget, index, uses, out)?;
+                self.collect_uses(budget, index, uses, occurrences)?;
             }
             return budget.poll();
         };
-        self.collect_type_path(budget, index, segments, out)
+        self.collect_type_path(budget, index, segments, occurrences)
     }
 
     fn collect_pattern(
@@ -714,7 +558,7 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         id: PatId,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
         let tables = &self.checked.module_tables[index];
@@ -732,129 +576,32 @@ impl Session {
                     && let Some(identity) =
                         self.binding_identity(budget, index, &name.text, name.span.start)?
                 {
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
+                    push_reference(budget, occurrences, identity, index, name.span)?;
                 }
             }
             PatRes::Variant {
                 enm,
                 variant,
                 fields,
-            } => {
-                let labels = self.checked.world.enum_info(*enm).variant_labels(*variant);
-                if let Some(args) = args
-                    && !labels.is_empty()
-                {
-                    self.collect_pattern_fields(
-                        budget,
-                        index,
-                        (args, fields),
-                        |field| {
-                            labels.get(field as usize).map(|label| {
-                                (
-                                    Identity::VariantField(*enm, *variant, field),
-                                    label.as_str(),
-                                )
-                            })
-                        },
-                        out,
-                    )?;
-                }
-                if segments.len() == 3
-                    && let Some(identity) =
-                        self.import_identity(budget, index, &segments[0].text)?
-                {
-                    push(
-                        budget,
-                        out,
-                        identity,
-                        index,
-                        segments[0].span,
-                        Role::Token,
-                        false,
-                    )?;
-                }
-                if segments.len() > 1 {
-                    let qualifier = &segments[segments.len() - 2];
-                    let identity = if segments.len() == 2 {
-                        self.imported_type_identity_for(
-                            budget,
-                            index,
-                            &qualifier.text,
-                            TypeDef::Enum(*enm),
-                        )?
-                        .unwrap_or(Identity::Enum(*enm))
-                    } else {
-                        Identity::Enum(*enm)
-                    };
-                    push(
-                        budget,
-                        out,
-                        identity,
-                        index,
-                        qualifier.span,
-                        Role::Token,
-                        false,
-                    )?;
-                }
-                if let Some(name) = segments.last() {
-                    push(
-                        budget,
-                        out,
-                        Identity::Variant(*enm, *variant),
-                        index,
-                        name.span,
-                        Role::Token,
-                        false,
-                    )?;
-                }
-            }
+            } => self.collect_variant_pattern(
+                budget,
+                index,
+                (segments, args.as_ref()),
+                (*enm, *variant),
+                fields,
+                occurrences,
+            )?,
             PatRes::Struct {
                 id: structure,
                 fields,
-            } => {
-                if let Some(name) = segments.last() {
-                    if segments.len() == 2
-                        && let Some(identity) =
-                            self.import_identity(budget, index, &segments[0].text)?
-                    {
-                        push(
-                            budget,
-                            out,
-                            identity,
-                            index,
-                            segments[0].span,
-                            Role::Token,
-                            false,
-                        )?;
-                    }
-                    let identity = if segments.len() == 1 {
-                        self.imported_type_identity_for(
-                            budget,
-                            index,
-                            &name.text,
-                            TypeDef::Struct(*structure),
-                        )?
-                        .unwrap_or(Identity::Struct(*structure))
-                    } else {
-                        Identity::Struct(*structure)
-                    };
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
-                }
-                if let Some(args) = args {
-                    let names = &self.checked.world.struct_info(*structure).fields;
-                    self.collect_pattern_fields(
-                        budget,
-                        index,
-                        (args, fields),
-                        |field| {
-                            names.get(field as usize).map(|(name, _)| {
-                                (Identity::Field(*structure, field), name.as_str())
-                            })
-                        },
-                        out,
-                    )?;
-                }
-            }
+            } => self.collect_struct_pattern(
+                budget,
+                index,
+                (segments, args.as_ref()),
+                *structure,
+                fields,
+                occurrences,
+            )?,
         }
         budget.poll()
     }
@@ -864,20 +611,317 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         id: ExprId,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
         let tables = &self.checked.module_tables[index];
         budget.work(1)?;
         let expr = module.expr(id);
         budget.lookup(4)?;
-        if let Some(resolution) = tables.name_res.get(&id).copied()
-            && let Some(mut identity) =
-                self.name_identity(budget, index, resolution, expr.span.start)?
+        if let Some(resolution) = tables.name_res.get(&id).copied() {
+            self.collect_name_resolution(budget, index, expr, resolution, occurrences)?;
+        }
+        match &expr.kind {
+            ast::ExprKind::Field { base, name, .. } => {
+                self.collect_field_access(budget, index, id, *base, name.span, occurrences)?;
+            }
+            ast::ExprKind::MethodCall {
+                base, name, args, ..
+            } => {
+                budget.lookup(4)?;
+                if let Some(call) = tables.call_res.get(&id) {
+                    self.collect_method_target(
+                        budget,
+                        index,
+                        call,
+                        (*base, name.span, args),
+                        occurrences,
+                    )?;
+                }
+                self.collect_field_access(budget, index, id, *base, name.span, occurrences)?;
+            }
+            ast::ExprKind::Call { callee, args, .. } => {
+                budget.lookup(4)?;
+                if let Some(call) = tables.call_res.get(&id) {
+                    self.collect_call_target(budget, index, call, *callee, args, occurrences)?;
+                }
+            }
+            _ => {}
+        }
+        budget.poll()
+    }
+
+    fn imported_item_identity(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        import: &ast::Import,
+        binding: &str,
+    ) -> Result<Option<Identity>, CompilerError> {
+        if let Some(definition) = self.imported_type(budget, index, binding)? {
+            return Ok(Some(type_identity(definition)));
+        }
+        let imports = &self.checked.world.module(module_id(budget, index)?).imports;
+        if let Some(target) = map_get(budget, imports, binding)?
+            && let Some(target) = module_index(budget, self.modules.len(), *target)?
         {
-            let span = terminal_name_span(expr).unwrap_or(expr.span);
-            if let (NameRes::StructCtor(structure), ast::ExprKind::Name(name)) =
-                (resolution, &expr.kind)
+            return Ok(Some(Identity::Module(target)));
+        }
+        self.imported_interface(budget, import)
+    }
+
+    fn collect_generic_declarations(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        generics: &[ast::GenericParam],
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        for generic in generics {
+            budget.work(1)?;
+            push_declaration(
+                budget,
+                occurrences,
+                Identity::Generic(index, generic.name.span),
+                index,
+                generic.name.span,
+            )?;
+        }
+        budget.poll()
+    }
+
+    fn collect_bounds(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        generics: &[ast::GenericParam],
+        occurrences: &mut Occurrences,
+        interfaces: &mut Bucket<TypeId>,
+    ) -> Result<(), CompilerError> {
+        for generic in generics {
+            for bound in &generic.bounds {
+                budget.work(1)?;
+                push_slot(
+                    budget,
+                    &mut interfaces.values,
+                    &mut interfaces.capacity,
+                    *bound,
+                )?;
+                self.collect_interface(budget, index, *bound, occurrences)?;
+            }
+        }
+        budget.poll()
+    }
+
+    fn requirement_position(
+        &self,
+        budget: &dyn Budget,
+        interface: InterfaceId,
+        requirement: &ast::Requirement,
+    ) -> Result<Option<u32>, CompilerError> {
+        let info = self.checked.world.interface_info(interface);
+        for (position, registered) in info.requirements.iter().enumerate() {
+            budget.work(1)?;
+            if registered.span == requirement.span {
+                return u32::try_from(position)
+                    .map(Some)
+                    .map_err(|_| budget.overflow_error());
+            }
+        }
+        Ok(None)
+    }
+
+    fn collect_variant_pattern(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        (segments, args): (&[ast::Name], Option<&ast::PatArgs>),
+        (enm, variant): (EnumId, u32),
+        fields: &[(u32, PatId)],
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let labels = self.checked.world.enum_info(enm).variant_labels(variant);
+        if let Some(args) = args
+            && !labels.is_empty()
+        {
+            self.collect_pattern_fields(
+                budget,
+                index,
+                (args, fields),
+                |field| {
+                    labels
+                        .get(field as usize)
+                        .map(|label| (Identity::VariantField(enm, variant, field), label.as_str()))
+                },
+                occurrences,
+            )?;
+        }
+        if segments.len() == 3
+            && let Some(identity) = self.import_identity(budget, index, &segments[0].text)?
+        {
+            push_reference(budget, occurrences, identity, index, segments[0].span)?;
+        }
+        if segments.len() > 1 {
+            let qualifier = &segments[segments.len() - 2];
+            let identity = if segments.len() == 2 {
+                self.imported_type_identity_for(budget, index, &qualifier.text, TypeDef::Enum(enm))?
+                    .unwrap_or(Identity::Enum(enm))
+            } else {
+                Identity::Enum(enm)
+            };
+            push_reference(budget, occurrences, identity, index, qualifier.span)?;
+        }
+        if let Some(name) = segments.last() {
+            push_reference(
+                budget,
+                occurrences,
+                Identity::Variant(enm, variant),
+                index,
+                name.span,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn collect_struct_pattern(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        (segments, args): (&[ast::Name], Option<&ast::PatArgs>),
+        structure: StructId,
+        fields: &[(u32, PatId)],
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        if let Some(name) = segments.last() {
+            if segments.len() == 2
+                && let Some(identity) = self.import_identity(budget, index, &segments[0].text)?
+            {
+                push_reference(budget, occurrences, identity, index, segments[0].span)?;
+            }
+            let identity = if segments.len() == 1 {
+                self.imported_type_identity_for(
+                    budget,
+                    index,
+                    &name.text,
+                    TypeDef::Struct(structure),
+                )?
+                .unwrap_or(Identity::Struct(structure))
+            } else {
+                Identity::Struct(structure)
+            };
+            push_reference(budget, occurrences, identity, index, name.span)?;
+        }
+        if let Some(args) = args {
+            let names = &self.checked.world.struct_info(structure).fields;
+            self.collect_pattern_fields(
+                budget,
+                index,
+                (args, fields),
+                |field| {
+                    names
+                        .get(field as usize)
+                        .map(|(name, _)| (Identity::Field(structure, field), name.as_str()))
+                },
+                occurrences,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn collect_name_resolution(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        expr: &ast::Expr,
+        resolution: NameRes,
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        let Some(mut identity) = self.name_identity(budget, index, resolution, expr.span.start)?
+        else {
+            return Ok(());
+        };
+        let span = terminal_name_span(expr).unwrap_or(expr.span);
+        if let (NameRes::StructCtor(structure), ast::ExprKind::Name(name)) =
+            (resolution, &expr.kind)
+            && let Some(import) =
+                self.imported_type_identity_for(budget, index, name, TypeDef::Struct(structure))?
+        {
+            identity = import;
+        }
+        push_reference(budget, occurrences, identity, index, span)?;
+        if let NameRes::Variant(enm, _) = resolution
+            && let Some(span) = enum_qualifier_span(module, expr)
+        {
+            let bare = enum_qualifier_is_bare(module, expr);
+            self.collect_enum_qualifier(budget, index, enm, span, bare, occurrences)?;
+        }
+        Ok(())
+    }
+
+    fn collect_field_access(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        id: ExprId,
+        base: ExprId,
+        name: Span,
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        budget.lookup(4)?;
+        if let Some(field) = self.checked.module_tables[index]
+            .field_res
+            .get(&id)
+            .copied()
+            && let Some(structure) = self.receiver_struct(budget, index, base)?
+        {
+            push_reference(
+                budget,
+                occurrences,
+                Identity::Field(structure, field),
+                index,
+                name,
+            )?;
+        }
+        self.collect_import_base(budget, index, base, occurrences)
+    }
+
+    fn collect_method_target(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        call: &CallRes,
+        (base, name, args): (ExprId, Span, &[ast::Arg]),
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        if let Some(identity) = self.target_identity(budget, call.target)? {
+            push_reference(budget, occurrences, identity, index, name)?;
+        }
+        if let CallTarget::Variant(enm, _) = call.target
+            && let Some(span) = terminal_name_span(module.expr(base))
+        {
+            let bare = matches!(module.expr(base).kind, ast::ExprKind::Name(_));
+            self.collect_enum_qualifier(budget, index, enm, span, bare, occurrences)?;
+        }
+        self.collect_call_arguments(budget, index, call.target, &call.args, args, occurrences)
+    }
+
+    fn collect_call_target(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        call: &CallRes,
+        callee: ExprId,
+        args: &[ast::Arg],
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        let callee = module.expr(callee);
+        if let Some(mut identity) = self.target_identity(budget, call.target)? {
+            let span = terminal_name_span(callee).unwrap_or(callee.span);
+            if let (CallTarget::StructCtor(structure), ast::ExprKind::Name(name)) =
+                (call.target, &callee.kind)
                 && let Some(import) = self.imported_type_identity_for(
                     budget,
                     index,
@@ -887,126 +931,15 @@ impl Session {
             {
                 identity = import;
             }
-            push(budget, out, identity, index, span, Role::Token, false)?;
-            if let NameRes::Variant(enm, _) = resolution
-                && let Some(span) = enum_qualifier_span(module, expr)
-            {
-                let identity = if enum_qualifier_is_bare(module, expr) {
-                    self.imported_type_identity_for(
-                        budget,
-                        index,
-                        span.text(&self.modules[index].source),
-                        TypeDef::Enum(enm),
-                    )?
-                    .unwrap_or(Identity::Enum(enm))
-                } else {
-                    Identity::Enum(enm)
-                };
-                push(budget, out, identity, index, span, Role::Token, false)?;
-            }
+            push_reference(budget, occurrences, identity, index, span)?;
         }
-        match &expr.kind {
-            ast::ExprKind::Field { base, name, .. } => {
-                budget.lookup(4)?;
-                if let Some(field) = tables.field_res.get(&id).copied()
-                    && let Some(structure) = self.receiver_struct(budget, index, *base)?
-                {
-                    push(
-                        budget,
-                        out,
-                        Identity::Field(structure, field),
-                        index,
-                        name.span,
-                        Role::Token,
-                        false,
-                    )?;
-                }
-                self.collect_import_base(budget, index, *base, out)?;
-            }
-            ast::ExprKind::MethodCall {
-                base, name, args, ..
-            } => {
-                budget.lookup(4)?;
-                if let Some(call) = tables.call_res.get(&id) {
-                    if let Some(identity) = self.target_identity(budget, call.target)? {
-                        push(budget, out, identity, index, name.span, Role::Token, false)?;
-                    }
-                    if let CallTarget::Variant(enm, _) = call.target
-                        && let Some(span) = terminal_name_span(module.expr(*base))
-                    {
-                        let identity = if matches!(module.expr(*base).kind, ast::ExprKind::Name(_))
-                        {
-                            self.imported_type_identity_for(
-                                budget,
-                                index,
-                                span.text(&self.modules[index].source),
-                                TypeDef::Enum(enm),
-                            )?
-                            .unwrap_or(Identity::Enum(enm))
-                        } else {
-                            Identity::Enum(enm)
-                        };
-                        push(budget, out, identity, index, span, Role::Token, false)?;
-                    }
-                    self.collect_call_arguments(budget, index, call.target, &call.args, args, out)?;
-                }
-                budget.lookup(4)?;
-                if let Some(field) = tables.field_res.get(&id).copied()
-                    && let Some(structure) = self.receiver_struct(budget, index, *base)?
-                {
-                    push(
-                        budget,
-                        out,
-                        Identity::Field(structure, field),
-                        index,
-                        name.span,
-                        Role::Token,
-                        false,
-                    )?;
-                }
-                self.collect_import_base(budget, index, *base, out)?;
-            }
-            ast::ExprKind::Call { callee, args, .. } => {
-                budget.lookup(4)?;
-                if let Some(call) = tables.call_res.get(&id) {
-                    let callee = module.expr(*callee);
-                    if let Some(mut identity) = self.target_identity(budget, call.target)? {
-                        let span = terminal_name_span(callee).unwrap_or(callee.span);
-                        if let (CallTarget::StructCtor(structure), ast::ExprKind::Name(name)) =
-                            (call.target, &callee.kind)
-                            && let Some(import) = self.imported_type_identity_for(
-                                budget,
-                                index,
-                                name,
-                                TypeDef::Struct(structure),
-                            )?
-                        {
-                            identity = import;
-                        }
-                        push(budget, out, identity, index, span, Role::Token, false)?;
-                    }
-                    if let CallTarget::Variant(enm, _) = call.target
-                        && let Some(span) = enum_qualifier_span(module, callee)
-                    {
-                        let identity = if enum_qualifier_is_bare(module, callee) {
-                            self.imported_type_identity_for(
-                                budget,
-                                index,
-                                span.text(&self.modules[index].source),
-                                TypeDef::Enum(enm),
-                            )?
-                            .unwrap_or(Identity::Enum(enm))
-                        } else {
-                            Identity::Enum(enm)
-                        };
-                        push(budget, out, identity, index, span, Role::Token, false)?;
-                    }
-                    self.collect_call_arguments(budget, index, call.target, &call.args, args, out)?;
-                }
-            }
-            _ => {}
+        if let CallTarget::Variant(enm, _) = call.target
+            && let Some(span) = enum_qualifier_span(module, callee)
+        {
+            let bare = enum_qualifier_is_bare(module, callee);
+            self.collect_enum_qualifier(budget, index, enm, span, bare, occurrences)?;
         }
-        budget.poll()
+        self.collect_call_arguments(budget, index, call.target, &call.args, args, occurrences)
     }
 
     /// `declared` names a destructured field's identity and declared name.
@@ -1016,7 +949,7 @@ impl Session {
         index: usize,
         (args, fields): (&ast::PatArgs, &[(u32, PatId)]),
         declared: impl Fn(u32) -> Option<(Identity, &'declared str)>,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
         for (field, pattern) in fields {
@@ -1037,7 +970,7 @@ impl Session {
                 return Err(budget.stop_error(CompilerError::Invalidated));
             };
             if let Some(label) = &argument.label {
-                push(budget, out, identity, index, label.span, Role::Token, false)?;
+                push_reference(budget, occurrences, identity, index, label.span)?;
             } else if let ast::PatKind::Path {
                 segments,
                 args: None,
@@ -1047,31 +980,40 @@ impl Session {
                 let binding = self
                     .binding_identity(budget, index, &explicit.text, explicit.span.start)?
                     .unwrap_or(Identity::Binding(index, explicit.span));
-                push(
+                collect_shorthand(
                     budget,
-                    out,
-                    binding,
+                    occurrences,
                     index,
                     explicit.span,
-                    Role::ShorthandExplicit {
-                        field: copy_owned_text(budget, field_name)?,
-                    },
-                    false,
-                )?;
-                push(
-                    budget,
-                    out,
-                    identity,
-                    index,
-                    explicit.span,
-                    Role::ShorthandField {
-                        explicit: copy_owned_text(budget, &explicit.text)?,
-                    },
-                    false,
+                    (binding, &explicit.text),
+                    (identity, field_name),
                 )?;
             }
         }
         budget.poll()
+    }
+
+    fn collect_enum_qualifier(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        enm: EnumId,
+        span: Span,
+        bare: bool,
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let identity = if bare {
+            self.imported_type_identity_for(
+                budget,
+                index,
+                span.text(&self.modules[index].source),
+                TypeDef::Enum(enm),
+            )?
+            .unwrap_or(Identity::Enum(enm))
+        } else {
+            Identity::Enum(enm)
+        };
+        push_reference(budget, occurrences, identity, index, span)
     }
 
     fn collect_import_base(
@@ -1079,7 +1021,7 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         base: ExprId,
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
         budget.work(1)?;
@@ -1094,15 +1036,7 @@ impl Session {
             return budget.poll();
         }
         if let Some(identity) = self.import_identity(budget, index, name)? {
-            push(
-                budget,
-                out,
-                identity,
-                index,
-                module.expr(base).span,
-                Role::Token,
-                false,
-            )?;
+            push_reference(budget, occurrences, identity, index, module.expr(base).span)?;
         }
         budget.poll()
     }
@@ -1114,7 +1048,7 @@ impl Session {
         target: CallTarget,
         sources: &[ArgSource],
         args: &[ast::Arg],
-        out: &mut Occurrences,
+        occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         for (parameter, source) in sources.iter().enumerate() {
             budget.work(1)?;
@@ -1133,7 +1067,7 @@ impl Session {
                         && let Some(identity) =
                             self.parameter_identity(budget, function, parameter)?
                     {
-                        push(budget, out, identity, index, label.span, Role::Token, false)?;
+                        push_reference(budget, occurrences, identity, index, label.span)?;
                     }
                 }
                 CallTarget::StructCtor(_)
@@ -1164,15 +1098,7 @@ impl Session {
                         _ => unreachable!("matched a constructor"),
                     };
                     if let Some(label) = &argument.label {
-                        push(
-                            budget,
-                            out,
-                            field_identity,
-                            index,
-                            label.span,
-                            Role::Token,
-                            false,
-                        )?;
+                        push_reference(budget, occurrences, field_identity, index, label.span)?;
                     } else if let ast::ExprKind::Name(explicit) =
                         &self.modules[index].lowered.module.expr(argument.value).kind
                     {
@@ -1185,27 +1111,13 @@ impl Session {
                             && let Some(identity) =
                                 self.name_identity(budget, index, resolution, span.start)?
                         {
-                            push(
+                            collect_shorthand(
                                 budget,
-                                out,
-                                identity,
+                                occurrences,
                                 index,
                                 span,
-                                Role::ShorthandExplicit {
-                                    field: copy_owned_text(budget, field_name)?,
-                                },
-                                false,
-                            )?;
-                            push(
-                                budget,
-                                out,
-                                field_identity,
-                                index,
-                                span,
-                                Role::ShorthandField {
-                                    explicit: copy_owned_text(budget, explicit)?,
-                                },
-                                false,
+                                (identity, explicit),
+                                (field_identity, field_name),
                             )?;
                         }
                     }
@@ -1217,27 +1129,9 @@ impl Session {
     }
 }
 
-/// Keeps the narrowest enclosing scope first and the one around it second.
-pub(super) fn nest<'scopes>(
-    scopes: &mut [Option<(Span, &'scopes [ast::GenericParam])>; 2],
-    scope: (Span, &'scopes [ast::GenericParam]),
-) {
-    match scopes[0] {
-        Some((inner, _)) if inner.len() <= scope.0.len() => {
-            if scopes[1].is_none_or(|(outer, _)| scope.0.len() < outer.len()) {
-                scopes[1] = Some(scope);
-            }
-        }
-        _ => {
-            scopes[1] = scopes[0];
-            scopes[0] = Some(scope);
-        }
-    }
-}
-
 pub(super) fn push(
     budget: &dyn Budget,
-    out: &mut Occurrences,
+    occurrences: &mut Occurrences,
     identity: Identity,
     module: usize,
     span: Span,
@@ -1246,8 +1140,8 @@ pub(super) fn push(
 ) -> Result<(), CompilerError> {
     push_node(
         budget,
-        &mut out.values,
-        &mut out.capacity,
+        &mut occurrences.values,
+        &mut occurrences.capacity,
         Occurrence {
             identity,
             module,
@@ -1304,6 +1198,139 @@ fn occurrence_cmp(left: &Occurrence, right: &Occurrence) -> Ordering {
         .then_with(|| left.declaration.cmp(&right.declaration))
 }
 
+fn push_declaration(
+    budget: &dyn Budget,
+    occurrences: &mut Occurrences,
+    identity: Identity,
+    module: usize,
+    span: Span,
+) -> Result<(), CompilerError> {
+    push(
+        budget,
+        occurrences,
+        identity,
+        module,
+        span,
+        Role::Token,
+        true,
+    )
+}
+
+fn collect_struct_declaration(
+    budget: &dyn Budget,
+    index: usize,
+    def: &ast::StructDef,
+    declarations: &DeclarationIndex,
+    occurrences: &mut Occurrences,
+) -> Result<(), CompilerError> {
+    let Some(id) = declarations.get(
+        budget,
+        DeclarationKind::Struct,
+        module_id(budget, index)?,
+        def.name.span,
+    )?
+    else {
+        return Ok(());
+    };
+    let id = StructId(id);
+    push(
+        budget,
+        occurrences,
+        Identity::Struct(id),
+        index,
+        def.name.span,
+        Role::Token,
+        true,
+    )?;
+    for (field, declared) in def.fields.iter().enumerate() {
+        budget.work(1)?;
+        let field = u32::try_from(field).map_err(|_| budget.overflow_error())?;
+        push(
+            budget,
+            occurrences,
+            Identity::Field(id, field),
+            index,
+            declared.name.span,
+            Role::Token,
+            true,
+        )?;
+    }
+    Ok(())
+}
+
+fn collect_enum_declaration(
+    budget: &dyn Budget,
+    index: usize,
+    def: &ast::EnumDef,
+    declarations: &DeclarationIndex,
+    occurrences: &mut Occurrences,
+) -> Result<(), CompilerError> {
+    let Some(id) = declarations.get(
+        budget,
+        DeclarationKind::Enum,
+        module_id(budget, index)?,
+        def.name.span,
+    )?
+    else {
+        return Ok(());
+    };
+    let id = EnumId(id);
+    push(
+        budget,
+        occurrences,
+        Identity::Enum(id),
+        index,
+        def.name.span,
+        Role::Token,
+        true,
+    )?;
+    for (variant, declared) in def.variants.iter().enumerate() {
+        budget.work(1)?;
+        let variant = u32::try_from(variant).map_err(|_| budget.overflow_error())?;
+        push(
+            budget,
+            occurrences,
+            Identity::Variant(id, variant),
+            index,
+            declared.name.span,
+            Role::Token,
+            true,
+        )?;
+        for (field, label) in declared.labels.iter().enumerate() {
+            budget.work(1)?;
+            let field = u32::try_from(field).map_err(|_| budget.overflow_error())?;
+            push(
+                budget,
+                occurrences,
+                Identity::VariantField(id, variant, field),
+                index,
+                label.span,
+                Role::Token,
+                true,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn push_reference(
+    budget: &dyn Budget,
+    occurrences: &mut Occurrences,
+    identity: Identity,
+    module: usize,
+    span: Span,
+) -> Result<(), CompilerError> {
+    push(
+        budget,
+        occurrences,
+        identity,
+        module,
+        span,
+        Role::Token,
+        false,
+    )
+}
+
 fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {
     match &expr.kind {
         ast::ExprKind::Name(_) => Some(expr.span),
@@ -1328,4 +1355,36 @@ fn enum_qualifier_is_bare(module: &ast::Module, expr: &ast::Expr) -> bool {
         _ => return false,
     };
     matches!(module.expr(base).kind, ast::ExprKind::Name(_))
+}
+
+fn collect_shorthand(
+    budget: &dyn Budget,
+    occurrences: &mut Occurrences,
+    index: usize,
+    span: Span,
+    (explicit, explicit_text): (Identity, &str),
+    (field, field_name): (Identity, &str),
+) -> Result<(), CompilerError> {
+    push(
+        budget,
+        occurrences,
+        explicit,
+        index,
+        span,
+        Role::ShorthandExplicit {
+            field: copy_owned_text(budget, field_name)?,
+        },
+        false,
+    )?;
+    push(
+        budget,
+        occurrences,
+        field,
+        index,
+        span,
+        Role::ShorthandField {
+            explicit: copy_owned_text(budget, explicit_text)?,
+        },
+        false,
+    )
 }

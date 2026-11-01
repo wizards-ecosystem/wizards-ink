@@ -42,9 +42,7 @@ pub(super) fn apply_edits(
     Ok(Some(output))
 }
 
-/// The edit for an import's binding, when it is not the plain replacement:
-/// a bare import gains `as` only when its binding and path part ways, and an
-/// alias renamed to the segment it repeats is removed.
+/// A bare import gains `as` when its binding and path part ways; an alias renamed to its segment goes.
 pub(super) fn import_replacement(
     budget: &dyn Budget,
     bucket: &[&Occurrence],

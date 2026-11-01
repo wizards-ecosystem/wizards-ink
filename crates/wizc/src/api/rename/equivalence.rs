@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::path::Path;
 
-use crate::api::Session;
+use crate::api::{ProgramView, Session};
 use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
 use crate::check::types::Ty;
@@ -20,8 +20,10 @@ use super::edits::apply_edits;
 use super::retirement::{charge_collection_retirement_walk, push_slot};
 use super::{
     Bucket, FileRename, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, RenameError, failure,
-    failure_owned, same_path,
+    failure_owned,
 };
+
+const SEMANTIC_KEY_BYTES: u64 = 4;
 
 #[derive(Default)]
 struct ErrorCounts {
@@ -52,79 +54,6 @@ impl SemanticKey for u32 {
 }
 
 impl Session {
-    #[cfg(test)]
-    pub(super) fn collect_virtual_modules(
-        &self,
-        request: &CompilerRequest,
-        edits: &HashMap<usize, Bucket<TextEdit>>,
-        renames: &[FileRename],
-        changes: &HashMap<Identity, String>,
-        mut analyze: impl FnMut(
-            &project::ModuleData,
-            &str,
-            &str,
-            String,
-        ) -> Result<project::ModuleData, CompilerError>,
-    ) -> Result<Vec<project::ModuleData>, RenameError> {
-        project::admit_module_data_collection_owner(request)?;
-        let meter = request.control();
-        let mut modules = Vec::new();
-        let mut modules_capacity = 0;
-        let collected = (|| -> Result<(), RenameError> {
-            crate::compiler_control::materialize::reserve_vec(
-                meter,
-                &mut modules,
-                &mut modules_capacity,
-                self.modules.len(),
-            )?;
-            for (index, module) in self.modules.iter().enumerate() {
-                meter.work(1)?;
-                meter.lookup(MODULE_KEY_BYTES)?;
-                let source = match edits.get(&index) {
-                    Some(edits) => {
-                        apply_edits(meter, &module.source, &edits.values)?.ok_or_else(|| {
-                            failure(meter, "overlapping-renames", "the workspace edits overlap")
-                        })?
-                    }
-                    None => crate::api::copy_temporary_text(meter, &module.source)?,
-                };
-                meter.lookup(IDENTITY_KEY_BYTES)?;
-                let name = copy_owned_text(
-                    meter,
-                    changes
-                        .get(&Identity::Module(index))
-                        .map_or(module.name.as_str(), String::as_str),
-                )?;
-                let mut path = module.path.as_str();
-                for rename in renames {
-                    meter.work(1)?;
-                    if same_path(request, &rename.old_file, &module.path)? {
-                        path = &rename.new_file;
-                        break;
-                    }
-                }
-                project::admit_module_data_owner(request)?;
-                let analyzed = analyze(module, &name, path, source);
-                let analyzed = finish_owned(meter, name, analyzed, |meter, name| {
-                    retire_text(meter, name)
-                })?;
-                crate::compiler_control::materialize::push_prepared(
-                    meter,
-                    &mut modules,
-                    &mut modules_capacity,
-                    analyzed,
-                )?;
-            }
-            Ok(())
-        })();
-        if let Err(error) = collected {
-            return finish_owned(meter, modules, Err(error), |_, modules| {
-                project::charge_module_data_collection_retirement_walk(request, modules)
-            });
-        }
-        Ok(modules)
-    }
-
     pub(super) fn validate_virtual(
         &self,
         request: &CompilerRequest,
@@ -135,157 +64,123 @@ impl Session {
     ) -> Result<(), RenameError> {
         let meter = request.control();
         meter.nodes(1)?;
-        {
-            let mut inputs = Vec::new();
-            let mut capacity = 0;
-            let collected = (|| -> Result<(), RenameError> {
-                for (index, module) in self.modules.iter().enumerate() {
-                    meter.lookup(MODULE_KEY_BYTES)?;
-                    meter.lookup(IDENTITY_KEY_BYTES)?;
-                    let name = changes
-                        .get(&Identity::Module(index))
-                        .map_or(module.name.as_str(), String::as_str);
-                    let mut path = module.path.as_str();
-                    for rename in renames {
-                        meter.work(1)?;
-                        if same_path(request, &rename.old_file, &module.path)? {
-                            path = &rename.new_file;
-                            break;
-                        }
-                    }
-                    let source_edits = edits.get(&index);
-                    let input = if source_edits.is_none()
-                        && text_eq(meter, name, &module.name)?
-                        && text_eq(meter, path, &module.path)?
-                    {
-                        None
-                    } else {
-                        let source = match source_edits {
-                            Some(edits) => apply_edits(meter, &module.source, &edits.values)?
-                                .ok_or_else(|| {
-                                    failure(
-                                        meter,
-                                        "overlapping-renames",
-                                        "the workspace edits overlap",
-                                    )
-                                })?,
-                            None => copy_owned_text(meter, &module.source)?,
-                        };
-                        Some((
-                            copy_owned_text(meter, name)?,
-                            copy_owned_text(meter, path)?,
-                            source,
-                        ))
-                    };
-                    push_slot(meter, &mut inputs, &mut capacity, input)?;
+        let mut inputs = Vec::new();
+        let mut capacity = 0;
+        let collected = self.collect_virtual_inputs(
+            request,
+            edits,
+            renames,
+            changes,
+            &mut inputs,
+            &mut capacity,
+        );
+        let validated = (|| -> Result<(), RenameError> {
+            collected?;
+            let entry = virtual_project_entry(meter, &self.modules, &inputs)?.unwrap_or(self.entry);
+            self.with_candidate(
+                request,
+                role,
+                entry,
+                |index, _| Ok(inputs[index].take()),
+                |view| self.compare_candidate(meter, view),
+            )
+        })();
+        finish_owned(meter, inputs, validated, |meter, inputs| {
+            retire_collection(meter, inputs.iter(), capacity != 0, |meter, input| {
+                if let Some((name, path, source)) = input {
+                    retire_text(meter, name)?;
+                    retire_text(meter, path)?;
+                    retire_text(meter, source)?;
                 }
                 Ok(())
-            })();
-            let validated = (|| -> Result<(), RenameError> {
-                collected?;
-                let entry =
-                    virtual_project_entry(meter, &self.modules, &inputs)?.unwrap_or(self.entry);
-                self.with_candidate(request, role, entry, |index, _| Ok(inputs[index].take()), |view| -> Result<(), RenameError> {
-                let checked = view.checked();
-                let before = error_counts(meter, &self.checked)?;
-                let after = error_counts(meter, checked)?;
-                let compared = (|| -> Result<(), RenameError> {
-                    let mut ordered_after = Vec::new();
-                    let mut ordered_after_capacity = 0;
-                    let mut code_bytes = 0u64;
-                    for (&code, &count) in &after.values {
-                        code_bytes = code_bytes
-                            .checked_add(u64_len(meter, code.len())?)
-                            .ok_or_else(|| meter.overflow_error())?;
-                        push_slot(
-                            meter,
-                            &mut ordered_after,
-                            &mut ordered_after_capacity,
-                            (code, count),
-                        )?;
-                    }
-                    meter.sort(u64_len(meter, ordered_after.len())?, code_bytes)?;
-                    ordered_after.sort_by_key(|(code, _)| *code);
-                    charge_collection_retirement_walk(
-                        meter,
-                        ordered_after_capacity,
-                        ordered_after.len(),
-                    )?;
-                    for (code, count) in ordered_after {
-                        meter.work(1)?;
-                        meter.lookup(u64_len(meter, code.len())?)?;
-                        if count > before.values.get(code).copied().unwrap_or(0) {
-                            let mut found = None;
-                            for (index, tables) in checked.module_tables.iter().enumerate() {
-                                meter.work(1)?;
-                                for diagnostic in &tables.diagnostics {
-                                    meter.work(1)?;
-                                    if text_eq(meter, diagnostic.code, code)? {
-                                        found = Some((index, diagnostic));
-                                        break;
-                                    }
-                                }
-                                if found.is_some() {
-                                    break;
-                                }
-                            }
-                            let detail = if let Some((index, diagnostic)) = found {
-                                format_owned_text(
-                                    meter,
-                                    format_args!(
-                                        "{} at byte {} `{}`",
-                                        diagnostic.message,
-                                        diagnostic.span.start,
-                                        diagnostic.span.text(&view.modules[index].source)
-                                    ),
-                                )?
-                            } else {
-                                copy_owned_text(
-                                    meter,
-                                    "the renamed program no longer resolves the same way",
-                                )?
-                            };
-                            let message = format_owned_text(
-                                meter,
-                                format_args!(
-                                    "the rename would introduce `{code}` ({detail}); the project was left unchanged"
-                                ),
-                            )?;
-                            let failure = failure_owned(meter, "rename-collision", message);
-                            retire_owned_text(meter, detail)?;
-                            return Err(failure);
-                        }
-                    }
-                    if !same_semantics(meter, &self.checked, checked)? {
-                        return Err(failure(
-                            meter,
-                            "rename-collision",
-                            "the rename would change what an existing reference means; the project was left unchanged",
-                        ));
-                    }
-                    meter.poll()?;
-                    Ok(())
-                })();
-                let compared = finish_owned(meter, after, compared, |meter, after| {
-                    charge_collection_retirement_walk(meter, after.capacity, after.values.len())
-                });
-                finish_owned(meter, before, compared, |meter, before| {
-                    charge_collection_retirement_walk(meter, before.capacity, before.values.len())
-                })
-                })
-            })();
-            finish_owned(meter, inputs, validated, |meter, inputs| {
-                retire_collection(meter, inputs.iter(), capacity != 0, |meter, input| {
-                    if let Some((name, path, source)) = input {
-                        retire_text(meter, name)?;
-                        retire_text(meter, path)?;
-                        retire_text(meter, source)?;
-                    }
-                    Ok(())
-                })
             })
+        })
+    }
+
+    fn collect_virtual_inputs(
+        &self,
+        request: &CompilerRequest,
+        edits: &HashMap<usize, Bucket<TextEdit>>,
+        renames: &[FileRename],
+        changes: &HashMap<Identity, String>,
+        inputs: &mut Vec<Option<(String, String, String)>>,
+        capacity: &mut u64,
+    ) -> Result<(), RenameError> {
+        let meter = request.control();
+        for (index, module) in self.modules.iter().enumerate() {
+            meter.lookup(MODULE_KEY_BYTES)?;
+            meter.lookup(IDENTITY_KEY_BYTES)?;
+            let name = changes
+                .get(&Identity::Module(index))
+                .map_or(module.name.as_str(), String::as_str);
+            let path = renamed_path(request, &module.path, renames)?;
+            let source_edits = edits.get(&index);
+            let input = if source_edits.is_none()
+                && text_eq(meter, name, &module.name)?
+                && text_eq(meter, path, &module.path)?
+            {
+                None
+            } else {
+                let source = match source_edits {
+                    Some(edits) => {
+                        apply_edits(meter, &module.source, &edits.values)?.ok_or_else(|| {
+                            failure(meter, "overlapping-renames", "the workspace edits overlap")
+                        })?
+                    }
+                    None => copy_owned_text(meter, &module.source)?,
+                };
+                Some((
+                    copy_owned_text(meter, name)?,
+                    copy_owned_text(meter, path)?,
+                    source,
+                ))
+            };
+            push_slot(meter, inputs, capacity, input)?;
+        }
+        Ok(())
+    }
+
+    fn compare_candidate(
+        &self,
+        budget: &dyn Budget,
+        view: ProgramView<'_>,
+    ) -> Result<(), RenameError> {
+        let checked = view.checked();
+        let before = error_counts(budget, &self.checked)?;
+        let after = error_counts(budget, checked)?;
+        let compared = (|| -> Result<(), RenameError> {
+            require_no_new_errors(budget, &before, &after, view)?;
+            if !same_semantics(budget, &self.checked, checked)? {
+                return Err(failure(
+                    budget,
+                    "rename-collision",
+                    "the rename would change what an existing reference means; the project was left unchanged",
+                ));
+            }
+            budget.poll()?;
+            Ok(())
+        })();
+        let compared = finish_owned(budget, after, compared, |budget, after| {
+            charge_collection_retirement_walk(budget, after.capacity, after.values.len())
+        });
+        finish_owned(budget, before, compared, |budget, before| {
+            charge_collection_retirement_walk(budget, before.capacity, before.values.len())
+        })
+    }
+}
+
+pub(super) fn renamed_path<'paths>(
+    request: &CompilerRequest,
+    path: &'paths str,
+    renames: &'paths [FileRename],
+) -> Result<&'paths str, CompilerError> {
+    for rename in renames {
+        request.control().work(1)?;
+        if project::same_file_with_request(request, &rename.old_file, path)? {
+            return Ok(&rename.new_file);
         }
     }
+    Ok(path)
 }
 
 fn virtual_project_entry(
@@ -293,6 +188,11 @@ fn virtual_project_entry(
     modules: &[project::ModuleData],
     inputs: &[Option<(String, String, String)>],
 ) -> Result<Option<usize>, CompilerError> {
+    let candidate_path = |index: usize| {
+        inputs[index]
+            .as_ref()
+            .map_or(modules[index].path.as_str(), |(_, path, _)| path)
+    };
     let mut candidates = Vec::new();
     let mut capacity = 0;
     let selected = (|| -> Result<Option<usize>, CompilerError> {
@@ -303,28 +203,14 @@ fn virtual_project_entry(
                 continue;
             }
             key_bytes = key_bytes
-                .checked_add(u64_len(
-                    budget,
-                    inputs[index]
-                        .as_ref()
-                        .map_or(module.path.as_str(), |(_, path, _)| path)
-                        .len(),
-                )?)
+                .checked_add(u64_len(budget, candidate_path(index).len())?)
                 .ok_or_else(|| budget.overflow_error())?;
             push_slot(budget, &mut candidates, &mut capacity, index)?;
         }
         budget.sort(u64_len(budget, candidates.len())?, key_bytes)?;
         candidates.sort_by(|left, right| {
-            let left = Path::new(
-                inputs[*left]
-                    .as_ref()
-                    .map_or(modules[*left].path.as_str(), |(_, path, _)| path),
-            );
-            let right = Path::new(
-                inputs[*right]
-                    .as_ref()
-                    .map_or(modules[*right].path.as_str(), |(_, path, _)| path),
-            );
+            let left = Path::new(candidate_path(*left));
+            let right = Path::new(candidate_path(*right));
             project_dir_rank(left)
                 .cmp(&project_dir_rank(right))
                 .then_with(|| left.cmp(right))
@@ -386,192 +272,57 @@ fn error_counts(
     Ok(counts)
 }
 
+fn require_no_new_errors(
+    budget: &dyn Budget,
+    before: &ErrorCounts,
+    after: &ErrorCounts,
+    view: ProgramView<'_>,
+) -> Result<(), RenameError> {
+    let mut ordered_after = Vec::new();
+    let mut ordered_after_capacity = 0;
+    let mut code_bytes = 0u64;
+    for (&code, &count) in &after.values {
+        code_bytes = code_bytes
+            .checked_add(u64_len(budget, code.len())?)
+            .ok_or_else(|| budget.overflow_error())?;
+        push_slot(
+            budget,
+            &mut ordered_after,
+            &mut ordered_after_capacity,
+            (code, count),
+        )?;
+    }
+    budget.sort(u64_len(budget, ordered_after.len())?, code_bytes)?;
+    ordered_after.sort_by_key(|(code, _)| *code);
+    charge_collection_retirement_walk(budget, ordered_after_capacity, ordered_after.len())?;
+    for (code, count) in ordered_after {
+        budget.work(1)?;
+        budget.lookup(u64_len(budget, code.len())?)?;
+        if count > before.values.get(code).copied().unwrap_or(0) {
+            return Err(collision_failure(budget, code, view)?);
+        }
+    }
+    Ok(())
+}
+
 fn same_semantics(
     budget: &dyn Budget,
     before: &crate::check::Checked,
     after: &crate::check::Checked,
 ) -> Result<bool, CompilerError> {
     let errored = has_errors(budget, before)?;
-    if !same_scalar(budget, before.entry, after.entry)?
-        || !same_scalar(budget, before.main_fn(), after.main_fn())?
-        || !same_scalar(
-            budget,
-            before.module_tables.len(),
-            after.module_tables.len(),
-        )?
-        || !same_ty_slice(budget, &before.const_tys, &after.const_tys)?
-        || !same_scalar(
-            budget,
-            before.world.structs.len(),
-            after.world.structs.len(),
-        )?
-        || !same_scalar(budget, before.world.enums.len(), after.world.enums.len())?
-        || !same_scalar(budget, before.world.fns.len(), after.world.fns.len())?
-        || !same_scalar(budget, before.world.consts.len(), after.world.consts.len())?
-        || !same_scalar(budget, before.world.tests.len(), after.world.tests.len())?
+    if !same_program_shape(budget, before, after)?
+        || !errored
+            && (!same_effect_summaries(budget, &before.effects.fns, &after.effects.fns)?
+                || !same_effect_summaries(budget, &before.effects.tests, &after.effects.tests)?)
+        || !same_module_tables(budget, before, after, errored)?
+        || !same_structs(budget, &before.world.structs, &after.world.structs)?
+        || !same_enums(budget, &before.world.enums, &after.world.enums)?
+        || !same_fns(budget, &before.world.fns, &after.world.fns)?
+        || !same_tests(budget, &before.world.tests, &after.world.tests)?
+        || !same_consts(budget, &before.world.consts, &after.world.consts)?
     {
         return Ok(false);
-    }
-    if !errored
-        && (!same_effect_summaries(budget, &before.effects.fns, &after.effects.fns)?
-            || !same_effect_summaries(budget, &before.effects.tests, &after.effects.tests)?)
-    {
-        return Ok(false);
-    }
-    for (before, after) in before.module_tables.iter().zip(&after.module_tables) {
-        budget.work(1)?;
-        if !same_map(
-            budget,
-            4,
-            &before.name_res,
-            &after.name_res,
-            |budget, before, after| same_scalar(budget, before, after),
-        )? || !same_calls(budget, &before.call_res, &after.call_res)?
-            || !same_map(
-                budget,
-                4,
-                &before.marked_names,
-                &after.marked_names,
-                |budget, before, after| same_scalar(budget, before, after),
-            )?
-            || !same_map(
-                budget,
-                4,
-                &before.call_type_args,
-                &after.call_type_args,
-                |budget, before, after| same_ty_slice(budget, before, after),
-            )?
-            || !same_map(
-                budget,
-                4,
-                &before.dictionaries,
-                &after.dictionaries,
-                |budget, before, after| same_iter(budget, before.iter(), after.iter()),
-            )?
-            || !same_map(
-                budget,
-                4,
-                &before.field_res,
-                &after.field_res,
-                |budget, before, after| same_scalar(budget, before, after),
-            )?
-            || !same_patterns(budget, &before.pat_res, &after.pat_res)?
-            || !same_map(
-                budget,
-                4,
-                &before.index_kind,
-                &after.index_kind,
-                |budget, before, after| same_scalar(budget, before, after),
-            )?
-            || !same_map(
-                budget,
-                4,
-                &before.iter_slots,
-                &after.iter_slots,
-                |budget, before, after| same_scalar(budget, before, after),
-            )?
-            || !same_map(
-                budget,
-                4,
-                &before.opt_flatten,
-                &after.opt_flatten,
-                |budget, before, after| same_scalar(budget, before, after),
-            )?
-            || !same_set(budget, 4, &before.float_exprs, &after.float_exprs)?
-            || !same_set(budget, 4, &before.hole_owed, &after.hole_owed)?
-            || !same_map(
-                budget,
-                4,
-                &before.linear_exprs,
-                &after.linear_exprs,
-                same_ty,
-            )?
-            || !same_map(budget, 4, &before.linear_pats, &after.linear_pats, same_ty)?
-            || !same_map(
-                budget,
-                4,
-                &before.fn_flows,
-                &after.fn_flows,
-                |budget, before, after| {
-                    budget.work(before.work() as u64)?;
-                    Ok(before == after)
-                },
-            )?
-            || !same_map(budget, 4, &before.expr_tys, &after.expr_tys, same_ty)?
-            || !same_map(budget, 4, &before.pat_tys, &after.pat_tys, same_ty)?
-            || !same_bodies(budget, &before.bodies, &after.bodies, errored)?
-            || !same_closures(budget, &before.closures, &after.closures)?
-        {
-            return Ok(false);
-        }
-    }
-    for (before, after) in before.world.structs.iter().zip(&after.world.structs) {
-        budget.work(1)?;
-        if !same_scalar(budget, before.module, after.module)?
-            || !same_scalar(budget, before.generics, after.generics)?
-            || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
-            || !same_fields(budget, &before.fields, &after.fields)?
-            || !same_scalar(budget, before.public, after.public)?
-            || !same_scalar(budget, before.opaque, after.opaque)?
-            || !same_scalar(budget, before.resource, after.resource)?
-            || !same_scalar(budget, before.close, after.close)?
-        {
-            return Ok(false);
-        }
-    }
-    for (before, after) in before.world.enums.iter().zip(&after.world.enums) {
-        budget.work(1)?;
-        if !same_scalar(budget, before.module, after.module)?
-            || !same_scalar(budget, before.generics, after.generics)?
-            || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
-            || !same_variants(budget, &before.variants, &after.variants)?
-            || !same_scalar(budget, before.public, after.public)?
-            || !same_scalar(budget, before.opaque, after.opaque)?
-        {
-            return Ok(false);
-        }
-    }
-    for (before, after) in before.world.fns.iter().zip(&after.world.fns) {
-        budget.work(1)?;
-        if !same_scalar(budget, before.module, after.module)?
-            || !same_scalar(budget, before.site, after.site)?
-            || !same_scalar(budget, before.generics, after.generics)?
-            || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
-            || !same_params(budget, &before.params, &after.params)?
-            || !same_ty(budget, &before.ret, &after.ret)?
-            || !same_effect_set(budget, &before.declared_effects, &after.declared_effects)?
-            || !same_iter(
-                budget,
-                before.effect_params.iter(),
-                after.effect_params.iter(),
-            )?
-            || !same_scalar(budget, before.body, after.body)?
-            || !same_scalar(budget, before.public, after.public)?
-        {
-            return Ok(false);
-        }
-    }
-    for (before, after) in before.world.tests.iter().zip(&after.world.tests) {
-        budget.work(1)?;
-        if !same_scalar(budget, before.module, after.module)?
-            || !same_scalar(budget, before.body, after.body)?
-        {
-            return Ok(false);
-        }
-    }
-    for (before, after) in before.world.consts.iter().zip(&after.world.consts) {
-        budget.work(1)?;
-        if !same_scalar(budget, before.module, after.module)?
-            || !same_optional_ty(
-                budget,
-                before.annotation.as_ref(),
-                after.annotation.as_ref(),
-            )?
-            || !same_scalar(budget, before.value, after.value)?
-            || !same_scalar(budget, before.public, after.public)?
-        {
-            return Ok(false);
-        }
     }
     budget.poll()?;
     Ok(true)
@@ -589,6 +340,53 @@ fn project_dir_rank(path: &Path) -> u8 {
     }
 }
 
+fn collision_failure(
+    budget: &dyn Budget,
+    code: &str,
+    view: ProgramView<'_>,
+) -> Result<RenameError, CompilerError> {
+    let checked = view.checked();
+    let mut found = None;
+    for (index, tables) in checked.module_tables.iter().enumerate() {
+        budget.work(1)?;
+        for diagnostic in &tables.diagnostics {
+            budget.work(1)?;
+            if text_eq(budget, diagnostic.code, code)? {
+                found = Some((index, diagnostic));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let detail = if let Some((index, diagnostic)) = found {
+        format_owned_text(
+            budget,
+            format_args!(
+                "{} at byte {} `{}`",
+                diagnostic.message,
+                diagnostic.span.start,
+                diagnostic.span.text(&view.modules[index].source)
+            ),
+        )?
+    } else {
+        copy_owned_text(
+            budget,
+            "the renamed program no longer resolves the same way",
+        )?
+    };
+    let message = format_owned_text(
+        budget,
+        format_args!(
+            "the rename would introduce `{code}` ({detail}); the project was left unchanged"
+        ),
+    )?;
+    let failure = failure_owned(budget, "rename-collision", message);
+    retire_owned_text(budget, detail)?;
+    Ok(failure)
+}
+
 fn has_errors(budget: &dyn Budget, checked: &crate::check::Checked) -> Result<bool, CompilerError> {
     for tables in &checked.module_tables {
         budget.work(1)?;
@@ -603,6 +401,184 @@ fn has_errors(budget: &dyn Budget, checked: &crate::check::Checked) -> Result<bo
     Ok(false)
 }
 
+fn same_program_shape(
+    budget: &dyn Budget,
+    before: &crate::check::Checked,
+    after: &crate::check::Checked,
+) -> Result<bool, CompilerError> {
+    Ok(same_scalar(budget, before.entry, after.entry)?
+        && same_scalar(budget, before.main_fn(), after.main_fn())?
+        && same_scalar(
+            budget,
+            before.module_tables.len(),
+            after.module_tables.len(),
+        )?
+        && same_ty_slice(budget, &before.const_tys, &after.const_tys)?
+        && same_scalar(
+            budget,
+            before.world.structs.len(),
+            after.world.structs.len(),
+        )?
+        && same_scalar(budget, before.world.enums.len(), after.world.enums.len())?
+        && same_scalar(budget, before.world.fns.len(), after.world.fns.len())?
+        && same_scalar(budget, before.world.consts.len(), after.world.consts.len())?
+        && same_scalar(budget, before.world.tests.len(), after.world.tests.len())?)
+}
+
+fn same_effect_summaries(
+    budget: &dyn Budget,
+    before: &[crate::check::effects::FnEffects],
+    after: &[crate::check::effects::FnEffects],
+) -> Result<bool, CompilerError> {
+    same_slice(budget, before, after, |budget, before, after| {
+        Ok(same_effect_set(budget, &before.ground, &after.ground)?
+            && same_iter(budget, before.origins.iter(), after.origins.iter())?
+            && same_iter(budget, before.params.iter(), after.params.iter())?
+            && same_iter(
+                budget,
+                before.cleanup_params.iter(),
+                after.cleanup_params.iter(),
+            )?
+            && same_iter(budget, before.facets.iter(), after.facets.iter())?
+            && same_scalar(budget, before.unknown, after.unknown)?)
+    })
+}
+
+fn same_module_tables(
+    budget: &dyn Budget,
+    before: &crate::check::Checked,
+    after: &crate::check::Checked,
+    errored: bool,
+) -> Result<bool, CompilerError> {
+    same_each(
+        budget,
+        &before.module_tables,
+        &after.module_tables,
+        |budget, before, after| {
+            Ok(same_scalar_map(budget, &before.name_res, &after.name_res)?
+                && same_calls(budget, &before.call_res, &after.call_res)?
+                && same_scalar_map(budget, &before.marked_names, &after.marked_names)?
+                && same_map(
+                    budget,
+                    &before.call_type_args,
+                    &after.call_type_args,
+                    |budget, before, after| same_ty_slice(budget, before, after),
+                )?
+                && same_map(
+                    budget,
+                    &before.dictionaries,
+                    &after.dictionaries,
+                    |budget, before, after| same_iter(budget, before.iter(), after.iter()),
+                )?
+                && same_scalar_map(budget, &before.field_res, &after.field_res)?
+                && same_patterns(budget, &before.pat_res, &after.pat_res)?
+                && same_scalar_map(budget, &before.index_kind, &after.index_kind)?
+                && same_scalar_map(budget, &before.iter_slots, &after.iter_slots)?
+                && same_scalar_map(budget, &before.opt_flatten, &after.opt_flatten)?
+                && same_set(budget, &before.float_exprs, &after.float_exprs)?
+                && same_set(budget, &before.hole_owed, &after.hole_owed)?
+                && same_map(budget, &before.linear_exprs, &after.linear_exprs, same_ty)?
+                && same_map(budget, &before.linear_pats, &after.linear_pats, same_ty)?
+                && same_map(
+                    budget,
+                    &before.fn_flows,
+                    &after.fn_flows,
+                    |budget, before, after| {
+                        budget.work(before.work() as u64)?;
+                        Ok(before == after)
+                    },
+                )?
+                && same_map(budget, &before.expr_tys, &after.expr_tys, same_ty)?
+                && same_map(budget, &before.pat_tys, &after.pat_tys, same_ty)?
+                && same_bodies(budget, &before.bodies, &after.bodies, errored)?
+                && same_closures(budget, &before.closures, &after.closures)?)
+        },
+    )
+}
+
+fn same_structs(
+    budget: &dyn Budget,
+    before: &[crate::check::world::StructInfo],
+    after: &[crate::check::world::StructInfo],
+) -> Result<bool, CompilerError> {
+    same_each(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.module, after.module)?
+            && same_scalar(budget, before.generics, after.generics)?
+            && same_trait_bounds(budget, &before.bounds, &after.bounds)?
+            && same_fields(budget, &before.fields, &after.fields)?
+            && same_scalar(budget, before.public, after.public)?
+            && same_scalar(budget, before.opaque, after.opaque)?
+            && same_scalar(budget, before.resource, after.resource)?
+            && same_scalar(budget, before.close, after.close)?)
+    })
+}
+
+fn same_enums(
+    budget: &dyn Budget,
+    before: &[crate::check::world::EnumInfo],
+    after: &[crate::check::world::EnumInfo],
+) -> Result<bool, CompilerError> {
+    same_each(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.module, after.module)?
+            && same_scalar(budget, before.generics, after.generics)?
+            && same_trait_bounds(budget, &before.bounds, &after.bounds)?
+            && same_variants(budget, &before.variants, &after.variants)?
+            && same_scalar(budget, before.public, after.public)?
+            && same_scalar(budget, before.opaque, after.opaque)?)
+    })
+}
+
+fn same_fns(
+    budget: &dyn Budget,
+    before: &[crate::check::world::FnInfo],
+    after: &[crate::check::world::FnInfo],
+) -> Result<bool, CompilerError> {
+    same_each(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.module, after.module)?
+            && same_scalar(budget, before.site, after.site)?
+            && same_scalar(budget, before.generics, after.generics)?
+            && same_trait_bounds(budget, &before.bounds, &after.bounds)?
+            && same_params(budget, &before.params, &after.params)?
+            && same_ty(budget, &before.ret, &after.ret)?
+            && same_effect_set(budget, &before.declared_effects, &after.declared_effects)?
+            && same_iter(
+                budget,
+                before.effect_params.iter(),
+                after.effect_params.iter(),
+            )?
+            && same_scalar(budget, before.body, after.body)?
+            && same_scalar(budget, before.public, after.public)?)
+    })
+}
+
+fn same_tests(
+    budget: &dyn Budget,
+    before: &[crate::check::world::TestInfo],
+    after: &[crate::check::world::TestInfo],
+) -> Result<bool, CompilerError> {
+    same_each(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.module, after.module)?
+            && same_scalar(budget, before.body, after.body)?)
+    })
+}
+
+fn same_consts(
+    budget: &dyn Budget,
+    before: &[crate::check::world::ConstInfo],
+    after: &[crate::check::world::ConstInfo],
+) -> Result<bool, CompilerError> {
+    same_each(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.module, after.module)?
+            && same_optional_ty(
+                budget,
+                before.annotation.as_ref(),
+                after.annotation.as_ref(),
+            )?
+            && same_scalar(budget, before.value, after.value)?
+            && same_scalar(budget, before.public, after.public)?)
+    })
+}
+
 fn same_scalar<T: PartialEq>(
     budget: &dyn Budget,
     before: T,
@@ -613,96 +589,25 @@ fn same_scalar<T: PartialEq>(
 }
 
 fn same_ty_slice(budget: &dyn Budget, before: &[Ty], after: &[Ty]) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_ty(budget, before, after)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    same_slice(budget, before, after, same_ty)
 }
 
-fn same_effect_summaries(
+fn same_slice<T>(
     budget: &dyn Budget,
-    before: &[crate::check::effects::FnEffects],
-    after: &[crate::check::effects::FnEffects],
+    before: &[T],
+    after: &[T],
+    same_item: impl FnMut(&dyn Budget, &T, &T) -> Result<bool, CompilerError>,
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_effect_set(budget, &before.ground, &after.ground)?
-            || !same_iter(budget, before.origins.iter(), after.origins.iter())?
-            || !same_iter(budget, before.params.iter(), after.params.iter())?
-            || !same_iter(
-                budget,
-                before.cleanup_params.iter(),
-                after.cleanup_params.iter(),
-            )?
-            || !same_iter(budget, before.facets.iter(), after.facets.iter())?
-            || !same_scalar(budget, before.unknown, after.unknown)?
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Ok(same_scalar(budget, before.len(), after.len())?
+        && same_each(budget, before, after, same_item)?)
 }
 
-fn same_map<K: Eq + Hash + SemanticKey, V>(
+fn same_effect_set(
     budget: &dyn Budget,
-    key_bytes: u64,
-    before: &HashMap<K, V>,
-    after: &HashMap<K, V>,
-    mut same_value: impl FnMut(&dyn Budget, &V, &V) -> Result<bool, CompilerError>,
+    before: &crate::check::effects::EffectSet,
+    after: &crate::check::effects::EffectSet,
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    let mut ordered = Vec::new();
-    let mut capacity = 0;
-    for entry in before {
-        push_slot(budget, &mut ordered, &mut capacity, entry)?;
-    }
-    budget.sort(
-        u64_len(budget, ordered.len())?,
-        u64_len(budget, ordered.len())?
-            .checked_mul(key_bytes)
-            .ok_or_else(|| budget.overflow_error())?,
-    )?;
-    ordered.sort_by_key(|(key, _)| key.semantic_key());
-    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
-    for (key, before) in ordered {
-        budget.work(1)?;
-        budget.lookup(key_bytes)?;
-        let Some(after) = after.get(key) else {
-            return Ok(false);
-        };
-        if !same_value(budget, before, after)? {
-            return Ok(false);
-        }
-    }
-    budget.poll()?;
-    Ok(true)
-}
-
-fn same_calls(
-    budget: &dyn Budget,
-    before: &HashMap<ExprId, crate::check::CallRes>,
-    after: &HashMap<ExprId, crate::check::CallRes>,
-) -> Result<bool, CompilerError> {
-    same_map(budget, 4, before, after, |budget, before, after| {
-        Ok(same_scalar(budget, before.target, after.target)?
-            && same_iter(budget, before.args.iter(), after.args.iter())?
-            && same_iter(
-                budget,
-                before.inout_sources.iter(),
-                after.inout_sources.iter(),
-            )?)
-    })
+    same_iter(budget, before.iter(), after.iter())
 }
 
 fn same_iter<T: PartialEq>(
@@ -720,12 +625,89 @@ fn same_iter<T: PartialEq>(
     }
 }
 
+fn same_each<T>(
+    budget: &dyn Budget,
+    before: &[T],
+    after: &[T],
+    mut same_item: impl FnMut(&dyn Budget, &T, &T) -> Result<bool, CompilerError>,
+) -> Result<bool, CompilerError> {
+    for (before, after) in before.iter().zip(after) {
+        budget.work(1)?;
+        if !same_item(budget, before, after)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_scalar_map<K: Eq + Hash + SemanticKey, V: PartialEq>(
+    budget: &dyn Budget,
+    before: &HashMap<K, V>,
+    after: &HashMap<K, V>,
+) -> Result<bool, CompilerError> {
+    same_map(budget, before, after, |budget, before, after| {
+        same_scalar(budget, before, after)
+    })
+}
+
+fn same_calls(
+    budget: &dyn Budget,
+    before: &HashMap<ExprId, crate::check::CallRes>,
+    after: &HashMap<ExprId, crate::check::CallRes>,
+) -> Result<bool, CompilerError> {
+    same_map(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.target, after.target)?
+            && same_iter(budget, before.args.iter(), after.args.iter())?
+            && same_iter(
+                budget,
+                before.inout_sources.iter(),
+                after.inout_sources.iter(),
+            )?)
+    })
+}
+
+fn same_map<K: Eq + Hash + SemanticKey, V>(
+    budget: &dyn Budget,
+    before: &HashMap<K, V>,
+    after: &HashMap<K, V>,
+    mut same_value: impl FnMut(&dyn Budget, &V, &V) -> Result<bool, CompilerError>,
+) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    let mut ordered = Vec::new();
+    let mut capacity = 0;
+    for entry in before {
+        push_slot(budget, &mut ordered, &mut capacity, entry)?;
+    }
+    budget.sort(
+        u64_len(budget, ordered.len())?,
+        u64_len(budget, ordered.len())?
+            .checked_mul(SEMANTIC_KEY_BYTES)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    ordered.sort_by_key(|(key, _)| key.semantic_key());
+    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
+    for (key, before) in ordered {
+        budget.work(1)?;
+        budget.lookup(SEMANTIC_KEY_BYTES)?;
+        let Some(after) = after.get(key) else {
+            return Ok(false);
+        };
+        if !same_value(budget, before, after)? {
+            return Ok(false);
+        }
+    }
+    budget.poll()?;
+    Ok(true)
+}
+
 fn same_patterns(
     budget: &dyn Budget,
     before: &HashMap<PatId, PatRes>,
     after: &HashMap<PatId, PatRes>,
 ) -> Result<bool, CompilerError> {
-    same_map(budget, 4, before, after, |budget, before, after| {
+    same_map(budget, before, after, |budget, before, after| {
         budget.work(1)?;
         match (before, after) {
             (PatRes::Binding(before), PatRes::Binding(after)) => same_scalar(budget, before, after),
@@ -761,7 +743,6 @@ fn same_patterns(
 
 fn same_set<T: Eq + Hash + SemanticKey>(
     budget: &dyn Budget,
-    key_bytes: u64,
     before: &HashSet<T>,
     after: &HashSet<T>,
 ) -> Result<bool, CompilerError> {
@@ -776,14 +757,14 @@ fn same_set<T: Eq + Hash + SemanticKey>(
     budget.sort(
         u64_len(budget, ordered.len())?,
         u64_len(budget, ordered.len())?
-            .checked_mul(key_bytes)
+            .checked_mul(SEMANTIC_KEY_BYTES)
             .ok_or_else(|| budget.overflow_error())?,
     )?;
     ordered.sort_by_key(|value| value.semantic_key());
     charge_collection_retirement_walk(budget, capacity, ordered.len())?;
     for value in ordered {
         budget.work(1)?;
-        budget.lookup(key_bytes)?;
+        budget.lookup(SEMANTIC_KEY_BYTES)?;
         if !after.contains(value) {
             return Ok(false);
         }
@@ -898,7 +879,7 @@ fn same_bodies(
     after: &HashMap<ExprId, crate::check::BodyInfo>,
     errored: bool,
 ) -> Result<bool, CompilerError> {
-    same_map(budget, 4, before, after, |budget, before, after| {
+    same_map(budget, before, after, |budget, before, after| {
         let same_slots = if errored {
             if !same_scalar(budget, before.slots <= after.slots, true)?
                 || before.slot_tys.len() > after.slot_tys.len()
@@ -915,7 +896,7 @@ fn same_bodies(
             same_scalar(budget, before.slots, after.slots)?
                 && same_ty_slice(budget, &before.slot_tys, &after.slot_tys)?
         };
-        Ok(same_slots && same_set(budget, 4, &before.cells, &after.cells)?)
+        Ok(same_slots && same_set(budget, &before.cells, &after.cells)?)
     })
 }
 
@@ -924,10 +905,10 @@ fn same_closures(
     before: &HashMap<ExprId, crate::check::ClosureInfo>,
     after: &HashMap<ExprId, crate::check::ClosureInfo>,
 ) -> Result<bool, CompilerError> {
-    same_map(budget, 4, before, after, |budget, before, after| {
+    same_map(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.escaping, after.escaping)?
             && same_iter(budget, before.captures.iter(), after.captures.iter())?
-            && same_set(budget, 4, &before.capture_cells, &after.capture_cells)?)
+            && same_set(budget, &before.capture_cells, &after.capture_cells)?)
     })
 }
 
@@ -936,16 +917,9 @@ fn same_trait_bounds(
     before: &[crate::check::traits::TraitSet],
     after: &[crate::check::traits::TraitSet],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_iter(budget, before.iter(), after.iter())? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    same_slice(budget, before, after, |budget, before, after| {
+        same_iter(budget, before.iter(), after.iter())
+    })
 }
 
 fn same_fields(
@@ -953,16 +927,9 @@ fn same_fields(
     before: &[(String, Ty)],
     after: &[(String, Ty)],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for ((_, before), (_, after)) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_ty(budget, before, after)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    same_slice(budget, before, after, |budget, (_, before), (_, after)| {
+        same_ty(budget, before, after)
+    })
 }
 
 fn same_variants(
@@ -970,16 +937,9 @@ fn same_variants(
     before: &[(String, Vec<Ty>)],
     after: &[(String, Vec<Ty>)],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for ((_, before), (_, after)) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_ty_slice(budget, before, after)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    same_slice(budget, before, after, |budget, (_, before), (_, after)| {
+        same_ty_slice(budget, before, after)
+    })
 }
 
 fn same_params(
@@ -987,29 +947,13 @@ fn same_params(
     before: &[crate::check::world::ParamSig],
     after: &[crate::check::world::ParamSig],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_scalar(budget, before.inout, after.inout)?
-            || !same_scalar(budget, before.read, after.read)?
-            || !same_ty(budget, &before.ty, &after.ty)?
-            || !same_scalar(budget, before.default, after.default)?
-            || !same_scalar(budget, before.nonescaping, after.nonescaping)?
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn same_effect_set(
-    budget: &dyn Budget,
-    before: &crate::check::effects::EffectSet,
-    after: &crate::check::effects::EffectSet,
-) -> Result<bool, CompilerError> {
-    same_iter(budget, before.iter(), after.iter())
+    same_slice(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.inout, after.inout)?
+            && same_scalar(budget, before.read, after.read)?
+            && same_ty(budget, &before.ty, &after.ty)?
+            && same_scalar(budget, before.default, after.default)?
+            && same_scalar(budget, before.nonescaping, after.nonescaping)?)
+    })
 }
 
 fn same_optional_ty(

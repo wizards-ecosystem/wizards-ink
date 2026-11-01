@@ -15,7 +15,7 @@ use crate::naming::{NameClass, is_canonical_in};
 use crate::span::Span;
 
 use super::edits::insert_change;
-use super::occurrences::{module_id, nest};
+use super::occurrences::module_id;
 use super::{IDENTITY_KEY_BYTES, Identity, Occurrence, Role, module_index};
 
 impl Session {
@@ -221,8 +221,7 @@ impl Session {
     ) -> Result<Option<Identity>, CompilerError> {
         let module = &self.modules[index].lowered.module;
         let contains = |span: Span| span.start <= offset && offset <= span.end;
-        // A conformance's parameters are in scope in its functions, and an
-        // interface's in its requirements: the innermost scope comes first.
+        // A conformance's parameters reach its functions, an interface's its requirements.
         let mut scopes: [Option<(Span, &[ast::GenericParam])>; 2] = [None, None];
         for item in module.written_items() {
             budget.work(1)?;
@@ -312,8 +311,6 @@ impl Session {
         Ok(None)
     }
 
-    /// Interfaces are not registered until their checker lands, so this
-    /// reads the declaration.
     pub(super) fn local_interface(
         &self,
         budget: &dyn Budget,
@@ -684,8 +681,7 @@ pub(super) fn map_get<'values, V>(
     Ok(value)
 }
 
-/// A bare import binds its last segment, so renaming the module or type the
-/// segment names renames the binding and every use of it too.
+/// A bare import binds its last segment, so renaming what it names renames the binding too.
 pub(super) fn follow_implicit_imports(
     budget: &dyn Budget,
     occurrences: &[Occurrence],
@@ -737,6 +733,24 @@ pub(super) fn identity_key(identity: Identity) -> (u8, u64, u32, u32) {
         Identity::Interface(index, span) => (11, index as u64, span.start, span.end),
         Identity::Requirement(interface, requirement) => {
             (12, u64::from(interface.0), requirement, 0)
+        }
+    }
+}
+
+/// Keeps the narrowest enclosing scope first and the one around it second.
+fn nest<'scopes>(
+    scopes: &mut [Option<(Span, &'scopes [ast::GenericParam])>; 2],
+    scope: (Span, &'scopes [ast::GenericParam]),
+) {
+    match scopes[0] {
+        Some((inner, _)) if inner.len() <= scope.0.len() => {
+            if scopes[1].is_none_or(|(outer, _)| scope.0.len() < outer.len()) {
+                scopes[1] = Some(scope);
+            }
+        }
+        _ => {
+            scopes[1] = scopes[0];
+            scopes[0] = Some(scope);
         }
     }
 }

@@ -7,12 +7,14 @@ use crate::api::RetireWithRequest;
 use crate::ast;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
-use super::edits::{ensure_bucket, insert_change, insert_replacement, take_replacement};
+use super::edits::{
+    apply_edits, ensure_bucket, insert_change, insert_replacement, take_replacement,
+};
+use super::equivalence::renamed_path;
 use super::occurrences::{module_id, push};
 use super::retirement::{
-    charge_bucket_map_retirement_walk, charge_collection_retirement_walk, push_node, push_slot,
-    retire_change_map, retire_edit_bucket_map, retire_file_renames, retire_occurrences,
-    retire_selected_bucket,
+    charge_collection_retirement_walk, push_node, push_slot, retire_change_map,
+    retire_edit_bucket_map, retire_file_renames, retire_occurrences, retire_selected_bucket,
 };
 
 const REQUIREMENT: &str = "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nstruct Label {\n    text: String\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nconform Label to Describe {\n    fn describe(label: Label) -> String {\n        label.text\n    }\n}\n\nfn twice<T: Describe>(value: T) -> String {\n    value.describe()\n}\n\nfn show() -> String {\n    let label = Label(text: \"a\")\n    \"{Point(x: 1).describe()} {describe(label)}\"\n}\n";
@@ -106,6 +108,83 @@ impl Budget for DeclarationBoundary {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+}
+
+impl Session {
+    fn collect_virtual_modules(
+        &self,
+        request: &CompilerRequest,
+        edits: &HashMap<usize, Bucket<TextEdit>>,
+        renames: &[FileRename],
+        changes: &HashMap<Identity, String>,
+        mut analyze: impl FnMut(
+            &project::ModuleData,
+            &str,
+            &str,
+            String,
+        ) -> Result<project::ModuleData, CompilerError>,
+    ) -> Result<Vec<project::ModuleData>, RenameError> {
+        project::admit_module_data_collection_owner(request)?;
+        let meter = request.control();
+        let mut modules = Vec::new();
+        let mut modules_capacity = 0;
+        let collected = (|| -> Result<(), RenameError> {
+            crate::compiler_control::materialize::reserve_vec(
+                meter,
+                &mut modules,
+                &mut modules_capacity,
+                self.modules.len(),
+            )?;
+            for (index, module) in self.modules.iter().enumerate() {
+                meter.work(1)?;
+                meter.lookup(MODULE_KEY_BYTES)?;
+                let source = match edits.get(&index) {
+                    Some(edits) => {
+                        apply_edits(meter, &module.source, &edits.values)?.ok_or_else(|| {
+                            failure(meter, "overlapping-renames", "the workspace edits overlap")
+                        })?
+                    }
+                    None => crate::api::copy_temporary_text(meter, &module.source)?,
+                };
+                meter.lookup(IDENTITY_KEY_BYTES)?;
+                let name = copy_owned_text(
+                    meter,
+                    changes
+                        .get(&Identity::Module(index))
+                        .map_or(module.name.as_str(), String::as_str),
+                )?;
+                let path = renamed_path(request, &module.path, renames)?;
+                project::admit_module_data_owner(request)?;
+                let analyzed = analyze(module, &name, path, source);
+                let analyzed = finish_owned(meter, name, analyzed, |meter, name| {
+                    retire_text(meter, name)
+                })?;
+                crate::compiler_control::materialize::push_prepared(
+                    meter,
+                    &mut modules,
+                    &mut modules_capacity,
+                    analyzed,
+                )?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = collected {
+            return finish_owned(meter, modules, Err(error), |_, modules| {
+                project::charge_module_data_collection_retirement_walk(request, modules)
+            });
+        }
+        Ok(modules)
+    }
+}
+
+fn charge_bucket_map_retirement_walk<K, V>(
+    budget: &dyn Budget,
+    values: &HashMap<K, Bucket<V>>,
+    capacity: u64,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, values.values(), capacity != 0, |budget, bucket| {
+        charge_collection_retirement_walk(budget, bucket.capacity, bucket.values.len())
+    })
 }
 
 fn virtual_session() -> Session {
@@ -1253,8 +1332,6 @@ fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
     );
 }
 
-/// An interface is renamed where it is declared, bounded on and conformed
-/// to; a derived trait beside it is not.
 #[test]
 fn an_interface_renames_with_its_bounds_and_conformances() {
     let session = session_of(&[(
@@ -1269,9 +1346,7 @@ fn an_interface_renames_with_its_bounds_and_conformances() {
     );
 }
 
-/// Another module reaches the interface through the path of an import
-/// and a qualified bound. A written binding is a separate name; a bare
-/// import's binding is its last segment, so it follows the rename.
+/// A written binding is a separate name; a bare import's binding follows the rename.
 #[test]
 fn an_interface_renames_across_the_modules_that_import_it() {
     let shapes = "pub interface Describe {\n    fn describe(value: Self) -> String\n}\n";
@@ -1306,7 +1381,6 @@ fn an_interface_renames_across_the_modules_that_import_it() {
     );
 }
 
-/// A conformance's parameter is in scope in its functions.
 #[test]
 fn a_conformance_parameter_renames_with_its_uses_in_the_block() {
     let session = session_of(&[(
@@ -1321,8 +1395,6 @@ fn a_conformance_parameter_renames_with_its_uses_in_the_block() {
     );
 }
 
-/// A bound names a trait, so a type that shares the trait's name is
-/// renamed everywhere but there.
 #[test]
 fn a_type_named_like_a_derived_trait_leaves_bounds_alone() {
     let session = session_of(&[(
@@ -1337,8 +1409,6 @@ fn a_type_named_like_a_derived_trait_leaves_bounds_alone() {
     );
 }
 
-/// A requirement and the functions that implement it are one name, renamed
-/// together with every call that reaches them, from any of them.
 #[test]
 fn a_requirement_renames_with_its_implementations_and_their_calls() {
     let session = session_of(&[("main", REQUIREMENT)]);
@@ -1357,8 +1427,6 @@ fn a_requirement_renames_with_its_implementations_and_their_calls() {
     }
 }
 
-/// An interface and a type share a module's names, so a rename that
-/// would make them clash is refused in either direction.
 #[test]
 fn an_interface_and_a_type_never_rename_into_one_name() {
     let session = session_of(&[(

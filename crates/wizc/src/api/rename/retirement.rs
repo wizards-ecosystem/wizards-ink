@@ -46,17 +46,6 @@ pub(super) fn push_slot<T>(
     budget.poll()
 }
 
-#[cfg(test)]
-pub(super) fn charge_bucket_map_retirement_walk<K, V>(
-    budget: &dyn Budget,
-    values: &HashMap<K, Bucket<V>>,
-    capacity: u64,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, values.values(), capacity != 0, |budget, bucket| {
-        charge_collection_retirement_walk(budget, bucket.capacity, bucket.values.len())
-    })
-}
-
 pub(super) fn charge_collection_retirement_walk(
     budget: &dyn Budget,
     capacity: u64,
