@@ -1,47 +1,15 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, COLLECTION_SHELL_RETIREMENT_WORK,
-    TEXT_RETIREMENT_WORK, append_prepaid_text, retire_admitted_collection, retire_collection,
+    TEXT_RETIREMENT_WORK, append_prepaid_text, reserve_next, retire_collection, text_eq,
 };
 
 use super::types::Ty;
-use super::types::materialize::{Controlled, Materializer, Producer};
 
 const CHOICE_RETIREMENT_WORK: u64 = 1;
-const SHAPE_FRAME_RETIREMENT_WORK: usize = 1;
-const HOLE_FITS_RETIREMENT_WORK: usize = 1;
-
-trait ChoiceProducer: Producer {
-    fn append_choice_text(
-        &self,
-        output: &mut String,
-        capacity: &mut u64,
-        text: &str,
-    ) -> Result<(), Self::Error>;
-}
-
-impl ChoiceProducer for Controlled<'_> {
-    fn append_choice_text(
-        &self,
-        output: &mut String,
-        capacity: &mut u64,
-        text: &str,
-    ) -> Result<(), Self::Error> {
-        append_prepaid_text(self.0, output, capacity, text)
-    }
-}
-
-#[cfg(test)]
-impl ChoiceProducer for super::types::materialize::Ordinary {
-    fn append_choice_text(
-        &self,
-        output: &mut String,
-        capacity: &mut u64,
-        text: &str,
-    ) -> Result<(), Self::Error> {
-        self.append(output, capacity, text)
-    }
-}
+const SHAPE_FRAME_RETIREMENT_WORK: u64 = 1;
+const HOLE_FITS_RETIREMENT_WORK: u64 = 1;
+const MAX_RETURNED_CHOICES: usize = 20;
 
 pub(crate) struct Candidate<'name> {
     pub index: usize,
@@ -77,8 +45,8 @@ impl ChoiceText {
         }
     }
 
-    fn append<M: ChoiceProducer>(&mut self, meter: &M, text: &str) -> Result<(), M::Error> {
-        meter.append_choice_text(&mut self.value, &mut self.capacity, text)
+    fn append(&mut self, budget: &dyn Budget, text: &str) -> Result<(), CompilerError> {
+        append_prepaid_text(budget, &mut self.value, &mut self.capacity, text)
     }
 
     fn into_inner(self) -> String {
@@ -90,11 +58,11 @@ impl ChoiceText {
 struct PrepaidChoice(Choice);
 
 impl PrepaidChoice {
-    fn exact<M: ChoiceProducer>(meter: &M, candidate: usize, name: &str) -> Result<Self, M::Error> {
+    fn exact(budget: &dyn Budget, candidate: usize, name: &str) -> Result<Self, CompilerError> {
         let mut text = ChoiceText::new();
-        text.append(meter, name)?;
-        meter.nodes(1)?;
-        meter.prepay_retirement(materializer_work(CHOICE_RETIREMENT_WORK))?;
+        text.append(budget, name)?;
+        budget.nodes(1)?;
+        prepay_retirement(budget, CHOICE_RETIREMENT_WORK)?;
         Ok(Self(Choice {
             candidate,
             text: text.into_inner(),
@@ -110,25 +78,25 @@ impl PrepaidChoice {
         self.0
     }
 
-    fn refine<M: ChoiceProducer>(
-        meter: &M,
+    fn refine(
+        budget: &dyn Budget,
         candidate: usize,
         name: &str,
         arguments: usize,
-    ) -> Result<Self, M::Error> {
+    ) -> Result<Self, CompilerError> {
         let mut text = ChoiceText::new();
-        text.append(meter, name)?;
-        text.append(meter, "(")?;
+        text.append(budget, name)?;
+        text.append(budget, "(")?;
         for index in 0..arguments {
-            meter.work(1)?;
+            budget.work(1)?;
             if index != 0 {
-                text.append(meter, ", ")?;
+                text.append(budget, ", ")?;
             }
-            text.append(meter, "_")?;
+            text.append(budget, "_")?;
         }
-        text.append(meter, ")")?;
-        meter.nodes(1)?;
-        meter.prepay_retirement(materializer_work(CHOICE_RETIREMENT_WORK))?;
+        text.append(budget, ")")?;
+        budget.nodes(1)?;
+        prepay_retirement(budget, CHOICE_RETIREMENT_WORK)?;
         Ok(Self(Choice {
             candidate,
             text: text.into_inner(),
@@ -136,11 +104,11 @@ impl PrepaidChoice {
         }))
     }
 
-    fn retire<M: Materializer>(self, meter: &M) -> Result<(), M::Error> {
+    fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
         let retirement = (|| {
-            meter.work(materializer_work(CHOICE_RETIREMENT_WORK))?;
-            meter.work(text_retirement_work(&self.0.text))?;
-            meter.poll()
+            budget.work(CHOICE_RETIREMENT_WORK)?;
+            budget.work(text_retirement_work(&self.0.text))?;
+            budget.poll()
         })();
         drop(self);
         retirement
@@ -154,17 +122,17 @@ struct ExactChoices {
 }
 
 impl ExactChoices {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_SHELL_RETIREMENT_WORK))?;
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        prepay_retirement(budget, COLLECTION_SHELL_RETIREMENT_WORK)?;
         Ok(Self {
             values: Vec::new(),
             capacity: 0,
         })
     }
 
-    fn push<M: Producer>(&mut self, meter: &M, value: PrepaidChoice) -> Result<(), M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_ELEMENT_RETIREMENT_WORK))?;
-        meter.grow(&mut self.values, &mut self.capacity, 1)?;
+    fn push(&mut self, budget: &dyn Budget, value: PrepaidChoice) -> Result<(), CompilerError> {
+        prepay_retirement(budget, COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        reserve_next(budget, &mut self.values, &mut self.capacity)?;
         self.values.push(value);
         Ok(())
     }
@@ -186,22 +154,22 @@ struct RefinedChoices {
 }
 
 impl RefinedChoices {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_SHELL_RETIREMENT_WORK))?;
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        prepay_retirement(budget, COLLECTION_SHELL_RETIREMENT_WORK)?;
         Ok(Self {
             values: Vec::new(),
             capacity: 0,
         })
     }
 
-    fn push<M: Producer>(
+    fn push(
         &mut self,
-        meter: &M,
+        budget: &dyn Budget,
         rank: (usize, usize),
         choice: PrepaidChoice,
-    ) -> Result<(), M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_ELEMENT_RETIREMENT_WORK))?;
-        meter.grow(&mut self.values, &mut self.capacity, 1)?;
+    ) -> Result<(), CompilerError> {
+        prepay_retirement(budget, COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        reserve_next(budget, &mut self.values, &mut self.capacity)?;
         self.values.push(RefinedChoice { rank, choice });
         Ok(())
     }
@@ -218,19 +186,19 @@ struct ReturnedChoices {
 }
 
 impl ReturnedChoices {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_SHELL_RETIREMENT_WORK))?;
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        prepay_retirement(budget, COLLECTION_SHELL_RETIREMENT_WORK)?;
         Ok(Self {
             values: Vec::new(),
             capacity: 0,
         })
     }
 
-    fn push<M: Producer>(&mut self, meter: &M, value: PrepaidChoice) -> Result<(), M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_ELEMENT_RETIREMENT_WORK))?;
-        meter.grow(&mut self.values, &mut self.capacity, 1)?;
+    fn push(&mut self, budget: &dyn Budget, value: PrepaidChoice) -> Result<(), CompilerError> {
+        prepay_retirement(budget, COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        reserve_next(budget, &mut self.values, &mut self.capacity)?;
         self.values.push(value.into_inner());
-        meter.poll()
+        budget.poll()
     }
 
     fn into_inner(self) -> Vec<Choice> {
@@ -247,80 +215,15 @@ pub(crate) struct HoleFits<'expected> {
 }
 
 impl<'expected> HoleFits<'expected> {
-    #[cfg(test)]
-    pub(super) fn new(
-        expected: &'expected Ty,
-        allowed: &'expected [String],
-        enclosing: Option<&'expected str>,
-    ) -> Self {
-        super::types::materialize::ordinary(Self::new_for(
-            &super::types::materialize::Ordinary,
-            expected,
-            allowed,
-            enclosing,
-        ))
-    }
-
     pub(crate) fn new_in(
         budget: &dyn Budget,
         expected: &'expected Ty,
         allowed: &'expected [String],
         enclosing: Option<&'expected str>,
     ) -> Result<Self, CompilerError> {
-        Self::new_for(&Controlled(budget), expected, allowed, enclosing)
-    }
-
-    #[cfg(test)]
-    pub(super) fn accepts(&self, name: &str, effects: &[String]) -> bool {
-        super::types::materialize::ordinary(self.accepts_for(
-            &super::types::materialize::Ordinary,
-            name,
-            effects,
-        ))
-    }
-
-    pub(crate) fn accepts_in(
-        &self,
-        budget: &dyn Budget,
-        name: &str,
-        effects: &[String],
-    ) -> Result<bool, CompilerError> {
-        self.accepts_for(&Controlled(budget), name, effects)
-    }
-
-    #[cfg(test)]
-    pub(super) fn consider(&mut self, candidate: Candidate<'_>) {
-        super::types::materialize::ordinary(
-            self.consider_for(&super::types::materialize::Ordinary, &candidate),
-        );
-    }
-
-    pub(crate) fn consider_in(
-        &mut self,
-        budget: &dyn Budget,
-        candidate: &Candidate<'_>,
-    ) -> Result<(), CompilerError> {
-        self.consider_for(&Controlled(budget), candidate)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn finish(self) -> Vec<Choice> {
-        super::types::materialize::ordinary(self.finish_for(&super::types::materialize::Ordinary))
-    }
-
-    pub(crate) fn finish_in(self, budget: &dyn Budget) -> Result<Vec<Choice>, CompilerError> {
-        self.finish_for(&Controlled(budget))
-    }
-
-    fn new_for<M: Producer>(
-        meter: &M,
-        expected: &'expected Ty,
-        allowed: &'expected [String],
-        enclosing: Option<&'expected str>,
-    ) -> Result<Self, M::Error> {
-        let exact = ExactChoices::new_for(meter)?;
-        let refine = RefinedChoices::new_for(meter)?;
-        meter.prepay_retirement(HOLE_FITS_RETIREMENT_WORK)?;
+        let exact = ExactChoices::new(budget)?;
+        let refine = RefinedChoices::new(budget)?;
+        prepay_retirement(budget, HOLE_FITS_RETIREMENT_WORK)?;
         Ok(Self {
             expected,
             allowed,
@@ -330,24 +233,24 @@ impl<'expected> HoleFits<'expected> {
         })
     }
 
-    fn accepts_for<M: Materializer>(
+    pub(crate) fn accepts_in(
         &self,
-        meter: &M,
+        budget: &dyn Budget,
         name: &str,
         effects: &[String],
-    ) -> Result<bool, M::Error> {
-        meter.work(1)?;
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
         if let Some(enclosing) = self.enclosing
-            && meter.text_eq(enclosing, name)?
+            && text_eq(budget, enclosing, name)?
         {
             return Ok(false);
         }
         for effect in effects {
-            meter.work(1)?;
+            budget.work(1)?;
             let mut found = false;
             for allowed in self.allowed {
-                meter.work(1)?;
-                if meter.text_eq(effect, allowed)? {
+                budget.work(1)?;
+                if text_eq(budget, effect, allowed)? {
                     found = true;
                     break;
                 }
@@ -356,73 +259,75 @@ impl<'expected> HoleFits<'expected> {
                 return Ok(false);
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(true)
     }
 
-    fn consider_for<M: ChoiceProducer>(
+    pub(crate) fn consider_in(
         &mut self,
-        meter: &M,
+        budget: &dyn Budget,
         candidate: &Candidate<'_>,
-    ) -> Result<(), M::Error> {
-        if !self.accepts_for(meter, candidate.name, candidate.effects)? {
+    ) -> Result<(), CompilerError> {
+        if !self.accepts_in(budget, candidate.name, candidate.effects)? {
             return Ok(());
         }
-        if shape_matches_for(meter, &candidate.ty, self.expected)? {
-            let choice = PrepaidChoice::exact(meter, candidate.index, candidate.name)?;
-            self.exact.push(meter, choice)?;
-            meter.poll()?;
+        if shape_matches(budget, &candidate.ty, self.expected)? {
+            let choice = PrepaidChoice::exact(budget, candidate.index, candidate.name)?;
+            self.exact.push(budget, choice)?;
+            budget.poll()?;
             return Ok(());
         }
         if let Ty::Fn(params, return_type, _) = &candidate.ty
             && params.len() <= 2
-            && shape_matches_for(meter, return_type, self.expected)?
+            && shape_matches(budget, return_type, self.expected)?
         {
             let choice =
-                PrepaidChoice::refine(meter, candidate.index, candidate.name, params.len())?;
+                PrepaidChoice::refine(budget, candidate.index, candidate.name, params.len())?;
             self.refine
-                .push(meter, (params.len(), candidate.effects.len()), choice)?;
+                .push(budget, (params.len(), candidate.effects.len()), choice)?;
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(())
     }
 
-    fn finish_for<M: Producer>(mut self, meter: &M) -> Result<Vec<Choice>, M::Error> {
+    pub(crate) fn finish_in(mut self, budget: &dyn Budget) -> Result<Vec<Choice>, CompilerError> {
         let mut exact_bytes = 0;
         for choice in &self.exact.values {
-            meter.work(1)?;
-            exact_bytes = meter.add(exact_bytes, choice.text().len())?;
+            budget.work(1)?;
+            exact_bytes = add(budget, exact_bytes, choice.text().len())?;
         }
-        meter.sort(self.exact.values.len(), exact_bytes)?;
-        self.exact.values.sort_by(|a, b| a.text().cmp(b.text()));
+        sort(budget, self.exact.values.len(), exact_bytes)?;
+        self.exact
+            .values
+            .sort_by(|left, right| left.text().cmp(right.text()));
         let mut refine_bytes = 0;
         for value in &self.refine.values {
-            meter.work(1)?;
-            refine_bytes = meter.add(refine_bytes, value.choice.text().len())?;
+            budget.work(1)?;
+            refine_bytes = add(budget, refine_bytes, value.choice.text().len())?;
         }
-        meter.sort(self.refine.values.len(), refine_bytes)?;
-        self.refine
-            .values
-            .sort_by(|a, b| (a.rank, a.choice.text()).cmp(&(b.rank, b.choice.text())));
-        let choice_count = meter.add(self.exact.values.len(), self.refine.values.len())?;
-        let mut output = ReturnedChoices::new_for(meter)?;
-        meter.poll()?;
-        meter.work(HOLE_FITS_RETIREMENT_WORK)?;
+        sort(budget, self.refine.values.len(), refine_bytes)?;
+        self.refine.values.sort_by(|left, right| {
+            (left.rank, left.choice.text()).cmp(&(right.rank, right.choice.text()))
+        });
+        let choice_count = add(budget, self.exact.values.len(), self.refine.values.len())?;
+        let mut choices = ReturnedChoices::new(budget)?;
+        budget.poll()?;
+        budget.work(HOLE_FITS_RETIREMENT_WORK)?;
         let Self { exact, refine, .. } = self;
-        let returned = choice_count.min(20);
+        let returned = choice_count.min(MAX_RETURNED_CHOICES);
         let mut visited = 0;
-        let mut transfer = |meter: &M, choice: PrepaidChoice| {
+        let mut transfer = |budget: &dyn Budget, choice: PrepaidChoice| {
             if visited < returned {
-                output.push(meter, choice)?;
+                choices.push(budget, choice)?;
             } else {
-                choice.retire(meter)?;
+                choice.retire(budget)?;
             }
             visited += 1;
             Ok(())
         };
-        retire_materialized_collection(meter, exact.into_values(), &mut transfer)?;
-        retire_materialized_collection(meter, refine.into_values(), &mut transfer)?;
-        Ok(output.into_inner())
+        retire_collection(budget, exact.into_values(), true, &mut transfer)?;
+        retire_collection(budget, refine.into_values(), true, &mut transfer)?;
+        Ok(choices.into_inner())
     }
 }
 
@@ -433,8 +338,8 @@ struct ShapeFrames<'values> {
 }
 
 impl<'values> ShapeFrames<'values> {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_SHELL_RETIREMENT_WORK))?;
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        prepay_retirement(budget, COLLECTION_SHELL_RETIREMENT_WORK)?;
         Ok(Self {
             values: Vec::new(),
             capacity: 0,
@@ -445,42 +350,42 @@ impl<'values> ShapeFrames<'values> {
         self.values.is_empty()
     }
 
-    fn push<M: Producer>(
+    fn push(
         &mut self,
-        meter: &M,
+        budget: &dyn Budget,
         candidate: &'values Ty,
         expected: &'values Ty,
-    ) -> Result<(), M::Error> {
-        meter.prepay_retirement(materializer_work(COLLECTION_ELEMENT_RETIREMENT_WORK))?;
-        meter.prepay_retirement(SHAPE_FRAME_RETIREMENT_WORK)?;
-        meter.nodes(1)?;
-        meter.grow(&mut self.values, &mut self.capacity, 1)?;
+    ) -> Result<(), CompilerError> {
+        prepay_retirement(budget, COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        prepay_retirement(budget, SHAPE_FRAME_RETIREMENT_WORK)?;
+        budget.nodes(1)?;
+        reserve_next(budget, &mut self.values, &mut self.capacity)?;
         self.values.push((candidate, expected));
         Ok(())
     }
 
-    fn pop<M: Materializer>(
+    fn pop(
         &mut self,
-        meter: &M,
-    ) -> Result<Option<(&'values Ty, &'values Ty)>, M::Error> {
+        budget: &dyn Budget,
+    ) -> Result<Option<(&'values Ty, &'values Ty)>, CompilerError> {
         if self.values.is_empty() {
             return Ok(None);
         }
-        meter.work(1)?;
-        meter.work(SHAPE_FRAME_RETIREMENT_WORK)?;
-        meter.poll()?;
+        budget.work(1)?;
+        budget.work(SHAPE_FRAME_RETIREMENT_WORK)?;
+        budget.poll()?;
         Ok(self.values.pop())
     }
 
-    fn finish_bool<M: Materializer>(
+    fn finish_bool(
         self,
-        meter: &M,
-        result: Result<bool, M::Error>,
-    ) -> Result<bool, M::Error> {
-        meter.poll()?;
+        budget: &dyn Budget,
+        result: Result<bool, CompilerError>,
+    ) -> Result<bool, CompilerError> {
+        budget.poll()?;
         let Self { values, .. } = self;
-        retire_materialized_collection(meter, values.into_iter(), |meter, _| {
-            meter.work(SHAPE_FRAME_RETIREMENT_WORK)
+        retire_collection(budget, values.into_iter(), true, |budget, _| {
+            budget.work(SHAPE_FRAME_RETIREMENT_WORK)
         })?;
         result
     }
@@ -490,7 +395,9 @@ pub(crate) fn prepare_choice_text_transfer(
     budget: &dyn Budget,
     choices: Vec<Choice>,
 ) -> Result<std::vec::IntoIter<Choice>, CompilerError> {
-    let retirement = charge_choice_collection_retirement_walk(budget, &choices, |_, _| Ok(()));
+    let retirement = retire_collection(budget, choices.iter(), true, |budget, _| {
+        budget.work(CHOICE_RETIREMENT_WORK)
+    });
     match retirement {
         Ok(()) => Ok(choices.into_iter()),
         Err(error) => {
@@ -505,79 +412,93 @@ pub(super) fn retire_choice_collection(
     budget: &dyn Budget,
     choices: Vec<Choice>,
 ) -> Result<(), CompilerError> {
-    let retirement =
-        charge_choice_collection_retirement_walk(budget, &choices, |budget, choice| {
-            crate::compiler_control::materialize::retire_text(budget, &choice.text)
-        });
+    let retirement = retire_collection(budget, choices.iter(), true, |budget, choice| {
+        budget.work(CHOICE_RETIREMENT_WORK)?;
+        crate::compiler_control::materialize::retire_text(budget, &choice.text)
+    });
     drop(choices);
     retirement
 }
 
-fn materializer_work(work: u64) -> usize {
-    usize::try_from(work).expect("shared retirement work fits the materializer count")
+fn prepay_retirement(budget: &dyn Budget, work: u64) -> Result<(), CompilerError> {
+    budget.admit_retirement(work)?;
+    budget.poll()
 }
 
-fn text_retirement_work(text: &str) -> usize {
-    materializer_work(u64::from(!text.is_empty()) * TEXT_RETIREMENT_WORK)
+fn add(budget: &dyn Budget, left: usize, right: usize) -> Result<usize, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| budget.overflow_error())
 }
 
-fn shape_matches_for<'candidate, M: Producer>(
-    meter: &M,
+fn sort(budget: &dyn Budget, items: usize, key_bytes: usize) -> Result<(), CompilerError> {
+    let items = u64::try_from(items).map_err(|_| budget.overflow_error())?;
+    let key_bytes = u64::try_from(key_bytes).map_err(|_| budget.overflow_error())?;
+    budget.sort(items, key_bytes)
+}
+
+fn text_retirement_work(text: &str) -> u64 {
+    u64::from(!text.is_empty()) * TEXT_RETIREMENT_WORK
+}
+
+fn shape_matches<'candidate>(
+    budget: &dyn Budget,
     candidate: &'candidate Ty,
     expected: &'candidate Ty,
-) -> Result<bool, M::Error> {
-    let mut pending = ShapeFrames::new_for(meter)?;
+) -> Result<bool, CompilerError> {
+    let mut pending = ShapeFrames::new(budget)?;
     let result = (|| {
-        pending.push(meter, candidate, expected)?;
+        pending.push(budget, candidate, expected)?;
         while !pending.is_empty() {
-            let (candidate, expected) = pending.pop(meter)?.expect("a pending shape frame");
+            let (candidate, expected) = pending.pop(budget)?.expect("a pending shape frame");
             match (candidate, expected) {
                 (Ty::Param(_) | Ty::Error, _) | (_, Ty::Param(_) | Ty::Error) => {}
-                (Ty::List(a), Ty::List(b))
-                | (Ty::Set(a), Ty::Set(b))
-                | (Ty::Deque(a), Ty::Deque(b))
-                | (Ty::Heap(a), Ty::Heap(b))
-                | (Ty::Task(a), Ty::Task(b))
-                | (Ty::Chan(a), Ty::Chan(b)) => {
-                    pending.push(meter, a, b)?;
+                (Ty::List(candidate), Ty::List(expected))
+                | (Ty::Set(candidate), Ty::Set(expected))
+                | (Ty::Deque(candidate), Ty::Deque(expected))
+                | (Ty::Heap(candidate), Ty::Heap(expected))
+                | (Ty::Task(candidate), Ty::Task(expected))
+                | (Ty::Chan(candidate), Ty::Chan(expected)) => {
+                    pending.push(budget, candidate, expected)?;
                 }
                 (
                     Ty::Map(candidate_key, candidate_value),
                     Ty::Map(expected_key, expected_value),
                 ) => {
-                    pending.push(meter, candidate_value, expected_value)?;
-                    pending.push(meter, candidate_key, expected_key)?;
+                    pending.push(budget, candidate_value, expected_value)?;
+                    pending.push(budget, candidate_key, expected_key)?;
                 }
-                (Ty::Tuple(a), Ty::Tuple(b)) if a.len() == b.len() => {
-                    for (candidate, expected) in a.iter().zip(b).rev() {
-                        meter.work(1)?;
-                        pending.push(meter, candidate, expected)?;
+                (Ty::Tuple(candidates), Ty::Tuple(expecteds))
+                    if candidates.len() == expecteds.len() =>
+                {
+                    for (candidate, expected) in candidates.iter().zip(expecteds).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, candidate, expected)?;
                     }
                 }
                 (
                     Ty::Fn(candidates, candidate_result, _),
                     Ty::Fn(expecteds, expected_result, _),
                 ) if candidates.len() == expecteds.len() => {
-                    pending.push(meter, candidate_result, expected_result)?;
+                    pending.push(budget, candidate_result, expected_result)?;
                     for (candidate, expected) in candidates.iter().zip(expecteds).rev() {
-                        meter.work(1)?;
-                        pending.push(meter, candidate, expected)?;
+                        budget.work(1)?;
+                        pending.push(budget, candidate, expected)?;
                     }
                 }
                 (Ty::Struct(left, candidates), Ty::Struct(right, expecteds))
                     if left == right && candidates.len() == expecteds.len() =>
                 {
                     for (candidate, expected) in candidates.iter().zip(expecteds).rev() {
-                        meter.work(1)?;
-                        pending.push(meter, candidate, expected)?;
+                        budget.work(1)?;
+                        pending.push(budget, candidate, expected)?;
                     }
                 }
                 (Ty::Enum(left, candidates), Ty::Enum(right, expecteds))
                     if left == right && candidates.len() == expecteds.len() =>
                 {
                     for (candidate, expected) in candidates.iter().zip(expecteds).rev() {
-                        meter.work(1)?;
-                        pending.push(meter, candidate, expected)?;
+                        budget.work(1)?;
+                        pending.push(budget, candidate, expected)?;
                     }
                 }
                 (Ty::Fixed(candidate), Ty::Fixed(expected)) if candidate == expected => {}
@@ -592,47 +513,10 @@ fn shape_matches_for<'candidate, M: Producer>(
                 _ => return Ok(false),
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(true)
     })();
-    pending.finish_bool(meter, result)
-}
-
-fn retire_materialized_collection<M, I>(
-    meter: &M,
-    values: I,
-    mut retire: impl FnMut(&M, I::Item) -> Result<(), M::Error>,
-) -> Result<(), M::Error>
-where
-    M: Materializer,
-    I: ExactSizeIterator,
-{
-    retire_admitted_collection(
-        values,
-        |work| meter.work(materializer_work(work)),
-        |value| retire(meter, value),
-        || meter.poll(),
-    )
-}
-
-fn charge_choice_collection_retirement_walk(
-    budget: &dyn Budget,
-    choices: &[Choice],
-    mut finish_text: impl FnMut(&dyn Budget, &Choice) -> Result<(), CompilerError>,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, choices.iter(), true, |budget, choice| {
-        budget.work(CHOICE_RETIREMENT_WORK)?;
-        finish_text(budget, choice)
-    })
-}
-
-#[cfg(test)]
-fn shape_matches(candidate: &Ty, expected: &Ty) -> bool {
-    super::types::materialize::ordinary(shape_matches_for(
-        &super::types::materialize::Ordinary,
-        candidate,
-        expected,
-    ))
+    pending.finish_bool(budget, result)
 }
 
 #[cfg(test)]

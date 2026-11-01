@@ -99,6 +99,14 @@ fn call(arguments: usize, result: Ty) -> Ty {
     )
 }
 
+fn shape_matches(candidate: &Ty, expected: &Ty) -> bool {
+    super::shape_matches(&ample_budget(), candidate, expected).unwrap()
+}
+
+fn ample_budget() -> CompilerControl {
+    CompilerControl::new(CompilerProfile::default())
+}
+
 fn rank(
     entries: &[Entry],
     expected: &Ty,
@@ -106,16 +114,21 @@ fn rank(
     enclosing: Option<&str>,
 ) -> Vec<Choice> {
     let allowed: Vec<String> = allowed.iter().map(|effect| (*effect).to_owned()).collect();
-    let mut fits = HoleFits::new(expected, &allowed, enclosing);
+    let budget = ample_budget();
+    let mut fits = HoleFits::new_in(&budget, expected, &allowed, enclosing).unwrap();
     for (index, entry) in entries.iter().enumerate() {
-        fits.consider(Candidate {
-            index,
-            name: &entry.name,
-            ty: entry.ty.clone(),
-            effects: &entry.effects,
-        });
+        fits.consider_in(
+            &budget,
+            &Candidate {
+                index,
+                name: &entry.name,
+                ty: entry.ty.clone(),
+                effects: &entry.effects,
+            },
+        )
+        .unwrap();
     }
-    fits.finish()
+    fits.finish_in(&budget).unwrap()
 }
 
 fn control(work: u64, storage: u64) -> CompilerControl {
@@ -276,10 +289,9 @@ fn every_hole_fit_shell_admission_preserves_abnormal_stops() {
 #[test]
 fn typed_choice_and_collection_carriers_have_exact_transfer_boundaries() {
     let budget = AdmissionBudget::new(None);
-    let meter = Controlled(&budget);
-    let mut choices = ExactChoices::new_for(&meter).unwrap();
-    let choice = PrepaidChoice::exact(&meter, 7, "x").unwrap();
-    choices.push(&meter, choice).unwrap();
+    let mut choices = ExactChoices::new(&budget).unwrap();
+    let choice = PrepaidChoice::exact(&budget, 7, "x").unwrap();
+    choices.push(&budget, choice).unwrap();
     assert_eq!(choices.values.len(), 1);
     assert_eq!(choices.values[0].0.text, "x");
     assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1]);
@@ -294,10 +306,9 @@ fn typed_choice_and_collection_carriers_have_exact_transfer_boundaries() {
     assert_eq!(budget.control.usage(), exact);
 
     let budget = AdmissionBudget::new(None);
-    let meter = Controlled(&budget);
-    let mut choices = ReturnedChoices::new_for(&meter).unwrap();
-    let choice = PrepaidChoice::exact(&meter, 7, "x").unwrap();
-    choices.push(&meter, choice).unwrap();
+    let mut choices = ReturnedChoices::new(&budget).unwrap();
+    let choice = PrepaidChoice::exact(&budget, 7, "x").unwrap();
+    choices.push(&budget, choice).unwrap();
     assert_eq!(choices.values.len(), 1);
     assert_eq!(choices.values[0].text, "x");
     assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1]);
@@ -307,11 +318,10 @@ fn typed_choice_and_collection_carriers_have_exact_transfer_boundaries() {
     assert_eq!(budget.control.usage(), exact);
 
     let short = control(5, 99);
-    let meter = Controlled(&short);
-    let mut choices = ReturnedChoices::new_for(&meter).unwrap();
-    let choice = PrepaidChoice::exact(&meter, 7, "x").unwrap();
+    let mut choices = ReturnedChoices::new(&short).unwrap();
+    let choice = PrepaidChoice::exact(&short, 7, "x").unwrap();
     assert!(matches!(
-        choices.push(&meter, choice),
+        choices.push(&short, choice),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(choices.values.is_empty());
@@ -333,7 +343,7 @@ fn choice_owner_admissions_stop_before_choice_construction() {
         InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((1, stop)));
-        let run = || PrepaidChoice::exact(&Controlled(&budget), 7, "x");
+        let run = || PrepaidChoice::exact(&budget, 7, "x");
         match stop {
             InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)));
@@ -382,7 +392,7 @@ fn choice_owner_admissions_stop_before_choice_construction() {
     ] {
         let budget = control(work, storage);
         assert!(matches!(
-            PrepaidChoice::exact(&Controlled(&budget), 7, "x"),
+            PrepaidChoice::exact(&budget, 7, "x"),
             Err(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(budget.usage(), expected);
@@ -392,8 +402,7 @@ fn choice_owner_admissions_stop_before_choice_construction() {
 #[test]
 fn empty_choice_text_owns_no_text_retirement_work() {
     let budget = AdmissionBudget::new(None);
-    let meter = Controlled(&budget);
-    let choice = PrepaidChoice::exact(&meter, 7, "").unwrap();
+    let choice = PrepaidChoice::exact(&budget, 7, "").unwrap();
 
     assert_eq!(choice.text(), "");
     assert_eq!(&*budget.admitted.borrow(), &[1]);
@@ -405,7 +414,7 @@ fn empty_choice_text_owns_no_text_retirement_work() {
             ..CompilerUsage::default()
         }
     );
-    choice.retire(&meter).unwrap();
+    choice.retire(&budget).unwrap();
     assert_eq!(budget.control.usage().work, 2);
 }
 
@@ -414,9 +423,8 @@ fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
     let candidate = Ty::Int;
     let expected = Ty::Int;
     let budget = AdmissionBudget::new(None);
-    let meter = Controlled(&budget);
-    let mut frames = ShapeFrames::new_for(&meter).unwrap();
-    frames.push(&meter, &candidate, &expected).unwrap();
+    let mut frames = ShapeFrames::new(&budget).unwrap();
+    frames.push(&budget, &candidate, &expected).unwrap();
     assert_eq!(frames.values.len(), 1);
     assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1]);
     assert_eq!(budget.polls.get(), 4);
@@ -428,8 +436,8 @@ fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
             ..CompilerUsage::default()
         }
     );
-    assert!(frames.pop(&meter).unwrap().is_some());
-    assert!(frames.finish_bool(&meter, Ok(true)).unwrap());
+    assert!(frames.pop(&budget).unwrap().is_some());
+    assert!(frames.finish_bool(&budget, Ok(true)).unwrap());
     assert_eq!(budget.polls.get(), 7);
     assert_eq!(
         budget.control.usage(),
@@ -441,12 +449,11 @@ fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
     );
 
     let short = control(5, 96);
-    let meter = Controlled(&short);
-    let mut frames = ShapeFrames::new_for(&meter).unwrap();
-    frames.push(&meter, &candidate, &expected).unwrap();
-    assert!(frames.pop(&meter).unwrap().is_some());
+    let mut frames = ShapeFrames::new(&short).unwrap();
+    frames.push(&short, &candidate, &expected).unwrap();
+    assert!(frames.pop(&short).unwrap().is_some());
     assert!(matches!(
-        frames.finish_bool(&meter, Ok(true)),
+        frames.finish_bool(&short, Ok(true)),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(
@@ -459,10 +466,9 @@ fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
     );
 
     let storage_short = control(3, 95);
-    let meter = Controlled(&storage_short);
-    let mut frames = ShapeFrames::new_for(&meter).unwrap();
+    let mut frames = ShapeFrames::new(&storage_short).unwrap();
     assert!(matches!(
-        frames.push(&meter, &candidate, &expected),
+        frames.push(&storage_short, &candidate, &expected),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(frames.values.is_empty());
@@ -482,9 +488,8 @@ fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
             InjectedStop::Panic,
         ] {
             let budget = AdmissionBudget::new(Some((target, stop)));
-            let meter = Controlled(&budget);
-            let mut frames = ShapeFrames::new_for(&meter).unwrap();
-            let mut run = || frames.push(&meter, &candidate, &expected);
+            let mut frames = ShapeFrames::new(&budget).unwrap();
+            let mut run = || frames.push(&budget, &candidate, &expected);
             match stop {
                 InjectedStop::Error => {
                     assert!(matches!(run(), Err(CompilerError::Invalidated)));
@@ -518,12 +523,11 @@ fn recoverable_shape_failure_retires_remaining_frames() {
     let candidate = Ty::Int;
     let expected = Ty::Int;
     let budget = AdmissionBudget::new(None);
-    let meter = Controlled(&budget);
-    let mut frames = ShapeFrames::new_for(&meter).unwrap();
-    frames.push(&meter, &candidate, &expected).unwrap();
+    let mut frames = ShapeFrames::new(&budget).unwrap();
+    frames.push(&budget, &candidate, &expected).unwrap();
 
     assert_eq!(
-        frames.finish_bool(&meter, Err(CompilerError::Invalidated)),
+        frames.finish_bool(&budget, Err(CompilerError::Invalidated)),
         Err(CompilerError::Invalidated)
     );
     assert_eq!(budget.control.usage().work, 6);
@@ -717,7 +721,7 @@ fn retained_choice_permits_cover_sticky_cancellation() {
     )
     .unwrap();
     let retained_usage = budget.usage();
-    assert!(retained_usage.work > HOLE_FITS_RETIREMENT_WORK as u64);
+    assert!(retained_usage.work > HOLE_FITS_RETIREMENT_WORK);
     assert!(retained_usage.storage > 0);
     assert!(budget.cancel_handle().cancel());
     assert_eq!(fits.finish_in(&budget), Err(CompilerError::Cancelled));
@@ -814,14 +818,24 @@ fn selection_and_resolved_candidates_share_the_authority_and_name_contract() {
             (Ty::Int, name.to_owned(), Kind::Exact),
             (call(0, Ty::Int), format!("{name}()"), Kind::Refine),
         ] {
-            let mut fits = HoleFits::new(&expected_ty, &allowed, Some("inside"));
-            assert_eq!(fits.accepts(name, &effects), accepted, "{name}");
-            fits.consider(Candidate {
-                index,
-                name,
-                ty,
-                effects: &effects,
-            });
+            let budget = ample_budget();
+            let mut fits =
+                HoleFits::new_in(&budget, &expected_ty, &allowed, Some("inside")).unwrap();
+            assert_eq!(
+                fits.accepts_in(&budget, name, &effects).unwrap(),
+                accepted,
+                "{name}"
+            );
+            fits.consider_in(
+                &budget,
+                &Candidate {
+                    index,
+                    name,
+                    ty,
+                    effects: &effects,
+                },
+            )
+            .unwrap();
             let expected = if accepted {
                 vec![Choice {
                     candidate: index,
@@ -831,7 +845,7 @@ fn selection_and_resolved_candidates_share_the_authority_and_name_contract() {
             } else {
                 vec![]
             };
-            assert_eq!(fits.finish(), expected, "{name}");
+            assert_eq!(fits.finish_in(&budget).unwrap(), expected, "{name}");
         }
     }
 }
