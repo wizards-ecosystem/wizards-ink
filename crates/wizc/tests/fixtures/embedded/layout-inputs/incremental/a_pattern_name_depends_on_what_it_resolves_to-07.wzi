@@ -1,0 +1,6 @@
+fn first(v: Int?) -> Int {
+    match v {
+        Option.Some(n) => n
+        Option.None => 0
+    }
+}

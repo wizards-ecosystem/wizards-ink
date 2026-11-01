@@ -499,8 +499,14 @@ impl<'input> Checker<'input> {
             return Ok(missing);
         }
         let (bindings, slots) = self.recovery_bindings()?;
-        let report = recovery::Recovery::new(self.budget, self.world, self.module_id, self.ast)
-            .call(expr, args, bindings)?;
+        let report = recovery::Recovery::new(
+            self.budget,
+            self.world,
+            self.module_id,
+            self.ast,
+            self.lookup_dependencies,
+        )
+        .call(expr, args, bindings)?;
         let missing = report.missing;
         let mut used_slots = Vec::new();
         let mut capacity = 0;

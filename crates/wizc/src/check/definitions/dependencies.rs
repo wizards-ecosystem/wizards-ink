@@ -646,6 +646,19 @@ impl StableLookup {
         module: ModuleId,
         name: &str,
     ) -> Result<(), CompilerError> {
+        budget.lookup(name.len() as u64)?;
+        output.scalar(
+            budget,
+            u64::from(world.module(module).values.contains_key(name)),
+        )?;
+        budget.lookup(name.len() as u64)?;
+        match world.module(module).imports.get(name) {
+            Some(id) => {
+                output.scalar(budget, 1)?;
+                output.definition(budget, &keys.modules[id.0 as usize])?;
+            }
+            None => output.scalar(budget, 0)?,
+        }
         Self::variant_facts(budget, output, world, keys, module, name)?;
         budget.lookup(name.len() as u64)?;
         Self::value_fact(budget, output, keys, world.prelude_values.get(name))?;

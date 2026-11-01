@@ -5,6 +5,7 @@ pub(super) use bindings::Bindings;
 use std::collections::HashSet;
 
 use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::check::definitions::LookupRecorder;
 use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::compiler_control::materialize::{Budget, copy_text, reserve_set};
@@ -24,6 +25,7 @@ pub(super) struct Recovery<'budget> {
     world: &'budget World,
     ast: &'budget ast::Module,
     module_id: ModuleId,
+    lookups: Option<&'budget LookupRecorder>,
     inputs: Vec<(ExprId, bool)>,
     input_capacity: u64,
 }
@@ -34,12 +36,14 @@ impl<'budget> Recovery<'budget> {
         world: &'budget World,
         module_id: ModuleId,
         ast: &'budget ast::Module,
+        lookups: Option<&'budget LookupRecorder>,
     ) -> Self {
         Self {
             budget,
             world,
             ast,
             module_id,
+            lookups,
             inputs: Vec::new(),
             input_capacity: 0,
         }
@@ -435,6 +439,11 @@ impl<'budget> Recovery<'budget> {
             &mut capacity,
             self.ast.pat(pat).span,
         )?;
+        if matches!(role, PatternRole::Match)
+            && let Some(lookups) = self.lookups
+        {
+            lookups.pattern_name(budget, self.module_id, &name)?;
+        }
         if matches!(role, PatternRole::Match)
             && !self.world.bare_variants(self.module_id, &name).is_empty()
             && let Some(outer) = bindings.resolve(budget, &name)?

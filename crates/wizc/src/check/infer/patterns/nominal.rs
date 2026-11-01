@@ -76,11 +76,10 @@ impl Patterns<'_, '_> {
         span: Span,
     ) -> CheckResult<()> {
         if let Some(lookups) = self.checker.lookup_dependencies {
-            lookups.qualifier(
+            lookups.pattern_name(
                 self.checker.budget,
                 self.checker.module_id,
                 &segments[0].text,
-                &segments[1].text,
             )?;
         }
         let candidate = self
@@ -100,7 +99,7 @@ impl Patterns<'_, '_> {
             .get(&segments[0].text);
         let imported = if let Some(module) = imported {
             if let Some(lookups) = self.checker.lookup_dependencies {
-                lookups.value(self.checker.budget, *module, &segments[1].text)?;
+                lookups.pattern_name(self.checker.budget, *module, &segments[1].text)?;
             }
             self.checker.budget.lookup(segments[1].text.len() as u64)?;
             self.checker.world.declared_type(*module, &segments[1].text)
@@ -150,12 +149,7 @@ impl Patterns<'_, '_> {
         let enum_name = &segments[1];
         let variant = &segments[2];
         if let Some(lookups) = self.checker.lookup_dependencies {
-            lookups.qualifier(
-                self.checker.budget,
-                self.checker.module_id,
-                &binding.text,
-                &enum_name.text,
-            )?;
+            lookups.pattern_name(self.checker.budget, self.checker.module_id, &binding.text)?;
         }
         self.checker.budget.lookup(binding.text.len() as u64)?;
         let module = self
@@ -167,7 +161,7 @@ impl Patterns<'_, '_> {
             .copied();
         let candidate = if let Some(module) = module {
             if let Some(lookups) = self.checker.lookup_dependencies {
-                lookups.value(self.checker.budget, module, &enum_name.text)?;
+                lookups.pattern_name(self.checker.budget, module, &enum_name.text)?;
             }
             self.checker.budget.lookup(enum_name.text.len() as u64)?;
             self.checker.world.declared_type(module, &enum_name.text)

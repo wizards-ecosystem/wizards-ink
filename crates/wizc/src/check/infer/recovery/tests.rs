@@ -86,7 +86,7 @@ fn stopped_recovery_does_not_enter_the_expression_or_change_bindings() {
         bindings.resolve(&control, "value").unwrap(),
         Some([declaration].as_slice())
     );
-    let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
+    let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast, None);
     let mut uses = HashSet::new();
     let mut capacity = 0;
     let usage = control.usage();
@@ -120,7 +120,7 @@ fn descendant_call_summaries_keep_receiver_and_argument_marks_distinct() {
     bindings
         .bind(&control, "receiver".to_owned(), vec![declaration])
         .unwrap();
-    let report = Recovery::new(&control, &world, ModuleId(0), &ast)
+    let report = Recovery::new(&control, &world, ModuleId(0), &ast, None)
         .call(root, &[argument(first), argument(second)], bindings)
         .unwrap();
     assert!(report.missing);
@@ -157,7 +157,7 @@ fn a_closure_parameter_with_a_rejected_pattern_cuts_the_input_short() {
     bindings
         .bind(&control, "outer".to_owned(), vec![declaration])
         .unwrap();
-    let report = Recovery::new(&control, &world, ModuleId(0), &ast)
+    let report = Recovery::new(&control, &world, ModuleId(0), &ast, None)
         .call(closure, &[argument(closure)], bindings)
         .unwrap();
     assert!(report.missing);
@@ -241,7 +241,7 @@ fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope(
     bindings
         .bind(&control, "x".to_owned(), vec![outer])
         .unwrap();
-    let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
+    let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast, None);
     let mut uses = HashSet::new();
     let mut uses_capacity = 0;
     assert!(
@@ -284,7 +284,7 @@ fn recovery_pattern_roles_preserve_conservative_variant_and_alternative_bindings
         kind: ast::PatKind::Or(vec![first_pat, second_pat]),
         span: first,
     });
-    let recovery = Recovery::new(&control, &checked.world, checked.entry, &ast);
+    let recovery = Recovery::new(&control, &checked.world, checked.entry, &ast, None);
     for (role, expected) in [
         (PatternRole::Let, vec![second]),
         (PatternRole::Match, vec![outer, first]),
@@ -350,7 +350,7 @@ fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
             .unwrap();
         let mut uses = HashSet::new();
         let mut uses_capacity = 0;
-        let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
+        let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast, None);
         assert!(
             recovery
                 .input_expr(root, &mut bindings, &mut uses, &mut uses_capacity)
@@ -392,7 +392,7 @@ fn nested_missing_marks_keep_holes_and_name_uses_without_recursive_walks() {
             .bind(&control, "value".into(), vec![declaration])
             .unwrap();
         let mut uses = HashSet::new();
-        let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
+        let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast, None);
         assert!(
             recovery
                 .input_expr(root, &mut bindings, &mut uses, &mut 0)
