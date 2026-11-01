@@ -17,8 +17,8 @@ pub(in crate::check) struct EffectDeclarations {
 }
 
 impl EffectDeclarations {
-    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        let staged = Effects::new_for(meter)?;
+    pub(in crate::check) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        let staged = Effects::new_with(meter)?;
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
         Ok(Self {
@@ -30,18 +30,18 @@ impl EffectDeclarations {
         })
     }
 
-    pub(in crate::check) fn declare_for<M: Producer>(
+    pub(in crate::check) fn declare_with<M: Producer>(
         &mut self,
         meter: &M,
         base: &Effects,
         path: &str,
         owner: (ModuleId, bool),
     ) -> Result<Option<EffectId>, M::Error> {
-        if base.lookup_for(meter, Some(owner.0), path)?.is_some() {
+        if base.lookup_with(meter, Some(owner.0), path)?.is_some() {
             meter.poll()?;
             return Ok(None);
         }
-        let Some(local) = self.staged.declare_for(meter, path, Some(owner))? else {
+        let Some(local) = self.staged.declare_with(meter, path, Some(owner))? else {
             return Ok(None);
         };
         let index = meter.add(base.infos.len(), local.0 as usize)?;
@@ -139,7 +139,7 @@ struct StagedEntries {
 
 impl Default for Effects {
     fn default() -> Self {
-        ordinary(Self::new_for(&Ordinary))
+        ordinary(Self::new_with(&Ordinary))
     }
 }
 
@@ -167,7 +167,7 @@ impl fmt::Debug for Effects {
 }
 
 impl Effects {
-    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(in crate::check) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(3)?;
@@ -191,7 +191,7 @@ impl Effects {
 
     /// The declaration of a standard effect and its namespace ancestors.
     pub fn declare(&mut self, path: &str) -> EffectId {
-        ordinary(self.declare_for(&Ordinary, path, None))
+        ordinary(self.declare_with(&Ordinary, path, None))
             .expect("standard declarations accept repeated paths")
     }
 
@@ -202,11 +202,11 @@ impl Effects {
         module: ModuleId,
         public: bool,
     ) -> Result<EffectId, DeclareError> {
-        ordinary(self.declare_for(&Ordinary, path, Some((module, public))))
+        ordinary(self.declare_with(&Ordinary, path, Some((module, public))))
             .ok_or(DeclareError::Duplicate)
     }
 
-    pub(in crate::check) fn declare_for<M: Producer>(
+    pub(in crate::check) fn declare_with<M: Producer>(
         &mut self,
         meter: &M,
         path: &str,
@@ -266,11 +266,11 @@ impl Effects {
     }
 
     pub fn lookup(&self, path: &str) -> Option<EffectId> {
-        ordinary(self.lookup_for(&Ordinary, None, path))
+        ordinary(self.lookup_with(&Ordinary, None, path))
     }
 
     pub fn lookup_in(&self, module: ModuleId, path: &str) -> Option<EffectId> {
-        ordinary(self.lookup_for(&Ordinary, Some(module), path))
+        ordinary(self.lookup_with(&Ordinary, Some(module), path))
     }
 
     pub(crate) fn lookup_with_budget(
@@ -278,10 +278,10 @@ impl Effects {
         budget: &dyn Budget,
         path: &str,
     ) -> Result<Option<EffectId>, CompilerError> {
-        self.lookup_for(&Controlled(budget), None, path)
+        self.lookup_with(&Controlled(budget), None, path)
     }
 
-    pub(in crate::check) fn lookup_for<M: Producer>(
+    pub(in crate::check) fn lookup_with<M: Producer>(
         &self,
         meter: &M,
         module: Option<ModuleId>,
@@ -304,10 +304,10 @@ impl Effects {
 
     /// Private namespace visibility follows its declared descendants.
     pub fn visible_to(&self, id: EffectId, module: ModuleId) -> bool {
-        ordinary(self.visible_for(&Ordinary, id, module))
+        ordinary(self.visible_with(&Ordinary, id, module))
     }
 
-    pub(in crate::check) fn visible_for<M: Producer>(
+    pub(in crate::check) fn visible_with<M: Producer>(
         &self,
         meter: &M,
         id: EffectId,
@@ -357,7 +357,7 @@ impl Effects {
 
     /// An effect covers itself and every descendant within its nominal tree.
     pub fn covers(&self, outer: EffectId, inner: EffectId) -> bool {
-        ordinary(self.covers_for(&Ordinary, outer, inner))
+        ordinary(self.covers_with(&Ordinary, outer, inner))
     }
 
     pub(crate) fn covers_in(
@@ -366,7 +366,7 @@ impl Effects {
         outer: EffectId,
         inner: EffectId,
     ) -> Result<bool, CompilerError> {
-        self.covers_for(&Controlled(budget), outer, inner)
+        self.covers_with(&Controlled(budget), outer, inner)
     }
 
     fn missing_prefixes<'path, M: Producer>(
@@ -381,7 +381,7 @@ impl Effects {
         let mut prepared = false;
         let mut prefix = path;
         let parent = loop {
-            if let Some(id) = self.lookup_for(meter, module, prefix)? {
+            if let Some(id) = self.lookup_with(meter, module, prefix)? {
                 if prefixes.is_empty() && owner.is_some() {
                     meter.work(1)?;
                     if self.infos[id.0 as usize].declared {
@@ -502,7 +502,7 @@ impl Effects {
         meter.poll()
     }
 
-    fn covers_for<M: Materializer>(
+    fn covers_with<M: Materializer>(
         &self,
         meter: &M,
         outer: EffectId,

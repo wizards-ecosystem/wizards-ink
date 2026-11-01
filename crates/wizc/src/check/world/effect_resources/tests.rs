@@ -267,7 +267,7 @@ fn structure(fields: Vec<(String, Ty)>, resource: bool, close: Option<FnId>) -> 
 }
 
 fn pop_sequence(value: Option<PopProbe>) -> PrepaidSequence<PopProbe> {
-    let mut sequence = ordinary(PrepaidSequence::new_for(&Ordinary));
+    let mut sequence = ordinary(PrepaidSequence::new_with(&Ordinary));
     if let Some(value) = value {
         ordinary(Ordinary.grow(&mut sequence.values, &mut sequence.capacity, 1));
         ordinary(Ordinary.prepay_retirement(1));
@@ -429,7 +429,7 @@ fn generic_nominal_cycles_keep_argument_discovery_and_sorted_unique_cleanup_ids(
 #[test]
 fn remembered_nominal_ids_retain_capacity_and_precharge_complete_scalar_keys() {
     for (work, storage, succeeds) in [(32, 96, true), (31, 96, false), (32, 95, false)] {
-        let mut seen = ordinary(PrepaidSet::new_for(&Ordinary));
+        let mut seen = ordinary(PrepaidSet::new_with(&Ordinary));
         for id in 0..4 {
             assert!(ordinary(remember(&Ordinary, &mut seen, id)));
         }
@@ -583,13 +583,13 @@ fn prepaid_pop_transfers_some_and_none_with_exact_shell_accounting() {
     let budget = CompilerControl::new(CompilerProfile::default());
     let meter = Controlled(&budget);
 
-    let value = sequence.pop_for(&meter).unwrap().into_inner();
+    let value = sequence.pop_with(&meter).unwrap().into_inner();
     assert!(value.is_some());
     assert!(sequence.is_empty());
     drop(value);
     assert_eq!(drops.get(), 1);
 
-    assert!(sequence.pop_for(&meter).unwrap().into_inner().is_none());
+    assert!(sequence.pop_with(&meter).unwrap().into_inner().is_none());
     assert_eq!(budget.usage().work, 4);
 
     for occupied in [false, true] {
@@ -597,7 +597,7 @@ fn prepaid_pop_transfers_some_and_none_with_exact_shell_accounting() {
         let value = occupied.then(|| PopProbe(Rc::clone(&drops)));
         let mut sequence = pop_sequence(value);
         let short = limited(1, 0);
-        let Err(error) = sequence.pop_for(&Controlled(&short)) else {
+        let Err(error) = sequence.pop_with(&Controlled(&short)) else {
             panic!("one-under pop unexpectedly succeeded")
         };
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -627,7 +627,7 @@ fn prepaid_pop_preserves_the_sequence_at_every_abnormal_boundary() {
                 let mut sequence = pop_sequence(value);
                 let budget = PopBudget::new(boundary, stop);
                 let result =
-                    catch_unwind(AssertUnwindSafe(|| sequence.pop_for(&Controlled(&budget))));
+                    catch_unwind(AssertUnwindSafe(|| sequence.pop_with(&Controlled(&budget))));
 
                 match stop {
                     InjectedStop::Error => {

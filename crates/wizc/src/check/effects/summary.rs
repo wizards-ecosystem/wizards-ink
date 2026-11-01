@@ -72,7 +72,7 @@ pub struct FnEffects {
 
 impl FnEffects {
     pub(super) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        Self::new_for(&Controlled(budget))
+        Self::new_with(&Controlled(budget))
     }
 
     pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
@@ -111,7 +111,7 @@ impl FnEffects {
     }
 
     pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        self.copy_for(&Controlled(budget))
+        self.copy_with(&Controlled(budget))
     }
 
     pub(super) fn absorb_in(
@@ -119,7 +119,7 @@ impl FnEffects {
         budget: &dyn Budget,
         other: &Self,
     ) -> Result<bool, CompilerError> {
-        self.absorb_for(&Controlled(budget), other, false)
+        self.absorb_with(&Controlled(budget), other, false)
     }
 
     pub(super) fn absorb_direct_in(
@@ -127,7 +127,7 @@ impl FnEffects {
         budget: &dyn Budget,
         other: &Self,
     ) -> Result<bool, CompilerError> {
-        self.absorb_for(&Controlled(budget), other, true)
+        self.absorb_with(&Controlled(budget), other, true)
     }
 
     pub(super) fn captured_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
@@ -135,27 +135,27 @@ impl FnEffects {
     }
 
     pub(super) fn is_empty_in(&self, budget: &dyn Budget) -> Result<bool, CompilerError> {
-        self.empty_for(&Controlled(budget), false)
+        self.empty_with(&Controlled(budget), false)
     }
 
     pub(in crate::check) fn is_authority_free_in(
         &self,
         budget: &dyn Budget,
     ) -> Result<bool, CompilerError> {
-        self.empty_for(&Controlled(budget), true)
+        self.empty_with(&Controlled(budget), true)
     }
 
     pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        let work = self.retirement_work_for(&Controlled(budget))?;
+        let work = self.retirement_work_with(&Controlled(budget))?;
         u64::try_from(work).map_err(|_| budget.overflow_error())
     }
 
-    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        let ground = EffectSet::new_for(meter)?;
-        let origins = OrderedSet::new_for(meter)?;
-        let params = OrderedSet::new_for(meter)?;
-        let cleanup_params = OrderedSet::new_for(meter)?;
-        let facets = FacetSet::new_for(meter)?;
+    pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        let ground = EffectSet::new_with(meter)?;
+        let origins = OrderedSet::new_with(meter)?;
+        let params = OrderedSet::new_with(meter)?;
+        let cleanup_params = OrderedSet::new_with(meter)?;
+        let facets = FacetSet::new_with(meter)?;
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
@@ -169,31 +169,31 @@ impl FnEffects {
         })
     }
 
-    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         self.copy_with_origins(meter, false)
     }
 
     // A stopped Check discards this unpublished monotone state.
-    pub(super) fn absorb_for<M: Producer>(
+    pub(super) fn absorb_with<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
         direct: bool,
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
-        let mut changed = self.ground.extend_for(meter, &other.ground)?;
+        let mut changed = self.ground.extend_with(meter, &other.ground)?;
         changed |= self
             .origins
-            .extend_for(meter, &other.origins, origin_compare)?;
+            .extend_with(meter, &other.origins, origin_compare)?;
         if !direct {
             changed |= self
                 .params
-                .extend_for(meter, &other.params, scalar_compare)?;
+                .extend_with(meter, &other.params, scalar_compare)?;
             changed |=
                 self.cleanup_params
-                    .extend_for(meter, &other.cleanup_params, scalar_compare)?;
+                    .extend_with(meter, &other.cleanup_params, scalar_compare)?;
         }
-        changed |= self.facets.extend_for(meter, &other.facets)?;
+        changed |= self.facets.extend_with(meter, &other.facets)?;
         meter.work(1)?;
         if !self.unknown && other.unknown {
             meter.work(2)?;
@@ -204,23 +204,23 @@ impl FnEffects {
         Ok(changed)
     }
 
-    pub(in crate::check) fn equal_for<M: Materializer>(
+    pub(in crate::check) fn equal_with<M: Materializer>(
         &self,
         meter: &M,
         other: &Self,
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
-        let equal = self.ground.equal_for(meter, &other.ground)?
+        let equal = self.ground.equal_with(meter, &other.ground)?
             && self
                 .origins
-                .equal_for(meter, &other.origins, origin_compare)?
+                .equal_with(meter, &other.origins, origin_compare)?
             && self
                 .params
-                .equal_for(meter, &other.params, scalar_compare)?
+                .equal_with(meter, &other.params, scalar_compare)?
             && self
                 .cleanup_params
-                .equal_for(meter, &other.cleanup_params, scalar_compare)?
-            && self.facets.equal_for(meter, &other.facets)?;
+                .equal_with(meter, &other.cleanup_params, scalar_compare)?
+            && self.facets.equal_with(meter, &other.facets)?;
         if !equal {
             meter.poll()?;
             return Ok(false);
@@ -231,27 +231,27 @@ impl FnEffects {
         Ok(equal)
     }
 
-    pub(super) fn retirement_work_for<M: Materializer>(
+    pub(super) fn retirement_work_with<M: Materializer>(
         &self,
         meter: &M,
     ) -> Result<usize, M::Error> {
         meter.work(1)?;
-        let mut work = meter.add(1, self.ground.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.origins.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.params.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.cleanup_params.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.facets.retirement_work_for(meter)?)?;
+        let mut work = meter.add(1, self.ground.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.origins.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.params.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.cleanup_params.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.facets.retirement_work_with(meter)?)?;
         meter.poll()?;
         Ok(work)
     }
 
     fn copy_with_origins<M: Producer>(&self, meter: &M, captured: bool) -> Result<Self, M::Error> {
-        let ground = self.ground.copy_for(meter)?;
+        let ground = self.ground.copy_with(meter)?;
         let origins = if captured {
-            let mut origins = OrderedSet::new_for(meter)?;
+            let mut origins = OrderedSet::new_with(meter)?;
             for index in 0..self.origins.len() {
                 meter.work(1)?;
-                origins.insert_for(
+                origins.insert_with(
                     meter,
                     CaptureOrigin {
                         effect: self.origins.as_slice()[index].effect,
@@ -262,11 +262,11 @@ impl FnEffects {
             }
             origins
         } else {
-            self.origins.copy_for(meter)?
+            self.origins.copy_with(meter)?
         };
-        let params = self.params.copy_for(meter)?;
-        let cleanup_params = self.cleanup_params.copy_for(meter)?;
-        let facets = self.facets.copy_for(meter)?;
+        let params = self.params.copy_with(meter)?;
+        let cleanup_params = self.cleanup_params.copy_with(meter)?;
+        let facets = self.facets.copy_with(meter)?;
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
@@ -280,7 +280,7 @@ impl FnEffects {
         })
     }
 
-    fn empty_for<M: Materializer>(
+    fn empty_with<M: Materializer>(
         &self,
         meter: &M,
         authority_only: bool,
@@ -316,19 +316,19 @@ impl FnEffects {
 
 impl Default for FnEffects {
     fn default() -> Self {
-        ordinary(Self::new_for(&Ordinary))
+        ordinary(Self::new_with(&Ordinary))
     }
 }
 
 impl Clone for FnEffects {
     fn clone(&self) -> Self {
-        ordinary(self.copy_for(&Ordinary))
+        ordinary(self.copy_with(&Ordinary))
     }
 }
 
 impl PartialEq for FnEffects {
     fn eq(&self, other: &Self) -> bool {
-        ordinary(self.equal_for(&Ordinary, other))
+        ordinary(self.equal_with(&Ordinary, other))
     }
 }
 

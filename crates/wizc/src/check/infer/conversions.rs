@@ -95,7 +95,7 @@ impl Checker<'_> {
             let from = self.resolve(&pending.from)?;
             let to = self.resolve(&pending.to)?;
             let result = (|| {
-                if from.agrees_for(&to, &Controlled(self.budget))? {
+                if from.agrees_with(&to, &Controlled(self.budget))? {
                     return Ok(());
                 }
                 if !self.is_resolved(&pending.from)? || !self.is_resolved(&pending.to)? {

@@ -250,7 +250,7 @@ impl World {
             published.push(bootstrap::materialize::record(meter, || {
                 Ok((
                     bootstrap::materialize::text(meter, name)?,
-                    set.copy_for(meter)?,
+                    set.copy_with(meter)?,
                 ))
             })?);
         }
@@ -315,11 +315,11 @@ fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
     let modules = modules(meter, &builtins, &mut storage.modules)?;
     debug_assert_eq!(modules.len(), STD_MODULES);
     assert_eq!(enums.len(), PRELUDE_ENUMS);
-    let mut effects = Effects::new_for(meter)?;
+    let mut effects = Effects::new_with(meter)?;
     for path in STD_EFFECTS {
         meter.work(1)?;
         effects
-            .declare_for(meter, path, None)?
+            .declare_with(meter, path, None)?
             .expect("a standard effect");
     }
     meter.prepay_retirement(1)?;

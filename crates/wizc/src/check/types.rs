@@ -147,11 +147,11 @@ impl Ty {
         walk::copy_prepaid(self, &Controlled(budget))
     }
 
-    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         walk::copy(self, meter)
     }
 
-    pub(in crate::check) fn equal_for<M: Producer>(
+    pub(in crate::check) fn equal_with<M: Producer>(
         &self,
         other: &Self,
         meter: &M,
@@ -160,7 +160,7 @@ impl Ty {
     }
 
     /// Equality where an error type matches anything.
-    pub(super) fn agrees_for<M: Producer>(
+    pub(super) fn agrees_with<M: Producer>(
         &self,
         other: &Self,
         meter: &M,
@@ -168,7 +168,7 @@ impl Ty {
         walk::agree(self, other, meter)
     }
 
-    pub(super) fn instantiate_for<M: Producer>(
+    pub(super) fn instantiate_with<M: Producer>(
         &self,
         meter: &M,
         args: &[Self],
@@ -215,8 +215,8 @@ impl Ty {
         walk::retirement_work(self, budget)
     }
 
-    pub(super) fn retirement_work_for<M: Producer>(&self, meter: &M) -> Result<usize, M::Error> {
-        walk::retirement_work_for(self, meter)
+    pub(super) fn retirement_work_with<M: Producer>(&self, meter: &M) -> Result<usize, M::Error> {
+        walk::retirement_work_with(self, meter)
     }
 }
 

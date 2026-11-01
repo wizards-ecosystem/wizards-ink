@@ -14,10 +14,10 @@ pub struct FunctionSet {
 
 impl FunctionSet {
     pub fn new() -> Self {
-        ordinary(Self::new_for(&Ordinary))
+        ordinary(Self::new_with(&Ordinary))
     }
 
-    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(2)?;
@@ -27,7 +27,7 @@ impl FunctionSet {
         })
     }
 
-    pub(super) fn push_for<M: Producer>(
+    pub(super) fn push_with<M: Producer>(
         &mut self,
         meter: &M,
         make: impl FnOnce() -> FnId,
@@ -43,18 +43,18 @@ impl FunctionSet {
     }
 
     pub fn push(&mut self, id: FnId) {
-        ordinary(self.push_for(&Ordinary, || id));
+        ordinary(self.push_with(&Ordinary, || id));
     }
 
     pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        self.copy_for(&Controlled(budget))
+        self.copy_with(&Controlled(budget))
     }
 
-    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
-        let mut copy = Self::new_for(meter)?;
+    pub(super) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+        let mut copy = Self::new_with(meter)?;
         for id in &self.ids {
             meter.work(1)?;
-            copy.push_for(meter, || *id)?;
+            copy.push_with(meter, || *id)?;
         }
         meter.poll()?;
         Ok(copy)
@@ -78,7 +78,7 @@ impl Default for FunctionSet {
 
 impl Clone for FunctionSet {
     fn clone(&self) -> Self {
-        ordinary(self.copy_for(&Ordinary))
+        ordinary(self.copy_with(&Ordinary))
     }
 }
 

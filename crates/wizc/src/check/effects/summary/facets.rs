@@ -36,10 +36,10 @@ impl FacetSet {
         BitIter::new(self.bits, &ALL)
     }
     pub fn contains(&self, value: BehaviorFacet) -> bool {
-        ordinary(self.contains_for(&Ordinary, value))
+        ordinary(self.contains_with(&Ordinary, value))
     }
     pub fn insert(&mut self, value: BehaviorFacet) -> bool {
-        ordinary(self.insert_for(&Ordinary, value))
+        ordinary(self.insert_with(&Ordinary, value))
     }
 
     pub(in crate::check::effects) fn insert_in(
@@ -47,23 +47,23 @@ impl FacetSet {
         budget: &dyn Budget,
         value: BehaviorFacet,
     ) -> Result<bool, CompilerError> {
-        self.insert_for(&Controlled(budget), value)
+        self.insert_with(&Controlled(budget), value)
     }
     pub(in crate::check::effects) fn contains_in(
         &self,
         budget: &dyn Budget,
         value: BehaviorFacet,
     ) -> Result<bool, CompilerError> {
-        self.contains_for(&Controlled(budget), value)
+        self.contains_with(&Controlled(budget), value)
     }
 
-    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
         Ok(Self { bits: 0 })
     }
-    pub(super) fn contains_for<M: Materializer>(
+    pub(super) fn contains_with<M: Materializer>(
         &self,
         meter: &M,
         value: BehaviorFacet,
@@ -73,7 +73,7 @@ impl FacetSet {
         meter.poll()?;
         Ok(contains)
     }
-    pub(super) fn insert_for<M: Producer>(
+    pub(super) fn insert_with<M: Producer>(
         &mut self,
         meter: &M,
         value: BehaviorFacet,
@@ -89,8 +89,8 @@ impl FacetSet {
         self.bits |= bit;
         Ok(true)
     }
-    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
-        let mut copied = Self::new_for(meter)?;
+    pub(super) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+        let mut copied = Self::new_with(meter)?;
         for value in self {
             meter.work(2)?;
             meter.nodes(1)?;
@@ -100,7 +100,7 @@ impl FacetSet {
         meter.poll()?;
         Ok(copied)
     }
-    pub(super) fn extend_for<M: Producer>(
+    pub(super) fn extend_with<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
@@ -126,7 +126,7 @@ impl FacetSet {
         self.bits |= added;
         Ok(added != 0)
     }
-    pub(super) fn equal_for<M: Materializer>(
+    pub(super) fn equal_with<M: Materializer>(
         &self,
         meter: &M,
         other: &Self,
@@ -136,7 +136,7 @@ impl FacetSet {
         meter.poll()?;
         Ok(equal)
     }
-    pub(super) fn retirement_work_for<M: Materializer>(
+    pub(super) fn retirement_work_with<M: Materializer>(
         &self,
         meter: &M,
     ) -> Result<usize, M::Error> {
@@ -156,7 +156,7 @@ impl Default for FacetSet {
 
 impl Clone for FacetSet {
     fn clone(&self) -> Self {
-        ordinary(self.copy_for(&Ordinary))
+        ordinary(self.copy_with(&Ordinary))
     }
 }
 

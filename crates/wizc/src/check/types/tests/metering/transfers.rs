@@ -4,7 +4,7 @@ use super::*;
 fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
     let limited = control(3, 160);
     let meter = Controlled(&limited);
-    let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+    let mut workspace = PrepaidWorkspace::new_with(&meter).unwrap();
     let value = Ty::Int.copy_prepaid_in(&limited).unwrap();
     workspace.push_prepaid_ty(&meter, value).unwrap();
     assert!(matches!(
@@ -28,7 +28,7 @@ fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
     ] {
         let budget = PollStopBudget::new(4, stop);
         let meter = Controlled(&budget);
-        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        let mut workspace = PrepaidWorkspace::new_with(&meter).unwrap();
         let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
         workspace.push_prepaid_ty(&meter, value).unwrap();
         let mut run = || workspace.drain_from(&meter, 0).map(drop);
@@ -74,7 +74,7 @@ fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
 fn prepaid_type_stack_and_box_transfers_keep_their_exact_additive_bills() {
     let budget = AdmissionBudget::new(None);
     let meter = Controlled(&budget);
-    let mut completed = PrepaidWorkspace::new_for(&meter).unwrap();
+    let mut completed = PrepaidWorkspace::new_with(&meter).unwrap();
     let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
     assert_eq!(
         budget.control.usage(),
@@ -128,7 +128,7 @@ fn prepaid_type_stack_and_box_transfers_keep_their_exact_additive_bills() {
 
     let budget = control(3, 159);
     let meter = Controlled(&budget);
-    let mut completed = PrepaidWorkspace::new_for(&meter).unwrap();
+    let mut completed = PrepaidWorkspace::new_with(&meter).unwrap();
     let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
     assert!(matches!(
         completed.push_prepaid_ty(&meter, value),
@@ -248,7 +248,7 @@ fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
     ] {
         let budget = StorageStopBudget::new(160, stop);
         let meter = Controlled(&budget);
-        let mut completed = PrepaidWorkspace::new_for(&meter).unwrap();
+        let mut completed = PrepaidWorkspace::new_with(&meter).unwrap();
         let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
         let run = || completed.push_prepaid_ty(&meter, value);
         match stop {

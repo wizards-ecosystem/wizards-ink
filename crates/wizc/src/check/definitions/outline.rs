@@ -1232,7 +1232,7 @@ impl InitialCatalog {
         }
         for (current, original) in initial_types.iter().zip(&self.facts.initial_types) {
             budget.work(1)?;
-            if !current.equal_for(
+            if !current.equal_with(
                 original,
                 &crate::check::types::materialize::Controlled(budget),
             )? {

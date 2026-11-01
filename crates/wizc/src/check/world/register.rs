@@ -86,7 +86,7 @@ impl StagedModule {
             interfaces_capacity: 0,
             conformances: vector(meter)?,
             conformances_capacity: 0,
-            effects: effects::EffectDeclarations::new_for(meter)?,
+            effects: effects::EffectDeclarations::new_with(meter)?,
         })
     }
 }
@@ -625,14 +625,14 @@ impl World {
         }
         meter.work(meter.add(key.len(), 1)?)?;
         match info.values.get_mut(&key) {
-            Some(ValueDef::Fns(set)) => set.push_for(meter, || id)?,
+            Some(ValueDef::Fns(set)) => set.push_with(meter, || id)?,
             _ => {
                 info.storage
                     .values
                     .insert(meter, &mut info.values, &key, || {
                         record(meter, || {
-                            let mut set = FunctionSet::new_for(meter)?;
-                            set.push_for(meter, || id)?;
+                            let mut set = FunctionSet::new_with(meter)?;
+                            set.push_with(meter, || id)?;
                             Ok(ValueDef::Fns(set))
                         })
                     })?;
@@ -666,7 +666,7 @@ fn declare_effect<M: Policy>(
         }
         meter.append(&mut path, &mut capacity, &name.text)?;
     }
-    let outcome = effects.declare_for(meter, base, &path, (module, def.public))?;
+    let outcome = effects.declare_with(meter, base, &path, (module, def.public))?;
     meter.work(1)?;
     if outcome.is_none() {
         meter.staged_diagnostic(
@@ -873,7 +873,7 @@ fn interface_record<M: Policy>(
                 docs: text(meter, &requirement.docs)?,
                 params: vector(meter)?,
                 return_type: tuple(meter, vector(meter)?)?,
-                declared_effects: EffectSet::new_for(meter)?,
+                declared_effects: EffectSet::new_with(meter)?,
                 uses_span: requirement.uses.as_ref().map(|clause| clause.span),
                 effect_params: vector(meter)?,
                 span: requirement.span,
@@ -922,7 +922,7 @@ fn unsigned_fn_info<M: Policy>(
             conformance: conformance.map(|(id, _)| id),
             params: vector(meter)?,
             return_type: tuple(meter, vector(meter)?)?,
-            declared_effects: EffectSet::new_for(meter)?,
+            declared_effects: EffectSet::new_with(meter)?,
             uses_span: def.uses.as_ref().map(|clause| clause.span),
             sig_end: def.sig_end,
             effect_params: vector(meter)?,

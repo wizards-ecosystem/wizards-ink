@@ -33,7 +33,7 @@ impl Budget for CancelAtStorage {
 fn ordinary_and_controlled_sets_preserve_sorted_membership_and_debug() {
     let ids = [EffectId(3), EffectId(1), EffectId(3), EffectId(2)];
     let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    let mut controlled = EffectSet::of_for(&Controlled(&budget), ids).unwrap();
+    let mut controlled = EffectSet::of_with(&Controlled(&budget), ids).unwrap();
     let mut ordinary = EffectSet::of(ids);
     assert_eq!(
         controlled.iter().collect::<Vec<_>>(),
@@ -82,7 +82,7 @@ fn construction_copy_and_lookup_have_exact_refusal_boundaries() {
     }
     for (work, storage, succeeds) in [(8, 160, true), (7, 160, false), (8, 159, false)] {
         let budget = limited(work, storage);
-        let result = EffectSet::of_for(&Controlled(&budget), [EffectId(2)]);
+        let result = EffectSet::of_with(&Controlled(&budget), [EffectId(2)]);
         if succeeds {
             assert_eq!(result.unwrap(), EffectSet::of([EffectId(2)]));
             assert_eq!(budget.usage().work, 8);
@@ -232,7 +232,7 @@ fn construction_and_first_growth_prepay_cancelled_retirement() {
         storage: 160,
     };
     assert!(matches!(
-        EffectSet::of_for(&Controlled(&growth), [EffectId(0)]),
+        EffectSet::of_with(&Controlled(&growth), [EffectId(0)]),
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(growth.control.usage().storage, 160);

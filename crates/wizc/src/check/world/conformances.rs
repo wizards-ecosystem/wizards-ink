@@ -346,20 +346,21 @@ impl World {
                 if given.default.is_some() {
                     return Ok(Some(Mismatch::Default(index)));
                 }
-                let expected = wanted.ty.instantiate_for(meter, &substitution)?;
+                let expected = wanted.ty.instantiate_with(meter, &substitution)?;
                 // A bare function parameter forwards whatever it is passed, so it accepts any row.
                 let agrees = match (&expected, &given.ty) {
                     (
                         Ty::Fn(wanted_params, wanted_return_type, _),
                         Ty::Fn(given_params, given_return_type, Row::Forwarded),
                     ) if wanted_params.len() == given_params.len() => {
-                        let mut agrees = wanted_return_type.agrees_for(given_return_type, meter)?;
+                        let mut agrees =
+                            wanted_return_type.agrees_with(given_return_type, meter)?;
                         for (wanted, given) in wanted_params.iter().zip(given_params) {
-                            agrees = agrees && wanted.agrees_for(given, meter)?;
+                            agrees = agrees && wanted.agrees_with(given, meter)?;
                         }
                         agrees
                     }
-                    _ => expected.agrees_for(&given.ty, meter)?,
+                    _ => expected.agrees_with(&given.ty, meter)?,
                 };
                 if !agrees {
                     return Ok(Some(Mismatch::Type(index, expected)));
@@ -372,8 +373,8 @@ impl World {
             }
             let expected = requirement
                 .return_type
-                .instantiate_for(meter, &substitution)?;
-            if !expected.agrees_for(&implementation.return_type, meter)? {
+                .instantiate_with(meter, &substitution)?;
+            if !expected.agrees_with(&implementation.return_type, meter)? {
                 return Ok(Some(Mismatch::Result(expected)));
             }
             prepare_ty_drop(&expected, meter)?;
@@ -566,7 +567,7 @@ impl World {
             let mut copied = Vec::new();
             meter.grow(&mut copied, &mut 0, actual.len())?;
             for arg in &actual {
-                copied.push((*arg).copy_for(&meter)?);
+                copied.push((*arg).copy_with(&meter)?);
             }
             Ok(copied)
         })()?;
@@ -981,7 +982,7 @@ fn copy_tys<M: Producer>(meter: &M, values: &[Ty]) -> Result<Vec<Ty>, M::Error> 
     for value in values {
         meter.work(1)?;
         meter.grow(&mut copied, &mut capacity, 1)?;
-        copied.push(value.copy_for(meter)?);
+        copied.push(value.copy_with(meter)?);
     }
     Ok(copied)
 }
@@ -992,7 +993,7 @@ fn equal_tys<M: Producer>(meter: &M, left: &[Ty], right: &[Ty]) -> Result<bool, 
         return Ok(false);
     }
     for (left, right) in left.iter().zip(right) {
-        if !left.equal_for(right, meter)? {
+        if !left.equal_with(right, meter)? {
             return Ok(false);
         }
     }
@@ -1048,7 +1049,7 @@ fn instantiate_tys<M: Producer>(
         for arg in args {
             meter.work(1)?;
             meter.grow(&mut owned, &mut capacity, 1)?;
-            owned.push((*arg).copy_for(meter)?);
+            owned.push((*arg).copy_with(meter)?);
         }
         owned
     };
@@ -1057,7 +1058,7 @@ fn instantiate_tys<M: Producer>(
     for value in values {
         meter.work(1)?;
         meter.grow(&mut instantiated, &mut capacity, 1)?;
-        instantiated.push(value.instantiate_for(meter, &substitution)?);
+        instantiated.push(value.instantiate_with(meter, &substitution)?);
     }
     prepare_ty_vector_drop(&substitution, meter)?;
     drop(substitution);
@@ -1074,7 +1075,7 @@ fn applied<M: Producer>(meter: &M, generics: u32, args: &[Ty]) -> Result<Ty, M::
     for arg in args {
         meter.work(1)?;
         meter.grow(&mut parts, &mut capacity, 1)?;
-        parts.push(arg.copy_for(meter)?);
+        parts.push(arg.copy_with(meter)?);
     }
     meter.nodes(1)?;
     Ok(Ty::Tuple(parts))

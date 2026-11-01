@@ -37,9 +37,9 @@ fn overload_capacity_grows_with_the_owned_sequence() {
             let control = control(limit_work, limit_storage);
             let meter = Controlled(&control);
             let build = || {
-                let mut set = FunctionSet::new_for(&meter)?;
+                let mut set = FunctionSet::new_with(&meter)?;
                 for id in 0..count {
-                    set.push_for(&meter, || FnId(id))?;
+                    set.push_with(&meter, || FnId(id))?;
                 }
                 Ok::<_, CompilerError>(set)
             };
@@ -87,12 +87,12 @@ fn copying_pays_for_source_visits_and_fresh_owned_capacity() {
 fn cancellation_preserves_values_and_does_not_refund_prepared_growth() {
     let control = CompilerControl::new(CompilerProfile::default());
     let meter = Controlled(&control);
-    let mut source = FunctionSet::new_for(&meter).unwrap();
+    let mut source = FunctionSet::new_with(&meter).unwrap();
     for id in 0..8 {
-        source.push_for(&meter, || FnId(id)).unwrap();
+        source.push_with(&meter, || FnId(id)).unwrap();
     }
     usage(&control, 23, 640);
-    let result = source.push_for(&meter, || {
+    let result = source.push_with(&meter, || {
         control.cancel_handle().cancel();
         FnId(8)
     });
@@ -110,7 +110,7 @@ fn cancellation_preserves_values_and_does_not_refund_prepared_growth() {
     let cancelled = CompilerControl::new(CompilerProfile::default());
     cancelled.cancel_handle().cancel();
     assert!(matches!(
-        FunctionSet::new_for(&Controlled(&cancelled)),
+        FunctionSet::new_with(&Controlled(&cancelled)),
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(cancelled.usage(), CompilerUsage::default());

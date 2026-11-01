@@ -76,7 +76,7 @@ struct MarkPlan {
 }
 
 impl MarkPlan {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
         Ok(Self {
@@ -208,7 +208,7 @@ impl Unifier {
             };
             if walk::equal(ty, existing, meter)? {
                 let reference = super::PrepaidTy::new(meter, || Ty::Var(index))?;
-                let work = ty.retirement_work_for(meter)?;
+                let work = ty.retirement_work_with(meter)?;
                 meter.work(work)?;
                 meter.poll()?;
                 drop(value);
@@ -267,12 +267,12 @@ impl Unifier {
             work = meter.add(work, 1)?;
             match binding {
                 Slot::Variable(Some(ty)) => {
-                    work = meter.add(work, ty.retirement_work_for(meter)?)?;
+                    work = meter.add(work, ty.retirement_work_with(meter)?)?;
                 }
                 Slot::Term { ty, .. } => {
                     meter.work(3)?;
                     work = meter.add(work, 3)?;
-                    work = meter.add(work, ty.retirement_work_for(meter)?)?;
+                    work = meter.add(work, ty.retirement_work_with(meter)?)?;
                 }
                 Slot::Row(Some(row)) => {
                     work = meter.add(work, row.retirement_work())?;
@@ -289,7 +289,7 @@ impl Unifier {
             meter.work(3)?;
             work = meter.add(work, 3)?;
             if let Some(ty) = binding {
-                work = meter.add(work, ty.retirement_work_for(meter)?)?;
+                work = meter.add(work, ty.retirement_work_with(meter)?)?;
             }
         }
         for (_, binding) in &self.row_trail {
@@ -487,8 +487,8 @@ impl Unifier {
         storage: &UnifierStorage,
         settled: fn() -> Ty,
     ) -> Result<(), M::Error> {
-        let mut pending = PrepaidWorkspace::new_for(meter)?;
-        let mut plan = MarkPlan::new_for(meter)?;
+        let mut pending = PrepaidWorkspace::new_with(meter)?;
+        let mut plan = MarkPlan::new_with(meter)?;
         let discovered = (|| {
             pending.frame(meter, || ty)?;
             while !pending.is_empty() {
@@ -512,7 +512,7 @@ impl Unifier {
         limit: usize,
         meter: &M,
     ) -> Result<bool, M::Error> {
-        let mut pending = PrepaidWorkspace::new_for(meter)?;
+        let mut pending = PrepaidWorkspace::new_with(meter)?;
         let result = (|| {
             pending.frame(meter, || ty)?;
             let mut remaining = limit;
@@ -569,7 +569,7 @@ impl Unifier {
             return Ok(());
         }
         let retirement = match self.bindings[var as usize].variable() {
-            Some(old) => Some(old.retirement_work_for(meter)?),
+            Some(old) => Some(old.retirement_work_with(meter)?),
             None => None,
         };
         if let Some(work) = retirement {
@@ -756,7 +756,7 @@ impl Unifier {
         meter: &M,
         wanted: impl Fn(&Ty) -> bool,
     ) -> Result<bool, M::Error> {
-        let mut pending = PrepaidWorkspace::new_for(meter)?;
+        let mut pending = PrepaidWorkspace::new_with(meter)?;
         let result = (|| {
             pending.frame(meter, || ty)?;
             while !pending.is_empty() {

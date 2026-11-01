@@ -207,19 +207,19 @@ fn owned_summary_collections_have_exact_materialization_boundaries() {
         Ok(())
     });
     exact_boundary(7, 224, |budget| {
-        let copied = OrderedSet::from([3u32, 1]).copy_for(&Controlled(budget))?;
+        let copied = OrderedSet::from([3u32, 1]).copy_with(&Controlled(budget))?;
         assert_eq!(copied.as_slice(), [1, 3]);
         Ok(())
     });
     exact_boundary(23, 224, |budget| {
         let mut set = OrderedSet::from([1u32]);
-        assert!(set.extend_for(&Controlled(budget), &OrderedSet::from([2]), scalar_compare,)?);
+        assert!(set.extend_with(&Controlled(budget), &OrderedSet::from([2]), scalar_compare,)?);
         assert_eq!(set.as_slice(), [1, 2]);
         Ok(())
     });
 
     exact_boundary(2, 64, |budget| {
-        let set = FacetSet::new_for(&Controlled(budget))?;
+        let set = FacetSet::new_with(&Controlled(budget))?;
         assert!(set.is_empty());
         Ok(())
     });
@@ -230,14 +230,14 @@ fn owned_summary_collections_have_exact_materialization_boundaries() {
     });
     exact_boundary(8, 192, |budget| {
         let source = FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]);
-        let copied = source.copy_for(&Controlled(budget))?;
+        let copied = source.copy_with(&Controlled(budget))?;
         assert_eq!(copied, source);
         Ok(())
     });
     exact_boundary(7, 128, |budget| {
         let mut set = FacetSet::new();
         let other = FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]);
-        assert!(set.extend_for(&Controlled(budget), &other)?);
+        assert!(set.extend_with(&Controlled(budget), &other)?);
         assert_eq!(set, other);
         Ok(())
     });
@@ -292,10 +292,10 @@ fn retirement_walks_match_every_owned_summary_record() {
 
     let facets = FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]);
     let exact = limited(3, 0);
-    assert_eq!(facets.retirement_work_for(&Controlled(&exact)), Ok(3));
+    assert_eq!(facets.retirement_work_with(&Controlled(&exact)), Ok(3));
     assert_eq!(exact.usage().work, 3);
     assert!(matches!(
-        facets.retirement_work_for(&Controlled(&limited(2, 0))),
+        facets.retirement_work_with(&Controlled(&limited(2, 0))),
         Err(CompilerError::BudgetExceeded { .. })
     ));
 
@@ -317,14 +317,14 @@ fn every_ordered_owner_is_admitted_before_construction_or_mutation() {
     });
     assert_owner_boundaries(&[2, 1, 1], |budget| {
         OrderedSet::from([1u32, 2])
-            .copy_for(&Controlled(budget))
+            .copy_with(&Controlled(budget))
             .map(drop)
     });
     assert_mutating_owner_boundaries(
         &[2, 1, 1],
         || OrderedSet::from([1u32]),
         |set, budget| {
-            set.extend_for(&Controlled(budget), &OrderedSet::from([2]), scalar_compare)
+            set.extend_with(&Controlled(budget), &OrderedSet::from([2]), scalar_compare)
                 .map(drop)
         },
     );
@@ -333,18 +333,18 @@ fn every_ordered_owner_is_admitted_before_construction_or_mutation() {
 #[test]
 fn every_facet_owner_is_admitted_before_construction_or_mutation() {
     assert_owner_boundaries(&[1], |budget| {
-        FacetSet::new_for(&Controlled(budget)).map(drop)
+        FacetSet::new_with(&Controlled(budget)).map(drop)
     });
     assert_mutating_owner_boundaries(&[1], FacetSet::new, |set, budget| {
         set.insert_in(budget, BehaviorFacet::State).map(drop)
     });
     assert_owner_boundaries(&[1, 1, 1], |budget| {
         FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend])
-            .copy_for(&Controlled(budget))
+            .copy_with(&Controlled(budget))
             .map(drop)
     });
     assert_mutating_owner_boundaries(&[1, 1], FacetSet::new, |set, budget| {
-        set.extend_for(
+        set.extend_with(
             &Controlled(budget),
             &FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]),
         )

@@ -360,7 +360,7 @@ impl StoredDiagnostics {
             budget.work(1)?;
             let id = rebinding.function_id(*id)?;
             let summary = summary.rebound(rebinding)?;
-            let same = summary.equal_for(&Controlled(budget), &effects.fns[id.0 as usize]);
+            let same = summary.equal_with(&Controlled(budget), &effects.fns[id.0 as usize]);
             let same = retire::finish(budget, summary, same)?;
             if !same {
                 return Ok(None);

@@ -252,8 +252,8 @@ impl BodyProof<'_> {
             return Ok(None);
         };
         let meter = super::types::materialize::Controlled(budget);
-        if !ty.equal_for(target_ty, &meter)?
-            || !ty.equal_for(read_ty, &meter)?
+        if !ty.equal_with(target_ty, &meter)?
+            || !ty.equal_with(read_ty, &meter)?
             || !is_data_type(budget, world, module, ty, &info.param_bounds)?
         {
             return Ok(None);

@@ -615,8 +615,8 @@ fn published_functions<M: Producer>(
     for name in names {
         meter.grow(&mut published, &mut capacity, 1)?;
         published.push(bootstrap::materialize::record(meter, || {
-            let mut set = FunctionSet::new_for(meter)?;
-            set.push_for(meter, || FnId(0))?;
+            let mut set = FunctionSet::new_with(meter)?;
+            set.push_with(meter, || FnId(0))?;
             Ok((bootstrap::materialize::text(meter, name)?, set))
         })?);
     }

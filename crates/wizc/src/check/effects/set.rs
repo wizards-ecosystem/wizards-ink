@@ -19,10 +19,10 @@ impl EffectSet {
     }
 
     pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        Self::new_for(&Controlled(budget))
+        Self::new_with(&Controlled(budget))
     }
 
-    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(in crate::check) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(2)?;
         meter.nodes(1)?;
         meter.prepay_retirement(2)?;
@@ -35,7 +35,7 @@ impl EffectSet {
     }
 
     pub fn of(ids: impl IntoIterator<Item = EffectId>) -> Self {
-        ordinary(Self::of_for(&Ordinary, ids))
+        ordinary(Self::of_with(&Ordinary, ids))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -47,7 +47,7 @@ impl EffectSet {
     }
 
     pub fn insert(&mut self, id: EffectId) -> bool {
-        ordinary(self.insert_for(&Ordinary, id))
+        ordinary(self.insert_with(&Ordinary, id))
     }
 
     pub(in crate::check) fn insert_in(
@@ -55,10 +55,10 @@ impl EffectSet {
         budget: &dyn Budget,
         id: EffectId,
     ) -> Result<bool, CompilerError> {
-        self.insert_for(&Controlled(budget), id)
+        self.insert_with(&Controlled(budget), id)
     }
 
-    pub(in crate::check) fn insert_for<M: Producer>(
+    pub(in crate::check) fn insert_with<M: Producer>(
         &mut self,
         meter: &M,
         id: EffectId,
@@ -90,7 +90,7 @@ impl EffectSet {
     }
 
     pub fn contains(&self, id: EffectId) -> bool {
-        ordinary(self.contains_for(&Ordinary, id))
+        ordinary(self.contains_with(&Ordinary, id))
     }
 
     pub(super) fn contains_in(
@@ -98,11 +98,11 @@ impl EffectSet {
         budget: &dyn Budget,
         id: EffectId,
     ) -> Result<bool, CompilerError> {
-        self.contains_for(&Controlled(budget), id)
+        self.contains_with(&Controlled(budget), id)
     }
 
     pub fn extend(&mut self, other: &Self) -> bool {
-        ordinary(self.extend_for(&Ordinary, other))
+        ordinary(self.extend_with(&Ordinary, other))
     }
 
     pub(crate) fn extend_in(
@@ -110,10 +110,10 @@ impl EffectSet {
         budget: &dyn Budget,
         other: &Self,
     ) -> Result<bool, CompilerError> {
-        self.extend_for(&Controlled(budget), other)
+        self.extend_with(&Controlled(budget), other)
     }
 
-    pub(super) fn extend_for<M: Producer>(
+    pub(super) fn extend_with<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
@@ -128,7 +128,7 @@ impl EffectSet {
             meter.poll()?;
             return Ok(false);
         }
-        let mut next = Self::new_for(meter)?;
+        let mut next = Self::new_with(meter)?;
         meter.grow(&mut next.items, &mut next.capacity, count)?;
         union(meter, &self.items, &other.items, |id| {
             meter.work(1)?;
@@ -145,7 +145,7 @@ impl EffectSet {
     }
 
     pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        self.copy_for(&Controlled(budget))
+        self.copy_with(&Controlled(budget))
     }
 
     pub(crate) fn retire_in(self, budget: &dyn Budget) -> Result<(), CompilerError> {
@@ -158,8 +158,8 @@ impl EffectSet {
         retirement
     }
 
-    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
-        let mut output = Self::new_for(meter)?;
+    pub(super) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+        let mut output = Self::new_with(meter)?;
         meter.grow(&mut output.items, &mut output.capacity, self.items.len())?;
         for index in 0..self.items.len() {
             meter.work(1)?;
@@ -176,10 +176,10 @@ impl EffectSet {
         budget: &dyn Budget,
         other: &Self,
     ) -> Result<bool, CompilerError> {
-        self.equal_for(&Controlled(budget), other)
+        self.equal_with(&Controlled(budget), other)
     }
 
-    pub(super) fn equal_for<M: Materializer>(
+    pub(super) fn equal_with<M: Materializer>(
         &self,
         meter: &M,
         other: &Self,
@@ -200,7 +200,7 @@ impl EffectSet {
         Ok(true)
     }
 
-    pub(super) fn retirement_work_for<M: Materializer>(
+    pub(super) fn retirement_work_with<M: Materializer>(
         &self,
         meter: &M,
     ) -> Result<usize, M::Error> {
@@ -213,19 +213,19 @@ impl EffectSet {
         &self,
         meter: &M,
     ) -> Result<(), M::Error> {
-        meter.work(self.retirement_work_for(meter)?)
+        meter.work(self.retirement_work_with(meter)?)
     }
 
-    fn of_for<M: Producer>(
+    fn of_with<M: Producer>(
         meter: &M,
         ids: impl IntoIterator<Item = EffectId>,
     ) -> Result<Self, M::Error> {
-        let mut output = Self::new_for(meter)?;
+        let mut output = Self::new_with(meter)?;
         let mut ids = ids.into_iter();
         loop {
             meter.work(1)?;
             let Some(id) = ids.next() else { break };
-            output.insert_for(meter, id)?;
+            output.insert_with(meter, id)?;
         }
         meter.poll()?;
         Ok(output)
@@ -250,7 +250,7 @@ impl EffectSet {
         Ok(Err(low))
     }
 
-    fn contains_for<M: Materializer>(&self, meter: &M, id: EffectId) -> Result<bool, M::Error> {
+    fn contains_with<M: Materializer>(&self, meter: &M, id: EffectId) -> Result<bool, M::Error> {
         let found = self.position(meter, id)?.is_ok();
         meter.poll()?;
         Ok(found)
@@ -259,19 +259,19 @@ impl EffectSet {
 
 impl Default for EffectSet {
     fn default() -> Self {
-        ordinary(Self::new_for(&Ordinary))
+        ordinary(Self::new_with(&Ordinary))
     }
 }
 
 impl Clone for EffectSet {
     fn clone(&self) -> Self {
-        ordinary(self.copy_for(&Ordinary))
+        ordinary(self.copy_with(&Ordinary))
     }
 }
 
 impl PartialEq for EffectSet {
     fn eq(&self, other: &Self) -> bool {
-        ordinary(self.equal_for(&Ordinary, other))
+        ordinary(self.equal_with(&Ordinary, other))
     }
 }
 

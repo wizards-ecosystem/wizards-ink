@@ -219,8 +219,8 @@ pub(super) fn rebuild_nominals<'ty, M: Producer>(
     if let Some(value) = prepaid_leaf(ty, meter)? {
         return finish(value);
     }
-    let mut pending = PrepaidWorkspace::new_for(meter)?;
-    let mut completed = PrepaidWorkspace::new_for(meter)?;
+    let mut pending = PrepaidWorkspace::new_with(meter)?;
+    let mut completed = PrepaidWorkspace::new_with(meter)?;
     let result = (|| {
         schedule_build(meter, &mut pending, ty, 0)?;
         while !pending.is_empty() {
@@ -292,7 +292,7 @@ pub(super) fn write_to<M: Producer>(
     mut printed: PrepaidText,
 ) -> Result<PrepaidText, M::Error> {
     let mut text_capacity = 0;
-    let mut pending = PrepaidWorkspace::new_for(meter)?;
+    let mut pending = PrepaidWorkspace::new_with(meter)?;
     let result = (|| {
         pending.frame(meter, || Print::Type(ty))?;
         while !pending.is_empty() {
@@ -389,11 +389,11 @@ pub(super) fn write_to<M: Producer>(
 }
 
 pub(super) fn retirement_work(ty: &Ty, budget: &dyn Budget) -> Result<u64, CompilerError> {
-    let work = retirement_work_for(ty, &Controlled(budget))?;
+    let work = retirement_work_with(ty, &Controlled(budget))?;
     u64::try_from(work).map_err(|_| budget.overflow_error())
 }
 
-pub(super) fn retirement_work_for<M: Producer>(ty: &Ty, meter: &M) -> Result<usize, M::Error> {
+pub(super) fn retirement_work_with<M: Producer>(ty: &Ty, meter: &M) -> Result<usize, M::Error> {
     if matches!(
         ty,
         Ty::Int
@@ -410,7 +410,7 @@ pub(super) fn retirement_work_for<M: Producer>(ty: &Ty, meter: &M) -> Result<usi
         meter.poll()?;
         return Ok(1);
     }
-    let mut pending = PrepaidWorkspace::new_for(meter)?;
+    let mut pending = PrepaidWorkspace::new_with(meter)?;
     let result = (|| {
         pending.frame(meter, || ty)?;
         let mut work = 0;
@@ -520,7 +520,7 @@ fn rebuilt_composite<M: Producer>(
 }
 
 fn compare<M: Producer>(left: &Ty, right: &Ty, meter: &M, lenient: bool) -> Result<bool, M::Error> {
-    let mut pending = PrepaidWorkspace::new_for(meter)?;
+    let mut pending = PrepaidWorkspace::new_with(meter)?;
     let result = (|| {
         pending.frame(meter, || (left, right))?;
         while !pending.is_empty() {

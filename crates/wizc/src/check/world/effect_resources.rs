@@ -23,7 +23,7 @@ struct PrepaidSequence<T> {
 }
 
 impl<T> PrepaidSequence<T> {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.prepay_retirement(1)?;
         Ok(Self {
             values: Vec::new(),
@@ -39,7 +39,7 @@ impl<T> PrepaidSequence<T> {
         self.values.len()
     }
 
-    fn pop_for<M: Producer>(&mut self, meter: &M) -> Result<PrepaidOption<T>, M::Error> {
+    fn pop_with<M: Producer>(&mut self, meter: &M) -> Result<PrepaidOption<T>, M::Error> {
         meter.prepay_retirement(1)?;
         meter.work(1)?;
         meter.poll()?;
@@ -76,7 +76,7 @@ struct PrepaidSet {
 }
 
 impl PrepaidSet {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.prepay_retirement(1)?;
         Ok(Self {
             values: HashSet::new(),
@@ -100,7 +100,7 @@ struct PendingTy(Ty);
 impl World {
     /// Every nominal resource leaf a value of this type may contain.
     pub fn cleanup_fns(&self, ty: &Ty) -> Vec<FnId> {
-        ordinary(self.cleanup_fns_for(&Ordinary, ty))
+        ordinary(self.cleanup_fns_with(&Ordinary, ty))
     }
 
     pub(in crate::check) fn cleanup_fns_in(
@@ -108,23 +108,23 @@ impl World {
         budget: &dyn Budget,
         ty: &Ty,
     ) -> Result<Vec<FnId>, CompilerError> {
-        self.cleanup_fns_for(&Controlled(budget), ty)
+        self.cleanup_fns_with(&Controlled(budget), ty)
     }
 
     pub fn carriable_effects(&self) -> Vec<&'static str> {
-        ordinary(self.carriable_effects_for(&Ordinary))
+        ordinary(self.carriable_effects_with(&Ordinary))
     }
 
     pub(in crate::check) fn carriable_effects_in(
         &self,
         budget: &dyn Budget,
     ) -> Result<Vec<&'static str>, CompilerError> {
-        self.carriable_effects_for(&Controlled(budget))
+        self.carriable_effects_with(&Controlled(budget))
     }
 
     /// Whether an effect belongs to a builtin deterministic scopes forbid.
     pub fn deterministically_forbidden(&self, path: &str) -> bool {
-        ordinary(self.deterministically_forbidden_for(&Ordinary, path))
+        ordinary(self.deterministically_forbidden_with(&Ordinary, path))
     }
 
     pub(in crate::check) fn deterministically_forbidden_in(
@@ -132,7 +132,7 @@ impl World {
         budget: &dyn Budget,
         path: &str,
     ) -> Result<bool, CompilerError> {
-        self.deterministically_forbidden_for(&Controlled(budget), path)
+        self.deterministically_forbidden_with(&Controlled(budget), path)
     }
 
     /// A written `uses` clause, resolved against the declared effect forest.
@@ -143,7 +143,7 @@ impl World {
         clause: Option<&ast::UsesClause>,
         diagnostics: &mut TransferredVec<Diagnostic>,
     ) -> Result<EffectSet, CompilerError> {
-        let mut set = EffectSet::new_for(meter)?;
+        let mut set = EffectSet::new_with(meter)?;
         let Some(clause) = clause else { return Ok(set) };
         for path in &clause.effects {
             meter.work(1)?;
@@ -155,7 +155,7 @@ impl World {
             }
             let text = dotted_text(meter, &segments)?;
             match self.resolve_effect_with(meter, module_id, &segments)? {
-                Some(id) if !self.effects.visible_for(meter, id, module_id)? => {
+                Some(id) if !self.effects.visible_with(meter, id, module_id)? => {
                     let owner = self
                         .effects
                         .owner(id)
@@ -174,7 +174,7 @@ impl World {
                     )?;
                 }
                 Some(id) => {
-                    set.insert_for(meter, id)?;
+                    set.insert_with(meter, id)?;
                 }
                 None => report_error(
                     meter,
@@ -200,16 +200,16 @@ impl World {
         ordinary(self.resolve_effect_with(&Ordinary, module, segments))
     }
 
-    fn cleanup_fns_for<M: Producer>(&self, meter: &M, ty: &Ty) -> Result<Vec<FnId>, M::Error> {
+    fn cleanup_fns_with<M: Producer>(&self, meter: &M, ty: &Ty) -> Result<Vec<FnId>, M::Error> {
         meter.work(1)?;
         meter.nodes(4)?;
-        let mut found = PrepaidSequence::new_for(meter)?;
-        let mut seen_structs = PrepaidSet::new_for(meter)?;
-        let mut seen_enums = PrepaidSet::new_for(meter)?;
-        let mut pending: PrepaidSequence<PendingTy> = PrepaidSequence::new_for(meter)?;
+        let mut found = PrepaidSequence::new_with(meter)?;
+        let mut seen_structs = PrepaidSet::new_with(meter)?;
+        let mut seen_enums = PrepaidSet::new_with(meter)?;
+        let mut pending: PrepaidSequence<PendingTy> = PrepaidSequence::new_with(meter)?;
         let result = (|| {
-            push_type(meter, &mut pending, || ty.copy_for(meter))?;
-            while let Some(PendingTy(mut ty)) = pending.pop_for(meter)?.into_inner() {
+            push_type(meter, &mut pending, || ty.copy_with(meter))?;
+            while let Some(PendingTy(mut ty)) = pending.pop_with(meter)?.into_inner() {
                 match &mut ty {
                     Ty::Tuple(parts) => {
                         append_types(meter, &mut pending, parts)?;
@@ -264,10 +264,13 @@ impl World {
             .map(PrepaidSequence::into_inner)
     }
 
-    fn carriable_effects_for<M: Producer>(&self, meter: &M) -> Result<Vec<&'static str>, M::Error> {
+    fn carriable_effects_with<M: Producer>(
+        &self,
+        meter: &M,
+    ) -> Result<Vec<&'static str>, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
-        let mut output = PrepaidSequence::new_for(meter)?;
+        let mut output = PrepaidSequence::new_with(meter)?;
         let mut key_bytes = 0;
         for index in 0..self.builtins.len() {
             meter.work(1)?;
@@ -304,7 +307,7 @@ impl World {
         Ok(output.into_inner())
     }
 
-    fn deterministically_forbidden_for<M: Materializer>(
+    fn deterministically_forbidden_with<M: Materializer>(
         &self,
         meter: &M,
         path: &str,
@@ -336,7 +339,7 @@ impl World {
         segments: &[String],
     ) -> Result<Option<effects::EffectId>, M::Error> {
         let text = dotted_text(meter, segments)?;
-        if let Some(local) = self.effects.lookup_for(meter, Some(module), &text)? {
+        if let Some(local) = self.effects.lookup_with(meter, Some(module), &text)? {
             return Ok(Some(local));
         }
         if let Some((binding, rest)) = segments.split_first()
@@ -347,15 +350,17 @@ impl World {
                 let rest = dotted_text(meter, rest)?;
                 if target.0 < STD_MODULES as u32 {
                     let std_path = joined_text(meter, &[&self.module(*target).name, ".", &rest])?;
-                    if let Some(effect) = self.effects.lookup_for(meter, None, &std_path)? {
+                    if let Some(effect) = self.effects.lookup_with(meter, None, &std_path)? {
                         return Ok(Some(effect));
                     }
-                } else if let Some(effect) = self.effects.lookup_for(meter, Some(*target), &rest)? {
+                } else if let Some(effect) =
+                    self.effects.lookup_with(meter, Some(*target), &rest)?
+                {
                     return Ok(Some(effect));
                 }
             }
         }
-        self.effects.lookup_for(meter, None, &text)
+        self.effects.lookup_with(meter, None, &text)
     }
 
     fn scan_struct<M: Producer>(
@@ -368,7 +373,7 @@ impl World {
         args: &[Ty],
     ) -> Result<(), M::Error> {
         for arg in args {
-            push_type(meter, pending, || arg.copy_for(meter))?;
+            push_type(meter, pending, || arg.copy_with(meter))?;
         }
         meter.work(1)?;
         let info = self.struct_info(id);
@@ -379,7 +384,7 @@ impl World {
         } else if remember(meter, seen, id.0)? {
             for index in 0..info.fields.len() {
                 push_type(meter, pending, || {
-                    info.fields[index].1.instantiate_for(meter, args)
+                    info.fields[index].1.instantiate_with(meter, args)
                 })?;
             }
         }
@@ -395,7 +400,7 @@ impl World {
         args: &[Ty],
     ) -> Result<(), M::Error> {
         for arg in args {
-            push_type(meter, pending, || arg.copy_for(meter))?;
+            push_type(meter, pending, || arg.copy_with(meter))?;
         }
         if remember(meter, seen, id.0)? {
             meter.work(1)?;
@@ -404,7 +409,7 @@ impl World {
                 meter.work(1)?;
                 let payload = &info.variants[variant].1;
                 for part in payload {
-                    push_type(meter, pending, || part.instantiate_for(meter, args))?;
+                    push_type(meter, pending, || part.instantiate_with(meter, args))?;
                 }
             }
         }
@@ -532,7 +537,7 @@ fn push_boxed_types<M: Producer>(
 }
 
 fn retire_type<M: Producer>(meter: &M, ty: &Ty) -> Result<(), M::Error> {
-    meter.work(ty.retirement_work_for(meter)?)?;
+    meter.work(ty.retirement_work_with(meter)?)?;
     meter.poll()
 }
 

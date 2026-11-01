@@ -131,7 +131,7 @@ impl<'budget> TypeScan<'budget> {
             }
             let mut equal = true;
             for (left, right) in seen.args.iter().zip(candidate.args) {
-                equal = left.equal_for(right, &meter)?;
+                equal = left.equal_with(right, &meter)?;
                 if !equal {
                     break;
                 }

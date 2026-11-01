@@ -114,12 +114,12 @@ fn additional_param() -> FnEffects {
 }
 
 fn empty_slots() -> SlotEffects {
-    SlotEffects::new_for(&Ordinary).unwrap()
+    SlotEffects::new_with(&Ordinary).unwrap()
 }
 
 fn slots_with(key: SlotKey, found: &FnEffects) -> SlotEffects {
     let mut slots = empty_slots();
-    slots.absorb_for(&Ordinary, key, found).unwrap();
+    slots.absorb_with(&Ordinary, key, found).unwrap();
     slots
 }
 

@@ -153,7 +153,7 @@ pub(super) struct PrepaidWorkspace<T: WorkspaceEntry> {
 }
 
 impl<T: WorkspaceEntry> PrepaidWorkspace<T> {
-    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
         Ok(Self {

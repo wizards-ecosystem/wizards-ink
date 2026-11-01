@@ -763,7 +763,7 @@ fn dependencies_match(
             .fns
             .get(callee.0 as usize)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        if !expected.equal_for(&Controlled(budget), found)? {
+        if !expected.equal_with(&Controlled(budget), found)? {
             return Ok(false);
         }
     }

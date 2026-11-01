@@ -50,8 +50,8 @@ impl PrepaidMismatch {
 
     fn discard<M: Producer>(self, meter: &M) -> Result<(), M::Error> {
         let retirement = (|| {
-            let left = self.left.retirement_work_for(meter)?;
-            let right = self.right.retirement_work_for(meter)?;
+            let left = self.left.retirement_work_with(meter)?;
+            let right = self.right.retirement_work_with(meter)?;
             let work = meter.add(1, left)?;
             let work = meter.add(work, right)?;
             meter.work(work)?;
@@ -197,7 +197,7 @@ impl Unifier {
             return Ok(UnifyOutcome::Compatible);
         }
 
-        let mut pending = PrepaidWorkspace::new_for(meter)?;
+        let mut pending = PrepaidWorkspace::new_with(meter)?;
         let result = self.unify_pending(&left, &right, &mut pending, meter, storage);
         let result = match result {
             Ok(false) => drain_pending(meter, &mut pending).map(|()| false),
@@ -346,8 +346,8 @@ fn retire_shells<M: Materializer>(meter: &M, work: usize) -> Result<(), M::Error
 
 fn retire_whole_pair<M: Producer>(meter: &M, left: Ty, right: Ty) -> Result<(), M::Error> {
     let retirement = (|| {
-        let left = left.retirement_work_for(meter)?;
-        let right = right.retirement_work_for(meter)?;
+        let left = left.retirement_work_with(meter)?;
+        let right = right.retirement_work_with(meter)?;
         let work = meter.add(left, right)?;
         meter.work(work)?;
         meter.poll()

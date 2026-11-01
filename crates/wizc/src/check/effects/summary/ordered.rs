@@ -18,7 +18,7 @@ macro_rules! controlled {
                 budget: &dyn Budget,
                 value: $ty,
             ) -> Result<bool, CompilerError> {
-                self.insert_for(&Controlled(budget), value, $compare)
+                self.insert_with(&Controlled(budget), value, $compare)
             }
         }
     };
@@ -31,7 +31,7 @@ pub struct OrderedSet<T> {
 
 impl<T> OrderedSet<T> {
     pub fn new() -> Self {
-        ordinary(Self::new_for(&Ordinary))
+        ordinary(Self::new_with(&Ordinary))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -48,10 +48,10 @@ impl<T> OrderedSet<T> {
     }
 
     pub(in crate::check) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        Self::new_for(&Controlled(budget))
+        Self::new_with(&Controlled(budget))
     }
 
-    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(2)?;
@@ -62,11 +62,11 @@ impl<T> OrderedSet<T> {
     }
 
     pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        let work = self.retirement_work_for(&Controlled(budget))?;
+        let work = self.retirement_work_with(&Controlled(budget))?;
         u64::try_from(work).map_err(|_| budget.overflow_error())
     }
 
-    pub(super) fn retirement_work_for<M: Materializer>(
+    pub(super) fn retirement_work_with<M: Materializer>(
         &self,
         meter: &M,
     ) -> Result<usize, M::Error> {
@@ -79,15 +79,15 @@ impl<T> OrderedSet<T> {
 
 impl<T: Copy + Ord> OrderedSet<T> {
     pub fn insert(&mut self, value: T) -> bool {
-        ordinary(self.insert_for(&Ordinary, value, scalar_compare))
+        ordinary(self.insert_with(&Ordinary, value, scalar_compare))
     }
 
     pub fn contains(&self, value: &T) -> bool {
-        ordinary(self.contains_for(&Ordinary, value, scalar_compare))
+        ordinary(self.contains_with(&Ordinary, value, scalar_compare))
     }
 
-    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
-        let mut copied = Self::new_for(meter)?;
+    pub(super) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+        let mut copied = Self::new_with(meter)?;
         meter.grow(&mut copied.values, &mut copied.capacity, self.values.len())?;
         for index in 0..self.values.len() {
             meter.work(1)?;
@@ -99,7 +99,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(copied)
     }
 
-    pub(super) fn contains_for<M: Materializer>(
+    pub(super) fn contains_with<M: Materializer>(
         &self,
         meter: &M,
         value: &T,
@@ -110,7 +110,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(result)
     }
 
-    pub(super) fn insert_for<M: Producer>(
+    pub(super) fn insert_with<M: Producer>(
         &mut self,
         meter: &M,
         value: T,
@@ -129,7 +129,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(true)
     }
 
-    pub(super) fn equal_for<M: Materializer>(
+    pub(super) fn equal_with<M: Materializer>(
         &self,
         meter: &M,
         other: &Self,
@@ -151,7 +151,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(true)
     }
 
-    pub(super) fn extend_for<M: Producer>(
+    pub(super) fn extend_with<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
@@ -167,7 +167,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
             meter.poll()?;
             return Ok(false);
         }
-        let mut next = Self::new_for(meter)?;
+        let mut next = Self::new_with(meter)?;
         meter.grow(&mut next.values, &mut next.capacity, count)?;
         union(meter, &self.values, &other.values, compare, |value| {
             meter.work(1)?;
@@ -176,7 +176,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
             next.values.push(*value);
             Ok(())
         })?;
-        meter.work(self.retirement_work_for(meter)?)?;
+        meter.work(self.retirement_work_with(meter)?)?;
         meter.work(1)?;
         meter.poll()?;
         *self = next;
@@ -211,13 +211,13 @@ impl<T> Default for OrderedSet<T> {
 
 impl<T: Copy + Ord> Clone for OrderedSet<T> {
     fn clone(&self) -> Self {
-        ordinary(self.copy_for(&Ordinary))
+        ordinary(self.copy_with(&Ordinary))
     }
 }
 
 impl<T: Copy + Ord> PartialEq for OrderedSet<T> {
     fn eq(&self, other: &Self) -> bool {
-        ordinary(self.equal_for(&Ordinary, other, scalar_compare))
+        ordinary(self.equal_with(&Ordinary, other, scalar_compare))
     }
 }
 

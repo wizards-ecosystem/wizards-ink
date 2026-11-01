@@ -848,8 +848,8 @@ impl World {
         diagnostics: &mut TransferredVec<Diagnostic>,
     ) -> Result<EffectRow, CompilerError> {
         let set = self.resolve_uses_with(meter, module_id, Some(clause), diagnostics)?;
-        let canonical = self.effects.canonical_for(meter, &set)?;
-        let spelled = self.effects.render_for(meter, &canonical, false)?;
+        let canonical = self.effects.canonical_with(meter, &set)?;
+        let spelled = self.effects.render_with(meter, &canonical, false)?;
         let mut written = String::new();
         let mut capacity = 0;
         for (index, path) in clause.effects.iter().enumerate() {

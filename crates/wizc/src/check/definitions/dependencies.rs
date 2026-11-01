@@ -838,7 +838,7 @@ impl StableLookup {
                 }
                 append_text(budget, &mut text, &mut capacity, segment)?;
             }
-            let effect = world.effects.lookup_for(
+            let effect = world.effects.lookup_with(
                 &crate::check::types::materialize::Controlled(budget),
                 module,
                 &text,

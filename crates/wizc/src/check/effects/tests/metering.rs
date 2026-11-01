@@ -129,7 +129,7 @@ fn declare(
     path: &str,
 ) -> Result<EffectId, CompilerError> {
     effects
-        .declare_for(&Controlled(budget), path, None)
+        .declare_with(&Controlled(budget), path, None)
         .map(|id| id.expect("standard declarations accept repeated paths"))
 }
 
@@ -141,7 +141,7 @@ fn declare_in(
     public: bool,
 ) -> Result<Result<EffectId, DeclareError>, CompilerError> {
     effects
-        .declare_for(&Controlled(budget), path, Some((module, public)))
+        .declare_with(&Controlled(budget), path, Some((module, public)))
         .map(|id| id.ok_or(DeclareError::Duplicate))
 }
 
@@ -243,7 +243,7 @@ fn assert_owned_scratch_stop<T>(
 fn dotted_prefix_scanning_preserves_utf8_and_existing_unvalidated_spellings() {
     let mut ordinary = Effects::default();
     let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    let mut controlled = Effects::new_for(&Controlled(&budget)).unwrap();
+    let mut controlled = Effects::new_with(&Controlled(&budget)).unwrap();
     for path in ["", "a.", "a..b", "\u{e9}.\u{3bb}"] {
         assert_eq!(
             declare(&mut controlled, &budget, path).unwrap(),
@@ -261,7 +261,7 @@ fn dotted_prefix_scanning_preserves_utf8_and_existing_unvalidated_spellings() {
 fn construction_and_first_declaration_have_exact_refusal_boundaries() {
     for (work, storage, succeeds) in [(4, 64, true), (3, 64, false), (4, 63, false)] {
         let budget = limited(work, storage);
-        let result = Effects::new_for(&Controlled(&budget));
+        let result = Effects::new_with(&Controlled(&budget));
         if succeeds {
             assert!(result.unwrap().infos.is_empty());
             assert_eq!(budget.usage().work, 4);
@@ -325,7 +325,7 @@ fn ordinary_capacity_metadata_survives_controlled_map_growth() {
 #[test]
 fn controlled_namespaces_keep_parent_identity_visibility_and_duplicate_rules() {
     let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    let mut controlled = Effects::new_for(&Controlled(&budget)).unwrap();
+    let mut controlled = Effects::new_with(&Controlled(&budget)).unwrap();
     let mut ordinary = Effects::default();
     for path in ["io", "io.extra", "fs.read", "fs.write"] {
         assert_eq!(
@@ -351,11 +351,11 @@ fn controlled_namespaces_keep_parent_identity_visibility_and_duplicate_rules() {
         .unwrap()
         .unwrap();
     let local = controlled
-        .lookup_for(&Controlled(&budget), Some(ModuleId(6)), "io")
+        .lookup_with(&Controlled(&budget), Some(ModuleId(6)), "io")
         .unwrap()
         .unwrap();
     let foreign = controlled
-        .lookup_for(&Controlled(&budget), Some(ModuleId(7)), "io")
+        .lookup_with(&Controlled(&budget), Some(ModuleId(7)), "io")
         .unwrap()
         .unwrap();
     assert_ne!(standard, local);
@@ -364,12 +364,12 @@ fn controlled_namespaces_keep_parent_identity_visibility_and_duplicate_rules() {
     assert_eq!(controlled.owner(local), Some(ModuleId(6)));
     assert!(
         !controlled
-            .visible_for(&Controlled(&budget), local, ModuleId(7))
+            .visible_with(&Controlled(&budget), local, ModuleId(7))
             .unwrap()
     );
     assert!(
         !controlled
-            .visible_for(&Controlled(&budget), foreign, ModuleId(6))
+            .visible_with(&Controlled(&budget), foreign, ModuleId(6))
             .unwrap()
     );
     let read = controlled.lookup("fs.read").unwrap();
@@ -413,7 +413,7 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
         {
             let budget = limited(work_limit, storage);
             let result = match module {
-                Some(module) => effects.lookup_for(&Controlled(&budget), Some(module), "a"),
+                Some(module) => effects.lookup_with(&Controlled(&budget), Some(module), "a"),
                 None => effects.lookup_with_budget(&budget, "a"),
             };
             if succeeds {
@@ -447,7 +447,7 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
             [(work, 96, true), (work - 1, 96, false), (work, 95, false)]
         {
             let budget = limited(work_limit, storage);
-            let result = effects.visible_for(&Controlled(&budget), id, reader);
+            let result = effects.visible_with(&Controlled(&budget), id, reader);
             if succeeds {
                 assert_eq!(result, Ok(expected));
                 assert_eq!(budget.usage().work, work);
@@ -464,7 +464,7 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
     assert_eq!(effects.parent(branch), Some(branch_root));
     for (work, storage, succeeds) in [(15, 160, true), (14, 160, false), (15, 159, false)] {
         let budget = limited(work, storage);
-        let result = effects.visible_for(&Controlled(&budget), branch_root, ModuleId(9));
+        let result = effects.visible_with(&Controlled(&budget), branch_root, ModuleId(9));
         if succeeds {
             assert_eq!(result, Ok(true));
             assert_eq!(budget.usage().work, 15);
@@ -545,16 +545,16 @@ fn lookup_and_visibility_scratch_stop_at_their_exact_owner_admissions() {
         InjectedStop::Panic,
     ] {
         assert_scratch_admission(1, 1, 0, stop, |budget| {
-            effects.lookup_for(&Controlled(budget), None, "a")
+            effects.lookup_with(&Controlled(budget), None, "a")
         });
         assert_scratch_admission(1, 1, 0, stop, |budget| {
-            effects.visible_for(&Controlled(budget), root, ModuleId(7))
+            effects.visible_with(&Controlled(budget), root, ModuleId(7))
         });
         assert_scratch_admission(2, 3, 0, stop, |budget| {
-            effects.visible_for(&Controlled(budget), root, ModuleId(7))
+            effects.visible_with(&Controlled(budget), root, ModuleId(7))
         });
         assert_scratch_admission(3, 9, 96, stop, |budget| {
-            effects.visible_for(&Controlled(budget), branch, ModuleId(7))
+            effects.visible_with(&Controlled(budget), branch, ModuleId(7))
         });
     }
 }
@@ -575,13 +575,13 @@ fn admitted_scratch_needs_no_cleanup_charge_after_it_is_populated() {
         InjectedStop::Panic,
     ] {
         assert_owned_scratch_stop(5, 68, stop, |budget| {
-            effects.lookup_for(&Controlled(budget), None, "a")
+            effects.lookup_with(&Controlled(budget), None, "a")
         });
         assert_owned_scratch_stop(5, 96, stop, |budget| {
-            effects.visible_for(&Controlled(budget), root, ModuleId(7))
+            effects.visible_with(&Controlled(budget), root, ModuleId(7))
         });
         assert_owned_scratch_stop(11, 160, stop, |budget| {
-            effects.visible_for(&Controlled(budget), branch, ModuleId(7))
+            effects.visible_with(&Controlled(budget), branch, ModuleId(7))
         });
     }
 }

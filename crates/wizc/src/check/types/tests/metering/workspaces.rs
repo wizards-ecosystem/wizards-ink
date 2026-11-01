@@ -74,7 +74,7 @@ fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission
 fn workspace_push_with_constructs_after_the_exact_entry_bill() {
     let budget = AdmissionBudget::new(None);
     let meter = Controlled(&budget);
-    let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+    let mut workspace = PrepaidWorkspace::new_with(&meter).unwrap();
     assert_eq!(
         budget.control.usage(),
         CompilerUsage {
@@ -144,7 +144,7 @@ fn workspace_push_with_refuses_one_under_before_running_the_producer() {
     ] {
         let budget = control(work, storage);
         let meter = Controlled(&budget);
-        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        let mut workspace = PrepaidWorkspace::new_with(&meter).unwrap();
         let made = Cell::new(false);
         assert!(matches!(
             workspace.push_with(&meter, || {
@@ -168,7 +168,7 @@ fn workspace_push_with_keeps_error_cancellation_and_panic_before_the_producer() 
     ] {
         let budget = AdmissionBudget::new(Some((2, stop)));
         let meter = Controlled(&budget);
-        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        let mut workspace = PrepaidWorkspace::new_with(&meter).unwrap();
         let made = Cell::new(false);
         let mut run = || {
             workspace.push_with(&meter, || {
@@ -212,7 +212,7 @@ fn workspace_push_with_keeps_error_cancellation_and_panic_before_the_producer() 
 fn workspace_push_with_prepays_an_entry_before_a_panicking_producer() {
     let budget = AdmissionBudget::new(None);
     let meter = Controlled(&budget);
-    let mut workspace = PrepaidWorkspace::<u32>::new_for(&meter).unwrap();
+    let mut workspace = PrepaidWorkspace::<u32>::new_with(&meter).unwrap();
     let usage_at_panic = Cell::new(None);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         workspace.push_with(&meter, || {
@@ -237,7 +237,7 @@ fn workspace_push_with_prepays_an_entry_before_a_panicking_producer() {
 fn workspace_pop_leaves_its_entry_on_work_refusal_and_abnormal_poll() {
     let limited = control(2, 96);
     let meter = Controlled(&limited);
-    let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+    let mut workspace = PrepaidWorkspace::new_with(&meter).unwrap();
     workspace.push_with(&meter, || 7_u32).unwrap();
     assert!(matches!(
         workspace.pop(&meter),
@@ -260,7 +260,7 @@ fn workspace_pop_leaves_its_entry_on_work_refusal_and_abnormal_poll() {
     ] {
         let budget = PollStopBudget::new(4, stop);
         let meter = Controlled(&budget);
-        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        let mut workspace = PrepaidWorkspace::new_with(&meter).unwrap();
         workspace.push_with(&meter, || 7_u32).unwrap();
         let mut run = || workspace.pop(&meter);
         match stop {

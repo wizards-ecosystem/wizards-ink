@@ -25,10 +25,10 @@ pub struct SlotEffects {
 
 impl SlotEffects {
     pub(super) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        Self::new_for(&Controlled(budget))
+        Self::new_with(&Controlled(budget))
     }
 
-    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(2)?;
@@ -66,10 +66,10 @@ impl SlotEffects {
         budget: &dyn Budget,
         key: &SlotKey,
     ) -> Result<Option<&FnEffects>, CompilerError> {
-        self.effects_for(&Controlled(budget), key)
+        self.effects_with(&Controlled(budget), key)
     }
 
-    pub(super) fn effects_for<M: Materializer>(
+    pub(super) fn effects_with<M: Materializer>(
         &self,
         meter: &M,
         key: &SlotKey,
@@ -101,12 +101,12 @@ impl SlotEffects {
         let meter = Controlled(budget);
         meter.work(KEY_BYTES + 1)?;
         if let Some(existing) = self.rows.get_mut(&row) {
-            return existing.absorb_for(&meter, found, false);
+            return existing.absorb_with(&meter, found, false);
         }
         meter.nodes(1)?;
         meter.grow_map(&mut self.rows, &mut self.rows_capacity, 1)?;
-        let mut fresh = FnEffects::new_for(&meter)?;
-        let grew = fresh.absorb_for(&meter, found, false)?;
+        let mut fresh = FnEffects::new_with(&meter)?;
+        let grew = fresh.absorb_with(&meter, found, false)?;
         meter.prepay_retirement(4)?;
         meter.poll()?;
         self.rows.insert(row, fresh);
@@ -120,10 +120,10 @@ impl SlotEffects {
         key: SlotKey,
         found: &FnEffects,
     ) -> Result<bool, CompilerError> {
-        self.absorb_for(&Controlled(budget), key, found)
+        self.absorb_with(&Controlled(budget), key, found)
     }
 
-    pub(super) fn absorb_for<M: Producer>(
+    pub(super) fn absorb_with<M: Producer>(
         &mut self,
         meter: &M,
         key: SlotKey,
@@ -131,15 +131,15 @@ impl SlotEffects {
     ) -> Result<bool, M::Error> {
         meter.work(KEY_BYTES + 1)?;
         if let Some(existing) = self.entries.get(&key) {
-            let mut next = existing.copy_for(meter)?;
-            let grew = next.absorb_for(meter, found, false)?;
+            let mut next = existing.copy_with(meter)?;
+            let grew = next.absorb_with(meter, found, false)?;
             if !grew {
-                let retirement = next.retirement_work_for(meter)?;
+                let retirement = next.retirement_work_with(meter)?;
                 meter.work(retirement)?;
                 meter.poll()?;
                 return Ok(false);
             }
-            let retirement = existing.retirement_work_for(meter)?;
+            let retirement = existing.retirement_work_with(meter)?;
             meter.work(retirement)?;
             meter.work(1)?;
             meter.poll()?;
@@ -150,8 +150,8 @@ impl SlotEffects {
 
         meter.nodes(1)?;
         meter.grow_map(&mut self.entries, &mut self.capacity, 1)?;
-        let mut fresh = FnEffects::new_for(meter)?;
-        let grew = fresh.absorb_for(meter, found, false)?;
+        let mut fresh = FnEffects::new_with(meter)?;
+        let grew = fresh.absorb_with(meter, found, false)?;
         meter.work(1)?;
         meter.prepay_retirement(entry_retirement_work(&key))?;
         meter.poll()?;
@@ -163,11 +163,11 @@ impl SlotEffects {
     }
 
     pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        let work = self.retirement_work_for(&Controlled(budget))?;
+        let work = self.retirement_work_with(&Controlled(budget))?;
         u64::try_from(work).map_err(|_| budget.overflow_error())
     }
 
-    pub(super) fn retirement_work_for<M: Materializer>(
+    pub(super) fn retirement_work_with<M: Materializer>(
         &self,
         meter: &M,
     ) -> Result<usize, M::Error> {
@@ -177,12 +177,12 @@ impl SlotEffects {
             let entry = entry_retirement_work(key);
             meter.work(entry)?;
             work = meter.add(work, entry)?;
-            work = meter.add(work, effects.retirement_work_for(meter)?)?;
+            work = meter.add(work, effects.retirement_work_with(meter)?)?;
         }
         for effects in self.rows.values() {
             meter.work(4)?;
             work = meter.add(work, 4)?;
-            work = meter.add(work, effects.retirement_work_for(meter)?)?;
+            work = meter.add(work, effects.retirement_work_with(meter)?)?;
         }
         meter.poll()?;
         Ok(work)

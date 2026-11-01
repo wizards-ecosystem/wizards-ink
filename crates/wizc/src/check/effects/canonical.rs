@@ -7,7 +7,7 @@ use super::{EffectId, EffectSet, Effects};
 impl Effects {
     /// Present ancestors absorb children; only complete pure namespaces roll up.
     pub fn canonical(&self, set: &EffectSet) -> EffectSet {
-        ordinary(self.canonical_for(&Ordinary, set))
+        ordinary(self.canonical_with(&Ordinary, set))
     }
 
     pub(crate) fn canonical_in(
@@ -15,10 +15,10 @@ impl Effects {
         budget: &dyn Budget,
         set: &EffectSet,
     ) -> Result<EffectSet, CompilerError> {
-        self.canonical_for(&Controlled(budget), set)
+        self.canonical_with(&Controlled(budget), set)
     }
 
-    pub(in crate::check) fn canonical_for<M: Producer>(
+    pub(in crate::check) fn canonical_with<M: Producer>(
         &self,
         meter: &M,
         set: &EffectSet,
@@ -52,7 +52,7 @@ impl Effects {
             meter.work(2)?;
             covered[index] |= complete;
         }
-        let mut output = EffectSet::new_for(meter)?;
+        let mut output = EffectSet::new_with(meter)?;
         for index in 0..self.infos.len() {
             meter.work(1)?;
             let parent = self.infos[index].parent;
@@ -81,7 +81,7 @@ impl Effects {
 
     /// Canonical `uses` members, sorted by their displayed paths.
     pub fn render(&self, set: &EffectSet) -> String {
-        ordinary(self.render_for(&Ordinary, set, false))
+        ordinary(self.render_with(&Ordinary, set, false))
     }
 
     pub(crate) fn render_in(
@@ -89,12 +89,12 @@ impl Effects {
         budget: &dyn Budget,
         set: &EffectSet,
     ) -> Result<String, CompilerError> {
-        self.render_for(&Controlled(budget), set, false)
+        self.render_with(&Controlled(budget), set, false)
     }
 
     /// A bare signature has no `uses` clause.
     pub fn clause(&self, set: &EffectSet) -> String {
-        ordinary(self.clause_for(&Ordinary, set))
+        ordinary(self.clause_with(&Ordinary, set))
     }
 
     pub(super) fn clause_in(
@@ -102,10 +102,10 @@ impl Effects {
         budget: &dyn Budget,
         set: &EffectSet,
     ) -> Result<String, CompilerError> {
-        self.clause_for(&Controlled(budget), set)
+        self.clause_with(&Controlled(budget), set)
     }
 
-    pub(super) fn clause_for<M: Producer>(
+    pub(super) fn clause_with<M: Producer>(
         &self,
         meter: &M,
         set: &EffectSet,
@@ -116,17 +116,17 @@ impl Effects {
             meter.poll()?;
             Ok(String::new())
         } else {
-            self.render_for(meter, set, true)
+            self.render_with(meter, set, true)
         }
     }
 
-    pub(in crate::check) fn render_for<M: Producer>(
+    pub(in crate::check) fn render_with<M: Producer>(
         &self,
         meter: &M,
         set: &EffectSet,
         clause: bool,
     ) -> Result<String, M::Error> {
-        let canonical = self.canonical_for(meter, set)?;
+        let canonical = self.canonical_with(meter, set)?;
         admit_sequence_owner(meter)?;
         let mut paths = Vec::new();
         let mut key_bytes = 0;
