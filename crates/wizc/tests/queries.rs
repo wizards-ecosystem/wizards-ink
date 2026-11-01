@@ -2141,3 +2141,15 @@ fn a_qualifier_is_never_read_past_a_non_identifier() {
     let names = member_names(&session, "main.wzi", source, "    fs.", 0);
     assert!(names.contains(&"Error".to_string()), "{names:?}");
 }
+
+#[test]
+fn a_standard_definition_is_not_a_place_to_jump_to() {
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/standard_definitions_are_not_openable-01.wzi"
+    );
+    let session = session(source);
+    let found = session.diagnostics().unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    let pattern = nth(source, "Null", 0);
+    assert!(session.definition("main.wzi", pattern).unwrap().is_none());
+}

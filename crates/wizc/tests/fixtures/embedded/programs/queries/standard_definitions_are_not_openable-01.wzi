@@ -1,0 +1,8 @@
+import std.json
+
+fn kind(value: json.Value) -> Int {
+    match value {
+        json.Value.Null => 0
+        _ => 1
+    }
+}

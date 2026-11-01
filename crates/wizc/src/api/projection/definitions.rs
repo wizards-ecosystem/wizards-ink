@@ -106,7 +106,7 @@ impl<'session> Projection<'session, '_> {
             let Some(field) = definition.fields.get(field as usize) else {
                 return Err(meter.stop_error(CompilerError::Invalidated));
             };
-            return self.locate(index, field.name.span).map(Some);
+            return self.openable(info.module, field.name.span);
         }
         meter.poll()?;
         Ok(None)
@@ -343,10 +343,7 @@ impl<'session> Projection<'session, '_> {
                 }
                 _ => return Ok(None),
             };
-            let Some(module) = self.session.module_index(module) else {
-                return Ok(None);
-            };
-            return self.locate(module, span).map(Some);
+            return self.openable(module, span);
         }
         let Some(expression) = self.expr_at(index, offset)? else {
             return Ok(None);
