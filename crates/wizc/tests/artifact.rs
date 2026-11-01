@@ -280,11 +280,9 @@ fn bytes_are_refused_by_name_in_version_one() {
 fn a_refused_domain_is_the_same_on_every_build() {
     for _ in 0..32 {
         assert_eq!(
-            build(
-                "fn first(value: Uint8) uses io {\n    let wide = value.widen()\n    print(\"{Int(wide)}\")\n}\n\n\
-                 fn widen(value: Uint8) -> Int16 {\n    Int16(1)\n}\n\n\
-                 fn main() uses io {\n    first(1)\n}\n"
-            ),
+            build(include_str!(
+                "fixtures/embedded/programs/artifact/a_refused_domain_is_the_same_on_every_build-01.wzi"
+            )),
             Err(BuildError::UnsupportedDomain {
                 body: "first".to_string(),
                 domain: "Uint8",

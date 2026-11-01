@@ -176,10 +176,9 @@ fn private_is_for_writing_not_publishing() {
 #[test]
 fn private_documents_what_was_written_and_not_the_derived_codec() {
     let page = wizc::docgen::render(
-        &session(
-            "import std.json.Value\n\npub struct Point {\n    x: Int\n}\n\n\
-             fn blank() -> Value {\n    Value.Null\n}\n\nfn main() {}\n",
-        ),
+        &session(include_str!(
+            "fixtures/embedded/programs/docs/private_documents_what_was_written_and_not_the_derived_codec-01.wzi"
+        )),
         true,
     );
     assert!(page.contains("Point"));

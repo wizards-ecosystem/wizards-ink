@@ -1,0 +1,12 @@
+fn first(value: Uint8) uses io {
+    let wide = value.widen()
+    print("{Int(wide)}")
+}
+
+fn widen(value: Uint8) -> Int16 {
+    Int16(1)
+}
+
+fn main() uses io {
+    first(1)
+}
