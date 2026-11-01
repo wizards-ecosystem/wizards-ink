@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::slice;
 
+use crate::check::effects::set::sorted_union;
 use crate::check::types::FnId;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
@@ -301,34 +302,16 @@ fn union<T, M: Materializer>(
     left: &[T],
     right: &[T],
     compare: impl Fn(&M, &T, &T) -> Result<Ordering, M::Error>,
-    mut emit: impl FnMut(&T) -> Result<(), M::Error>,
+    emit: impl FnMut(&T) -> Result<(), M::Error>,
 ) -> Result<(), M::Error> {
-    let (mut first, mut second) = (0, 0);
-    while first < left.len() && second < right.len() {
-        meter.work(2)?;
-        match compare(meter, &left[first], &right[second])? {
-            Ordering::Less => {
-                emit(&left[first])?;
-                first += 1;
-            }
-            Ordering::Equal => {
-                emit(&left[first])?;
-                first += 1;
-                second += 1;
-            }
-            Ordering::Greater => {
-                emit(&right[second])?;
-                second += 1;
-            }
-        }
-    }
-    for value in &left[first..] {
-        meter.work(1)?;
-        emit(value)?;
-    }
-    for value in &right[second..] {
-        meter.work(1)?;
-        emit(value)?;
-    }
-    Ok(())
+    sorted_union(
+        meter,
+        left,
+        right,
+        |meter, left, right| {
+            meter.work(2)?;
+            compare(meter, left, right)
+        },
+        emit,
+    )
 }

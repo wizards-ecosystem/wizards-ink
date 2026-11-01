@@ -1436,6 +1436,58 @@ fn check_wrap_body(
     )
 }
 
+fn assert_stops_cleanly(
+    usage: CompilerUsage,
+    check: impl Fn(&dyn Budget) -> Result<crate::check::ModuleTables, CompilerError>,
+    assert_same_answer: impl Fn(&crate::check::ModuleTables),
+) {
+    for (work, storage, succeeds) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = check(&budget);
+        if succeeds {
+            assert_same_answer(&result.unwrap());
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+
+    let trace = StopBudget::new(None);
+    check(&trace).unwrap();
+    let targets = (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)));
+    for (admission, index) in targets {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = StopBudget::new(Some((admission, index, stop)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&budget)));
+            match (stop, result) {
+                (Stop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
+                (Stop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+                (Stop::Panic, Err(_)) => {}
+                _ => panic!("an unexpected outcome at {admission} {index}"),
+            }
+            assert_eq!(
+                budget.control.usage(),
+                budget.usage_at_stop.get().expect("the stop was reached"),
+                "charged after a stop at {admission} {index}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_bounded_body_check_stops_cleanly_at_every_admission_and_poll() {
     let modules = project::with_prelude(vec![
@@ -1457,62 +1509,11 @@ fn a_bounded_body_check_stops_cleanly_at_every_admission_and_poll() {
             .collect::<Vec<Vec<Evidence>>>(),
         [vec![Evidence::Conformance(pair), Evidence::Bound(0)]]
     );
-    let usage = measured.usage();
-    for (work, storage, succeeds) in [
-        (usage.work, usage.storage, true),
-        (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
-    ] {
-        let budget = CompilerControl::new(
-            CompilerLimits {
-                work,
-                storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let result = check_wrap_body(&budget, &checked, &modules[0]);
-        if succeeds {
-            assert_eq!(result.unwrap().dictionaries, tables.dictionaries);
-            assert_eq!(budget.usage(), usage);
-        } else {
-            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-        }
-    }
-
-    let trace = StopBudget::new(None);
-    check_wrap_body(&trace, &checked, &modules[0]).unwrap();
-    let targets = (1..=trace.admissions.get())
-        .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)));
-    for (admission, index) in targets {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = StopBudget::new(Some((admission, index, stop)));
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                check_wrap_body(&budget, &checked, &modules[0])
-            }));
-            match (stop, result) {
-                (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Invalidated)
-                }
-                (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
-                }
-                (InjectedStop::Panic, Err(_)) => {}
-                _ => panic!("an unexpected outcome at {admission} {index}"),
-            }
-            assert_eq!(
-                budget.control.usage(),
-                budget.usage_at_stop.get().expect("the stop was reached"),
-                "charged after a stop at {admission} {index}"
-            );
-        }
-    }
+    assert_stops_cleanly(
+        measured.usage(),
+        |budget| check_wrap_body(budget, &checked, &modules[0]),
+        |result| assert_eq!(result.dictionaries, tables.dictionaries),
+    );
 }
 
 /// The `try` expressions written in `module`, in source order.
@@ -1585,62 +1586,12 @@ fn a_converting_body_check_stops_cleanly_at_every_admission_and_poll() {
     let measured = CompilerControl::new(CompilerProfile::default());
     let tables = check_named_body(&measured, &checked, &modules[0], "run").unwrap();
     assert_eq!(tables.diagnostics, []);
-    let usage = measured.usage();
-    for (work, storage, succeeds) in [
-        (usage.work, usage.storage, true),
-        (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
-    ] {
-        let budget = CompilerControl::new(
-            CompilerLimits {
-                work,
-                storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let result = check_named_body(&budget, &checked, &modules[0], "run");
-        if succeeds {
-            let result = result.unwrap();
+    assert_stops_cleanly(
+        measured.usage(),
+        |budget| check_named_body(budget, &checked, &modules[0], "run"),
+        |result| {
             assert_eq!(result.call_resolutions, tables.call_resolutions);
             assert_eq!(result.dictionaries, tables.dictionaries);
-            assert_eq!(budget.usage(), usage);
-        } else {
-            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-        }
-    }
-
-    let trace = StopBudget::new(None);
-    check_named_body(&trace, &checked, &modules[0], "run").unwrap();
-    let targets = (1..=trace.admissions.get())
-        .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)));
-    for (admission, index) in targets {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = StopBudget::new(Some((admission, index, stop)));
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                check_named_body(&budget, &checked, &modules[0], "run")
-            }));
-            match (stop, result) {
-                (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Invalidated)
-                }
-                (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
-                }
-                (InjectedStop::Panic, Err(_)) => {}
-                _ => panic!("an unexpected outcome at {admission} {index}"),
-            }
-            assert_eq!(
-                budget.control.usage(),
-                budget.usage_at_stop.get().expect("the stop was reached"),
-                "charged after a stop at {admission} {index}"
-            );
-        }
-    }
+        },
+    );
 }

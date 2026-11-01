@@ -23,36 +23,26 @@ impl Walker<'_> {
         name: &str,
         cleanup: bool,
     ) -> Result<(), CompilerError> {
-        let Some(span) = self.report_span(expr)? else {
-            return Ok(());
-        };
-        emit_with(
-            self.budget,
-            self.report,
-            &mut self.diagnostics,
-            "effect-polymorphic-value",
-            span,
-            || {
-                self.budget.work(1)?;
-                if cleanup {
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "`{name}` forwards parameter-dependent cleanup effects, so it cannot \
+        self.emit_at(expr, "effect-polymorphic-value", || {
+            self.budget.work(1)?;
+            if cleanup {
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{name}` forwards parameter-dependent cleanup effects, so it cannot \
                          be used as a value: call it here, or wrap it in a closure"
-                        ),
-                    )
-                } else {
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "`{name}` forwards parameter-dependent effects, so it cannot \
+                    ),
+                )
+            } else {
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{name}` forwards parameter-dependent effects, so it cannot \
                          be used as a value: call it directly, or wrap it in a closure"
-                        ),
-                    )
-                }
-            },
-        )
+                    ),
+                )
+            }
+        })
     }
 
     pub(super) fn report_escape(
@@ -60,41 +50,31 @@ impl Walker<'_> {
         expr: ExprId,
         found: &FnEffects,
     ) -> Result<(), CompilerError> {
-        let Some(span) = self.report_span(expr)? else {
-            return Ok(());
-        };
-        emit_with(
-            self.budget,
-            self.report,
-            &mut self.diagnostics,
-            "escaping-effectful-fn",
-            span,
-            || {
-                let clause = self.world.effects.render_in(self.budget, &found.ground)?;
-                let message = if clause.is_empty() {
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "this function value forwards a parameter's effects, so it cannot be \
-                             stored or returned: a bare `fn` parameter is capture-polymorphic, so \
-                             write the authority it may have into the parameter's type, as \
-                             `fn() uses io`"
-                        ),
-                    )?
-                } else {
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "this function value uses {clause}, so it cannot be stored or \
-                             returned as an authority-free function: write `uses {clause}` into \
-                             the function type"
-                        ),
-                    )?
-                };
-                retire_text(self.budget, clause)?;
-                Ok(message)
-            },
-        )
+        self.emit_at(expr, "escaping-effectful-fn", || {
+            let clause = self.world.effects.render_in(self.budget, &found.ground)?;
+            let message = if clause.is_empty() {
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "this function value forwards a parameter's effects, so it cannot be \
+                         stored or returned: a bare `fn` parameter is capture-polymorphic, so \
+                         write the authority it may have into the parameter's type, as \
+                         `fn() uses io`"
+                    ),
+                )?
+            } else {
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "this function value uses {clause}, so it cannot be stored or \
+                         returned as an authority-free function: write `uses {clause}` into \
+                         the function type"
+                    ),
+                )?
+            };
+            retire_text(self.budget, clause)?;
+            Ok(message)
+        })
     }
 
     pub(super) fn report_beyond_row(
@@ -103,43 +83,33 @@ impl Walker<'_> {
         beyond: &EffectSet,
         allowed: &EffectRow,
     ) -> Result<(), CompilerError> {
-        let Some(span) = self.report_span(expr)? else {
-            return Ok(());
-        };
-        emit_with(
-            self.budget,
-            self.report,
-            &mut self.diagnostics,
-            "escaping-effectful-fn",
-            span,
-            || {
-                let extra = self.world.effects.render_in(self.budget, beyond)?;
-                let held = row_effects(self.budget, allowed)?;
-                let message = if held.is_empty() {
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "this function value uses {extra}, but the function type it flows \
-                             into is authority-free: write `uses {extra}` into that type"
-                        ),
-                    )?
-                } else {
-                    let kept = self.world.effects.render_in(self.budget, &held)?;
-                    let message = format_text(
-                        self.budget,
-                        format_args!(
-                            "this function value uses {extra}, but the function type it flows \
-                             into allows only {kept}: widen that type's row to include {extra}"
-                        ),
-                    )?;
-                    retire_text(self.budget, kept)?;
-                    message
-                };
-                held.retire_in(self.budget)?;
-                retire_text(self.budget, extra)?;
-                Ok(message)
-            },
-        )
+        self.emit_at(expr, "escaping-effectful-fn", || {
+            let extra = self.world.effects.render_in(self.budget, beyond)?;
+            let held = row_effects(self.budget, allowed)?;
+            let message = if held.is_empty() {
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "this function value uses {extra}, but the function type it flows \
+                         into is authority-free: write `uses {extra}` into that type"
+                    ),
+                )?
+            } else {
+                let kept = self.world.effects.render_in(self.budget, &held)?;
+                let message = format_text(
+                    self.budget,
+                    format_args!(
+                        "this function value uses {extra}, but the function type it flows \
+                         into allows only {kept}: widen that type's row to include {extra}"
+                    ),
+                )?;
+                retire_text(self.budget, kept)?;
+                message
+            };
+            held.retire_in(self.budget)?;
+            retire_text(self.budget, extra)?;
+            Ok(message)
+        })
     }
 
     pub(super) fn report_unknown_row(
@@ -147,49 +117,31 @@ impl Walker<'_> {
         expr: ExprId,
         allowed: &EffectRow,
     ) -> Result<(), CompilerError> {
-        let Some(span) = self.report_span(expr)? else {
-            return Ok(());
-        };
-        let source = match &self.ast().expr(expr).kind {
-            ExprKind::Hole => "a `???` hole",
-            ExprKind::Missing(_) => "source the parser could not read",
-            ExprKind::Closure { .. } => {
-                "a closure whose body reaches a `???` hole or a call nothing resolves"
-            }
-            ExprKind::Call { .. } | ExprKind::MethodCall { .. } => "a call nothing resolves",
-            _ => "a value whose authority nothing resolves",
-        };
-        emit_with(
-            self.budget,
-            self.report,
-            &mut self.diagnostics,
-            "unknown-authority",
-            span,
-            || {
-                let required = if allowed.is_free() {
-                    copy_owned_text(self.budget, "an authority-free function")?
-                } else {
-                    let held = row_effects(self.budget, allowed)?;
-                    let kept = self.world.effects.render_in(self.budget, &held)?;
-                    held.retire_in(self.budget)?;
-                    let text = format_owned_text(
-                        self.budget,
-                        format_args!("a function that uses at most {kept}"),
-                    )?;
-                    retire_text(self.budget, kept)?;
-                    text
-                };
-                let message = format_text(
+        self.emit_at(expr, "unknown-authority", || {
+            let source = unknown_authority_source(&self.module.expr(expr).kind);
+            let required = if allowed.is_free() {
+                copy_owned_text(self.budget, "an authority-free function")?
+            } else {
+                let held = row_effects(self.budget, allowed)?;
+                let kept = self.world.effects.render_in(self.budget, &held)?;
+                held.retire_in(self.budget)?;
+                let text = format_owned_text(
                     self.budget,
-                    format_args!(
-                        "this function value's authority is not known, because it comes from \
-                         {source}, so it cannot flow where {required} is required"
-                    ),
+                    format_args!("a function that uses at most {kept}"),
                 )?;
-                retire_text(self.budget, required)?;
-                Ok(message)
-            },
-        )
+                retire_text(self.budget, kept)?;
+                text
+            };
+            let message = format_text(
+                self.budget,
+                format_args!(
+                    "this function value's authority is not known, because it comes from \
+                     {source}, so it cannot flow where {required} is required"
+                ),
+            )?;
+            retire_text(self.budget, required)?;
+            Ok(message)
+        })
     }
 
     pub(super) fn check_deterministic_scope(
@@ -262,6 +214,25 @@ impl Walker<'_> {
         Ok(Some(self.ast().expr(expr).span))
     }
 
+    fn emit_at(
+        &mut self,
+        expr: ExprId,
+        code: &'static str,
+        message: impl FnOnce() -> Result<String, CompilerError>,
+    ) -> Result<(), CompilerError> {
+        let Some(span) = self.report_span(expr)? else {
+            return Ok(());
+        };
+        emit_with(
+            self.budget,
+            self.report,
+            &mut self.diagnostics,
+            code,
+            span,
+            message,
+        )
+    }
+
     fn emit_text(
         &mut self,
         code: &'static str,
@@ -276,6 +247,18 @@ impl Walker<'_> {
             span,
             || materialize::copy_text(self.budget, text),
         )
+    }
+}
+
+fn unknown_authority_source(kind: &ExprKind) -> &'static str {
+    match kind {
+        ExprKind::Hole => "a `???` hole",
+        ExprKind::Missing(_) => "source the parser could not read",
+        ExprKind::Closure { .. } => {
+            "a closure whose body reaches a `???` hole or a call nothing resolves"
+        }
+        ExprKind::Call { .. } | ExprKind::MethodCall { .. } => "a call nothing resolves",
+        _ => "a value whose authority nothing resolves",
     }
 }
 

@@ -296,12 +296,30 @@ fn union<M: Materializer>(
     meter: &M,
     left: &[EffectId],
     right: &[EffectId],
-    mut emit: impl FnMut(&EffectId) -> Result<(), M::Error>,
+    emit: impl FnMut(&EffectId) -> Result<(), M::Error>,
+) -> Result<(), M::Error> {
+    sorted_union(
+        meter,
+        left,
+        right,
+        |meter, left, right| {
+            meter.work(3)?;
+            Ok(left.cmp(right))
+        },
+        emit,
+    )
+}
+
+pub(super) fn sorted_union<T, M: Materializer>(
+    meter: &M,
+    left: &[T],
+    right: &[T],
+    compare: impl Fn(&M, &T, &T) -> Result<Ordering, M::Error>,
+    mut emit: impl FnMut(&T) -> Result<(), M::Error>,
 ) -> Result<(), M::Error> {
     let (mut first, mut second) = (0, 0);
     while first < left.len() && second < right.len() {
-        meter.work(3)?;
-        match left[first].cmp(&right[second]) {
+        match compare(meter, &left[first], &right[second])? {
             Ordering::Less => {
                 emit(&left[first])?;
                 first += 1;
