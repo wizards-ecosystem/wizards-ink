@@ -16,7 +16,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::hover::VariantMatch;
+use super::symbols::VariantMatch;
 use super::symbols::{
     dedup_symbols, prefer_variants, sort_symbols, symbol_hash_bytes, symbol_key_bytes,
 };
@@ -877,4 +877,27 @@ fn retire_member_key(budget: &dyn Budget, key: &MemberKey) -> Result<(), Compile
         retire_text(budget, file)?;
     }
     budget.poll()
+}
+
+impl Projection<'_, '_> {
+    pub(super) fn function_ty<'params>(
+        &self,
+        params: impl IntoIterator<Item = &'params Ty>,
+        return_type: &Ty,
+        row: Row,
+    ) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let mut copied = Vec::new();
+        let mut capacity = 0;
+        for parameter in params {
+            meter.work(1)?;
+            let parameter = copy_owned_ty(meter, parameter)?;
+            push_prepaid(meter, &mut copied, &mut capacity, parameter)?;
+        }
+        let return_type = copy_owned_ty(meter, return_type)?;
+        let return_type = self.boxed_ty(return_type)?;
+        admit_ty_vector_owner(meter, &copied)?;
+        meter.poll()?;
+        Ok(Ty::Fn(copied, return_type, row))
+    }
 }

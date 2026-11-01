@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 
-use crate::api::positions::{Columns, Index};
-use crate::api::retirement::retire_definition;
-use crate::api::{Definition, HoleContext, Location, module_id};
+use crate::api::{Definition, Location, module_id};
 use crate::ast;
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::check::world::ValueDef;
@@ -15,59 +13,13 @@ use crate::compiler_control::materialize::{
 };
 use crate::span::Span;
 
-use super::texts::{append_temporary_text, fit_name, insert_text, retire_string_set};
+use super::texts::append_temporary_text;
 use super::{
     Projection, pop_slot, push_slot, retire_empty_collection, retire_hash_set_structure,
     retire_scalar_collection, retire_ty,
 };
 
 impl<'session> Projection<'session, '_> {
-    pub(in crate::api) fn locate(
-        &mut self,
-        index: usize,
-        span: Span,
-    ) -> Result<Location, CompilerError> {
-        let meter = self.request.control();
-        meter.work(1)?;
-        if span.start > span.end {
-            return Err(meter.stop_error(CompilerError::Invalidated));
-        }
-        let (start, end) = if let Some(indices) = self.view.indices {
-            let admitted = indices
-                .get(index)
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            self.admit_program()?;
-            let start = admitted
-                .positions
-                .at(meter, span.start, Columns::Scalar)?
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            let end = admitted
-                .positions
-                .at(meter, span.end, Columns::Scalar)?
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            (start, end)
-        } else {
-            let slot = self.positions_slot(index)?;
-            let positions = &self.positions[slot].1;
-            let start = positions
-                .at(meter, span.start, Columns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            let end = positions
-                .at(meter, span.end, Columns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            (start, end)
-        };
-        admit_aggregate_owner(meter)?;
-        let file = copy_owned_text(meter, &self.view.modules[index].path)?;
-        meter.poll()?;
-        Ok(Location {
-            file,
-            span,
-            start,
-            end,
-        })
-    }
-
     pub(super) fn openable(
         &mut self,
         module: ModuleId,
@@ -199,80 +151,6 @@ impl<'session> Projection<'session, '_> {
         meter.poll()
     }
 
-    pub(super) fn context_at(
-        &mut self,
-        file: &str,
-        offset: u32,
-        revision: u64,
-    ) -> Result<Option<HoleContext>, CompilerError> {
-        let meter = self.request.control();
-        let Some(index) = self.index_of(file)? else {
-            return Ok(None);
-        };
-        let Some((hole, ty)) = self.hole_at(file, offset)? else {
-            return Ok(None);
-        };
-        let enclosing = match self.fn_at(index, offset)? {
-            Some(id) => Some(self.fn_definition(id)?),
-            None => None,
-        };
-        let mut related = Vec::new();
-        let mut related_capacity = 0;
-        let mut seen_types = HashSet::new();
-        let mut seen_types_capacity = 0;
-        let referenced = self.referenced_types(&ty)?;
-        for id in &referenced {
-            meter.work(1)?;
-            self.push_type_definitions(
-                module_id(index),
-                *id,
-                &mut related,
-                &mut related_capacity,
-                &mut seen_types,
-                &mut seen_types_capacity,
-            )?;
-        }
-        retire_scalar_collection(meter, &referenced)?;
-        let mut seen = HashSet::new();
-        let mut seen_capacity = 0;
-        for definition in &related {
-            meter.work(1)?;
-            insert_text(meter, &mut seen, &mut seen_capacity, &definition.what)?;
-        }
-        for fit in &hole.fits {
-            meter.work(1)?;
-            let name = fit_name(meter, &fit.text)?;
-            let Some(definition) = self.named_definition(index, name)? else {
-                continue;
-            };
-            meter.lookup(u64_len(meter, definition.what.len())?)?;
-            if seen.contains(&definition.what) {
-                retire_definition(meter, &definition)?;
-                continue;
-            }
-            insert_text(meter, &mut seen, &mut seen_capacity, &definition.what)?;
-            push_prepaid(meter, &mut related, &mut related_capacity, definition)?;
-        }
-        retire_hash_set_structure(meter, seen_types_capacity, seen_types.len())?;
-        drop(seen_types);
-        retire_string_set(meter, &seen, seen_capacity)?;
-        drop(seen);
-        retire_ty(meter, &ty)?;
-        let facts = self.position_facts(index, hole.at.span.start)?;
-        admit_aggregate_owner(meter)?;
-        meter.poll()?;
-        Ok(Some(HoleContext {
-            hole,
-            enclosing,
-            related,
-            revision,
-            authority: facts.authority,
-            cleanup: facts.cleanup,
-            ownership: facts.ownership,
-            suspension: facts.suspension,
-        }))
-    }
-
     pub(super) fn target_location(
         &mut self,
         target: CallTarget,
@@ -388,34 +266,7 @@ impl<'session> Projection<'session, '_> {
         Ok(result)
     }
 
-    fn positions_slot(&mut self, index: usize) -> Result<usize, CompilerError> {
-        let meter = self.request.control();
-        for (slot, (module, _)) in self.positions.iter().enumerate() {
-            meter.work(1)?;
-            if *module == index {
-                return Ok(slot);
-            }
-        }
-        meter.work(1)?;
-        let source = self
-            .view
-            .modules
-            .get(index)
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
-            .source
-            .as_str();
-        let positions = Index::new(meter, source)?;
-        let slot = self.positions.len();
-        push_prepaid(
-            meter,
-            &mut self.positions,
-            &mut self.positions_capacity,
-            (index, positions),
-        )?;
-        Ok(slot)
-    }
-
-    fn referenced_types(&self, ty: &Ty) -> Result<Vec<StructId>, CompilerError> {
+    pub(super) fn referenced_types(&self, ty: &Ty) -> Result<Vec<StructId>, CompilerError> {
         let meter = self.meter();
         let mut output = Vec::new();
         let mut output_capacity = 0;
@@ -493,7 +344,7 @@ impl<'session> Projection<'session, '_> {
         Ok(output)
     }
 
-    fn fn_definition(&mut self, id: FnId) -> Result<Definition, CompilerError> {
+    pub(super) fn fn_definition(&mut self, id: FnId) -> Result<Definition, CompilerError> {
         let meter = self.request.control();
         let info = self.view.checked.world.fn_info(id);
         let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
@@ -524,7 +375,7 @@ impl<'session> Projection<'session, '_> {
         Ok(world.prelude_values.get(name))
     }
 
-    fn named_definition(
+    pub(super) fn named_definition(
         &mut self,
         index: usize,
         name: &str,

@@ -1,4 +1,7 @@
-use crate::api::{Fit, HoleAt, Symbol, SymbolKind, module_id};
+use std::collections::HashSet;
+
+use crate::api::retirement::retire_definition;
+use crate::api::{Fit, HoleAt, HoleContext, Symbol, SymbolKind, module_id};
 use crate::check::types::{FnId, Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
@@ -7,10 +10,10 @@ use crate::compiler_control::materialize::{
 };
 
 use super::callables::copy_callable_facts;
-use super::texts::copy_selected_texts;
+use super::texts::{copy_selected_texts, fit_name, insert_text, retire_string_set};
 use super::{
-    Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty, retire_ty,
-    type_retirement_work,
+    Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty,
+    retire_hash_set_structure, retire_scalar_collection, retire_ty, type_retirement_work,
 };
 
 impl Projection<'_, '_> {
@@ -244,25 +247,80 @@ impl Projection<'_, '_> {
         meter.poll()?;
         Ok(found)
     }
+}
 
-    fn function_ty<'params>(
-        &self,
-        params: impl IntoIterator<Item = &'params Ty>,
-        return_type: &Ty,
-        row: Row,
-    ) -> Result<Ty, CompilerError> {
-        let meter = self.meter();
-        let mut copied = Vec::new();
-        let mut capacity = 0;
-        for parameter in params {
+impl Projection<'_, '_> {
+    pub(super) fn context_at(
+        &mut self,
+        file: &str,
+        offset: u32,
+        revision: u64,
+    ) -> Result<Option<HoleContext>, CompilerError> {
+        let meter = self.request.control();
+        let Some(index) = self.index_of(file)? else {
+            return Ok(None);
+        };
+        let Some((hole, ty)) = self.hole_at(file, offset)? else {
+            return Ok(None);
+        };
+        let enclosing = match self.fn_at(index, offset)? {
+            Some(id) => Some(self.fn_definition(id)?),
+            None => None,
+        };
+        let mut related = Vec::new();
+        let mut related_capacity = 0;
+        let mut seen_types = HashSet::new();
+        let mut seen_types_capacity = 0;
+        let referenced = self.referenced_types(&ty)?;
+        for id in &referenced {
             meter.work(1)?;
-            let parameter = copy_owned_ty(meter, parameter)?;
-            push_prepaid(meter, &mut copied, &mut capacity, parameter)?;
+            self.push_type_definitions(
+                module_id(index),
+                *id,
+                &mut related,
+                &mut related_capacity,
+                &mut seen_types,
+                &mut seen_types_capacity,
+            )?;
         }
-        let return_type = copy_owned_ty(meter, return_type)?;
-        let return_type = self.boxed_ty(return_type)?;
-        admit_ty_vector_owner(meter, &copied)?;
+        retire_scalar_collection(meter, &referenced)?;
+        let mut seen = HashSet::new();
+        let mut seen_capacity = 0;
+        for definition in &related {
+            meter.work(1)?;
+            insert_text(meter, &mut seen, &mut seen_capacity, &definition.what)?;
+        }
+        for fit in &hole.fits {
+            meter.work(1)?;
+            let name = fit_name(meter, &fit.text)?;
+            let Some(definition) = self.named_definition(index, name)? else {
+                continue;
+            };
+            meter.lookup(u64_len(meter, definition.what.len())?)?;
+            if seen.contains(&definition.what) {
+                retire_definition(meter, &definition)?;
+                continue;
+            }
+            insert_text(meter, &mut seen, &mut seen_capacity, &definition.what)?;
+            push_prepaid(meter, &mut related, &mut related_capacity, definition)?;
+        }
+        retire_hash_set_structure(meter, seen_types_capacity, seen_types.len())?;
+        drop(seen_types);
+        retire_string_set(meter, &seen, seen_capacity)?;
+        drop(seen);
+        retire_ty(meter, &ty)?;
+        let facts = self.position_facts(index, hole.at.span.start)?;
+        admit_aggregate_owner(meter)?;
         meter.poll()?;
-        Ok(Ty::Fn(copied, return_type, row))
+        Ok(Some(HoleContext {
+            hole,
+            enclosing,
+            related,
+            revision,
+            authority: facts.authority,
+            cleanup: facts.cleanup,
+            ownership: facts.ownership,
+            suspension: facts.suspension,
+        }))
     }
 }

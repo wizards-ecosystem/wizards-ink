@@ -2,16 +2,30 @@ use std::collections::HashSet;
 
 use crate::api::retirement::retire_symbol;
 use crate::api::{Symbol, SymbolKind, module_id};
-use crate::check::types::{EnumId, FnId, ModuleId};
-use crate::check::world::{TypeDef, ValueDef};
+use crate::check::CallTarget;
+use crate::check::effects::EffectSet;
+use crate::check::types::{EnumId, FnId, ModuleId, Ty, TypeNames, WithParams};
+use crate::check::world::{FnInfo, RequirementNames, TypeDef, ValueDef};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    copy_owned_text, push_prepaid, reserve_set, retire_collection, retire_text, text_eq, u64_len,
+    append_owned_text, copy_owned_text, format_owned_text, push_prepaid, reserve_set,
+    retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::texts::{copy_selected_texts, retire_string_set};
-use super::{Projection, push_slot, retire_scalar_collection};
+use super::texts::{
+    append_temporary_text, copy_selected_texts, dedup_sorted_texts, retire_string_set,
+};
+use super::{
+    Projection, admit_ty_container_owner, display_owned_type, push_node, push_slot,
+    retire_scalar_collection, retire_ty,
+};
+
+pub(super) enum VariantMatch {
+    None,
+    One(EnumId, u32),
+    Many,
+}
 
 impl Projection<'_, '_> {
     pub(in crate::api) fn variant_symbol(
@@ -600,4 +614,392 @@ fn named_symbol(
         callable: None,
         declared_at: None,
     })
+}
+
+impl Projection<'_, '_> {
+    pub(in crate::api) fn fn_at(
+        &self,
+        index: usize,
+        offset: u32,
+    ) -> Result<Option<FnId>, CompilerError> {
+        let meter = self.meter();
+        let module = module_id(index);
+        let mut best: Option<(FnId, u32)> = None;
+        for (item, info) in self.view.checked.world.fns.iter().enumerate() {
+            meter.work(1)?;
+            if info.module != module {
+                continue;
+            }
+            let span = info.span;
+            if span.start > offset || span.end < offset {
+                continue;
+            }
+            let width = span.end - span.start;
+            if best.is_none_or(|(_, best_width)| width <= best_width) {
+                let item = u32::try_from(item).map_err(|_| meter.overflow_error())?;
+                best = Some((FnId(item), width));
+            }
+        }
+        meter.poll()?;
+        Ok(best.map(|(id, _)| id))
+    }
+
+    pub(in crate::api) fn show(&self, ty: &Ty) -> Result<String, CompilerError> {
+        display_owned_type(ty, &self.view.checked.world, self.meter())
+    }
+
+    pub(super) fn show_at(
+        &self,
+        index: usize,
+        offset: u32,
+        ty: &Ty,
+    ) -> Result<String, CompilerError> {
+        match self.fn_at(index, offset)? {
+            Some(id) => self.show_fn(id, ty),
+            None => self.show(ty),
+        }
+    }
+
+    pub(super) fn show_fn(&self, id: FnId, ty: &Ty) -> Result<String, CompilerError> {
+        let info = self.view.checked.world.fn_info(id);
+        display_owned_type(
+            ty,
+            &WithParams {
+                names: &self.view.checked.world,
+                params: &info.generic_names,
+            },
+            self.meter(),
+        )
+    }
+
+    pub(super) fn show_fn_signature(&self, info: &FnInfo) -> Result<String, CompilerError> {
+        let names = WithParams {
+            names: &self.view.checked.world,
+            params: &info.generic_names,
+        };
+        self.show_signature(
+            info.params.iter().map(|parameter| &parameter.ty),
+            &info.return_type,
+            &names,
+        )
+    }
+
+    pub(super) fn show_signature<'params>(
+        &self,
+        params: impl IntoIterator<Item = &'params Ty>,
+        return_type: &Ty,
+        names: &dyn TypeNames,
+    ) -> Result<String, CompilerError> {
+        let meter = self.meter();
+        let mut output = String::new();
+        let mut capacity = 0;
+        append_owned_text(meter, &mut output, &mut capacity, "fn(")?;
+        for (index, ty) in params.into_iter().enumerate() {
+            meter.work(1)?;
+            if index != 0 {
+                append_owned_text(meter, &mut output, &mut capacity, ", ")?;
+            }
+            let shown = display_owned_type(ty, names, meter)?;
+            append_temporary_text(meter, &mut output, &mut capacity, shown)?;
+        }
+        append_owned_text(meter, &mut output, &mut capacity, ")")?;
+        meter.work(1)?;
+        if !return_type.is_unit() {
+            append_owned_text(meter, &mut output, &mut capacity, " -> ")?;
+            let shown = display_owned_type(return_type, names, meter)?;
+            append_temporary_text(meter, &mut output, &mut capacity, shown)?;
+        }
+        meter.poll()?;
+        Ok(output)
+    }
+
+    pub(super) fn show_target(&self, target: CallTarget) -> Result<Option<String>, CompilerError> {
+        let world = &self.view.checked.world;
+        let shown = match target {
+            CallTarget::Fn(id) => self.show_fn_signature(world.fn_info(id))?,
+            CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
+                let info = world.struct_info(id);
+                admit_ty_container_owner(self.meter(), 1)?;
+                let result = Ty::Struct(id, Vec::new());
+                let shown =
+                    self.show_signature(info.fields.iter().map(|(_, ty)| ty), &result, world)?;
+                retire_ty(self.meter(), &result)?;
+                shown
+            }
+            CallTarget::Variant(id, variant) => {
+                let info = world.enum_info(id);
+                self.meter().work(1)?;
+                let Some((_, payload)) = info.variants.get(variant as usize) else {
+                    return Err(self.meter().stop_error(CompilerError::Invalidated));
+                };
+                admit_ty_container_owner(self.meter(), 1)?;
+                let result = Ty::Enum(id, Vec::new());
+                let shown = self.show_signature(payload, &result, world)?;
+                retire_ty(self.meter(), &result)?;
+                shown
+            }
+            CallTarget::Builtin(id) => {
+                let signature = world.builtin(id);
+                self.show_signature(&signature.params, &signature.return_type, world)?
+            }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => {
+                let info = world.interface_info(interface);
+                let requirement = &info.requirements[requirement as usize];
+                let names = RequirementNames {
+                    world,
+                    interface: info,
+                };
+                self.show_signature(
+                    requirement.params.iter().map(|param| &param.ty),
+                    &requirement.return_type,
+                    &names,
+                )?
+            }
+            CallTarget::Value => return Ok(None),
+        };
+        Ok(Some(shown))
+    }
+
+    pub(super) fn render_effects(&self, set: &EffectSet) -> Result<Vec<String>, CompilerError> {
+        let meter = self.meter();
+        let mut names = Vec::new();
+        let mut capacity = 0;
+        let mut key_bytes = 0u64;
+        for id in set.iter() {
+            meter.work(1)?;
+            let path = self.view.checked.world.effects.path(id);
+            key_bytes = key_bytes
+                .checked_add(u64_len(meter, path.len())?)
+                .ok_or_else(|| meter.overflow_error())?;
+            let name = copy_owned_text(meter, path)?;
+            push_node(meter, &mut names, &mut capacity, name)?;
+        }
+        meter.sort(u64_len(meter, names.len())?, key_bytes)?;
+        names.sort();
+        dedup_sorted_texts(meter, names)
+    }
+
+    pub(super) fn allowed_effects_at(
+        &self,
+        index: usize,
+        offset: u32,
+    ) -> Result<Option<Vec<String>>, CompilerError> {
+        if let Some(id) = self.fn_at(index, offset)? {
+            return self
+                .render_effects(&self.view.checked.world.fn_info(id).declared_effects)
+                .map(Some);
+        }
+        let module_id = module_id(index);
+        let module = &self.view.modules[index].lowered.module;
+        let meter = self.meter();
+        let mut in_test = false;
+        for info in &self.view.checked.world.tests {
+            meter.work(1)?;
+            if info.module == module_id {
+                let span = module.expr(info.body).span;
+                if span.start <= offset && offset <= span.end {
+                    in_test = true;
+                    break;
+                }
+            }
+        }
+        if !in_test {
+            meter.poll()?;
+            return Ok(None);
+        }
+        let mut all = Vec::new();
+        let mut capacity = 0;
+        let mut key_bytes = 0u64;
+        for id in self.view.checked.world.effects.all() {
+            meter.work(1)?;
+            if !self.view.checked.world.effects.is_declared(id) {
+                continue;
+            }
+            let path = self.view.checked.world.effects.path(id);
+            key_bytes = key_bytes
+                .checked_add(u64_len(meter, path.len())?)
+                .ok_or_else(|| meter.overflow_error())?;
+            let path = copy_owned_text(meter, path)?;
+            push_node(meter, &mut all, &mut capacity, path)?;
+        }
+        meter.sort(u64_len(meter, all.len())?, key_bytes)?;
+        all.sort();
+        meter.poll()?;
+        Ok(Some(all))
+    }
+
+    pub(super) fn bare_variant_match(
+        &self,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<VariantMatch, CompilerError> {
+        let meter = self.meter();
+        let world = &self.view.checked.world;
+        let info = world.module(module);
+        let mut found = None;
+        meter.lookup(u64_len(meter, name.len())?)?;
+        if let Some(candidates) = info.variants.get(name) {
+            for candidate in candidates {
+                meter.work(1)?;
+                if found.is_some_and(|current| current != *candidate) {
+                    return Ok(VariantMatch::Many);
+                }
+                found = Some(*candidate);
+            }
+        }
+        // The walk finishes before answering: stopping early would tie the bill to hash order.
+        let mut many = false;
+        for definition in info.types.values() {
+            meter.work(1)?;
+            let TypeDef::Enum(id) = definition else {
+                continue;
+            };
+            let enum_info = world.enum_info(*id);
+            if enum_info.module == module || enum_info.opaque {
+                continue;
+            }
+            for (variant, (candidate, _)) in enum_info.variants.iter().enumerate() {
+                meter.work(1)?;
+                if !text_eq(meter, candidate, name)? {
+                    continue;
+                }
+                let variant = u32::try_from(variant).map_err(|_| meter.overflow_error())?;
+                let candidate = (*id, variant);
+                many |= found.is_some_and(|current| current != candidate);
+                found = Some(candidate);
+                break;
+            }
+        }
+        if many {
+            return Ok(VariantMatch::Many);
+        }
+        meter.lookup(u64_len(meter, name.len())?)?;
+        if let Some(ValueDef::Variant(id, variant)) = world.prelude_values.get(name) {
+            let enum_info = world.enum_info(*id);
+            if !enum_info.opaque || enum_info.module == module {
+                let candidate = (*id, *variant);
+                if found.is_some_and(|current| current != candidate) {
+                    return Ok(VariantMatch::Many);
+                }
+                found = Some(candidate);
+            }
+        }
+        meter.poll()?;
+        Ok(match found {
+            Some((id, variant)) => VariantMatch::One(id, variant),
+            None => VariantMatch::None,
+        })
+    }
+
+    pub(super) fn bare_variant(
+        &self,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<Option<(EnumId, u32)>, CompilerError> {
+        Ok(match self.bare_variant_match(module, name)? {
+            VariantMatch::One(id, variant) => Some((id, variant)),
+            VariantMatch::None | VariantMatch::Many => None,
+        })
+    }
+
+    /// `Enum.Variant`, with its labeled fields when the variant has labels.
+    pub(super) fn variant_heading(
+        &self,
+        id: EnumId,
+        variant: u32,
+    ) -> Result<String, CompilerError> {
+        let meter = self.meter();
+        let world = &self.view.checked.world;
+        let info = world.enum_info(id);
+        meter.work(1)?;
+        let Some((name, payload)) = info.variants.get(variant as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        let mut heading = format_owned_text(meter, format_args!("{}.{name}", info.name))?;
+        let labels = info.variant_labels(variant);
+        if labels.is_empty() {
+            return Ok(heading);
+        }
+        let mut capacity = 0;
+        append_owned_text(meter, &mut heading, &mut capacity, "(")?;
+        for (index, (label, ty)) in labels.iter().zip(payload).enumerate() {
+            meter.work(1)?;
+            if index != 0 {
+                append_owned_text(meter, &mut heading, &mut capacity, ", ")?;
+            }
+            append_owned_text(meter, &mut heading, &mut capacity, label)?;
+            append_owned_text(meter, &mut heading, &mut capacity, ": ")?;
+            let shown = display_owned_type(ty, world, meter)?;
+            append_temporary_text(meter, &mut heading, &mut capacity, shown)?;
+        }
+        append_owned_text(meter, &mut heading, &mut capacity, ")")?;
+        meter.poll()?;
+        Ok(heading)
+    }
+
+    pub(super) fn show_variant(
+        &self,
+        id: EnumId,
+        variant: u32,
+        generic_result: bool,
+    ) -> Result<String, CompilerError> {
+        let meter = self.meter();
+        let world = &self.view.checked.world;
+        let info = world.enum_info(id);
+        meter.work(1)?;
+        let Some((_, payload)) = info.variants.get(variant as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        let mut result_type = String::new();
+        let mut result_type_capacity = 0;
+        append_owned_text(
+            meter,
+            &mut result_type,
+            &mut result_type_capacity,
+            &info.name,
+        )?;
+        if generic_result && info.generics != 0 {
+            append_owned_text(meter, &mut result_type, &mut result_type_capacity, "<")?;
+            for index in 0..info.generics {
+                meter.work(1)?;
+                if index != 0 {
+                    append_owned_text(meter, &mut result_type, &mut result_type_capacity, ", ")?;
+                }
+                if let Some(name) = ["T", "U", "V", "W", "X", "Y", "Z"].get(index as usize) {
+                    append_owned_text(meter, &mut result_type, &mut result_type_capacity, name)?;
+                } else {
+                    let name = format_owned_text(meter, format_args!("T{index}"))?;
+                    append_temporary_text(
+                        meter,
+                        &mut result_type,
+                        &mut result_type_capacity,
+                        name,
+                    )?;
+                }
+            }
+            append_owned_text(meter, &mut result_type, &mut result_type_capacity, ">")?;
+        }
+        if payload.is_empty() {
+            return Ok(result_type);
+        }
+        let mut output = String::new();
+        let mut capacity = 0;
+        append_owned_text(meter, &mut output, &mut capacity, "fn(")?;
+        for (index, ty) in payload.iter().enumerate() {
+            meter.work(1)?;
+            if index != 0 {
+                append_owned_text(meter, &mut output, &mut capacity, ", ")?;
+            }
+            let shown = display_owned_type(ty, world, meter)?;
+            append_temporary_text(meter, &mut output, &mut capacity, shown)?;
+        }
+        append_owned_text(meter, &mut output, &mut capacity, ") -> ")?;
+        append_temporary_text(meter, &mut output, &mut capacity, result_type)?;
+        meter.poll()?;
+        Ok(output)
+    }
 }
