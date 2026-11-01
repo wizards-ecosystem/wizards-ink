@@ -437,10 +437,10 @@ fn interfaces_and_conformances_lower_to_their_items() {
     assert_eq!(first.docs, "Takes one item.");
     assert_eq!(first.params.len(), 2);
     assert!(first.params[0].inout);
-    assert!(first.ret.is_none());
+    assert!(first.return_type.is_none());
     assert!(first.uses.is_some());
     assert_eq!(second.name.text, "count");
-    assert!(second.ret.is_some());
+    assert!(second.return_type.is_some());
 
     let target: Vec<_> = conform
         .target
@@ -490,7 +490,7 @@ fn a_requirement_with_a_refused_body_returns_nothing() {
     let [Item::Interface(interface)] = lowered.module.items.as_slice() else {
         panic!("one interface")
     };
-    assert!(interface.requirements[0].ret.is_none());
+    assert!(interface.requirements[0].return_type.is_none());
 }
 
 #[test]
@@ -680,7 +680,7 @@ fn expression_continuations_lower_on_an_ordinary_stack() {
                     let ExprKind::Block(block) = &lowerer.module.expr(body).kind else {
                         panic!("a closure body")
                     };
-                    assert!(block.stmts.is_empty());
+                    assert!(block.statements.is_empty());
                     expr = block.tail.expect("the nested closure or literal");
                 }
                 assert!(matches!(lowerer.module.expr(expr).kind, ExprKind::Int(value) if value == crate::numeric::Exact::from_i64(0)));
@@ -751,7 +751,7 @@ fn rejected_functions_keep_signature_children_without_item_or_closure_identity()
     let ExprKind::Block(block) = &module.expr(main.body).kind else {
         panic!("body")
     };
-    let StmtKind::RejectedFunction(function) = &block.stmts[0].kind else {
+    let StmtKind::RejectedFunction(function) = &block.statements[0].kind else {
         panic!("rejected function")
     };
     assert_eq!(function.name.text, "helper");
@@ -763,7 +763,7 @@ fn rejected_functions_keep_signature_children_without_item_or_closure_identity()
     assert!(
         matches!(&module.expr(function.params[2].default.unwrap()).kind, ExprKind::Name(name) if name == "unknown")
     );
-    assert!(function.ret.is_some());
+    assert!(function.return_type.is_some());
     assert_eq!(
         function.uses.as_ref().unwrap().effects[0].segments[0].text,
         "io"
@@ -851,19 +851,19 @@ fn loop_forms_lower_to_one_neutral_model() {
         panic!()
     };
     assert!(matches!(
-        &block.stmts[0].kind,
+        &block.statements[0].kind,
         StmtKind::Loop(LoopKind::Iter { inout: false, .. })
     ));
     assert!(matches!(
-        &block.stmts[1].kind,
+        &block.statements[1].kind,
         StmtKind::Loop(LoopKind::Iter { inout: true, .. })
     ));
     assert!(matches!(
-        &block.stmts[2].kind,
+        &block.statements[2].kind,
         StmtKind::Loop(LoopKind::While { .. })
     ));
     assert!(matches!(
-        &block.stmts[3].kind,
+        &block.statements[3].kind,
         StmtKind::Loop(LoopKind::Infinite { .. })
     ));
 }
@@ -878,8 +878,8 @@ fn conditional_patterns_lower_onto_match_and_loop() {
     let ExprKind::Block(block) = &module.expr(f.body).kind else {
         panic!()
     };
-    let StmtKind::Expr(test) = block.stmts[0].kind else {
-        panic!("{:?}", block.stmts[0].kind)
+    let StmtKind::Expr(test) = block.statements[0].kind else {
+        panic!("{:?}", block.statements[0].kind)
     };
     let ExprKind::Match {
         arms, source: kind, ..
@@ -892,11 +892,11 @@ fn conditional_patterns_lower_onto_match_and_loop() {
     assert!(module.pat(arms[1].pat).span.is_empty());
     assert!(matches!(
         &module.expr(arms[1].body).kind,
-        ExprKind::Block(Block { stmts, tail: None }) if stmts.is_empty()
+        ExprKind::Block(Block { statements, tail: None }) if statements.is_empty()
     ));
 
-    let StmtKind::Loop(LoopKind::Infinite { body }) = &block.stmts[1].kind else {
-        panic!("{:?}", block.stmts[1].kind)
+    let StmtKind::Loop(LoopKind::Infinite { body }) = &block.statements[1].kind else {
+        panic!("{:?}", block.statements[1].kind)
     };
     let ExprKind::Block(Block {
         tail: Some(test), ..
@@ -913,7 +913,7 @@ fn conditional_patterns_lower_onto_match_and_loop() {
     assert_eq!(*kind, MatchSource::WhileLet);
     assert!(matches!(module.expr(arms[1].body).kind, ExprKind::Break));
     let spans = [
-        block.stmts[1].span,
+        block.statements[1].span,
         module.expr(*body).span,
         module.expr(*test).span,
     ];

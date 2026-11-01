@@ -139,7 +139,7 @@ fn first_closure_reserves_both_private_indexes_and_the_expression_arena() {
             let result = lowerer.alloc_expr(
                 ExprKind::Closure {
                     params: Vec::new(),
-                    ret: None,
+                    return_type: None,
                     body: ExprId(0),
                 },
                 Span::new(0, 0),
@@ -422,7 +422,7 @@ fn detached_children_restore_prefix_and_capacity_on_success_error_and_cancellati
                 assert_eq!(lowerer.completed.as_ptr(), pointer);
                 assert_eq!(lowerer.capacity.completed, logical_capacity);
                 match (fault, result) {
-                    (0, Ok(Built::Block(block))) => assert!(block.stmts.is_empty()),
+                    (0, Ok(Built::Block(block))) => assert!(block.statements.is_empty()),
                     (1, Err(error)) => assert_eq!(error, budget(limits)),
                     (2, Err(error)) => assert_eq!(error, CompilerError::Cancelled),
                     _ => panic!("unexpected finish result"),

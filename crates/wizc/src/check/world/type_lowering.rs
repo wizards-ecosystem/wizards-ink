@@ -373,7 +373,8 @@ impl World {
                 meter.grow(&mut params, &mut param_capacity, 1)?;
                 params.push(ty);
             }
-            let ret = self.lower_return_type(&meter, scope, function.ret, &mut output)?;
+            let return_type =
+                self.lower_return_type(&meter, scope, function.return_type, &mut output)?;
             let uses = self.resolve_uses_with(
                 &meter,
                 module_id,
@@ -389,7 +390,7 @@ impl World {
                 bounds,
                 witnesses,
                 params,
-                ret,
+                return_type,
             })
         })?;
         Ok((signature.into_inner(), diagnostics.finish()))
@@ -443,10 +444,10 @@ impl World {
         &self,
         meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
-        ret: Option<ast::TypeId>,
+        return_type: Option<ast::TypeId>,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
-        match ret {
+        match return_type {
             Some(ty) => self.lower_signature_type(meter, scope, ty, output),
             None => tuple(meter, vector(meter)?),
         }
@@ -629,10 +630,14 @@ impl World {
                             lowering.step(meter, Step::Finish(id, start))?;
                             lowering.step(meter, Step::Enter(*inner))?;
                         }
-                        ast::TypeRefKind::Fn { params, ret, .. } => {
+                        ast::TypeRefKind::Fn {
+                            params,
+                            return_type,
+                            ..
+                        } => {
                             let start = lowering.values.len();
                             lowering.step(meter, Step::Finish(id, start))?;
-                            lowering.step(meter, ret.map_or(Step::Unit, Step::Enter))?;
+                            lowering.step(meter, return_type.map_or(Step::Unit, Step::Enter))?;
                             for param in params.iter().rev() {
                                 lowering.step(meter, Step::Enter(*param))?;
                             }
@@ -655,7 +660,7 @@ impl World {
                             nominal(meter, self.option, lowering.one(meter, inner)?, Ty::Enum)?
                         }
                         ast::TypeRefKind::Fn { uses, .. } => {
-                            let ret = lowering.values.pop().expect("function return type");
+                            let return_type = lowering.values.pop().expect("function return type");
                             let row = match uses {
                                 None => bare_row()?,
                                 Some(clause) => Row::Uses(self.lower_row_with(
@@ -665,7 +670,7 @@ impl World {
                                     output.diagnostics,
                                 )?),
                             };
-                            function(meter, lowering.tail(meter, start)?, ret, row)?
+                            function(meter, lowering.tail(meter, start)?, return_type, row)?
                         }
                         ast::TypeRefKind::Path { segments, .. } => self.lower_path_type_with(
                             meter,

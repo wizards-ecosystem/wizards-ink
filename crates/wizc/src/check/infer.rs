@@ -185,7 +185,7 @@ enum Mutability {
 struct BodyContext {
     storage: usize,
     key: ExprId,
-    ret: Ty,
+    return_type: Ty,
     escaping: bool,
     recovery: Option<Span>,
     locals: Vec<LocalInfo>,
@@ -199,7 +199,7 @@ struct BodyContext {
 impl PartialEq for BodyContext {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
-            && self.ret == other.ret
+            && self.return_type == other.return_type
             && self.escaping == other.escaping
             && self.recovery == other.recovery
             && self.locals == other.locals
@@ -545,7 +545,7 @@ impl<'input> Checker<'input> {
                             let binding = context.locals[local]
                                 .binding
                                 .expect("a scoped local has a binding");
-                            (self.tables.bindings[binding].decl, Some(local))
+                            (self.tables.bindings[binding].declaration, Some(local))
                         }
                         resources::ScopeBinding::Marked(mark) => (mark.declaration, None),
                     };
@@ -924,9 +924,9 @@ pub(in crate::check) fn check_fn_body(
     checker.derived_body = world.is_derived(fn_id);
     checker.witnesses = &info.witnesses;
     checker.params = &info.params;
-    let ret = checker.copy_ty(&info.ret)?;
-    let ret = checker.share_type(ret)?;
-    checker.push_body(info.body, ret, false)?;
+    let return_type = checker.copy_ty(&info.return_type)?;
+    let return_type = checker.share_type(return_type)?;
+    checker.push_body(info.body, return_type, false)?;
     let mut roots = Vec::new();
     reserve_vec(budget, &mut roots, &mut 0, info.params.len())?;
     for param in &info.params {
@@ -967,13 +967,13 @@ pub(in crate::check) fn check_fn_body(
             checker.pop_body()?;
         }
     }
-    if checker.names_numeric_domain(&info.ret)? {
+    if checker.names_numeric_domain(&info.return_type)? {
         // The result type is the context a returned literal takes its domain from,
         // and inference unifies against it.
-        checker.infer_expr(info.body, Some(&info.ret))?;
+        checker.infer_expr(info.body, Some(&info.return_type))?;
     } else {
         let body_ty = checker.infer_expr(info.body, None)?;
-        checker.check_body_result(info.body, &body_ty, &info.ret)?;
+        checker.check_body_result(info.body, &body_ty, &info.return_type)?;
     }
     checker.pop_body()?;
     checker.finish()

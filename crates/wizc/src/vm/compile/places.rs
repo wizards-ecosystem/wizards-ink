@@ -38,7 +38,7 @@ impl<'checked> Compiler<'checked> {
     pub(super) fn read_place(&self, expr: ExprId) -> bool {
         let (root, steps) = self.projection_steps(expr);
         matches!(
-            self.tables(self.module()).name_res.get(&root),
+            self.tables(self.module()).name_resolutions.get(&root),
             Some(NameRes::Local(_) | NameRes::Capture(_))
         ) && steps.iter().all(|step| {
             matches!(
@@ -54,7 +54,7 @@ impl<'checked> Compiler<'checked> {
     pub(super) fn binding_place(&self, expr: ExprId) -> bool {
         let (root, steps) = self.projection_steps(expr);
         matches!(
-            self.tables(self.module()).name_res.get(&root),
+            self.tables(self.module()).name_resolutions.get(&root),
             Some(NameRes::Local(_) | NameRes::Capture(_))
         ) && steps.iter().all(|step| {
             !matches!(
@@ -66,7 +66,12 @@ impl<'checked> Compiler<'checked> {
 
     pub(super) fn place_of(&mut self, expr: ExprId, next: Continuation<'checked, (Root, u32)>) {
         let (cursor, steps) = self.projection_steps(expr);
-        let root = match self.tables(self.module()).name_res.get(&cursor).copied() {
+        let root = match self
+            .tables(self.module())
+            .name_resolutions
+            .get(&cursor)
+            .copied()
+        {
             Some(NameRes::Local(slot)) => Root::Local(slot),
             Some(NameRes::Capture(index)) => self.capture_root(index),
             other => unreachable!("an assignable place roots at a binding, got {other:?}"),
@@ -110,7 +115,7 @@ impl<'checked> Compiler<'checked> {
         loop {
             match &self.ast(module).expr(cursor).kind {
                 ExprKind::Field { base, .. }
-                    if !self.tables(module).name_res.contains_key(&cursor) =>
+                    if !self.tables(module).name_resolutions.contains_key(&cursor) =>
                 {
                     steps.push(cursor);
                     cursor = *base;
@@ -136,7 +141,7 @@ impl<'checked> Compiler<'checked> {
         for step in steps.by_ref() {
             match self.ast(module).expr(step).kind {
                 ExprKind::Field { .. } => {
-                    projs.push(Proj::Field(self.tables(module).field_res[&step]))
+                    projs.push(Proj::Field(self.tables(module).field_resolutions[&step]))
                 }
                 ExprKind::Index { index, .. } => {
                     let kind = self.tables(module).index_kind[&step];

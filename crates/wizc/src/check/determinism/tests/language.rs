@@ -209,7 +209,7 @@ fn deeply_nested_borrowed_ast_keeps_helper_owner_semantics() {
         let wrapper = ExprId(asts[module_index].1.exprs.len() as u32);
         asts[module_index].1.exprs.push(ast::Expr {
             kind: ExprKind::Block(ast::Block {
-                stmts: Vec::new(),
+                statements: Vec::new(),
                 tail: Some(inside),
             }),
             span: Span::new(100_000 + depth * 2, 100_001 + depth * 2),
@@ -217,7 +217,7 @@ fn deeply_nested_borrowed_ast_keeps_helper_owner_semantics() {
         inside = wrapper;
     }
     asts[module_index].1.exprs[body.0 as usize].kind = ExprKind::Block(ast::Block {
-        stmts: Vec::new(),
+        statements: Vec::new(),
         tail: Some(inside),
     });
     let Fixture {

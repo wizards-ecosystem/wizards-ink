@@ -56,10 +56,10 @@ struct Transfer {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Node<'stmt> {
+pub(super) enum Node<'statement> {
     Expr(ExprId),
     Pat(ast::PatId),
-    Stmt(&'stmt ast::Stmt),
+    Stmt(&'statement ast::Stmt),
 }
 
 #[derive(Clone, Copy)]
@@ -108,9 +108,9 @@ impl BodyProof<'_> {
                     complete &= self.scan_expr(budget, slots, expr, value)?;
                     value.span
                 }
-                Node::Stmt(stmt) => {
-                    complete &= self.scan_stmt(budget, slots, candidates, stmt)?;
-                    stmt.span
+                Node::Stmt(statement) => {
+                    complete &= self.scan_statement(budget, slots, candidates, statement)?;
+                    statement.span
                 }
                 Node::Pat(pat) => {
                     let Some(pattern) = self.ast.pats.get(pat.0 as usize) else {
@@ -167,7 +167,7 @@ impl BodyProof<'_> {
             block_drops(budget, slots, drops)?;
         }
         budget.lookup(4)?;
-        if let Some(call) = tables.call_res.get(&expr) {
+        if let Some(call) = tables.call_resolutions.get(&expr) {
             for param in &call.inout_sources {
                 budget.lookup(8)?;
                 if let Some(drops) = tables.writeback_drops.get(&(expr, param.param)) {
@@ -178,14 +178,14 @@ impl BodyProof<'_> {
         Ok(complete)
     }
 
-    fn scan_stmt(
+    fn scan_statement(
         self,
         budget: &dyn Budget,
         slots: &mut TransferredVec<Slot>,
         candidates: &mut TransferredVec<Candidate>,
-        stmt: &ast::Stmt,
+        statement: &ast::Stmt,
     ) -> Result<bool> {
-        match stmt.kind {
+        match statement.kind {
             StmtKind::Let {
                 mutable: true,
                 target,
@@ -193,7 +193,8 @@ impl BodyProof<'_> {
             } => {
                 budget.lookup(4)?;
                 if matches!(self.ast.pats.get(target.0 as usize).map(|pat| &pat.kind), Some(ast::PatKind::Path { segments, args: None }) if segments.len() == 1)
-                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&target)
+                    && let Some(PatRes::Binding(slot)) =
+                        self.tables.pattern_resolutions.get(&target)
                     && let Some(state) = slots.as_mut_slice().get_mut(*slot as usize)
                 {
                     if state.declared {
@@ -243,7 +244,7 @@ impl BodyProof<'_> {
                     .map(|expr| &expr.kind),
                 Some(ExprKind::Name(_))
             )
-            || tables.name_res.get(&candidate.target) != Some(&NameRes::Local(slot))
+            || tables.name_resolutions.get(&candidate.target) != Some(&NameRes::Local(slot))
         {
             return Ok(None);
         }
@@ -403,7 +404,7 @@ pub(super) fn walk<'ast>(
                 continue;
             }
             match node {
-                Node::Stmt(stmt) => push_stmt_children(budget, &mut pending, stmt)?,
+                Node::Stmt(statement) => push_statement_children(budget, &mut pending, statement)?,
                 Node::Pat(pat) => push_pat_children(budget, ast, &mut pending, pat)?,
                 Node::Expr(expr) => push_expr_children(budget, ast, &mut pending, expr)?,
             }
@@ -478,12 +479,12 @@ fn strict_read(
                     budget.lookup(4)?;
                     budget.lookup(4)?;
                     if tables.storage_roots.get(&expr) == Some(&StorageRoot { body, slot }) {
-                        if tables.name_res.get(&expr) != Some(&NameRes::Local(slot))
+                        if tables.name_resolutions.get(&expr) != Some(&NameRes::Local(slot))
                             || read.replace(expr).is_some()
                         {
                             return Ok(None);
                         }
-                    } else if tables.name_res.get(&expr) == Some(&NameRes::Local(slot)) {
+                    } else if tables.name_resolutions.get(&expr) == Some(&NameRes::Local(slot)) {
                         return Ok(None);
                     }
                 }
@@ -671,12 +672,12 @@ fn collect_module(
     membership.finish().finish_in(budget, result)
 }
 
-fn push_stmt_children<'ast>(
+fn push_statement_children<'ast>(
     budget: &dyn Budget,
     pending: &mut TransferredVec<Node<'ast>>,
-    stmt: &'ast ast::Stmt,
+    statement: &'ast ast::Stmt,
 ) -> Result<()> {
-    match &stmt.kind {
+    match &statement.kind {
         StmtKind::Expr(value) => push(budget, pending, Node::Expr(*value))?,
         StmtKind::Let { value, target, .. } => {
             push(budget, pending, Node::Expr(*value))?;
@@ -686,11 +687,11 @@ fn push_stmt_children<'ast>(
             push(budget, pending, Node::Expr(*value))?;
             push(budget, pending, Node::Expr(*target))?;
         }
-        StmtKind::Assert { cond, message } => {
+        StmtKind::Assert { condition, message } => {
             if let Some(message) = message {
                 push(budget, pending, Node::Expr(*message))?;
             }
-            push(budget, pending, Node::Expr(*cond))?;
+            push(budget, pending, Node::Expr(*condition))?;
         }
         StmtKind::Loop(kind) => match kind {
             ast::LoopKind::Iter {
@@ -830,7 +831,7 @@ fn push_expr_children<'ast>(
             push(budget, pending, Node::Expr(*base))?;
         }
         ExprKind::If {
-            cond,
+            condition,
             then_branch,
             else_branch,
         } => {
@@ -838,7 +839,7 @@ fn push_expr_children<'ast>(
                 push(budget, pending, Node::Expr(*other))?;
             }
             push(budget, pending, Node::Expr(*then_branch))?;
-            push(budget, pending, Node::Expr(*cond))?;
+            push(budget, pending, Node::Expr(*condition))?;
         }
         ExprKind::Match {
             scrutinee, arms, ..
@@ -847,8 +848,8 @@ fn push_expr_children<'ast>(
             if let Some(tail) = block.tail {
                 push(budget, pending, Node::Expr(tail))?;
             }
-            for stmt in block.stmts.iter().rev() {
-                push(budget, pending, Node::Stmt(stmt))?;
+            for statement in block.statements.iter().rev() {
+                push(budget, pending, Node::Stmt(statement))?;
             }
         }
         ExprKind::MapLit(items) => {
@@ -870,7 +871,7 @@ fn by_value_call(
     args: &[ast::Arg],
 ) -> Result<bool> {
     budget.lookup(4)?;
-    let Some(call) = tables.call_res.get(&expr) else {
+    let Some(call) = tables.call_resolutions.get(&expr) else {
         return Ok(false);
     };
     if !matches!(call.target, CallTarget::Fn(_) | CallTarget::Builtin(_))

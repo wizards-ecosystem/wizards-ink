@@ -273,7 +273,7 @@ fn direct_call_and_nested_boundaries_keep_their_distinct_results() {
         &mut module,
         ExprKind::Closure {
             params: Vec::new(),
-            ret: None,
+            return_type: None,
             body: direct,
         },
     );
@@ -374,7 +374,7 @@ fn empty_and_nonplain_parameters_do_not_visit_an_unused_body() {
         },
         generics: Vec::new(),
         params: Vec::new(),
-        ret: None,
+        return_type: None,
         uses: None,
         sig_end: 0,
         body: ExprId(0),
@@ -440,7 +440,7 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
             ty: ast::TypeId(0),
             default: None,
         }],
-        ret: None,
+        return_type: None,
         uses: None,
         sig_end: 0,
         body: ExprId(0),

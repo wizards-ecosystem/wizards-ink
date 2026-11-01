@@ -155,7 +155,11 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         let (_, receiver) = self.call_ends(work.module, call);
         self.budget.lookup(4)?;
-        if self.tables(work.module).call_res.contains_key(&call) {
+        if self
+            .tables(work.module)
+            .call_resolutions
+            .contains_key(&call)
+        {
             self.apply_builtin_mutation(work.module, kind, call, receiver, actuals, &mut work.env)?;
         }
         Ok(())
@@ -170,7 +174,11 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         let (_, receiver) = self.call_ends(work.module, call);
         self.budget.lookup(4)?;
-        if self.tables(work.module).call_res.contains_key(&call) {
+        if self
+            .tables(work.module)
+            .call_resolutions
+            .contains_key(&call)
+        {
             self.apply_named_mutations(
                 work.module,
                 function,
@@ -418,7 +426,7 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.lookup(4)?;
         Ok(self
             .tables(module)
-            .call_res
+            .call_resolutions
             .get(&call)
             .and_then(|resolved| resolved.args.get(index))
             .copied())
@@ -463,7 +471,7 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.lookup(4)?;
         let target = self
             .tables(module)
-            .call_res
+            .call_resolutions
             .get(&expr)
             .map(|call| call.target);
         match target {
@@ -579,7 +587,7 @@ impl<'budget> Checker<'budget, '_> {
         env: EnvId,
     ) -> Result<ValueId, CompilerError> {
         self.budget.lookup(4)?;
-        let bound = match self.tables(module).pat_res.get(&pattern) {
+        let bound = match self.tables(module).pattern_resolutions.get(&pattern) {
             Some(PatRes::Binding(slot)) => {
                 self.workspace.env_local(self.budget, env, *slot)?.flatten()
             }
@@ -616,7 +624,7 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.lookup(4)?;
         Ok(self
             .tables(module)
-            .call_res
+            .call_resolutions
             .get(&call)
             .map_or(0, |resolved| resolved.args.len()))
     }

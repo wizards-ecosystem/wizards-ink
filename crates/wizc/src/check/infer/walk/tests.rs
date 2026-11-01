@@ -326,9 +326,9 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
         checker.push_body(root, Ty::unit(), false).unwrap();
         let ty = checker.infer_expr(root, None).unwrap();
         assert!(matches!(checker.shallow(&ty).unwrap(), Ty::Enum(..)));
-        assert_eq!(checker.tables.call_res.len(), 16_384);
+        assert_eq!(checker.tables.call_resolutions.len(), 16_384);
         checker.bind_pattern(pattern, &ty, None).unwrap();
-        assert_eq!(checker.tables.pat_res.len(), 16_385);
+        assert_eq!(checker.tables.pattern_resolutions.len(), 16_385);
         assert_eq!(checker.pat_tys.len(), 16_385);
         assert!(
             checker.tables.diagnostics.is_empty(),
@@ -382,7 +382,7 @@ fn deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order() {
         assert!(
             checker
                 .tables
-                .pat_res
+                .pattern_resolutions
                 .values()
                 .all(|value| *value == PatRes::Binding(0))
         );
@@ -480,11 +480,11 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
             )
             .unwrap();
         assert_eq!(checker.infer_expr(root, None).unwrap(), Ty::Int);
-        assert_eq!(checker.tables.call_res.len(), 12_000);
+        assert_eq!(checker.tables.call_resolutions.len(), 12_000);
         assert_eq!(
             checker
                 .tables
-                .call_res
+                .call_resolutions
                 .values()
                 .filter(|call| call.target == CallTarget::Fn(target))
                 .count(),
@@ -493,7 +493,7 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
         assert_eq!(
             checker
                 .tables
-                .call_res
+                .call_resolutions
                 .values()
                 .filter(|call| call.target == CallTarget::Value)
                 .count(),
@@ -533,7 +533,7 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
     let ExprKind::Block(block) = &ast.expr(info.body).kind else {
         panic!("main block")
     };
-    let ast::StmtKind::Let { value, .. } = block.stmts[2].kind else {
+    let ast::StmtKind::Let { value, .. } = block.statements[2].kind else {
         panic!("call binding")
     };
     let ExprKind::MethodCall { base, args, .. } = &ast.expr(value).kind else {
@@ -576,9 +576,9 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
             .unwrap();
             checker.push_body(info.body, Ty::unit(), false).unwrap();
             checker.push_scope(ast.expr(info.body).span).unwrap();
-            for stmt in &block.stmts[..2] {
+            for statement in &block.statements[..2] {
                 Walk::run(&mut checker, |walk| {
-                    walk.statement(stmt.clone()).unwrap();
+                    walk.statement(statement.clone()).unwrap();
                     Ok(())
                 })
                 .unwrap();

@@ -38,7 +38,7 @@ pub(in crate::check::world) struct InterfaceUpdate {
 
 pub(in crate::check::world) struct RequirementSignature {
     pub(in crate::check::world) params: Vec<ParamSig>,
-    pub(in crate::check::world) ret: Ty,
+    pub(in crate::check::world) return_type: Ty,
     pub(in crate::check::world) declared_effects: EffectSet,
     pub(in crate::check::world) effect_params: Vec<u32>,
 }
@@ -873,7 +873,7 @@ impl World {
                 ),
             )?;
         }
-        let ret = self.lower_return_type(meter, scope, written.ret, output)?;
+        let return_type = self.lower_return_type(meter, scope, written.return_type, output)?;
         let declared_effects = self.resolve_uses_with(
             meter,
             scope.module_id,
@@ -884,7 +884,7 @@ impl World {
         bootstrap::materialize::record(meter, || {
             Ok(RequirementSignature {
                 params,
-                ret,
+                return_type,
                 declared_effects,
                 effect_params,
             })

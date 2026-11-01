@@ -149,7 +149,7 @@ fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope(
     let block = append_expr(
         &mut ast,
         ExprKind::Block(ast::Block {
-            stmts: vec![ast::Stmt {
+            statements: vec![ast::Stmt {
                 kind: ast::StmtKind::Let {
                     mutable: false,
                     target: local_pat,
@@ -168,14 +168,14 @@ fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope(
                 pattern: parameter_pat,
                 ty: None,
             }],
-            ret: None,
+            return_type: None,
             body: read,
         },
     );
     let iteration = append_expr(
         &mut ast,
         ExprKind::Block(ast::Block {
-            stmts: vec![ast::Stmt {
+            statements: vec![ast::Stmt {
                 kind: ast::StmtKind::Loop(ast::LoopKind::Iter {
                     inout: false,
                     pat: iterator_pat,
@@ -290,7 +290,7 @@ fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
             root = append_expr(
                 &mut ast,
                 ExprKind::Block(ast::Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(root),
                 }),
             );

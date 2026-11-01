@@ -43,7 +43,7 @@ struct FunctionSignatureUpdate {
     id: FnId,
     witnesses: Vec<BoundWitness>,
     params: Vec<ParamSig>,
-    ret: Ty,
+    return_type: Ty,
     declared_effects: EffectSet,
     effect_params: Vec<u32>,
 }
@@ -298,7 +298,7 @@ impl World {
             let info = &mut self.interfaces[update.id.0 as usize];
             for (requirement, signature) in info.requirements.iter_mut().zip(update.requirements) {
                 requirement.params = signature.params;
-                requirement.ret = signature.ret;
+                requirement.return_type = signature.return_type;
                 requirement.declared_effects = signature.declared_effects;
                 requirement.effect_params = signature.effect_params;
             }
@@ -315,7 +315,7 @@ impl World {
             let info = &mut self.fns[update.id.0 as usize];
             info.witnesses = update.witnesses;
             info.params = update.params;
-            info.ret = update.ret;
+            info.return_type = update.return_type;
             info.declared_effects = update.declared_effects;
             info.effect_params = update.effect_params;
         }
@@ -551,7 +551,7 @@ impl World {
             None => own,
         };
         let params = self.function_params(meter, scope, def, output)?;
-        let ret = self.lower_return_type(meter, scope, def.ret, output)?;
+        let return_type = self.lower_return_type(meter, scope, def.return_type, output)?;
         let declared_effects =
             self.resolve_uses_with(meter, module_id, def.uses.as_ref(), output.diagnostics)?;
         let effect_params = forwarded_effect_params(meter, &params)?;
@@ -560,7 +560,7 @@ impl World {
                 id,
                 witnesses,
                 params,
-                ret,
+                return_type,
                 declared_effects,
                 effect_params,
             })
@@ -678,7 +678,7 @@ impl World {
                 witness.prepare_drop(meter)?;
             }
             prepare_param_vector_drop(&info.params, meter)?;
-            prepare_ty_drop(&info.ret, meter)?;
+            prepare_ty_drop(&info.return_type, meter)?;
             info.declared_effects.prepare_drop(meter)?;
             meter.work(1)?;
             meter.work(info.effect_params.len())?;
@@ -686,7 +686,7 @@ impl World {
         for update in &drafts.interfaces {
             for requirement in &self.interface_info(update.id).requirements {
                 prepare_param_vector_drop(&requirement.params, meter)?;
-                prepare_ty_drop(&requirement.ret, meter)?;
+                prepare_ty_drop(&requirement.return_type, meter)?;
                 requirement.declared_effects.prepare_drop(meter)?;
                 meter.work(1)?;
                 meter.work(requirement.effect_params.len())?;

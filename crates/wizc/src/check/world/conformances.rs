@@ -62,7 +62,7 @@ pub struct RequirementInfo {
     pub name_span: Span,
     pub docs: String,
     pub params: Vec<ParamSig>,
-    pub ret: Ty,
+    pub return_type: Ty,
     /// The ceiling every implementation's inferred authority stays under.
     pub declared_effects: EffectSet,
     pub uses_span: Option<Span>,
@@ -77,7 +77,7 @@ impl RequirementInfo {
         for param in &self.params {
             param.prepare_drop(meter)?;
         }
-        prepare_ty_drop(&self.ret, meter)?;
+        prepare_ty_drop(&self.return_type, meter)?;
         self.declared_effects.prepare_drop(meter)?;
         meter.work(1)?;
         meter.work(self.effect_params.len())
@@ -347,10 +347,10 @@ impl World {
                 // A bare function parameter forwards whatever it is passed, so it accepts any row.
                 let agrees = match (&expected, &given.ty) {
                     (
-                        Ty::Fn(wanted_params, wanted_ret, _),
-                        Ty::Fn(given_params, given_ret, Row::Forwarded),
+                        Ty::Fn(wanted_params, wanted_return_type, _),
+                        Ty::Fn(given_params, given_return_type, Row::Forwarded),
                     ) if wanted_params.len() == given_params.len() => {
-                        let mut agrees = wanted_ret.agrees_for(given_ret, meter)?;
+                        let mut agrees = wanted_return_type.agrees_for(given_return_type, meter)?;
                         for (wanted, given) in wanted_params.iter().zip(given_params) {
                             agrees = agrees && wanted.agrees_for(given, meter)?;
                         }
@@ -367,8 +367,10 @@ impl World {
                     return Ok(Some(Mismatch::Escapes(index)));
                 }
             }
-            let expected = requirement.ret.instantiate_for(meter, &substitution)?;
-            if !expected.agrees_for(&implementation.ret, meter)? {
+            let expected = requirement
+                .return_type
+                .instantiate_for(meter, &substitution)?;
+            if !expected.agrees_for(&implementation.return_type, meter)? {
                 return Ok(Some(Mismatch::Result(expected)));
             }
             prepare_ty_drop(&expected, meter)?;
@@ -946,7 +948,7 @@ impl World {
             }
             Mismatch::Result(expected) => {
                 let wanted = meter.type_text(&expected, &names)?;
-                let given = meter.type_text(&function.ret, &names)?;
+                let given = meter.type_text(&function.return_type, &names)?;
                 report(format_args!(
                     "`{name}` does not match `{owner}.{name}`: it returns `{given}`, and the requirement, read for this conformance, returns `{wanted}`"
                 ))?;

@@ -76,8 +76,8 @@ impl Stmt {
                 sink.push(function.body)?;
             }
             T::Expr(expr) | T::Let { value: expr, .. } => sink.push(*expr)?,
-            T::Assert { cond, message } => {
-                sink.push(*cond)?;
+            T::Assert { condition, message } => {
+                sink.push(*condition)?;
                 if let Some(message) = message {
                     sink.push(*message)?;
                 }
@@ -188,11 +188,11 @@ impl Module {
                 sink.push(*rhs)?;
             }
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
             } => {
-                sink.push(*cond)?;
+                sink.push(*condition)?;
                 sink.push(*then_branch)?;
                 if let Some(branch) = else_branch {
                     sink.push(*branch)?;
@@ -211,7 +211,7 @@ impl Module {
                 }
             }
             ExprKind::Block(block) => {
-                for statement in &block.stmts {
+                for statement in &block.statements {
                     statement.children(sink)?;
                 }
                 if let Some(tail) = block.tail {

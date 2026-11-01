@@ -319,15 +319,15 @@ fn assemble(
     }
     fields!(
         maps(
-            name_res,
+            name_resolutions,
             marked_names,
             storage_roots,
-            call_res,
+            call_resolutions,
             call_type_args,
             dictionaries,
-            field_res,
+            field_resolutions,
             index_kind,
-            pat_res,
+            pattern_resolutions,
             iter_slots,
             bodies,
             closures,

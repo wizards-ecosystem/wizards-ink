@@ -18,7 +18,7 @@ fn defaults_and_named_arguments_keep_source_acquisition_order() {
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let tables = &checked.module_tables()[0];
     let (expr, target) = tables
-        .call_res
+        .call_resolutions
         .iter()
         .find_map(|(&expr, call)| {
             let CallTarget::Fn(id) = call.target else {

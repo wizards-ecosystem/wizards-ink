@@ -160,8 +160,13 @@ fn admitted_map(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
 fn admitted_function(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
     let meter = Controlled(budget);
     let params = vector(&meter)?;
-    let ret = leaf(&meter, || Ty::Bool)?;
-    function(&meter, params, ret, crate::check::types::Row::free())
+    let return_type = leaf(&meter, || Ty::Bool)?;
+    function(
+        &meter,
+        params,
+        return_type,
+        crate::check::types::Row::free(),
+    )
 }
 
 fn map_signature_check(control: &CompilerControl) -> Vec<SignatureTypeCheck> {
@@ -372,7 +377,7 @@ fn builtin_selection_bills_row_and_comparison_separately() {
             name: "x",
             generics: 0,
             params: Vec::new(),
-            ret: Ty::Int,
+            return_type: Ty::Int,
             first_inout: false,
             first_read: false,
             kind: Builtin::Sqrt,
@@ -381,7 +386,7 @@ fn builtin_selection_bills_row_and_comparison_separately() {
             name: "x",
             generics: 0,
             params: Vec::new(),
-            ret: Ty::Int,
+            return_type: Ty::Int,
             first_inout: false,
             first_read: false,
             kind: Builtin::EnvArgs,
@@ -425,7 +430,7 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
         assert_eq!(left.name, right.name);
         assert_eq!(left.generics, right.generics);
         assert_eq!(left.params, right.params);
-        assert_eq!(left.ret, right.ret);
+        assert_eq!(left.return_type, right.return_type);
         assert_eq!(left.kind, right.kind);
         assert_eq!(left.first_inout, right.first_inout);
     }

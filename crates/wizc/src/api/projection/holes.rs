@@ -172,7 +172,7 @@ impl Projection<'_, '_> {
                 let mut found = None;
                 for binding in &self.session.checked.module_tables[module].bindings {
                     meter.work(1)?;
-                    if binding.decl == at.span {
+                    if binding.declaration == at.span {
                         found = Some(copy_owned_ty(meter, &binding.ty)?);
                         break;
                     }
@@ -186,7 +186,7 @@ impl Projection<'_, '_> {
                     if text_eq(meter, &function.name, &symbol.name)? {
                         found = Some(self.function_ty(
                             function.params.iter().map(|parameter| &parameter.ty),
-                            &function.ret,
+                            &function.return_type,
                             Row::Uses(world.declared_row_in(meter, &function.declared_effects)?),
                         )?);
                         break;
@@ -246,7 +246,7 @@ impl Projection<'_, '_> {
     fn function_ty<'params>(
         &self,
         params: impl IntoIterator<Item = &'params Ty>,
-        ret: &Ty,
+        return_type: &Ty,
         row: Row,
     ) -> Result<Ty, CompilerError> {
         let meter = self.meter();
@@ -257,10 +257,10 @@ impl Projection<'_, '_> {
             let parameter = copy_owned_ty(meter, parameter)?;
             push_prepaid(meter, &mut copied, &mut capacity, parameter)?;
         }
-        let ret = copy_owned_ty(meter, ret)?;
-        let ret = self.boxed_ty(ret)?;
+        let return_type = copy_owned_ty(meter, return_type)?;
+        let return_type = self.boxed_ty(return_type)?;
         admit_ty_vector_owner(meter, &copied)?;
         meter.poll()?;
-        Ok(Ty::Fn(copied, ret, row))
+        Ok(Ty::Fn(copied, return_type, row))
     }
 }

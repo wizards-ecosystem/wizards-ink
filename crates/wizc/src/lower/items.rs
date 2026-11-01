@@ -106,11 +106,11 @@ impl Lowerer<'_, '_, '_> {
     pub(super) fn signature_end(
         &self,
         node: NodeId,
-        ret: Option<NodeId>,
+        return_type: Option<NodeId>,
         name: &Name,
     ) -> Result<u32, CompilerError> {
-        if let Some(ret) = ret {
-            return Ok(self.span(ret)?.end);
+        if let Some(return_type) = return_type {
+            return Ok(self.span(return_type)?.end);
         }
         Ok(match self.node_of(node, N::ParamList)? {
             Some(params) => self.span(params)?.end,
@@ -235,10 +235,10 @@ impl Lowerer<'_, '_, '_> {
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
         let params = self.params_of(node)?;
-        let ret_node = self.type_child(node)?;
-        let ret = ret_node.map(|node| self.lower_type(node)).transpose()?;
+        let return_node = self.type_child(node)?;
+        let return_type = return_node.map(|node| self.lower_type(node)).transpose()?;
         let uses = self.uses_of(node)?;
-        let sig_end = self.signature_end(node, ret_node, &name)?;
+        let sig_end = self.signature_end(node, return_node, &name)?;
         let body = self.lower_expr_opt(self.node_of(node, N::Block)?, self.span(node)?)?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
@@ -249,7 +249,7 @@ impl Lowerer<'_, '_, '_> {
             name,
             generics,
             params,
-            ret,
+            return_type,
             uses,
             sig_end,
             body,
@@ -530,7 +530,7 @@ impl Lowerer<'_, '_, '_> {
         let generics = self.generics(node)?;
         let params = self.params_of(node)?;
         // A body the parser refused is an error tree, not a return type.
-        let ret = if self.has(node, T::Arrow)? {
+        let return_type = if self.has(node, T::Arrow)? {
             self.type_child(node)?
                 .map(|node| self.lower_type(node))
                 .transpose()?
@@ -546,7 +546,7 @@ impl Lowerer<'_, '_, '_> {
             name,
             generics,
             params,
-            ret,
+            return_type,
             uses,
             span,
         })

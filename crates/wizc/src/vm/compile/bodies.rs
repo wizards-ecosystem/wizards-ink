@@ -256,7 +256,7 @@ impl Compiler<'_> {
         let info = self.checked.world.fn_info(fn_id);
         let (module, body, span) = (info.module, info.body, info.span);
         let params = info.params.len() as u32;
-        let result_scalar = scalar_type(&info.ret);
+        let result_scalar = scalar_type(&info.return_type);
         let copy_variant = copy.then_some(fn_id);
         let bounds = match copy_variant {
             Some(function) => self

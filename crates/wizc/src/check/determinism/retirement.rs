@@ -190,7 +190,7 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.lookup(4)?;
         let Some(CallTarget::Builtin(id)) = self
             .tables(module)
-            .call_res
+            .call_resolutions
             .get(&call)
             .map(|resolved| resolved.target)
         else {
@@ -210,17 +210,17 @@ impl<'budget> Checker<'budget, '_> {
     fn binds_every_some(&self, module: ModuleId, pat: PatId) -> Result<bool, CompilerError> {
         self.budget.lookup(4)?;
         let Some(PatRes::Variant {
-            enm,
+            enumeration,
             variant,
             fields,
-        }) = self.tables(module).pat_res.get(&pat)
+        }) = self.tables(module).pattern_resolutions.get(&pat)
         else {
             return Ok(false);
         };
         let Projection::Variant(some) = self.option_variant("Some")? else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
-        if *enm != self.world.option || *variant != some {
+        if *enumeration != self.world.option || *variant != some {
             return Ok(false);
         }
         let [(_, inner)] = fields.as_slice() else {
@@ -231,7 +231,7 @@ impl<'budget> Checker<'budget, '_> {
         }
         self.budget.lookup(4)?;
         Ok(matches!(
-            self.tables(module).pat_res.get(inner),
+            self.tables(module).pattern_resolutions.get(inner),
             Some(PatRes::Binding(_))
         ))
     }
@@ -277,9 +277,9 @@ impl<'budget> Checker<'budget, '_> {
                 let ExprKind::Block(content) = &self.ast(module).expr(block).kind else {
                     return Ok(false);
                 };
-                let item = match content.stmts.get(index) {
+                let item = match content.statements.get(index) {
                     Some(statement) => Some(Item::Stmt(statement)),
-                    None if index == content.stmts.len() => content.tail.map(Item::Tail),
+                    None if index == content.statements.len() => content.tail.map(Item::Tail),
                     None => None,
                 };
                 let Some(item) = item else {
@@ -321,7 +321,7 @@ impl<'budget> Checker<'budget, '_> {
         };
         matches!(
             &self.ast(module).expr(*body).kind,
-            ExprKind::Block(block) if block.stmts.is_empty() && block.tail == Some(target)
+            ExprKind::Block(block) if block.statements.is_empty() && block.tail == Some(target)
         )
     }
 

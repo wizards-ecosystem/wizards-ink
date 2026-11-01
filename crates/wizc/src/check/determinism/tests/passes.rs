@@ -156,7 +156,7 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
             let ExprKind::Block(block) = &expr.kind else {
                 continue;
             };
-            for statement in &block.stmts {
+            for statement in &block.statements {
                 let ast::StmtKind::Loop(ast::LoopKind::Iter {
                     inout: false,
                     iterable,

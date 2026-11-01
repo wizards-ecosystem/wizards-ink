@@ -12,7 +12,7 @@ fn table_retirement_counts_owned_payloads_without_scanning_text() {
     tables.bindings.push(Binding {
         name: "ordinary name".into(),
         ty: Ty::Int,
-        decl: Span::new(0, 1),
+        declaration: Span::new(0, 1),
         visible_from: 0,
         over: Span::new(0, 1),
         assignable: false,

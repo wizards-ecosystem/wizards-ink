@@ -363,7 +363,7 @@ fn portable_signature(
         };
         parameters.push(parameter);
     }
-    let Some(result) = portable_value_type(&info.ret) else {
+    let Some(result) = portable_value_type(&info.return_type) else {
         return unsupported_signature(source);
     };
     Ok(PortableSignature { parameters, result })

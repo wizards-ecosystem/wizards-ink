@@ -300,9 +300,11 @@ impl Machine<'_, '_> {
         let mut current = expr;
         let root = loop {
             match self.interp.ast(module).expr(current).kind.clone() {
-                ast::ExprKind::Name(_) => break self.interp.tables(module).name_res[&current],
+                ast::ExprKind::Name(_) => {
+                    break self.interp.tables(module).name_resolutions[&current];
+                }
                 ast::ExprKind::Field { base, .. } => {
-                    fields.push(self.interp.tables(module).field_res[&current]);
+                    fields.push(self.interp.tables(module).field_resolutions[&current]);
                     current = base;
                 }
                 _ => return None,
@@ -359,7 +361,9 @@ impl Machine<'_, '_> {
             Err(signal) => return Action::Signal(*signal),
         };
         let module = self.module();
-        let Some(PatRes::Binding(binder)) = self.interp.tables(module).pat_res.get(&pat) else {
+        let Some(PatRes::Binding(binder)) =
+            self.interp.tables(module).pattern_resolutions.get(&pat)
+        else {
             unreachable!("a mutating iteration binder survived checking without one slot")
         };
         self.next_loop(LoopState::InoutItems {
@@ -375,14 +379,14 @@ impl Machine<'_, '_> {
 
 impl Machine<'_, '_> {
     pub(super) fn next_block(&mut self, block: ast::Block, next: usize, span: Span) -> Action {
-        if next < block.stmts.len() {
-            let statement = block.stmts[next].clone();
+        if next < block.statements.len() {
+            let statement = block.statements[next].clone();
             self.conts.push(Cont::Block {
                 block,
                 next: next + 1,
                 span,
             });
-            return self.start_stmt(statement);
+            return self.start_statement(statement);
         }
         match block.tail {
             Some(tail) => {
@@ -476,10 +480,10 @@ impl Machine<'_, '_> {
                 self.conts.push(Cont::LoopBody(state));
                 self.scoped_expr(body)
             }
-            LoopState::While { cond, .. } => {
-                let cond = *cond;
+            LoopState::While { condition, .. } => {
+                let condition = *condition;
                 self.conts.push(Cont::WhileCond(state));
-                Action::Eval(cond)
+                Action::Eval(condition)
             }
             LoopState::Infinite { body } => {
                 let body = *body;
@@ -497,7 +501,7 @@ impl Machine<'_, '_> {
         let root = loop {
             match self.interp.ast(module).expr(current).kind.clone() {
                 ast::ExprKind::Name(_) => {
-                    break self.interp.tables(module).name_res[&current];
+                    break self.interp.tables(module).name_resolutions[&current];
                 }
                 ast::ExprKind::Field { base, .. } | ast::ExprKind::Index { base, .. } => {
                     chain.push(current);
@@ -512,7 +516,7 @@ impl Machine<'_, '_> {
             .map(
                 |step| match self.interp.ast(module).expr(step).kind.clone() {
                     ast::ExprKind::Field { .. } => {
-                        PlaceStep::Field(self.interp.tables(module).field_res[&step])
+                        PlaceStep::Field(self.interp.tables(module).field_resolutions[&step])
                     }
                     ast::ExprKind::Index { index, .. } => {
                         PlaceStep::Index(self.interp.tables(module).index_kind[&step], index)
@@ -571,7 +575,7 @@ impl Machine<'_, '_> {
         self.interp.place_take(frame, place)
     }
 
-    fn start_stmt(&mut self, statement: ast::Stmt) -> Action {
+    fn start_statement(&mut self, statement: ast::Stmt) -> Action {
         let module = self.module();
         match statement.kind {
             ast::StmtKind::RejectedFunction(_) => {
@@ -631,14 +635,13 @@ impl Machine<'_, '_> {
                     });
                     Action::Eval(iterable)
                 }
-                ast::LoopKind::While {
-                    condition: cond,
-                    body,
-                } => self.next_loop(LoopState::While { cond, body }),
+                ast::LoopKind::While { condition, body } => {
+                    self.next_loop(LoopState::While { condition, body })
+                }
                 ast::LoopKind::Infinite { body } => self.next_loop(LoopState::Infinite { body }),
             },
-            ast::StmtKind::Assert { cond, message } => {
-                let compared = match &self.interp.ast(module).expr(cond).kind {
+            ast::StmtKind::Assert { condition, message } => {
+                let compared = match &self.interp.ast(module).expr(condition).kind {
                     ast::ExprKind::Binary { op, lhs, rhs }
                         if message.is_none() && op.is_comparison() =>
                     {
@@ -660,7 +663,7 @@ impl Machine<'_, '_> {
                         module,
                         span: statement.span,
                     });
-                    Action::Eval(cond)
+                    Action::Eval(condition)
                 }
             }
         }

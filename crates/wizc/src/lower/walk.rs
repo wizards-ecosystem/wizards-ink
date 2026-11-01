@@ -381,7 +381,7 @@ impl Lowerer<'_, '_, '_> {
                     inputs.add_at(Role::Stmt { cut_short }, Some(child), self.span(child)?)?;
                 }
             }
-            Role::Stmt { .. } => return self.stmt_dependencies(node),
+            Role::Stmt { .. } => return self.statement_dependencies(node),
             Role::Args => {
                 inputs.add_each(Role::Arg, self.nodes(node, |kind| kind == N::Arg)?)?;
             }
@@ -529,7 +529,7 @@ impl Lowerer<'_, '_, '_> {
         Ok(inputs.values)
     }
 
-    fn stmt_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
+    fn statement_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
         let mut inputs = Dependencies::new(self.meter, self.span(node)?);
         match self.kind(node)? {
             N::LetStmt => {

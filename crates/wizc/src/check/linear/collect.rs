@@ -320,10 +320,10 @@ fn schedule_children(
             }
         }
         ExprKind::If {
-            cond,
+            condition,
             then_branch,
             else_branch,
-        } => schedule_if(budget, *cond, *then_branch, *else_branch, pending)?,
+        } => schedule_if(budget, *condition, *then_branch, *else_branch, pending)?,
         ExprKind::Match {
             scrutinee, arms, ..
         } => {
@@ -375,7 +375,7 @@ fn schedule_body(
 
 fn schedule_if(
     budget: &dyn Budget,
-    cond: ExprId,
+    condition: ExprId,
     then_branch: ExprId,
     else_branch: Option<ExprId>,
     pending: &mut Pending<ExprId>,
@@ -384,7 +384,7 @@ fn schedule_if(
         pending.push(budget, || branch)?;
     }
     pending.push(budget, || then_branch)?;
-    pending.push(budget, || cond)?;
+    pending.push(budget, || condition)?;
     Ok(())
 }
 
@@ -396,7 +396,7 @@ fn schedule_block(
     if let Some(tail) = block.tail {
         pending.push(budget, || tail)?;
     }
-    for statement in block.stmts.iter().rev() {
+    for statement in block.statements.iter().rev() {
         budget.work(1)?;
         schedule_statement(budget, statement, pending)?;
     }
@@ -424,11 +424,11 @@ fn schedule_statement(
             }
             ast::LoopKind::Infinite { body } => pending.push(budget, || *body)?,
         },
-        StmtKind::Assert { cond, message } => {
+        StmtKind::Assert { condition, message } => {
             if let Some(message) = message {
                 pending.push(budget, || *message)?;
             }
-            pending.push(budget, || *cond)?;
+            pending.push(budget, || *condition)?;
         }
     }
     Ok(())

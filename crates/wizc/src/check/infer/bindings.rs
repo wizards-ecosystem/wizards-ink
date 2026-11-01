@@ -24,7 +24,7 @@ pub(super) type LocalLookup = (NameRes, Ty, bool, bool);
 struct BindingSpec<'name> {
     name: &'name str,
     ty: BindingTy<'name>,
-    decl: Span,
+    declaration: Span,
     visible_from: u32,
     over: Span,
     assignable: bool,
@@ -52,7 +52,11 @@ enum BindingTy<'ty> {
 }
 
 impl Checker<'_> {
-    pub(super) fn insert_name_res(&mut self, expr: ExprId, value: NameRes) -> CheckResult<()> {
+    pub(super) fn insert_name_resolution(
+        &mut self,
+        expr: ExprId,
+        value: NameRes,
+    ) -> CheckResult<()> {
         if let Some(boundary) = self.recovery_boundary() {
             if let NameRes::Local(slot) = value
                 && let Some(binding) = self.body().locals[slot as usize].binding
@@ -60,7 +64,7 @@ impl Checker<'_> {
                 self.insert_marked_name(
                     expr,
                     MarkedName {
-                        declaration: self.tables.bindings[binding].decl,
+                        declaration: self.tables.bindings[binding].declaration,
                         boundary,
                     },
                 )?;
@@ -69,12 +73,12 @@ impl Checker<'_> {
         }
         let storage = self.storage_root(value)?;
         self.tables.insert_in(
-            |tables| &mut tables.name_res,
+            |tables| &mut tables.name_resolutions,
             expr,
             value,
             self.budget,
             &mut self.resources.tables,
-            &self.table_storage.name_res,
+            &self.table_storage.name_resolutions,
         )?;
         match storage {
             Some(root) => self.tables.insert_in(
@@ -200,10 +204,10 @@ impl Checker<'_> {
         &mut self,
         body: ExprId,
         body_ty: &Ty,
-        ret: &Ty,
+        return_type: &Ty,
     ) -> CheckResult<()> {
         self.budget.work(1)?;
-        if ret.is_unit() {
+        if return_type.is_unit() {
             let tail = match &self.ast.expr(body).kind {
                 ExprKind::Block(block) => block.tail,
                 _ => None,
@@ -219,7 +223,7 @@ impl Checker<'_> {
             self.flow_into(
                 body,
                 body_ty,
-                ret,
+                return_type,
                 self.ast.expr(body).span,
                 "this function's body",
             )
@@ -322,28 +326,33 @@ impl Checker<'_> {
         finish(self.budget, mismatch, result)
     }
 
-    pub(super) fn push_body(&mut self, key: ExprId, ret: Ty, escaping: bool) -> CheckResult<()> {
-        self.push_body_mode(key, ret, escaping, self.recovery_boundary())
+    pub(super) fn push_body(
+        &mut self,
+        key: ExprId,
+        return_type: Ty,
+        escaping: bool,
+    ) -> CheckResult<()> {
+        self.push_body_mode(key, return_type, escaping, self.recovery_boundary())
     }
 
     pub(super) fn push_body_mode(
         &mut self,
         key: ExprId,
-        ret: Ty,
+        return_type: Ty,
         escaping: bool,
         recovery: Option<Span>,
     ) -> CheckResult<()> {
         let span = self.ast.expr(key).span;
         let storage = match self.resources.body(self.budget) {
             Ok(storage) => storage,
-            Err(error) => return finish(self.budget, ret, Err(error)),
+            Err(error) => return finish(self.budget, return_type, Err(error)),
         };
         if let Err(error) = self.budget.nodes(1) {
-            return finish(self.budget, ret, Err(error));
+            return finish(self.budget, return_type, Err(error));
         }
         let mut scopes = match RetirementPermit::new(self.budget, 1) {
             Ok(permit) => permit.create(Vec::new),
-            Err(error) => return finish(self.budget, ret, Err(error)),
+            Err(error) => return finish(self.budget, return_type, Err(error)),
         };
         if let Err(error) = reserve_vec(
             self.budget,
@@ -351,11 +360,11 @@ impl Checker<'_> {
             &mut self.resources.body[storage].scopes,
             1,
         ) {
-            return reject_body_shell(self.budget, scopes, ret, error);
+            return reject_body_shell(self.budget, scopes, return_type, error);
         }
         let scope_span = match self.prepare_scope_span() {
             Ok(index) => index,
-            Err(error) => return reject_body_shell(self.budget, scopes, ret, error),
+            Err(error) => return reject_body_shell(self.budget, scopes, return_type, error),
         };
         let prepared = match self.bodies.prepare_push_in(
             |bodies| bodies,
@@ -365,25 +374,25 @@ impl Checker<'_> {
         ) {
             Ok(prepared) => prepared,
             Err(error) => {
-                return reject_body_shell(self.budget, scopes, ret, error);
+                return reject_body_shell(self.budget, scopes, return_type, error);
             }
         };
         let producer = match prepared.producer() {
             Ok(producer) => producer,
             Err(error) => {
-                return reject_body_shell(self.budget, scopes, ret, error);
+                return reject_body_shell(self.budget, scopes, return_type, error);
             }
         };
         let scope = match self.resources.scope(self.budget) {
             Ok(scope) => scope,
-            Err(error) => return reject_body_shell(self.budget, scopes, ret, error),
+            Err(error) => return reject_body_shell(self.budget, scopes, return_type, error),
         };
         producer.publish_with_transferred(scope, |scope| {
             scopes.as_mut().push(scope);
             BodyContext {
                 storage,
                 key,
-                ret,
+                return_type,
                 escaping,
                 recovery,
                 locals: Vec::new(),
@@ -412,7 +421,7 @@ impl Checker<'_> {
             && matches!(self.ast.expr(current.key).kind, ExprKind::Closure { .. });
         let mut retired = 2;
         for value in [
-            &current.ret as &dyn Retirement,
+            &current.return_type as &dyn Retirement,
             &current.locals,
             &current.scopes,
             &current.captures,
@@ -561,7 +570,7 @@ impl Checker<'_> {
         let binding = self.push_binding(BindingSpec {
             name,
             ty: BindingTy::Copy(&ty),
-            decl: span,
+            declaration: span,
             visible_from: self.visible_from.unwrap_or(span.start),
             over: *self.scope_spans.last().expect("scope"),
             assignable,
@@ -614,7 +623,7 @@ impl Checker<'_> {
         let binding = self.push_binding(BindingSpec {
             name,
             ty: BindingTy::Transfer(local_ty),
-            decl: span,
+            declaration: span,
             visible_from: self.visible_from.unwrap_or(span.start),
             over: *self.scope_spans.last().expect("scope"),
             assignable: self.body().locals[slot as usize].assignable,
@@ -897,7 +906,7 @@ impl Checker<'_> {
                 self.budget,
                 Severity::Warning,
                 "unused-binding",
-                binding.decl,
+                binding.declaration,
                 format_args!(
                     "`{}` is never used: write `_` if that is deliberate",
                     binding.name
@@ -939,7 +948,7 @@ impl Checker<'_> {
                         BindingTy::Copy(ty) => ty.copy_in(budget)?,
                         BindingTy::Transfer(ty) => ty,
                     },
-                    decl: binding.decl,
+                    declaration: binding.declaration,
                     visible_from: binding.visible_from,
                     over: binding.over,
                     assignable: binding.assignable,
@@ -993,9 +1002,9 @@ impl Checker<'_> {
 fn reject_body_shell(
     budget: &dyn Budget,
     scopes: Prepaid<Vec<ScopeBindings>>,
-    ret: Ty,
+    return_type: Ty,
     error: CompilerError,
 ) -> CheckResult<()> {
     let result = finish(budget, scopes.into_inner(), Err(error));
-    finish(budget, ret, result)
+    finish(budget, return_type, result)
 }

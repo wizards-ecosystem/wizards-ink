@@ -64,7 +64,7 @@ impl Walk<'_> {
         if let Some(tail) = block.tail {
             pending.push(|| Step::Expr(tail, boundary))?;
         }
-        for statement in block.stmts.iter().rev() {
+        for statement in block.statements.iter().rev() {
             self.budget.work(1)?;
             match &statement.kind {
                 StmtKind::RejectedFunction(_) => {}
@@ -96,11 +96,11 @@ impl Walk<'_> {
                         pending.push(|| Step::Expr(*body, boundary))?
                     }
                 },
-                StmtKind::Assert { cond, message } => {
+                StmtKind::Assert { condition, message } => {
                     if let Some(message) = message {
                         pending.push(|| Step::Expr(*message, boundary))?;
                     }
-                    pending.push(|| Step::Expr(*cond, boundary))?;
+                    pending.push(|| Step::Expr(*condition, boundary))?;
                 }
             }
         }
@@ -189,7 +189,7 @@ impl Walk<'_> {
                 }
             }
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
             } => {
@@ -197,7 +197,7 @@ impl Walk<'_> {
                     pending.push(|| Step::Expr(*other, boundary))?;
                 }
                 pending.push(|| Step::Expr(*then_branch, boundary))?;
-                pending.push(|| Step::Expr(*cond, boundary))?;
+                pending.push(|| Step::Expr(*condition, boundary))?;
             }
             ExprKind::Match {
                 scrutinee, arms, ..

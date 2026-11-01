@@ -155,7 +155,7 @@ impl Arena<'_> {
                     && self.name(&item.name)?
                     && self.generics(&item.generics)?
                     && self.params(&item.params)?
-                    && self.optional_type(item.ret)?
+                    && self.optional_type(item.return_type)?
                     && self.uses(item.uses.as_ref())?
                     && self.expr(item.body)?
                     && self.span(Span::new(item.sig_end, item.sig_end))?
@@ -192,7 +192,7 @@ impl Arena<'_> {
                         || !self.name(&requirement.name)?
                         || !self.generics(&requirement.generics)?
                         || !self.params(&requirement.params)?
-                        || !self.optional_type(requirement.ret)?
+                        || !self.optional_type(requirement.return_type)?
                         || !self.uses(requirement.uses.as_ref())?
                     {
                         return Ok(false);
@@ -289,7 +289,11 @@ impl Arena<'_> {
                 }
                 true
             }
-            ExprKind::Closure { params, ret, .. } => {
+            ExprKind::Closure {
+                params,
+                return_type,
+                ..
+            } => {
                 for param in params {
                     if !self.pattern_before(pattern_bounds, param.pattern, index)?
                         || !self.optional_type(param.ty)?
@@ -297,7 +301,7 @@ impl Arena<'_> {
                         return Ok(false);
                     }
                 }
-                self.optional_type(*ret)?
+                self.optional_type(*return_type)?
                     && self.module.closure_ids.contains_key(&ExprId(index as u32))
             }
             ExprKind::Block(block) => self.statements(block, index, pattern_bounds)?,
@@ -367,7 +371,7 @@ impl Arena<'_> {
         index: usize,
         pattern_bounds: &[Option<u32>],
     ) -> Result<bool, CompilerError> {
-        for statement in &block.stmts {
+        for statement in &block.statements {
             if !self.span(statement.span)? {
                 return Ok(false);
             }
@@ -377,7 +381,7 @@ impl Arena<'_> {
                         || !self.name(&function.name)?
                         || !self.generics(&function.generics)?
                         || !self.params(&function.params)?
-                        || !self.optional_type(function.ret)?
+                        || !self.optional_type(function.return_type)?
                         || !self.uses(function.uses.as_ref())?
                         || !self.span(Span::new(function.sig_end, function.sig_end))?
                     {
@@ -468,12 +472,16 @@ impl Arena<'_> {
             }
             TypeRefKind::Tuple(children) => children.as_slice(),
             TypeRefKind::Optional(child) => std::slice::from_ref(child),
-            TypeRefKind::Fn { params, ret, uses } => {
+            TypeRefKind::Fn {
+                params,
+                return_type,
+                uses,
+            } => {
                 if !self.uses(uses.as_ref())? {
                     return Ok(false);
                 }
-                if let Some(ret) = ret
-                    && (!self.ty(*ret)? || ret.0 as usize >= index)
+                if let Some(return_type) = return_type
+                    && (!self.ty(*return_type)? || return_type.0 as usize >= index)
                 {
                     return Ok(false);
                 }

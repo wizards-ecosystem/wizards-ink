@@ -97,7 +97,10 @@ fn destructuring_preserves_reserved_parameter_slots_and_binding_order() {
             .unwrap();
         assert_eq!(checker.body().locals.len(), 5);
         for (pat, slot) in [(left, 2), (ignored, 3), (right, 4), (direct, 1)] {
-            assert_eq!(checker.tables.pat_res[&pat], PatRes::Binding(slot));
+            assert_eq!(
+                checker.tables.pattern_resolutions[&pat],
+                PatRes::Binding(slot)
+            );
         }
         assert_eq!(
             checker
@@ -156,8 +159,14 @@ fn alternatives_share_new_slots_and_preserve_outer_bindings() {
             .unwrap();
         checker.bind_pattern(either, &Ty::Int, None).unwrap();
         assert_eq!(checker.body().locals.len(), 2);
-        assert_eq!(checker.tables.pat_res[&first], PatRes::Binding(1));
-        assert_eq!(checker.tables.pat_res[&second], PatRes::Binding(1));
+        assert_eq!(
+            checker.tables.pattern_resolutions[&first],
+            PatRes::Binding(1)
+        );
+        assert_eq!(
+            checker.tables.pattern_resolutions[&second],
+            PatRes::Binding(1)
+        );
         assert_eq!(
             checker.body().scopes[0].as_slice(),
             [
@@ -312,7 +321,7 @@ fn nested_alternatives_reuse_inherited_slots_on_both_backends() {
     assert_eq!(names.len(), 6);
     for name in names {
         assert_eq!(
-            checked.module_tables()[0].pat_res[&name],
+            checked.module_tables()[0].pattern_resolutions[&name],
             PatRes::Binding(1)
         );
     }
@@ -418,8 +427,8 @@ fn equal_name_sets_still_require_compatible_binding_types() {
         assert_eq!(checker.tables.diagnostics.len(), 1);
         assert_eq!(checker.tables.diagnostics[0].code, "type-mismatch");
         assert_eq!(
-            checker.tables.pat_res[&left],
-            checker.tables.pat_res[&right]
+            checker.tables.pattern_resolutions[&left],
+            checker.tables.pattern_resolutions[&right]
         );
     });
 }
@@ -464,7 +473,7 @@ fn deep_right_nested_alternatives_keep_inherited_slots_on_an_ordinary_thread() {
             assert!(
                 checker
                     .tables
-                    .pat_res
+                    .pattern_resolutions
                     .values()
                     .all(|value| *value == PatRes::Binding(0))
             );

@@ -121,7 +121,7 @@ impl Checker<'_> {
                                 let local = &self.bodies[level].locals[*slot as usize];
                                 let declaration = self.tables.bindings
                                     [local.binding.expect("a scoped local has a binding")]
-                                .decl;
+                                .declaration;
                                 Some(Resolved::MarkedLocal(
                                     MarkedName {
                                         declaration,

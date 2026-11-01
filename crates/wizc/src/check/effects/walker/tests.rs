@@ -537,7 +537,9 @@ fn silent_and_reporting_walks_preserve_erasure_and_unknown_semantics() {
         span: Span::new(6, 7),
     });
     let mut tables = ModuleTables::default();
-    tables.name_res.insert(ExprId(0), NameRes::Builtin(print));
+    tables
+        .name_resolutions
+        .insert(ExprId(0), NameRes::Builtin(print));
     let analysis = EffectAnalysis::default();
     let mut outcomes = Vec::new();
     for report in [false, true] {

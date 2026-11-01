@@ -92,7 +92,7 @@ fn deep_value_contexts_preserve_live_sibling_cleanup_on_default_stack() {
             tail = push(
                 &mut ast,
                 ExprKind::Block(ast::Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(tail),
                 }),
             );

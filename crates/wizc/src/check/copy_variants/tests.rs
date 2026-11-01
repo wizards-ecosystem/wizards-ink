@@ -123,7 +123,7 @@ fn plan(checked: &crate::check::Checked) -> &Plan {
 fn calls_to(checked: &crate::check::Checked, callee: FnId) -> Vec<(ExprId, Vec<crate::check::Ty>)> {
     let tables = checked.tables(MAIN);
     let mut calls = tables
-        .call_res
+        .call_resolutions
         .iter()
         .filter(|(_, resolution)| resolution.target == CallTarget::Fn(callee))
         .map(|(expr, _)| (*expr, tables.call_type_args[expr].clone()))

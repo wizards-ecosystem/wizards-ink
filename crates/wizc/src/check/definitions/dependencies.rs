@@ -331,12 +331,16 @@ impl LookupRecorder {
                         }
                     }
                     crate::ast::TypeRefKind::Optional(inner) => append(&mut pending, inner)?,
-                    crate::ast::TypeRefKind::Fn { params, ret, uses } => {
+                    crate::ast::TypeRefKind::Fn {
+                        params,
+                        return_type,
+                        uses,
+                    } => {
                         for param in params {
                             append(&mut pending, param)?;
                         }
-                        if let Some(ret) = ret {
-                            append(&mut pending, ret)?;
+                        if let Some(return_type) = return_type {
+                            append(&mut pending, return_type)?;
                         }
                         if let Some(uses) = uses {
                             for effect in &uses.effects {
@@ -608,8 +612,8 @@ impl StableLookup {
             for (_, definition) in &types {
                 budget.work(1)?;
                 if let crate::check::world::TypeDef::Enum(id) = definition {
-                    let enm = world.enum_info(*id);
-                    if enm.module != module && !enm.opaque {
+                    let enumeration = world.enum_info(*id);
+                    if enumeration.module != module && !enumeration.opaque {
                         output.definition(budget, &keys.enums[id.0 as usize])?;
                     }
                 }

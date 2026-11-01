@@ -250,7 +250,7 @@ impl Outline {
         output.bounds(budget, &info.bounds, &info.generic_names)?;
         output.witnesses(budget, world, keys, &info.witnesses)?;
         output.parameters(budget, world, keys, &info.params, Some(source))?;
-        output.ty(budget, world, &info.ret, &keys.structs, &keys.enums)?;
+        output.ty(budget, world, &info.return_type, &keys.structs, &keys.enums)?;
         output.effects(budget, world, &info.declared_effects)?;
         output.count(budget, info.effect_params.len())?;
         for param in &info.effect_params {
@@ -307,7 +307,7 @@ impl Outline {
                 None => output.scalar(budget, 0)?,
             }
         }
-        output.ty(budget, world, &info.ret, &keys.structs, &keys.enums)?;
+        output.ty(budget, world, &info.return_type, &keys.structs, &keys.enums)?;
         match info.conformance {
             Some(id) => {
                 output.scalar(budget, 1)?;
@@ -387,7 +387,13 @@ impl Outline {
         for requirement in &info.requirements {
             output.text(budget, &requirement.name)?;
             output.parameters(budget, world, keys, &requirement.params, None)?;
-            output.ty(budget, world, &requirement.ret, &keys.structs, &keys.enums)?;
+            output.ty(
+                budget,
+                world,
+                &requirement.return_type,
+                &keys.structs,
+                &keys.enums,
+            )?;
             output.effects(budget, world, &requirement.declared_effects)?;
             output.count(budget, requirement.effect_params.len())?;
             for param in &requirement.effect_params {

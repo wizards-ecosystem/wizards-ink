@@ -102,10 +102,10 @@ impl Patterns<'_, '_> {
             .checker
             .world
             .field_type_qualifier(self.checker.module_id, &segments[0].text);
-        if let Some(TypeDef::Enum(enm)) = candidate {
+        if let Some(TypeDef::Enum(enumeration)) = candidate {
             self.bind_selected_variant_pattern(
                 PatternInput { pat, shared },
-                enm,
+                enumeration,
                 &segments[1],
                 args,
                 expected,
@@ -188,7 +188,7 @@ impl Patterns<'_, '_> {
         } else {
             None
         };
-        let Some(TypeDef::Enum(enm)) = candidate else {
+        let Some(TypeDef::Enum(enumeration)) = candidate else {
             self.pattern_type_error(
                 enum_name.span,
                 format_args!(
@@ -199,11 +199,14 @@ impl Patterns<'_, '_> {
             self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             return Ok(());
         };
-        self.checker
-            .check_type_visibility(TypeDef::Enum(enm), &binding.text, enum_name.span)?;
+        self.checker.check_type_visibility(
+            TypeDef::Enum(enumeration),
+            &binding.text,
+            enum_name.span,
+        )?;
         self.bind_selected_variant_pattern(
             PatternInput { pat, shared },
-            enm,
+            enumeration,
             variant,
             args,
             expected,
@@ -297,21 +300,21 @@ impl Patterns<'_, '_> {
     fn bind_selected_variant_pattern(
         &mut self,
         input: PatternInput,
-        enm: EnumId,
+        enumeration: EnumId,
         variant: &ast::Name,
         args: Option<&ast::PatArgs>,
         expected: &Ty,
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
-        if self.checker.sealed_enum(enm, variant.span)? {
+        if self.checker.sealed_enum(enumeration, variant.span)? {
             self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             return Ok(());
         }
         match self.checker.shallow(expected)? {
-            Ty::Enum(found, ref type_args) if found == enm => {
+            Ty::Enum(found, ref type_args) if found == enumeration => {
                 self.bind_variant_pattern(
                     PatternInput { pat, shared },
-                    enm,
+                    enumeration,
                     type_args,
                     variant,
                     args,
@@ -321,11 +324,11 @@ impl Patterns<'_, '_> {
                 let budget = self.checker.budget;
                 let type_args = self
                     .checker
-                    .fresh_many(self.checker.world.enum_info(enm).generics as usize)?;
+                    .fresh_many(self.checker.world.enum_info(enumeration).generics as usize)?;
                 let result = (|| {
                     let found = materialize::enum_type(
                         budget,
-                        enm,
+                        enumeration,
                         materialize::copy_tys(budget, &type_args)?,
                     )?;
                     let result = self.checker.unify_at(
@@ -337,7 +340,7 @@ impl Patterns<'_, '_> {
                     retire::finish(budget, found, result)?;
                     self.bind_variant_pattern(
                         PatternInput { pat, shared },
-                        enm,
+                        enumeration,
                         &type_args,
                         variant,
                         args,
@@ -347,16 +350,17 @@ impl Patterns<'_, '_> {
             }
             Ty::Never => {
                 let budget = self.checker.budget;
-                let type_args = self.nevers(self.checker.world.enum_info(enm).generics as usize)?;
+                let type_args =
+                    self.nevers(self.checker.world.enum_info(enumeration).generics as usize)?;
                 let shape = materialize::enum_type(
                     budget,
-                    enm,
+                    enumeration,
                     materialize::copy_tys(budget, &type_args)?,
                 )?;
                 self.checker.push_pat_ty(pat, shape)?;
                 let result = self.bind_variant_pattern(
                     PatternInput { pat, shared },
-                    enm,
+                    enumeration,
                     &type_args,
                     variant,
                     args,
@@ -365,8 +369,10 @@ impl Patterns<'_, '_> {
             }
             Ty::Error => self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?,
             other => {
-                let wanted =
-                    copy_text(self.checker.budget, &self.checker.world.enum_info(enm).name)?;
+                let wanted = copy_text(
+                    self.checker.budget,
+                    &self.checker.world.enum_info(enumeration).name,
+                )?;
                 let shown = display_prepaid_in(
                     &self.checker.resolve(&other)?,
                     self.checker.world,
@@ -574,9 +580,9 @@ impl Patterns<'_, '_> {
             (Ty::Error, _, _) => {
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
-            _ if uppercase && let Some(TypeDef::Enum(enm)) = named => {
-                if !self.checker.sealed_enum(enm, name.span)? {
-                    let message = self.type_name_pattern(enm, &name.text)?;
+            _ if uppercase && let Some(TypeDef::Enum(enumeration)) = named => {
+                if !self.checker.sealed_enum(enumeration, name.span)? {
+                    let message = self.type_name_pattern(enumeration, &name.text)?;
                     self.checker.error("pattern-type", name.span, message)?;
                 }
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
@@ -651,13 +657,13 @@ impl Patterns<'_, '_> {
     fn bind_variant_pattern(
         &mut self,
         input: PatternInput,
-        enm: EnumId,
+        enumeration: EnumId,
         enum_args: &[Ty],
         variant_name: &ast::Name,
         args: Option<&ast::PatArgs>,
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
-        let info = self.checker.world.enum_info(enm);
+        let info = self.checker.world.enum_info(enumeration);
         let Some(index) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
             let enum_name = copy_text(self.checker.budget, &info.name)?;
             self.checker.error(
@@ -679,7 +685,7 @@ impl Patterns<'_, '_> {
         {
             return self.bind_labeled_variant_pattern(
                 PatternInput { pat, shared },
-                enm,
+                enumeration,
                 index,
                 variant_name,
                 pat_args,
@@ -700,10 +706,10 @@ impl Patterns<'_, '_> {
                 )?;
             }
         }
-        self.checker.insert_pat_res(
+        self.checker.insert_pattern_resolution(
             pat,
             PatRes::Variant {
-                enm,
+                enumeration,
                 variant: index,
                 fields,
             },
@@ -781,9 +787,9 @@ impl Patterns<'_, '_> {
         Ok(())
     }
 
-    fn type_name_pattern(&self, enm: EnumId, name: &str) -> CheckResult<String> {
+    fn type_name_pattern(&self, enumeration: EnumId, name: &str) -> CheckResult<String> {
         let budget = self.checker.budget;
-        let variants = &self.checker.world.enum_info(enm).variants;
+        let variants = &self.checker.world.enum_info(enumeration).variants;
         if variants.is_empty() {
             return format_text(
                 budget,
@@ -810,7 +816,7 @@ impl Patterns<'_, '_> {
                 index if index + 1 == variants.len() => " or ",
                 _ => ", ",
             };
-            let qualified = self.variant_qualification(enm, variant)?;
+            let qualified = self.variant_qualification(enumeration, variant)?;
             let call = if payload.is_empty() { "" } else { "(...)" };
             append_format(
                 budget,
@@ -833,7 +839,7 @@ impl Patterns<'_, '_> {
     fn bind_labeled_variant_pattern(
         &mut self,
         input: PatternInput,
-        enm: EnumId,
+        enumeration: EnumId,
         index: u32,
         variant_name: &ast::Name,
         pat_args: &ast::PatArgs,
@@ -841,7 +847,11 @@ impl Patterns<'_, '_> {
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
         let span = variant_name.span;
-        let labels = self.checker.world.enum_info(enm).variant_labels(index);
+        let labels = self
+            .checker
+            .world
+            .enum_info(enumeration)
+            .variant_labels(index);
         let name = copy_text(self.checker.budget, &variant_name.text)?;
         let mut fields = Vec::new();
         let mut capacity = 0;
@@ -852,7 +862,7 @@ impl Patterns<'_, '_> {
         self.checker.budget.nodes(1)?;
         self.struct_pattern(StructPattern {
             pat,
-            owner: FieldOwner::Variant(enm, index),
+            owner: FieldOwner::Variant(enumeration, index),
             name,
             fields,
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
@@ -952,15 +962,15 @@ impl Patterns<'_, '_> {
         Ok(())
     }
 
-    fn variant_qualification(&self, enm: EnumId, variant: &str) -> CheckResult<String> {
+    fn variant_qualification(&self, enumeration: EnumId, variant: &str) -> CheckResult<String> {
         let budget = self.checker.budget;
-        let info = self.checker.world.enum_info(enm);
+        let info = self.checker.world.enum_info(enumeration);
         let mut type_bindings = Vec::new();
         let mut capacity = 0;
         let mut key_bytes = 0u64;
         for (binding, definition) in &self.checker.world.module(self.checker.module_id).types {
             budget.work(1)?;
-            if matches!(definition, TypeDef::Enum(id) if *id == enm) {
+            if matches!(definition, TypeDef::Enum(id) if *id == enumeration) {
                 key_bytes = key_bytes
                     .checked_add(binding.len() as u64)
                     .ok_or_else(|| budget.overflow_error())?;

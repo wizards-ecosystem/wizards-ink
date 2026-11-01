@@ -16,9 +16,9 @@ use crate::span::Span;
 use super::Pending;
 
 #[derive(Clone, Copy)]
-enum Step<'stmt> {
+enum Step<'statement> {
     Expr(ExprId),
-    Stmt(&'stmt ast::Stmt),
+    Stmt(&'statement ast::Stmt),
     Value(u32),
     /// Pops this many regions and pushes the largest.
     Join(u32),
@@ -85,7 +85,7 @@ impl Retirement for Frame {
 /// A slot's declaration depth and the region of what it may hold.
 #[derive(Clone, Copy)]
 struct Slot {
-    decl: u32,
+    declaration: u32,
     region: u32,
 }
 
@@ -129,7 +129,10 @@ impl<'budget> Walk<'budget, '_> {
             .slots as usize;
         let base = self.slots.values.as_slice().len();
         for _ in 0..len {
-            self.slots.push(|| Slot { decl: 0, region: 0 })?;
+            self.slots.push(|| Slot {
+                declaration: 0,
+                region: 0,
+            })?;
         }
         let depth = self.depth;
         self.frames.push(|| Frame {
@@ -220,10 +223,10 @@ impl<'budget> Walk<'budget, '_> {
                 ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => expr = *base,
                 ExprKind::Name(name) => {
                     self.budget.lookup(4)?;
-                    let Some(&res) = self.tables.name_res.get(&expr) else {
+                    let Some(&resolution) = self.tables.name_resolutions.get(&expr) else {
                         return Ok(None);
                     };
-                    return Ok(self.resolve(res)?.map(|slot| (slot, name.as_str())));
+                    return Ok(self.resolve(resolution)?.map(|slot| (slot, name.as_str())));
                 }
                 _ => return Ok(None),
             }
@@ -270,7 +273,7 @@ impl<'budget> Walk<'budget, '_> {
             self.budget.work(1)?;
             match step {
                 Step::Expr(expr) => self.expr(expr)?,
-                Step::Stmt(stmt) => self.stmt(stmt)?,
+                Step::Stmt(statement) => self.statement(statement)?,
                 Step::Value(region) => self.push_value(region)?,
                 Step::Join(count) => {
                     let mut region = 0;
@@ -310,7 +313,7 @@ impl<'budget> Walk<'budget, '_> {
                     let region = self.pop_value()?;
                     if let Some((slot, name)) = self.place_root(target)? {
                         let slot = self.slot(slot);
-                        if region > slot.decl {
+                        if region > slot.declaration {
                             self.report_binding(span, name)?;
                         }
                     }
@@ -369,26 +372,26 @@ impl<'budget> Walk<'budget, '_> {
             match &self.ast.pat(pat).kind {
                 PatKind::Path { args, .. } => {
                     self.budget.lookup(4)?;
-                    if let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat) {
+                    if let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(&pat) {
                         let index = self
                             .resolve(NameRes::Local(*slot))?
                             .ok_or_else(|| self.invalidated())?;
                         let bound = match mode {
                             Mode::Let => Slot {
-                                decl: self.depth,
+                                declaration: self.depth,
                                 region,
                             },
                             Mode::Var => Slot {
-                                decl: self.depth,
+                                declaration: self.depth,
                                 region: if self.pat_carries(pat)? {
                                     self.depth
                                 } else {
                                     0
                                 },
                             },
-                            Mode::Place(decl) => Slot {
-                                decl,
-                                region: decl.max(region),
+                            Mode::Place(declaration) => Slot {
+                                declaration,
+                                region: declaration.max(region),
                             },
                         };
                         self.slots.values.as_mut_slice()[index] = bound;
@@ -420,7 +423,7 @@ impl<'budget> Walk<'budget, '_> {
             return Ok(());
         }
         self.budget.lookup(4)?;
-        let Some(res) = self.tables.call_res.get(&expr) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&expr) else {
             return Ok(());
         };
         let (base, args) = match &self.ast.expr(expr).kind {
@@ -428,9 +431,9 @@ impl<'budget> Walk<'budget, '_> {
             ExprKind::Call { args, .. } => (None, args),
             _ => return Err(self.invalidated()),
         };
-        for inout in &res.inout_sources {
+        for inout in &resolution.inout_sources {
             self.budget.work(1)?;
-            let source = match res.args.get(inout.param as usize) {
+            let source = match resolution.args.get(inout.param as usize) {
                 Some(ArgSource::Receiver) => base,
                 Some(ArgSource::Given(index)) => args.get(*index as usize).map(|arg| arg.value),
                 Some(ArgSource::Default(_)) | None => None,
@@ -439,7 +442,7 @@ impl<'budget> Walk<'budget, '_> {
                 continue;
             };
             if let Some((slot, name)) = self.place_root(source)?
-                && region > self.slot(slot).decl
+                && region > self.slot(slot).declaration
             {
                 self.report_binding(self.ast.expr(expr).span, name)?;
                 return Ok(());
@@ -448,8 +451,8 @@ impl<'budget> Walk<'budget, '_> {
         Ok(())
     }
 
-    fn stmt(&mut self, stmt: &'budget ast::Stmt) -> Result<(), CompilerError> {
-        match &stmt.kind {
+    fn statement(&mut self, statement: &'budget ast::Stmt) -> Result<(), CompilerError> {
+        match &statement.kind {
             StmtKind::RejectedFunction(_) => {}
             StmtKind::Let {
                 mutable,
@@ -464,7 +467,7 @@ impl<'budget> Walk<'budget, '_> {
             StmtKind::Assign { target, value, .. } => {
                 self.steps.push(|| Step::Discard)?;
                 self.steps.push(|| Step::Expr(*target))?;
-                self.steps.push(|| Step::Assign(*target, stmt.span))?;
+                self.steps.push(|| Step::Assign(*target, statement.span))?;
                 self.steps.push(|| Step::Expr(*value))?;
             }
             StmtKind::Expr(expr) => {
@@ -478,7 +481,7 @@ impl<'budget> Walk<'budget, '_> {
                 body,
             }) => {
                 let mode = match inout.then(|| self.place_root(*iterable)).transpose()? {
-                    Some(Some((slot, _))) => Mode::Place(self.slot(slot).decl),
+                    Some(Some((slot, _))) => Mode::Place(self.slot(slot).declaration),
                     Some(None) => Mode::Place(0),
                     None => Mode::Let,
                 };
@@ -497,13 +500,13 @@ impl<'budget> Walk<'budget, '_> {
                 self.steps.push(|| Step::Discard)?;
                 self.steps.push(|| Step::Expr(*body))?;
             }
-            StmtKind::Assert { cond, message } => {
+            StmtKind::Assert { condition, message } => {
                 if let Some(message) = message {
                     self.steps.push(|| Step::Discard)?;
                     self.steps.push(|| Step::Expr(*message))?;
                 }
                 self.steps.push(|| Step::Discard)?;
-                self.steps.push(|| Step::Expr(*cond))?;
+                self.steps.push(|| Step::Expr(*condition))?;
             }
         }
         Ok(())
@@ -515,9 +518,9 @@ impl<'budget> Walk<'budget, '_> {
             Some(tail) => self.steps.push(|| Step::Expr(tail))?,
             None => self.steps.push(|| Step::Value(0))?,
         }
-        for stmt in block.stmts.iter().rev() {
+        for statement in block.statements.iter().rev() {
             self.budget.work(1)?;
-            self.steps.push(|| Step::Stmt(stmt))?;
+            self.steps.push(|| Step::Stmt(statement))?;
         }
         Ok(())
     }
@@ -557,8 +560,8 @@ impl<'budget> Walk<'budget, '_> {
             | ExprKind::Bool(_) => self.push_value(0)?,
             ExprKind::Name(_) => {
                 self.budget.lookup(4)?;
-                let region = match self.tables.name_res.get(&expr) {
-                    Some(&res) => match self.resolve(res)? {
+                let region = match self.tables.name_resolutions.get(&expr) {
+                    Some(&resolution) => match self.resolve(resolution)? {
                         Some(slot) => self.slot(slot).region,
                         None => 0,
                     },
@@ -580,7 +583,7 @@ impl<'budget> Walk<'budget, '_> {
             ExprKind::Call { callee, args, .. } => self.schedule_call(expr, *callee, args)?,
             ExprKind::MethodCall { base, args, .. } => self.schedule_call(expr, *base, args)?,
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
             } => {
@@ -592,7 +595,7 @@ impl<'budget> Walk<'budget, '_> {
                 }
                 self.steps.push(|| Step::Expr(*then_branch))?;
                 self.steps.push(|| Step::Discard)?;
-                self.steps.push(|| Step::Expr(*cond))?;
+                self.steps.push(|| Step::Expr(*condition))?;
             }
             ExprKind::Match {
                 scrutinee, arms, ..

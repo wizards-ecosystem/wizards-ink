@@ -28,7 +28,9 @@ impl Compiler<'_> {
                 });
             }
             ast::StmtKind::Loop(loop_kind) => self.loop_statement(loop_kind, span),
-            ast::StmtKind::Assert { cond, message } => self.assertion(cond, message, span),
+            ast::StmtKind::Assert { condition, message } => {
+                self.assertion(condition, message, span)
+            }
         }
     }
 
@@ -110,8 +112,8 @@ impl Compiler<'_> {
         );
     }
 
-    fn assertion(&mut self, cond: ExprId, message: Option<ExprId>, span: Span) {
-        let compared = match &self.ast(self.module()).expr(cond).kind {
+    fn assertion(&mut self, condition: ExprId, message: Option<ExprId>, span: Span) {
+        let compared = match &self.ast(self.module()).expr(condition).kind {
             ExprKind::Binary { op, lhs, rhs } if message.is_none() && op.is_comparison() => {
                 Some((*op, *lhs, *rhs))
             }
@@ -139,7 +141,7 @@ impl Compiler<'_> {
                 });
             });
         } else {
-            self.after_temp(cond, move |this, reg| {
+            self.after_temp(condition, move |this, reg| {
                 this.assert_test(reg, None, message, span)
             });
         }
@@ -221,8 +223,14 @@ impl Compiler<'_> {
         self.release(mark);
     }
 
-    fn assert_test(&mut self, cond: Reg, sides: Option<Reg>, message: Option<ExprId>, span: Span) {
-        let pass = self.emit(Op::JumpIfTrue(cond, 0), span);
+    fn assert_test(
+        &mut self,
+        condition: Reg,
+        sides: Option<Reg>,
+        message: Option<ExprId>,
+        span: Span,
+    ) {
+        let pass = self.emit(Op::JumpIfTrue(condition, 0), span);
         let site = self.failure_site(FailureSiteKind::Assertion, span);
         self.failure_probe(
             pass,

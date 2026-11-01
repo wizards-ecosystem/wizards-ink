@@ -158,10 +158,10 @@ impl Compiler<'_> {
         }
     }
 
-    fn while_loop(&mut self, cond: ExprId, body: ExprId, span: Span) {
+    fn while_loop(&mut self, condition: ExprId, body: ExprId, span: Span) {
         let top = self.here();
         let mark = self.mark();
-        self.after_temp(cond, move |this, test| {
+        self.after_temp(condition, move |this, test| {
             this.release(mark);
             let exit = this.emit(Op::JumpIfFalse(test, 0), span);
             this.enter_loop(None);
@@ -226,7 +226,8 @@ impl Compiler<'_> {
         let mut element_path = self.program.paths[collection_path as usize].clone();
         element_path.push(Proj::Index(index));
         let element_path = self.intern_path(element_path);
-        let Some(PatRes::Binding(binder)) = self.tables(module).pat_res.get(&pat) else {
+        let Some(PatRes::Binding(binder)) = self.tables(module).pattern_resolutions.get(&pat)
+        else {
             unreachable!("a mutating iteration binder survived checking without one slot")
         };
         let binder = *binder;

@@ -32,7 +32,7 @@ fn deep_direct_calls_escape_only_across_a_closure_or_task_boundary() {
             body = append(
                 &mut module,
                 ExprKind::Block(Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(body),
                 }),
             );
@@ -41,7 +41,7 @@ fn deep_direct_calls_escape_only_across_a_closure_or_task_boundary() {
             &mut module,
             ExprKind::Closure {
                 params: Vec::new(),
-                ret: None,
+                return_type: None,
                 body,
             },
         );

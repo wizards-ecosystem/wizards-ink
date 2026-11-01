@@ -33,8 +33,8 @@ fn referenced_types(ty: &Ty) -> Vec<StructId> {
             Ty::Tuple(items) | Ty::Enum(_, items) => {
                 pending.extend(items.iter().rev());
             }
-            Ty::Fn(params, ret, _) => {
-                pending.push(ret);
+            Ty::Fn(params, return_type, _) => {
+                pending.push(return_type);
                 pending.extend(params.iter().rev());
             }
             Ty::Error

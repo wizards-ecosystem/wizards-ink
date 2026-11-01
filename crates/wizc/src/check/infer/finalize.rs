@@ -318,7 +318,7 @@ impl Checker<'_> {
                 return Ok(true);
             }
             if let ExprKind::Block(block) = &expr.kind {
-                for statement in &block.stmts {
+                for statement in &block.statements {
                     self.budget.work(1)?;
                     if matches!(statement.kind, ast::StmtKind::RejectedFunction(_))
                         && span.start <= statement.span.start
@@ -401,7 +401,7 @@ impl Checker<'_> {
             self.budget.lookup(4)?;
             let resolution = self
                 .tables
-                .call_res
+                .call_resolutions
                 .get(&pending.call)
                 .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
             let mut resolution = resolution.copy_in(self.budget)?;
@@ -421,7 +421,7 @@ impl Checker<'_> {
                 ty,
             })?;
             resolution.inout_sources.push(source);
-            self.insert_call_res(pending.call, resolution)?;
+            self.insert_call_resolution(pending.call, resolution)?;
             Ok(())
         })();
         retire::finish(self.budget, pending, result)
@@ -878,7 +878,7 @@ impl Checker<'_> {
         self.budget.lookup(0)?;
         let Some(CallTarget::Fn(id)) = self
             .tables
-            .call_res
+            .call_resolutions
             .get(&expr)
             .map(|resolution| resolution.target)
         else {

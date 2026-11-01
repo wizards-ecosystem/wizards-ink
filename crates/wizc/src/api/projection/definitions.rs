@@ -362,9 +362,9 @@ impl Projection<'_, '_> {
         }
         if let Some(pattern) = self.pat_at(index, offset)? {
             meter.lookup(4)?;
-            let (module, span) = match tables.pat_res.get(&pattern) {
-                Some(PatRes::Variant { enm, .. }) => {
-                    let info = self.session.checked.world.enum_info(*enm);
+            let (module, span) = match tables.pattern_resolutions.get(&pattern) {
+                Some(PatRes::Variant { enumeration, .. }) => {
+                    let info = self.session.checked.world.enum_info(*enumeration);
                     (info.module, info.name_span)
                 }
                 Some(PatRes::Struct { id, .. }) => {
@@ -382,7 +382,7 @@ impl Projection<'_, '_> {
             return Ok(None);
         };
         meter.lookup(4)?;
-        let Some(resolution) = tables.name_res.get(&expression) else {
+        let Some(resolution) = tables.name_resolutions.get(&expression) else {
             return Ok(None);
         };
         let result = match resolution {
@@ -399,10 +399,10 @@ impl Projection<'_, '_> {
                 for binding in &tables.bindings {
                     meter.work(1)?;
                     if text_eq(meter, &binding.name, name)?
-                        && binding.decl.start <= offset
+                        && binding.declaration.start <= offset
                         && binding.over.end >= offset
                     {
-                        span = Some(binding.decl);
+                        span = Some(binding.declaration);
                     }
                 }
                 match span {
@@ -480,8 +480,13 @@ impl Projection<'_, '_> {
                         push_slot(meter, &mut pending, &mut pending_capacity, item)?;
                     }
                 }
-                Ty::Fn(params, ret, _) => {
-                    push_slot(meter, &mut pending, &mut pending_capacity, ret.as_ref())?;
+                Ty::Fn(params, return_type, _) => {
+                    push_slot(
+                        meter,
+                        &mut pending,
+                        &mut pending_capacity,
+                        return_type.as_ref(),
+                    )?;
                     for parameter in params.iter().rev() {
                         push_slot(meter, &mut pending, &mut pending_capacity, parameter)?;
                     }
@@ -520,7 +525,7 @@ impl Projection<'_, '_> {
         let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
         let signature = self.show_signature(
             info.params.iter().map(|parameter| &parameter.ty),
-            &info.ret,
+            &info.return_type,
             &names,
         )?;
         let docs = copy_owned_text(meter, &info.docs)?;

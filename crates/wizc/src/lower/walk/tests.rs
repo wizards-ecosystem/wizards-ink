@@ -140,7 +140,7 @@ fn dependency_selection_keeps_order_and_recovered_extra_children() {
             let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
                 let lowerer = Lowerer::new(source, &lexed, &tree, meter)?;
                 if statement {
-                    lowerer.stmt_dependencies(tree.root)
+                    lowerer.statement_dependencies(tree.root)
                 } else {
                     lowerer.expr_dependencies(tree.root)
                 }
@@ -232,7 +232,7 @@ fn dependency_selection_refusal_and_cancellation_keep_completed_prefix() {
                     assert!(control.cancel_handle().cancel());
                 }
                 let result = if statement {
-                    lowerer.stmt_dependencies(tree.root)
+                    lowerer.statement_dependencies(tree.root)
                 } else {
                     lowerer.expr_dependencies(tree.root)
                 };

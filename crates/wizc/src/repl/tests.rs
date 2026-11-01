@@ -1125,7 +1125,7 @@ fn return_discovery_fits_an_ordinary_stack_and_respects_body_boundaries() {
             let next = ExprId(module.exprs.len() as u32);
             module.exprs.push(Expr {
                 kind: ExprKind::Block(Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(body),
                 }),
                 span: Span::new(0, 0),

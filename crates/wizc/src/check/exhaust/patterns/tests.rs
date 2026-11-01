@@ -43,7 +43,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
                 pat_resolutions.insert(
                     pat,
                     PatRes::Variant {
-                        enm: world.option,
+                        enumeration: world.option,
                         variant: 0,
                         fields: vec![(0, inner)],
                     },
@@ -53,14 +53,14 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
         let budget = CompilerControl::new(CompilerProfile::default());
         let mut workspace = Workspace::new(&budget).unwrap();
         let normalized = {
-            let cx = Context {
+            let context = Context {
                 world: &world,
                 module: ModuleId(STD_MODULES as u32),
                 ast: &ast,
                 pat_resolutions: &pat_resolutions,
             };
-            assert!(!cx.marked(&mut workspace, pat, &budget).unwrap());
-            cx.normalize(&mut workspace, pat, &budget).unwrap()
+            assert!(!context.marked(&mut workspace, pat, &budget).unwrap());
+            context.normalize(&mut workspace, pat, &budget).unwrap()
         };
         let mut cursor = normalized;
         for index in (0..20_000).rev() {
@@ -80,14 +80,14 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
         ));
         retire::finish(&budget, workspace, Ok(())).unwrap();
         ast.pats[leaf.0 as usize].kind = PatKind::Missing(Vec::new());
-        let cx = Context {
+        let context = Context {
             world: &world,
             module: ModuleId(STD_MODULES as u32),
             ast: &ast,
             pat_resolutions: &pat_resolutions,
         };
         let mut workspace = Workspace::new(&budget).unwrap();
-        assert!(cx.marked(&mut workspace, pat, &budget).unwrap());
+        assert!(context.marked(&mut workspace, pat, &budget).unwrap());
         retire::finish(&budget, workspace, Ok(())).unwrap();
     })
     .join()
@@ -123,7 +123,7 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
         pat_resolutions.insert(
             pat,
             PatRes::Variant {
-                enm: world.option,
+                enumeration: world.option,
                 variant: 0,
                 fields: resolved,
             },
@@ -131,7 +131,7 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
         patterns.push(pat);
     }
     let budget = CompilerControl::new(CompilerProfile::default());
-    let cx = Context {
+    let context = Context {
         world: &world,
         module: ModuleId(STD_MODULES as u32),
         ast: &ast,
@@ -139,7 +139,7 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
     };
     let mut workspace = Workspace::new(&budget).unwrap();
     for (index, pat) in patterns.into_iter().enumerate() {
-        let normalized = cx.normalize(&mut workspace, pat, &budget).unwrap();
+        let normalized = context.normalize(&mut workspace, pat, &budget).unwrap();
         let DPat::Ctor(DCtor::Variant(0), fields) = *workspace.pattern(normalized) else {
             panic!("the Some constructor is retained");
         };

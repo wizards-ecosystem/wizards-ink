@@ -17,7 +17,7 @@ fn consuming_slice_fixture(budget: &dyn Budget) -> Result<()> {
     );
     let slice = push(&mut ast, ExprKind::Index { base, index });
     let ty = Ty::List(Box::new(Ty::Param(0)));
-    tables.name_res.insert(base, NameRes::Local(0));
+    tables.name_resolutions.insert(base, NameRes::Local(0));
     tables.linear_exprs.insert(base, ty.clone());
     tables.linear_exprs.insert(slice, ty.clone());
     tables
@@ -110,7 +110,7 @@ fn consuming_cursor_has_separate_exhaustion_and_jump_cleanup() {
             .exprs
             .iter()
             .filter_map(|expr| match &expr.kind {
-                ExprKind::Block(block) => Some(&block.stmts),
+                ExprKind::Block(block) => Some(&block.statements),
                 _ => None,
             })
             .flatten()

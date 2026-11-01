@@ -126,7 +126,7 @@ impl<'budget> Recovery<'budget> {
                     continue;
                 }
                 Step::Stmt(statement) => {
-                    self.stmt_steps(statement, bindings, &mut frontier)?;
+                    self.statement_steps(statement, bindings, &mut frontier)?;
                     continue;
                 }
             };
@@ -291,7 +291,7 @@ impl<'budget> Recovery<'budget> {
         Ok(inputs)
     }
 
-    fn stmt_steps<'statement>(
+    fn statement_steps<'statement>(
         &self,
         statement: &'statement ast::Stmt,
         bindings: &mut Bindings,
@@ -428,13 +428,17 @@ impl<'budget> Recovery<'budget> {
                 if let Some(tail) = block.tail {
                     frontier.push(budget, Step::Expr(tail))?;
                 }
-                for statement in block.stmts.iter().rev() {
+                for statement in block.statements.iter().rev() {
                     frontier.push(budget, Step::Stmt(statement))?;
                 }
             }
-            ExprKind::Closure { params, ret, body } => {
-                if let Some(ret) = ret {
-                    frontier.mark(budget, self.recovery_type_missing(*ret)?)?;
+            ExprKind::Closure {
+                params,
+                return_type,
+                body,
+            } => {
+                if let Some(return_type) = return_type {
+                    frontier.mark(budget, self.recovery_type_missing(*return_type)?)?;
                 }
                 bindings.push_scope(budget)?;
                 for param in params {
@@ -475,9 +479,13 @@ impl<'budget> Recovery<'budget> {
                 ast::TypeRefKind::Optional(inner) => {
                     push(budget, &mut pending, &mut capacity, *inner)?
                 }
-                ast::TypeRefKind::Fn { params, ret, .. } => {
-                    if let Some(ret) = ret {
-                        push(budget, &mut pending, &mut capacity, *ret)?;
+                ast::TypeRefKind::Fn {
+                    params,
+                    return_type,
+                    ..
+                } => {
+                    if let Some(return_type) = return_type {
+                        push(budget, &mut pending, &mut capacity, *return_type)?;
                     }
                     for &ty in params {
                         push(budget, &mut pending, &mut capacity, ty)?;
@@ -548,7 +556,7 @@ pub(super) fn collect_recovery_marks(
             }
             _ => {
                 if let ExprKind::Block(block) = &ast.expr(expr).kind {
-                    for statement in &block.stmts {
+                    for statement in &block.statements {
                         budget.work(1)?;
                         if matches!(statement.kind, ast::StmtKind::RejectedFunction(_)) {
                             *missing = true;

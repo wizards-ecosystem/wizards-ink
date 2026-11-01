@@ -61,7 +61,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Binary { op, lhs, rhs } => start_binary(*op, *lhs, *rhs, span, work)?,
             ExprKind::Chain { operands, .. } => self.start_chain(operands, span, work)?,
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
             } => {
@@ -69,7 +69,7 @@ impl<'budget> Walk<'budget> {
                     then_branch: *then_branch,
                     else_branch: *else_branch,
                 })?;
-                work.push(|| Frame::Expr(*cond, Use::Value))?;
+                work.push(|| Frame::Expr(*condition, Use::Value))?;
             }
             ExprKind::Match {
                 scrutinee, arms, ..
@@ -291,7 +291,7 @@ impl<'budget> Walk<'budget> {
         work.push(|| {
             Frame::BlockNext(BlockState {
                 span,
-                statements: &block.stmts,
+                statements: &block.statements,
                 next: 0,
                 tail: block.tail,
             })

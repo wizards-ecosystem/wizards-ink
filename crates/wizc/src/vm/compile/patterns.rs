@@ -56,7 +56,9 @@ impl<'checked> Compiler<'checked> {
         while let Some(pat) = pending.pop() {
             match &self.ast(module).pat(pat).kind {
                 ast::PatKind::Wildcard(_) => {
-                    if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                    if let Some(PatRes::Binding(slot)) =
+                        self.tables(module).pattern_resolutions.get(&pat)
+                    {
                         let mark = self.mark();
                         let unit = self.temp();
                         self.emit(Op::Unit(unit), span);
@@ -142,7 +144,7 @@ impl<'checked> Compiler<'checked> {
     fn pattern_binds(&self, pat: PatId) -> bool {
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {
-            match self.tables(self.module()).pat_res.get(&pat) {
+            match self.tables(self.module()).pattern_resolutions.get(&pat) {
                 Some(PatRes::Binding(_)) => return true,
                 Some(PatRes::Struct { id, .. }) if self.checked.world.struct_info(*id).resource => {
                     return true;
@@ -204,13 +206,13 @@ impl<'checked> Compiler<'checked> {
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             ast::PatKind::Wildcard(_) => self.store_pattern_binding(pat, value, span, mode),
             ast::PatKind::Tuple(elements) => self.tuple_pattern(walk, pat, value, elements),
-            ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat) {
+            ast::PatKind::Path { .. } => match self.tables(module).pattern_resolutions.get(&pat) {
                 Some(PatRes::Binding(_)) => self.store_pattern_binding(pat, value, span, mode),
                 Some(PatRes::Variant {
-                    enm,
+                    enumeration,
                     variant,
                     fields,
-                }) => self.variant_pattern(walk, pat, value, (*enm, *variant), fields),
+                }) => self.variant_pattern(walk, pat, value, (*enumeration, *variant), fields),
                 Some(PatRes::Struct { id, fields }) => {
                     self.struct_pattern(walk, pat, value, *id, fields)
                 }
@@ -381,7 +383,9 @@ impl<'checked> Compiler<'checked> {
         if matches!(mode, Mode::Test { bindings: false }) {
             return;
         }
-        if let Some(PatRes::Binding(slot)) = self.tables(self.module()).pat_res.get(&pat) {
+        if let Some(PatRes::Binding(slot)) =
+            self.tables(self.module()).pattern_resolutions.get(&pat)
+        {
             let slot = *slot;
             if matches!(mode, Mode::Test { .. }) {
                 self.emit(
@@ -436,14 +440,14 @@ impl<'checked> Compiler<'checked> {
         walk: &mut PatternWalk<'_, 'checked>,
         pat: PatId,
         value: Reg,
-        (enm, variant): (EnumId, u32),
+        (enumeration, variant): (EnumId, u32),
         fields: &[(u32, PatId)],
     ) {
         let (span, mode) = (walk.span, walk.mode);
         walk.pending.push(Step::Release(self.mark()));
         if matches!(mode, Mode::Test { .. }) {
             let test = self.temp();
-            self.emit(Op::IsVariant(test, value, enm, variant), span);
+            self.emit(Op::IsVariant(test, value, enumeration, variant), span);
             walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
         } else if self.ownership().linear_pat(pat) {
             let moved = fields
@@ -560,7 +564,7 @@ impl<'checked> Compiler<'checked> {
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {
             if matches!(
-                self.tables(self.module()).pat_res.get(&pat),
+                self.tables(self.module()).pattern_resolutions.get(&pat),
                 Some(PatRes::Variant { .. })
             ) {
                 return true;

@@ -18,7 +18,7 @@ impl<'budget> Checker<'budget, '_> {
         let ExprKind::Block(body) = &self.ast(module).expr(block).kind else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
-        let Some(statement) = body.stmts.get(index) else {
+        let Some(statement) = body.statements.get(index) else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
         let span = statement.span;
@@ -39,11 +39,11 @@ impl<'budget> Checker<'budget, '_> {
             }
             StmtKind::Expr(expr) => work.expr(self.budget, *expr)?,
             StmtKind::Loop(kind) => self.enter_loop(kind, Site::new(module, span), work)?,
-            StmtKind::Assert { cond, message } => {
+            StmtKind::Assert { condition, message } => {
                 if let Some(message) = message {
                     work.expr(self.budget, *message)?;
                 }
-                work.expr(self.budget, *cond)?;
+                work.expr(self.budget, *condition)?;
             }
         }
         Ok(())
@@ -77,7 +77,7 @@ impl<'budget> Checker<'budget, '_> {
         let callable = self.callable_value(module, value, work.env)?;
         let callable = self.expr_is_callable(module, target)?.then_some(callable);
         self.budget.lookup(4)?;
-        match self.tables(module).name_res.get(&target) {
+        match self.tables(module).name_resolutions.get(&target) {
             Some(NameRes::Local(slot)) => {
                 work.env = self.workspace.env_set_local_value_and_callable(
                     self.budget,
@@ -133,7 +133,8 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         if iter.inout {
             self.budget.lookup(4)?;
-            let Some(PatRes::Binding(binder)) = self.tables(work.module).pat_res.get(&iter.pat)
+            let Some(PatRes::Binding(binder)) =
+                self.tables(work.module).pattern_resolutions.get(&iter.pat)
             else {
                 return Err(self.budget.stop_error(CompilerError::Invalidated));
             };

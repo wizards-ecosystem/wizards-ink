@@ -81,7 +81,7 @@ impl Projection<'_, '_> {
     pub(super) fn show_signature<'params>(
         &self,
         params: impl IntoIterator<Item = &'params Ty>,
-        ret: &Ty,
+        return_type: &Ty,
         names: &dyn TypeNames,
     ) -> Result<String, CompilerError> {
         let meter = self.meter();
@@ -98,9 +98,9 @@ impl Projection<'_, '_> {
         }
         append_owned_text(meter, &mut output, &mut capacity, ")")?;
         meter.work(1)?;
-        if !ret.is_unit() {
+        if !return_type.is_unit() {
             append_owned_text(meter, &mut output, &mut capacity, " -> ")?;
-            let shown = display_owned_type(ret, names, meter)?;
+            let shown = display_owned_type(return_type, names, meter)?;
             append_temporary_text(meter, &mut output, &mut capacity, shown)?;
         }
         meter.poll()?;
@@ -116,7 +116,11 @@ impl Projection<'_, '_> {
                     names: world,
                     params: &info.generic_names,
                 };
-                self.show_signature(info.params.iter().map(|param| &param.ty), &info.ret, &names)?
+                self.show_signature(
+                    info.params.iter().map(|param| &param.ty),
+                    &info.return_type,
+                    &names,
+                )?
             }
             CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
                 let info = world.struct_info(id);
@@ -141,7 +145,7 @@ impl Projection<'_, '_> {
             }
             CallTarget::Builtin(id) => {
                 let signature = world.builtin(id);
-                self.show_signature(&signature.params, &signature.ret, world)?
+                self.show_signature(&signature.params, &signature.return_type, world)?
             }
             CallTarget::Requirement {
                 interface,
@@ -156,7 +160,7 @@ impl Projection<'_, '_> {
                 };
                 self.show_signature(
                     requirement.params.iter().map(|param| &param.ty),
-                    &requirement.ret,
+                    &requirement.return_type,
                     &names,
                 )?
             }
@@ -491,7 +495,7 @@ impl Projection<'_, '_> {
         let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
         let ty = Some(self.show_signature(
             info.params.iter().map(|parameter| &parameter.ty),
-            &info.ret,
+            &info.return_type,
             &names,
         )?);
         let callable = Some(self.function_facts(id)?);
@@ -555,7 +559,7 @@ impl Projection<'_, '_> {
         let what = format_owned_text(meter, format_args!("fn {}.{}", info.name, requirement.name))?;
         let ty = Some(self.show_signature(
             requirement.params.iter().map(|parameter| &parameter.ty),
-            &requirement.ret,
+            &requirement.return_type,
             &names,
         )?);
         let declared = if requirement.uses_span.is_some() {
@@ -583,11 +587,15 @@ impl Projection<'_, '_> {
                 && narrower_than_expression
             {
                 meter.lookup(4)?;
-                let (what, docs, span) = match tables.pat_res.get(&pattern) {
-                    Some(PatRes::Variant { enm, variant, .. }) => {
-                        let info = self.session.checked.world.enum_info(*enm);
+                let (what, docs, span) = match tables.pattern_resolutions.get(&pattern) {
+                    Some(PatRes::Variant {
+                        enumeration,
+                        variant,
+                        ..
+                    }) => {
+                        let info = self.session.checked.world.enum_info(*enumeration);
                         (
-                            self.variant_heading(*enm, *variant)?,
+                            self.variant_heading(*enumeration, *variant)?,
                             copy_owned_text(meter, &info.docs)?,
                             self.openable(info.module, info.name_span)?,
                         )
@@ -663,7 +671,7 @@ impl Projection<'_, '_> {
     ) -> Result<(String, Option<CallableFacts>, String), CompilerError> {
         let meter = self.request.control();
         let tables = &self.session.checked.module_tables[index];
-        Ok(match tables.name_res.get(&expression) {
+        Ok(match tables.name_resolutions.get(&expression) {
             Some(NameRes::Fn(id)) => {
                 let info = self.session.checked.world.fn_info(*id);
                 (

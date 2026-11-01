@@ -59,9 +59,12 @@ impl Checker<'_> {
                 let params = materialize::sequence(self.budget, &info.params, |param| {
                     self.instantiate_ty(&param.ty, &args)
                 })?;
-                let ret = self.instantiate_ty(&info.ret, &args)?;
+                let return_type = self.instantiate_ty(&info.return_type, &args)?;
                 let row = Row::Uses(world.declared_row_in(self.budget, &info.declared_effects)?);
-                Resolved::Value(NameRes::Fn(id), self.function_type(params, ret, row)?)
+                Resolved::Value(
+                    NameRes::Fn(id),
+                    self.function_type(params, return_type, row)?,
+                )
             }
             ValueDef::Const(id) => {
                 let ty = match self.const_tys.get(id.0 as usize) {
@@ -78,21 +81,22 @@ impl Checker<'_> {
                     let params = materialize::sequence(self.budget, &signature.params, |param| {
                         self.instantiate_ty(param, &args)
                     })?;
-                    let ret = self.instantiate_ty(&signature.ret, &args)?;
+                    let return_type = self.instantiate_ty(&signature.return_type, &args)?;
                     let row = Row::Uses(world.builtin_row_in(self.budget, signature.kind)?);
                     Resolved::Value(
                         NameRes::Builtin(set[0]),
-                        self.function_type(params, ret, row)?,
+                        self.function_type(params, return_type, row)?,
                     )
                 } else {
                     Resolved::AmbiguousBuiltin
                 }
             }
-            ValueDef::Variant(enm, index) => {
-                let info = world.enum_info(enm);
+            ValueDef::Variant(enumeration, index) => {
+                let info = world.enum_info(enumeration);
                 let args = self.instantiate(&info.bounds, &info.name)?;
-                let ty = materialize::variant_value_type(self.budget, world, enm, index, &args)?;
-                Resolved::Value(NameRes::Variant(enm, index), ty)
+                let ty =
+                    materialize::variant_value_type(self.budget, world, enumeration, index, &args)?;
+                Resolved::Value(NameRes::Variant(enumeration, index), ty)
             }
         })
     }

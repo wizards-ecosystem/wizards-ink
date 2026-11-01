@@ -179,7 +179,7 @@ fn final_preflight_failure_keeps_every_owner_in_the_pending_plan() {
         let writebacks = &program.writebacks[call.writebacks as usize];
         assert_eq!(writebacks.len(), 2);
         let tables = checked.tables(program.body(root).module);
-        let expr = tables.call_res.iter().find_map(|(expr, resolution)| {
+        let expr = tables.call_resolutions.iter().find_map(|(expr, resolution)| {
             matches!(resolution.target, crate::check::CallTarget::Fn(id) if checked.world.fn_info(id).name == callee).then_some(*expr)
         }).expect("resolved call");
         for (ordinal, writeback) in writebacks.iter().enumerate() {

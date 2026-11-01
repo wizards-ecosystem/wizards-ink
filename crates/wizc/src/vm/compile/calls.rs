@@ -103,7 +103,7 @@ impl<'checked> Compiler<'checked> {
         span: Span,
     ) -> Reg {
         let module = self.module();
-        let resolution = self.tables(module).call_res[&expr].clone();
+        let resolution = self.tables(module).call_resolutions[&expr].clone();
         let Ty::Enum(_, parts) = &self.tables(module).expr_tys[&operand] else {
             unreachable!("a checked try operand is a Result")
         };
@@ -157,7 +157,7 @@ impl<'checked> Compiler<'checked> {
                 none_jump = Some(this.jump_unless_some(callee, span));
                 callee = this.borrow_payload(callee, span);
             }
-            let field = this.tables(module).field_res[&expr];
+            let field = this.tables(module).field_resolutions[&expr];
             let function = this.temp();
             this.note_ownership(function, OwnershipClass::Counted);
             this.emit_field(function, callee, OperandMode::Copy, field, span);
@@ -193,7 +193,7 @@ impl<'checked> Compiler<'checked> {
         span: Span,
     ) {
         let module = self.module();
-        let resolution = self.tables(module).call_res[&expr].clone();
+        let resolution = self.tables(module).call_resolutions[&expr].clone();
         let mark = self.mark();
         let takes_receiver = resolution
             .args
@@ -250,7 +250,11 @@ impl<'checked> Compiler<'checked> {
                     .get(&expr)
                     .cloned()
                     .unwrap_or_default();
-                self.checked.world.fn_info(id).ret.instantiate(&args)
+                self.checked
+                    .world
+                    .fn_info(id)
+                    .return_type
+                    .instantiate(&args)
             }
             CallTarget::Requirement { bound, .. } => {
                 let lexical = self
@@ -774,7 +778,7 @@ impl<'checked> Compiler<'checked> {
             })
             .collect();
         let erased_return = world.interface_info(interface).requirements[requirement as usize]
-            .ret
+            .return_type
             .instantiate(&substitution);
         let returns = scalar_type(&erased_return);
         let return_ownership = self.ownership_class(self.module(), &erased_return, bounds);
@@ -1058,7 +1062,7 @@ impl<'checked> Compiler<'checked> {
             CallTarget::Builtin(id) => Some(Callee::Builtin(id)),
             CallTarget::StructCtor(id) => Some(Callee::Struct(id)),
             CallTarget::StructUpdate(_) => unreachable!("an update writes into its base"),
-            CallTarget::Variant(enm, index) => Some(Callee::Variant(enm, index)),
+            CallTarget::Variant(enumeration, index) => Some(Callee::Variant(enumeration, index)),
             CallTarget::Value => unreachable!("value calls are compiled separately"),
             CallTarget::Requirement {
                 interface,

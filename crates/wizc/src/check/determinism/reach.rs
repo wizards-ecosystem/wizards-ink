@@ -99,7 +99,7 @@ fn record_callee(
     result: &mut ReachResult,
 ) -> Result<(), CompilerError> {
     budget.lookup(4)?;
-    if let Some(call) = found.call_res.get(&expr)
+    if let Some(call) = found.call_resolutions.get(&expr)
         && let CallTarget::Fn(id) = call.target
     {
         result.calls.insert_in(budget, id)?;
@@ -159,7 +159,7 @@ fn push_expression_children(
             push(*start)?;
         }
         ExprKind::If {
-            cond,
+            condition,
             then_branch,
             else_branch,
         } => {
@@ -167,7 +167,7 @@ fn push_expression_children(
                 push(*other)?;
             }
             push(*then_branch)?;
-            push(*cond)?;
+            push(*condition)?;
         }
         ExprKind::Match {
             scrutinee, arms, ..
@@ -218,7 +218,7 @@ fn push_block_children(
     if let Some(tail) = block.tail {
         push(tail)?;
     }
-    for statement in block.stmts.iter().rev() {
+    for statement in block.statements.iter().rev() {
         budget.work(1)?;
         push_statement_children(statement, push)?;
     }
@@ -244,11 +244,11 @@ fn push_statement_children(
             }
             ast::LoopKind::Infinite { body } => push(*body)?,
         },
-        StmtKind::Assert { cond, message } => {
+        StmtKind::Assert { condition, message } => {
             if let Some(message) = message {
                 push(*message)?;
             }
-            push(*cond)?;
+            push(*condition)?;
         }
     }
     Ok(())

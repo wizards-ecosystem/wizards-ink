@@ -268,15 +268,15 @@ impl Rebinding<'_> {
     ) -> Result<(), CompilerError> {
         let ModuleTables {
             diagnostics,
-            name_res,
+            name_resolutions,
             marked_names,
             storage_roots,
-            call_res,
+            call_resolutions,
             call_type_args,
             dictionaries,
-            field_res,
+            field_resolutions,
             index_kind,
-            pat_res,
+            pattern_resolutions,
             iter_slots,
             bodies,
             closures,
@@ -307,7 +307,8 @@ impl Rebinding<'_> {
                 )?;
             };
         }
-        map!(expr, name_res, |value| self.scalar(self.name(*value)?));
+        map!(expr, name_resolutions, |value| self
+            .scalar(self.name(*value)?));
         map!(expr, marked_names, |value| self.owned(|| Ok(
             crate::check::MarkedName {
                 declaration: self.span(value.declaration)?,
@@ -320,15 +321,15 @@ impl Rebinding<'_> {
                 slot: value.slot,
             }
         )));
-        map!(expr, call_res, |value| self.call(value));
+        map!(expr, call_resolutions, |value| self.call(value));
         map!(expr, call_type_args, |value| self
             .vector(value, |ty| self.ty(ty)));
         map!(expr, dictionaries, |value| self
             .vector(value, |evidence| self
                 .scalar(self.evidence(*evidence)?)));
-        map!(expr, field_res, |value| self.scalar(*value));
+        map!(expr, field_resolutions, |value| self.scalar(*value));
         map!(expr, index_kind, |value| self.scalar(*value));
-        map!(pat, pat_res, |value| self.pattern(value));
+        map!(pat, pattern_resolutions, |value| self.pattern(value));
         map!(expr, iter_slots, |value| self.scalar(*value));
         map!(expr, bodies, |value| self.body(value));
         map!(expr, closures, |value| self.closure(value));
@@ -562,15 +563,15 @@ impl Rebinding<'_> {
         match pattern {
             PatRes::Binding(slot) => Ok(owner.create(|| PatRes::Binding(*slot)).into_inner()),
             PatRes::Variant {
-                enm,
+                enumeration,
                 variant,
                 fields,
             } => {
-                let enm = self.semantic(Kind::Enum, &self.bindings.enums, enm.0)?;
+                let enumeration = self.semantic(Kind::Enum, &self.bindings.enums, enumeration.0)?;
                 let rebound = self.pattern_fields(fields)?;
                 Ok(owner
                     .create(|| PatRes::Variant {
-                        enm,
+                        enumeration,
                         variant: *variant,
                         fields: rebound,
                     })
@@ -594,7 +595,7 @@ impl Rebinding<'_> {
             Ok(Binding {
                 name: self.text(&value.name)?,
                 ty: self.ty(&value.ty)?,
-                decl: self.span(value.decl)?,
+                declaration: self.span(value.declaration)?,
                 visible_from: self
                     .span(Span::new(value.visible_from, value.visible_from))?
                     .start,

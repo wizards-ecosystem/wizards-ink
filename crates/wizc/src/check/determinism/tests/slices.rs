@@ -20,17 +20,17 @@ fn assign_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), Comp
     let ExprKind::Block(body) = &ast.expr(info.body).kind else {
         unreachable!()
     };
-    let StmtKind::Assign { target, .. } = body.stmts[1].kind else {
+    let StmtKind::Assign { target, .. } = body.statements[1].kind else {
         unreachable!()
     };
     let StmtKind::Let {
         target: binding, ..
-    } = body.stmts[0].kind
+    } = body.statements[0].kind
     else {
         unreachable!()
     };
     let PatRes::Binding(slot) =
-        fixture.tables[info.module.0 as usize - world::STD_MODULES].pat_res[&binding]
+        fixture.tables[info.module.0 as usize - world::STD_MODULES].pattern_resolutions[&binding]
     else {
         unreachable!()
     };

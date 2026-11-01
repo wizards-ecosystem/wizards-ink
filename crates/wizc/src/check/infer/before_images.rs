@@ -44,7 +44,7 @@ impl BeforeImage for BodyContext {
         Ok(Self {
             storage: self.storage,
             key: self.key,
-            ret: self.ret.copy_in(budget)?,
+            return_type: self.return_type.copy_in(budget)?,
             escaping: self.escaping,
             recovery: self.recovery,
             locals: self.locals.copy_in(budget)?,

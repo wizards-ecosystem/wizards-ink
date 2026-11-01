@@ -973,11 +973,11 @@ impl<'patterns> Workspace<'patterns> {
                     format_args!("{value}"),
                 ),
                 DCtor::Variant(index) => {
-                    let enm = match self.ty(ty) {
+                    let enumeration = match self.ty(ty) {
                         Ty::Enum(id, _) => *id,
                         _ => EnumId(0),
                     };
-                    let info = context.world.enum_info(enm);
+                    let info = context.world.enum_info(enumeration);
                     let name = &info.variants[index as usize].0;
                     let labels = info.variant_labels(index);
                     materialize::append_text(budget, output, &mut capacity, name)?;

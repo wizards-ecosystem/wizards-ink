@@ -242,16 +242,16 @@ impl fmt::Debug for AstIdentity {
 #[derive(PartialEq, Default, Debug)]
 pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
-    pub name_res: HashMap<ast::ExprId, NameRes>,
+    pub name_resolutions: HashMap<ast::ExprId, NameRes>,
     pub marked_names: HashMap<ast::ExprId, MarkedName>,
     pub(crate) storage_roots: HashMap<ast::ExprId, StorageRoot>,
-    pub call_res: HashMap<ast::ExprId, CallRes>,
+    pub call_resolutions: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
     /// For a call to a function with interface bounds, how its types meet each bound, in order.
     pub dictionaries: HashMap<ast::ExprId, Vec<world::Evidence>>,
-    pub field_res: HashMap<ast::ExprId, u32>,
+    pub field_resolutions: HashMap<ast::ExprId, u32>,
     pub index_kind: HashMap<ast::ExprId, IndexKind>,
-    pub pat_res: HashMap<ast::PatId, PatRes>,
+    pub pattern_resolutions: HashMap<ast::PatId, PatRes>,
     pub iter_slots: HashMap<ast::ExprId, u32>,
     pub bodies: HashMap<ast::ExprId, BodyInfo>,
     pub closures: HashMap<ast::ExprId, ClosureInfo>,
@@ -308,7 +308,7 @@ pub struct Binding {
     pub name: String,
     pub ty: types::Ty,
     /// Where the name itself is written.
-    pub decl: crate::span::Span,
+    pub declaration: crate::span::Span,
     /// Where it becomes nameable: after its own `let`, not inside its initializer.
     pub visible_from: u32,
     /// The scope it belongs to: a block, a match arm, a loop body, a whole function.
@@ -395,7 +395,7 @@ pub enum PatRes {
     Binding(u32),
     /// `fields` pairs each payload index with the pattern that matches it.
     Variant {
-        enm: EnumId,
+        enumeration: EnumId,
         variant: u32,
         fields: Vec<(u32, ast::PatId)>,
     },
@@ -960,7 +960,7 @@ fn operands(
 ) -> Option<Vec<ast::ExprId>> {
     use ast::{BinOp, ExprKind};
     Some(match &ast.expr(expr).kind {
-        ExprKind::Field { base, .. } if !tables.name_res.contains_key(&expr) => vec![*base],
+        ExprKind::Field { base, .. } if !tables.name_resolutions.contains_key(&expr) => vec![*base],
         ExprKind::Index { base, index } => vec![*base, *index],
         ExprKind::Unary { operand, .. } => vec![*operand],
         ExprKind::Binary {

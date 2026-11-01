@@ -250,11 +250,11 @@ impl<'world> Context<'world> {
                         Ok(())
                     }
                     Some(PatRes::Variant {
-                        enm,
+                        enumeration,
                         variant,
                         fields,
                     }) => {
-                        let arity = self.world.enum_info(*enm).variants[*variant as usize]
+                        let arity = self.world.enum_info(*enumeration).variants[*variant as usize]
                             .1
                             .len();
                         let start = workspace.normalize_fields.values.len();

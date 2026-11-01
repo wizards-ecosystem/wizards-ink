@@ -53,7 +53,7 @@ pub(in crate::check) struct RejectedSignature {
     pub bounds: Vec<TraitSet>,
     pub witnesses: Vec<BoundWitness>,
     pub params: Vec<Ty>,
-    pub ret: Ty,
+    pub return_type: Ty,
 }
 
 impl retire::Retirement for RejectedSignature {
@@ -65,7 +65,7 @@ impl retire::Retirement for RejectedSignature {
                 &self.bounds,
                 &self.witnesses,
                 &self.params,
-                &self.ret,
+                &self.return_type,
             ],
         )
     }
@@ -362,10 +362,10 @@ impl World {
                 found.push((*id, index as u32));
             }
         }
-        if let Some(ValueDef::Variant(enm, variant)) = self.prelude_values.get(name) {
-            let info = self.enum_info(*enm);
+        if let Some(ValueDef::Variant(enumeration, variant)) = self.prelude_values.get(name) {
+            let info = self.enum_info(*enumeration);
             if !info.opaque || info.module == module {
-                found.push((*enm, *variant));
+                found.push((*enumeration, *variant));
             }
         }
         found.sort_by(|(left_enum, left_variant), (right_enum, right_variant)| {
@@ -672,7 +672,7 @@ pub struct FnInfo {
     /// The conformance whose `conform` block declares it.
     pub conformance: Option<ConformanceId>,
     pub params: Vec<ParamSig>,
-    pub ret: Ty,
+    pub return_type: Ty,
     /// What the `uses` clause claims, resolved.
     pub declared_effects: EffectSet,
     pub uses_span: Option<Span>,
@@ -698,7 +698,7 @@ impl FnInfo {
         for param in &self.params {
             param.prepare_drop(meter)?;
         }
-        prepare_ty_drop(&self.ret, meter)?;
+        prepare_ty_drop(&self.return_type, meter)?;
         self.declared_effects.prepare_drop(meter)?;
         meter.work(1)?;
         meter.work(self.effect_params.len())
@@ -797,7 +797,7 @@ pub struct BuiltinSig {
     pub name: &'static str,
     pub generics: u32,
     pub params: Vec<Ty>,
-    pub ret: Ty,
+    pub return_type: Ty,
     pub first_inout: bool,
     pub first_read: bool,
     pub kind: Builtin,
@@ -809,7 +809,7 @@ impl BuiltinSig {
         for ty in &self.params {
             prepare_ty_drop(ty, meter)?;
         }
-        prepare_ty_drop(&self.ret, meter)
+        prepare_ty_drop(&self.return_type, meter)
     }
 }
 
@@ -985,10 +985,10 @@ fn copy_ty_for_world<M: bootstrap::materialize::BootstrapProducer>(
         Ty::Set(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Set),
         Ty::Deque(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Deque),
         Ty::Heap(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Heap),
-        Ty::Fn(params, ret, row) => function(
+        Ty::Fn(params, return_type, row) => function(
             meter,
             copy_ty_vector(params, meter)?,
-            copy_ty_for_world(ret, meter)?,
+            copy_ty_for_world(return_type, meter)?,
             row.clone(),
         ),
         Ty::Task(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Task),

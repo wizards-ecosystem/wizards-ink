@@ -207,7 +207,7 @@ impl LateFixture {
                         name: late_name("f", 2 + index),
                         generics: Vec::new(),
                         params: Vec::new(),
-                        ret: None,
+                        return_type: None,
                         uses: None,
                         sig_end: 0,
                         body: ast::ExprId(0),
@@ -911,8 +911,12 @@ fn multivariable_overlap_matches_independent_ground_assignments() {
         match kind {
             0 => Ty::Tuple(parts),
             1 => {
-                let ret = parts.pop().unwrap();
-                Ty::Fn(parts, Box::new(ret), crate::check::types::Row::free())
+                let return_type = parts.pop().unwrap();
+                Ty::Fn(
+                    parts,
+                    Box::new(return_type),
+                    crate::check::types::Row::free(),
+                )
             }
             2 => {
                 let key = parts.remove(0);
@@ -1142,7 +1146,7 @@ fn type_lowering_reports_a_row_after_the_types_it_follows() {
             span,
         });
     }
-    for (params, ret, start) in [
+    for (params, return_type, start) in [
         (vec![ast::TypeId(0)], Some(ast::TypeId(1)), 3),
         (vec![ast::TypeId(3)], Some(ast::TypeId(2)), 4),
     ] {
@@ -1150,7 +1154,7 @@ fn type_lowering_reports_a_row_after_the_types_it_follows() {
         module.types.push(ast::TypeRef {
             kind: ast::TypeRefKind::Fn {
                 params,
-                ret,
+                return_type,
                 uses: Some(ast::UsesClause {
                     effects: vec![ast::EffectPath {
                         segments: vec![ast::Name {

@@ -41,7 +41,7 @@ fn a_recovery_body_does_not_capture_or_publish_an_outer_local() {
         checker.insert_marked_name(ExprId(0), mark).unwrap();
         checker.pop_body().unwrap();
         assert!(!checker.body().locals[0].used);
-        assert!(checker.tables.name_res.is_empty());
+        assert!(checker.tables.name_resolutions.is_empty());
         assert!(checker.tables.bodies.is_empty());
         assert!(checker.tables.closures.is_empty());
         assert_eq!(

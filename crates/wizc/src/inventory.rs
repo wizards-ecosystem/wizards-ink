@@ -590,7 +590,7 @@ fn builtin_signature(
                 ty,
             )
         }),
-        &builtin.ret,
+        &builtin.return_type,
         &names_with_types,
     );
     if signature.is_ok() || budget.poll().is_ok() {
@@ -760,7 +760,7 @@ fn function_entry(
         info.params
             .iter()
             .map(|param| (param.mode_prefix(), &param.ty)),
-        &info.ret,
+        &info.return_type,
         &names,
     )?;
     if !found.ground.is_empty() {
@@ -806,7 +806,7 @@ fn interface_signature(
                 .params
                 .iter()
                 .map(|param| (param.mode_prefix(), &param.ty)),
-            &requirement.ret,
+            &requirement.return_type,
             &names,
         )?;
         signature.append(budget, &shown)?;
@@ -829,7 +829,7 @@ fn function_signature<'params>(
     generic_names: &[String],
     bounds: &[TraitSet],
     params: impl IntoIterator<Item = (&'static str, &'params crate::check::types::Ty)>,
-    ret: &crate::check::types::Ty,
+    return_type: &crate::check::types::Ty,
     type_names: &dyn TypeNames,
 ) -> Result<String, CompilerError> {
     let mut signature = OwnedText::default();
@@ -845,7 +845,7 @@ fn function_signature<'params>(
         append_displayed_type(budget, &mut signature, ty, type_names)?;
     }
     signature.append(budget, ") -> ")?;
-    append_displayed_type(budget, &mut signature, ret, type_names)?;
+    append_displayed_type(budget, &mut signature, return_type, type_names)?;
     Ok(signature.into_inner())
 }
 

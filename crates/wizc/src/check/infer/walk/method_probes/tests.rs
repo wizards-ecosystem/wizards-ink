@@ -186,12 +186,12 @@ fn ordinary_method_receivers_need_no_speculative_diagnostics() {
     for root in roots {
         assert_eq!(checker.infer_expr(root, None).unwrap(), Ty::Int);
         assert_eq!(
-            checker.tables.call_res[&root].target,
+            checker.tables.call_resolutions[&root].target,
             CallTarget::Fn(target)
         );
         checker.assert_settled();
     }
-    assert_eq!(checker.tables.call_res.len(), 3);
+    assert_eq!(checker.tables.call_resolutions.len(), 3);
     assert!(checker.tables.diagnostics.is_empty());
     assert_eq!(budget.usage().diagnostics, 0);
 }
@@ -279,7 +279,7 @@ fn admitted_map_receivers_preserve_direct_and_derived_place_results() {
                 Some(&IndexKind::MapKey)
             );
         } else if shape == 2 {
-            assert_eq!(checker.tables.field_res.get(&root), Some(&0));
+            assert_eq!(checker.tables.field_resolutions.get(&root), Some(&0));
         }
         assert!(checker.tables.diagnostics.is_empty());
         assert_eq!(budget.usage().diagnostics, 0);

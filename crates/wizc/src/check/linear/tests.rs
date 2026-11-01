@@ -197,7 +197,7 @@ fn mixed_shape(depth: usize) -> (ast::Module, ExprId) {
             0 => push(
                 &mut ast,
                 ExprKind::If {
-                    cond: condition,
+                    condition,
                     then_branch: body,
                     else_branch: None,
                 },
@@ -217,7 +217,7 @@ fn mixed_shape(depth: usize) -> (ast::Module, ExprId) {
             2 => push(
                 &mut ast,
                 ExprKind::Block(ast::Block {
-                    stmts: vec![ast::Stmt {
+                    statements: vec![ast::Stmt {
                         kind: StmtKind::Loop(ast::LoopKind::While { condition, body }),
                         span: Span::new(0, 1),
                     }],
@@ -229,7 +229,7 @@ fn mixed_shape(depth: usize) -> (ast::Module, ExprId) {
                     &mut ast,
                     ExprKind::Closure {
                         params: Vec::new(),
-                        ret: None,
+                        return_type: None,
                         body,
                     },
                 );

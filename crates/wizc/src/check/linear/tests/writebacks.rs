@@ -7,7 +7,7 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
     let mut names = Vec::new();
     for slot in 0..5 {
         let expr = push(&mut ast, ExprKind::Name(format!("owner{slot}")));
-        tables.name_res.insert(expr, NameRes::Local(slot));
+        tables.name_resolutions.insert(expr, NameRes::Local(slot));
         if slot != 0 {
             tables.linear_exprs.insert(expr, Ty::Int);
         }
@@ -25,7 +25,7 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
                 optional: false,
             },
         );
-        tables.field_res.insert(field, 0);
+        tables.field_resolutions.insert(field, 0);
         tables.linear_exprs.insert(field, Ty::Int);
         field
     } else {
@@ -43,11 +43,11 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
                 optional: false,
             },
         );
-        tables.field_res.insert(expr, 2);
+        tables.field_resolutions.insert(expr, 2);
         expr
     } else {
         let expr = push(&mut ast, ExprKind::Name("scalar".into()));
-        tables.name_res.insert(expr, NameRes::Local(10));
+        tables.name_resolutions.insert(expr, NameRes::Local(10));
         expr
     };
     let call = push(
@@ -66,7 +66,7 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
                 .collect(),
         },
     );
-    tables.call_res.insert(
+    tables.call_resolutions.insert(
         call,
         crate::check::CallRes {
             inout_sources: (0..4)
@@ -282,7 +282,7 @@ fn main() {
     );
     let tables = &checked.module_tables()[0];
     let call = tables
-        .call_res
+        .call_resolutions
         .iter()
         .find_map(|(expr, resolution)| match resolution.target {
             CallTarget::Fn(id) if checked.world.fn_info(id).name == "transfer" => Some(*expr),
@@ -293,7 +293,7 @@ fn main() {
         tables.writeback_drops[&(call, 0)].is_empty(),
         "plans={:?}, names={:?}, temps={:?}",
         tables.writeback_drops,
-        tables.name_res,
+        tables.name_resolutions,
         tables.linear_temps
     );
     assert_eq!(tables.writeback_drops[&(call, 1)].len(), 1);

@@ -13,7 +13,7 @@ use super::{Walk, owned_vec, pop_scalar, push_scalar};
 impl<'budget> Walk<'budget> {
     pub(super) fn lint_send(&mut self, call: ExprId) -> Result<()> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.call_res.get(&call) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&call) else {
             return Ok(());
         };
         let CallTarget::Builtin(id) = resolution.target else {

@@ -209,10 +209,17 @@ impl<'budget> Walker<'budget> {
                 }
             }
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
-            } => self.schedule_if(expr, position, *cond, *then_branch, *else_branch, pending)?,
+            } => self.schedule_if(
+                expr,
+                position,
+                *condition,
+                *then_branch,
+                *else_branch,
+                pending,
+            )?,
             ExprKind::Match {
                 scrutinee, arms, ..
             } => self.schedule_match(expr, position, *scrutinee, arms, pending)?,
@@ -271,7 +278,7 @@ impl<'budget> Walker<'budget> {
             StmtKind::Let { target, value, .. } => {
                 pending.push(|| Step::Pattern(*target))?;
                 self.budget.lookup(4)?;
-                let position = match self.tables.pat_res.get(target) {
+                let position = match self.tables.pattern_resolutions.get(target) {
                     Some(PatRes::Binding(slot)) => Position::Bind(self.scopes.len() - 1, *slot),
                     _ => Position::Value,
                 };
@@ -279,7 +286,7 @@ impl<'budget> Walker<'budget> {
             }
             StmtKind::Assign { target, value, .. } => {
                 self.budget.lookup(4)?;
-                let slot = match self.tables.name_res.get(target) {
+                let slot = match self.tables.name_resolutions.get(target) {
                     Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, *slot)),
                     Some(NameRes::Capture(index)) => {
                         self.resolve_capture(self.scopes.len() - 1, *index)?
@@ -316,11 +323,11 @@ impl<'budget> Walker<'budget> {
                 }
                 ast::LoopKind::Infinite { body } => pending.push_value(*body)?,
             },
-            StmtKind::Assert { cond, message } => {
+            StmtKind::Assert { condition, message } => {
                 if let Some(message) = message {
                     pending.push_value(*message)?;
                 }
-                pending.push_value(*cond)?;
+                pending.push_value(*condition)?;
             }
         }
         Ok(())
@@ -443,7 +450,7 @@ impl<'budget> Walker<'budget> {
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
-        let resolved = self.tables.call_res.get(&expr);
+        let resolved = self.tables.call_resolutions.get(&expr);
         if resolved.is_none() {
             self.effects.unknown = true;
         }
@@ -531,7 +538,7 @@ impl<'budget> Walker<'budget> {
         &mut self,
         expr: ExprId,
         position: Position,
-        cond: ExprId,
+        condition: ExprId,
         then_branch: ExprId,
         else_branch: Option<ExprId>,
         pending: &mut Pending<'budget>,
@@ -541,7 +548,7 @@ impl<'budget> Walker<'budget> {
             pending.push(|| Step::Expr(other, position))?;
         }
         pending.push(|| Step::Expr(then_branch, position))?;
-        pending.push_value(cond)
+        pending.push_value(condition)
     }
 
     fn schedule_match(
@@ -577,7 +584,7 @@ impl<'budget> Walker<'budget> {
             let position = self.branch_position(expr, position)?;
             pending.push(|| Step::Expr(tail, position))?;
         }
-        pending.extend(block.stmts.iter().rev().map(Step::Stmt))
+        pending.extend(block.statements.iter().rev().map(Step::Stmt))
     }
 
     fn schedule_unknown(
@@ -613,7 +620,7 @@ impl<'budget> Walker<'budget> {
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
-        if let Some(conversion) = self.tables.call_res.get(&expr) {
+        if let Some(conversion) = self.tables.call_resolutions.get(&expr) {
             let target = conversion.target;
             pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
         }
@@ -654,7 +661,7 @@ impl<'budget> Walker<'budget> {
     fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {
         self.absorb_direct(found)?;
         self.budget.lookup(4)?;
-        if let Some(resolution) = self.tables.call_res.get(&expr)
+        if let Some(resolution) = self.tables.call_resolutions.get(&expr)
             && let CallTarget::Fn(id) = resolution.target
         {
             let info = self.world.fn_info(id);
@@ -700,7 +707,7 @@ impl<'budget> Walker<'budget> {
         };
         self.budget.lookup(8)?;
         let (Some(&field), Some(Ty::Struct(id, args))) = (
-            self.tables.field_res.get(&expr),
+            self.tables.field_resolutions.get(&expr),
             self.tables.expr_tys.get(&base),
         ) else {
             return Ok(None);

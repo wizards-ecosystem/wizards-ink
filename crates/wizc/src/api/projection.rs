@@ -170,7 +170,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         };
         meter.lookup(4)?;
         let found = tables
-            .call_res
+            .call_resolutions
             .get(&call)
             .map(|resolution| resolution.target);
         meter.poll()?;
@@ -198,7 +198,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             let call = ExprId(item);
             meter.lookup(4)?;
             if !tables
-                .call_res
+                .call_resolutions
                 .get(&call)
                 .is_some_and(|resolution| matches!(resolution.target, CallTarget::Value))
             {
@@ -229,7 +229,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             _ => return Ok(None),
         };
         meter.lookup(4)?;
-        let Some(field) = tables.field_res.get(&call).copied() else {
+        let Some(field) = tables.field_resolutions.get(&call).copied() else {
             return Ok(None);
         };
         let Some((_, field_ty)) = self

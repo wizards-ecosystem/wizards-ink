@@ -501,8 +501,8 @@ Ok(())
             checker.instantiate_for_call(call.expr, &bounds, signature.name, call.span)?;
         let params =
             materialize::instantiate_tys(checker.budget, &signature.params, &generic_args)?;
-        let ret = checker.instantiate_ty(&signature.ret, &generic_args)?;
-        let hints = checker.literal_var_hints(&ret, expected.as_ref())?;
+        let return_type = checker.instantiate_ty(&signature.return_type, &generic_args)?;
+        let hints = checker.literal_var_hints(&return_type, expected.as_ref())?;
         if signature.first_inout {
             if let Some(arg) = call.args.first()
                 && !arg.by_ref
@@ -548,7 +548,7 @@ Ok(())
                 let ty = checker.place_type_only(arg.value)?;
                 checker.push_inout_type(call.expr, 0, ty)?;
             }
-            checker.insert_call_res(
+            checker.insert_call_resolution(
                 call.expr,
                 CallRes {
                     inout_sources: checker.empty_inout_sources()?,
@@ -556,7 +556,7 @@ Ok(())
                     args: sources,
                 },
             )?;
-            walk.result(ret)?;
+            walk.result(return_type)?;
 
             Ok(())
         })?;

@@ -22,7 +22,7 @@ fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
     let body = push(
         &mut ast,
         ExprKind::Block(ast::Block {
-            stmts: vec![ast::Stmt {
+            statements: vec![ast::Stmt {
                 kind: StmtKind::Assign {
                     target,
                     value,
@@ -39,7 +39,7 @@ fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
         Ty::Tuple(vec![Ty::Int, component.clone()]),
     ]);
     for (expr, slot) in [(first, 0), (second, 1), (value, 2), (values, 4)] {
-        tables.name_res.insert(expr, NameRes::Local(slot));
+        tables.name_resolutions.insert(expr, NameRes::Local(slot));
     }
     tables.linear_exprs.insert(first, component.clone());
     tables.linear_exprs.insert(second, component.clone());
@@ -125,26 +125,26 @@ fn main() {
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let ast = modules[0].ast();
     let tables = &checked.module_tables()[0];
-    let (target, value, span) =
-        ast.exprs
-            .iter()
-            .find_map(|expr| match &expr.kind {
-                ExprKind::Block(block) => block.stmts.iter().find_map(|statement| match statement
-                    .kind
-                {
-                    StmtKind::Assign { target, value, .. } => Some((target, value, statement.span)),
-                    _ => None,
-                }),
+    let (target, value, span) = ast
+        .exprs
+        .iter()
+        .find_map(|expr| match &expr.kind {
+            ExprKind::Block(block) => block.statements.iter().find_map(|statement| match statement
+                .kind
+            {
+                StmtKind::Assign { target, value, .. } => Some((target, value, statement.span)),
                 _ => None,
-            })
-            .unwrap();
+            }),
+            _ => None,
+        })
+        .unwrap();
     let ExprKind::Tuple(outer) = &ast.expr(target).kind else {
         panic!("tuple target")
     };
     let ExprKind::Tuple(inner) = &ast.expr(outer[1]).kind else {
         panic!("nested tuple target")
     };
-    let local = |expr| match tables.name_res[&expr] {
+    let local = |expr| match tables.name_resolutions[&expr] {
         NameRes::Local(slot) => slot,
         _ => panic!("local destination"),
     };
@@ -258,7 +258,7 @@ fn main() {{
             tables.diagnostics
         );
         let call = tables
-            .call_res
+            .call_resolutions
             .iter()
             .find_map(|(expr, resolution)| match resolution.target {
                 CallTarget::Fn(id) if checked.world.fn_info(id).name == "update" => Some(*expr),
@@ -275,7 +275,7 @@ fn main() {{
         let destination_drop = drops.iter().find(|drop| matches!(&drop.ty, Ty::Struct(id, _) if checked.world.struct_info(*id).name == name)).unwrap();
         assert!(destination_drop.moved.is_empty());
         assert_eq!(
-            tables.call_res[&call].inout_sources,
+            tables.call_resolutions[&call].inout_sources,
             [crate::check::InoutSource {
                 param: 0,
                 mode: crate::check::InoutMode::Copy,
@@ -335,7 +335,7 @@ fn main() {{
             tables.diagnostics
         );
         let call = tables
-            .call_res
+            .call_resolutions
             .iter()
             .find_map(|(expr, resolution)| match resolution.target {
                 CallTarget::Fn(id) if checked.world.fn_info(id).name == "nested" => Some(*expr),
@@ -345,7 +345,7 @@ fn main() {{
         let before = &tables.writeback_drops[&(call, 0)];
         let after = &tables.writeback_drops[&(call, 1)];
         let builtin = tables
-            .call_res
+            .call_resolutions
             .iter()
             .find_map(|(expr, resolution)| {
                 matches!(resolution.target, CallTarget::Builtin(id) if checked.world.builtin(id).kind == crate::check::world::Builtin::ListPush)

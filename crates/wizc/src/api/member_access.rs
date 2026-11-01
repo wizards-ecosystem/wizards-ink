@@ -118,7 +118,7 @@ impl ProgramView<'_> {
                 ast::ExprKind::Name(name) => {
                     let at = module.expr(expr).span.start;
                     meter.lookup(4)?;
-                    let result = match tables.name_res.get(&expr) {
+                    let result = match tables.name_resolutions.get(&expr) {
                         Some(NameRes::Local(_)) => {
                             self.binding_assignable(projection, index, name, at)?
                         }

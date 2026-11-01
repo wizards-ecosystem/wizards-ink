@@ -84,9 +84,9 @@ impl Session {
             push_declaration(
                 budget,
                 occurrences,
-                Identity::Binding(index, binding.decl),
+                Identity::Binding(index, binding.declaration),
                 index,
-                binding.decl,
+                binding.declaration,
             )?;
         }
 
@@ -567,7 +567,7 @@ impl Session {
             return budget.poll();
         };
         budget.lookup(4)?;
-        let Some(resolution) = tables.pat_res.get(&id) else {
+        let Some(resolution) = tables.pattern_resolutions.get(&id) else {
             return budget.poll();
         };
         match resolution {
@@ -580,14 +580,14 @@ impl Session {
                 }
             }
             PatRes::Variant {
-                enm,
+                enumeration,
                 variant,
                 fields,
             } => self.collect_variant_pattern(
                 budget,
                 index,
                 (segments, args.as_ref()),
-                (*enm, *variant),
+                (*enumeration, *variant),
                 fields,
                 occurrences,
             )?,
@@ -618,7 +618,7 @@ impl Session {
         budget.work(1)?;
         let expr = module.expr(id);
         budget.lookup(4)?;
-        if let Some(resolution) = tables.name_res.get(&id).copied() {
+        if let Some(resolution) = tables.name_resolutions.get(&id).copied() {
             self.collect_name_resolution(budget, index, expr, resolution, occurrences)?;
         }
         match &expr.kind {
@@ -629,7 +629,7 @@ impl Session {
                 base, name, args, ..
             } => {
                 budget.lookup(4)?;
-                if let Some(call) = tables.call_res.get(&id) {
+                if let Some(call) = tables.call_resolutions.get(&id) {
                     self.collect_method_target(
                         budget,
                         index,
@@ -642,7 +642,7 @@ impl Session {
             }
             ast::ExprKind::Call { callee, args, .. } => {
                 budget.lookup(4)?;
-                if let Some(call) = tables.call_res.get(&id) {
+                if let Some(call) = tables.call_resolutions.get(&id) {
                     self.collect_call_target(budget, index, call, *callee, args, occurrences)?;
                 }
             }
@@ -736,11 +736,15 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         (segments, args): (&[ast::Name], Option<&ast::PatArgs>),
-        (enm, variant): (EnumId, u32),
+        (enumeration, variant): (EnumId, u32),
         fields: &[(u32, PatId)],
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
-        let labels = self.checked.world.enum_info(enm).variant_labels(variant);
+        let labels = self
+            .checked
+            .world
+            .enum_info(enumeration)
+            .variant_labels(variant);
         if let Some(args) = args
             && !labels.is_empty()
         {
@@ -749,9 +753,12 @@ impl Session {
                 index,
                 (args, fields),
                 |field| {
-                    labels
-                        .get(field as usize)
-                        .map(|label| (Identity::VariantField(enm, variant, field), label.as_str()))
+                    labels.get(field as usize).map(|label| {
+                        (
+                            Identity::VariantField(enumeration, variant, field),
+                            label.as_str(),
+                        )
+                    })
                 },
                 occurrences,
             )?;
@@ -764,10 +771,15 @@ impl Session {
         if segments.len() > 1 {
             let qualifier = &segments[segments.len() - 2];
             let identity = if segments.len() == 2 {
-                self.imported_type_identity_for(budget, index, &qualifier.text, TypeDef::Enum(enm))?
-                    .unwrap_or(Identity::Enum(enm))
+                self.imported_type_identity_for(
+                    budget,
+                    index,
+                    &qualifier.text,
+                    TypeDef::Enum(enumeration),
+                )?
+                .unwrap_or(Identity::Enum(enumeration))
             } else {
-                Identity::Enum(enm)
+                Identity::Enum(enumeration)
             };
             push_reference(budget, occurrences, identity, index, qualifier.span)?;
         }
@@ -775,7 +787,7 @@ impl Session {
             push_reference(
                 budget,
                 occurrences,
-                Identity::Variant(enm, variant),
+                Identity::Variant(enumeration, variant),
                 index,
                 name.span,
             )?;
@@ -850,11 +862,11 @@ impl Session {
             identity = import;
         }
         push_reference(budget, occurrences, identity, index, span)?;
-        if let NameRes::Variant(enm, _) = resolution
+        if let NameRes::Variant(enumeration, _) = resolution
             && let Some(span) = enum_qualifier_span(module, expr)
         {
             let bare = enum_qualifier_is_bare(module, expr);
-            self.collect_enum_qualifier(budget, index, enm, span, bare, occurrences)?;
+            self.collect_enum_qualifier(budget, index, enumeration, span, bare, occurrences)?;
         }
         Ok(())
     }
@@ -870,7 +882,7 @@ impl Session {
     ) -> Result<(), CompilerError> {
         budget.lookup(4)?;
         if let Some(field) = self.checked.module_tables[index]
-            .field_res
+            .field_resolutions
             .get(&id)
             .copied()
             && let Some(structure) = self.receiver_struct(budget, index, base)?
@@ -898,11 +910,11 @@ impl Session {
         if let Some(identity) = self.target_identity(budget, call.target)? {
             push_reference(budget, occurrences, identity, index, name)?;
         }
-        if let CallTarget::Variant(enm, _) = call.target
+        if let CallTarget::Variant(enumeration, _) = call.target
             && let Some(span) = terminal_name_span(module.expr(base))
         {
             let bare = matches!(module.expr(base).kind, ast::ExprKind::Name(_));
-            self.collect_enum_qualifier(budget, index, enm, span, bare, occurrences)?;
+            self.collect_enum_qualifier(budget, index, enumeration, span, bare, occurrences)?;
         }
         self.collect_call_arguments(budget, index, call.target, &call.args, args, occurrences)
     }
@@ -933,11 +945,11 @@ impl Session {
             }
             push_reference(budget, occurrences, identity, index, span)?;
         }
-        if let CallTarget::Variant(enm, _) = call.target
+        if let CallTarget::Variant(enumeration, _) = call.target
             && let Some(span) = enum_qualifier_span(module, callee)
         {
             let bare = enum_qualifier_is_bare(module, callee);
-            self.collect_enum_qualifier(budget, index, enm, span, bare, occurrences)?;
+            self.collect_enum_qualifier(budget, index, enumeration, span, bare, occurrences)?;
         }
         self.collect_call_arguments(budget, index, call.target, &call.args, args, occurrences)
     }
@@ -997,7 +1009,7 @@ impl Session {
         &self,
         budget: &dyn Budget,
         index: usize,
-        enm: EnumId,
+        enumeration: EnumId,
         span: Span,
         bare: bool,
         occurrences: &mut Occurrences,
@@ -1007,11 +1019,11 @@ impl Session {
                 budget,
                 index,
                 span.text(&self.modules[index].source),
-                TypeDef::Enum(enm),
+                TypeDef::Enum(enumeration),
             )?
-            .unwrap_or(Identity::Enum(enm))
+            .unwrap_or(Identity::Enum(enumeration))
         } else {
-            Identity::Enum(enm)
+            Identity::Enum(enumeration)
         };
         push_reference(budget, occurrences, identity, index, span)
     }
@@ -1030,7 +1042,7 @@ impl Session {
         };
         budget.lookup(4)?;
         if self.checked.module_tables[index]
-            .name_res
+            .name_resolutions
             .contains_key(&base)
         {
             return budget.poll();
@@ -1085,15 +1097,18 @@ impl Session {
                             };
                             (Identity::Field(structure, field), name.as_str())
                         }
-                        CallTarget::Variant(enm, variant) => {
+                        CallTarget::Variant(enumeration, variant) => {
                             let Some(label) = world
-                                .enum_info(enm)
+                                .enum_info(enumeration)
                                 .variant_labels(variant)
                                 .get(field as usize)
                             else {
                                 continue;
                             };
-                            (Identity::VariantField(enm, variant, field), label.as_str())
+                            (
+                                Identity::VariantField(enumeration, variant, field),
+                                label.as_str(),
+                            )
                         }
                         _ => unreachable!("matched a constructor"),
                     };
@@ -1105,7 +1120,7 @@ impl Session {
                         let span = self.modules[index].lowered.module.expr(argument.value).span;
                         budget.lookup(4)?;
                         if let Some(resolution) = self.checked.module_tables[index]
-                            .name_res
+                            .name_resolutions
                             .get(&argument.value)
                             .copied()
                             && let Some(identity) =

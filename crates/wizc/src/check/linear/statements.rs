@@ -49,12 +49,12 @@ impl<'budget> Walk<'budget> {
                 kind,
                 span: statement.span,
             })?,
-            StmtKind::Assert { cond, message } => {
+            StmtKind::Assert { condition, message } => {
                 work.push(|| Frame::Unwind(statement.span))?;
                 if let Some(message) = message {
                     work.push(|| Frame::Maybe(*message, Use::Value))?;
                 }
-                work.push(|| Frame::Expr(*cond, Use::Value))?;
+                work.push(|| Frame::Expr(*condition, Use::Value))?;
             }
         }
         Ok(())

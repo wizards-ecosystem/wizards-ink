@@ -581,7 +581,7 @@ impl Projection<'_, '_> {
             for &id in found.builtins() {
                 meter.work(1)?;
                 let signature = world.builtin(id);
-                let ty = self.show_signature(&signature.params, &signature.ret, world)?;
+                let ty = self.show_signature(&signature.params, &signature.return_type, world)?;
                 let callable = self.builtin_facts(id)?;
                 let required =
                     copy_selected_texts(meter, callable.inferred.iter().map(String::as_str))?;

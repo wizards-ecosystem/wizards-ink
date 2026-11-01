@@ -209,7 +209,7 @@ enum LoopState {
         inclusive: bool,
     },
     While {
-        cond: ExprId,
+        condition: ExprId,
         body: ExprId,
     },
     Infinite {
@@ -509,7 +509,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         let module = self.module();
         match self.interp.ast(module).expr(expr).kind {
             ast::ExprKind::Name(_) => matches!(
-                self.interp.tables(module).name_res.get(&expr),
+                self.interp.tables(module).name_resolutions.get(&expr),
                 Some(NameRes::Local(_) | NameRes::Capture(_))
             ),
             ast::ExprKind::Field {
@@ -574,7 +574,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             }
             ast::ExprKind::Chain { operands, ops } => self.start_chain(operands, ops, span),
             ast::ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
             } => {
@@ -582,7 +582,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                     yes: then_branch,
                     no: else_branch,
                 });
-                Action::Eval(cond)
+                Action::Eval(condition)
             }
             ast::ExprKind::Match {
                 scrutinee, arms, ..
@@ -1032,7 +1032,12 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     fn start_field(&mut self, expr: ExprId, base: ExprId, optional: bool) -> Action {
         let module = self.module();
 
-        if self.interp.tables(module).name_res.contains_key(&expr) {
+        if self
+            .interp
+            .tables(module)
+            .name_resolutions
+            .contains_key(&expr)
+        {
             let frame = self.frames.last_mut().expect("active frame");
             let result = self.interp.eval_resolved_name(frame, expr);
             return self.value(result);
@@ -1051,17 +1056,22 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     ) -> Action {
         let module = self.module();
 
-        if !self.interp.tables(module).call_res.contains_key(&expr) {
+        if !self
+            .interp
+            .tables(module)
+            .call_resolutions
+            .contains_key(&expr)
+        {
             return self.unresolved_call(expr);
         }
         let field_call = self
             .interp
             .tables(module)
-            .call_res
+            .call_resolutions
             .get(&expr)
             .is_some_and(|resolution| matches!(resolution.target, CallTarget::Value));
         if field_call {
-            let index = self.interp.tables(module).field_res[&expr];
+            let index = self.interp.tables(module).field_resolutions[&expr];
             self.conts.push(Cont::CallableField {
                 expr,
                 index,
@@ -1072,7 +1082,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             });
             Action::EvalBorrow(base)
         } else {
-            let resolution = self.interp.tables(module).call_res[&expr].clone();
+            let resolution = self.interp.tables(module).call_resolutions[&expr].clone();
             self.start_resolved(ResolvedCall::new(
                 expr,
                 resolution,
@@ -1093,8 +1103,19 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     ) -> Action {
         let module = self.module();
 
-        let resolution = self.interp.tables(module).call_res.get(&expr).cloned();
-        if resolution.is_none() && !self.interp.tables(module).name_res.contains_key(&callee) {
+        let resolution = self
+            .interp
+            .tables(module)
+            .call_resolutions
+            .get(&expr)
+            .cloned();
+        if resolution.is_none()
+            && !self
+                .interp
+                .tables(module)
+                .name_resolutions
+                .contains_key(&callee)
+        {
             return self.unresolved_call(expr);
         }
         if let Some(resolution) = resolution
@@ -1161,7 +1182,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         let Some(target) = self.optional_target(value, optional) else {
             return Action::Value(self.interp.none_value());
         };
-        let index = self.interp.tables(module).field_res[&expr];
+        let index = self.interp.tables(module).field_resolutions[&expr];
         let Value::Struct { fields, .. } = target else {
             unreachable!("field access on non-struct survived checking")
         };
@@ -1486,8 +1507,12 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 let module = self.module();
                 if variant == 0 {
                     Action::Value(payload[0].clone())
-                } else if let Some(resolution) =
-                    self.interp.tables(module).call_res.get(&expr).cloned()
+                } else if let Some(resolution) = self
+                    .interp
+                    .tables(module)
+                    .call_resolutions
+                    .get(&expr)
+                    .cloned()
                 {
                     self.conts.push(Cont::Converted { span });
                     let mut call =

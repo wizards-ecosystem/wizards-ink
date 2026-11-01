@@ -318,7 +318,7 @@ impl<'budget> Checker<'budget, '_> {
         env: EnvId,
     ) -> Result<ValueId, CompilerError> {
         self.budget.lookup(4)?;
-        match self.tables(module).name_res.get(&expr) {
+        match self.tables(module).name_resolutions.get(&expr) {
             Some(NameRes::Local(slot)) => {
                 match self.workspace.env_local(self.budget, env, *slot)? {
                     Some(value) => Ok(value),
@@ -514,7 +514,7 @@ impl<'budget> Checker<'budget, '_> {
             }
             ExprKind::Name(_) => {
                 self.budget.lookup(4)?;
-                match self.tables(module).name_res.get(&expr) {
+                match self.tables(module).name_resolutions.get(&expr) {
                     Some(NameRes::Fn(id)) => self
                         .workspace
                         .callable_single(self.budget, CallableTarget::Named(*id)),
@@ -551,7 +551,7 @@ impl<'budget> Checker<'budget, '_> {
         env: EnvId,
     ) -> Result<EnvId, CompilerError> {
         self.budget.lookup(4)?;
-        if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat)
+        if let Some(PatRes::Binding(slot)) = self.tables(module).pattern_resolutions.get(&pat)
             && self.pattern_is_callable(module, pat)?
         {
             return self

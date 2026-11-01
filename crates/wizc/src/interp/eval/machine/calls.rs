@@ -394,10 +394,17 @@ impl Machine<'_, '_> {
                     base,
                     optional: false,
                     ..
-                } if !self.interp.tables(module).name_res.contains_key(&expr) => expr = *base,
+                } if !self
+                    .interp
+                    .tables(module)
+                    .name_resolutions
+                    .contains_key(&expr) =>
+                {
+                    expr = *base
+                }
                 ast::ExprKind::Name(_) | ast::ExprKind::Field { .. } => {
                     return matches!(
-                        self.interp.tables(module).name_res.get(&expr),
+                        self.interp.tables(module).name_resolutions.get(&expr),
                         Some(crate::check::NameRes::Local(_) | crate::check::NameRes::Capture(_))
                     );
                 }

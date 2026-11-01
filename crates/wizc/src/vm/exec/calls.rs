@@ -127,13 +127,13 @@ impl Vm<'_> {
                 self.set_reg(base, dst, Value::Struct { id, fields });
                 Ok(None)
             }
-            Callee::Variant(enm, variant) => {
+            Callee::Variant(enumeration, variant) => {
                 let payload = self.collect_heap(base, start, count);
                 self.set_reg(
                     base,
                     dst,
                     Value::Enum {
-                        id: enm,
+                        id: enumeration,
                         variant,
                         payload,
                     },
@@ -489,8 +489,8 @@ impl Vm<'_> {
                 id,
                 fields: Heap::new(args),
             })),
-            Value::VariantCtor(enm, variant) => Ok(Some(Value::Enum {
-                id: enm,
+            Value::VariantCtor(enumeration, variant) => Ok(Some(Value::Enum {
+                id: enumeration,
                 variant,
                 payload: Heap::new(args),
             })),

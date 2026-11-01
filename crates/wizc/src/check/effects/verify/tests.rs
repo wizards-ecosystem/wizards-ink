@@ -139,7 +139,7 @@ fn function_info(public: bool, declared_effects: EffectSet) -> world::FnInfo {
         witnesses: Vec::new(),
         conformance: None,
         params: Vec::new(),
-        ret: Ty::unit(),
+        return_type: Ty::unit(),
         declared_effects,
         uses_span: Some(Span::new(10, 17)),
         sig_end: 10,

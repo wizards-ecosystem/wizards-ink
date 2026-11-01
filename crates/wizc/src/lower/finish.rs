@@ -47,12 +47,13 @@ impl Lowerer<'_, '_, '_> {
             Role::Pat => Built::Pat(self.finish_pattern(node, span, children)?),
             Role::Block => Built::Block(self.finish_block(children)?),
             Role::Stmt { cut_short } => {
-                let statement = if let Some(kind) = self.finish_stmt(node, children, cut_short)? {
-                    self.meter.nodes(1)?;
-                    Some(Stmt { kind, span })
-                } else {
-                    None
-                };
+                let statement =
+                    if let Some(kind) = self.finish_statement(node, children, cut_short)? {
+                        self.meter.nodes(1)?;
+                        Some(Stmt { kind, span })
+                    } else {
+                        None
+                    };
                 Built::Stmt(statement)
             }
             Role::Args => Built::Args(collect(self.meter, children.map(Built::arg))?),
@@ -145,7 +146,7 @@ impl Lowerer<'_, '_, '_> {
                 self.if_let_kind(span, children)?
             }
             N::IfExpr => ExprKind::If {
-                cond: children.next().expect("an if condition").expr(),
+                condition: children.next().expect("an if condition").expr(),
                 then_branch: children.next().expect("a then branch").expr(),
                 else_branch: children.next().map(Built::expr),
             },
@@ -205,7 +206,7 @@ impl Lowerer<'_, '_, '_> {
         &mut self,
         children: std::vec::Drain<'_, Built>,
     ) -> Result<Block, CompilerError> {
-        let mut stmts = Vec::new();
+        let mut statements = Vec::new();
         let mut capacity = 0;
         for child in children {
             self.meter.work(1)?;
@@ -213,25 +214,25 @@ impl Lowerer<'_, '_, '_> {
                 unreachable!("a block statement")
             };
             if let Some(statement) = statement {
-                push(self.meter, &mut stmts, &mut capacity, statement)?;
+                push(self.meter, &mut statements, &mut capacity, statement)?;
             }
         }
-        let tail = match stmts.last() {
+        let tail = match statements.last() {
             Some(Stmt {
                 kind: StmtKind::Expr(expr),
                 ..
             }) => {
                 let expr = *expr;
-                stmts.pop();
+                statements.pop();
                 Some(expr)
             }
             _ => None,
         };
         self.meter.nodes(1)?;
-        Ok(Block { stmts, tail })
+        Ok(Block { statements, tail })
     }
 
-    fn finish_stmt(
+    fn finish_statement(
         &mut self,
         node: NodeId,
         mut children: std::vec::Drain<'_, Built>,
@@ -295,7 +296,7 @@ impl Lowerer<'_, '_, '_> {
                 children.next().expect("a jump expression").expr(),
             )),
             N::AssertStmt => Some(StmtKind::Assert {
-                cond: children.next().expect("an assertion condition").expr(),
+                condition: children.next().expect("an assertion condition").expr(),
                 message: children.next().map(Built::expr),
             }),
             _ => None,
@@ -577,7 +578,7 @@ impl Lowerer<'_, '_, '_> {
             Some(otherwise) => otherwise,
             None => self.alloc_expr(
                 ExprKind::Block(Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: None,
                 }),
                 Span::new(span.end, span.end),
@@ -595,7 +596,7 @@ impl Lowerer<'_, '_, '_> {
         self.meter.nodes(1)?;
         let block = self.alloc_expr(
             ExprKind::Block(Block {
-                stmts: Vec::new(),
+                statements: Vec::new(),
                 tail: Some(inner),
             }),
             span,
@@ -603,7 +604,7 @@ impl Lowerer<'_, '_, '_> {
         let closure = self.alloc_expr(
             ExprKind::Closure {
                 params: Vec::new(),
-                ret: None,
+                return_type: None,
                 body: block,
             },
             span,
@@ -627,10 +628,14 @@ impl Lowerer<'_, '_, '_> {
             .next()
             .expect("closure parameters")
             .closure_params();
-        let ret =
+        let return_type =
             (children.len() == 2).then(|| children.next().expect("a closure return type").ty());
         let body = children.next().expect("a closure body").expr();
-        ExprKind::Closure { params, ret, body }
+        ExprKind::Closure {
+            params,
+            return_type,
+            body,
+        }
     }
 
     fn string_pattern(
@@ -674,19 +679,19 @@ impl Lowerer<'_, '_, '_> {
             .next()
             .expect("function parameters")
             .function_params();
-        let ret_node = self.type_child(node)?;
-        let ret = ret_node.map(|_| children.next().expect("return type").ty());
+        let return_node = self.type_child(node)?;
+        let return_type = return_node.map(|_| children.next().expect("return type").ty());
         let body = children.next().expect("rejected function body").expr();
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
         let uses = self.uses_of(node)?;
-        let sig_end = self.signature_end(node, ret_node, &name)?;
+        let sig_end = self.signature_end(node, return_node, &name)?;
         self.meter.nodes(1)?;
         Ok(StmtKind::RejectedFunction(RejectedFunction {
             name,
             generics,
             params,
-            ret,
+            return_type,
             uses,
             sig_end,
             body,
@@ -735,7 +740,7 @@ impl Lowerer<'_, '_, '_> {
         )?;
         let body = self.alloc_expr(
             ExprKind::Block(Block {
-                stmts: Vec::new(),
+                statements: Vec::new(),
                 tail: Some(test),
             }),
             header,

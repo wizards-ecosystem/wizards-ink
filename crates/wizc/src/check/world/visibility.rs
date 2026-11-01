@@ -216,7 +216,12 @@ impl World {
                             )?;
                         }
                         self.report_private_types_with(
-                            meter, staged, module_id, &info.ret, info.span, &what,
+                            meter,
+                            staged,
+                            module_id,
+                            &info.return_type,
+                            info.span,
+                            &what,
                         )?;
                     }
                 }
@@ -262,7 +267,7 @@ impl World {
                     meter,
                     staged,
                     module_id,
-                    &requirement.ret,
+                    &requirement.return_type,
                     requirement.span,
                     &what,
                 )?;

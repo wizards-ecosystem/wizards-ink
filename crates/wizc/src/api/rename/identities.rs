@@ -199,13 +199,13 @@ impl Session {
             if !text_eq(budget, &binding.name, name)?
                 || binding.over.start > offset
                 || offset > binding.over.end
-                || binding.decl != declaration && binding.visible_from > offset
+                || binding.declaration != declaration && binding.visible_from > offset
             {
                 continue;
             }
-            let key = (binding.over.len(), u32::MAX - binding.decl.start);
+            let key = (binding.over.len(), u32::MAX - binding.declaration.start);
             if best.is_none_or(|(_, best_key)| key < best_key) {
-                best = Some((binding.decl, key));
+                best = Some((binding.declaration, key));
             }
         }
         budget.poll()?;

@@ -188,7 +188,7 @@ fn option_fixture(
     resolutions.insert(
         none,
         PatRes::Variant {
-            enm: world.option,
+            enumeration: world.option,
             variant: 1,
             fields: Vec::new(),
         },

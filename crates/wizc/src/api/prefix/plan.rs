@@ -163,10 +163,10 @@ impl Published<'_, '_, '_> {
                 meter.work(1)?;
                 if binding.parameter
                     || binding.name.starts_with('_')
-                    || binding.decl.start < body_start
-                    || binding.decl.end > self.offset
-                    || contains_span(meter, &used, binding.decl)?
-                    || is_linear(meter, self.ast, self.tables, binding.decl)?
+                    || binding.declaration.start < body_start
+                    || binding.declaration.end > self.offset
+                    || contains_span(meter, &used, binding.declaration)?
+                    || is_linear(meter, self.ast, self.tables, binding.declaration)?
                 {
                     continue;
                 }
@@ -390,7 +390,7 @@ fn last_expression(
     progress: u32,
 ) -> Result<Option<ExprId>, CompilerError> {
     let mut last = None;
-    for statement in &block.stmts {
+    for statement in &block.statements {
         budget.work(1)?;
         if statement.span.start < progress {
             last = Some(match statement.kind {
@@ -454,7 +454,7 @@ fn referenced_before(
             }
             budget.lookup(4)?;
             if !matches!(
-                tables.name_res.get(&expr_id(budget, item)?),
+                tables.name_resolutions.get(&expr_id(budget, item)?),
                 Some(crate::check::NameRes::Local(_) | crate::check::NameRes::Capture(_))
             ) {
                 continue;
@@ -470,9 +470,9 @@ fn referenced_before(
                 {
                     continue;
                 }
-                let key = (binding.over.len(), u32::MAX - binding.decl.start);
+                let key = (binding.over.len(), u32::MAX - binding.declaration.start);
                 if best.is_none_or(|(_, best_key)| key < best_key) {
-                    best = Some((binding.decl, key));
+                    best = Some((binding.declaration, key));
                 }
             }
             if let Some((declaration, _)) = best {
@@ -832,7 +832,7 @@ fn unused_bindings(
             budget.work(1)?;
             for binding in &view.checked.module_tables[index].bindings {
                 budget.work(1)?;
-                if binding.decl != *span {
+                if binding.declaration != *span {
                     continue;
                 }
                 let unused = Unused {

@@ -162,13 +162,13 @@ fn param(label: &str, inout: bool, ty: Ty, nonescaping: bool) -> ParamSig {
     }
 }
 
-fn requirement(params: Vec<ParamSig>, ret: Ty) -> RequirementInfo {
+fn requirement(params: Vec<ParamSig>, return_type: Ty) -> RequirementInfo {
     RequirementInfo {
         name: "next".to_string(),
         name_span: Span::new(0, 0),
         docs: String::new(),
         params,
-        ret,
+        return_type,
         declared_effects: EffectSet::new(),
         uses_span: None,
         effect_params: Vec::new(),
@@ -176,7 +176,7 @@ fn requirement(params: Vec<ParamSig>, ret: Ty) -> RequirementInfo {
     }
 }
 
-fn implementation(generics: u32, params: Vec<ParamSig>, ret: Ty) -> FnInfo {
+fn implementation(generics: u32, params: Vec<ParamSig>, return_type: Ty) -> FnInfo {
     FnInfo {
         module: USER,
         site: ast::ItemId::Item(0),
@@ -189,7 +189,7 @@ fn implementation(generics: u32, params: Vec<ParamSig>, ret: Ty) -> FnInfo {
         witnesses: Vec::new(),
         conformance: None,
         params,
-        ret,
+        return_type,
         declared_effects: EffectSet::new(),
         uses_span: None,
         sig_end: 0,

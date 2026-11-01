@@ -47,7 +47,7 @@ pub(super) fn validate(
     budget.work(1)?;
     let info = world.fn_info(id);
     budget.work(1)?;
-    let result_main = if let Ty::Enum(id, args) = &info.ret {
+    let result_main = if let Ty::Enum(id, args) = &info.return_type {
         budget.work(1)?;
         *id == world.result
             && args.len() == 2
@@ -62,7 +62,7 @@ pub(super) fn validate(
     let abi = abi(budget, world, info)?;
     if abi.is_none() || info.generics > 0 || {
         budget.work(1)?;
-        !(info.ret.is_unit() || result_main)
+        !(info.return_type.is_unit() || result_main)
     } {
         signature_error(
             budget,

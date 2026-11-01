@@ -219,7 +219,7 @@ impl<'budget> Walker<'budget> {
 
     pub(super) fn name_effects(&mut self, expr: ExprId) -> Result<FnEffects, CompilerError> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.name_res.get(&expr).copied() else {
+        let Some(resolution) = self.tables.name_resolutions.get(&expr).copied() else {
             return FnEffects::new_in(self.budget);
         };
         match resolution {
@@ -269,7 +269,7 @@ impl<'budget> Walker<'budget> {
         self.budget.work(1)?;
         let tables = tables_of(self.program, self.world.fn_info(callee).module);
         self.budget.lookup(4)?;
-        match tables.name_res.get(&default).copied() {
+        match tables.name_resolutions.get(&default).copied() {
             Some(NameRes::Fn(id)) => self.fn_value_effects(id),
             Some(NameRes::Builtin(id)) => self.builtin_value_effects(id),
             _ => self.typed_value_effects(tables, default),
@@ -492,7 +492,7 @@ impl<'budget> Walker<'budget> {
         let tables = self.tables;
         self.budget.lookup(8)?;
         let (Some(resolution), Some(Ty::Fn(_, _, row))) = (
-            tables.name_res.get(&expr).copied(),
+            tables.name_resolutions.get(&expr).copied(),
             tables.expr_tys.get(&expr),
         ) else {
             return Ok(());
@@ -632,7 +632,7 @@ impl<'budget> Walker<'budget> {
     /// The public function `expr` names, when it declares a ceiling.
     fn public_ceiling(&self, expr: ExprId) -> Result<Option<FnId>, CompilerError> {
         self.budget.lookup(4)?;
-        let Some(NameRes::Fn(id)) = self.tables.name_res.get(&expr).copied() else {
+        let Some(NameRes::Fn(id)) = self.tables.name_resolutions.get(&expr).copied() else {
             return Ok(None);
         };
         self.budget.work(1)?;

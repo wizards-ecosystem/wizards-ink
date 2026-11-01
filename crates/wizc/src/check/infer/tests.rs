@@ -201,10 +201,10 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
         }
         3 => {
             checker
-                .insert_name_res(ExprId(0), NameRes::Local(0))
+                .insert_name_resolution(ExprId(0), NameRes::Local(0))
                 .unwrap();
             checker
-                .insert_call_res(
+                .insert_call_resolution(
                     ExprId(0),
                     CallRes {
                         inout_sources: Vec::new(),
@@ -213,12 +213,12 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                     },
                 )
                 .unwrap();
-            checker.insert_field_res(ExprId(0), 3).unwrap();
+            checker.insert_field_resolution(ExprId(0), 3).unwrap();
             checker
                 .insert_index_kind(ExprId(0), IndexKind::MapKey)
                 .unwrap();
             checker
-                .insert_pat_res(PatId(0), PatRes::Binding(0))
+                .insert_pattern_resolution(PatId(0), PatRes::Binding(0))
                 .unwrap();
             checker.insert_opt_flatten(ExprId(0), true).unwrap();
             checker
@@ -454,7 +454,7 @@ fn source_fact_transaction(
     let mut checker = body_checker(budget, &world, &ast, &storage);
     checker.param_bounds = vec![TraitSet::from([Trait::Copy])];
     checker
-        .insert_call_res(
+        .insert_call_resolution(
             ExprId(0),
             CallRes {
                 target: CallTarget::Value,
@@ -470,7 +470,7 @@ fn source_fact_transaction(
         let pending = transaction.inout_types[0].copy_in(budget)?;
         transaction.publish_inout_source(pending)?;
         assert_eq!(
-            transaction.tables.call_res[&ExprId(0)].inout_sources,
+            transaction.tables.call_resolutions[&ExprId(0)].inout_sources,
             [InoutSource {
                 param: 0,
                 mode: InoutMode::Copy,
@@ -482,7 +482,11 @@ fn source_fact_transaction(
     drop(transaction);
     checker.assert_settled();
     assert!(checker.inout_types.is_empty());
-    assert!(checker.tables.call_res[&ExprId(0)].inout_sources.is_empty());
+    assert!(
+        checker.tables.call_resolutions[&ExprId(0)]
+            .inout_sources
+            .is_empty()
+    );
     assert!(checker.tables.expr_tys.is_empty());
     assert!(checker.tables.linear_exprs.is_empty());
     match result {
@@ -506,13 +510,13 @@ fn deep_expression_continuations_restore_context_on_a_default_thread() {
                     operand: root,
                 },
                 1 => ExprKind::Block(ast::Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(root),
                 }),
                 2 => {
                     visits += 2;
                     ExprKind::If {
-                        cond: literal,
+                        condition: literal,
                         then_branch: root,
                         else_branch: Some(literal),
                     }
@@ -565,7 +569,7 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
         let literal = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
         let mut previous = None;
         for _ in 0..8_192 {
-            let stmts = previous
+            let statements = previous
                 .into_iter()
                 .map(|expr| ast::Stmt {
                     kind: ast::StmtKind::Expr(expr),
@@ -575,7 +579,7 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
             let body = append_expr(
                 &mut ast,
                 ExprKind::Block(ast::Block {
-                    stmts,
+                    statements,
                     tail: Some(literal),
                 }),
             );
@@ -583,7 +587,7 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
                 &mut ast,
                 ExprKind::Closure {
                     params: Vec::new(),
-                    ret: None,
+                    return_type: None,
                     body,
                 },
             ));
@@ -606,11 +610,11 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
         checker.scope_depth = 3;
         let ty = checker.infer_expr(previous.unwrap(), None).unwrap();
         let resolved = checker.resolve(&ty).unwrap();
-        let Ty::Fn(params, ret, crate::check::types::Row::Var(_)) = &resolved else {
+        let Ty::Fn(params, return_type, crate::check::types::Row::Var(_)) = &resolved else {
             panic!("a closure type with an inferred row: {resolved:?}")
         };
         assert!(params.is_empty());
-        assert_eq!(**ret, Ty::Int);
+        assert_eq!(**return_type, Ty::Int);
         assert_eq!(checker.tables.closures.len(), 8_192);
         assert_eq!(checker.tables.bodies.len(), 8_192);
         assert_eq!(checker.bodies.len(), 1);
@@ -791,8 +795,8 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
         );
         let table_storage = TableStorage::default();
         let mut checker = body_checker(&budget, &world, &ast, &table_storage);
-        let ret = materialize::int_type(&budget).unwrap();
-        let result = checker.push_body(body, ret, false);
+        let return_type = materialize::int_type(&budget).unwrap();
+        let result = checker.push_body(body, return_type, false);
         if succeeds {
             result.unwrap();
             assert_eq!(checker.bodies.len(), 1);
@@ -823,10 +827,10 @@ fn body_publication_is_atomic_at_every_admission_and_poll() {
     let table_storage = TableStorage::default();
     let trace = MemberStopBudget::new();
     let mut checker = body_checker(&trace, &world, &ast, &table_storage);
-    let ret = materialize::int_type(&trace).unwrap();
+    let return_type = materialize::int_type(&trace).unwrap();
     let before = trace.control.usage();
     trace.arm(None);
-    checker.push_body(body, ret, false).unwrap();
+    checker.push_body(body, return_type, false).unwrap();
     let after = trace.control.usage();
     assert_eq!(trace.admitted.borrow().as_slice(), &[1, 5, 2]);
     assert_eq!(trace.polls.get(), 11);
@@ -842,9 +846,11 @@ fn body_publication_is_atomic_at_every_admission_and_poll() {
             let budget = MemberStopBudget::new();
             let table_storage = TableStorage::default();
             let mut checker = body_checker(&budget, &world, &ast, &table_storage);
-            let ret = materialize::int_type(&budget).unwrap();
+            let return_type = materialize::int_type(&budget).unwrap();
             budget.arm(Some((target, stop)));
-            let result = catch_unwind(AssertUnwindSafe(|| checker.push_body(body, ret, false)));
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                checker.push_body(body, return_type, false)
+            }));
             match (stop, result) {
                 (MemberStop::Error, Ok(Err(error))) => {
                     assert_eq!(error, CompilerError::Invalidated)
@@ -986,7 +992,7 @@ fn main() {
     );
     let tables = &checked.module_tables()[0];
     let mut observed = Vec::new();
-    for (expr, resolution) in &tables.call_res {
+    for (expr, resolution) in &tables.call_resolutions {
         let span = modules[0].ast().expr(*expr).span;
         let text = &source[span.start as usize..span.end as usize];
         if !resolution.inout_sources.is_empty() {
@@ -1224,7 +1230,7 @@ fn ordinary_failure_after_inout_fact_publication_restores_the_original_call() {
     let budget = CompilerControl::new(CompilerProfile::default());
     let mut checker = body_checker(&budget, &world, &ast, &storage);
     checker
-        .insert_call_res(
+        .insert_call_resolution(
             ExprId(0),
             CallRes {
                 target: CallTarget::Value,
@@ -1243,5 +1249,9 @@ fn ordinary_failure_after_inout_fact_publication_restores_the_original_call() {
     assert_eq!(result, Err(CompilerError::Invalidated));
     checker.assert_settled();
     assert!(checker.inout_types.is_empty());
-    assert!(checker.tables.call_res[&ExprId(0)].inout_sources.is_empty());
+    assert!(
+        checker.tables.call_resolutions[&ExprId(0)]
+            .inout_sources
+            .is_empty()
+    );
 }

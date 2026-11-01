@@ -33,7 +33,7 @@ impl Checker<'_, '_> {
             match self.ast(module).expr(expr).kind {
                 ExprKind::Name(_) => {
                     self.budget.lookup(4)?;
-                    let root = match self.tables(module).name_res.get(&expr) {
+                    let root = match self.tables(module).name_resolutions.get(&expr) {
                         Some(NameRes::Local(slot)) => EnvPlace::Local(*slot),
                         Some(NameRes::Capture(index)) => EnvPlace::Capture(*index),
                         _ => return Ok(None),
@@ -47,7 +47,8 @@ impl Checker<'_, '_> {
                     ..
                 } => {
                     self.budget.lookup(4)?;
-                    let Some(field) = self.tables(module).field_res.get(&expr).copied() else {
+                    let Some(field) = self.tables(module).field_resolutions.get(&expr).copied()
+                    else {
                         return Ok(None);
                     };
                     path =
@@ -115,7 +116,9 @@ impl Checker<'_, '_> {
             while let Some(PatternStep { pat, value }) = pending.pop(self.budget)? {
                 self.budget.work(1)?;
                 self.budget.lookup(4)?;
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                if let Some(PatRes::Binding(slot)) =
+                    self.tables(module).pattern_resolutions.get(&pat)
+                {
                     updates.push(self.budget, *slot, value, tick)?;
                     continue;
                 }
@@ -170,7 +173,7 @@ impl Checker<'_, '_> {
                 args: Some(args), ..
             } => {
                 self.budget.lookup(4)?;
-                match self.tables(module).pat_res.get(&pat) {
+                match self.tables(module).pattern_resolutions.get(&pat) {
                     Some(PatRes::Struct { fields, .. }) => {
                         self.push_field_parts(fields, value, pending)?;
                     }

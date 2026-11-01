@@ -378,9 +378,9 @@ fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, found: &FnEffects
             .iter()
             .copied()
             .zip(info.params.iter().map(|param| &param.ty))
-            .chain([("result", &info.ret)]),
+            .chain([("result", &info.return_type)]),
     );
-    let returned = return_suffix(&info.ret, &names);
+    let returned = return_suffix(&info.return_type, &names);
     let inferred = effect_paths(world, &found.ground);
     let declared = info
         .uses_span
@@ -490,7 +490,7 @@ fn requirement_line(
         .iter()
         .map(|param| param_text(pattern_text(module, param), param, names))
         .collect();
-    let returned = return_suffix(&requirement.ret, names);
+    let returned = return_suffix(&requirement.return_type, names);
     let ceiling = effect_paths(world, &requirement.declared_effects);
     let uses = if ceiling.is_empty() {
         String::new()

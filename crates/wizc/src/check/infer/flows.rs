@@ -241,14 +241,15 @@ impl Checker<'_> {
             match step {
                 Step::Enter(ty, widens) => {
                     let mut shallow = self.shallow(&ty)?;
-                    let Ty::Fn(params, ret, own) = &mut shallow else {
+                    let Ty::Fn(params, return_type, own) = &mut shallow else {
                         retire::finish(self.budget, shallow, Ok(()))?;
                         let required = values.len() + 1;
                         reserve_vec(self.budget, &mut values, &mut values_capacity, required)?;
                         values.push(ty);
                         continue;
                     };
-                    let (params, ret, own) = (std::mem::take(params), ret.take(), own.clone());
+                    let (params, return_type, own) =
+                        (std::mem::take(params), return_type.take(), own.clone());
                     retire::finish(self.budget, shallow, Ok(()))?;
                     retire::finish(self.budget, ty, Ok(()))?;
                     let required = pending.len() + params.len() + 2;
@@ -258,14 +259,14 @@ impl Checker<'_> {
                         own,
                         widens,
                     });
-                    pending.push(Step::Enter(ret, widens));
+                    pending.push(Step::Enter(return_type, widens));
                     for param in params.into_iter().rev() {
                         self.budget.work(1)?;
                         pending.push(Step::Enter(param, !widens));
                     }
                 }
                 Step::Finish { count, own, widens } => {
-                    let ret = values.pop().expect("a flowing function's result");
+                    let return_type = values.pop().expect("a flowing function's result");
                     let params = values.split_off(values.len() - count);
                     let copied = self.fresh_row()?;
                     if pending.is_empty() {
@@ -278,7 +279,7 @@ impl Checker<'_> {
                             widens,
                         })?;
                     }
-                    let ty = materialize::function_type(self.budget, params, ret, copied)?;
+                    let ty = materialize::function_type(self.budget, params, return_type, copied)?;
                     let required = values.len() + 1;
                     reserve_vec(self.budget, &mut values, &mut values_capacity, required)?;
                     values.push(ty);
@@ -322,12 +323,12 @@ impl Checker<'_> {
 
     fn with_own_row(&mut self, ty: &Ty, row: Row) -> CheckResult<Ty> {
         let mut shallow = self.shallow(ty)?;
-        let Ty::Fn(params, ret, _) = &mut shallow else {
+        let Ty::Fn(params, return_type, _) = &mut shallow else {
             unreachable!("a branch's function type")
         };
-        let (params, ret) = (std::mem::take(params), ret.take());
+        let (params, return_type) = (std::mem::take(params), return_type.take());
         retire::finish(self.budget, shallow, Ok(()))?;
-        self.function_type(params, ret, row)
+        self.function_type(params, return_type, row)
     }
 
     fn push_row_check(&mut self, check: PendingRowCheck) -> CheckResult<()> {

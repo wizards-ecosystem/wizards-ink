@@ -367,17 +367,18 @@ impl<'checked> Interp<'checked> {
                     }
                 }
                 ast::PatKind::Path { .. } => {
-                    let (covered, parts) = match (self.tables(module).pat_res.get(&pat), &value) {
-                        (
-                            Some(PatRes::Struct { fields, .. }),
-                            Value::Struct { fields: parts, .. },
-                        )
-                        | (
-                            Some(PatRes::Variant { fields, .. }),
-                            Value::Enum { payload: parts, .. },
-                        ) => (fields.clone(), parts.clone()),
-                        _ => continue,
-                    };
+                    let (covered, parts) =
+                        match (self.tables(module).pattern_resolutions.get(&pat), &value) {
+                            (
+                                Some(PatRes::Struct { fields, .. }),
+                                Value::Struct { fields: parts, .. },
+                            )
+                            | (
+                                Some(PatRes::Variant { fields, .. }),
+                                Value::Enum { payload: parts, .. },
+                            ) => (fields.clone(), parts.clone()),
+                            _ => continue,
+                        };
                     for index in (0..parts.len()).rev() {
                         if !covered.iter().any(|(field, _)| *field as usize == index) {
                             leaves.extend(cleanup_plan(parts[index].clone(), self.world(), &[]));
@@ -397,7 +398,9 @@ impl<'checked> Interp<'checked> {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
             ast::PatKind::Wildcard(_) => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                if let Some(PatRes::Binding(slot)) =
+                    self.tables(module).pattern_resolutions.get(&pat)
+                {
                     self.write_slot(frame, *slot, value);
                 }
             }
@@ -411,20 +414,24 @@ impl<'checked> Interp<'checked> {
                 }
                 _ => unreachable!("tuple binding type survived checking"),
             },
-            ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat).cloned() {
-                Some(PatRes::Binding(slot)) => self.write_slot(frame, slot, value),
-                Some(PatRes::Struct { fields, .. }) => {
-                    let Value::Struct { fields: values, .. } = value else {
-                        unreachable!("struct binding type survived checking")
-                    };
-                    for (index, sub) in fields {
-                        self.bind_irrefutable(frame, sub, values[index as usize].clone());
+            ast::PatKind::Path { .. } => {
+                match self.tables(module).pattern_resolutions.get(&pat).cloned() {
+                    Some(PatRes::Binding(slot)) => self.write_slot(frame, slot, value),
+                    Some(PatRes::Struct { fields, .. }) => {
+                        let Value::Struct { fields: values, .. } = value else {
+                            unreachable!("struct binding type survived checking")
+                        };
+                        for (index, sub) in fields {
+                            self.bind_irrefutable(frame, sub, values[index as usize].clone());
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             _ => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                if let Some(PatRes::Binding(slot)) =
+                    self.tables(module).pattern_resolutions.get(&pat)
+                {
                     self.write_slot(frame, *slot, value);
                 }
             }
@@ -440,7 +447,9 @@ impl<'checked> Interp<'checked> {
         match self.ast(module).pat(pat).kind.clone() {
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             ast::PatKind::Wildcard(_) => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                if let Some(PatRes::Binding(slot)) =
+                    self.tables(module).pattern_resolutions.get(&pat)
+                {
                     self.write_slot(frame, *slot, value.clone());
                 }
                 true
@@ -468,35 +477,39 @@ impl<'checked> Interp<'checked> {
             ast::PatKind::Or(alts) => alts
                 .iter()
                 .any(|alternative| self.match_pattern(frame, *alternative, value)),
-            ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat).cloned() {
-                Some(PatRes::Binding(slot)) => {
-                    self.write_slot(frame, slot, value.clone());
-                    true
-                }
-                Some(PatRes::Variant {
-                    enm,
-                    variant,
-                    fields,
-                }) => match value {
-                    Value::Enum {
-                        id,
-                        variant: v,
-                        payload,
-                    } if *id == enm && *v == variant => fields.iter().all(|(index, pattern)| {
-                        self.match_pattern(frame, *pattern, &payload[*index as usize])
-                    }),
-                    _ => false,
-                },
-                Some(PatRes::Struct { fields, .. }) => match value {
-                    Value::Struct { fields: values, .. } => {
-                        fields.iter().all(|(index, pattern)| {
-                            self.match_pattern(frame, *pattern, &values[*index as usize])
-                        })
+            ast::PatKind::Path { .. } => {
+                match self.tables(module).pattern_resolutions.get(&pat).cloned() {
+                    Some(PatRes::Binding(slot)) => {
+                        self.write_slot(frame, slot, value.clone());
+                        true
                     }
-                    _ => false,
-                },
-                None => true,
-            },
+                    Some(PatRes::Variant {
+                        enumeration,
+                        variant,
+                        fields,
+                    }) => match value {
+                        Value::Enum {
+                            id,
+                            variant: v,
+                            payload,
+                        } if *id == enumeration && *v == variant => {
+                            fields.iter().all(|(index, pattern)| {
+                                self.match_pattern(frame, *pattern, &payload[*index as usize])
+                            })
+                        }
+                        _ => false,
+                    },
+                    Some(PatRes::Struct { fields, .. }) => match value {
+                        Value::Struct { fields: values, .. } => {
+                            fields.iter().all(|(index, pattern)| {
+                                self.match_pattern(frame, *pattern, &values[*index as usize])
+                            })
+                        }
+                        _ => false,
+                    },
+                    None => true,
+                }
+            }
         }
     }
 
@@ -623,7 +636,7 @@ impl<'checked> Interp<'checked> {
 
     fn eval_resolved_name(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
         let module = frame.module;
-        let resolution = self.tables(module).name_res[&expr];
+        let resolution = self.tables(module).name_resolutions[&expr];
         match resolution {
             NameRes::Local(slot)
                 if matches!(frame.slots.get(slot as usize), Some(Slot::Direct(_)))
@@ -652,16 +665,18 @@ impl<'checked> Interp<'checked> {
             }
             NameRes::Builtin(id) => Ok(Value::Builtin(id)),
             NameRes::StructCtor(id) => Ok(Value::StructCtor(id)),
-            NameRes::Variant(enm, index) => {
-                let payload_len = self.world().enum_info(enm).variants[index as usize].1.len();
+            NameRes::Variant(enumeration, index) => {
+                let payload_len = self.world().enum_info(enumeration).variants[index as usize]
+                    .1
+                    .len();
                 if payload_len == 0 {
                     Ok(Value::Enum {
-                        id: enm,
+                        id: enumeration,
                         variant: index,
                         payload: Heap::new(Vec::new()),
                     })
                 } else {
-                    Ok(Value::VariantCtor(enm, index))
+                    Ok(Value::VariantCtor(enumeration, index))
                 }
             }
         }
@@ -777,7 +792,9 @@ impl<'checked> Interp<'checked> {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
             ast::PatKind::Wildcard(_) => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                if let Some(PatRes::Binding(slot)) =
+                    self.tables(module).pattern_resolutions.get(&pat)
+                {
                     self.write_slot(frame, *slot, Value::unit());
                 }
             }

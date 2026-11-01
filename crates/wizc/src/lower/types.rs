@@ -107,7 +107,7 @@ impl Lowerer<'_, '_, '_> {
                 None => self.alloc_type(TypeRefKind::Missing, span)?,
             }),
             N::FnType => {
-                let ret = if self.has(node, T::Arrow)? {
+                let return_type = if self.has(node, T::Arrow)? {
                     children.pop()
                 } else {
                     None
@@ -115,7 +115,7 @@ impl Lowerer<'_, '_, '_> {
                 let uses = self.uses_of(node)?;
                 TypeRefKind::Fn {
                     params: children,
-                    ret,
+                    return_type,
                     uses,
                 }
             }

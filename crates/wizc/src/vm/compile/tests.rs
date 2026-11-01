@@ -479,7 +479,7 @@ fn deep_block_continuations_preserve_body_metadata_on_an_ordinary_stack() {
             let next = ExprId(ast.exprs.len() as u32);
             ast.exprs.push(ast::Expr {
                 kind: ExprKind::Block(ast::Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(tail),
                 }),
                 span,
@@ -532,7 +532,7 @@ fn call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack() {
             let original_index = args[0].value;
             let ExprKind::Index { base, index: mut inner } = ast.expr(original_index).kind else { panic!("index expression") };
             let span = ast.expr(original_index).span;
-            let call_res = checked.module_tables[index].call_res[&outer].clone();
+            let call_resolutions = checked.module_tables[index].call_resolutions[&outer].clone();
             for _ in 0..DEPTH {
                 let access = ExprId(ast.exprs.len() as u32);
                 ast.exprs.push(ast::Expr { kind: ExprKind::Index { base, index: inner }, span });
@@ -541,7 +541,7 @@ fn call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack() {
                 let call = ExprId(ast.exprs.len() as u32);
                 ast.exprs.push(ast::Expr { kind: ExprKind::Call { callee, type_args: Vec::new(), args: vec![ast::Arg { label: None, value: access, by_ref: false, base: false }] }, span });
                 checked.module_tables[index].expr_tys.insert(call, Ty::Int);
-                checked.module_tables[index].call_res.insert(call, call_res.clone());
+                checked.module_tables[index].call_resolutions.insert(call, call_resolutions.clone());
                 inner = call;
             }
             let ExprKind::Block(block) = &mut ast.exprs[body.0 as usize].kind else { unreachable!() };
@@ -747,8 +747,8 @@ fn captured_dictionary_and_empty_generic_variant_keep_canonical_classes() {
                     );
                     captured += 1;
                 }
-                if let Op::VariantRef(dst, enm, variant) = op
-                    && checked.world.enum_info(*enm).variants[*variant as usize]
+                if let Op::VariantRef(dst, enumeration, variant) = op
+                    && checked.world.enum_info(*enumeration).variants[*variant as usize]
                         .1
                         .is_empty()
                     && body.name == "map"
@@ -758,7 +758,7 @@ fn captured_dictionary_and_empty_generic_variant_keep_canonical_classes() {
                         .is_some_and(|param| param.ownership == OwnershipClass::Linear)
                 {
                     assert_eq!(body.result_ownership[pc], OwnershipClass::Linear);
-                    assert!(body.code.iter().enumerate().any(|(some_pc, other)| matches!(other, Op::Call(result, Callee::Variant(same, _), ..) if result == dst && same == enm) && body.result_ownership[some_pc] == OwnershipClass::Linear));
+                    assert!(body.code.iter().enumerate().any(|(some_pc, other)| matches!(other, Op::Call(result, Callee::Variant(same, _), ..) if result == dst && same == enumeration) && body.result_ownership[some_pc] == OwnershipClass::Linear));
                     empty_generic += 1;
                 }
             }

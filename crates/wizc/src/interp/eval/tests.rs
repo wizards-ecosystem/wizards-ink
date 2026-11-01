@@ -118,9 +118,9 @@ fn resource_limit<'panic>(
 fn replacement_read(checked: &Checked, body: ExprId, module: ModuleId) -> (ExprId, u32) {
     let reads = checked
         .tables(module)
-        .name_res
+        .name_resolutions
         .iter()
-        .filter_map(|(expr, res)| match res {
+        .filter_map(|(expr, resolution)| match resolution {
             NameRes::Local(slot) if checked.replacement_read(module, body, *expr, *slot) => {
                 Some((*expr, *slot))
             }
@@ -1159,7 +1159,7 @@ fn copy_inout_transfer_requires_unobserved_direct_storage() {
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
     let info = checked.world.fn_info(named(&checked, "main"));
     let call = *checked.module_tables()[0]
-        .call_res
+        .call_resolutions
         .iter()
         .find(|(_, call)| !call.inout_sources.is_empty())
         .unwrap()
@@ -1250,7 +1250,7 @@ fn nominal_cleanup_owners_and_canonical_close_frames_prevent_copy_transfer() {
     let main = checked.world.fn_info(named(&checked, "main"));
     let close = checked.world.fn_info(named(&checked, "close"));
     let call = *checked.module_tables()[0]
-        .call_res
+        .call_resolutions
         .iter()
         .find(|(expr, call)| {
             !call.inout_sources.is_empty()

@@ -89,10 +89,10 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Chain { operands, ops } => self.chain(checker, operands, ops, span)?,
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
-            } => self.if_expr(cond, then_branch, else_branch, expected)?,
+            } => self.if_expr(condition, then_branch, else_branch, expected)?,
             ExprKind::Match {
                 scrutinee,
                 arms,
@@ -152,7 +152,7 @@ impl<'budget> Walk<'budget> {
         value: Option<ExprId>,
         span: Span,
     ) -> CheckResult<()> {
-        let ret = checker.copy_ty(&checker.body().ret)?;
+        let return_type = checker.copy_ty(&checker.body().return_type)?;
         if let Some(value) = value {
             self.next(|_, walk| {
                 walk.take()?;
@@ -160,15 +160,15 @@ impl<'budget> Walk<'budget> {
 
                 Ok(())
             })?;
-            self.infer(value, Some(ret))?;
+            self.infer(value, Some(return_type))?;
         } else {
             let budget = checker.budget;
             let result = (|| {
                 let unit = materialize::unit_type(budget)?;
-                let result = checker.unify_at(&unit, &ret, span, "a bare `return`");
+                let result = checker.unify_at(&unit, &return_type, span, "a bare `return`");
                 retire::finish(budget, unit, result)
             })();
-            retire::finish(budget, ret, result)?;
+            retire::finish(budget, return_type, result)?;
             self.result(materialize::never_type(self.budget)?)?;
         }
 
@@ -469,17 +469,17 @@ impl<'budget> Walk<'budget> {
 
     fn if_expr(
         &mut self,
-        cond: ExprId,
+        condition: ExprId,
         then_branch: ExprId,
         else_branch: Option<ExprId>,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let cond_ty = walk.take()?;
+            let condition_ty = walk.take()?;
             checker.consume_as(
-                cond_ty,
+                condition_ty,
                 materialize::bool_type,
-                checker.ast.expr(cond).span,
+                checker.ast.expr(condition).span,
                 "an `if` condition",
             )?;
             let then_expected = checker.copy_optional_ty(expected.as_ref())?;
@@ -515,7 +515,7 @@ impl<'budget> Walk<'budget> {
 
             Ok(())
         })?;
-        self.infer(cond, None)?;
+        self.infer(condition, None)?;
 
         Ok(())
     }
@@ -536,14 +536,14 @@ impl<'budget> Walk<'budget> {
         self.next(move |checker, walk| {
             let ty = walk.take()?;
             let result = match &mut checker.shallow(&ty)? {
-                Ty::Fn(_, ret, _) => {
+                Ty::Fn(_, return_type, _) => {
                     checker.require(
-                        ret,
+                        return_type,
                         Trait::Transfer,
                         span,
                         "a spawned task hands its result to whoever joins it",
                     )?;
-                    checker.task_of(ret.take())?
+                    checker.task_of(return_type.take())?
                 }
                 _ => materialize::error_type(checker.budget)?,
             };
@@ -593,11 +593,11 @@ impl<'budget> Walk<'budget> {
             self.result(materialize::error_type(self.budget)?)?;
             return Ok(());
         }
-        let ret = checker.copy_ty(&checker.body().ret)?;
-        let ret_ok = checker.fresh()?;
+        let return_type = checker.copy_ty(&checker.body().return_type)?;
+        let return_ok = checker.fresh()?;
         let target = checker.fresh()?;
-        let fn_result = checker.result_of(ret_ok, checker.copy_ty(&target)?)?;
-        if checker.unify_compatible(&ret, &fn_result)? {
+        let fn_result = checker.result_of(return_ok, checker.copy_ty(&target)?)?;
+        if checker.unify_compatible(&return_type, &fn_result)? {
             checker.propagate_error(expr, err, target, span)?;
         } else {
             checker.error(

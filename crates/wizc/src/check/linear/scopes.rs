@@ -320,7 +320,7 @@ impl<'budget> Walk<'budget> {
             self.budget.lookup(4)?;
             if matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
                 && self.linear_pat(*pat)?.is_some()
-                && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
             {
                 push_scalar(self.budget, &mut slots, &mut capacity, || *slot)?;
             }

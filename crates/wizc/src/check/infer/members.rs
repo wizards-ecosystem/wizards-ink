@@ -53,7 +53,7 @@ impl Checker<'_> {
                 if let NameRes::Fn(id) = resolution {
                     self.refuse_fn_value(id, None, name, span)?;
                 }
-                self.insert_name_res(expr, resolution)?;
+                self.insert_name_resolution(expr, resolution)?;
                 ty
             }
             Resolved::BareVariants(candidates) => {
@@ -133,8 +133,8 @@ impl Checker<'_> {
                 _ => {}
             }
         }
-        if !optional && let Some((enm, _)) = self.module_enum_base(base)? {
-            return Ok(Some(self.variant_value(expr, enm, name, span)?));
+        if !optional && let Some((enumeration, _)) = self.module_enum_base(base)? {
+            return Ok(Some(self.variant_value(expr, enumeration, name, span)?));
         }
         if self.const_mode {
             self.error(
@@ -197,7 +197,7 @@ impl Checker<'_> {
                     Some(index) => {
                         let field =
                             u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                        self.insert_field_res(expr, field)?;
+                        self.insert_field_resolution(expr, field)?;
                         self.instantiate_ty(&info.fields[index].1, args)?
                     }
                     None => {
@@ -376,7 +376,7 @@ impl Checker<'_> {
                 budget.work(1)?;
                 if function.module == module
                     && function.public
-                    && contains_nominal_in(budget, &function.ret, nominal)?
+                    && contains_nominal_in(budget, &function.return_type, nominal)?
                 {
                     operations.push_candidate(budget, &function.name, 0, true)?;
                 }
@@ -446,7 +446,7 @@ impl Checker<'_> {
                 if self.sealed_struct(id, span)? {
                     return materialize::error_type(self.budget);
                 }
-                self.insert_name_res(expr, NameRes::StructCtor(id))?;
+                self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
                 let info = world.struct_info(id);
                 let args = self.instantiate(&info.bounds, &info.name)?;
                 let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
@@ -505,7 +505,7 @@ impl Checker<'_> {
                         if let NameRes::Fn(id) = resolution {
                             self.refuse_fn_value(id, Some(module_name), &name.text, span)?;
                         }
-                        self.insert_name_res(expr, resolution)?;
+                        self.insert_name_resolution(expr, resolution)?;
                         Ok(ty)
                     }
                     _ => materialize::error_type(self.budget),
@@ -634,7 +634,7 @@ impl Checker<'_> {
         if self.sealed_struct(id, self.ast.expr(expr).span)? {
             return materialize::error_type(self.budget);
         }
-        self.insert_name_res(expr, NameRes::StructCtor(id))?;
+        self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
         let world = self.world;
         let info = world.struct_info(id);
         let args = self.instantiate(&info.bounds, &info.name)?;
@@ -649,18 +649,18 @@ impl Checker<'_> {
     pub(super) fn resolved_variant_value(
         &mut self,
         expr: ExprId,
-        enm: EnumId,
+        enumeration: EnumId,
         variant: u32,
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
-        if self.sealed_enum(enm, self.ast.expr(expr).span)? {
+        if self.sealed_enum(enumeration, self.ast.expr(expr).span)? {
             return materialize::error_type(self.budget);
         }
-        self.insert_name_res(expr, NameRes::Variant(enm, variant))?;
+        self.insert_name_resolution(expr, NameRes::Variant(enumeration, variant))?;
         let world = self.world;
-        let info = world.enum_info(enm);
+        let info = world.enum_info(enumeration);
         let args = self.instantiate(&info.bounds, &info.name)?;
-        materialize::variant_value_type(self.budget, world, enm, variant, &args)
+        materialize::variant_value_type(self.budget, world, enumeration, variant, &args)
     }
 
     pub(super) fn struct_constructor_fits(&self, id: StructId, expected: &Ty) -> CheckResult<bool> {
@@ -687,12 +687,17 @@ impl Checker<'_> {
         expected: &Ty,
     ) -> CheckResult<bool> {
         self.budget.work(1)?;
-        let (enm, variant) = candidate;
-        let info = self.world.enum_info(enm);
+        let (enumeration, variant) = candidate;
+        let info = self.world.enum_info(enumeration);
         Unifier::with_temporary_in(self.budget, |probe, storage| {
             let args = probe.fresh_many_in(info.generics as usize, self.budget, storage)?;
-            let mut candidate =
-                materialize::variant_value_type(self.budget, self.world, enm, variant, &args)?;
+            let mut candidate = materialize::variant_value_type(
+                self.budget,
+                self.world,
+                enumeration,
+                variant,
+                &args,
+            )?;
             if let Ty::Fn(_, _, row) = &mut candidate {
                 *row = probe.fresh_row_in(self.budget, storage)?;
             }
@@ -715,9 +720,9 @@ impl Checker<'_> {
         let budget = self.budget;
         let module = self.module_id;
         let choices = BorrowedCandidates::collect(budget, |choices| {
-            for (enm, _) in candidates {
+            for (enumeration, _) in candidates {
                 budget.work(1)?;
-                let qualifier = enum_qualifier_in(budget, world, module, *enm)?;
+                let qualifier = enum_qualifier_in(budget, world, module, *enumeration)?;
                 choices.push_candidate(budget, qualifier, 0, true)?;
             }
             Ok(())
@@ -758,12 +763,12 @@ impl Checker<'_> {
         self.budget.work(1)?;
 
         let structure = &self.world.struct_info(structure).name;
-        let enm = &self.world.enum_info(variant.0).name;
+        let enumeration = &self.world.enum_info(variant.0).name;
         self.error(
             "ambiguous-variant",
             span,
             format_text(self.budget, format_args!(
-                "`{name}` could mean the struct constructor `{structure}` or `{enm}.{name}`; qualify the variant or add a constraining type"
+                "`{name}` could mean the struct constructor `{structure}` or `{enumeration}.{name}`; qualify the variant or add a constraining type"
             ))?,
         )?;
         materialize::error_type(self.budget)
@@ -889,7 +894,7 @@ fn enum_qualifier_in<'world>(
     budget: &dyn Budget,
     world: &'world World,
     module: ModuleId,
-    enm: EnumId,
+    enumeration: EnumId,
 ) -> CheckResult<&'world str> {
     budget.work(1)?;
     let names = BorrowedCandidates::collect(budget, |names| {
@@ -899,7 +904,7 @@ fn enum_qualifier_in<'world>(
                 budget,
                 name,
                 0,
-                matches!(definition, TypeDef::Enum(id) if *id == enm),
+                matches!(definition, TypeDef::Enum(id) if *id == enumeration),
             )?;
         }
         Ok(())
@@ -913,5 +918,5 @@ fn enum_qualifier_in<'world>(
         }
         Ok(None)
     })?;
-    Ok(name.unwrap_or(&world.enum_info(enm).name))
+    Ok(name.unwrap_or(&world.enum_info(enumeration).name))
 }

@@ -665,7 +665,7 @@ fn a_call_on_a_bounded_parameter_reaches_the_requirement() {
         .collect();
     assert_eq!(found, Vec::<&str>::new());
     let targets: Vec<_> = checked.module_tables()[0]
-        .call_res
+        .call_resolutions
         .values()
         .map(|call| call.target)
         .collect();
@@ -1552,21 +1552,24 @@ fn a_converting_try_records_the_conversion_it_calls() {
     let named = conformance_of(&checked, "Code");
     let tables = &checked.module_tables()[0];
     let convert = checked.world.conformance_info(fault).implementations[0].unwrap();
-    assert_eq!(tables.call_res[&converted].target, CallTarget::Fn(convert));
+    assert_eq!(
+        tables.call_resolutions[&converted].target,
+        CallTarget::Fn(convert)
+    );
     assert_eq!(
         tables.dictionaries[&converted],
         [Evidence::Conformance(named)]
     );
     assert_eq!(tables.call_type_args[&converted].len(), 1);
     assert!(matches!(
-        tables.call_res[&in_settle].target,
+        tables.call_resolutions[&in_settle].target,
         CallTarget::Requirement {
             requirement: 0,
             bound: 0,
             ..
         }
     ));
-    assert!(!tables.call_res.contains_key(&direct));
+    assert!(!tables.call_resolutions.contains_key(&direct));
     assert!(!tables.dictionaries.contains_key(&in_settle));
 }
 
@@ -1598,7 +1601,7 @@ fn a_converting_body_check_stops_cleanly_at_every_admission_and_poll() {
         let result = check_named_body(&budget, &checked, &modules[0], "run");
         if succeeds {
             let result = result.unwrap();
-            assert_eq!(result.call_res, tables.call_res);
+            assert_eq!(result.call_resolutions, tables.call_resolutions);
             assert_eq!(result.dictionaries, tables.dictionaries);
             assert_eq!(budget.usage(), usage);
         } else {

@@ -22,7 +22,7 @@ impl<'budget> Walk<'budget> {
             checker.pop_scope()?;
             Ok(())
         })?;
-        self.statements(block.stmts.into_iter(), block.tail, expected, false)?;
+        self.statements(block.statements.into_iter(), block.tail, expected, false)?;
 
         Ok(())
     }
@@ -46,8 +46,8 @@ impl<'budget> Walk<'budget> {
                 }
                 ast::StmtKind::Loop(loop_kind) => walk.loop_statement(loop_kind)?,
                 ast::StmtKind::RejectedFunction(function) => walk.rejected_function(function)?,
-                ast::StmtKind::Assert { cond, message } => {
-                    walk.assert_statement(cond, message)?;
+                ast::StmtKind::Assert { condition, message } => {
+                    walk.assert_statement(condition, message)?;
                 }
             };
             Ok(())
@@ -78,7 +78,7 @@ impl<'budget> Walk<'budget> {
                         checker.world,
                         checker.module_id,
                         checker.ast,
-                        &checker.tables.pat_res,
+                        &checker.tables.pattern_resolutions,
                         exhaust::MatchInput {
                             scrutinee: &resolved,
                             arms: &finished_arms,
@@ -115,8 +115,11 @@ impl<'budget> Walk<'budget> {
         escaping: bool,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let ExprKind::Closure { params, ret, body } =
-                materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)?
+            let ExprKind::Closure {
+                params,
+                return_type,
+                body,
+            } = materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)?
             else {
                 walk.result(materialize::error_type(walk.budget)?)?;
                 return Ok(());
@@ -127,10 +130,10 @@ impl<'budget> Walk<'budget> {
                 .as_ref()
                 .map(|ty| checker.shallow(ty))
                 .transpose()?;
-            let (expected_params, expected_ret) = match &expected_sig {
-                Some(Ty::Fn(param_types, ret_type, _)) => (
+            let (expected_params, expected_return_type) = match &expected_sig {
+                Some(Ty::Fn(param_types, return_ty, _)) => (
                     Some(checker.copy_tys(param_types)?),
-                    Some(checker.copy_ty(ret_type)?),
+                    Some(checker.copy_ty(return_ty)?),
                 ),
                 _ => (None, None),
             };
@@ -164,15 +167,15 @@ impl<'budget> Walk<'budget> {
                 };
                 param_tys.push(ty);
             }
-            let ret_ty = match ret {
+            let return_ty = match return_type {
                 Some(ty) => checker.lower_type(ty)?,
-                None => match expected_ret {
+                None => match expected_return_type {
                     Some(ty) => ty,
                     None => checker.fresh()?,
                 },
             };
 
-            checker.push_body(expr, checker.copy_ty(&ret_ty)?, escaping)?;
+            checker.push_body(expr, checker.copy_ty(&return_ty)?, escaping)?;
             checker.capture_dictionaries()?;
             let roots = materialize::sequence(checker.budget, &param_tys, |ty| {
                 checker.reserve_param(false, checker.copy_ty(ty)?)
@@ -186,12 +189,12 @@ impl<'budget> Walk<'budget> {
                 let body_ty = walk.take()?;
                 checker.scope_depth = outer_scopes;
                 let body_span = checker.ast.expr(body).span;
-                let expected = checker.copy_ty(&ret_ty)?;
+                let expected = checker.copy_ty(&return_ty)?;
                 checker.flow_into(body, &body_ty, &expected, body_span, "this closure's body")?;
                 checker.pop_body()?;
 
                 let row = checker.fresh_row()?;
-                walk.result(checker.function_type(param_tys, ret_ty, row)?)?;
+                walk.result(checker.function_type(param_tys, return_ty, row)?)?;
 
                 Ok(())
             })?;
@@ -205,16 +208,16 @@ impl<'budget> Walk<'budget> {
 
     fn statements(
         &mut self,
-        mut stmts: std::vec::IntoIter<ast::Stmt>,
+        mut statements: std::vec::IntoIter<ast::Stmt>,
         tail: Option<ExprId>,
         expected: Option<Ty>,
         diverged: bool,
     ) -> CheckResult<()> {
-        if let Some(statement) = stmts.next() {
+        if let Some(statement) = statements.next() {
             self.next(move |checker, walk| {
                 let ty = walk.take()?;
                 let diverged = diverged || matches!(checker.shallow(&ty)?, Ty::Never);
-                walk.statements(stmts, tail, expected, diverged)?;
+                walk.statements(statements, tail, expected, diverged)?;
 
                 Ok(())
             })?;
@@ -382,13 +385,13 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn assert_statement(&mut self, cond: ExprId, message: Option<ExprId>) -> CheckResult<()> {
+    fn assert_statement(&mut self, condition: ExprId, message: Option<ExprId>) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let ty = walk.take()?;
             checker.consume_as(
                 ty,
                 materialize::bool_type,
-                checker.ast.expr(cond).span,
+                checker.ast.expr(condition).span,
                 "an `assert` condition",
             )?;
             if let Some(message) = message {
@@ -405,7 +408,7 @@ impl<'budget> Walk<'budget> {
 
             Ok(())
         })?;
-        self.infer(cond, None)?;
+        self.infer(condition, None)?;
 
         Ok(())
     }
@@ -544,7 +547,7 @@ impl Walk<'_> {
                 &function,
             )?;
             checker.extend_diagnostics(diagnostics)?;
-            let crate::check::world::RejectedSignature { names, bounds, witnesses, params, ret } = signature;
+            let crate::check::world::RejectedSignature { names, bounds, witnesses, params, return_type } = signature;
             let frame = retire::admit(checker.budget, 1, || rejected::RejectedFrame {
                 names: std::mem::replace(&mut checker.generic_names, names),
                 bounds: std::mem::replace(&mut checker.param_bounds, bounds),
@@ -556,7 +559,7 @@ impl Walk<'_> {
                 const_mode: std::mem::replace(&mut checker.const_mode, false),
                 scope_depth: std::mem::replace(&mut checker.scope_depth, 0),
             })?;
-            checker.push_body_mode(function.body, checker.copy_ty(&ret)?, false, Some(function.span))?;
+            checker.push_body_mode(function.body, checker.copy_ty(&return_type)?, false, Some(function.span))?;
             for (param, ty) in function.params.iter().zip(&params) {
                 checker.budget.work(1)?;
                 let root = checker.reserve_param(param.inout, checker.copy_ty(ty)?)?;
@@ -573,13 +576,13 @@ impl Walk<'_> {
                 }
                 checker.bind_binder_pattern(param.pattern, ty, false, true, Some(root))?;
             }
-            let expected = if checker.names_numeric_domain(&ret)? {
-                Some(checker.copy_ty(&ret)?)
+            let expected = if checker.names_numeric_domain(&return_type)? {
+                Some(checker.copy_ty(&return_type)?)
             } else { None };
             walk.next(move |checker, walk| {
                 let body_ty = walk.take()?;
-                checker.check_body_result(function.body, &body_ty, &ret)?;
-                retire::finish(checker.budget, (body_ty, ret), Ok(()))?;
+                checker.check_body_result(function.body, &body_ty, &return_type)?;
+                retire::finish(checker.budget, (body_ty, return_type), Ok(()))?;
                 checker.settle_rejected_frame(&frame)?;
                 checker.pop_body()?;
                 let names = std::mem::replace(&mut checker.generic_names, frame.names);

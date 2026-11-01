@@ -57,10 +57,10 @@ impl Compiler<'_> {
             ExprKind::Binary { op, lhs, rhs } => self.binary(op, lhs, rhs, dst, span),
             ExprKind::Chain { operands, ops } => self.chain_expr(operands, ops, dst, span),
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
-            } => self.if_expr(cond, then_branch, else_branch, dst, span),
+            } => self.if_expr(condition, then_branch, else_branch, dst, span),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
@@ -142,7 +142,7 @@ impl Compiler<'_> {
 
     fn field_expr(&mut self, expr: ExprId, base: ExprId, optional: bool, dst: Reg, span: Span) {
         let module = self.module();
-        if self.tables(module).name_res.contains_key(&expr) {
+        if self.tables(module).name_resolutions.contains_key(&expr) {
             return self.resolved_name(expr, dst, span);
         }
         if !optional && self.binding_place(expr) {
@@ -158,7 +158,7 @@ impl Compiler<'_> {
         }
         let mark = self.mark();
         self.after_read(base, move |this, base_reg| {
-            let index = this.tables(module).field_res[&expr];
+            let index = this.tables(module).field_resolutions[&expr];
             if !optional {
                 this.emit_field(dst, base_reg, OperandMode::Copy, index, span);
                 this.complete_expr(expr, dst, span, false);
@@ -186,7 +186,7 @@ impl Compiler<'_> {
         let module = self.module();
         let target = self
             .tables(module)
-            .call_res
+            .call_resolutions
             .get(&expr)
             .map(|resolution| resolution.target);
         if matches!(target, Some(CallTarget::Value)) {
@@ -207,7 +207,7 @@ impl Compiler<'_> {
         let module = self.module();
         let target = self
             .tables(module)
-            .call_res
+            .call_resolutions
             .get(&expr)
             .map(|resolution| resolution.target);
         if let Some(CallTarget::Value) = target {
@@ -215,7 +215,9 @@ impl Compiler<'_> {
         }
         // `a.f(b)` parses as a call of a field expression; the checker says which is the receiver.
         let receiver = match &self.ast(module).expr(callee).kind {
-            ExprKind::Field { base, .. } if !self.tables(module).name_res.contains_key(&callee) => {
+            ExprKind::Field { base, .. }
+                if !self.tables(module).name_resolutions.contains_key(&callee) =>
+            {
                 Some(*base)
             }
             _ => None,
@@ -316,16 +318,16 @@ impl Compiler<'_> {
 
     fn if_expr(
         &mut self,
-        cond: ExprId,
+        condition: ExprId,
         then_branch: ExprId,
         else_branch: Option<ExprId>,
         dst: Reg,
         span: Span,
     ) {
         let mark = self.mark();
-        self.after_temp(cond, move |this, cond_reg| {
+        self.after_temp(condition, move |this, condition_reg| {
             this.release(mark);
-            let jump_else = this.emit(Op::JumpIfFalse(cond_reg, 0), span);
+            let jump_else = this.emit(Op::JumpIfFalse(condition_reg, 0), span);
             this.after_expr(then_branch, dst, move |this| {
                 let jump_end = this.emit(Op::Jump(0), span);
                 let else_at = this.here();
@@ -352,7 +354,7 @@ impl Compiler<'_> {
                 this.emit(Op::Unit(dst), span);
             }),
         }
-        for statement in block.stmts.into_iter().rev() {
+        for statement in block.statements.into_iter().rev() {
             self.defer(move |this| this.statement(statement));
         }
     }
@@ -506,7 +508,7 @@ impl Compiler<'_> {
                     failure_when_taken: false,
                 },
             );
-            let returned = if this.tables(module).call_res.contains_key(&expr) {
+            let returned = if this.tables(module).call_resolutions.contains_key(&expr) {
                 this.convert_error(expr, inner, value, span)
             } else {
                 value

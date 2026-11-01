@@ -425,7 +425,8 @@ fn capture_names(session: &Session, index: usize, thunk: &Body) -> Vec<Option<Sp
         .map(|(_, expr)| expr.span)
         .collect();
     for (id, expr) in ast.exprs.iter().enumerate() {
-        let Some(NameRes::Capture(capture)) = tables.name_res.get(&ExprId(id as u32)) else {
+        let Some(NameRes::Capture(capture)) = tables.name_resolutions.get(&ExprId(id as u32))
+        else {
             continue;
         };
         if !within(expr.span, outer) || nested.iter().any(|span| within(expr.span, *span)) {
@@ -459,7 +460,13 @@ fn general_calls(session: &Session) -> Vec<GeneralCall> {
         .general_calls()
         .filter_map(|(module, call, reason)| {
             let index = session.index_of_module(module)?;
-            let callee = match session.checked.tables(module).call_res.get(&call)?.target {
+            let callee = match session
+                .checked
+                .tables(module)
+                .call_resolutions
+                .get(&call)?
+                .target
+            {
                 CallTarget::Fn(id) => world.fn_info(id).name.clone(),
                 CallTarget::Requirement {
                     interface,

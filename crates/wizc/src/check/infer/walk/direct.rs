@@ -35,9 +35,9 @@ impl<'budget> Walk<'budget> {
                     ExprKind::Closure { params, .. } => {
                         let params =
                             materialize::sequence(budget, params, |_| checker.hole_root())?;
-                        let ret = checker.hole_root()?;
+                        let return_type = checker.hole_root()?;
                         let row = checker.fresh_row()?;
-                        Some(checker.function_type(params, ret, row)?)
+                        Some(checker.function_type(params, return_type, row)?)
                     }
                     _ => None,
                 };
@@ -125,9 +125,9 @@ impl<'budget> Walk<'budget> {
             }
             let callee = if checker.hole_open(&callee)? {
                 let params = checker.fresh_many(args.len())?;
-                let ret = checker.fresh()?;
+                let return_type = checker.fresh()?;
                 let row = checker.fresh_row()?;
-                let shaped = checker.function_type(params, ret, row)?;
+                let shaped = checker.function_type(params, return_type, row)?;
                 let result = checker.unify_at(&shaped, &callee, span, "this call");
                 retire::finish(checker.budget, callee, result)?;
                 shaped
@@ -135,9 +135,9 @@ impl<'budget> Walk<'budget> {
                 callee
             };
             match &mut checker.shallow(&callee)? {
-                Ty::Fn(params, ret, _) => {
+                Ty::Fn(params, return_type, _) => {
                     let params = std::mem::take(params);
-                    let ret = ret.take();
+                    let return_type = return_type.take();
                     if args.len() != params.len() {
                         checker.error_with("arity", span, |budget| {
                             budget.work(2)?;
@@ -146,8 +146,8 @@ impl<'budget> Walk<'budget> {
                     }
                     let count = args.len().min(params.len());
                     walk.next(move |checker, walk| {
-                        checker.insert_call_res(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
-                        walk.result(ret)?;
+                        checker.insert_call_resolution(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
+                        walk.result(return_type)?;
 
 Ok(())
 })?;
@@ -232,8 +232,8 @@ Ok(())
                     self.function_call(expr, CallTarget::Fn(id), args, None, span, expected)?;
                 }
             }
-            Resolved::Value(NameRes::Variant(enm, index), _) => {
-                self.variant_call(expr, enm, index, args, span, expected)?;
+            Resolved::Value(NameRes::Variant(enumeration, index), _) => {
+                self.variant_call(expr, enumeration, index, args, span, expected)?;
             }
             Resolved::BareVariants(candidates) => {
                 if let [candidate] = candidates.as_slice() {

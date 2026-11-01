@@ -240,7 +240,7 @@ pub struct Requirement {
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
-    pub ret: Option<TypeId>,
+    pub return_type: Option<TypeId>,
     pub uses: Option<UsesClause>,
     pub span: Span,
 }
@@ -361,7 +361,7 @@ pub struct FnDef {
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
-    pub ret: Option<TypeId>,
+    pub return_type: Option<TypeId>,
     pub uses: Option<UsesClause>,
     /// End of the signature proper: where a machine-written `uses` clause goes, and where an existing one is replaced from.
     pub sig_end: u32,
@@ -377,7 +377,7 @@ pub struct RejectedFunction {
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
-    pub ret: Option<TypeId>,
+    pub return_type: Option<TypeId>,
     pub uses: Option<UsesClause>,
     pub sig_end: u32,
     pub body: ExprId,
@@ -474,7 +474,7 @@ pub enum ExprKind {
         ops: Vec<BinOp>,
     },
     If {
-        cond: ExprId,
+        condition: ExprId,
         then_branch: ExprId,
         else_branch: Option<ExprId>,
     },
@@ -486,7 +486,7 @@ pub enum ExprKind {
     Block(Block),
     Closure {
         params: Vec<ClosureParam>,
-        ret: Option<TypeId>,
+        return_type: Option<TypeId>,
         body: ExprId,
     },
     Try(ExprId),
@@ -546,7 +546,7 @@ pub struct MatchArm {
 
 #[derive(Clone, Debug)]
 pub struct Block {
-    pub stmts: Vec<Stmt>,
+    pub statements: Vec<Stmt>,
     pub tail: Option<ExprId>,
 }
 
@@ -667,7 +667,7 @@ pub enum StmtKind {
     Expr(ExprId),
     Loop(LoopKind),
     Assert {
-        cond: ExprId,
+        condition: ExprId,
         message: Option<ExprId>,
     },
 }
@@ -745,7 +745,7 @@ pub enum TypeRefKind {
     Optional(TypeId),
     Fn {
         params: Vec<TypeId>,
-        ret: Option<TypeId>,
+        return_type: Option<TypeId>,
         /// A written effect row: bare in parameter position means effect-polymorphic, anywhere else authority-free.
         uses: Option<UsesClause>,
     },

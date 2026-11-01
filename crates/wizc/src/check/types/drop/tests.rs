@@ -37,7 +37,7 @@ fn mixed(depth: usize) -> Ty {
 fn populated() -> (World, ModuleTables) {
     let mut world = World::new();
     world.builtins[0].params.push(mixed(20_000));
-    world.builtins[0].ret = mixed(20_000);
+    world.builtins[0].return_type = mixed(20_000);
     world.structs[world.range.0 as usize]
         .fields
         .push(("nested".to_string(), mixed(20_000)));

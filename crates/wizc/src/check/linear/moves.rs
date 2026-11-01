@@ -29,7 +29,7 @@ impl<'budget> Walk<'budget> {
         };
         self.budget.lookup(4)?;
         if !matches!(self.expr_kind(value)?, ExprKind::Name(_))
-            || self.tables.name_res.get(&value) != Some(&NameRes::Local(0))
+            || self.tables.name_resolutions.get(&value) != Some(&NameRes::Local(0))
         {
             return Ok(driver::Use::Value);
         }
@@ -48,7 +48,7 @@ impl<'budget> Walk<'budget> {
             } else {
                 self.budget.lookup(4)?;
                 constructor = matches!(
-                    self.tables.pat_res.get(&pat),
+                    self.tables.pattern_resolutions.get(&pat),
                     Some(PatRes::Struct { id, .. }) if *id == closing
                 );
             }
@@ -195,7 +195,7 @@ impl<'budget> Walk<'budget> {
             match self.expr_kind(expr)? {
                 ExprKind::Name(_) => {
                     self.budget.lookup(4)?;
-                    let root = match self.tables.name_res.get(&expr) {
+                    let root = match self.tables.name_resolutions.get(&expr) {
                         Some(NameRes::Local(slot)) => PlaceRoot::Local(*slot),
                         Some(NameRes::Capture(index)) => match self.entry_slot(*index)? {
                             Some((slot, _)) => PlaceRoot::Local(slot),
@@ -215,7 +215,7 @@ impl<'budget> Walk<'budget> {
                     ..
                 } => {
                     self.budget.lookup(4)?;
-                    let Some(field) = self.tables.field_res.get(&expr) else {
+                    let Some(field) = self.tables.field_resolutions.get(&expr) else {
                         path.finish(self.budget)?;
                         return Ok(None);
                     };
@@ -252,7 +252,7 @@ impl<'budget> Walk<'budget> {
                 self.budget.lookup(4)?;
                 self.budget.lookup(4)?;
                 if let Some(ty) = self.linear_pat(*pat)?
-                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                    && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                 {
                     self.declare(*slot, self.ast.pat(*pat).span, ty)?;
                 }
@@ -272,7 +272,7 @@ impl<'budget> Walk<'budget> {
                 self.budget.lookup(4)?;
                 self.budget.lookup(4)?;
                 if let Some(ty) = self.linear_pat(*pat)?
-                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                    && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                 {
                     if matches!(
                         self.state
@@ -308,7 +308,7 @@ impl<'budget> Walk<'budget> {
                 self.budget.lookup(4)?;
                 self.budget.lookup(4)?;
                 if let Some(ty) = self.linear_pat(*pat)?
-                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                    && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                     && !matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
                 {
                     let status = Status::new(
@@ -337,7 +337,7 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         };
         self.budget.lookup(4)?;
-        let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat) else {
+        let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(&pat) else {
             return Ok(());
         };
         let slot = *slot;

@@ -96,7 +96,7 @@ pub(in crate::check::world) fn map<M: BootstrapProducer>(
 pub(in crate::check::world) fn function<M: BootstrapProducer>(
     meter: &M,
     params: Vec<Ty>,
-    ret: Ty,
+    return_type: Ty,
     row: Row,
 ) -> Result<Ty, M::Error> {
     meter.work(row.work())?;
@@ -104,7 +104,9 @@ pub(in crate::check::world) fn function<M: BootstrapProducer>(
         meter.nodes(1)?;
         meter.prepay_retirement(row.retirement_work())?;
     }
-    record(meter, || Ok(Ty::Fn(params, meter.box_ty(ret)?, row)))
+    record(meter, || {
+        Ok(Ty::Fn(params, meter.box_ty(return_type)?, row))
+    })
 }
 
 pub(in crate::check::world) fn tuple<M: Producer>(
@@ -128,7 +130,7 @@ pub(in crate::check::world) fn signature<M: Producer>(
     name: &'static str,
     generics: u32,
     params: Vec<Ty>,
-    ret: Ty,
+    return_type: Ty,
     kind: Builtin,
 ) -> Result<BuiltinSig, M::Error> {
     record(meter, || {
@@ -136,7 +138,7 @@ pub(in crate::check::world) fn signature<M: Producer>(
             name,
             generics,
             params,
-            ret,
+            return_type,
             kind,
             first_inout: crate::check::world::builtin_first_inout(kind),
             first_read: crate::check::world::builtin_first_read(kind),

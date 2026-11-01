@@ -179,7 +179,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         if let (Some(root), Some((name, span))) = (root, direct_name) {
             self.checker.push_pat_ty(pat, self.checker.copy_ty(ty)?)?;
             self.checker.attach_param_name(root, &name, span)?;
-            self.checker.insert_pat_res(pat, PatRes::Binding(root))?;
+            self.checker
+                .insert_pattern_resolution(pat, PatRes::Binding(root))?;
             return Ok(());
         }
         self.bind(pat, ty, None)?;
@@ -270,7 +271,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                         .copy_ty(&self.checker.body().locals[slot as usize].ty)?;
                     self.checker
                         .unify_at(ty, &slot_ty, span, "this or-pattern binding")?;
-                    self.checker.insert_pat_res(pat, PatRes::Binding(slot))?;
+                    self.checker
+                        .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
                     Some(slot)
                 }
                 None => None,
@@ -284,7 +286,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                     self.checker.copy_ty(ty)?,
                     span,
                 )?;
-                self.checker.insert_pat_res(pat, PatRes::Binding(slot))?;
+                self.checker
+                    .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
                 Some(slot)
             }
         };
@@ -304,7 +307,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 let slot = self
                     .checker
                     .reserve_hidden(self.checker.copy_ty(&expected)?)?;
-                self.checker.insert_pat_res(pat, PatRes::Binding(slot))?;
+                self.checker
+                    .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
                 for arg in refused {
                     self.mark_pattern(arg, shared.as_deref().map(Vec::as_slice))?;
                 }
@@ -549,13 +553,14 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 id,
                 fields: mapping,
             },
-            FieldOwner::Variant(enm, variant) => PatRes::Variant {
-                enm,
+            FieldOwner::Variant(enumeration, variant) => PatRes::Variant {
+                enumeration,
                 variant,
                 fields: mapping,
             },
         };
-        self.checker.insert_pat_res(input.pat, resolution)?;
+        self.checker
+            .insert_pattern_resolution(input.pat, resolution)?;
         Ok(())
     }
 

@@ -302,7 +302,7 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
                 }],
             },
         );
-        tables.call_res.insert(
+        tables.call_resolutions.insert(
             expr,
             CallRes {
                 inout_sources: Vec::new(),
@@ -314,7 +314,7 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
             let body = append(
                 &mut module,
                 ExprKind::Block(ast::Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(expr),
                 }),
             );
@@ -322,7 +322,7 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
                 &mut module,
                 ExprKind::Closure {
                     params: Vec::new(),
-                    ret: None,
+                    return_type: None,
                     body,
                 },
             );
@@ -373,7 +373,9 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
     let mut module = ast::Module::default();
     let mut tables = ModuleTables::default();
     let print_name = append(&mut module, ExprKind::Name("print".into()));
-    tables.name_res.insert(print_name, NameRes::Builtin(print));
+    tables
+        .name_resolutions
+        .insert(print_name, NameRes::Builtin(print));
     let body = append(
         &mut module,
         ExprKind::Call {
@@ -382,7 +384,7 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
             args: Vec::new(),
         },
     );
-    tables.call_res.insert(
+    tables.call_resolutions.insert(
         body,
         CallRes {
             inout_sources: Vec::new(),
@@ -394,12 +396,12 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
         &mut module,
         ExprKind::Closure {
             params: Vec::new(),
-            ret: None,
+            return_type: None,
             body,
         },
     );
     let stored = append(&mut module, ExprKind::Name("stored".into()));
-    tables.name_res.insert(stored, NameRes::Local(7));
+    tables.name_resolutions.insert(stored, NameRes::Local(7));
     let call = append(
         &mut module,
         ExprKind::Call {
@@ -408,7 +410,7 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
             args: Vec::new(),
         },
     );
-    tables.call_res.insert(
+    tables.call_resolutions.insert(
         call,
         CallRes {
             inout_sources: Vec::new(),
@@ -998,7 +1000,7 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
     let world = World::new();
     let module = ast::Module::default();
     let mut tables = ModuleTables::default();
-    tables.call_res.insert(
+    tables.call_resolutions.insert(
         ExprId(9),
         CallRes {
             inout_sources: Vec::new(),

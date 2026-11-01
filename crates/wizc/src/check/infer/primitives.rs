@@ -505,28 +505,32 @@ impl Checker<'_> {
         )
     }
 
-    pub(super) fn insert_call_res(&mut self, key: ExprId, value: CallRes) -> CheckResult<()> {
+    pub(super) fn insert_call_resolution(
+        &mut self,
+        key: ExprId,
+        value: CallRes,
+    ) -> CheckResult<()> {
         if self.recovery_boundary().is_some() {
             return finish(self.budget, value, Ok(()));
         }
         self.tables.insert_in(
-            |tables| &mut tables.call_res,
+            |tables| &mut tables.call_resolutions,
             key,
             value,
             self.budget,
             &mut self.resources.tables,
-            &self.table_storage.call_res,
+            &self.table_storage.call_resolutions,
         )
     }
 
-    pub(super) fn insert_field_res(&mut self, key: ExprId, value: u32) -> CheckResult<()> {
+    pub(super) fn insert_field_resolution(&mut self, key: ExprId, value: u32) -> CheckResult<()> {
         self.tables.insert_in(
-            |tables| &mut tables.field_res,
+            |tables| &mut tables.field_resolutions,
             key,
             value,
             self.budget,
             &mut self.resources.tables,
-            &self.table_storage.field_res,
+            &self.table_storage.field_resolutions,
         )
     }
 
@@ -541,14 +545,18 @@ impl Checker<'_> {
         )
     }
 
-    pub(super) fn insert_pat_res(&mut self, key: PatId, value: PatRes) -> CheckResult<()> {
+    pub(super) fn insert_pattern_resolution(
+        &mut self,
+        key: PatId,
+        value: PatRes,
+    ) -> CheckResult<()> {
         self.tables.insert_in(
-            |tables| &mut tables.pat_res,
+            |tables| &mut tables.pattern_resolutions,
             key,
             value,
             self.budget,
             &mut self.resources.tables,
-            &self.table_storage.pat_res,
+            &self.table_storage.pattern_resolutions,
         )
     }
 

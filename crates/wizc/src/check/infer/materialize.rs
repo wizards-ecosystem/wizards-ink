@@ -277,11 +277,11 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
             ops: sequence(budget, ops, |value| Ok(*value))?,
         },
         ExprKind::If {
-            cond,
+            condition,
             then_branch,
             else_branch,
         } => ExprKind::If {
-            cond: *cond,
+            condition: *condition,
             then_branch: *then_branch,
             else_branch: *else_branch,
         },
@@ -295,10 +295,16 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
             source: *source,
         },
         ExprKind::Block(block) => ExprKind::Block(ast::Block {
-            stmts: sequence(budget, &block.stmts, |value| copy_stmt(budget, value))?,
+            statements: sequence(budget, &block.statements, |value| {
+                copy_statement(budget, value)
+            })?,
             tail: block.tail,
         }),
-        ExprKind::Closure { params, ret, body } => ExprKind::Closure {
+        ExprKind::Closure {
+            params,
+            return_type,
+            body,
+        } => ExprKind::Closure {
             params: sequence(budget, params, |value| {
                 record(budget)?;
                 Ok(ast::ClosureParam {
@@ -306,7 +312,7 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
                     ty: value.ty,
                 })
             })?,
-            ret: *ret,
+            return_type: *return_type,
             body: *body,
         },
         ExprKind::Try(value) => ExprKind::Try(*value),
@@ -364,7 +370,7 @@ pub(super) fn copy_arms(
     })
 }
 
-pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<ast::Stmt> {
+pub(super) fn copy_statement(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<ast::Stmt> {
     record(budget)?;
     let kind = match &value.kind {
         ast::StmtKind::Let {
@@ -405,8 +411,8 @@ pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<a
             },
             ast::LoopKind::Infinite { body } => ast::LoopKind::Infinite { body: *body },
         }),
-        ast::StmtKind::Assert { cond, message } => ast::StmtKind::Assert {
-            cond: *cond,
+        ast::StmtKind::Assert { condition, message } => ast::StmtKind::Assert {
+            condition: *condition,
             message: *message,
         },
     };
@@ -588,7 +594,7 @@ pub(super) fn sequence<T, U>(
 pub(super) fn function_type(
     budget: &dyn Budget,
     params: Vec<Ty>,
-    ret: Ty,
+    return_type: Ty,
     row: Row,
 ) -> CheckResult<Ty> {
     budget.work(row.work() as u64)?;
@@ -596,8 +602,10 @@ pub(super) fn function_type(
         budget.nodes(1)?;
     }
     let owner = RetirementPermit::new(budget, 1 + row.retirement_work() as u64)?;
-    let ret = boxed(budget, ret)?;
-    Ok(owner.create(|| Ty::Fn(params, ret, row)).into_inner())
+    let return_type = boxed(budget, return_type)?;
+    Ok(owner
+        .create(|| Ty::Fn(params, return_type, row))
+        .into_inner())
 }
 
 pub(super) fn enum_type(budget: &dyn Budget, id: EnumId, args: Vec<Ty>) -> CheckResult<Ty> {
@@ -635,7 +643,7 @@ fn copy_rejected_function(
                 default: param.default,
             })
         })?,
-        ret: function.ret,
+        return_type: function.return_type,
         uses: function
             .uses
             .as_ref()

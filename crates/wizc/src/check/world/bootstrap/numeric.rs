@@ -43,13 +43,13 @@ fn conversions<M: BootstrapProducer>(
             )?;
             push(meter, output, capacity, sig)?;
             let kind = B::Convert { to, checked: true };
-            let ret = nominal(meter, option, types(meter, &[to])?, Ty::Enum)?;
+            let return_type = nominal(meter, option, types(meter, &[to])?, Ty::Enum)?;
             let sig = signature(
                 meter,
                 to.checked_name(),
                 0,
                 types(meter, &[from])?,
-                ret,
+                return_type,
                 kind,
             )?;
             push(meter, output, capacity, sig)?;
@@ -69,8 +69,15 @@ fn conversions<M: BootstrapProducer>(
         push(meter, output, capacity, sig)?;
         if let Target::Raw(_) = from {
             let kind = B::Convert { to, checked: true };
-            let ret = nominal(meter, option, types(meter, &[to])?, Ty::Enum)?;
-            let sig = signature(meter, "checked_float", 0, types(meter, &[from])?, ret, kind)?;
+            let return_type = nominal(meter, option, types(meter, &[to])?, Ty::Enum)?;
+            let sig = signature(
+                meter,
+                "checked_float",
+                0,
+                types(meter, &[from])?,
+                return_type,
+                kind,
+            )?;
             push(meter, output, capacity, sig)?;
         }
     }
@@ -124,7 +131,7 @@ fn integer_operations<M: BootstrapProducer>(
                     IntOp::Shl | IntOp::Shr => types(meter, &[value, count])?,
                     _ => types(meter, &[value, value])?,
                 };
-                let ret = match family {
+                let return_type = match family {
                     Family::Checked => nominal(meter, option, types(meter, &[value])?, Ty::Enum)?,
                     Family::Wrapping | Family::Saturating => ty(meter, value)?,
                 };
@@ -133,7 +140,7 @@ fn integer_operations<M: BootstrapProducer>(
                     op.name(family),
                     0,
                     params,
-                    ret,
+                    return_type,
                     B::Integer(family, op),
                 )?;
                 push(meter, output, capacity, sig)?;

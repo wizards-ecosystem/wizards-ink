@@ -443,18 +443,18 @@ impl Vm<'_> {
             }
             Op::BuiltinRef(dst, id) => self.set_reg(base, dst, Value::Builtin(id)),
             Op::StructCtorRef(dst, id) => self.set_reg(base, dst, Value::StructCtor(id)),
-            Op::VariantRef(dst, enm, variant) => {
-                let empty = self.checked.world.enum_info(enm).variants[variant as usize]
+            Op::VariantRef(dst, enumeration, variant) => {
+                let empty = self.checked.world.enum_info(enumeration).variants[variant as usize]
                     .1
                     .is_empty();
                 let value = if empty {
                     Value::Enum {
-                        id: enm,
+                        id: enumeration,
                         variant,
                         payload: Heap::new(Vec::new()),
                     }
                 } else {
-                    Value::VariantCtor(enm, variant)
+                    Value::VariantCtor(enumeration, variant)
                 };
                 self.set_reg(base, dst, value);
             }
@@ -764,8 +764,8 @@ impl Vm<'_> {
                 }
                 self.frames[index].pc = target as usize;
             }
-            Op::JumpIfFalse(cond, target) => {
-                let taken = !self.read_bool(base, cond);
+            Op::JumpIfFalse(condition, target) => {
+                let taken = !self.read_bool(base, condition);
                 if let Some(collector) = &mut self.coverage {
                     collector.branch(body, pc, taken);
                 }
@@ -773,8 +773,8 @@ impl Vm<'_> {
                     self.frames[index].pc = target as usize;
                 }
             }
-            Op::JumpIfTrue(cond, target) => {
-                let taken = self.read_bool(base, cond);
+            Op::JumpIfTrue(condition, target) => {
+                let taken = self.read_bool(base, condition);
                 if let Some(collector) = &mut self.coverage {
                     collector.branch(body, pc, taken);
                 }
@@ -1071,7 +1071,7 @@ impl Vm<'_> {
                 self.set_reg(base, dst, Value::str(text));
             }
 
-            Op::IsVariant(dst, src, enm, variant) => {
+            Op::IsVariant(dst, src, enumeration, variant) => {
                 #[cfg(not(target_family = "wasm"))]
                 let native = match self.resolved_slot(base + src as usize) {
                     Slot::Native(value) => value.enum_tag(),
@@ -1082,15 +1082,15 @@ impl Vm<'_> {
                     || {
                         matches!(
                             self.read_reg(base, src),
-                            Value::Enum { id, variant: v, .. } if id == enm && v == variant
+                            Value::Enum { id, variant: v, .. } if id == enumeration && v == variant
                         )
                     },
-                    |(id, actual)| id == enm && actual == variant,
+                    |(id, actual)| id == enumeration && actual == variant,
                 );
                 #[cfg(target_family = "wasm")]
                 let hit = matches!(
                     self.read_reg(base, src),
-                    Value::Enum { id, variant: v, .. } if id == enm && v == variant
+                    Value::Enum { id, variant: v, .. } if id == enumeration && v == variant
                 );
                 self.set_bool(base, dst, hit);
             }

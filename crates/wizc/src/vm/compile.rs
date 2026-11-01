@@ -187,17 +187,17 @@ impl<'checked> Compiler<'checked> {
 
     fn resolved_name(&mut self, expr: ExprId, dst: Reg, span: Span) {
         let module = self.module();
-        let Some(res) = self.tables(module).name_res.get(&expr).copied() else {
+        let Some(resolution) = self.tables(module).name_resolutions.get(&expr).copied() else {
             unreachable!("an unresolved name never survives checking")
         };
         let mode = self.source_mode(expr);
-        let op = match res {
+        let op = match resolution {
             NameRes::Local(slot) => Op::Load(dst, Operand::new(Root::Local(slot), mode)),
             NameRes::Capture(index) => Op::Load(dst, Operand::new(self.capture_root(index), mode)),
             NameRes::Const(id) => Op::ConstRef(dst, id),
             NameRes::Fn(id) => Op::FnRef(dst, id),
             NameRes::Builtin(id) => Op::BuiltinRef(dst, id),
-            NameRes::Variant(enm, index) => Op::VariantRef(dst, enm, index),
+            NameRes::Variant(enumeration, index) => Op::VariantRef(dst, enumeration, index),
             NameRes::StructCtor(id) => Op::StructCtorRef(dst, id),
         };
         self.emit(op, span);

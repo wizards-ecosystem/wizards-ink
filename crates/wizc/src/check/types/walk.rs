@@ -595,14 +595,17 @@ fn compare<M: Producer>(left: &Ty, right: &Ty, meter: &M, lenient: bool) -> Resu
                 {
                     schedule_pairs(meter, &mut pending, left, right)?;
                 }
-                (Ty::Fn(left, left_ret, left_row), Ty::Fn(right, right_ret, right_row))
-                    if left.len() == right.len() =>
-                {
+                (
+                    Ty::Fn(left, left_return_type, left_row),
+                    Ty::Fn(right, right_return_type, right_row),
+                ) if left.len() == right.len() => {
                     meter.work(left_row.work())?;
                     if left_row != right_row {
                         return Ok(false);
                     }
-                    pending.frame(meter, || (left_ret.as_ref(), right_ret.as_ref()))?;
+                    pending.frame(meter, || {
+                        (left_return_type.as_ref(), right_return_type.as_ref())
+                    })?;
                     schedule_pairs(meter, &mut pending, left, right)?;
                 }
                 (Ty::List(left), Ty::List(right))

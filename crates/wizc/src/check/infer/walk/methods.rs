@@ -84,8 +84,8 @@ impl<'budget> Walk<'budget> {
                     _ => {}
                 }
             }
-            if let Some((enm, _)) = checker.module_enum_base(base)? {
-                return walk.enum_call(checker, &input, enm);
+            if let Some((enumeration, _)) = checker.module_enum_base(base)? {
+                return walk.enum_call(checker, &input, enumeration);
             }
             if update {
                 let args = materialize::copy_args(checker.budget, args)?;
@@ -114,7 +114,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn method_field(&mut self, call: CallInput, index: u32, ty: Ty) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            checker.insert_field_res(call.expr, index)?;
+            checker.insert_field_resolution(call.expr, index)?;
             walk.value_call(
                 call.expr,
                 ty,

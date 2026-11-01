@@ -1091,10 +1091,10 @@ fn an_ambiguous_closure_pattern_leaves_no_candidate_tables() {
         .expect("the closure's variant pattern");
     assert!(
         !opened.checked.module_tables()[0]
-            .pat_res
+            .pattern_resolutions
             .contains_key(&wizc::ast::PatId(variant as u32)),
         "a rejected candidate left pattern resolution behind: {:?}",
-        opened.checked.module_tables()[0].pat_res
+        opened.checked.module_tables()[0].pattern_resolutions
     );
 }
 

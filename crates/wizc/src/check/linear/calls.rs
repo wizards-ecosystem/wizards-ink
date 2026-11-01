@@ -10,7 +10,7 @@ impl Walk<'_> {
     /// Exclusive access begins after every argument, so a place an argument moved is gone.
     pub(super) fn check_access(&mut self, call: ExprId) -> Result<()> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.call_res.get(&call) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&call) else {
             return Ok(());
         };
         let own_loans = self.read_loans.len() - self.call_read_loans(call)?;
@@ -48,7 +48,7 @@ impl Walk<'_> {
         self.budget.lookup(4)?;
         if !self
             .tables
-            .call_res
+            .call_resolutions
             .get(&call)
             .is_some_and(|resolution| matches!(resolution.target, CallTarget::StructUpdate(_)))
         {
@@ -77,7 +77,7 @@ impl Walk<'_> {
     /// A field place whose root a later argument moved is skipped; `check_access` already refused it.
     pub(super) fn record_writebacks(&mut self, call: ExprId) -> Result<()> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.call_res.get(&call) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&call) else {
             return Ok(());
         };
         let mut has_writebacks = false;
@@ -180,7 +180,7 @@ impl Walk<'_> {
 
     pub(super) fn receiver_mutates(&self, expr: ExprId) -> Result<bool> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.call_res.get(&expr) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&expr) else {
             return Ok(false);
         };
         for source in &resolution.inout_sources {
@@ -198,7 +198,7 @@ impl Walk<'_> {
 
     pub(super) fn receiver_reads(&self, expr: ExprId) -> Result<bool> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.call_res.get(&expr) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&expr) else {
             return Ok(false);
         };
         for (param, source) in resolution.args.iter().enumerate() {
@@ -213,7 +213,7 @@ impl Walk<'_> {
     /// Whether the call's written argument `index` is passed to a `read` parameter.
     pub(super) fn argument_reads(&self, expr: ExprId, index: usize) -> Result<bool> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.call_res.get(&expr) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&expr) else {
             return Ok(false);
         };
         for (param, source) in resolution.args.iter().enumerate() {
@@ -227,7 +227,7 @@ impl Walk<'_> {
 
     pub(super) fn receiver_borrows(&self, expr: ExprId) -> Result<bool> {
         self.budget.lookup(4)?;
-        let Some(resolution) = self.tables.call_res.get(&expr) else {
+        let Some(resolution) = self.tables.call_resolutions.get(&expr) else {
             return Ok(false);
         };
         let borrows = match &resolution.target {

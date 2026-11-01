@@ -508,7 +508,7 @@ impl CallScan<'_> {
     ) -> Result<()> {
         let budget = self.budget;
         budget.lookup(4)?;
-        let Some(resolution) = table.call_res.get(&expr) else {
+        let Some(resolution) = table.call_resolutions.get(&expr) else {
             return Ok(());
         };
         let callee = match resolution.target {

@@ -411,7 +411,7 @@ fn inferred_inputs_record_the_same_requirements_when_probed_and_committed() {
         let ExprKind::Block(block) = &ast.expr(main.body).kind else {
             panic!("main block")
         };
-        let ast::StmtKind::Let { value, .. } = block.stmts[0].kind else {
+        let ast::StmtKind::Let { value, .. } = block.statements[0].kind else {
             panic!("input binding")
         };
         let probed_tables = ModuleTables::default();

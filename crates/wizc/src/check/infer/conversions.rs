@@ -178,7 +178,7 @@ impl Checker<'_> {
             let mut args = Vec::new();
             reserve_vec(self.budget, &mut args, &mut 0, 1)?;
             args.push(ArgSource::Given(0));
-            self.insert_call_res(
+            self.insert_call_resolution(
                 expr,
                 CallRes {
                     inout_sources: self.empty_inout_sources()?,

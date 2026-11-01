@@ -345,7 +345,7 @@ fn direct_assembly_fixture() -> DirectAssemblyFixture {
     source.bindings.push(crate::check::Binding {
         name: "value".to_owned(),
         ty: Ty::Float,
-        decl: Span::new(3, 4),
+        declaration: Span::new(3, 4),
         visible_from: 4,
         over: Span::new(0, 100),
         assignable: false,

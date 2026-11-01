@@ -395,7 +395,7 @@ impl Checker<'_> {
                 Ok(ty)
             }
             Resolved::Value(resolution, ty) => {
-                self.insert_name_res(expr, resolution)?;
+                self.insert_name_resolution(expr, resolution)?;
                 if need_mut {
                     let how = match resolution {
                         NameRes::Local(slot) => {
@@ -482,7 +482,7 @@ impl Checker<'_> {
                 let info = self.world.struct_info(id);
                 match self.place_field_index(id, &name.text)? {
                     Some(index) => {
-                        self.insert_field_res(
+                        self.insert_field_resolution(
                             expr,
                             u32::try_from(index).map_err(|_| self.budget.overflow_error())?,
                         )?;

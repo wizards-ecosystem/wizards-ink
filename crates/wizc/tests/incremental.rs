@@ -276,7 +276,7 @@ fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
         .exprs
         .iter()
         .filter_map(|expr| match &expr.kind {
-            wizc::ast::ExprKind::Block(block) => Some(&block.stmts),
+            wizc::ast::ExprKind::Block(block) => Some(&block.statements),
             _ => None,
         })
         .flatten()
@@ -823,7 +823,7 @@ fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
     );
     let tables = &session.checked.module_tables()[0];
     let (call, resolution) = tables
-        .call_res
+        .call_resolutions
         .iter()
         .find(|(_, call)| call.inout_sources.len() == 2)
         .unwrap();

@@ -65,7 +65,7 @@ impl<'budget> Checker<'budget, '_> {
                 work.expr(self.budget, *operand)?;
             }
             ExprKind::If {
-                cond,
+                condition,
                 then_branch,
                 else_branch,
             } => {
@@ -76,7 +76,7 @@ impl<'budget> Checker<'budget, '_> {
                         else_branch: *else_branch,
                     },
                 )?;
-                work.expr(self.budget, *cond)?;
+                work.expr(self.budget, *condition)?;
             }
             ExprKind::Match {
                 scrutinee, source, ..
@@ -127,7 +127,12 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
-        work.value = match self.tables(work.module).field_res.get(&expr).copied() {
+        work.value = match self
+            .tables(work.module)
+            .field_resolutions
+            .get(&expr)
+            .copied()
+        {
             Some(field) if optional => {
                 let value = self.variant_payload(work.value, self.option_variant("Some")?)?;
                 let value =
@@ -307,7 +312,7 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.lookup(4)?;
         if let Some(target) = self
             .tables(work.module)
-            .call_res
+            .call_resolutions
             .get(&expr)
             .map(|call| call.target)
         {
@@ -475,7 +480,7 @@ impl<'budget> Checker<'budget, '_> {
             Some(tail) => work.expr(self.budget, tail)?,
             None => work.defer(self.budget, Frame::SetUnit)?,
         }
-        for index in (0..block.stmts.len()).rev() {
+        for index in (0..block.statements.len()).rev() {
             self.budget.work(1)?;
             work.defer(self.budget, Frame::Stmt { block: expr, index })?;
         }
@@ -607,7 +612,9 @@ impl<'budget> Checker<'budget, '_> {
             .value_list_push(self.budget, ValueListId::EMPTY, payload)?;
         self.check_root_call_aliasing(expr, id, actuals, work)?;
         let type_args = self.call_type_args(module, expr, work.state.type_args)?;
-        if work.state.facts.is_some() || self.ty_may_hold_channel(&self.world.fn_info(id).ret)? {
+        if work.state.facts.is_some()
+            || self.ty_may_hold_channel(&self.world.fn_info(id).return_type)?
+        {
             self.enter_named(id, actuals, CallableListId::EMPTY, type_args, site, work)
         } else {
             work.value = None;

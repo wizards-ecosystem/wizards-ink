@@ -65,7 +65,7 @@ impl Projection<'_, '_> {
                     SymbolKind::Function,
                     Some(self.show_signature(
                         info.params.iter().map(|parameter| &parameter.ty),
-                        &info.ret,
+                        &info.return_type,
                         &names,
                     )?),
                     self.render_effects(&info.declared_effects)?,
@@ -92,7 +92,11 @@ impl Projection<'_, '_> {
                 let shown = match ids.first() {
                     Some(id) => {
                         let signature = world.builtin(*id);
-                        Some(self.show_signature(&signature.params, &signature.ret, world)?)
+                        Some(self.show_signature(
+                            &signature.params,
+                            &signature.return_type,
+                            world,
+                        )?)
                     }
                     None => None,
                 };
@@ -172,7 +176,7 @@ impl Projection<'_, '_> {
         };
         let ty = self.show_signature(
             info.params.iter().map(|parameter| &parameter.ty),
-            &info.ret,
+            &info.return_type,
             &names,
         )?;
         let effects = self.render_effects(&info.declared_effects)?;
@@ -305,7 +309,7 @@ impl Projection<'_, '_> {
             meter.work(1)?;
             let callable = self.type_callable(&binding.ty)?;
             let ty = self.show(&binding.ty)?;
-            let declared_at = self.locate(index, binding.decl)?;
+            let declared_at = self.locate(index, binding.declaration)?;
             admit_aggregate_owner(meter)?;
             let symbol = Symbol {
                 name: copy_owned_text(meter, &binding.name)?,
@@ -409,7 +413,7 @@ impl Projection<'_, '_> {
         };
         let ty = self.show_signature(
             info.params.iter().map(|parameter| &parameter.ty),
-            &info.ret,
+            &info.return_type,
             &names,
         )?;
         let effects = self.render_effects(&info.declared_effects)?;

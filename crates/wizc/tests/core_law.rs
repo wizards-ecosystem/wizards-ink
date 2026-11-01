@@ -58,7 +58,7 @@ surface_map!(expr_key, ExprKind, EXPR_KEYS, {
     ExprKind::Tuple(..) => "expr.tuple",
 });
 
-surface_map!(stmt_key, StmtKind, STMT_KEYS, {
+surface_map!(statement_key, StmtKind, STMT_KEYS, {
     StmtKind::Let { .. } => "stmt.let",
     StmtKind::Assign { .. } => "stmt.assign",
     StmtKind::Expr(..) => "stmt.expr",
@@ -235,7 +235,7 @@ fn every_lowered_surface_variant_is_indexed() {
 
     let _item_match: fn(&Item) -> &'static str = item_key;
     let _expr_match: fn(&ExprKind) -> &'static str = expr_key;
-    let _stmt_match: fn(&StmtKind) -> &'static str = stmt_key;
+    let _stmt_match: fn(&StmtKind) -> &'static str = statement_key;
     let _loop_match: fn(&LoopKind) -> &'static str = loop_key;
     let _pattern_match: fn(&PatKind) -> &'static str = pattern_key;
     let _type_match: fn(&TypeRefKind) -> &'static str = type_key;

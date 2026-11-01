@@ -196,7 +196,7 @@ impl<'budget> Checker<'budget, '_> {
                 let value = self.actual_or_none(actuals, index)?;
                 self.enter_value_cleanup(operation, ty, value, &[], work)?;
             }
-            let returned = &self.world.builtin(id).ret;
+            let returned = &self.world.builtin(id).return_type;
             if ty_mentions_any_param(self.budget, returned, cleanup_params)? {
                 // The delivery a cancelled receive or join holds and closes.
                 let ty =

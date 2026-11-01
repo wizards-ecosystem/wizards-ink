@@ -26,7 +26,7 @@ struct FunctionCall {
     receiver: Option<CallReceiver>,
     span: Span,
     params: Vec<ParamView>,
-    ret: Ty,
+    return_type: Ty,
     generic_args: Vec<Ty>,
     /// Open variables the call's expected type gives a numeric domain.
     hints: Vec<(u32, Ty)>,
@@ -37,7 +37,7 @@ struct FunctionCall {
 
 struct CallSignature {
     params: Vec<ParamView>,
-    ret: Ty,
+    return_type: Ty,
     generic_args: Vec<Ty>,
 }
 
@@ -103,7 +103,7 @@ impl Walk<'_> {
         self.next(move |checker, walk| {
             let CallSignature {
                 params,
-                ret,
+                return_type,
                 generic_args,
             } = match target {
                 CallTarget::Fn(id) => checker.fn_signature(id, expr, span)?,
@@ -116,7 +116,7 @@ impl Walk<'_> {
                 _ => unreachable!("check_fn_call handles fns, builtins and requirements"),
             };
 
-            let hints = checker.literal_var_hints(&ret, expected.as_ref())?;
+            let hints = checker.literal_var_hints(&return_type, expected.as_ref())?;
             let filled = materialize::sequence(checker.budget, &params, |_| Ok(None))?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
@@ -127,7 +127,7 @@ impl Walk<'_> {
                 receiver,
                 span,
                 params,
-                ret,
+                return_type,
                 generic_args,
                 hints,
                 filled,
@@ -259,7 +259,7 @@ impl Walk<'_> {
                 receiver,
                 span,
                 params,
-                ret,
+                return_type,
                 generic_args,
                 filled,
                 ..
@@ -275,7 +275,7 @@ impl Walk<'_> {
                 });
             checker.check_exclusivity(&args, held_receiver, span)?;
             checker.push_inout_types(expr, &params, &sources, &args, held_receiver)?;
-            checker.insert_call_res(
+            checker.insert_call_resolution(
                 expr,
                 CallRes {
                     inout_sources: checker.empty_inout_sources()?,
@@ -291,7 +291,7 @@ impl Walk<'_> {
             }
             checker.push_call_type_args(expr, generic_args)?;
             // A call result can outgrow its parts by more than a constant ([ADR-0121]).
-            walk.result(checker.bounded_type(ret, span, "this call's result")?)?;
+            walk.result(checker.bounded_type(return_type, span, "this call's result")?)?;
 
             Ok(())
         })?;
@@ -413,11 +413,11 @@ impl Checker<'_> {
                 nonescaping: param.nonescaping,
             })
         })?;
-        let ret = self.instantiate_ty(&info.ret, &generic_args)?;
+        let return_type = self.instantiate_ty(&info.return_type, &generic_args)?;
 
         Ok(CallSignature {
             params,
-            ret,
+            return_type,
             generic_args,
         })
     }
@@ -455,11 +455,11 @@ impl Checker<'_> {
             });
         }
         let params = built;
-        let ret = self.instantiate_ty(&signature.ret, &generic_args)?;
+        let return_type = self.instantiate_ty(&signature.return_type, &generic_args)?;
 
         Ok(CallSignature {
             params,
-            ret,
+            return_type,
             generic_args,
         })
     }
@@ -490,8 +490,8 @@ impl Checker<'_> {
                     nonescaping: param.nonescaping,
                 })
             })?;
-            let ret = self.instantiate_ty(&info.ret, &substitution)?;
-            Ok((views, ret))
+            let return_type = self.instantiate_ty(&info.return_type, &substitution)?;
+            Ok((views, return_type))
         })();
         let (views, result) = match built {
             Ok(built) => built,
@@ -505,11 +505,11 @@ impl Checker<'_> {
         };
         crate::check::transaction::retire::finish(self.budget, substitution, Ok(()))?;
         let params = views;
-        let ret = result;
+        let return_type = result;
 
         Ok(CallSignature {
             params,
-            ret,
+            return_type,
             generic_args,
         })
     }

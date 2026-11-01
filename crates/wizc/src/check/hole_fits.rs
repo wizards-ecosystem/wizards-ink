@@ -374,9 +374,9 @@ impl<'expected> HoleFits<'expected> {
             meter.poll()?;
             return Ok(());
         }
-        if let Ty::Fn(params, ret, _) = &candidate.ty
+        if let Ty::Fn(params, return_type, _) = &candidate.ty
             && params.len() <= 2
-            && shape_matches_for(meter, ret, self.expected)?
+            && shape_matches_for(meter, return_type, self.expected)?
         {
             let choice =
                 PrepaidChoice::refine(meter, candidate.index, candidate.name, params.len())?;

@@ -324,10 +324,10 @@ impl World {
                 return Err(meter.0.stop_error(CompilerError::Invalidated));
             };
             let written = &requirements[requirement];
-            let (params, owned_ret) =
+            let (params, owned_return_type) =
                 codec_signature(meter, written, def, conformance, &substitution)?;
             let fn_id = FnId(meter.index(meter.add(self.fns.len(), functions.len())?)?);
-            let info = self.codec_function(meter, id, candidate, def, params, owned_ret)?;
+            let info = self.codec_function(meter, id, candidate, def, params, owned_return_type)?;
             meter.grow(&mut functions, &mut capacity, 1)?;
             functions.push(info);
             meter.grow(&mut sites, &mut sites_capacity, 1)?;
@@ -375,7 +375,7 @@ impl World {
         candidate: &Candidate<'_>,
         def: &ast::FnDef,
         params: Vec<ParamSig>,
-        owned_ret: Ty,
+        owned_return_type: Ty,
     ) -> Result<FnInfo, CompilerError> {
         let conformance = self.conformance_info(id);
         let leading = self.leading_witnesses(
@@ -406,7 +406,7 @@ impl World {
                 witnesses: leading,
                 conformance: Some(id),
                 params,
-                ret: owned_ret,
+                return_type: owned_return_type,
                 declared_effects: EffectSet::new_for(meter)?,
                 uses_span: None,
                 sig_end: conformance.span.end,
@@ -450,9 +450,9 @@ fn codec_signature(
             })
         })?);
     }
-    let ret = written.ret.instantiate_for(meter, substitution)?;
-    let owned_ret = copy_ty_for_world(&ret, meter)?;
-    prepare_ty_drop(&ret, meter)?;
-    drop(ret);
-    Ok((params, owned_ret))
+    let return_type = written.return_type.instantiate_for(meter, substitution)?;
+    let owned_return_type = copy_ty_for_world(&return_type, meter)?;
+    prepare_ty_drop(&return_type, meter)?;
+    drop(return_type);
+    Ok((params, owned_return_type))
 }

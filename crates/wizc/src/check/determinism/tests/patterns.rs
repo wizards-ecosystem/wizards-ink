@@ -29,7 +29,7 @@ fn bind_tuple_pattern(
         let ExprKind::Block(body) = &ast.expr(info.body).kind else {
             panic!("main body");
         };
-        let StmtKind::Let { target, .. } = &body.stmts[0].kind else {
+        let StmtKind::Let { target, .. } = &body.statements[0].kind else {
             panic!("tuple binding");
         };
         (module, *target)

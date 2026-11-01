@@ -36,14 +36,14 @@ let result = transfer(&first, &values[0], &third)
     let tables = checked.tables(module);
     let ast = modules[0].ast();
     let call = *tables
-        .call_res
+        .call_resolutions
         .iter()
         .find(|(_, resolution)| resolution.target == CallTarget::Fn(transfer))
         .unwrap()
         .0;
     let slot = |name: &str| {
         tables
-            .name_res
+            .name_resolutions
             .iter()
             .find_map(|(expr, resolution)| {
                 let span = ast.expr(*expr).span;
@@ -57,17 +57,20 @@ let result = transfer(&first, &values[0], &third)
                 }
             })
             .or_else(|| {
-                tables.pat_res.iter().find_map(|(pat, resolution)| {
-                    let span = ast.pat(*pat).span;
-                    match resolution {
-                        PatRes::Binding(slot)
-                            if &source[span.start as usize..span.end as usize] == name =>
-                        {
-                            Some(*slot)
+                tables
+                    .pattern_resolutions
+                    .iter()
+                    .find_map(|(pat, resolution)| {
+                        let span = ast.pat(*pat).span;
+                        match resolution {
+                            PatRes::Binding(slot)
+                                if &source[span.start as usize..span.end as usize] == name =>
+                            {
+                                Some(*slot)
+                            }
+                            _ => None,
                         }
-                        _ => None,
-                    }
-                })
+                    })
             })
             .unwrap()
     };
@@ -193,7 +196,7 @@ take(&first, &values[0], Marker(name: "supplied"))
     let tables = checked.tables(module);
     let ast = modules[0].ast();
     let (call, resolution) = tables
-        .call_res
+        .call_resolutions
         .iter()
         .find(|(_, resolution)| resolution.target == CallTarget::Fn(take))
         .unwrap();
@@ -203,7 +206,7 @@ take(&first, &values[0], Marker(name: "supplied"))
     };
     let slot = |name: &str| {
         tables
-            .pat_res
+            .pattern_resolutions
             .iter()
             .find_map(|(pat, resolution)| {
                 let span = ast.pat(*pat).span;
@@ -333,7 +336,7 @@ push(&rows[0], Marker(name: "new"))
     let tables = checked.tables(module);
     let ast = modules[0].ast();
     let (call, resolution) = tables
-        .call_res
+        .call_resolutions
         .iter()
         .find(|(_, resolution)| match resolution.target {
             CallTarget::Builtin(id) => {
@@ -349,7 +352,7 @@ push(&rows[0], Marker(name: "new"))
     let receiver = args[0].value;
     let slot = |name: &str| {
         tables
-            .pat_res
+            .pattern_resolutions
             .iter()
             .find_map(|(pat, resolution)| {
                 let span = ast.pat(*pat).span;

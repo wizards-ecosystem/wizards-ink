@@ -123,7 +123,7 @@ impl Fixture {
             &mut self.ast,
             ExprKind::Closure {
                 params: Vec::new(),
-                ret: None,
+                return_type: None,
                 body,
             },
         )
@@ -534,7 +534,7 @@ fn deep_access_and_projection_paths_use_an_ordinary_thread() {
             body = append_expr(
                 &mut fixture.ast,
                 ExprKind::Block(ast::Block {
-                    stmts: Vec::new(),
+                    statements: Vec::new(),
                     tail: Some(body),
                 }),
             );

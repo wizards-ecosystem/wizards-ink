@@ -268,13 +268,13 @@ pub(super) fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u3
             regs[dst as usize] = Slot::Bool(read_int(regs, a)? >= read_int(regs, b)?);
         }
         Op::Jump(target) => next = target as usize,
-        Op::JumpIfFalse(cond, target) => {
-            if !read_bool(regs, cond)? {
+        Op::JumpIfFalse(condition, target) => {
+            if !read_bool(regs, condition)? {
                 next = target as usize;
             }
         }
-        Op::JumpIfTrue(cond, target) => {
-            if read_bool(regs, cond)? {
+        Op::JumpIfTrue(condition, target) => {
+            if read_bool(regs, condition)? {
                 next = target as usize;
             }
         }

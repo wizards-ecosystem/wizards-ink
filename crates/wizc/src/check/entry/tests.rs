@@ -27,7 +27,7 @@ fn world_with_main(count: u32) -> (World, ModuleId) {
             },
             generics: Vec::new(),
             params: Vec::new(),
-            ret: None,
+            return_type: None,
             uses: None,
             sig_end: 0,
             body: ast::ExprId(index),
