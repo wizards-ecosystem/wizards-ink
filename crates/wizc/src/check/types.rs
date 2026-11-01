@@ -70,9 +70,9 @@ pub enum Ty {
     Heap(Box<Self>),
     /// Parameters, result, and the authority a call may exercise.
     Fn(Vec<Self>, Box<Self>, Row),
-    /// A running or finished green thread, joined for its value.
+    /// A running or finished green task, joined for its value.
     Task(Box<Self>),
-    /// A channel of values between green threads.
+    /// A channel of values between green tasks.
     Chan(Box<Self>),
     Struct(StructId, Vec<Self>),
     Enum(EnumId, Vec<Self>),

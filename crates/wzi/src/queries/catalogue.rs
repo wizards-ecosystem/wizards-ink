@@ -148,7 +148,9 @@ pub(crate) const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::ContextFor,
         name: "contextFor",
-        summary: "Everything that bears on the gap at a position: the type that belongs                   there, what is in scope, what would fit, and the declarations a reader                   needs: the expected type's own, and every candidate's.",
+        summary: "Everything that bears on the gap at a position: the type that belongs \
+                  there, what is in scope, what would fit, and the declarations a reader \
+                  needs: the expected type's own, and every candidate's.",
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),

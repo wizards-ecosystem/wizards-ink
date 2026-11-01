@@ -22,7 +22,7 @@ const EMPTY_REPORT: &str = "nothing here owns anything long enough to decide abo
                 WIR-M still makes ownership explicit: it borrows read-only arguments,\n\
                 transfers last uses, releases dead registers on their exact CFG edge,\n\
                 reuses dead exact-type cells within one frame, and budgets large drops\n\
-                per green thread. See docs/design/memory.md.\n";
+                per green task. See docs/design/memory.md.\n";
 
 const REPORT_FOOTER: &str = "Every threaded or written line above is a value the engine does not copy:\n\
          it moves out of its place, the callee or the write mutates it in place\n\
@@ -40,7 +40,7 @@ const REPORT_FOOTER: &str = "Every threaded or written line above is a value the
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
          registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
          dead exact-type cells may be reused only by the same active frame; large\n\
-         drops are drained by budget on their owning green thread, and a thread\n\
+         drops are drained by budget on their owning green task, and a task\n\
          that retires still holding drops hands them to the scheduler at the same\n\
          budget rather than paying for them in one step. Runtime event totals are\n\
          available through `wizc::memory::runtime_counters`.\n";

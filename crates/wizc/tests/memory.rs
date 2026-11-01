@@ -446,7 +446,7 @@ fn the_report_names_the_engine_that_backed_its_decisions() {
         "{text}"
     );
     assert!(text.contains("same active frame"), "{text}");
-    assert!(text.contains("owning green thread"), "{text}");
+    assert!(text.contains("owning green task"), "{text}");
 }
 
 #[test]

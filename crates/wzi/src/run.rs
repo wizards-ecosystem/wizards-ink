@@ -180,7 +180,7 @@ pub(super) fn allow_flags(missing: &[String]) -> String {
         .join(" ")
 }
 
-/// The root capability `main` receives after `--allow` attenuation ([docs/design/authority.md]).
+/// The root capability `main` receives after `--allow` narrowing at launch ([docs/design/authority.md]).
 fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
     use wizc::authority::{Allowance, LaunchRefusal};
     let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)

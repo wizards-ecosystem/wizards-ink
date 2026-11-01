@@ -415,7 +415,7 @@ pub enum Op {
     /// Ends a path its types prove never continues, after a diverging operand.
     Unreachable,
 
-    /// Starts the thunk in `src` on a green thread attached to the innermost open scope.
+    /// Starts the thunk in `src` on a green task attached to the innermost open scope.
     Spawn(Reg, Reg),
     ScopeEnter,
     /// Waits for every task of the innermost scope; re-runs when it parks, so it has no resume point.

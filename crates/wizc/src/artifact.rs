@@ -56,7 +56,7 @@ impl fmt::Display for BuildError {
             Self::UnsupportedEntryCapability => formatter.write_str(
                 "portable bytecode v1 cannot encode the host-provided `Caps` this entry takes: \
                  `wzi run` executes this program, a zero-parameter `fn main()` remains portable, \
-                 and the portable capability ABI is later versioned v0.3 work",
+                 and the portable capability ABI belongs to a later versioned image",
             ),
             Self::UnsupportedEntryResult => {
                 formatter.write_str("portable bytecode v1 requires `main` to return `()`")

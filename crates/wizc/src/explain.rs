@@ -1502,7 +1502,10 @@ than only calls. A closure that is only called during the call it was passed to
 is non-escaping, and may capture and mutate freely:
 
     var total = 0
-    scores.for_each(fn(s) { total += s })    // fine
+    let running = scores.map(fn(s) {    // fine
+        total += s
+        total
+    })
 
 For state that has to live longer, take and return it instead of mutating a
 capture, the reducer shape:

@@ -36,7 +36,7 @@ pub struct Repl {
     clause: String,
     /// One seed per session, so a session drawing from `std.random` replays the same way.
     seed: u64,
-    /// The launch attenuation `run` applies to `main`, applied to every entry.
+    /// The narrowing at launch `run` applies to `main`, applied to every entry.
     allowance: Allowance,
     profile: ExecutionProfile,
     last_failure: Option<Panic>,

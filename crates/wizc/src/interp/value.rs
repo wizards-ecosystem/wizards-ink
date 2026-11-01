@@ -449,9 +449,9 @@ pub enum Value {
     StructCtor(StructId),
     VariantCtor(EnumId, u32),
     Closure(Heap<ClosureValue>),
-    /// A handle to a green thread, owning the result because the scheduler recycles its slot.
+    /// A handle to a green task, owning the result because the scheduler recycles its slot.
     Task(Heap<RefCell<TaskResult>>),
-    /// The one reference-semantic value: how two green threads share anything.
+    /// The one reference-semantic value: how two green tasks share anything.
     Chan(Heap<RefCell<ChanState>>),
 }
 

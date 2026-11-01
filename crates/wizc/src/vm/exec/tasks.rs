@@ -15,7 +15,7 @@ use super::{DEFERRED_DROP_BUDGET, Frame, Ret, Site, Slot, Trap, Vm};
 /// The result count below which a scope does not look for settled results.
 pub(super) const SETTLE_FLOOR: usize = 16;
 
-/// What a parked green thread remembers.
+/// What a parked green task remembers.
 pub(super) struct Saved {
     pub(super) frames: Vec<Frame>,
     pub(super) regs: Vec<Slot>,

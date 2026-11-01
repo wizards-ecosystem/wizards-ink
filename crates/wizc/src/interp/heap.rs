@@ -222,7 +222,7 @@ struct Engine {
     active_task: Option<u64>,
     next_task: u64,
     tasks: HashMap<u64, DeferredQueue>,
-    /// Drops left by a retired green thread, under the per-turn budget ([ADR-0018], [ADR-0140]).
+    /// Drops left by a retired green task, under the per-turn budget ([ADR-0018], [ADR-0140]).
     orphaned: DeferredQueue,
     /// Values a channel or task identity owned when its last reference went: a running machine
     /// closes their linear parts before executing further ([ADR-0132]).

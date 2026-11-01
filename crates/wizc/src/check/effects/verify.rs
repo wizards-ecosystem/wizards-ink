@@ -630,7 +630,7 @@ fn private_fixit(
             info,
             &wanted,
             format_args!(
-                "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values (v0.3)"
+                "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values"
             ),
             Applicability::MaybeIncorrect,
         )?;
