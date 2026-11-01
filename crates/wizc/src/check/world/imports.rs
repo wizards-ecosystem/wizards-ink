@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use crate::ast;
 use crate::check::infer::TableStorage;
@@ -13,6 +14,7 @@ use super::bootstrap::materialize::record;
 use super::policy::Policy;
 use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
 
+#[derive(Clone, Copy)]
 enum ImportTarget {
     Module(ModuleId),
     Type(TypeDef),
@@ -305,69 +307,50 @@ impl World {
         diagnostics: &mut Vec<Diagnostic>,
         bank: &M::Diagnostics,
     ) -> Result<Option<ModuleId>, M::Error> {
-        Ok(Some(match module_path {
+        let mut report = |message: fmt::Arguments<'_>| {
+            meter.diagnostic(diagnostics, bank, "unknown-module", import.span, message)
+        };
+        match module_path {
             [root, name] if meter.text_eq(&root.text, "std")? => {
-                match self.std_module_id_with(meter, &name.text)? {
-                    Some(id) => id,
-                    None if let Some(json) = self.json_module
-                        && meter.text_eq(&name.text, "json")? =>
-                    {
-                        json
-                    }
-                    None => {
-                        let name = &name.text;
-                        if meter.text_eq(name, "json")? {
-                            meter.diagnostic(
-                                diagnostics,
-                                bank,
-                                "unknown-module",
-                                import.span,
-                                format_args!("`std.json` was not loaded with this program: a program's loader adds the standard modules its imports name"),
-                            )?;
-                        } else {
-                            meter.diagnostic(
-                                diagnostics,
-                                bank,
-                                "unknown-module",
-                                import.span,
-                                format_args!("`std.{name}` does not exist yet \u{2014} std has fs, env, io, time, random, json"),
-                            )?;
-                        }
-                        return Ok(None);
-                    }
+                let name = &name.text;
+                if let Some(id) = self.std_module_id_with(meter, name)? {
+                    return Ok(Some(id));
                 }
+                if let Some(json) = self.json_module
+                    && meter.text_eq(name, "json")?
+                {
+                    return Ok(Some(json));
+                }
+                if meter.text_eq(name, "json")? {
+                    report(format_args!(
+                        "`std.json` was not loaded with this program: a program's loader adds the standard modules its imports name"
+                    ))?;
+                } else {
+                    report(format_args!(
+                        "`std.{name}` does not exist yet \u{2014} std has fs, env, io, time, random, json"
+                    ))?;
+                }
+                Ok(None)
             }
             [name] => {
                 let name = &name.text;
                 meter.work(meter.add(1, name.len())?)?;
-                match user_modules.get(name) {
-                    Some(id) => {
-                        meter.work(1)?;
-                        *id
-                    }
-                    None => {
-                        meter.diagnostic(
-                            diagnostics,
-                            bank,
-                            "unknown-module",
-                            import.span,
-                            format_args!("cannot find module `{name}` \u{2014} expected `{name}.wzi` in this project"),
-                        )?;
-                        return Ok(None);
-                    }
-                }
+                let Some(id) = user_modules.get(name) else {
+                    report(format_args!(
+                        "cannot find module `{name}` \u{2014} expected `{name}.wzi` in this project"
+                    ))?;
+                    return Ok(None);
+                };
+                meter.work(1)?;
+                Ok(Some(*id))
             }
             _ => {
-                meter.diagnostic(
-                    diagnostics,
-                    bank,
-                    "unknown-module",
-                    import.span,
-                    format_args!("imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`"),
-                )?;
-                return Ok(None);
+                report(format_args!(
+                    "imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`"
+                ))?;
+                Ok(None)
             }
-        }))
+        }
     }
 
     /// The interface `module` itself declares under `name`.

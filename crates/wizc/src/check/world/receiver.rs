@@ -84,14 +84,14 @@ impl UfcsCandidates {
     #[cfg(test)]
     pub(in crate::check) fn one_function_in(budget: &dyn Budget, id: FnId) -> Result<Self> {
         let mut value = Self::new_in(budget)?;
-        let result = value.function(budget, &id, false);
+        let result = value.function(budget, id, false);
         value.finish_build_in(budget, result)
     }
 
     #[cfg(test)]
     pub(super) fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self> {
         let mut value = Self::new_in(budget)?;
-        let result = value.builtin(budget, &id, false);
+        let result = value.builtin(budget, id, false);
         value.finish_build_in(budget, result)
     }
 
@@ -116,14 +116,14 @@ impl UfcsCandidates {
         self.finish_in(budget, Ok(()))
     }
 
-    fn function(&mut self, budget: &dyn Budget, id: &FnId, rejected: bool) -> Result<()> {
+    fn function(&mut self, budget: &dyn Budget, id: FnId, rejected: bool) -> Result<()> {
         let (values, capacity) = if rejected {
             (&mut self.rejected_functions, &mut self.capacities[2])
         } else {
             (&mut self.functions, &mut self.capacities[0])
         };
-        if !contains(budget, values, id)? {
-            push_scalar(budget, values, capacity, || *id)?;
+        if !contains(budget, values, &id)? {
+            push_scalar(budget, values, capacity, || id)?;
         }
         Ok(())
     }
@@ -135,13 +135,13 @@ impl UfcsCandidates {
         }
     }
 
-    fn builtin(&mut self, budget: &dyn Budget, id: &BuiltinId, rejected: bool) -> Result<()> {
+    fn builtin(&mut self, budget: &dyn Budget, id: BuiltinId, rejected: bool) -> Result<()> {
         let (values, capacity) = if rejected {
             (&mut self.rejected_builtins, &mut self.capacities[3])
         } else {
             (&mut self.builtins, &mut self.capacities[1])
         };
-        push_scalar(budget, values, capacity, || *id)
+        push_scalar(budget, values, capacity, || id)
     }
 
     fn append(&mut self, budget: &dyn Budget, other: &Self) -> Result<()> {
@@ -179,7 +179,7 @@ impl fmt::Debug for UfcsCandidates {
             .field("builtins", &self.builtins)
             .field("rejected_functions", &self.rejected_functions)
             .field("rejected_builtins", &self.rejected_builtins)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -271,8 +271,8 @@ impl FunctionBuffer {
             .into_inner())
     }
 
-    fn push(&mut self, budget: &dyn Budget, id: &FnId) -> Result<()> {
-        push_scalar(budget, &mut self.values, &mut self.capacity, || *id)
+    fn push(&mut self, budget: &dyn Budget, id: FnId) -> Result<()> {
+        push_scalar(budget, &mut self.values, &mut self.capacity, || id)
     }
 
     fn functions(&self) -> &[FnId] {
@@ -417,7 +417,7 @@ impl World {
                     budget.work(1)?;
                     let function = self.fn_info(*id);
                     if function.module == module || function.public {
-                        found.function(budget, id, false)?;
+                        found.function(budget, *id, false)?;
                     }
                 }
             }
@@ -425,13 +425,13 @@ impl World {
             if let Some(prelude) = self.prelude_fns.get(name) {
                 for id in prelude {
                     budget.work(1)?;
-                    found.function(budget, id, false)?;
+                    found.function(budget, *id, false)?;
                 }
             }
             budget.lookup(name.len() as u64)?;
             if let Some(ValueDef::Builtins(builtins)) = self.prelude_values.get(name) {
                 for id in builtins {
-                    found.builtin(budget, id, false)?;
+                    found.builtin(budget, *id, false)?;
                 }
             }
             Ok(())
@@ -468,8 +468,8 @@ impl World {
                     budget,
                 )? {
                     ReceiverViability::Mismatch => {}
-                    ReceiverViability::MissingBound => candidates.function(budget, id, true)?,
-                    ReceiverViability::Viable => candidates.function(budget, id, false)?,
+                    ReceiverViability::MissingBound => candidates.function(budget, *id, true)?,
+                    ReceiverViability::Viable => candidates.function(budget, *id, false)?,
                 }
             }
             Ok(())
@@ -629,22 +629,7 @@ impl World {
                 for (arg, wanted) in args.iter().zip(bounds) {
                     budget.work(1)?;
                     let arg = probe.known_in(arg, budget)?;
-                    let holds = (|| {
-                        for wanted in wanted {
-                            budget.work(1)?;
-                            if !traits::holds_from_in(
-                                budget,
-                                self,
-                                module,
-                                &arg,
-                                *wanted,
-                                caller_bounds,
-                            )? {
-                                return Ok(false);
-                            }
-                        }
-                        Ok(true)
-                    })();
+                    let holds = self.holds_every_bound(module, &arg, wanted, caller_bounds, budget);
                     if !retire::finish(budget, arg, holds)? {
                         return Ok(ReceiverViability::MissingBound);
                     }
@@ -663,100 +648,15 @@ impl World {
         query: ReceiverQuery<'_>,
         budget: &dyn Budget,
     ) -> Result<CandidateTiers> {
-        let ReceiverQuery {
-            module,
-            name,
-            receiver,
-            caller_bounds,
-            scope,
-        } = query;
         budget.work(1)?;
         let mut tiers = CandidateTiers::new_in(budget)?;
-        if matches!(receiver, Ty::Error) {
+        if matches!(query.receiver, Ty::Error) {
             return Ok(tiers);
         }
         let result = (|| {
-            budget.lookup(name.len() as u64)?;
-            let local = match self.module(module).values.get(name) {
-                Some(definition) => self.function_candidates_in(
-                    module,
-                    definition.fns(),
-                    receiver,
-                    caller_bounds,
-                    budget,
-                )?,
-                None => UfcsCandidates::new_in(budget)?,
-            };
-            tiers.push(budget, local)?;
-
-            let mut outer = FunctionBuffer::new_in(budget)?;
-            let outer_result = (|| {
-                if scope == ReceiverCandidateScope::Dot
-                    && let Some(home) = self.receiver_home_module(receiver)
-                    && home != module
-                {
-                    budget.lookup(name.len() as u64)?;
-                    if let Some(definition) = self.module(home).values.get(name) {
-                        for id in definition.fns() {
-                            budget.work(1)?;
-                            if self.fn_info(*id).public {
-                                outer.push(budget, id)?;
-                            }
-                        }
-                    }
-                }
-                budget.lookup(name.len() as u64)?;
-                if let Some(prelude) = self.prelude_fns.get(name) {
-                    for id in prelude {
-                        budget.work(1)?;
-                        if !contains(budget, outer.functions(), id)? {
-                            outer.push(budget, id)?;
-                        }
-                    }
-                }
-                self.function_candidates_in(
-                    module,
-                    outer.functions(),
-                    receiver,
-                    caller_bounds,
-                    budget,
-                )
-            })();
-            let outer = outer.finish(budget, outer_result)?;
-            tiers.push(budget, outer)?;
-
-            let mut builtins = UfcsCandidates::new_in(budget)?;
-            let builtins_result = (|| {
-                budget.lookup(name.len() as u64)?;
-                if let Some(ValueDef::Builtins(set)) = self.prelude_values.get(name) {
-                    for id in set {
-                        budget.work(1)?;
-                        let sig = self.builtin(*id);
-                        let Some(first) = sig.params.first() else {
-                            continue;
-                        };
-                        let bounds = self.builtin_param_bounds_in(*id, budget)?;
-                        let viability = self.receiver_viability(
-                            module,
-                            receiver,
-                            first,
-                            &bounds,
-                            caller_bounds,
-                            budget,
-                        );
-                        match retire::finish(budget, bounds, viability)? {
-                            ReceiverViability::Mismatch => {}
-                            ReceiverViability::MissingBound => {
-                                builtins.builtin(budget, id, true)?
-                            }
-                            ReceiverViability::Viable => builtins.builtin(budget, id, false)?,
-                        }
-                    }
-                }
-                Ok(())
-            })();
-            let builtins = builtins.finish_build_in(budget, builtins_result)?;
-            tiers.push(budget, builtins)?;
+            tiers.push(budget, self.local_receiver_tier(query, budget)?)?;
+            tiers.push(budget, self.outer_receiver_tier(query, budget)?)?;
+            tiers.push(budget, self.builtin_receiver_tier(query, budget)?)?;
             Ok(())
         })();
         match result {
@@ -787,6 +687,120 @@ impl World {
             })?;
         }
         Ok(())
+    }
+
+    fn holds_every_bound(
+        &self,
+        module: ModuleId,
+        arg: &Ty,
+        wanted: &TraitSet,
+        caller_bounds: &[TraitSet],
+        budget: &dyn Budget,
+    ) -> Result<bool> {
+        for wanted in wanted {
+            budget.work(1)?;
+            if !traits::holds_from_in(budget, self, module, arg, *wanted, caller_bounds)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn local_receiver_tier(
+        &self,
+        query: ReceiverQuery<'_>,
+        budget: &dyn Budget,
+    ) -> Result<UfcsCandidates> {
+        budget.lookup(query.name.len() as u64)?;
+        match self.module(query.module).values.get(query.name) {
+            Some(definition) => self.function_candidates_in(
+                query.module,
+                definition.fns(),
+                query.receiver,
+                query.caller_bounds,
+                budget,
+            ),
+            None => UfcsCandidates::new_in(budget),
+        }
+    }
+
+    fn outer_receiver_tier(
+        &self,
+        query: ReceiverQuery<'_>,
+        budget: &dyn Budget,
+    ) -> Result<UfcsCandidates> {
+        let ReceiverQuery {
+            module,
+            name,
+            receiver,
+            caller_bounds,
+            scope,
+        } = query;
+        let mut outer = FunctionBuffer::new_in(budget)?;
+        let outer_result = (|| {
+            if scope == ReceiverCandidateScope::Dot
+                && let Some(home) = self.receiver_home_module(receiver)
+                && home != module
+            {
+                budget.lookup(name.len() as u64)?;
+                if let Some(definition) = self.module(home).values.get(name) {
+                    for id in definition.fns() {
+                        budget.work(1)?;
+                        if self.fn_info(*id).public {
+                            outer.push(budget, *id)?;
+                        }
+                    }
+                }
+            }
+            budget.lookup(name.len() as u64)?;
+            if let Some(prelude) = self.prelude_fns.get(name) {
+                for id in prelude {
+                    budget.work(1)?;
+                    if !contains(budget, outer.functions(), id)? {
+                        outer.push(budget, *id)?;
+                    }
+                }
+            }
+            self.function_candidates_in(module, outer.functions(), receiver, caller_bounds, budget)
+        })();
+        outer.finish(budget, outer_result)
+    }
+
+    fn builtin_receiver_tier(
+        &self,
+        query: ReceiverQuery<'_>,
+        budget: &dyn Budget,
+    ) -> Result<UfcsCandidates> {
+        let mut builtins = UfcsCandidates::new_in(budget)?;
+        let builtins_result = (|| {
+            budget.lookup(query.name.len() as u64)?;
+            let Some(ValueDef::Builtins(set)) = self.prelude_values.get(query.name) else {
+                return Ok(());
+            };
+            for id in set {
+                budget.work(1)?;
+                let sig = self.builtin(*id);
+                let Some(first) = sig.params.first() else {
+                    continue;
+                };
+                let bounds = self.builtin_param_bounds_in(*id, budget)?;
+                let viability = self.receiver_viability(
+                    query.module,
+                    query.receiver,
+                    first,
+                    &bounds,
+                    query.caller_bounds,
+                    budget,
+                );
+                match retire::finish(budget, bounds, viability)? {
+                    ReceiverViability::Mismatch => {}
+                    ReceiverViability::MissingBound => builtins.builtin(budget, *id, true)?,
+                    ReceiverViability::Viable => builtins.builtin(budget, *id, false)?,
+                }
+            }
+            Ok(())
+        })();
+        builtins.finish_build_in(budget, builtins_result)
     }
 
     fn receiver_home_module(&self, receiver: &Ty) -> Option<ModuleId> {

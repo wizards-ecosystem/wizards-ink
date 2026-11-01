@@ -8,7 +8,9 @@ use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 
 use super::policy::{Policy, with_diagnostic_batch};
-use super::{STD_MODULES, TypeDef, ValueDef, World, bootstrap, joined_text};
+use super::{
+    EnumInfo, FnInfo, STD_MODULES, StructInfo, TypeDef, ValueDef, World, bootstrap, joined_text,
+};
 
 impl World {
     /// An ordinary opaque type publicly promises `Copy`, so that promise is checked where the representation is known.
@@ -78,19 +80,7 @@ impl World {
                     generic_nominal_type(meter, info.generics, StructId(index as u32), Ty::Struct)?;
                 let holds = meter.holds_trait(self, module_id, &ty, Trait::Copy, &info.bounds)?;
                 if !holds {
-                    meter.staged_diagnostic_with_fixit(
-                        staged,
-                        "opaque-copy-contract",
-                        info.name_span,
-                        format_args!(
-                            "ordinary opaque type `{}` promises `Copy`, but its hidden representation is not copyable",
-                            info.name
-                        ),
-                        format_args!(
-                            "represent linear state with an `opaque resource` and public operations"
-                        ),
-                        Applicability::MaybeIncorrect,
-                    )?;
+                    report_opaque_copy_contract(meter, staged, &info.name, info.name_span)?;
                 }
             }
             for (index, info) in self.enums.iter().enumerate() {
@@ -102,19 +92,7 @@ impl World {
                     generic_nominal_type(meter, info.generics, EnumId(index as u32), Ty::Enum)?;
                 let holds = meter.holds_trait(self, module_id, &ty, Trait::Copy, &info.bounds)?;
                 if !holds {
-                    meter.staged_diagnostic_with_fixit(
-                        staged,
-                        "opaque-copy-contract",
-                        info.name_span,
-                        format_args!(
-                            "ordinary opaque type `{}` promises `Copy`, but its hidden representation is not copyable",
-                            info.name
-                        ),
-                        format_args!(
-                            "represent linear state with an `opaque resource` and public operations"
-                        ),
-                        Applicability::MaybeIncorrect,
-                    )?;
+                    report_opaque_copy_contract(meter, staged, &info.name, info.name_span)?;
                 }
             }
             meter.poll()
@@ -203,26 +181,7 @@ impl World {
                 ValueDef::Fns(ids) => {
                     for &id in ids {
                         meter.work(1)?;
-                        let info = self.fn_info(id);
-                        if !info.public {
-                            continue;
-                        }
-                        let what =
-                            public_surface_text(meter, "the signature of `pub fn ", &info.name)?;
-                        for param in &info.params {
-                            meter.work(1)?;
-                            self.report_private_types_with(
-                                meter, staged, module_id, &param.ty, param.span, &what,
-                            )?;
-                        }
-                        self.report_private_types_with(
-                            meter,
-                            staged,
-                            module_id,
-                            &info.return_type,
-                            info.span,
-                            &what,
-                        )?;
+                        self.check_public_function(meter, module_id, staged, self.fn_info(id))?;
                     }
                 }
                 ValueDef::Const(id) => {
@@ -287,39 +246,39 @@ impl World {
             meter.work(1)?;
             match *def {
                 TypeDef::Struct(id) => {
-                    let info = self.struct_info(id);
-                    if !info.public || info.opaque {
-                        continue;
-                    }
-                    let what =
-                        public_surface_text(meter, "the fields of `pub struct ", &info.name)?;
-                    for (_, ty) in &info.fields {
-                        meter.work(1)?;
-                        self.report_private_types_with(
-                            meter, staged, module_id, ty, info.span, &what,
-                        )?;
-                    }
+                    self.check_public_struct(meter, module_id, staged, self.struct_info(id))?;
                 }
                 TypeDef::Enum(id) => {
-                    let info = self.enum_info(id);
-                    if !info.public || info.opaque {
-                        continue;
-                    }
-                    let what =
-                        public_surface_text(meter, "the payloads of `pub enum ", &info.name)?;
-                    for (_, payload) in &info.variants {
-                        meter.work(1)?;
-                        for ty in payload {
-                            meter.work(1)?;
-                            self.report_private_types_with(
-                                meter, staged, module_id, ty, info.span, &what,
-                            )?;
-                        }
-                    }
+                    self.check_public_enum(meter, module_id, staged, self.enum_info(id))?;
                 }
             }
         }
         Ok(())
+    }
+
+    fn check_public_function<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        staged: &mut M::DiagnosticStaging,
+        info: &FnInfo,
+    ) -> Result<(), M::Error> {
+        if !info.public {
+            return Ok(());
+        }
+        let what = public_surface_text(meter, "the signature of `pub fn ", &info.name)?;
+        for param in &info.params {
+            meter.work(1)?;
+            self.report_private_types_with(meter, staged, module_id, &param.ty, param.span, &what)?;
+        }
+        self.report_private_types_with(
+            meter,
+            staged,
+            module_id,
+            &info.return_type,
+            info.span,
+            &what,
+        )
     }
 
     fn report_private_types_with<M: Policy>(
@@ -344,6 +303,45 @@ impl World {
         }
         Ok(())
     }
+
+    fn check_public_struct<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        staged: &mut M::DiagnosticStaging,
+        info: &StructInfo,
+    ) -> Result<(), M::Error> {
+        if !info.public || info.opaque {
+            return Ok(());
+        }
+        let what = public_surface_text(meter, "the fields of `pub struct ", &info.name)?;
+        for (_, ty) in &info.fields {
+            meter.work(1)?;
+            self.report_private_types_with(meter, staged, module_id, ty, info.span, &what)?;
+        }
+        Ok(())
+    }
+
+    fn check_public_enum<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        staged: &mut M::DiagnosticStaging,
+        info: &EnumInfo,
+    ) -> Result<(), M::Error> {
+        if !info.public || info.opaque {
+            return Ok(());
+        }
+        let what = public_surface_text(meter, "the payloads of `pub enum ", &info.name)?;
+        for (_, payload) in &info.variants {
+            meter.work(1)?;
+            for ty in payload {
+                meter.work(1)?;
+                self.report_private_types_with(meter, staged, module_id, ty, info.span, &what)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn generic_nominal_type<M: Producer, Id: Copy>(
@@ -359,6 +357,24 @@ fn generic_nominal_type<M: Producer, Id: Copy>(
         args.push(bootstrap::materialize::leaf(meter, || Ty::Param(index))?);
     }
     bootstrap::materialize::nominal(meter, id, args, make)
+}
+
+fn report_opaque_copy_contract<M: Policy>(
+    meter: &M,
+    staged: &mut M::DiagnosticStaging,
+    name: &str,
+    name_span: Span,
+) -> Result<(), M::Error> {
+    meter.staged_diagnostic_with_fixit(
+        staged,
+        "opaque-copy-contract",
+        name_span,
+        format_args!(
+            "ordinary opaque type `{name}` promises `Copy`, but its hidden representation is not copyable"
+        ),
+        format_args!("represent linear state with an `opaque resource` and public operations"),
+        Applicability::MaybeIncorrect,
+    )
 }
 
 fn public_surface_text<M: Producer>(

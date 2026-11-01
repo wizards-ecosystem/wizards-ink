@@ -40,13 +40,16 @@ use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::retire;
 use crate::check::types::materialize::{Materializer, Producer};
-use crate::check::types::*;
+use crate::check::types::{
+    BuiltinId, ConformanceId, ConstId, EffectRow, EnumId, FnId, InterfaceId, ModuleId, PrepaidTy,
+    Row, StructId, Ty, TypeNames, with_display_in,
+};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::span::Span;
 
 use resources::ResourceShapes;
-use storage::{ModuleStorage, WorldStorage};
+use storage::{MapStorage, ModuleStorage, SetStorage, SiteStorage, WorldStorage};
 
 pub(super) struct RejectedSignature {
     pub names: Vec<String>,
@@ -123,14 +126,14 @@ impl World {
         for info in &self.fns {
             info.prepare_drop(meter)?;
         }
-        self.storage.fn_sites.prepare_drop(meter, &self.fn_sites)?;
+        SiteStorage::prepare_drop(meter, &self.fn_sites)?;
         meter.work(1)?;
         for info in &self.consts {
             info.prepare_drop(meter)?;
         }
         meter.work(1)?;
-        for info in &self.tests {
-            info.prepare_drop(meter)?;
+        for _ in &self.tests {
+            TestInfo::prepare_drop(meter)?;
         }
         meter.work(1)?;
         for info in &self.interfaces {
@@ -144,15 +147,11 @@ impl World {
         for signature in &self.builtins {
             signature.prepare_drop(meter)?;
         }
-        self.storage
-            .prelude_values
-            .prepare_drop(meter, &self.prelude_values)?;
-        self.storage
-            .prelude_fns
-            .prepare_drop(meter, &self.prelude_fns)?;
+        MapStorage::prepare_drop(meter, &self.prelude_values)?;
+        MapStorage::prepare_drop(meter, &self.prelude_fns)?;
         self.resource_shapes.prepare_drop(meter)?;
         self.trait_tables.prepare_drop(meter)?;
-        self.storage.prepare_drop(meter)?;
+        WorldStorage::prepare_drop(meter)?;
         Ok(())
     }
 
@@ -471,7 +470,7 @@ impl fmt::Debug for World {
             .field("fs_error", &self.fs_error)
             .field("desc", &self.desc)
             .field("resource_shapes", &self.resource_shapes)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -511,17 +510,13 @@ pub struct ModuleInfo {
 impl ModuleInfo {
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(2)?;
-        self.storage.types.prepare_drop(meter, &self.types)?;
-        self.storage.values.prepare_drop(meter, &self.values)?;
-        self.storage.variants.prepare_drop(meter, &self.variants)?;
-        self.storage.imports.prepare_drop(meter, &self.imports)?;
-        self.storage
-            .marked_imports
-            .prepare_drop(meter, &self.marked_imports)?;
-        self.storage
-            .interfaces
-            .prepare_drop(meter, &self.interfaces)?;
-        self.storage.prepare_drop(meter)
+        MapStorage::prepare_drop(meter, &self.types)?;
+        MapStorage::prepare_drop(meter, &self.values)?;
+        MapStorage::prepare_drop(meter, &self.variants)?;
+        MapStorage::prepare_drop(meter, &self.imports)?;
+        SetStorage::prepare_drop(meter, &self.marked_imports)?;
+        MapStorage::prepare_drop(meter, &self.interfaces)?;
+        ModuleStorage::prepare_drop(meter)
     }
 }
 
@@ -536,7 +531,7 @@ impl fmt::Debug for ModuleInfo {
             .field("imports", &self.imports)
             .field("marked_imports", &self.marked_imports)
             .field("interfaces", &self.interfaces)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -764,7 +759,7 @@ pub struct TestInfo {
 }
 
 impl TestInfo {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+    fn prepare_drop<M: Materializer>(meter: &M) -> Result<(), M::Error> {
         meter.work(2)
     }
 }
@@ -867,7 +862,7 @@ pub fn mode_prefix(inout: bool, read: bool) -> &'static str {
     }
 }
 
-/// Whether a key is one [key_of] invented, rather than one somebody wrote.
+/// Whether a key is one [`key_of`] invented, rather than one somebody wrote.
 pub fn is_anonymous(key: &str) -> bool {
     key.starts_with('\0')
 }

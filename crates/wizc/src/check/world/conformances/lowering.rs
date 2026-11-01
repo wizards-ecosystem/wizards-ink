@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::ast;
 use crate::check::effects::EffectSet;
 use crate::check::traits::{Trait, TraitSet};
@@ -44,6 +46,7 @@ pub(in crate::check::world) struct RequirementSignature {
 }
 
 /// What a bound, or the interface after `to`, names.
+#[derive(Clone, Copy)]
 enum NamedBound {
     Interface(InterfaceId),
     /// An interface its module keeps private.
@@ -311,7 +314,6 @@ impl World {
 
     /// A world-owned copy of `values` followed by `then`, which it takes.
     pub(in crate::check::world) fn leading_witnesses(
-        &self,
         meter: &Controlled<'_>,
         values: &[BoundWitness],
         then: Vec<BoundWitness>,
@@ -352,15 +354,7 @@ impl World {
             ast::TypeRefKind::Missing => return Ok(None),
             ast::TypeRefKind::Path { segments, args } => (segments, args),
             _ => {
-                report_error(
-                    meter,
-                    output.diagnostics,
-                    "unknown-trait",
-                    span,
-                    format_args!(
-                        "a bound names a derived trait or an interface, as `Name` or `module.Name`"
-                    ),
-                )?;
+                report_not_a_bound(meter, span, output.diagnostics)?;
                 return Ok(None);
             }
         };
@@ -373,7 +367,7 @@ impl World {
         let id = match self.named_bound(meter, scope.module_id, segments)? {
             Some(NamedBound::Interface(id)) => id,
             Some(other) => {
-                self.report_bound_name(
+                Self::report_bound_name(
                     meter,
                     other,
                     segments,
@@ -384,15 +378,7 @@ impl World {
                 return Ok(None);
             }
             None => {
-                report_error(
-                    meter,
-                    output.diagnostics,
-                    "unknown-trait",
-                    span,
-                    format_args!(
-                        "a bound names a derived trait or an interface, as `Name` or `module.Name`"
-                    ),
-                )?;
+                report_not_a_bound(meter, span, output.diagnostics)?;
                 return Ok(None);
             }
         };
@@ -572,7 +558,7 @@ impl World {
                         .interface_arguments(meter, scope, interface, args, span, output)?
                         .map(|args| (interface, args)),
                     Some(other) => {
-                        self.report_bound_name(
+                        Self::report_bound_name(
                             meter,
                             other,
                             segments,
@@ -667,7 +653,6 @@ impl World {
     }
 
     fn report_bound_name(
-        &self,
         meter: &Controlled<'_>,
         found: NamedBound,
         segments: &[ast::Name],
@@ -683,75 +668,54 @@ impl World {
         let path = dotted_text(meter, &written)?;
         prepare_texts_drop(&written, meter)?;
         drop(written);
+        let mut report = |code, message: fmt::Arguments<'_>| {
+            report_error(meter, diagnostics, code, span, message)
+        };
         match found {
             NamedBound::Interface(_) => unreachable!("an interface is not reported"),
-            NamedBound::Private => report_error(
-                meter,
-                diagnostics,
+            NamedBound::Private => report(
                 "private-item",
-                span,
                 format_args!("`{path}` is private: mark it `pub` to use it here"),
             ),
             NamedBound::Trait => match site {
-                BoundSite::Bound => report_error(
-                    meter,
-                    diagnostics,
+                BoundSite::Bound => report(
                     "type-arity",
-                    span,
                     format_args!("`{path}` is a derived trait and takes no type arguments"),
                 ),
-                BoundSite::Conformance => report_error(
-                    meter,
-                    diagnostics,
+                BoundSite::Conformance => report(
                     "not-an-interface",
-                    span,
                     format_args!(
                         "`{path}` is a derived trait, which a type has structurally: no conformance supplies it"
                     ),
                 ),
             },
             NamedBound::Type => match site {
-                BoundSite::Bound => report_error(
-                    meter,
-                    diagnostics,
+                BoundSite::Bound => report(
                     "not-an-interface",
-                    span,
                     format_args!(
                         "`{path}` is a type, not an interface: a bound names a derived trait or an interface"
                     ),
                 ),
-                BoundSite::Conformance => report_error(
-                    meter,
-                    diagnostics,
+                BoundSite::Conformance => report(
                     "not-an-interface",
-                    span,
                     format_args!(
                         "`{path}` is a type, not an interface: `conform` names an interface after `to`"
                     ),
                 ),
             },
-            NamedBound::NoModule => report_error(
-                meter,
-                diagnostics,
+            NamedBound::NoModule => report(
                 "unknown-module",
-                span,
                 format_args!("`{}` is not an imported module", segments[0].text),
             ),
             NamedBound::Missing => match site {
-                BoundSite::Bound => report_error(
-                    meter,
-                    diagnostics,
+                BoundSite::Bound => report(
                     "unknown-trait",
-                    span,
                     format_args!(
                         "no trait or interface `{path}`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally, and a program declares an interface with `interface`"
                     ),
                 ),
-                BoundSite::Conformance => report_error(
-                    meter,
-                    diagnostics,
+                BoundSite::Conformance => report(
                     "unknown-trait",
-                    span,
                     format_args!("no interface `{path}` is declared or imported here"),
                 ),
             },
@@ -926,4 +890,18 @@ fn witness_repeats(
         }
     }
     Ok(false)
+}
+
+fn report_not_a_bound(
+    meter: &Controlled<'_>,
+    span: Span,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+) -> Result<(), CompilerError> {
+    report_error(
+        meter,
+        diagnostics,
+        "unknown-trait",
+        span,
+        format_args!("a bound names a derived trait or an interface, as `Name` or `module.Name`"),
+    )
 }

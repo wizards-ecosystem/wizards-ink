@@ -26,7 +26,7 @@ impl TraitSet {
     }
 
     pub fn contains(&self, value: &Trait) -> bool {
-        ordinary(self.contains_with(value, &Ordinary))
+        ordinary(self.contains_with(*value, &Ordinary))
     }
 
     pub fn insert(&mut self, value: Trait) -> bool {
@@ -73,11 +73,11 @@ impl TraitSet {
 
     pub(in crate::check) fn contains_with<M: Materializer>(
         &self,
-        value: &Trait,
+        value: Trait,
         meter: &M,
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
-        Ok(self.bits & bit(*value) != 0)
+        Ok(self.bits & bit(value) != 0)
     }
 
     pub(in crate::check) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {

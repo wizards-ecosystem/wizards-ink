@@ -169,7 +169,7 @@ impl World {
             &mut staged_diagnostics,
         );
         match (result, staged_diagnostics) {
-            (result @ Ok(_), None) | (result @ Err(_), None) => result,
+            (result, None) => result,
             (Ok(_), Some(_)) => unreachable!("a registered module retained diagnostic staging"),
             (Err(error), Some(staged)) => meter.finish_diagnostic_staging(staged, Err(error)),
         }
@@ -270,7 +270,7 @@ impl World {
         meter.commit_diagnostics(prepared_diagnostics)?;
 
         self.commit_unsettle_trait_tables(prepared_trait_tables);
-        self.commit_staged_module(staged, capacities, prepared_sites);
+        self.commit_staged_module(staged, &capacities, prepared_sites);
         Ok(module_id)
     }
 
@@ -539,7 +539,7 @@ impl World {
     fn commit_staged_module(
         &mut self,
         mut staged: StagedModule,
-        capacities: WorldCapacities,
+        capacities: &WorldCapacities,
         prepared_sites: SiteStorage,
     ) {
         staged.effects.commit(&mut self.effects);
@@ -605,33 +605,7 @@ impl World {
             return Ok(());
         }
         let id = FnId(meter.index(meter.add(self.fns.len(), functions.len())?)?);
-        let (leading_names, leading_bounds): (&[String], &[TraitSet]) = match conformance {
-            Some((_, info)) => (&info.generic_names, &info.bounds),
-            None => (&[], &[]),
-        };
-        let value = record(meter, || {
-            Ok(FnInfo {
-                module: module_id,
-                site: def.site,
-                name: text(meter, &def.name.text)?,
-                name_span: def.name.span,
-                docs: text(meter, &def.docs)?,
-                generics: meter.index(meter.add(leading_names.len(), def.generics.len())?)?,
-                generic_names: generic_names_after(meter, leading_names, &def.generics)?,
-                bounds: resolve_bounds_after_with(meter, module, leading_bounds, &def.generics)?,
-                witnesses: vector(meter)?,
-                conformance: conformance.map(|(id, _)| id),
-                params: vector(meter)?,
-                return_type: tuple(meter, vector(meter)?)?,
-                declared_effects: EffectSet::new_for(meter)?,
-                uses_span: def.uses.as_ref().map(|clause| clause.span),
-                sig_end: def.sig_end,
-                effect_params: vector(meter)?,
-                body: def.body,
-                public: def.public,
-                span: def.span,
-            })
-        })?;
+        let value = unsigned_fn_info(meter, module, def, module_id, conformance)?;
         let site = (module_id, def.site);
         insert_staged_site(
             meter,
@@ -923,25 +897,40 @@ fn interface_record<M: Policy>(
     })
 }
 
-/// `leading` followed by the names `generics` declare.
-fn generic_names_after<M: Policy>(
+fn unsigned_fn_info<M: Policy>(
     meter: &M,
-    leading: &[String],
-    generics: &[ast::GenericParam],
-) -> Result<Vec<String>, M::Error> {
-    let mut names = vector(meter)?;
-    let mut capacity = 0;
-    for name in leading {
-        meter.work(1)?;
-        meter.grow(&mut names, &mut capacity, 1)?;
-        names.push(text_record(meter, name)?);
-    }
-    for generic in generics {
-        meter.work(1)?;
-        meter.grow(&mut names, &mut capacity, 1)?;
-        names.push(text_record(meter, &generic.name.text)?);
-    }
-    Ok(names)
+    module: &ast::Module,
+    def: &ast::FnDef,
+    module_id: ModuleId,
+    conformance: Option<(ConformanceId, &ConformanceInfo)>,
+) -> Result<FnInfo, M::Error> {
+    let (leading_names, leading_bounds): (&[String], &[TraitSet]) = match conformance {
+        Some((_, info)) => (&info.generic_names, &info.bounds),
+        None => (&[], &[]),
+    };
+    record(meter, || {
+        Ok(FnInfo {
+            module: module_id,
+            site: def.site,
+            name: text(meter, &def.name.text)?,
+            name_span: def.name.span,
+            docs: text(meter, &def.docs)?,
+            generics: meter.index(meter.add(leading_names.len(), def.generics.len())?)?,
+            generic_names: generic_names_after(meter, leading_names, &def.generics)?,
+            bounds: resolve_bounds_after_with(meter, module, leading_bounds, &def.generics)?,
+            witnesses: vector(meter)?,
+            conformance: conformance.map(|(id, _)| id),
+            params: vector(meter)?,
+            return_type: tuple(meter, vector(meter)?)?,
+            declared_effects: EffectSet::new_for(meter)?,
+            uses_span: def.uses.as_ref().map(|clause| clause.span),
+            sig_end: def.sig_end,
+            effect_params: vector(meter)?,
+            body: def.body,
+            public: def.public,
+            span: def.span,
+        })
+    })
 }
 
 fn insert_staged_site<M: Policy>(
@@ -980,6 +969,27 @@ fn prepare_transfer_and_staging_retirement<M: Policy, T>(
 fn prepare_set_retirement<M: Policy, T>(meter: &M, values: &HashSet<T>) -> Result<(), M::Error> {
     meter.work(1)?;
     meter.work(values.len())
+}
+
+/// `leading` followed by the names `generics` declare.
+fn generic_names_after<M: Policy>(
+    meter: &M,
+    leading: &[String],
+    generics: &[ast::GenericParam],
+) -> Result<Vec<String>, M::Error> {
+    let mut names = vector(meter)?;
+    let mut capacity = 0;
+    for name in leading {
+        meter.work(1)?;
+        meter.grow(&mut names, &mut capacity, 1)?;
+        names.push(text_record(meter, name)?);
+    }
+    for generic in generics {
+        meter.work(1)?;
+        meter.grow(&mut names, &mut capacity, 1)?;
+        names.push(text_record(meter, &generic.name.text)?);
+    }
+    Ok(names)
 }
 
 #[cfg(test)]

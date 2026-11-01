@@ -138,7 +138,7 @@ impl Formula {
             let Some(bound) = bounds.get(*index as usize) else {
                 return Ok(false);
             };
-            if !bound.contains_with(&wanted, meter)? {
+            if !bound.contains_with(wanted, meter)? {
                 return Ok(false);
             }
         }

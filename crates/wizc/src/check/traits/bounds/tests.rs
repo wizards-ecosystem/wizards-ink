@@ -170,8 +170,8 @@ fn member_copy_and_retirement_preserve_the_owned_set_bill() {
     let mut set = TraitSet::new_in(&fresh).unwrap();
     assert!(set.insert_in(&fresh, Trait::Ord).unwrap());
     assert!(!set.insert_in(&fresh, Trait::Ord).unwrap());
-    assert!(set.contains_with(&Trait::Ord, &Controlled(&fresh)).unwrap());
-    assert!(!set.contains_with(&Trait::Eq, &Controlled(&fresh)).unwrap());
+    assert!(set.contains_with(Trait::Ord, &Controlled(&fresh)).unwrap());
+    assert!(!set.contains_with(Trait::Eq, &Controlled(&fresh)).unwrap());
     assert_eq!(fresh.usage(), usage(7, 128));
 }
 

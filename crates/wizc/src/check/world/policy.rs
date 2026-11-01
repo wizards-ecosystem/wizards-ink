@@ -289,7 +289,7 @@ impl Policy for Ordinary {
     fn prepare_diagnostics<'ordinary>(
         &'ordinary self,
         diagnostics: &'ordinary mut Vec<Diagnostic>,
-        _: &'ordinary Self::Diagnostics,
+        (): &'ordinary Self::Diagnostics,
         staged: Self::DiagnosticStaging,
     ) -> Result<Self::PreparedDiagnostics<'ordinary>, Self::Error> {
         diagnostics.reserve(staged.len());
@@ -382,7 +382,7 @@ impl Policy for Ordinary {
     fn diagnostic(
         &self,
         diagnostics: &mut Vec<Diagnostic>,
-        _: &Self::Diagnostics,
+        (): &Self::Diagnostics,
         code: &'static str,
         span: Span,
         message: fmt::Arguments<'_>,

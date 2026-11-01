@@ -160,21 +160,7 @@ pub(in crate::check::world) fn prepare_ty_drop<M: Materializer>(
     ty: &Ty,
     meter: &M,
 ) -> Result<(), M::Error> {
-    let containers = match ty {
-        Ty::Tuple(_)
-        | Ty::Struct(_, _)
-        | Ty::Enum(_, _)
-        | Ty::List(_)
-        | Ty::Set(_)
-        | Ty::Deque(_)
-        | Ty::Heap(_)
-        | Ty::Task(_)
-        | Ty::Chan(_) => 1,
-        Ty::Map(_, _) => 2,
-        Ty::Fn(_, _, row) => 2 + row.retirement_work(),
-        _ => 0,
-    };
-    meter.work(1 + containers)?;
+    meter.work(1 + ty.retirement_containers())?;
     for child in ty.children() {
         prepare_ty_drop(child, meter)?;
     }

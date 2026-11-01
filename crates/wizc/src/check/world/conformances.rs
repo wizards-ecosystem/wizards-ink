@@ -304,7 +304,6 @@ pub(super) enum Mismatch {
 impl World {
     /// Where `implementation` parts from `requirement`, read with `Self` as the head and the interface's parameters as its arguments.
     pub(super) fn implementation_mismatch<M: Producer>(
-        &self,
         meter: &M,
         conformance: &ConformanceInfo,
         requirement: &RequirementInfo,
@@ -842,7 +841,7 @@ impl World {
                     };
                     let function = self.fn_info(*implementation);
                     if let Some(mismatch) =
-                        self.implementation_mismatch(meter, info, requirement, function)?
+                        Self::implementation_mismatch(meter, info, requirement, function)?
                     {
                         self.report_mismatch(
                             meter,

@@ -175,16 +175,13 @@ impl Table {
             Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => {
                 walk.value(Formula::new(self.wanted != Trait::Copy, meter)?, meter)?;
             }
-            Ty::Map(_, _) if self.wanted == Trait::Ord => {
+            Ty::Map(_, _) | Ty::Set(_) if self.wanted == Trait::Ord => {
                 walk.value(Formula::new(true, meter)?, meter)?;
             }
             Ty::Map(key, value) => {
                 walk.step(Step::Merge(2), meter)?;
                 walk.step(Step::Visit(value), meter)?;
                 walk.step(Step::Visit(key), meter)?;
-            }
-            Ty::Set(_) if self.wanted == Trait::Ord => {
-                walk.value(Formula::new(true, meter)?, meter)?;
             }
             Ty::Heap(_) if matches!(self.wanted, Trait::Ord | Trait::Hash) => {
                 walk.value(Formula::new(true, meter)?, meter)?;

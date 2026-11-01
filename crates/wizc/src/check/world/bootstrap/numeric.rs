@@ -23,8 +23,6 @@ fn conversions<M: BootstrapProducer>(
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
-    let option = EnumId(0);
     let integers = IntKind::ALL.map(Target::Int);
     let raws = [Target::Raw(FloatKind::F32), Target::Raw(FloatKind::F64)];
     for to in integers {
@@ -32,53 +30,15 @@ fn conversions<M: BootstrapProducer>(
             if from == to {
                 continue;
             }
-            let kind = B::Convert { to, checked: false };
-            let sig = signature(
-                meter,
-                to.name(),
-                0,
-                types(meter, &[from])?,
-                ty(meter, to)?,
-                kind,
-            )?;
-            push(meter, output, capacity, sig)?;
-            let kind = B::Convert { to, checked: true };
-            let return_type = nominal(meter, option, types(meter, &[to])?, Ty::Enum)?;
-            let sig = signature(
-                meter,
-                to.checked_name(),
-                0,
-                types(meter, &[from])?,
-                return_type,
-                kind,
-            )?;
-            push(meter, output, capacity, sig)?;
+            unchecked_conversion(meter, output, capacity, to.name(), from, to)?;
+            checked_conversion(meter, output, capacity, to.checked_name(), from, to)?;
         }
     }
     for from in integers.into_iter().chain(raws) {
         let to = Target::Float;
-        let kind = B::Convert { to, checked: false };
-        let sig = signature(
-            meter,
-            "Float",
-            0,
-            types(meter, &[from])?,
-            ty(meter, to)?,
-            kind,
-        )?;
-        push(meter, output, capacity, sig)?;
+        unchecked_conversion(meter, output, capacity, "Float", from, to)?;
         if let Target::Raw(_) = from {
-            let kind = B::Convert { to, checked: true };
-            let return_type = nominal(meter, option, types(meter, &[to])?, Ty::Enum)?;
-            let sig = signature(
-                meter,
-                "checked_float",
-                0,
-                types(meter, &[from])?,
-                return_type,
-                kind,
-            )?;
-            push(meter, output, capacity, sig)?;
+            checked_conversion(meter, output, capacity, "checked_float", from, to)?;
         }
     }
     for to in raws {
@@ -86,16 +46,7 @@ fn conversions<M: BootstrapProducer>(
             if from == to {
                 continue;
             }
-            let kind = B::Convert { to, checked: false };
-            let sig = signature(
-                meter,
-                to.name(),
-                0,
-                types(meter, &[from])?,
-                ty(meter, to)?,
-                kind,
-            )?;
-            push(meter, output, capacity, sig)?;
+            unchecked_conversion(meter, output, capacity, to.name(), from, to)?;
         }
     }
     Ok(())
@@ -205,6 +156,33 @@ fn raw_float_bits<M: BootstrapProducer>(
         }
     }
     Ok(())
+}
+
+fn unchecked_conversion<M: BootstrapProducer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+    name: &'static str,
+    from: Target,
+    to: Target,
+) -> Result<(), M::Error> {
+    let kind = Builtin::Convert { to, checked: false };
+    let sig = signature(meter, name, 0, types(meter, &[from])?, ty(meter, to)?, kind)?;
+    push(meter, output, capacity, sig)
+}
+
+fn checked_conversion<M: BootstrapProducer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+    name: &'static str,
+    from: Target,
+    to: Target,
+) -> Result<(), M::Error> {
+    let kind = Builtin::Convert { to, checked: true };
+    let return_type = nominal(meter, EnumId(0), types(meter, &[to])?, Ty::Enum)?;
+    let sig = signature(meter, name, 0, types(meter, &[from])?, return_type, kind)?;
+    push(meter, output, capacity, sig)
 }
 
 fn types<M: Producer>(meter: &M, targets: &[Target]) -> Result<Vec<Ty>, M::Error> {

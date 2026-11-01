@@ -241,7 +241,7 @@ impl Unifier {
             return Ok(ty);
         }
         let shallow = self.shallow_ref_with(&ty, meter)?;
-        if ptr::eq(shallow, &ty) {
+        if ptr::eq(shallow, &raw const ty) {
             return Ok(ty);
         }
         let shallow = walk::copy(shallow, meter)?;

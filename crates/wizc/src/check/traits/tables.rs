@@ -109,7 +109,7 @@ impl TableCache {
             let table = Table::solve(world, wanted, from, meter)?;
             return Solved::fresh(table, meter);
         }
-        let opaque = self.opaque_owners.contains(&from, meter)?;
+        let opaque = self.opaque_owners.contains(from, meter)?;
         meter.prepay_retirement(Memo::key_retirement_work(opaque))?;
         // A table depends on the asking module only through the opaque nominals it owns.
         let key = (wanted, opaque.then_some(from));
@@ -291,9 +291,9 @@ impl OpaqueOwners {
         Ok(())
     }
 
-    fn contains<M: Materializer>(&self, module: &ModuleId, meter: &M) -> Result<bool, M::Error> {
+    fn contains<M: Materializer>(&self, module: ModuleId, meter: &M) -> Result<bool, M::Error> {
         meter.work(5)?;
-        let contains = self.values.contains(module);
+        let contains = self.values.contains(&module);
         meter.poll()?;
         Ok(contains)
     }

@@ -24,11 +24,11 @@ impl<'values> Restored<'values> {
 
     fn get(
         &self,
-        var: &u32,
+        var: u32,
         budget: &dyn Budget,
     ) -> Result<Option<Option<&'values Ty>>, CompilerError> {
         budget.lookup(4)?;
-        Ok(self.values.get(var).copied())
+        Ok(self.values.get(&var).copied())
     }
 
     fn remember(
@@ -121,7 +121,7 @@ pub(super) fn work(
             for index in (checkpoint.trail..unifier.trail.len()).rev() {
                 budget.work(1)?;
                 let (var, old) = &unifier.trail[index];
-                let (current, seen) = match restored.get(var, budget)? {
+                let (current, seen) = match restored.get(*var, budget)? {
                     Some(current) => (current, true),
                     None => (
                         unifier
@@ -152,12 +152,12 @@ pub(super) fn work(
                     future = add(
                         budget,
                         future,
-                        1 + row.as_ref().map_or(0, |row| row.retirement_work()) as u64,
+                        1 + row.as_ref().map_or(0, super::Row::retirement_work) as u64,
                     )?;
                     continue;
                 }
                 let var = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-                let binding = match restored.get(&var, budget)? {
+                let binding = match restored.get(var, budget)? {
                     Some(binding) => binding,
                     None => unifier.bindings[index].variable(),
                 };

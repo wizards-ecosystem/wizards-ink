@@ -1,6 +1,6 @@
 use crate::check::types::Ty;
 use crate::check::types::materialize::{Materializer, Producer};
-use crate::check::world::World;
+use crate::check::world::{EnumInfo, World};
 
 use super::formula::{Key, Ordered};
 use super::policy::Policy;
@@ -235,11 +235,9 @@ fn select<M: Policy>(
             if !info.opaque || info.module == table.from {
                 for (_, field) in &info.fields {
                     meter.work(1)?;
-                    let field = meter.instantiate_ty(field, args)?;
-                    if fails(&field)? {
+                    if let Some(field) = failing_instance(field, args, table, bounds, meter)? {
                         return Selected::materialized(field, meter);
                     }
-                    meter.retire_ty(&field)?;
                 }
             }
             None
@@ -247,18 +245,10 @@ fn select<M: Policy>(
         Ty::Enum(id, args) => {
             meter.work(1)?;
             let info = world.enum_info(*id);
-            if !info.opaque || info.module == table.from {
-                for (_, payload) in &info.variants {
-                    meter.work(1)?;
-                    for ty in payload {
-                        meter.work(1)?;
-                        let ty = meter.instantiate_ty(ty, args)?;
-                        if fails(&ty)? {
-                            return Selected::materialized(ty, meter);
-                        }
-                        meter.retire_ty(&ty)?;
-                    }
-                }
+            if (!info.opaque || info.module == table.from)
+                && let Some(ty) = failing_payload(info, args, table, bounds, meter)?
+            {
+                return Selected::materialized(ty, meter);
             }
             None
         }
@@ -317,6 +307,42 @@ fn take_child(ty: &mut Ty, index: usize) -> Ty {
         Ty::Tuple(parts) => parts.remove(index),
         _ => unreachable!("a structural blame child"),
     }
+}
+
+fn failing_instance<M: Policy>(
+    ty: &Ty,
+    args: &[Ty],
+    table: &Table,
+    bounds: &[TraitSet],
+    meter: &M,
+) -> Result<Option<Ty>, M::Error> {
+    let ty = meter.instantiate_ty(ty, args)?;
+    if table.holds(&ty, bounds, meter)? {
+        meter.retire_ty(&ty)?;
+        Ok(None)
+    } else {
+        Ok(Some(ty))
+    }
+}
+
+fn failing_payload<M: Policy>(
+    info: &EnumInfo,
+    args: &[Ty],
+    table: &Table,
+    bounds: &[TraitSet],
+    meter: &M,
+) -> Result<Option<Ty>, M::Error> {
+    for (_, payload) in &info.variants {
+        meter.work(1)?;
+        for ty in payload {
+            meter.work(1)?;
+            let failing = failing_instance(ty, args, table, bounds, meter)?;
+            if failing.is_some() {
+                return Ok(failing);
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

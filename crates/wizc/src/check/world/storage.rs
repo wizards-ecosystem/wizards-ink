@@ -21,7 +21,7 @@ pub(super) struct WorldStorage {
 }
 
 impl WorldStorage {
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+    pub(super) fn prepare_drop<M: Materializer>(meter: &M) -> Result<(), M::Error> {
         meter.work(1)
     }
 }
@@ -37,7 +37,7 @@ pub(super) struct ModuleStorage {
 }
 
 impl ModuleStorage {
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+    pub(super) fn prepare_drop<M: Materializer>(meter: &M) -> Result<(), M::Error> {
         meter.work(1)
     }
 }
@@ -91,7 +91,6 @@ impl MapStorage {
     }
 
     pub(super) fn prepare_drop<M: Materializer, V: MapValue>(
-        &self,
         meter: &M,
         map: &HashMap<String, V>,
     ) -> Result<(), M::Error> {
@@ -139,7 +138,6 @@ impl SetStorage {
     }
 
     pub(super) fn prepare_drop<M: Materializer>(
-        &self,
         meter: &M,
         set: &HashSet<String>,
     ) -> Result<(), M::Error> {
@@ -207,7 +205,6 @@ impl SiteStorage {
     }
 
     pub(super) fn prepare_drop<M: Materializer>(
-        &self,
         meter: &M,
         sites: &HashMap<(ModuleId, ast::ItemId), FnId>,
     ) -> Result<(), M::Error> {

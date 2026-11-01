@@ -255,155 +255,157 @@ struct BuiltinMetadata {
 
 /// The queries whose receiver may hold a resource read it in place.
 pub(crate) fn builtin_first_read(kind: Builtin) -> bool {
-    use Builtin::*;
+    use Builtin as B;
     matches!(
         kind,
-        ListLen
-            | DequeLen
-            | MapLen
-            | MapContainsKey
-            | MapKeys
-            | OptIsSome
-            | OptIsNone
-            | ResIsOk
-            | ResIsErr
+        B::ListLen
+            | B::DequeLen
+            | B::MapLen
+            | B::MapContainsKey
+            | B::MapKeys
+            | B::OptIsSome
+            | B::OptIsNone
+            | B::ResIsOk
+            | B::ResIsErr
     )
 }
 
 pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
-    use Builtin::*;
+    use Builtin as B;
     match kind {
-        ListPush
-        | ListPop
-        | ListSwap
-        | ListSort
-        | MapRemove
-        | SetAdd
-        | SetRemove
-        | DequePushFront
-        | DequePushBack
-        | DequePopFront
-        | DequePopBack
-        | HeapPush
-        | HeapPop
-        | BytesPush
-        | BytesNumber(crate::bytes::Operation::Write | crate::bytes::Operation::Push, ..) => true,
-        ListNew
-        | MapNew
-        | SetNew
-        | DequeNew
-        | Print
-        | Panic
-        | Sqrt
-        | AbsInt
-        | AbsFloat
-        | MinInt
-        | MinFloat
-        | MaxInt
-        | MaxFloat
-        | BitAnd
-        | BitOr
-        | BitXor
-        | BitNot
-        | Shl
-        | Shr
-        | Convert { .. }
-        | Integer(..)
-        | ToBits
-        | FromBits
-        | TotalKey
-        | CountOnes
-        | CheckedAddFloat
-        | CheckedSubFloat
-        | CheckedMulFloat
-        | CheckedDivFloat
-        | CheckedRemFloat
-        | CheckedSqrt
-        | ListLen
-        | ListContains
-        | ListGet
-        | ListJoin
-        | ListConcat
-        | ListIndexOf
-        | ListInsertionPoint
-        | ListSorted
-        | ListMin
-        | ListMax
-        | MapLen
-        | MapContainsKey
-        | MapKeys
-        | MapValues
-        | MapFirst
-        | SetLen
-        | SetContains
-        | SetUnion
-        | SetIntersect
-        | SetDifference
-        | DequeFront
-        | DequeBack
-        | DequeLen
-        | HeapNew
-        | HeapPeek
-        | HeapLen
-        | StrLen
-        | StrByteCount
-        | StrSlice
-        | StrByteSlice
-        | StrChars
-        | StrCodePoint
-        | IntCharacter
-        | StrRepeat
-        | StrIsAsciiDigit
-        | StrIsAsciiAlpha
-        | StrIsAsciiAlphanumeric
-        | StrIsAsciiSpace
-        | StrLines
-        | StrSplit
-        | StrTrim
-        | StrContains
-        | StrStartsWith
-        | StrEndsWith
-        | StrReplace
-        | StrToUpper
-        | StrToLower
-        | StrParseInt
-        | StrParseFloat
-        | BytesNew
-        | BytesLen
-        | BytesGet
-        | BytesConcat
-        | ListToBytes
-        | BytesNumber(crate::bytes::Operation::Read, ..)
-        | StrEncodeUtf8
-        | BytesDecodeUtf8
-        | OptUnwrap
-        | OptUnwrapOr
-        | OptIsSome
-        | OptIsNone
-        | ResUnwrap
-        | ResUnwrapOr
-        | ResIsOk
-        | ResIsErr
-        | FsReadText
-        | FsWriteText
-        | FsReadBytes
-        | FsWriteBytes
-        | FsExists
-        | FsListDir
-        | EnvArgs
-        | EnvVar
-        | IoReadLine
-        | IoEprint
-        | TimeNowMs
-        | TimeSleepMs
-        | RandomInt
-        | RandomFloat
-        | Exit
-        | TaskJoin
-        | ChanNew
-        | ChanSend
-        | ChanReceive
-        | ChanClose => false,
+        B::ListPush
+        | B::ListPop
+        | B::ListSwap
+        | B::ListSort
+        | B::MapRemove
+        | B::SetAdd
+        | B::SetRemove
+        | B::DequePushFront
+        | B::DequePushBack
+        | B::DequePopFront
+        | B::DequePopBack
+        | B::HeapPush
+        | B::HeapPop
+        | B::BytesPush
+        | B::BytesNumber(crate::bytes::Operation::Write | crate::bytes::Operation::Push, ..) => {
+            true
+        }
+        B::ListNew
+        | B::MapNew
+        | B::SetNew
+        | B::DequeNew
+        | B::Print
+        | B::Panic
+        | B::Sqrt
+        | B::AbsInt
+        | B::AbsFloat
+        | B::MinInt
+        | B::MinFloat
+        | B::MaxInt
+        | B::MaxFloat
+        | B::BitAnd
+        | B::BitOr
+        | B::BitXor
+        | B::BitNot
+        | B::Shl
+        | B::Shr
+        | B::Convert { .. }
+        | B::Integer(..)
+        | B::ToBits
+        | B::FromBits
+        | B::TotalKey
+        | B::CountOnes
+        | B::CheckedAddFloat
+        | B::CheckedSubFloat
+        | B::CheckedMulFloat
+        | B::CheckedDivFloat
+        | B::CheckedRemFloat
+        | B::CheckedSqrt
+        | B::ListLen
+        | B::ListContains
+        | B::ListGet
+        | B::ListJoin
+        | B::ListConcat
+        | B::ListIndexOf
+        | B::ListInsertionPoint
+        | B::ListSorted
+        | B::ListMin
+        | B::ListMax
+        | B::MapLen
+        | B::MapContainsKey
+        | B::MapKeys
+        | B::MapValues
+        | B::MapFirst
+        | B::SetLen
+        | B::SetContains
+        | B::SetUnion
+        | B::SetIntersect
+        | B::SetDifference
+        | B::DequeFront
+        | B::DequeBack
+        | B::DequeLen
+        | B::HeapNew
+        | B::HeapPeek
+        | B::HeapLen
+        | B::StrLen
+        | B::StrByteCount
+        | B::StrSlice
+        | B::StrByteSlice
+        | B::StrChars
+        | B::StrCodePoint
+        | B::IntCharacter
+        | B::StrRepeat
+        | B::StrIsAsciiDigit
+        | B::StrIsAsciiAlpha
+        | B::StrIsAsciiAlphanumeric
+        | B::StrIsAsciiSpace
+        | B::StrLines
+        | B::StrSplit
+        | B::StrTrim
+        | B::StrContains
+        | B::StrStartsWith
+        | B::StrEndsWith
+        | B::StrReplace
+        | B::StrToUpper
+        | B::StrToLower
+        | B::StrParseInt
+        | B::StrParseFloat
+        | B::BytesNew
+        | B::BytesLen
+        | B::BytesGet
+        | B::BytesConcat
+        | B::ListToBytes
+        | B::BytesNumber(crate::bytes::Operation::Read, ..)
+        | B::StrEncodeUtf8
+        | B::BytesDecodeUtf8
+        | B::OptUnwrap
+        | B::OptUnwrapOr
+        | B::OptIsSome
+        | B::OptIsNone
+        | B::ResUnwrap
+        | B::ResUnwrapOr
+        | B::ResIsOk
+        | B::ResIsErr
+        | B::FsReadText
+        | B::FsWriteText
+        | B::FsReadBytes
+        | B::FsWriteBytes
+        | B::FsExists
+        | B::FsListDir
+        | B::EnvArgs
+        | B::EnvVar
+        | B::IoReadLine
+        | B::IoEprint
+        | B::TimeNowMs
+        | B::TimeSleepMs
+        | B::RandomInt
+        | B::RandomFloat
+        | B::Exit
+        | B::TaskJoin
+        | B::ChanNew
+        | B::ChanSend
+        | B::ChanReceive
+        | B::ChanClose => false,
     }
 }
 
@@ -467,32 +469,23 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
     use Builtin as B;
     use DeterminismRequirement as D;
 
-    let pure = |bounds| BuiltinMetadata {
-        behavior: BuiltinBehavior::default(),
-        determinism: D::Allowed,
-        crosses_driver: false,
-        effects: &[],
-        bounds,
-        cleanup_params: &[],
-        normal_cleanup_params: &[],
-    };
-    let pure_cleanup = |bounds, cleanup_params| BuiltinMetadata {
-        behavior: BuiltinBehavior::default(),
-        determinism: D::Allowed,
+    let local = |behavior, determinism, bounds, cleanup_params| BuiltinMetadata {
+        behavior,
+        determinism,
         crosses_driver: false,
         effects: &[],
         bounds,
         cleanup_params,
         normal_cleanup_params: cleanup_params,
     };
-    let pure_panic_cleanup = |bounds, cleanup_params| BuiltinMetadata {
-        behavior: BuiltinBehavior::default(),
-        determinism: D::Allowed,
-        crosses_driver: false,
-        effects: &[],
-        bounds,
-        cleanup_params,
-        normal_cleanup_params: &[],
+    let pure = |bounds| local(BuiltinBehavior::default(), D::Allowed, bounds, &[]);
+    let pure_cleanup = |bounds, cleanup_params| {
+        local(
+            BuiltinBehavior::default(),
+            D::Allowed,
+            bounds,
+            cleanup_params,
+        )
     };
     let driver = |effects, behavior, determinism| BuiltinMetadata {
         behavior,
@@ -519,7 +512,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
     };
 
     match kind {
-        B::Print => driver(&["io"], state, D::OneDriverOwner),
+        B::Print | B::IoEprint => driver(&["io"], state, D::OneDriverOwner),
         B::FsReadText | B::FsReadBytes | B::FsExists | B::FsListDir => {
             driver(&["fs.read"], state_nonportable, D::OneDriverOwner)
         }
@@ -528,7 +521,6 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         }
         B::EnvArgs | B::EnvVar => driver(&["env"], state_nonportable, D::OneDriverOwner),
         B::IoReadLine => driver(&["io"], state_suspend, D::OneDriverOwner),
-        B::IoEprint => driver(&["io"], state, D::OneDriverOwner),
         B::TimeNowMs => driver(&["time"], state, D::Forbidden),
         B::TimeSleepMs => driver(&["time"], state_suspend, D::Forbidden),
         B::RandomInt | B::RandomFloat => driver(
@@ -548,65 +540,35 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             },
             D::Forbidden,
         ),
-        B::TaskJoin => BuiltinMetadata {
-            behavior: BuiltinBehavior {
+        B::TaskJoin => local(
+            BuiltinBehavior {
                 suspend: true,
                 ..BuiltinBehavior::default()
             },
-            determinism: D::Allowed,
-            crosses_driver: false,
-            effects: &[],
-            bounds: &[],
-            cleanup_params: &[0],
-            normal_cleanup_params: &[0],
-        },
-        B::ChanNew => BuiltinMetadata {
-            behavior: state,
-            determinism: D::Allowed,
-            crosses_driver: false,
-            effects: &[],
-            bounds: &[(0, Trait::Transfer)],
-            cleanup_params: &[],
-            normal_cleanup_params: &[],
-        },
-        B::ChanSend => BuiltinMetadata {
-            behavior: state_suspend,
-            determinism: D::OneChannelSender,
-            crosses_driver: false,
-            effects: &[],
-            bounds: &[],
-            cleanup_params: &[0],
-            normal_cleanup_params: &[0],
-        },
-        B::ChanReceive => BuiltinMetadata {
-            behavior: state_suspend,
-            determinism: D::OneChannelReceiver,
-            crosses_driver: false,
-            effects: &[],
-            bounds: &[],
-            cleanup_params: &[0],
-            normal_cleanup_params: &[0],
-        },
-        B::ChanClose => BuiltinMetadata {
-            behavior: state,
-            determinism: D::OneChannelSender,
-            crosses_driver: false,
-            effects: &[],
-            bounds: &[],
-            cleanup_params: &[],
-            normal_cleanup_params: &[],
-        },
-        B::ListSort => pure(&[(0, Trait::Ord)]),
-        B::HeapPeek => pure(&[(0, Trait::Ord), (0, Trait::Copy)]),
-        B::HeapNew | B::HeapPush | B::HeapPop => pure(&[(0, Trait::Ord)]),
+            D::Allowed,
+            &[],
+            &[0],
+        ),
+        B::ChanNew => local(state, D::Allowed, &[(0, Trait::Transfer)], &[]),
+        B::ChanSend => local(state_suspend, D::OneChannelSender, &[], &[0]),
+        B::ChanReceive => local(state_suspend, D::OneChannelReceiver, &[], &[0]),
+        B::ChanClose => local(state, D::OneChannelSender, &[], &[]),
+        B::ListSort
+        | B::HeapNew
+        | B::HeapPush
+        | B::HeapPop
+        | B::ListSorted
+        | B::ListInsertionPoint => pure(&[(0, Trait::Ord)]),
+        B::HeapPeek | B::ListMin | B::ListMax => pure(&[(0, Trait::Ord), (0, Trait::Copy)]),
         B::ListGet | B::DequeFront | B::DequeBack => pure(&[(0, Trait::Copy)]),
-        B::ListMin | B::ListMax => pure(&[(0, Trait::Ord), (0, Trait::Copy)]),
-        B::ListSorted | B::ListInsertionPoint => pure(&[(0, Trait::Ord)]),
         B::ListContains | B::ListIndexOf => pure(&[(0, Trait::Eq)]),
-        B::MapNew | B::MapRemove => pure(&[(0, Trait::Hash), (0, Trait::Copy)]),
-        B::MapLen | B::MapContainsKey | B::MapKeys => pure(&[(0, Trait::Hash), (0, Trait::Copy)]),
         B::MapValues | B::MapFirst => pure(&[(0, Trait::Hash), (0, Trait::Copy), (1, Trait::Copy)]),
-        B::SetNew
+        B::MapNew
+        | B::MapRemove
+        | B::MapLen
+        | B::MapContainsKey
+        | B::MapKeys
+        | B::SetNew
         | B::SetAdd
         | B::SetRemove
         | B::SetLen
@@ -683,12 +645,18 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::BytesNumber(..)
         | B::StrEncodeUtf8
         | B::BytesDecodeUtf8
-        | B::OptUnwrap => pure(&[]),
-        B::ListLen | B::DequeLen | B::OptIsSome | B::OptIsNone | B::ResIsOk | B::ResIsErr => {
-            pure(&[])
-        }
+        | B::OptUnwrap
+        | B::ListLen
+        | B::DequeLen
+        | B::OptIsSome
+        | B::OptIsNone
+        | B::ResIsOk
+        | B::ResIsErr => pure(&[]),
         B::HeapLen | B::OptUnwrapOr => pure_cleanup(&[], &[0]),
-        B::ResUnwrap => pure_panic_cleanup(&[], &[1]),
+        B::ResUnwrap => BuiltinMetadata {
+            normal_cleanup_params: &[],
+            ..pure_cleanup(&[], &[1])
+        },
         B::ResUnwrapOr => pure_cleanup(&[], &[0, 1]),
     }
 }

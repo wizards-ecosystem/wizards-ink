@@ -74,11 +74,18 @@ impl Lowering {
         Ok(values)
     }
 
-    fn one<M: Producer>(&mut self, meter: &M, value: Ty) -> Result<Vec<Ty>, M::Error> {
-        let mut values = vector(meter)?;
-        meter.grow(&mut values, &mut 0, 1)?;
-        values.push(value);
-        Ok(values)
+    fn schedule<M: Producer>(
+        &mut self,
+        meter: &M,
+        id: ast::TypeId,
+        children: &[ast::TypeId],
+    ) -> Result<(), M::Error> {
+        let start = self.values.len();
+        self.step(meter, Step::Finish(id, start))?;
+        for child in children.iter().rev() {
+            self.step(meter, Step::Enter(*child))?;
+        }
+        Ok(())
     }
 
     fn finish<M: Materializer>(mut self, meter: &M) -> Result<Ty, M::Error> {
@@ -109,62 +116,47 @@ impl HashablePosition {
         culprit: &Ty,
         missing: Trait,
     ) -> Result<Transferred<Diagnostic>, CompilerError> {
+        let report = |code, message: fmt::Arguments<'_>| {
+            retire::diagnostic(budget, Severity::Error, code, span, message)
+        };
         match self {
             Self::MapKey => match culprit {
-                Ty::Param(_) => retire::diagnostic(
-                    budget,
-                    Severity::Error,
+                Ty::Param(_) => report(
                     "map-key-type",
-                    span,
                     format_args!(
                         "`{shown}` cannot be a map key: `{blamed}` needs a `{}` bound",
                         missing.name()
                     ),
                 ),
-                Ty::Float => retire::diagnostic(
-                    budget,
-                    Severity::Error,
+                Ty::Float => report(
                     "map-key-type",
-                    span,
                     format_args!(
                         "`{shown}` cannot be a map key: `Float` is deliberately not hashable; \
                          choose an Int or String key"
                     ),
                 ),
-                _ => retire::diagnostic(
-                    budget,
-                    Severity::Error,
+                _ => report(
                     "map-key-type",
-                    span,
                     format_args!("`{shown}` cannot be a map key: `{blamed}` has no hash"),
                 ),
             },
             Self::SetElement => match culprit {
-                Ty::Param(_) => retire::diagnostic(
-                    budget,
-                    Severity::Error,
+                Ty::Param(_) => report(
                     "set-element-type",
-                    span,
                     format_args!(
                         "`{shown}` cannot be a set element; `{blamed}` needs a `{}` bound",
                         missing.name()
                     ),
                 ),
-                Ty::Float => retire::diagnostic(
-                    budget,
-                    Severity::Error,
+                Ty::Float => report(
                     "set-element-type",
-                    span,
                     format_args!(
                         "`{shown}` cannot be a set element; `Float` is deliberately not \
                          hashable; choose an Int or String element"
                     ),
                 ),
-                _ => retire::diagnostic(
-                    budget,
-                    Severity::Error,
+                _ => report(
                     "set-element-type",
-                    span,
                     format_args!("`{shown}` cannot be a set element; `{blamed}` has no hash"),
                 ),
             },
@@ -611,53 +603,36 @@ impl World {
             let step = lowering.pending.pop().expect("a pending type");
             meter.work(step.retirement_work())?;
             match step {
-                Step::Enter(id) => {
-                    let type_ref = scope.module.ty(id);
-                    match &type_ref.kind {
-                        ast::TypeRefKind::Missing => {
-                            let value = leaf(meter, || Ty::Error)?;
-                            lowering.value(meter, value)?;
-                        }
-                        ast::TypeRefKind::Tuple(elements) => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            for element in elements.iter().rev() {
-                                lowering.step(meter, Step::Enter(*element))?;
-                            }
-                        }
-                        ast::TypeRefKind::Optional(inner) => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            lowering.step(meter, Step::Enter(*inner))?;
-                        }
-                        ast::TypeRefKind::Fn {
-                            params,
-                            return_type,
-                            ..
-                        } => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            lowering.step(meter, return_type.map_or(Step::Unit, Step::Enter))?;
-                            for param in params.iter().rev() {
-                                lowering.step(meter, Step::Enter(*param))?;
-                            }
-                        }
-                        ast::TypeRefKind::Path { args, .. } => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            for arg in args.iter().rev() {
-                                lowering.step(meter, Step::Enter(*arg))?;
-                            }
+                Step::Enter(id) => match &scope.module.ty(id).kind {
+                    ast::TypeRefKind::Missing => {
+                        let value = leaf(meter, || Ty::Error)?;
+                        lowering.value(meter, value)?;
+                    }
+                    ast::TypeRefKind::Tuple(elements) => lowering.schedule(meter, id, elements)?,
+                    ast::TypeRefKind::Optional(inner) => {
+                        lowering.schedule(meter, id, std::slice::from_ref(inner))?;
+                    }
+                    ast::TypeRefKind::Fn {
+                        params,
+                        return_type,
+                        ..
+                    } => {
+                        let start = lowering.values.len();
+                        lowering.step(meter, Step::Finish(id, start))?;
+                        lowering.step(meter, return_type.map_or(Step::Unit, Step::Enter))?;
+                        for param in params.iter().rev() {
+                            lowering.step(meter, Step::Enter(*param))?;
                         }
                     }
-                }
+                    ast::TypeRefKind::Path { args, .. } => lowering.schedule(meter, id, args)?,
+                },
                 Step::Finish(id, start) => {
                     let type_ref = scope.module.ty(id);
                     let value = match &type_ref.kind {
                         ast::TypeRefKind::Tuple(_) => tuple(meter, lowering.tail(meter, start)?)?,
                         ast::TypeRefKind::Optional(_) => {
                             let inner = lowering.values.pop().expect("optional inner type");
-                            nominal(meter, self.option, lowering.one(meter, inner)?, Ty::Enum)?
+                            nominal(meter, self.option, one_type(meter, inner)?, Ty::Enum)?
                         }
                         ast::TypeRefKind::Fn { uses, .. } => {
                             let return_type = lowering.values.pop().expect("function return type");
@@ -783,61 +758,57 @@ impl World {
             )?;
             return invalid_type(meter, args);
         };
-        match self.declared_type(target, &type_name.text) {
-            Some(def) => {
-                let visible = match def {
-                    TypeDef::Struct(id) => self.struct_info(id).public,
-                    TypeDef::Enum(id) => self.enum_info(id).public,
-                };
-                if !visible {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "private-item",
-                        span,
-                        format_args!(
-                            "`{}.{}` is private: mark it `pub` to use it here",
-                            alias.text, type_name.text
-                        ),
-                    )?;
-                }
-                self.check_def_arity_with(
+        let Some(def) = self.declared_type(target, &type_name.text) else {
+            meter.work(meter.add(1, type_name.text.len())?)?;
+            if self
+                .module(target)
+                .interfaces
+                .get(&type_name.text)
+                .is_some_and(|id| self.interface_info(*id).module == target)
+            {
+                report_error(
                     meter,
-                    scope.bound_scope(),
-                    TypeApplication { def, args, span },
-                    output,
-                )
+                    output.diagnostics,
+                    "interface-as-type",
+                    span,
+                    format_args!(
+                        "`{}.{}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
+                        alias.text, type_name.text
+                    ),
+                )?;
+            } else {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "unknown-type",
+                    span,
+                    format_args!("no type `{}` in module `{}`", type_name.text, alias.text),
+                )?;
             }
-            None => {
-                meter.work(meter.add(1, type_name.text.len())?)?;
-                if self
-                    .module(target)
-                    .interfaces
-                    .get(&type_name.text)
-                    .is_some_and(|id| self.interface_info(*id).module == target)
-                {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "interface-as-type",
-                        span,
-                        format_args!(
-                            "`{}.{}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
-                            alias.text, type_name.text
-                        ),
-                    )?;
-                } else {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "unknown-type",
-                        span,
-                        format_args!("no type `{}` in module `{}`", type_name.text, alias.text),
-                    )?;
-                }
-                invalid_type(meter, args)
-            }
+            return invalid_type(meter, args);
+        };
+        let visible = match def {
+            TypeDef::Struct(id) => self.struct_info(id).public,
+            TypeDef::Enum(id) => self.enum_info(id).public,
+        };
+        if !visible {
+            report_error(
+                meter,
+                output.diagnostics,
+                "private-item",
+                span,
+                format_args!(
+                    "`{}.{}` is private: mark it `pub` to use it here",
+                    alias.text, type_name.text
+                ),
+            )?;
         }
+        self.check_def_arity_with(
+            meter,
+            scope.bound_scope(),
+            TypeApplication { def, args, span },
+            output,
+        )
     }
 
     fn require_type_bound_in(
@@ -1055,8 +1026,8 @@ impl World {
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
         let module_id = scope.module_id;
-        match self.module(module_id).types.get(name) {
-            Some(def) => self.check_def_arity_with(
+        if let Some(def) = self.module(module_id).types.get(name) {
+            return self.check_def_arity_with(
                 meter,
                 scope.bound_scope(),
                 TypeApplication {
@@ -1065,42 +1036,40 @@ impl World {
                     span,
                 },
                 output,
-            ),
-            None => {
-                meter.work(meter.add(1, name.len())?)?;
-                if self.module(module_id).marked_imports.contains(name) {
-                    return invalid_type(meter, args);
-                }
-                meter.work(meter.add(1, name.len())?)?;
-                let interface = self.module(module_id).interfaces.contains_key(name)
-                    || self.prelude_module.is_some_and(|prelude| {
-                        self.module(prelude)
-                            .interfaces
-                            .get(name)
-                            .is_some_and(|id| self.interface_info(*id).public)
-                    });
-                if interface {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "interface-as-type",
-                        span,
-                        format_args!(
-                            "`{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter, as in `fn show<T: {name}>(value: T)`"
-                        ),
-                    )?;
-                } else {
-                    report_error(
-                        meter,
-                        output.diagnostics,
-                        "unknown-type",
-                        span,
-                        format_args!("cannot find type `{name}`"),
-                    )?;
-                }
-                invalid_type(meter, args)
-            }
+            );
         }
+        meter.work(meter.add(1, name.len())?)?;
+        if self.module(module_id).marked_imports.contains(name) {
+            return invalid_type(meter, args);
+        }
+        meter.work(meter.add(1, name.len())?)?;
+        let interface = self.module(module_id).interfaces.contains_key(name)
+            || self.prelude_module.is_some_and(|prelude| {
+                self.module(prelude)
+                    .interfaces
+                    .get(name)
+                    .is_some_and(|id| self.interface_info(*id).public)
+            });
+        if interface {
+            report_error(
+                meter,
+                output.diagnostics,
+                "interface-as-type",
+                span,
+                format_args!(
+                    "`{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter, as in `fn show<T: {name}>(value: T)`"
+                ),
+            )?;
+        } else {
+            report_error(
+                meter,
+                output.diagnostics,
+                "unknown-type",
+                span,
+                format_args!("cannot find type `{name}`"),
+            )?;
+        }
+        invalid_type(meter, args)
     }
 
     fn check_def_arity_with(
@@ -1279,6 +1248,13 @@ fn rejected_generic_names(
         names.push(name);
     }
     Ok(names)
+}
+
+fn one_type<M: Producer>(meter: &M, value: Ty) -> Result<Vec<Ty>, M::Error> {
+    let mut values = vector(meter)?;
+    meter.grow(&mut values, &mut 0, 1)?;
+    values.push(value);
+    Ok(values)
 }
 
 fn invalid_type(meter: &Controlled<'_>, args: Vec<Ty>) -> Result<Ty, CompilerError> {

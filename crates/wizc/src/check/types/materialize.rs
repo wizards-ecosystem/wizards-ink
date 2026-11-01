@@ -228,24 +228,12 @@ impl<T: WorkspaceEntry> PrepaidWorkspace<T> {
         meter: &M,
         result: Result<R, M::Error>,
     ) -> Result<R, M::Error> {
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                let stopped = meter.poll();
-                drop(self);
-                stopped?;
-                return Err(error);
-            }
-        };
-        let retirement = (|| {
+        finish_owner(meter, self, result, |workspace| {
             meter.poll()?;
             meter.work(1)?;
-            meter.work(self.values.len())?;
+            meter.work(workspace.values.len())?;
             meter.poll()
-        })();
-        drop(self);
-        retirement?;
-        Ok(result)
+        })
     }
 }
 
@@ -495,6 +483,27 @@ impl workspace_entry::Sealed for OwnedPair {}
 
 #[cfg(test)]
 impl workspace_entry::Sealed for u32 {}
+
+pub(in crate::check) fn finish_owner<M: Materializer, O, R>(
+    meter: &M,
+    owner: O,
+    result: Result<R, M::Error>,
+    retirement: impl FnOnce(&O) -> Result<(), M::Error>,
+) -> Result<R, M::Error> {
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            let stopped = meter.poll();
+            drop(owner);
+            stopped?;
+            return Err(error);
+        }
+    };
+    let retirement = retirement(&owner);
+    drop(owner);
+    retirement?;
+    Ok(result)
+}
 
 pub(in crate::check) fn ordinary<T>(result: Result<T, Infallible>) -> T {
     match result {

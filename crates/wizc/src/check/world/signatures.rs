@@ -546,7 +546,7 @@ impl World {
                     def,
                     output.diagnostics,
                 )?;
-                self.leading_witnesses(meter, &drafts.conformances[position].witnesses, own)?
+                Self::leading_witnesses(meter, &drafts.conformances[position].witnesses, own)?
             }
             None => own,
         };
@@ -708,10 +708,7 @@ impl World {
             }
         }
         let module_info = &self.modules[module_id.0 as usize];
-        module_info
-            .storage
-            .variants
-            .prepare_drop(meter, &module_info.variants)?;
+        MapStorage::prepare_drop(meter, &module_info.variants)?;
         Ok(())
     }
 

@@ -635,9 +635,7 @@ fn an_implementation_matches_its_requirement_with_self_and_arguments_substituted
     let list = || Ty::List(Box::new(Ty::Param(0)));
     let conformance = world.conformance_info(id);
     let check = |given: &FnInfo| {
-        world
-            .implementation_mismatch(&Ordinary, conformance, &wanted, given)
-            .unwrap()
+        World::implementation_mismatch(&Ordinary, conformance, &wanted, given).unwrap()
     };
     let exact = implementation(
         1,
@@ -702,9 +700,7 @@ fn an_implementation_keeps_its_requirement_names_and_lends_its_callbacks() {
     );
     let conformance = world.conformance_info(id);
     let check = |given: &FnInfo| {
-        world
-            .implementation_mismatch(&Ordinary, conformance, &wanted, given)
-            .unwrap()
+        World::implementation_mismatch(&Ordinary, conformance, &wanted, given).unwrap()
     };
     let exact = implementation(
         0,

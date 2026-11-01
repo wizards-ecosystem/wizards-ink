@@ -5,13 +5,13 @@ use std::collections::BTreeSet;
 use crate::check::infer::TableStorage;
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
-use crate::check::types::{ModuleId, StructId, Ty};
+use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 
 use super::policy::{Policy, with_diagnostic_batch};
-use super::{STD_MODULES, World, bootstrap};
+use super::{FnInfo, STD_MODULES, StructInfo, ValueDef, World, bootstrap};
 use formula::Formula;
 
 pub(super) struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
@@ -65,15 +65,7 @@ impl ResourceShapes {
                         next.union(shapes.of(world, ty, meter)?, meter)?;
                     }
                 }
-                if !shapes.structs[index].equal(&next, meter)? {
-                    shapes.structs[index].prepare_drop(meter)?;
-                    meter.work(1)?;
-                    meter.poll()?;
-                    shapes.structs[index] = next;
-                    changed = true;
-                } else {
-                    next.prepare_drop(meter)?;
-                }
+                changed |= settle(&mut shapes.structs[index], next, meter)?;
             }
             for index in 0..shapes.enums.len() {
                 meter.work(1)?;
@@ -85,15 +77,7 @@ impl ResourceShapes {
                         next.union(shapes.of(world, ty, meter)?, meter)?;
                     }
                 }
-                if !shapes.enums[index].equal(&next, meter)? {
-                    shapes.enums[index].prepare_drop(meter)?;
-                    meter.work(1)?;
-                    meter.poll()?;
-                    shapes.enums[index] = next;
-                    changed = true;
-                } else {
-                    next.prepare_drop(meter)?;
-                }
+                changed |= settle(&mut shapes.enums[index], next, meter)?;
             }
             meter.poll()?;
             if !changed {
@@ -397,7 +381,7 @@ impl World {
                 meter.work(2)?;
                 let mut copy = false;
                 if let Some(bounds) = bounds.get(*index as usize) {
-                    copy = bounds.contains_with(&Trait::Copy, meter)?;
+                    copy = bounds.contains_with(Trait::Copy, meter)?;
                 }
                 if !copy {
                     holds = true;
@@ -438,77 +422,16 @@ impl World {
                     .module(module_id)
                     .values
                     .get("close")
-                    .map(|def| def.fns())
+                    .map(ValueDef::fns)
                     .unwrap_or_default();
-                let mut named = None;
-                for &fn_id in candidates {
-                    meter.work(1)?;
-                    let close = self.fn_info(fn_id);
-                    if close.params.len() == 1
-                        && !close.params[0].inout
-                        && !close.params[0].read
-                        && matches!(close.params[0].ty, Ty::Struct(owner, _) if owner == id)
-                    {
-                        named = Some(fn_id);
-                        break;
-                    }
-                }
+                let named = self.named_close(meter, candidates, id)?;
                 let assignment = bootstrap::materialize::record(meter, || Ok((index, named)))?;
                 meter.grow(&mut assignments, &mut assignment_capacity, 1)?;
                 assignments.push(assignment);
                 if let Some(close) = named {
-                    if !self.fn_info(close).witnesses.is_empty() {
-                        meter.staged_diagnostic(
-                            staged,
-                            "bounded-close",
-                            self.fn_info(close).span,
-                            format_args!(
-                                "this `close` for `{}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound",
-                                info.name
-                            ),
-                        )?;
-                    }
-                    if info.public && !self.fn_info(close).public {
-                        meter.staged_diagnostic_with_fixit(
-                            staged,
-                            "resource-close-private",
-                            self.fn_info(close).span,
-                            format_args!("`{}` is `pub`, so its `close` has to be too", info.name),
-                            format_args!(
-                                "another module can hold this resource, and needs a way to end it"
-                            ),
-                            Applicability::MaybeIncorrect,
-                        )?;
-                    }
-                    continue;
-                }
-                if candidates.is_empty() {
-                    meter.staged_diagnostic_with_fixit(
-                        staged,
-                        "resource-without-close",
-                        info.span,
-                        format_args!(
-                            "`{}` is a resource, so this module needs a `close`",
-                            info.name
-                        ),
-                        format_args!(
-                            "write `fn close(r: {})`: a `return` or a failing `try` abandons the value to it",
-                            info.name
-                        ),
-                        Applicability::MaybeIncorrect,
-                    )?;
+                    report_close_contract(meter, staged, info, self.fn_info(close))?;
                 } else {
-                    meter.staged_diagnostic_with_fixit(
-                        staged,
-                        "resource-without-close",
-                        info.span,
-                        format_args!("no `close` in this module takes a `{}`", info.name),
-                        format_args!(
-                            "write `fn close(r: {})`: one parameter, by value; a name carries one `close` per resource",
-                            info.name
-                        ),
-                        Applicability::MaybeIncorrect,
-                    )?;
+                    report_missing_close(meter, staged, info, candidates.is_empty())?;
                 }
             }
             meter.poll()?;
@@ -518,6 +441,104 @@ impl World {
             self.structs[index].close = close;
         }
         Ok(())
+    }
+
+    fn named_close<M: Materializer>(
+        &self,
+        meter: &M,
+        candidates: &[FnId],
+        id: StructId,
+    ) -> Result<Option<FnId>, M::Error> {
+        for &fn_id in candidates {
+            meter.work(1)?;
+            let close = self.fn_info(fn_id);
+            if close.params.len() == 1
+                && !close.params[0].inout
+                && !close.params[0].read
+                && matches!(close.params[0].ty, Ty::Struct(owner, _) if owner == id)
+            {
+                return Ok(Some(fn_id));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn settle<M: Producer>(slot: &mut Formula, next: Formula, meter: &M) -> Result<bool, M::Error> {
+    if slot.equal(&next, meter)? {
+        next.prepare_drop(meter)?;
+        return Ok(false);
+    }
+    slot.prepare_drop(meter)?;
+    meter.work(1)?;
+    meter.poll()?;
+    *slot = next;
+    Ok(true)
+}
+
+fn report_close_contract<M: Policy>(
+    meter: &M,
+    staged: &mut M::DiagnosticStaging,
+    info: &StructInfo,
+    close: &FnInfo,
+) -> Result<(), M::Error> {
+    if !close.witnesses.is_empty() {
+        meter.staged_diagnostic(
+            staged,
+            "bounded-close",
+            close.span,
+            format_args!(
+                "this `close` for `{}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound",
+                info.name
+            ),
+        )?;
+    }
+    if info.public && !close.public {
+        meter.staged_diagnostic_with_fixit(
+            staged,
+            "resource-close-private",
+            close.span,
+            format_args!("`{}` is `pub`, so its `close` has to be too", info.name),
+            format_args!("another module can hold this resource, and needs a way to end it"),
+            Applicability::MaybeIncorrect,
+        )?;
+    }
+    Ok(())
+}
+
+fn report_missing_close<M: Policy>(
+    meter: &M,
+    staged: &mut M::DiagnosticStaging,
+    info: &StructInfo,
+    no_candidates: bool,
+) -> Result<(), M::Error> {
+    if no_candidates {
+        meter.staged_diagnostic_with_fixit(
+            staged,
+            "resource-without-close",
+            info.span,
+            format_args!(
+                "`{}` is a resource, so this module needs a `close`",
+                info.name
+            ),
+            format_args!(
+                "write `fn close(r: {})`: a `return` or a failing `try` abandons the value to it",
+                info.name
+            ),
+            Applicability::MaybeIncorrect,
+        )
+    } else {
+        meter.staged_diagnostic_with_fixit(
+            staged,
+            "resource-without-close",
+            info.span,
+            format_args!("no `close` in this module takes a `{}`", info.name),
+            format_args!(
+                "write `fn close(r: {})`: one parameter, by value; a name carries one `close` per resource",
+                info.name
+            ),
+            Applicability::MaybeIncorrect,
+        )
     }
 }
 

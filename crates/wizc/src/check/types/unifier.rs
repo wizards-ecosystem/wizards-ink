@@ -432,29 +432,12 @@ impl Unifier {
         ty: &Ty,
         meter: &M,
     ) -> Result<Ty, M::Error> {
-        let value = walk::rebuild_nominals(
-            ty,
-            meter,
-            |ty| {
-                Ok(match self.shallow_ref_with(ty, meter)? {
-                    Ty::Var(_) => {
-                        meter.nodes(1)?;
-                        Rewrite::materialized_error(meter)?
-                    }
-                    ty => Rewrite::Descend(ty),
-                })
-            },
-            Ok,
-            Ok,
-            |row| {
-                Ok(match self.row_with(row, meter)? {
-                    Row::Var(_) => Row::Forwarded,
-                    row => row,
-                })
-            },
-            Ok,
-        )?;
-        meter.poll()?;
+        let value = self.resolve_rows_with(ty, meter, |row| {
+            Ok(match self.row_with(row, meter)? {
+                Row::Var(_) => Row::Forwarded,
+                row => row,
+            })
+        })?;
         Ok(value.transfer())
     }
 
@@ -467,25 +450,7 @@ impl Unifier {
         ty: &Ty,
         meter: &M,
     ) -> Result<super::PrepaidTy, M::Error> {
-        let value = walk::rebuild_nominals(
-            ty,
-            meter,
-            |ty| {
-                Ok(match self.shallow_ref_with(ty, meter)? {
-                    Ty::Var(_) => {
-                        meter.nodes(1)?;
-                        Rewrite::materialized_error(meter)?
-                    }
-                    ty => Rewrite::Descend(ty),
-                })
-            },
-            Ok,
-            Ok,
-            |row| self.row_with(row, meter),
-            Ok,
-        )?;
-        meter.poll()?;
-        Ok(value)
+        self.resolve_rows_with(ty, meter, |row| self.row_with(row, meter))
     }
 
     pub(super) fn resolve_settled_prepaid_with<M: Producer>(
@@ -493,30 +458,12 @@ impl Unifier {
         ty: &Ty,
         meter: &M,
     ) -> Result<super::PrepaidTy, M::Error> {
-        let value = walk::rebuild_nominals(
-            ty,
-            meter,
-            |ty| {
-                Ok(match self.shallow_ref_with(ty, meter)? {
-                    Ty::Var(_) => {
-                        meter.nodes(1)?;
-                        Rewrite::materialized_error(meter)?
-                    }
-                    ty => Rewrite::Descend(ty),
-                })
-            },
-            Ok,
-            Ok,
-            |row| {
-                Ok(match self.row_with(row, meter)? {
-                    Row::Var(_) => Row::free(),
-                    row => row,
-                })
-            },
-            Ok,
-        )?;
-        meter.poll()?;
-        Ok(value)
+        self.resolve_rows_with(ty, meter, |row| {
+            Ok(match self.row_with(row, meter)? {
+                Row::Var(_) => Row::free(),
+                row => row,
+            })
+        })
     }
 
     pub(super) fn known_with<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Ty, M::Error> {
@@ -588,21 +535,8 @@ impl Unifier {
         ty: &Ty,
         meter: &M,
     ) -> Result<bool, M::Error> {
-        let mut pending = PrepaidWorkspace::new_for(meter)?;
-        let result = (|| {
-            pending.frame(meter, || ty)?;
-            while !pending.is_empty() {
-                meter.work(1)?;
-                let ty = pending.pop(meter)?.expect("a pending resolution type");
-                let ty = self.shallow_ref_with(ty, meter)?;
-                if matches!(ty, Ty::Var(_)) {
-                    return Ok(false);
-                }
-                schedule_read_children(meter, &mut pending, ty)?;
-            }
-            Ok(true)
-        })();
-        pending.finish(meter, result)
+        let reaches_var = self.reaches_with(ty, meter, |ty| matches!(ty, Ty::Var(_)))?;
+        Ok(!reaches_var)
     }
 
     pub(super) fn occurs_with<M: Producer>(
@@ -611,21 +545,11 @@ impl Unifier {
         ty: &Ty,
         meter: &M,
     ) -> Result<bool, M::Error> {
-        let mut pending = PrepaidWorkspace::new_for(meter)?;
-        let result = (|| {
-            pending.frame(meter, || ty)?;
-            while !pending.is_empty() {
-                meter.work(1)?;
-                let ty = pending.pop(meter)?.expect("a pending occurrence type");
-                let ty = self.shallow_ref_with(ty, meter)?;
-                if matches!(ty, Ty::Var(found) if *found == var) {
-                    return Ok(true);
-                }
-                schedule_read_children(meter, &mut pending, ty)?;
-            }
-            Ok(false)
-        })();
-        pending.finish(meter, result)
+        self.reaches_with(
+            ty,
+            meter,
+            |ty| matches!(ty, Ty::Var(found) if *found == var),
+        )
     }
 
     pub(super) fn set_with<M: Producer>(
@@ -797,6 +721,56 @@ impl Unifier {
             self.row_trail.push((var, old));
         }
         Ok(())
+    }
+
+    fn resolve_rows_with<M: Producer>(
+        &self,
+        ty: &Ty,
+        meter: &M,
+        rows: impl FnMut(&Row) -> Result<Row, M::Error>,
+    ) -> Result<super::PrepaidTy, M::Error> {
+        let value = walk::rebuild_nominals(
+            ty,
+            meter,
+            |ty| {
+                Ok(match self.shallow_ref_with(ty, meter)? {
+                    Ty::Var(_) => {
+                        meter.nodes(1)?;
+                        Rewrite::materialized_error(meter)?
+                    }
+                    ty => Rewrite::Descend(ty),
+                })
+            },
+            Ok,
+            Ok,
+            rows,
+            Ok,
+        )?;
+        meter.poll()?;
+        Ok(value)
+    }
+
+    fn reaches_with<M: Producer>(
+        &self,
+        ty: &Ty,
+        meter: &M,
+        wanted: impl Fn(&Ty) -> bool,
+    ) -> Result<bool, M::Error> {
+        let mut pending = PrepaidWorkspace::new_for(meter)?;
+        let result = (|| {
+            pending.frame(meter, || ty)?;
+            while !pending.is_empty() {
+                meter.work(1)?;
+                let ty = pending.pop(meter)?.expect("a pending reachable type");
+                let ty = self.shallow_ref_with(ty, meter)?;
+                if wanted(ty) {
+                    return Ok(true);
+                }
+                schedule_read_children(meter, &mut pending, ty)?;
+            }
+            Ok(false)
+        })();
+        pending.finish(meter, result)
     }
 
     fn publish_prepared_binding(&mut self, var: u32, binding: Option<Ty>) {

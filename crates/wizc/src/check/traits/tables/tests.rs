@@ -844,7 +844,7 @@ fn duplicate_and_owner_lookup_poll_before_returning() {
                 owners
             };
             let budget = PollBudget::new(1, stop);
-            assert_stop(stop, || owners.contains(&module, &Controlled(&budget)));
+            assert_stop(stop, || owners.contains(module, &Controlled(&budget)));
             budget.assert_stopped();
         }
     }

@@ -330,7 +330,7 @@ fn compose_candidate_tiers(budget: &dyn Budget) -> Result<()> {
 fn compose_function_buffer(budget: &dyn Budget) -> Result<()> {
     let mut functions = FunctionBuffer::new_in(budget)?;
     let candidates = (|| {
-        functions.push(budget, &FnId(7))?;
+        functions.push(budget, FnId(7))?;
         let id = *functions.functions().first().expect("a buffered function");
         UfcsCandidates::one_function_in(budget, id)
     })();
@@ -550,7 +550,7 @@ fn candidate_admission_is_exact_and_tier_transfer_adds_no_owner() {
     let tier = StopBudget::new(None);
     let mut tiers = CandidateTiers::new_in(&tier).unwrap();
     let mut candidates = UfcsCandidates::new_in(&tier).unwrap();
-    candidates.function(&tier, &FnId(7), false).unwrap();
+    candidates.function(&tier, FnId(7), false).unwrap();
     tiers.push(&tier, candidates).unwrap();
     assert_eq!(tier.admitted.borrow().as_slice(), &[2, 5, 1]);
     let candidates = tiers.take(&tier, 0).unwrap();

@@ -378,7 +378,7 @@ impl World {
         owned_return_type: Ty,
     ) -> Result<FnInfo, CompilerError> {
         let conformance = self.conformance_info(id);
-        let leading = self.leading_witnesses(
+        let leading = Self::leading_witnesses(
             meter,
             &conformance.witnesses,
             bootstrap::materialize::vector(meter)?,
