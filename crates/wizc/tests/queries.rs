@@ -2176,3 +2176,34 @@ fn generic_names_show_in_patterns_and_scope() {
     assert_eq!(shown("value"), Some("Elem"));
     assert_eq!(shown("bound"), Some("Elem"));
 }
+
+#[test]
+fn a_declaration_is_located_and_named_one_way() {
+    let source =
+        include_str!("fixtures/embedded/programs/queries/a_declaration_is_located_one_way-01.wzi");
+    let session = session(source);
+    let name = nth(source, "Point {", 0);
+    let shown = |at: u32| session.hover("main.wzi", at).unwrap().expect("a hover");
+
+    let called = shown(nth(source, "Point(x: helper())", 0));
+    assert_eq!(called.what, "struct Point");
+    assert_eq!(called.span.expect("a span").span.start, name);
+
+    let function = shown(nth(source, "helper())", 0));
+    assert_eq!(function.what, "fn helper");
+    assert_eq!(
+        function.span.expect("a span").span.start,
+        nth(source, "helper() ->", 0)
+    );
+
+    let symbols = session
+        .symbols("main.wzi", nth(source, "Point(x: helper())", 0))
+        .unwrap();
+    let point = symbols.iter().find(|symbol| symbol.name == "Point");
+    assert_eq!(
+        point
+            .and_then(|symbol| symbol.declared_at.as_ref())
+            .map(|at| at.span.start),
+        Some(name)
+    );
+}

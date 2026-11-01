@@ -496,7 +496,7 @@ impl Projection<'_, '_> {
         let ty = Some(self.show_fn_signature(info)?);
         let callable = Some(self.function_facts(id)?);
         let docs = copy_owned_text(meter, &info.docs)?;
-        let span = self.openable(info.module, info.span)?;
+        let span = self.openable(info.module, info.name_span)?;
         self.hover_value(what, ty, callable, docs, span)
     }
 
@@ -513,7 +513,7 @@ impl Projection<'_, '_> {
         )?);
         retire_ty(meter, &result)?;
         let docs = copy_owned_text(meter, &info.docs)?;
-        let span = self.openable(info.module, info.span)?;
+        let span = self.openable(info.module, info.name_span)?;
         self.hover_value(
             what,
             ty,
@@ -529,7 +529,7 @@ impl Projection<'_, '_> {
         let what = self.variant_heading(id, variant)?;
         let ty = Some(self.show_variant(id, variant, false)?);
         let docs = copy_owned_text(meter, &info.docs)?;
-        let span = self.openable(info.module, info.span)?;
+        let span = self.openable(info.module, info.name_span)?;
         self.hover_value(
             what,
             ty,
@@ -711,7 +711,7 @@ impl Projection<'_, '_> {
             Some(NameRes::StructCtor(id)) => {
                 let info = self.session.checked.world.struct_info(*id);
                 (
-                    copy_owned_text(meter, &info.name)?,
+                    format_owned_text(meter, format_args!("struct {}", info.name))?,
                     Some(self.empty_callable(false, None)?),
                     copy_owned_text(meter, &info.docs)?,
                 )

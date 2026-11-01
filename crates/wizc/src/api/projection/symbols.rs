@@ -138,11 +138,11 @@ impl Projection<'_, '_> {
         let (kind, module, span) = match definition {
             TypeDef::Struct(id) => {
                 let info = world.struct_info(id);
-                (SymbolKind::Struct, info.module, info.span)
+                (SymbolKind::Struct, info.module, info.name_span)
             }
             TypeDef::Enum(id) => {
                 let info = world.enum_info(id);
-                (SymbolKind::Enum, info.module, info.span)
+                (SymbolKind::Enum, info.module, info.name_span)
             }
         };
         let declared_at = self.openable(module, span)?;

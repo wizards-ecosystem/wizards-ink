@@ -1,0 +1,11 @@
+struct Point {
+    x: Int
+}
+
+fn helper() -> Int {
+    1
+}
+
+fn first() -> Point {
+    Point(x: helper())
+}
