@@ -6,6 +6,7 @@ mod derived;
 mod effect_resources;
 mod functions;
 mod imports;
+mod materialize;
 mod overlap;
 mod policy;
 mod receiver;
@@ -49,6 +50,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::span::Span;
 
+use materialize::prepare_ty_drop;
 use resources::ResourceShapes;
 use storage::{MapStorage, ModuleStorage, SetStorage, SiteStorage, WorldStorage};
 
@@ -595,13 +597,7 @@ impl StructInfo {
         meter.work(3)?;
         prepare_texts_drop(&self.generic_names, meter)?;
         prepare_bounds_drop(&self.bounds, meter)?;
-        meter.work(1)?;
-        for (name, ty) in &self.fields {
-            let _ = name;
-            meter.work(2)?;
-            prepare_ty_drop(ty, meter)?;
-        }
-        Ok(())
+        prepare_field_vector_drop(&self.fields, meter)
     }
 }
 
@@ -633,21 +629,12 @@ impl EnumInfo {
     pub fn variant_labels(&self, variant: u32) -> &[String] {
         self.labels.get(variant as usize).map_or(&[], Vec::as_slice)
     }
-}
 
-impl EnumInfo {
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(3)?;
         prepare_texts_drop(&self.generic_names, meter)?;
         prepare_bounds_drop(&self.bounds, meter)?;
-        meter.work(1)?;
-        for (name, payload) in &self.variants {
-            let _ = name;
-            meter.work(3)?;
-            for ty in payload {
-                prepare_ty_drop(ty, meter)?;
-            }
-        }
+        prepare_variant_vector_drop(&self.variants, meter)?;
         for labels in &self.labels {
             prepare_texts_drop(labels, meter)?;
         }
@@ -692,10 +679,7 @@ impl FnInfo {
         for witness in &self.witnesses {
             witness.prepare_drop(meter)?;
         }
-        meter.work(1)?;
-        for param in &self.params {
-            param.prepare_drop(meter)?;
-        }
+        prepare_param_vector_drop(&self.params, meter)?;
         prepare_ty_drop(&self.return_type, meter)?;
         self.declared_effects.prepare_drop(meter)?;
         meter.work(1)?;
@@ -884,12 +868,8 @@ fn prepare_bounds_drop<M: Materializer>(values: &[TraitSet], meter: &M) -> Resul
     Ok(())
 }
 
-fn prepare_ty_drop<M: Materializer>(ty: &Ty, meter: &M) -> Result<(), M::Error> {
-    bootstrap::materialize::prepare_ty_drop(ty, meter)
-}
-
 fn joined_text<M: Producer>(meter: &M, parts: &[&str]) -> Result<String, M::Error> {
-    let mut text = bootstrap::materialize::text(meter, "")?;
+    let mut text = materialize::text(meter, "")?;
     let mut capacity = 0;
     for part in parts {
         meter.work(1)?;
@@ -899,7 +879,7 @@ fn joined_text<M: Producer>(meter: &M, parts: &[&str]) -> Result<String, M::Erro
 }
 
 fn dotted_text<M: Producer>(meter: &M, segments: &[String]) -> Result<String, M::Error> {
-    let mut text = bootstrap::materialize::text(meter, "")?;
+    let mut text = materialize::text(meter, "")?;
     let mut capacity = 0;
     for (index, segment) in segments.iter().enumerate() {
         meter.work(1)?;
@@ -956,11 +936,8 @@ fn prepare_ty_vector_drop<M: Materializer>(values: &[Ty], meter: &M) -> Result<(
     Ok(())
 }
 
-fn copy_ty_for_world<M: bootstrap::materialize::BootstrapProducer>(
-    ty: &Ty,
-    meter: &M,
-) -> Result<Ty, M::Error> {
-    use bootstrap::materialize::{function, leaf, map, nominal, tuple, unary};
+fn copy_ty_for_world<M: materialize::WorldProducer>(ty: &Ty, meter: &M) -> Result<Ty, M::Error> {
+    use materialize::{function, leaf, map, nominal, tuple, unary};
 
     match ty {
         Ty::Int => leaf(meter, || Ty::Int),
@@ -997,11 +974,11 @@ fn copy_ty_for_world<M: bootstrap::materialize::BootstrapProducer>(
     }
 }
 
-fn copy_ty_vector<M: bootstrap::materialize::BootstrapProducer>(
+fn copy_ty_vector<M: materialize::WorldProducer>(
     values: &[Ty],
     meter: &M,
 ) -> Result<Vec<Ty>, M::Error> {
-    let mut output = bootstrap::materialize::vector(meter)?;
+    let mut output = materialize::vector(meter)?;
     meter.grow(&mut output, &mut 0, values.len())?;
     for value in values {
         output.push(copy_ty_for_world(value, meter)?);
@@ -1013,7 +990,7 @@ fn copy_bounds_for_world<M: Producer>(
     values: &[TraitSet],
     meter: &M,
 ) -> Result<Vec<TraitSet>, M::Error> {
-    let mut output = bootstrap::materialize::vector(meter)?;
+    let mut output = materialize::vector(meter)?;
     meter.grow(&mut output, &mut 0, values.len())?;
     for value in values {
         output.push(value.copy_with(meter)?);
@@ -1025,10 +1002,10 @@ fn copy_names_for_world<M: Producer>(
     values: &[String],
     meter: &M,
 ) -> Result<Vec<String>, M::Error> {
-    let mut output = bootstrap::materialize::vector(meter)?;
+    let mut output = materialize::vector(meter)?;
     meter.grow(&mut output, &mut 0, values.len())?;
     for value in values {
-        output.push(bootstrap::materialize::text_record(meter, value)?);
+        output.push(materialize::text_record(meter, value)?);
     }
     Ok(output)
 }

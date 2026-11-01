@@ -3,10 +3,10 @@ macro_rules! sequence {
         sequence![$meter, &mut 0; $($value),*]
     };
     ($meter:expr, $capacity:expr;) => {
-        $crate::check::world::bootstrap::materialize::vector($meter)?
+        $crate::check::world::materialize::vector($meter)?
     };
     ($meter:expr, $capacity:expr; $($value:expr),+ $(,)?) => {{
-        let mut values = $crate::check::world::bootstrap::materialize::vector($meter)?;
+        let mut values = $crate::check::world::materialize::vector($meter)?;
         append_sequence![$meter, &mut values, $capacity; $($value),+];
         values
     }};
@@ -28,7 +28,6 @@ mod builtins;
 mod bytes;
 mod checked;
 mod collections;
-pub(super) mod materialize;
 mod nominals;
 mod numeric;
 mod runtime;
@@ -45,10 +44,10 @@ use crate::compiler_control::materialize::Budget;
 
 use super::builtins::{Builtin, PRELUDE_ENUMS, STD_EFFECTS, STD_MODULES, is_std_builtin};
 use super::functions::FunctionSet;
+use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
-use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World, bootstrap};
-use materialize::{BootstrapProducer, dictionary, record, set, text, vector};
+use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 
 const PRELUDE_BUILTINS: &[&str] = &[
     "print",
@@ -238,7 +237,7 @@ impl World {
         meter: &M,
         module_id: ModuleId,
     ) -> Result<(), M::Error> {
-        let mut published = bootstrap::materialize::vector(meter)?;
+        let mut published = vector(meter)?;
         let mut capacity = 0;
         for (name, def) in &self.module(module_id).values {
             meter.work(1)?;
@@ -247,11 +246,8 @@ impl World {
                 continue;
             }
             meter.grow(&mut published, &mut capacity, 1)?;
-            published.push(bootstrap::materialize::record(meter, || {
-                Ok((
-                    bootstrap::materialize::text(meter, name)?,
-                    set.copy_with(meter)?,
-                ))
+            published.push(record(meter, || {
+                Ok((text(meter, name)?, set.copy_with(meter)?))
             })?);
         }
         self.publish_prelude_entries_with(meter, published)?;
@@ -305,7 +301,7 @@ pub(super) fn module<M: Producer>(
     Ok(info)
 }
 
-fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
+fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
     let mut storage = record(meter, || Ok(WorldStorage::default()))?;

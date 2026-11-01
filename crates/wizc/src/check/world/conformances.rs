@@ -21,11 +21,12 @@ use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
 use super::builtins::STD_MODULES;
+use super::materialize;
 use super::overlap::overlaps_with;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{
-    FnInfo, ParamSig, TypeDef, World, bootstrap, prepare_bounds_drop, prepare_texts_drop,
-    prepare_ty_drop, prepare_ty_vector_drop,
+    FnInfo, ParamSig, TypeDef, World, prepare_bounds_drop, prepare_texts_drop, prepare_ty_drop,
+    prepare_ty_vector_drop,
 };
 
 /// Its own type parameters are `Param(0..generics)`; inside a requirement `Self` is `Param(generics)`.
@@ -715,8 +716,7 @@ impl World {
         let shown = meter.type_text(&conforming, &names)?;
         meter.work(1)?;
         drop(conforming);
-        let mut instance =
-            bootstrap::materialize::text(meter, &self.interface_info(interface).name)?;
+        let mut instance = materialize::text(meter, &self.interface_info(interface).name)?;
         let mut capacity = instance.len() as u64;
         for (index, arg) in info.args.iter().enumerate() {
             meter.work(1)?;
@@ -1028,7 +1028,7 @@ fn unsettled<M: Producer>(meter: &M, ty: Option<&Ty>, args: &[Ty]) -> Result<boo
 }
 
 fn arguments_of<'ty, M: Producer>(meter: &M, ty: &'ty Ty) -> Result<Vec<&'ty Ty>, M::Error> {
-    let mut values = bootstrap::materialize::vector(meter)?;
+    let mut values = materialize::vector(meter)?;
     let mut capacity = 0;
     for child in ty.children() {
         meter.work(1)?;

@@ -4,10 +4,10 @@ use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
 use crate::numeric::{IntKind, Target};
 
-use super::materialize::{BootstrapProducer, leaf, nominal, signature, tuple, unary};
+use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, tuple, unary};
 
 /// `Bytes`: construction, `Byte` access, encoded numbers and checked UTF-8 ([ADR-0134]).
-pub(super) fn append<M: BootstrapProducer>(
+pub(super) fn append<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,

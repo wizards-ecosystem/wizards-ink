@@ -2,9 +2,11 @@ use crate::check::types::{EnumId, Ty};
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
 
-use super::materialize::{BootstrapProducer, leaf, map, nominal, signature, tuple, unary};
+use crate::check::world::materialize::{
+    WorldProducer, leaf, map, nominal, signature, tuple, unary,
+};
 
-pub(super) fn append<M: BootstrapProducer>(
+pub(super) fn append<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,

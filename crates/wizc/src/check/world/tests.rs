@@ -1,3 +1,4 @@
+use super::materialize;
 use super::*;
 
 use std::cell::{Cell, RefCell};
@@ -610,14 +611,14 @@ fn published_functions<M: Producer>(
     meter: &M,
     names: &[&str],
 ) -> Result<Vec<(String, FunctionSet)>, M::Error> {
-    let mut published = bootstrap::materialize::vector(meter)?;
+    let mut published = materialize::vector(meter)?;
     let mut capacity = 0;
     for name in names {
         meter.grow(&mut published, &mut capacity, 1)?;
-        published.push(bootstrap::materialize::record(meter, || {
+        published.push(materialize::record(meter, || {
             let mut set = FunctionSet::new_with(meter)?;
             set.push_with(meter, || FnId(0))?;
-            Ok((bootstrap::materialize::text(meter, name)?, set))
+            Ok((materialize::text(meter, name)?, set))
         })?);
     }
     Ok(published)

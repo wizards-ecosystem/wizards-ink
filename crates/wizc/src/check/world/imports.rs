@@ -10,7 +10,7 @@ use crate::diagnostics::Diagnostic;
 use crate::naming::NameClass;
 use crate::span::Span;
 
-use super::bootstrap::materialize::record;
+use super::materialize::record;
 use super::policy::DeclarationPolicy;
 use super::{InterfaceId, ModuleId, ModuleInfo, RESERVED_TYPE_NAMES, STD_MODULES, TypeDef, World};
 

@@ -10,8 +10,9 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 
+use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
-use super::{FnInfo, STD_MODULES, StructInfo, ValueDef, World, bootstrap};
+use super::{FnInfo, STD_MODULES, StructInfo, ValueDef, World};
 use formula::Formula;
 
 pub(super) struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
@@ -409,7 +410,7 @@ impl World {
         storage: &M::Diagnostics,
     ) -> Result<(), M::Error> {
         let assignments = with_diagnostic_batch(meter, diagnostics, storage, |staged| {
-            let mut assignments = bootstrap::materialize::vector(meter)?;
+            let mut assignments = materialize::vector(meter)?;
             let mut assignment_capacity = 0;
             for (index, info) in self.structs.iter().enumerate() {
                 meter.work(1)?;
@@ -425,7 +426,7 @@ impl World {
                     .map(ValueDef::fns)
                     .unwrap_or_default();
                 let named = self.named_close(meter, candidates, id)?;
-                let assignment = bootstrap::materialize::record(meter, || Ok((index, named)))?;
+                let assignment = materialize::record(meter, || Ok((index, named)))?;
                 meter.grow(&mut assignments, &mut assignment_capacity, 1)?;
                 assignments.push(assignment);
                 if let Some(close) = named {

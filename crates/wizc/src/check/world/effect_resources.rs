@@ -13,9 +13,10 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::Diagnostic;
 
+use super::materialize;
 use super::type_lowering::report_error;
 use super::{DeterminismRequirement, World, builtin_determinism, builtin_effects};
-use super::{STD_MODULES, bootstrap, dotted_text, joined_text};
+use super::{STD_MODULES, dotted_text, joined_text};
 
 struct PrepaidSequence<T> {
     values: Vec<T>,
@@ -147,11 +148,11 @@ impl World {
         let Some(clause) = clause else { return Ok(set) };
         for path in &clause.effects {
             meter.work(1)?;
-            let mut segments = bootstrap::materialize::vector(meter)?;
+            let mut segments = materialize::vector(meter)?;
             let mut capacity = 0;
             meter.grow(&mut segments, &mut capacity, path.segments.len())?;
             for segment in &path.segments {
-                segments.push(bootstrap::materialize::text_record(meter, &segment.text)?);
+                segments.push(materialize::text_record(meter, &segment.text)?);
             }
             let text = dotted_text(meter, &segments)?;
             match self.resolve_effect_with(meter, module_id, &segments)? {

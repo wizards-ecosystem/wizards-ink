@@ -11,7 +11,7 @@ use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 
-use super::materialize::{function, leaf, map, tuple, unary};
+use crate::check::world::materialize::{function, leaf, map, tuple, unary};
 
 struct StopAtPoll {
     control: CompilerControl,

@@ -13,13 +13,14 @@ use crate::check::world::type_lowering::{
     scalar_type, type_arity,
 };
 use crate::check::world::{
-    ParamSig, World, bootstrap, copy_ty_for_world, dotted_text, prepare_bounds_drop,
-    prepare_texts_drop, prepare_ty_drop, prepare_ty_vector_drop,
+    ParamSig, World, copy_ty_for_world, dotted_text, prepare_bounds_drop, prepare_texts_drop,
+    prepare_ty_drop, prepare_ty_vector_drop,
 };
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
+use super::materialize;
 use super::{BoundWitness, Head, equal_tys};
 
 /// A conformance's header as signature lowering reads it, with the implementations its block supplies.
@@ -82,7 +83,7 @@ impl World {
         place: InterfaceBounds,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Vec<BoundWitness>, CompilerError> {
-        let mut witnesses: Vec<BoundWitness> = bootstrap::materialize::vector(meter)?;
+        let mut witnesses: Vec<BoundWitness> = materialize::vector(meter)?;
         let mut capacity = 0;
         for (index, param) in generics.iter().enumerate() {
             meter.work(1)?;
@@ -99,7 +100,7 @@ impl World {
                     drop(args);
                     continue;
                 }
-                let witness = bootstrap::materialize::record(meter, || {
+                let witness = materialize::record(meter, || {
                     Ok(BoundWitness {
                         param: param_index,
                         interface: id,
@@ -139,13 +140,13 @@ impl World {
     ) -> Result<InterfaceUpdate, CompilerError> {
         let info = self.interface_info(id);
         let receiver = info.generics;
-        let mut names = bootstrap::materialize::vector(meter)?;
+        let mut names = materialize::vector(meter)?;
         meter.grow(&mut names, &mut 0, info.generic_names.len() + 1)?;
         for name in &info.generic_names {
-            names.push(bootstrap::materialize::text_record(meter, name)?);
+            names.push(materialize::text_record(meter, name)?);
         }
-        names.push(bootstrap::materialize::text_record(meter, "Self")?);
-        let mut bounds = bootstrap::materialize::vector(meter)?;
+        names.push(materialize::text_record(meter, "Self")?);
+        let mut bounds = materialize::vector(meter)?;
         meter.grow(&mut bounds, &mut 0, info.bounds.len() + 1)?;
         for set in &info.bounds {
             bounds.push(set.copy_with(meter)?);
@@ -158,7 +159,7 @@ impl World {
             bounds: &bounds,
         };
         self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
-        let mut requirements = bootstrap::materialize::vector(meter)?;
+        let mut requirements = materialize::vector(meter)?;
         let mut capacity = 0;
         for registered in &info.requirements {
             meter.work(1)?;
@@ -178,7 +179,7 @@ impl World {
         prepare_texts_drop(&names, meter)?;
         prepare_bounds_drop(&bounds, meter)?;
         drop((names, bounds));
-        bootstrap::materialize::record(meter, || Ok(InterfaceUpdate { id, requirements }))
+        materialize::record(meter, || Ok(InterfaceUpdate { id, requirements }))
     }
 
     /// The conforming type's head, the interface instance, and the bounds a conformance's header declares.
@@ -203,7 +204,7 @@ impl World {
         let found = self.conformed_interface(meter, scope, def, output)?;
         let (interface, args) = match found {
             Some((interface, args)) => (Some(interface), args),
-            None => (None, bootstrap::materialize::vector(meter)?),
+            None => (None, materialize::vector(meter)?),
         };
         let witnesses = self.interface_bounds(
             meter,
@@ -213,7 +214,7 @@ impl World {
             InterfaceBounds::Allowed,
             output,
         )?;
-        let mut implementations = bootstrap::materialize::vector(meter)?;
+        let mut implementations = materialize::vector(meter)?;
         if let Some(interface) = interface {
             let count = self.interface_info(interface).requirements.len();
             meter.grow(&mut implementations, &mut 0, count)?;
@@ -222,7 +223,7 @@ impl World {
                 implementations.push(None);
             }
         }
-        bootstrap::materialize::record(meter, || {
+        materialize::record(meter, || {
             Ok(ConformanceUpdate {
                 id,
                 head,
@@ -318,16 +319,16 @@ impl World {
         values: &[BoundWitness],
         then: Vec<BoundWitness>,
     ) -> Result<Vec<BoundWitness>, CompilerError> {
-        let mut copied = bootstrap::materialize::vector(meter)?;
+        let mut copied = materialize::vector(meter)?;
         meter.grow(&mut copied, &mut 0, meter.add(values.len(), then.len())?)?;
         for value in values {
             meter.work(1)?;
-            let mut args = bootstrap::materialize::vector(meter)?;
+            let mut args = materialize::vector(meter)?;
             meter.grow(&mut args, &mut 0, value.args.len())?;
             for arg in &value.args {
                 args.push(copy_ty_for_world(arg, meter)?);
             }
-            copied.push(bootstrap::materialize::record(meter, || {
+            copied.push(materialize::record(meter, || {
                 Ok(BoundWitness {
                     param: value.param,
                     interface: value.interface,
@@ -417,19 +418,16 @@ impl World {
                 ),
             )?;
             // The refused parameters stay in scope, so the signature that names them draws nothing more.
-            let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
+            let mut names: Vec<String> = materialize::vector(meter)?;
             let count = meter.add(scope.generics.len(), written.generics.len())?;
             meter.grow(&mut names, &mut 0, count)?;
             for name in scope.generics {
-                names.push(bootstrap::materialize::text_record(meter, name)?);
+                names.push(materialize::text_record(meter, name)?);
             }
             for generic in &written.generics {
-                names.push(bootstrap::materialize::text_record(
-                    meter,
-                    &generic.name.text,
-                )?);
+                names.push(materialize::text_record(meter, &generic.name.text)?);
             }
-            let mut bounds: Vec<TraitSet> = bootstrap::materialize::vector(meter)?;
+            let mut bounds: Vec<TraitSet> = materialize::vector(meter)?;
             meter.grow(&mut bounds, &mut 0, count)?;
             for set in scope.bounds {
                 bounds.push(set.copy_with(meter)?);
@@ -495,10 +493,10 @@ impl World {
                     if scalar_type(&only.text).is_some()
                         && !scope.generics.contains(&only.text));
                 let forwarded = if named_scalar { 0 } else { generics };
-                let mut args = bootstrap::materialize::vector(meter)?;
+                let mut args = materialize::vector(meter)?;
                 meter.grow(&mut args, &mut 0, forwarded as usize)?;
                 for index in 0..forwarded {
-                    args.push(bootstrap::materialize::leaf(meter, || Ty::Param(index))?);
+                    args.push(materialize::leaf(meter, || Ty::Param(index))?);
                 }
                 let ty = self.lower_path_type_with(
                     meter,
@@ -664,10 +662,10 @@ impl World {
         site: BoundSite,
         diagnostics: &mut TransferredVec<Diagnostic>,
     ) -> Result<(), CompilerError> {
-        let mut written = bootstrap::materialize::vector(meter)?;
+        let mut written = materialize::vector(meter)?;
         meter.grow(&mut written, &mut 0, segments.len())?;
         for segment in segments {
-            written.push(bootstrap::materialize::text_record(meter, &segment.text)?);
+            written.push(materialize::text_record(meter, &segment.text)?);
         }
         let path = dotted_text(meter, &written)?;
         prepare_texts_drop(&written, meter)?;
@@ -739,7 +737,7 @@ impl World {
         span: Span,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Option<Vec<Ty>>, CompilerError> {
-        let mut args = bootstrap::materialize::vector(meter)?;
+        let mut args = materialize::vector(meter)?;
         let mut capacity = 0;
         for arg in written {
             meter.work(1)?;
@@ -787,7 +785,7 @@ impl World {
         written: &ast::Requirement,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<RequirementSignature, CompilerError> {
-        let mut params = bootstrap::materialize::vector(meter)?;
+        let mut params = materialize::vector(meter)?;
         let mut capacity = 0;
         for param in &written.params {
             meter.work(1)?;
@@ -806,7 +804,7 @@ impl World {
             let pattern = scope.module.pat(param.pattern);
             let label = param_label(meter, pattern)?;
             let lent = matches!(ty, Ty::Fn(..));
-            let value = bootstrap::materialize::record(meter, || {
+            let value = materialize::record(meter, || {
                 Ok(ParamSig {
                     label,
                     pattern: param.pattern,
@@ -849,7 +847,7 @@ impl World {
             output.diagnostics,
         )?;
         let effect_params = forwarded_effect_params(meter, &params)?;
-        bootstrap::materialize::record(meter, || {
+        materialize::record(meter, || {
             Ok(RequirementSignature {
                 params,
                 return_type,

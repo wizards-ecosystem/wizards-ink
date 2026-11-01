@@ -11,6 +11,7 @@ use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::Diagnostic;
 
 use super::conformances::{ConformanceUpdate, InterfaceBounds, InterfaceUpdate};
+use super::materialize;
 use super::policy::with_diagnostic_batch;
 use super::storage::MapStorage;
 use super::type_lowering::{
@@ -19,9 +20,8 @@ use super::type_lowering::{
 };
 use super::{
     BoundWitness, ConformanceId, ParamSig, Row, SignatureTypeCheck, TypeDef, ValueDef, World,
-    bootstrap, declarations, prepare_bounds_drop, prepare_field_vector_drop,
-    prepare_param_vector_drop, prepare_texts_drop, prepare_ty_drop, prepare_ty_vector_drop,
-    prepare_variant_vector_drop,
+    declarations, prepare_bounds_drop, prepare_field_vector_drop, prepare_param_vector_drop,
+    prepare_texts_drop, prepare_ty_drop, prepare_ty_vector_drop, prepare_variant_vector_drop,
 };
 
 type BareVariantMap = HashMap<String, Vec<(EnumId, u32)>>;
@@ -191,22 +191,22 @@ impl World {
         module: &ast::Module,
         diagnostics: &mut TransferredVec<Diagnostic>,
     ) -> Result<SignaturePlan, CompilerError> {
-        let mut checks = bootstrap::materialize::vector(meter)?;
+        let mut checks = materialize::vector(meter)?;
         let mut check_capacity = 0;
         let mut drafts = SignatureDrafts {
-            bare_variants: bootstrap::materialize::vector(meter)?,
+            bare_variants: materialize::vector(meter)?,
             bare_capacity: 0,
-            structs: bootstrap::materialize::vector(meter)?,
+            structs: materialize::vector(meter)?,
             structs_capacity: 0,
-            enums: bootstrap::materialize::vector(meter)?,
+            enums: materialize::vector(meter)?,
             enums_capacity: 0,
-            interfaces: bootstrap::materialize::vector(meter)?,
+            interfaces: materialize::vector(meter)?,
             interfaces_capacity: 0,
-            conformances: bootstrap::materialize::vector(meter)?,
+            conformances: materialize::vector(meter)?,
             conformances_capacity: 0,
-            functions: bootstrap::materialize::vector(meter)?,
+            functions: materialize::vector(meter)?,
             functions_capacity: 0,
-            consts: bootstrap::materialize::vector(meter)?,
+            consts: materialize::vector(meter)?,
             consts_capacity: 0,
         };
         let mut output = TypeLoweringOutput {
@@ -257,7 +257,7 @@ impl World {
         let (variants, variant_storage) = prepare_bare_variants(meter, bare_variants)?;
         self.prepare_replaced_signatures_drop(meter, module_id, &drafts)?;
         meter.poll()?;
-        bootstrap::materialize::record(meter, || {
+        materialize::record(meter, || {
             Ok(SignaturePlan {
                 structs: drafts.structs,
                 enums: drafts.enums,
@@ -359,7 +359,7 @@ impl World {
             bounds: &info.bounds,
         };
         self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
-        let mut fields = bootstrap::materialize::vector(meter)?;
+        let mut fields = materialize::vector(meter)?;
         let mut capacity = 0;
         for field in &def.fields {
             meter.work(1)?;
@@ -374,13 +374,13 @@ impl World {
                 continue;
             }
             let ty = self.lower_signature_type(meter, scope, field.ty, output)?;
-            let value = bootstrap::materialize::record(meter, || {
-                Ok((bootstrap::materialize::text(meter, &field.name.text)?, ty))
+            let value = materialize::record(meter, || {
+                Ok((materialize::text(meter, &field.name.text)?, ty))
             })?;
             meter.grow(&mut fields, &mut capacity, 1)?;
             fields.push(value);
         }
-        let update = bootstrap::materialize::record(meter, || Ok((id, fields)))?;
+        let update = materialize::record(meter, || Ok((id, fields)))?;
         meter.grow(&mut drafts.structs, &mut drafts.structs_capacity, 1)?;
         drafts.structs.push(update);
         Ok(())
@@ -415,9 +415,9 @@ impl World {
             bounds: &info.bounds,
         };
         self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
-        let mut variants = bootstrap::materialize::vector(meter)?;
+        let mut variants = materialize::vector(meter)?;
         let mut capacity = 0;
-        let mut labels: Vec<Vec<String>> = bootstrap::materialize::vector(meter)?;
+        let mut labels: Vec<Vec<String>> = materialize::vector(meter)?;
         let mut labels_capacity = 0;
         let labeled = def
             .variants
@@ -438,7 +438,7 @@ impl World {
                 )?;
                 continue;
             }
-            let mut payload = bootstrap::materialize::vector(meter)?;
+            let mut payload = materialize::vector(meter)?;
             let mut payload_capacity = 0;
             for ty in &variant.payload {
                 let ty = self.lower_signature_type(meter, scope, *ty, output)?;
@@ -454,17 +454,14 @@ impl World {
                 labels.push(names);
             }
             let index = meter.index(variants.len())?;
-            let value = bootstrap::materialize::record(meter, || {
-                Ok((
-                    bootstrap::materialize::text(meter, &variant.name.text)?,
-                    payload,
-                ))
+            let value = materialize::record(meter, || {
+                Ok((materialize::text(meter, &variant.name.text)?, payload))
             })?;
             meter.grow(&mut variants, &mut capacity, 1)?;
             variants.push(value);
-            let bare = bootstrap::materialize::record(meter, || {
+            let bare = materialize::record(meter, || {
                 Ok(BareVariantEntry {
-                    name: bootstrap::materialize::text(meter, &variant.name.text)?,
+                    name: materialize::text(meter, &variant.name.text)?,
                     id,
                     index,
                 })
@@ -472,7 +469,7 @@ impl World {
             meter.grow(&mut drafts.bare_variants, &mut drafts.bare_capacity, 1)?;
             drafts.bare_variants.push(bare);
         }
-        let update = bootstrap::materialize::record(meter, || {
+        let update = materialize::record(meter, || {
             Ok(EnumSignatureUpdate {
                 id,
                 variants,
@@ -557,7 +554,7 @@ impl World {
         let declared_effects =
             self.resolve_uses_with(meter, module_id, def.uses.as_ref(), output.diagnostics)?;
         let effect_params = forwarded_effect_params(meter, &params)?;
-        let update = bootstrap::materialize::record(meter, || {
+        let update = materialize::record(meter, || {
             Ok(FunctionSignatureUpdate {
                 id,
                 witnesses,
@@ -607,7 +604,7 @@ impl World {
             )?),
             None => None,
         };
-        let update = bootstrap::materialize::record(meter, || Ok((id, annotation)))?;
+        let update = materialize::record(meter, || Ok((id, annotation)))?;
         meter.grow(&mut drafts.consts, &mut drafts.consts_capacity, 1)?;
         drafts.consts.push(update);
         Ok(())
@@ -722,14 +719,14 @@ impl World {
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Vec<ParamSig>, CompilerError> {
         let nonescaping = crate::check::escape::nonescaping_params_in(meter.0, scope.module, def)?;
-        let mut params = bootstrap::materialize::vector(meter)?;
+        let mut params = materialize::vector(meter)?;
         let mut param_capacity = 0;
         for (index, param) in def.params.iter().enumerate() {
             meter.work(1)?;
             let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
             let pattern = scope.module.pat(param.pattern);
             let label = param_label(meter, pattern)?;
-            let value = bootstrap::materialize::record(meter, || {
+            let value = materialize::record(meter, || {
                 Ok(ParamSig {
                     label,
                     pattern: param.pattern,
@@ -757,10 +754,7 @@ pub(super) fn param_label(
         ast::PatKind::Path {
             segments,
             args: None,
-        } if segments.len() == 1 => Ok(Some(bootstrap::materialize::text(
-            meter,
-            &segments[0].text,
-        )?)),
+        } if segments.len() == 1 => Ok(Some(materialize::text(meter, &segments[0].text)?)),
         _ => Ok(None),
     }
 }
@@ -769,13 +763,13 @@ pub(super) fn forwarded_effect_params(
     meter: &Controlled<'_>,
     params: &[ParamSig],
 ) -> Result<Vec<u32>, CompilerError> {
-    let mut effect_params = bootstrap::materialize::vector(meter)?;
+    let mut effect_params = materialize::vector(meter)?;
     let mut effect_capacity = 0;
     for (index, param) in params.iter().enumerate() {
         if !matches!(param.ty, Ty::Fn(_, _, Row::Forwarded)) {
             continue;
         }
-        let value = bootstrap::materialize::record(meter, || meter.index(index))?;
+        let value = materialize::record(meter, || meter.index(index))?;
         meter.grow(&mut effect_params, &mut effect_capacity, 1)?;
         effect_params.push(value);
     }
@@ -835,7 +829,7 @@ fn prepare_bare_variants<M: Producer>(
             .then_with(|| left.id.0.cmp(&right.id.0))
             .then_with(|| left.index.cmp(&right.index))
     });
-    let mut output = bootstrap::materialize::dictionary(meter)?;
+    let mut output = materialize::dictionary(meter)?;
     let mut storage = MapStorage::default();
     let mut start = 0;
     while start < entries.len() {
@@ -843,12 +837,10 @@ fn prepare_bare_variants<M: Producer>(
         while end < entries.len() && entries[end].name == entries[start].name {
             end += 1;
         }
-        let mut values = bootstrap::materialize::vector(meter)?;
+        let mut values = materialize::vector(meter)?;
         meter.grow(&mut values, &mut 0, end - start)?;
         for entry in &entries[start..end] {
-            values.push(bootstrap::materialize::record(meter, || {
-                Ok((entry.id, entry.index))
-            })?);
+            values.push(materialize::record(meter, || Ok((entry.id, entry.index)))?);
         }
         storage.insert(meter, &mut output, &entries[start].name, || Ok(values))?;
         start = end;
@@ -879,7 +871,7 @@ fn variant_labels(
     variant: &ast::Variant,
     diagnostics: &mut TransferredVec<Diagnostic>,
 ) -> Result<Vec<String>, CompilerError> {
-    let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
+    let mut names: Vec<String> = materialize::vector(meter)?;
     let mut names_capacity = 0;
     for label in &variant.labels {
         meter.work(1)?;
@@ -893,7 +885,7 @@ fn variant_labels(
             )?;
             continue;
         }
-        let name = bootstrap::materialize::text(meter, &label.text)?;
+        let name = materialize::text(meter, &label.text)?;
         meter.grow(&mut names, &mut names_capacity, 1)?;
         names.push(name);
     }

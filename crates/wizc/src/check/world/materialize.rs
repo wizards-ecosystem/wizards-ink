@@ -5,11 +5,11 @@ use crate::check::types::{Row, Ty};
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
 
-pub(in crate::check::world) trait BootstrapProducer: Producer {
+pub(in crate::check::world) trait WorldProducer: Producer {
     fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error>;
 }
 
-impl BootstrapProducer for Controlled<'_> {
+impl WorldProducer for Controlled<'_> {
     fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error> {
         self.prepay_retirement(1)?;
         self.slot()?;
@@ -18,7 +18,7 @@ impl BootstrapProducer for Controlled<'_> {
     }
 }
 
-impl BootstrapProducer for Ordinary {
+impl WorldProducer for Ordinary {
     fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error> {
         self.prepay_retirement(1)?;
         self.slot()?;
@@ -74,7 +74,7 @@ pub(in crate::check::world) fn leaf<M: Producer>(
     record(meter, || Ok(make()))
 }
 
-pub(in crate::check::world) fn unary<M: BootstrapProducer>(
+pub(in crate::check::world) fn unary<M: WorldProducer>(
     meter: &M,
     child: Ty,
     make: impl FnOnce(Box<Ty>) -> Ty,
@@ -82,7 +82,7 @@ pub(in crate::check::world) fn unary<M: BootstrapProducer>(
     record(meter, || Ok(make(meter.box_ty(child)?)))
 }
 
-pub(in crate::check::world) fn map<M: BootstrapProducer>(
+pub(in crate::check::world) fn map<M: WorldProducer>(
     meter: &M,
     key: Ty,
     value: Ty,
@@ -93,7 +93,7 @@ pub(in crate::check::world) fn map<M: BootstrapProducer>(
     })
 }
 
-pub(in crate::check::world) fn function<M: BootstrapProducer>(
+pub(in crate::check::world) fn function<M: WorldProducer>(
     meter: &M,
     params: Vec<Ty>,
     return_type: Ty,
@@ -125,7 +125,7 @@ pub(in crate::check::world) fn nominal<M: Producer, Id>(
     record(meter, || Ok(make(id, children)))
 }
 
-pub(super) fn signature<M: Producer>(
+pub(in crate::check::world) fn signature<M: Producer>(
     meter: &M,
     name: &'static str,
     generics: u32,

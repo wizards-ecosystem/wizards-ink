@@ -4,10 +4,10 @@ use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
 use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 
-use super::materialize::{BootstrapProducer, leaf, nominal, signature, vector};
+use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, vector};
 
 /// The fixed-width and raw IEEE surface: one signature per domain, so the argument selects the overload ([ADR-0134]).
-pub(super) fn append<M: BootstrapProducer>(
+pub(super) fn append<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
@@ -18,7 +18,7 @@ pub(super) fn append<M: BootstrapProducer>(
     meter.poll()
 }
 
-fn conversions<M: BootstrapProducer>(
+fn conversions<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
@@ -52,7 +52,7 @@ fn conversions<M: BootstrapProducer>(
     Ok(())
 }
 
-fn integer_operations<M: BootstrapProducer>(
+fn integer_operations<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
@@ -129,7 +129,7 @@ fn integer_operations<M: BootstrapProducer>(
     Ok(())
 }
 
-fn raw_float_bits<M: BootstrapProducer>(
+fn raw_float_bits<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
@@ -158,7 +158,7 @@ fn raw_float_bits<M: BootstrapProducer>(
     Ok(())
 }
 
-fn unchecked_conversion<M: BootstrapProducer>(
+fn unchecked_conversion<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
@@ -171,7 +171,7 @@ fn unchecked_conversion<M: BootstrapProducer>(
     push(meter, output, capacity, sig)
 }
 
-fn checked_conversion<M: BootstrapProducer>(
+fn checked_conversion<M: WorldProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,

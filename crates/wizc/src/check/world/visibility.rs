@@ -7,10 +7,9 @@ use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 
+use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
-use super::{
-    EnumInfo, FnInfo, STD_MODULES, StructInfo, TypeDef, ValueDef, World, bootstrap, joined_text,
-};
+use super::{EnumInfo, FnInfo, STD_MODULES, StructInfo, TypeDef, ValueDef, World, joined_text};
 
 impl World {
     /// An ordinary opaque type publicly promises `Copy`, so that promise is checked where the representation is known.
@@ -120,9 +119,9 @@ impl World {
         module_id: ModuleId,
         ty: &Ty,
     ) -> Result<Vec<String>, M::Error> {
-        let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
+        let mut names: Vec<String> = materialize::vector(meter)?;
         let mut names_capacity = 0;
-        let mut pending = bootstrap::materialize::vector(meter)?;
+        let mut pending = materialize::vector(meter)?;
         let mut pending_capacity = 0;
         meter.grow(&mut pending, &mut pending_capacity, 1)?;
         pending.push(ty);
@@ -153,7 +152,7 @@ impl World {
                     }
                 }
                 if !present {
-                    let name = bootstrap::materialize::text_record(meter, name)?;
+                    let name = materialize::text_record(meter, name)?;
                     meter.grow(&mut names, &mut names_capacity, 1)?;
                     names.push(name);
                 }
@@ -350,13 +349,13 @@ fn generic_nominal_type<M: Producer, Id: Copy>(
     id: Id,
     make: impl FnOnce(Id, Vec<Ty>) -> Ty,
 ) -> Result<Ty, M::Error> {
-    let mut args = bootstrap::materialize::vector(meter)?;
+    let mut args = materialize::vector(meter)?;
     let mut capacity = 0;
     meter.grow(&mut args, &mut capacity, generics as usize)?;
     for index in 0..generics {
-        args.push(bootstrap::materialize::leaf(meter, || Ty::Param(index))?);
+        args.push(materialize::leaf(meter, || Ty::Param(index))?);
     }
-    bootstrap::materialize::nominal(meter, id, args, make)
+    materialize::nominal(meter, id, args, make)
 }
 
 fn report_opaque_copy_contract<M: DeclarationPolicy>(

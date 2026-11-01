@@ -13,8 +13,9 @@ use crate::span::Span;
 use super::conformances::{
     BoundScope, BoundWitness, ConformanceInfo, Entailment, Head, RequirementInfo,
 };
+use super::materialize;
 use super::{
-    FnInfo, ParamSig, TypeDef, World, bootstrap, copy_ty_for_world, declarations, prepare_ty_drop,
+    FnInfo, ParamSig, TypeDef, World, copy_ty_for_world, declarations, prepare_ty_drop,
     prepare_ty_vector_drop,
 };
 
@@ -197,31 +198,31 @@ impl World {
         json: InterfaceId,
     ) -> Result<ConformanceInfo, CompilerError> {
         let (generic_names, bounds, declaration) = self.declaration_of(candidate.head);
-        let mut names = bootstrap::materialize::vector(meter)?;
+        let mut names = materialize::vector(meter)?;
         meter.grow(&mut names, &mut 0, generic_names.len())?;
         for name in generic_names {
-            names.push(bootstrap::materialize::text_record(meter, name)?);
+            names.push(materialize::text_record(meter, name)?);
         }
         let bounds = declarations::resolve_bounds_after_with(meter, candidate.ast, bounds, &[])?;
-        let mut witnesses = bootstrap::materialize::vector(meter)?;
+        let mut witnesses = materialize::vector(meter)?;
         meter.grow(&mut witnesses, &mut 0, names.len())?;
         for param in 0..names.len() {
-            witnesses.push(bootstrap::materialize::record(meter, || {
+            witnesses.push(materialize::record(meter, || {
                 Ok(BoundWitness {
                     param: meter.index(param)?,
                     interface: json,
-                    args: bootstrap::materialize::vector(meter)?,
+                    args: materialize::vector(meter)?,
                 })
             })?);
         }
-        let mut implementations = bootstrap::materialize::vector(meter)?;
+        let mut implementations = materialize::vector(meter)?;
         let count = self.interface_info(json).requirements.len();
         meter.grow(&mut implementations, &mut 0, count)?;
         for _ in 0..count {
             meter.work(1)?;
             implementations.push(None);
         }
-        bootstrap::materialize::record(meter, || {
+        materialize::record(meter, || {
             Ok(ConformanceInfo {
                 module: candidate.module,
                 item: meter.index(candidate.item)?,
@@ -232,7 +233,7 @@ impl World {
                 witnesses,
                 head: Some(candidate.head),
                 interface: Some(json),
-                args: bootstrap::materialize::vector(meter)?,
+                args: materialize::vector(meter)?,
                 implementations,
                 derived: true,
             })
@@ -290,7 +291,7 @@ impl World {
         json: InterfaceId,
     ) -> Result<(), CompilerError> {
         let conformance = self.conformance_info(id);
-        let mut substitution = bootstrap::materialize::vector(meter)?;
+        let mut substitution = materialize::vector(meter)?;
         meter.grow(&mut substitution, &mut 0, 1)?;
         substitution.push(
             candidate
@@ -378,23 +379,20 @@ impl World {
         owned_return_type: Ty,
     ) -> Result<FnInfo, CompilerError> {
         let conformance = self.conformance_info(id);
-        let leading = Self::leading_witnesses(
-            meter,
-            &conformance.witnesses,
-            bootstrap::materialize::vector(meter)?,
-        )?;
-        let mut names = bootstrap::materialize::vector(meter)?;
+        let leading =
+            Self::leading_witnesses(meter, &conformance.witnesses, materialize::vector(meter)?)?;
+        let mut names = materialize::vector(meter)?;
         meter.grow(&mut names, &mut 0, conformance.generic_names.len())?;
         for name in &conformance.generic_names {
-            names.push(bootstrap::materialize::text_record(meter, name)?);
+            names.push(materialize::text_record(meter, name)?);
         }
-        bootstrap::materialize::record(meter, || {
+        materialize::record(meter, || {
             Ok(FnInfo {
                 module: candidate.module,
                 site: def.site,
-                name: bootstrap::materialize::text(meter, &def.name.text)?,
+                name: materialize::text(meter, &def.name.text)?,
                 name_span: conformance.span,
-                docs: bootstrap::materialize::text(meter, "")?,
+                docs: materialize::text(meter, "")?,
                 generics: conformance.generics,
                 generic_names: names,
                 bounds: declarations::resolve_bounds_after_with(
@@ -410,7 +408,7 @@ impl World {
                 declared_effects: EffectSet::new_with(meter)?,
                 uses_span: None,
                 sig_end: conformance.span.end,
-                effect_params: bootstrap::materialize::vector(meter)?,
+                effect_params: materialize::vector(meter)?,
                 body: def.body,
                 public: false,
                 span: conformance.span,
@@ -426,7 +424,7 @@ fn codec_signature(
     conformance: &ConformanceInfo,
     substitution: &[Ty],
 ) -> Result<(Vec<ParamSig>, Ty), CompilerError> {
-    let mut params = bootstrap::materialize::vector(meter)?;
+    let mut params = materialize::vector(meter)?;
     meter.grow(&mut params, &mut 0, written.params.len())?;
     for (wanted, param) in written.params.iter().zip(&def.params) {
         let ty = wanted.ty.instantiate_with(substitution, meter)?;
@@ -434,10 +432,10 @@ fn codec_signature(
         prepare_ty_drop(&ty, meter)?;
         drop(ty);
         let label = match &wanted.label {
-            Some(label) => Some(bootstrap::materialize::text(meter, label)?),
+            Some(label) => Some(materialize::text(meter, label)?),
             None => None,
         };
-        params.push(bootstrap::materialize::record(meter, || {
+        params.push(materialize::record(meter, || {
             Ok(ParamSig {
                 label,
                 pattern: param.pattern,

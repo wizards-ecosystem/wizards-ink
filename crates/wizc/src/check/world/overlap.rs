@@ -8,8 +8,9 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 
+use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
-use super::{FnInfo, World, bootstrap, joined_text};
+use super::{FnInfo, World, joined_text};
 
 type Scoped<'ty> = (bool, &'ty Ty);
 type Bindings<'scoped> = HashMap<(bool, u32), Scoped<'scoped>>;
@@ -113,7 +114,7 @@ impl World {
         b: &FnInfo,
     ) -> Result<String, M::Error> {
         let (Some(x), Some(y)) = (a.params.first(), b.params.first()) else {
-            return bootstrap::materialize::text(
+            return materialize::text(
                 meter,
                 "this one: a name carries several functions only when a first parameter tells them apart",
             );

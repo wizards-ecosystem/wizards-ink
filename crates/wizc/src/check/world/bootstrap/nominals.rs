@@ -4,9 +4,9 @@ use crate::check::world::storage::WorldStorage;
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::span::Span;
 
-use super::materialize::{BootstrapProducer, leaf, record, text, text_record, unary};
+use crate::check::world::materialize::{WorldProducer, leaf, record, text, text_record, unary};
 
-pub(super) fn nominals<M: BootstrapProducer>(
+pub(super) fn nominals<M: WorldProducer>(
     meter: &M,
     storage: &mut WorldStorage,
 ) -> Result<(Vec<StructInfo>, Vec<EnumInfo>), M::Error> {

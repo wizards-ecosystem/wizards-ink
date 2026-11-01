@@ -13,11 +13,11 @@ use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
 use super::bootstrap;
-use super::bootstrap::materialize::{record, set, text, text_record, tuple, vector};
 use super::builtins::RESERVED_TYPE_NAMES;
 use super::conformances::{ConformanceInfo, InterfaceInfo, RequirementInfo};
 use super::declarations::{key_of_with, resolve_bounds_after_with, resolve_bounds_with};
 use super::functions::FunctionSet;
+use super::materialize::{record, set, text, text_record, tuple, vector};
 use super::policy::DeclarationPolicy;
 use super::storage::SiteStorage;
 use super::{

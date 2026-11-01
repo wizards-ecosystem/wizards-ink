@@ -12,9 +12,9 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
-use super::bootstrap;
-use super::bootstrap::materialize::{function, leaf, nominal, tuple, vector};
 use super::conformances::{BoundWitness, InterfaceBounds};
+use super::materialize;
+use super::materialize::{function, leaf, nominal, tuple, vector};
 use super::{
     RejectedSignature, SignatureTypeCheck, TypeDef, World, copy_bounds_for_world,
     copy_names_for_world, copy_ty_for_world, declarations, prepare_ty_vector_drop, with_display_in,
@@ -342,7 +342,7 @@ impl World {
                 generics: &names,
                 bounds: &bounds,
             };
-            let mut checks = bootstrap::materialize::vector(&meter)?;
+            let mut checks = materialize::vector(&meter)?;
             let mut check_capacity = 0;
             let mut output = TypeLoweringOutput {
                 diagnostics: &mut diagnostics,
@@ -358,7 +358,7 @@ impl World {
                 &function.generics,
                 &mut output,
             )?;
-            let mut params = bootstrap::materialize::vector(&meter)?;
+            let mut params = materialize::vector(&meter)?;
             let mut param_capacity = 0;
             for param in &function.params {
                 meter.work(1)?;
@@ -567,7 +567,7 @@ impl World {
         generics: &[ast::GenericParam],
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Vec<BoundWitness>, CompilerError> {
-        let mut witnesses = bootstrap::materialize::vector(meter)?;
+        let mut witnesses = materialize::vector(meter)?;
         let mut witness_capacity = 0;
         for witness in leading {
             meter.work(1)?;
@@ -693,12 +693,12 @@ impl World {
                 )?;
             }
             prepare_ty_vector_drop(&args, meter)?;
-            return bootstrap::materialize::leaf(meter, || Ty::Param(index as u32));
+            return materialize::leaf(meter, || Ty::Param(index as u32));
         }
         if let Some(ty) = scalar_type(name) {
             type_arity(meter, args.len(), 0, name, span, output.diagnostics)?;
             prepare_ty_vector_drop(&args, meter)?;
-            return bootstrap::materialize::leaf(meter, || ty);
+            return materialize::leaf(meter, || ty);
         }
         match name {
             "Range" | "Caps" | "Utf8Error" => {
@@ -960,7 +960,7 @@ impl World {
             "Channel" => Ty::Chan,
             _ => unreachable!("a container type name"),
         };
-        bootstrap::materialize::unary(meter, value, make)
+        materialize::unary(meter, value, make)
     }
 
     fn lower_map_type(
@@ -990,7 +990,7 @@ impl World {
                 position: HashablePosition::MapKey,
             },
         )?;
-        bootstrap::materialize::map(meter, key, value)
+        materialize::map(meter, key, value)
     }
 
     fn lower_standard_enum(
@@ -1118,8 +1118,8 @@ impl World {
             return invalid_type(meter, args);
         }
         match def {
-            TypeDef::Struct(id) => bootstrap::materialize::nominal(meter, id, args, Ty::Struct),
-            TypeDef::Enum(id) => bootstrap::materialize::nominal(meter, id, args, Ty::Enum),
+            TypeDef::Struct(id) => materialize::nominal(meter, id, args, Ty::Struct),
+            TypeDef::Enum(id) => materialize::nominal(meter, id, args, Ty::Enum),
         }
     }
 }
@@ -1184,13 +1184,13 @@ fn push_bound_check(
         owner,
         span,
     } = requirement;
-    let check = bootstrap::materialize::record(meter, || {
+    let check = materialize::record(meter, || {
         Ok(SignatureTypeCheck::Bound {
             arg: copy_ty_for_world(arg, meter)?,
             wanted,
             outer: copy_bounds_for_world(scope.bounds, meter)?,
             names: copy_names_for_world(scope.generics, meter)?,
-            owner: bootstrap::materialize::text(meter, owner)?,
+            owner: materialize::text(meter, owner)?,
             span,
         })
     })?;
@@ -1211,7 +1211,7 @@ fn push_hashable_check(
         position,
         ..
     } = requirement;
-    let check = bootstrap::materialize::record(meter, || {
+    let check = materialize::record(meter, || {
         let ty = copy_ty_for_world(ty, meter)?;
         let bounds = copy_bounds_for_world(bounds, meter)?;
         let names = copy_names_for_world(names, meter)?;
@@ -1238,11 +1238,11 @@ fn rejected_generic_names(
     leading_names: &[String],
     generics: &[ast::GenericParam],
 ) -> Result<Vec<String>, CompilerError> {
-    let mut names = bootstrap::materialize::vector(meter)?;
+    let mut names = materialize::vector(meter)?;
     let mut name_capacity = 0;
     for name in leading_names {
         meter.work(1)?;
-        let name = bootstrap::materialize::text_record(meter, name)?;
+        let name = materialize::text_record(meter, name)?;
         meter.grow(&mut names, &mut name_capacity, 1)?;
         names.push(name);
     }
@@ -1254,7 +1254,7 @@ fn rejected_generic_names(
                 name.clear();
             }
         }
-        let name = bootstrap::materialize::text_record(meter, &generic.name.text)?;
+        let name = materialize::text_record(meter, &generic.name.text)?;
         meter.grow(&mut names, &mut name_capacity, 1)?;
         names.push(name);
     }
@@ -1271,7 +1271,7 @@ fn one_type<M: Producer>(meter: &M, value: Ty) -> Result<Vec<Ty>, M::Error> {
 fn invalid_type(meter: &Controlled<'_>, args: Vec<Ty>) -> Result<Ty, CompilerError> {
     prepare_ty_vector_drop(&args, meter)?;
     drop(args);
-    bootstrap::materialize::leaf(meter, || Ty::Error)
+    materialize::leaf(meter, || Ty::Error)
 }
 
 fn push_signature_check(
