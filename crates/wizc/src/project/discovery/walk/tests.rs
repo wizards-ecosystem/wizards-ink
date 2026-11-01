@@ -442,3 +442,25 @@ fn an_ill_formed_directory_name_fails_only_at_its_first_source() {
     assert_eq!(load.code, "invalid-module-path");
     assert_eq!(holding.try_publish(), Err(error.clone()));
 }
+
+#[test]
+fn a_path_that_cannot_be_inspected_stops_the_request() {
+    let fixture = Fixture::new("uninspectable");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let error =
+        crate::project::path_is_directory_with_request(&request, &fixture.path.join("missing"))
+            .unwrap_err();
+    let CompilerError::Load(load) = &error else {
+        panic!("a missing path is a load error: {error:?}")
+    };
+    assert_eq!(load.code, "cannot-read");
+    assert_eq!(request.poll(), Err(error.clone()));
+    assert_eq!(request.try_publish(), Err(error));
+
+    let directory = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        crate::project::path_is_directory_with_request(&directory, &fixture.path),
+        Ok(true)
+    );
+    directory.try_publish().unwrap();
+}
