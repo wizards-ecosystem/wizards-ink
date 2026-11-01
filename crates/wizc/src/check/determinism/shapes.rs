@@ -319,6 +319,29 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
+    fn project_recursive(
+        &mut self,
+        step: ProjectStep<'budget>,
+        purpose: Purpose,
+        value: &mut ValueBuild,
+    ) -> Result<(), CompilerError> {
+        let path = forward_path(self.budget, self.workspace, step.reverse_path)?;
+        match purpose {
+            Purpose::External(_) => {
+                let may_hold = {
+                    let ty = self.workspace.type_ref(step.ty);
+                    may_hold(self.budget, self.workspace, ty)?
+                };
+                if may_hold {
+                    self.workspace
+                        .value_push_unknown_path(self.budget, value, path)?;
+                }
+                Ok(())
+            }
+            Purpose::Cleanup => self.push_imprecise_cleanup(step.ty, path),
+        }
+    }
+
     fn push_imprecise_cleanup(
         &mut self,
         ty: TypeRef<'budget>,
@@ -356,29 +379,6 @@ impl<'budget> Checker<'budget, '_> {
             }
         }
         self.budget.poll()
-    }
-
-    fn project_recursive(
-        &mut self,
-        step: ProjectStep<'budget>,
-        purpose: Purpose,
-        value: &mut ValueBuild,
-    ) -> Result<(), CompilerError> {
-        let path = forward_path(self.budget, self.workspace, step.reverse_path)?;
-        match purpose {
-            Purpose::External(_) => {
-                let may_hold = {
-                    let ty = self.workspace.type_ref(step.ty);
-                    may_hold(self.budget, self.workspace, ty)?
-                };
-                if may_hold {
-                    self.workspace
-                        .value_push_unknown_path(self.budget, value, path)?;
-                }
-                Ok(())
-            }
-            Purpose::Cleanup => self.push_imprecise_cleanup(step.ty, path),
-        }
     }
 }
 
@@ -554,6 +554,19 @@ fn formula_for<'roots>(
     }
 }
 
+fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
+    match (ty, child) {
+        (
+            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner),
+            Child::Inner,
+        ) => Some(inner),
+        (Ty::Map(key, _), Child::MapKey) => Some(key),
+        (Ty::Map(_, value), Child::MapValue) => Some(value),
+        (Ty::Tuple(parts), Child::Part(index)) => parts.get(index),
+        _ => None,
+    }
+}
+
 fn formula_type_step<'roots>(
     budget: &dyn Budget,
     workspace: &Workspace<'_>,
@@ -565,7 +578,7 @@ fn formula_type_step<'roots>(
         Ty::Chan(_) | Ty::Var(_) | Ty::Error => return Ok(true),
         Ty::Param(index) => push_param(budget, params, *index)?,
         Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner) => {
-            pending.push(budget, inner)?
+            pending.push(budget, inner)?;
         }
         Ty::Map(key, value) => {
             pending.push(budget, value)?;
@@ -598,6 +611,27 @@ fn formula_type_step<'roots>(
     Ok(false)
 }
 
+fn canonicalize_params(budget: &dyn Budget, params: &mut Vec<u32>) -> Result<(), CompilerError> {
+    let count = u64::try_from(params.len()).map_err(|_| budget.overflow_error())?;
+    budget.sort(count, 4)?;
+    budget.poll()?;
+    params.sort_unstable();
+    budget.work(count)?;
+    budget.poll()?;
+    params.dedup();
+    Ok(())
+}
+
+fn push_param(
+    budget: &dyn Budget,
+    params: &mut TransferredVec<u32>,
+    param: u32,
+) -> Result<(), CompilerError> {
+    params.try_push_with(budget, || {
+        retire::prepare_transfer::<u32>(budget)?.create(|| param)
+    })
+}
+
 fn push_nominal_args<'roots>(
     budget: &dyn Budget,
     workspace: &Workspace<'_>,
@@ -617,29 +651,6 @@ fn push_nominal_args<'roots>(
     Ok(always)
 }
 
-fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
-    match (ty, child) {
-        (
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner),
-            Child::Inner,
-        ) => Some(inner),
-        (Ty::Map(key, _), Child::MapKey) => Some(key),
-        (Ty::Map(_, value), Child::MapValue) => Some(value),
-        (Ty::Tuple(parts), Child::Part(index)) => parts.get(index),
-        _ => None,
-    }
-}
-
-fn push_param(
-    budget: &dyn Budget,
-    params: &mut TransferredVec<u32>,
-    param: u32,
-) -> Result<(), CompilerError> {
-    params.try_push_with(budget, || {
-        retire::prepare_transfer::<u32>(budget)?.create(|| param)
-    })
-}
-
 fn shape_id(
     budget: &dyn Budget,
     workspace: &Workspace<'_>,
@@ -652,15 +663,4 @@ fn shape_id(
     value
         .copied()
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-}
-
-fn canonicalize_params(budget: &dyn Budget, params: &mut Vec<u32>) -> Result<(), CompilerError> {
-    let count = u64::try_from(params.len()).map_err(|_| budget.overflow_error())?;
-    budget.sort(count, 4)?;
-    budget.poll()?;
-    params.sort_unstable();
-    budget.work(count)?;
-    budget.poll()?;
-    params.dedup();
-    Ok(())
 }

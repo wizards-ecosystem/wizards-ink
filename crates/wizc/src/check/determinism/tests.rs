@@ -238,7 +238,7 @@ pub(super) fn local_updates(
     let mut updates = LocalUpdates::new(budget)?;
     let result = (|| {
         for &(slot, value, born) in entries {
-            updates.push(budget, slot, value, born)?;
+            updates.push_update(budget, slot, value, born)?;
         }
         Ok(())
     })();

@@ -275,7 +275,7 @@ impl<'budget> Checker<'budget, '_> {
     }
 
     fn actuals_alias(&self, actuals: ValueListId) -> Result<bool, CompilerError> {
-        let count = self.workspace.value_list_len(actuals);
+        let count = actuals.len();
         for left_index in 0..count {
             self.budget.work(1)?;
             let left = self

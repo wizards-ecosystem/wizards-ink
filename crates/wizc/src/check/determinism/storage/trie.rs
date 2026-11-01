@@ -339,7 +339,7 @@ impl<T: Copy> Plan<T> {
         let index = self.branches.len();
         for child in [zero, one] {
             if matches!(child.source, ChildSource::PlannedBranch)
-                && !child.index.is_some_and(|child| child < index)
+                && child.index.is_none_or(|child| child >= index)
             {
                 return Err(budget.stop_error(CompilerError::Invalidated));
             }
@@ -993,20 +993,6 @@ impl<T: Copy> Retirement for Trie<T> {
     }
 }
 
-fn branches_and_leaves_retirement(
-    budget: &dyn Budget,
-    branches: usize,
-    leaves: usize,
-) -> Result<u64, CompilerError> {
-    budget.work(4)?;
-    let entries = branches
-        .checked_add(leaves)
-        .ok_or_else(|| budget.overflow_error())?;
-    let entries = u64::try_from(entries).map_err(|_| budget.overflow_error())?;
-    budget.work(entries)?;
-    retire::add(budget, 4, entries)
-}
-
 fn partition_by_bit<T: Copy>(
     budget: &dyn Budget,
     updates: &[(u32, T)],
@@ -1048,6 +1034,20 @@ fn hand_root_to_parent(
         }
     }
     Ok(true)
+}
+
+fn branches_and_leaves_retirement(
+    budget: &dyn Budget,
+    branches: usize,
+    leaves: usize,
+) -> Result<u64, CompilerError> {
+    budget.work(4)?;
+    let entries = branches
+        .checked_add(leaves)
+        .ok_or_else(|| budget.overflow_error())?;
+    let entries = u64::try_from(entries).map_err(|_| budget.overflow_error())?;
+    budget.work(entries)?;
+    retire::add(budget, 4, entries)
 }
 
 fn key_bit(key: u32, depth: usize) -> bool {

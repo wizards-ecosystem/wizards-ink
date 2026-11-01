@@ -2,7 +2,7 @@ use crate::ast::{ExprId, ExprKind};
 use crate::compiler_control::CompilerError;
 
 use super::driver::{Frame, MapState, Traversal};
-use super::storage::{IndexKey, MapListId, Projection, TypeRef, ValueId};
+use super::storage::{IndexKey, MapListId, Projection, TypeRef, ValueId, index_keys_overlap};
 use super::{Checker, Site};
 
 impl<'budget> Checker<'budget, '_> {
@@ -144,10 +144,7 @@ impl<'budget> Checker<'budget, '_> {
             let Some((later_key, _, _, next)) = self.workspace.map_entry(later) else {
                 return Err(self.budget.stop_error(CompilerError::Invalidated));
             };
-            if self
-                .workspace
-                .index_keys_overlap(self.budget, key, later_key)?
-            {
+            if index_keys_overlap(self.budget, key, later_key)? {
                 displaced = true;
                 break;
             }

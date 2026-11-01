@@ -139,65 +139,6 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.poll()
     }
 
-    fn send_settled(
-        &self,
-        facts: ScopeFacts,
-        index: usize,
-        channel: ChannelId,
-    ) -> Result<bool, CompilerError> {
-        for other in 0..facts.retirements.len {
-            self.budget.work(1)?;
-            let settles = match self.workspace.retirement_fact(facts, other) {
-                RetirementFact::Drained(drained) => {
-                    self.workspace.channel_cmp(self.budget, drained, channel)? == Ordering::Equal
-                }
-                RetirementFact::Sent {
-                    channel: earlier, ..
-                } => {
-                    other < index
-                        && self.workspace.channel_cmp(self.budget, earlier, channel)?
-                            == Ordering::Equal
-                }
-            };
-            if settles {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    fn report_unsettled_send(
-        &mut self,
-        facts: ScopeFacts,
-        channel: ChannelId,
-        close: FnId,
-        operation: Site,
-    ) -> Result<(), CompilerError> {
-        let Some(param) = self.world.fn_info(close).params.first() else {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
-        };
-        let channel_name = self.channel_name(channel);
-        let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
-            retire::diagnostic(
-                self.budget,
-                Severity::Error,
-                "nondeterministic-scope",
-                facts.scope.span(),
-                format_args!(
-                    "a `{payload}` left in {channel_name} is closed by whichever task drops \
-                     the channel last"
-                ),
-            )
-        })?;
-        let diagnostic = self.add_label(
-            diagnostic,
-            facts.module,
-            operation,
-            format_args!("sent here: drain the channel before the scope ends"),
-        )?;
-        self.push_diagnostic(facts.module, diagnostic)
-    }
-
     fn received_channel(
         &self,
         module: ModuleId,
@@ -329,6 +270,65 @@ impl<'budget> Checker<'budget, '_> {
             Ok(false)
         })();
         blocks.finish(self.budget, result)
+    }
+
+    fn send_settled(
+        &self,
+        facts: ScopeFacts,
+        index: usize,
+        channel: ChannelId,
+    ) -> Result<bool, CompilerError> {
+        for other in 0..facts.retirements.len {
+            self.budget.work(1)?;
+            let settles = match self.workspace.retirement_fact(facts, other) {
+                RetirementFact::Drained(drained) => {
+                    self.workspace.channel_cmp(self.budget, drained, channel)? == Ordering::Equal
+                }
+                RetirementFact::Sent {
+                    channel: earlier, ..
+                } => {
+                    other < index
+                        && self.workspace.channel_cmp(self.budget, earlier, channel)?
+                            == Ordering::Equal
+                }
+            };
+            if settles {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn report_unsettled_send(
+        &mut self,
+        facts: ScopeFacts,
+        channel: ChannelId,
+        close: FnId,
+        operation: Site,
+    ) -> Result<(), CompilerError> {
+        let Some(param) = self.world.fn_info(close).params.first() else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let channel_name = self.channel_name(channel);
+        let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
+            retire::diagnostic(
+                self.budget,
+                Severity::Error,
+                "nondeterministic-scope",
+                facts.scope.span(),
+                format_args!(
+                    "a `{payload}` left in {channel_name} is closed by whichever task drops \
+                     the channel last"
+                ),
+            )
+        })?;
+        let diagnostic = self.add_label(
+            diagnostic,
+            facts.module,
+            operation,
+            format_args!("sent here: drain the channel before the scope ends"),
+        )?;
+        self.push_diagnostic(facts.module, diagnostic)
     }
 
     fn is_loop_of(&self, module: ModuleId, statement: &ast::Stmt, target: ExprId) -> bool {

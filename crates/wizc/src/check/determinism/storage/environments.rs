@@ -8,32 +8,6 @@ use super::{
 };
 
 impl Workspace<'_> {
-    pub(in crate::check::determinism) fn begin_captures(
-        &self,
-        budget: &dyn Budget,
-    ) -> Result<BindingBatch, CompilerError> {
-        BindingBatch::new(budget)
-    }
-
-    pub(in crate::check::determinism) fn push_capture(
-        &self,
-        budget: &dyn Budget,
-        captures: &mut BindingBatch,
-        value: ValueId,
-        callable: CallableValueId,
-    ) -> Result<(), CompilerError> {
-        let key = u32::try_from(captures.values.len()).map_err(|_| budget.overflow_error())?;
-        captures.push(
-            budget,
-            key,
-            Binding {
-                value,
-                callable,
-                born: None,
-            },
-        )
-    }
-
     pub(super) fn finish_capture_build(
         &mut self,
         budget: &dyn Budget,
@@ -77,13 +51,13 @@ impl Workspace<'_> {
             Err(error) => return captures.finish(budget, Err(error)),
         };
         let captures = self.finish_capture_build(budget, captures)?;
-        Ok(self.publish_env(
+        Ok(Some(self.publish_env(
             prepared,
             EnvRecord {
                 locals: TrieRoot::EMPTY,
                 captures,
             },
-        ))
+        )))
     }
 
     pub(in crate::check::determinism) fn env_from_captures(
@@ -97,13 +71,13 @@ impl Workspace<'_> {
             return Ok(None);
         }
         let prepared = self.prepare_env(budget)?;
-        Ok(self.publish_env(
+        Ok(Some(self.publish_env(
             prepared,
             EnvRecord {
                 locals: TrieRoot::EMPTY,
                 captures,
             },
-        ))
+        )))
     }
 
     pub(in crate::check::determinism) fn env_local(
@@ -205,12 +179,14 @@ impl Workspace<'_> {
                 let previous = self.bindings.get(budget, record.locals, update.slot)?;
                 batch.push(
                     budget,
-                    update.slot,
-                    Binding {
-                        value: update.value,
-                        callable: previous.and_then(|binding| binding.callable),
-                        born: Some(update.born),
-                    },
+                    (
+                        update.slot,
+                        Binding {
+                            value: update.value,
+                            callable: previous.and_then(|binding| binding.callable),
+                            born: Some(update.born),
+                        },
+                    ),
                 )?;
             }
             Ok(())
@@ -479,7 +455,7 @@ impl Workspace<'_> {
         match inserted {
             Ok([locals, captures]) => {
                 drop(build);
-                Ok(self.publish_env(
+                Ok(Some(self.publish_env(
                     prepared,
                     EnvRecord {
                         locals,
@@ -488,7 +464,7 @@ impl Workspace<'_> {
                             len: capture_len,
                         },
                     },
-                ))
+                )))
             }
             Err(error) => build.finish(budget, Err(error)),
         }
@@ -506,26 +482,12 @@ impl Workspace<'_> {
         })
     }
 
-    fn binding_covered(
-        &self,
-        budget: &dyn Budget,
-        wide_root: TrieRoot<Binding>,
-        key: u32,
-        binding: Binding,
-    ) -> Result<bool, CompilerError> {
-        let Some(held) = self.bindings.get(budget, wide_root, key)? else {
-            return Ok(true);
-        };
-        Ok(self.value_covers(budget, held.value, binding.value)?
-            && self.callable_covers(budget, held.callable, binding.callable)?)
-    }
-
-    fn publish_env(&mut self, prepared: PreparedEnv, record: EnvRecord) -> EnvId {
+    fn publish_env(&mut self, prepared: PreparedEnv, record: EnvRecord) -> usize {
         let record = prepared.permit.create(|| record).into_inner();
         debug_assert_eq!(self.envs.values.len(), prepared.index);
         self.envs.capacity = prepared.capacity;
         self.envs.values.push(record);
-        Some(prepared.index)
+        prepared.index
     }
 
     fn env_local_binding(
@@ -588,13 +550,13 @@ impl Workspace<'_> {
         match inserted {
             Ok([locals]) => {
                 drop(batch);
-                Ok(self.publish_env(
+                Ok(Some(self.publish_env(
                     prepared,
                     EnvRecord {
                         locals,
                         captures: record.captures,
                     },
-                ))
+                )))
             }
             Err(error) => batch.finish(budget, Err(error)),
         }
@@ -617,13 +579,13 @@ impl Workspace<'_> {
         }
         let prepared = self.prepare_env(budget)?;
         let locals = self.bindings.insert(budget, record.locals, slot, binding)?;
-        Ok(self.publish_env(
+        Ok(Some(self.publish_env(
             prepared,
             EnvRecord {
                 locals,
                 captures: record.captures,
             },
-        ))
+        )))
     }
 
     fn rebuild_env_capture(
@@ -654,7 +616,7 @@ impl Workspace<'_> {
         let root = self
             .bindings
             .insert(budget, record.captures.root, index, binding)?;
-        Ok(self.publish_env(
+        Ok(Some(self.publish_env(
             prepared,
             EnvRecord {
                 locals: record.locals,
@@ -663,7 +625,21 @@ impl Workspace<'_> {
                     len: record.captures.len,
                 },
             },
-        ))
+        )))
+    }
+
+    fn binding_covered(
+        &self,
+        budget: &dyn Budget,
+        wide_root: TrieRoot<Binding>,
+        key: u32,
+        binding: Binding,
+    ) -> Result<bool, CompilerError> {
+        let Some(held) = self.bindings.get(budget, wide_root, key)? else {
+            return Ok(true);
+        };
+        Ok(self.value_covers(budget, held.value, binding.value)?
+            && self.callable_covers(budget, held.callable, binding.callable)?)
     }
 
     fn collect_env_merge(

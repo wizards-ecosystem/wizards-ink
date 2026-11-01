@@ -23,17 +23,13 @@ impl<'paths> Workspace<'paths> {
         Ok(ValueListId { root, len })
     }
 
-    pub(in crate::check::determinism) fn value_list_len(&self, list: ValueListId) -> usize {
-        list.len as usize
-    }
-
     pub(in crate::check::determinism) fn value_list_get(
         &self,
         budget: &dyn Budget,
         list: ValueListId,
         index: usize,
     ) -> Result<Option<ValueId>, CompilerError> {
-        let len = self.value_list_len(list);
+        let len = list.len();
         if index >= len {
             budget.work(1)?;
             budget.poll()?;
@@ -54,7 +50,7 @@ impl<'paths> Workspace<'paths> {
         kind: AggregateKind,
     ) -> Result<ValueId, CompilerError> {
         let mut aggregate = self.begin_value();
-        for index in 0..self.value_list_len(list) {
+        for index in 0..list.len() {
             let value = self
                 .value_list_get(budget, list, index)?
                 .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;

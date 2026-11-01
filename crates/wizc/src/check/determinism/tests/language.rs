@@ -157,10 +157,8 @@ fn deep_types_and_callable_captures_use_the_ordinary_stack() {
                 .callable_single(&budget, CallableTarget::Named(FnId(0)))
                 .unwrap();
             for depth in 0..4_096 {
-                let mut captures = workspace.begin_captures(&budget).unwrap();
-                workspace
-                    .push_capture(&budget, &mut captures, None, callable)
-                    .unwrap();
+                let mut captures = BindingBatch::new(&budget).unwrap();
+                captures.push_capture(&budget, None, callable).unwrap();
                 callable = workspace
                     .callable_closure(&budget, module, ExprId(depth), captures)
                     .unwrap();

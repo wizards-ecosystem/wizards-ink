@@ -50,9 +50,9 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
         let named = workspace.callable_single(budget, CallableTarget::Named(FnId(0)))?;
         let builtin = workspace.callable_single(budget, CallableTarget::Builtin(BuiltinId(0)))?;
         let callable = workspace.callable_merge(budget, named, builtin)?;
-        let mut captures = workspace.begin_captures(budget)?;
-        workspace.push_capture(budget, &mut captures, merged, callable)?;
-        workspace.push_capture(budget, &mut captures, unknown, named)?;
+        let mut captures = BindingBatch::new(budget)?;
+        captures.push_capture(budget, merged, callable)?;
+        captures.push_capture(budget, unknown, named)?;
         let env = workspace.env_from_capture_build(budget, captures)?;
         let left = workspace.env_bind_local(budget, env, 7, merged, 1)?;
         let right = workspace.env_bind_local(budget, env, 7, unknown, 2)?;

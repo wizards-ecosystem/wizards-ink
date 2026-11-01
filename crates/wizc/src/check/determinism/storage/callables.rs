@@ -38,7 +38,7 @@ impl Workspace<'_> {
         target: CallableTarget,
     ) -> Result<CallableValueId, CompilerError> {
         let prepared = self.prepare_single_callable(budget)?;
-        Ok(self.publish_single_callable(prepared, target))
+        Ok(Some(self.publish_single_callable(prepared, target)))
     }
 
     pub(in crate::check::determinism) fn callable_closure(
@@ -53,14 +53,14 @@ impl Workspace<'_> {
             Err(error) => return captures.finish(budget, Err(error)),
         };
         let captures = self.finish_capture_build(budget, captures)?;
-        Ok(self.publish_single_callable(
+        Ok(Some(self.publish_single_callable(
             prepared,
             CallableTarget::Closure {
                 module,
                 expr,
                 captures,
             },
-        ))
+        )))
     }
 
     pub(in crate::check::determinism) fn callable_merge(
@@ -93,10 +93,10 @@ impl Workspace<'_> {
                 }
             }
             candidates.sort_by(budget, |left, right| {
-                self.callable_target_cmp(budget, left, right)
+                callable_target_cmp(budget, left, right)
             })?;
             candidates.dedup_by(budget, |left, right| {
-                Ok(self.callable_target_cmp(budget, left, right)? == Ordering::Equal)
+                Ok(callable_target_cmp(budget, left, right)? == Ordering::Equal)
             })
         })();
         if let Err(error) = built {
@@ -163,7 +163,7 @@ impl Workspace<'_> {
             let mut found = false;
             for held in 0..wide.targets.len {
                 let held = self.callable_targets.values[wide.targets.start + held];
-                if self.callable_target_cmp(budget, held, target)? == Ordering::Equal {
+                if callable_target_cmp(budget, held, target)? == Ordering::Equal {
                     found = true;
                     break;
                 }
@@ -197,7 +197,7 @@ impl Workspace<'_> {
         &mut self,
         prepared: PreparedCallable,
         target: CallableTarget,
-    ) -> CallableValueId {
+    ) -> usize {
         let record = CallableRecord {
             targets: Segment {
                 start: prepared.target_index,
@@ -212,50 +212,7 @@ impl Workspace<'_> {
         self.callables.capacity = prepared.callable_capacity;
         self.callable_targets.values.push(target);
         self.callables.values.push(record);
-        Some(prepared.callable_index)
-    }
-
-    fn callable_target_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: CallableTarget,
-        right: CallableTarget,
-    ) -> Result<Ordering, CompilerError> {
-        budget.work(1)?;
-        match (left, right) {
-            (CallableTarget::Named(left), CallableTarget::Named(right)) => {
-                budget.work(1)?;
-                Ok(left.0.cmp(&right.0))
-            }
-            (CallableTarget::Named(_), _) => Ok(Ordering::Less),
-            (_, CallableTarget::Named(_)) => Ok(Ordering::Greater),
-            (CallableTarget::Builtin(left), CallableTarget::Builtin(right)) => {
-                budget.work(1)?;
-                Ok(left.0.cmp(&right.0))
-            }
-            (CallableTarget::Builtin(_), CallableTarget::Closure { .. }) => Ok(Ordering::Less),
-            (CallableTarget::Closure { .. }, CallableTarget::Builtin(_)) => Ok(Ordering::Greater),
-            (
-                CallableTarget::Closure {
-                    module: left_module,
-                    expr: left_expr,
-                    captures: left_captures,
-                },
-                CallableTarget::Closure {
-                    module: right_module,
-                    expr: right_expr,
-                    captures: right_captures,
-                },
-            ) => {
-                budget.work(4)?;
-                Ok(left_module
-                    .0
-                    .cmp(&right_module.0)
-                    .then(left_expr.0.cmp(&right_expr.0))
-                    .then(left_captures.len.cmp(&right_captures.len))
-                    .then(left_captures.root.identity_cmp(right_captures.root)))
-            }
-        }
+        prepared.callable_index
     }
 
     fn callable_candidates_match(
@@ -275,7 +232,7 @@ impl Workspace<'_> {
                 .get(index)
                 .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
             let existing = self.callable_targets.values[record.targets.start + index];
-            if self.callable_target_cmp(budget, candidate, existing)? != Ordering::Equal {
+            if callable_target_cmp(budget, candidate, existing)? != Ordering::Equal {
                 return Ok(false);
             }
         }
@@ -334,6 +291,48 @@ impl Workspace<'_> {
             })
             .into_inner();
         Ok(Some(callable_index))
+    }
+}
+
+fn callable_target_cmp(
+    budget: &dyn Budget,
+    left: CallableTarget,
+    right: CallableTarget,
+) -> Result<Ordering, CompilerError> {
+    budget.work(1)?;
+    match (left, right) {
+        (CallableTarget::Named(left), CallableTarget::Named(right)) => {
+            budget.work(1)?;
+            Ok(left.0.cmp(&right.0))
+        }
+        (CallableTarget::Named(_), _)
+        | (CallableTarget::Builtin(_), CallableTarget::Closure { .. }) => Ok(Ordering::Less),
+        (_, CallableTarget::Named(_))
+        | (CallableTarget::Closure { .. }, CallableTarget::Builtin(_)) => Ok(Ordering::Greater),
+        (CallableTarget::Builtin(left), CallableTarget::Builtin(right)) => {
+            budget.work(1)?;
+            Ok(left.0.cmp(&right.0))
+        }
+        (
+            CallableTarget::Closure {
+                module: left_module,
+                expr: left_expr,
+                captures: left_captures,
+            },
+            CallableTarget::Closure {
+                module: right_module,
+                expr: right_expr,
+                captures: right_captures,
+            },
+        ) => {
+            budget.work(4)?;
+            Ok(left_module
+                .0
+                .cmp(&right_module.0)
+                .then(left_expr.0.cmp(&right_expr.0))
+                .then(left_captures.len.cmp(&right_captures.len))
+                .then(left_captures.root.identity_cmp(right_captures.root)))
+        }
     }
 }
 

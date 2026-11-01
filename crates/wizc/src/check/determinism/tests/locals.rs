@@ -16,8 +16,8 @@ fn local_update_case(budget: &dyn Budget) -> Result<LocalUpdateCase, CompilerErr
         let first = workspace.value_created(budget, Site::new(module, Span::new(1, 2)), None)?;
         let second = workspace.value_created(budget, Site::new(module, Span::new(2, 3)), None)?;
         let callable = workspace.callable_single(budget, CallableTarget::Named(FnId(0)))?;
-        let mut captures = workspace.begin_captures(budget)?;
-        workspace.push_capture(budget, &mut captures, first, callable)?;
+        let mut captures = BindingBatch::new(budget)?;
+        captures.push_capture(budget, first, callable)?;
         let env = workspace.env_from_capture_build(budget, captures)?;
         let env = workspace.env_bind_local(budget, env, 2, first, 1)?;
         let env = workspace.env_set_local_callable(budget, env, 2, callable)?;

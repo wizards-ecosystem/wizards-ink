@@ -259,7 +259,7 @@ fn value_lists_preserve_order_nested_options_and_visible_length() {
         .unwrap();
     let three = workspace.value_list_push(&budget, two, Some(3)).unwrap();
 
-    assert_eq!(workspace.value_list_len(empty), 0);
+    assert_eq!(empty.len(), 0);
     assert_eq!(workspace.value_list_get(&budget, empty, 0), Ok(None));
     assert_eq!(
         workspace.value_list_get(&budget, stored_none, 0),

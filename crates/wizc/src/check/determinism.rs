@@ -37,6 +37,7 @@ use reach::{deterministic_reach, function_definition};
 use storage::{
     BindingBatch, CallableTarget, CallableValueId, ContextId, EnvId, FnStackId, IndexKey,
     Projection, ReturnStackId, Segment, SiteStackId, TypeStackId, ValueId, ValueListId, Workspace,
+    text_cmp,
 };
 
 /// Walks of one loop body before its channel facts are widened to unknown.
@@ -387,7 +388,7 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<Projection<'budget>, CompilerError> {
         for (index, (candidate, _)) in self.world.enum_info(enum_id).variants.iter().enumerate() {
             self.budget.work(1)?;
-            if self.workspace.text_cmp(self.budget, candidate, name)? == Ordering::Equal {
+            if text_cmp(self.budget, candidate, name)? == Ordering::Equal {
                 let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
                 self.budget.poll()?;
                 return Ok(Projection::Variant(index));
@@ -458,7 +459,7 @@ impl<'budget> Checker<'budget, '_> {
         closure: ExprId,
         parent: EnvId,
     ) -> Result<BindingBatch, CompilerError> {
-        let mut captures = self.workspace.begin_captures(self.budget)?;
+        let mut captures = BindingBatch::new(self.budget)?;
         let built = (|| {
             self.budget.lookup(4)?;
             if let Some(info) = self.tables(module).closures.get(&closure) {
@@ -473,8 +474,7 @@ impl<'budget> Checker<'budget, '_> {
                             .env_capture_parts(self.budget, parent, *index)?
                             .unwrap_or((None, None)),
                     };
-                    self.workspace
-                        .push_capture(self.budget, &mut captures, value, callable)?;
+                    captures.push_capture(self.budget, value, callable)?;
                 }
             }
             Ok(())

@@ -8,6 +8,8 @@ mod stacks;
 mod trie;
 mod values;
 
+pub(super) use paths::{index_keys_overlap, text_cmp};
+
 use crate::ast::ExprId;
 use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
@@ -35,6 +37,10 @@ pub(super) type TypeStackId = Option<usize>;
 pub(super) type NominalStackId = Option<usize>;
 pub(super) type MapListId = Option<usize>;
 
+pub(super) type LocalUpdates = Stack<LocalUpdate>;
+
+pub(super) type BindingBatch = Stack<(u32, Binding)>;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct ValueListEntry(ValueId);
 
@@ -49,6 +55,10 @@ impl ValueListId {
         root: TrieRoot::EMPTY,
         len: 0,
     };
+
+    pub(super) const fn len(self) -> usize {
+        self.len as usize
+    }
 }
 
 impl Default for ValueListId {
@@ -246,107 +256,11 @@ impl<T: Copy> retire::Retirement for Stack<T> {
 }
 
 #[derive(Clone, Copy)]
-struct LocalUpdate {
+pub(super) struct LocalUpdate {
     slot: u32,
     value: ValueId,
     born: u64,
     order: u64,
-}
-
-pub(super) struct LocalUpdates {
-    values: Vec<LocalUpdate>,
-    capacity: u64,
-}
-
-impl LocalUpdates {
-    pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(1)?;
-        retire::admit(budget, 2, || Self {
-            values: Vec::new(),
-            capacity: 0,
-        })
-    }
-
-    pub(super) fn push(
-        &mut self,
-        budget: &dyn Budget,
-        slot: u32,
-        value: ValueId,
-        born: u64,
-    ) -> Result<(), CompilerError> {
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let order = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
-        materialize::reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
-        budget.nodes(1)?;
-        let update = retire::admit(budget, 1, || LocalUpdate {
-            slot,
-            value,
-            born,
-            order,
-        })?;
-        self.values.push(update);
-        Ok(())
-    }
-
-    pub(super) fn canonicalize(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        let count = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
-        budget.sort(count, 12)?;
-        budget.poll()?;
-        self.values
-            .sort_unstable_by_key(|update| (update.slot, update.order));
-
-        let mut retained = 0usize;
-        for index in 0..self.values.len() {
-            budget.work(1)?;
-            if index == 0 || self.values[index - 1].slot != self.values[index].slot {
-                retained += 1;
-            }
-        }
-        let removed = self
-            .values
-            .len()
-            .checked_sub(retained)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        budget.work(u64::try_from(removed).map_err(|_| budget.overflow_error())?)?;
-        budget.work(count)?;
-        budget.poll()?;
-        let mut output = 0usize;
-        for index in 0..self.values.len() {
-            let update = self.values[index];
-            if output != 0 && self.values[output - 1].slot == update.slot {
-                self.values[output - 1] = update;
-            } else {
-                self.values[output] = update;
-                output += 1;
-            }
-        }
-        debug_assert_eq!(output, retained);
-        self.values.truncate(retained);
-        Ok(())
-    }
-
-    pub(super) fn finish<R: Copy>(
-        self,
-        budget: &dyn Budget,
-        result: Result<R, CompilerError>,
-    ) -> Result<R, CompilerError> {
-        retire::finish(budget, self, result)
-    }
-}
-
-impl retire::Retirement for LocalUpdates {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(2)?;
-        let entries = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
-        budget.work(entries)?;
-        entries
-            .checked_add(2)
-            .ok_or_else(|| budget.overflow_error())
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -432,7 +346,7 @@ struct CallableRecord {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Binding {
+pub(super) struct Binding {
     value: ValueId,
     callable: CallableValueId,
     born: Option<u64>,
@@ -462,56 +376,6 @@ struct PreparedCallable {
     target_capacity: u64,
     callable_capacity: u64,
     permit: RetirementPermit,
-}
-
-pub(super) struct BindingBatch {
-    values: Vec<(u32, Binding)>,
-    capacity: u64,
-}
-
-impl BindingBatch {
-    pub(super) fn finish<R: Copy>(
-        self,
-        budget: &dyn Budget,
-        result: Result<R, CompilerError>,
-    ) -> Result<R, CompilerError> {
-        retire::finish(budget, self, result)
-    }
-
-    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(1)?;
-        retire::admit(budget, 2, || Self {
-            values: Vec::new(),
-            capacity: 0,
-        })
-    }
-
-    fn push(
-        &mut self,
-        budget: &dyn Budget,
-        key: u32,
-        binding: Binding,
-    ) -> Result<(), CompilerError> {
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        materialize::reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
-        budget.nodes(1)?;
-        let entry = retire::admit(budget, 1, || (key, binding))?;
-        self.values.push(entry);
-        Ok(())
-    }
-}
-
-impl retire::Retirement for BindingBatch {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(2)?;
-        let entries = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
-        budget.work(entries)?;
-        retire::add(budget, 2, entries)
-    }
 }
 
 struct EnvMergeBuild {
@@ -850,7 +714,7 @@ impl retire::Retirement for Workspace<'_> {
             self.diagnostic_log.values.len(),
         ]
         .into_iter()
-        .try_fold(0usize, |total, count| total.checked_add(count))
+        .try_fold(0usize, usize::checked_add)
         .ok_or_else(|| budget.overflow_error())?;
         let shallow = u64::try_from(shallow).map_err(|_| budget.overflow_error())?;
         budget.work(shallow)?;
@@ -867,5 +731,85 @@ impl retire::Retirement for Workspace<'_> {
             work = retire::add(budget, work, ty.retirement_work_in(budget)?)?;
         }
         Ok(work)
+    }
+}
+
+impl LocalUpdates {
+    pub(super) fn push_update(
+        &mut self,
+        budget: &dyn Budget,
+        slot: u32,
+        value: ValueId,
+        born: u64,
+    ) -> Result<(), CompilerError> {
+        let order = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
+        self.push(
+            budget,
+            LocalUpdate {
+                slot,
+                value,
+                born,
+                order,
+            },
+        )
+    }
+
+    pub(super) fn canonicalize(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        let count = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
+        budget.sort(count, 12)?;
+        budget.poll()?;
+        self.values
+            .sort_unstable_by_key(|update| (update.slot, update.order));
+
+        let mut retained = 0usize;
+        for index in 0..self.values.len() {
+            budget.work(1)?;
+            if index == 0 || self.values[index - 1].slot != self.values[index].slot {
+                retained += 1;
+            }
+        }
+        let removed = self
+            .values
+            .len()
+            .checked_sub(retained)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        budget.work(u64::try_from(removed).map_err(|_| budget.overflow_error())?)?;
+        budget.work(count)?;
+        budget.poll()?;
+        let mut output = 0usize;
+        for index in 0..self.values.len() {
+            let update = self.values[index];
+            if output != 0 && self.values[output - 1].slot == update.slot {
+                self.values[output - 1] = update;
+            } else {
+                self.values[output] = update;
+                output += 1;
+            }
+        }
+        debug_assert_eq!(output, retained);
+        self.values.truncate(retained);
+        Ok(())
+    }
+}
+
+impl BindingBatch {
+    pub(super) fn push_capture(
+        &mut self,
+        budget: &dyn Budget,
+        value: ValueId,
+        callable: CallableValueId,
+    ) -> Result<(), CompilerError> {
+        let key = u32::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
+        self.push(
+            budget,
+            (
+                key,
+                Binding {
+                    value,
+                    callable,
+                    born: None,
+                },
+            ),
+        )
     }
 }

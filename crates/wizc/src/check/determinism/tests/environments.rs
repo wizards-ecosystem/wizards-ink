@@ -19,9 +19,9 @@ fn env_merge_case() -> EnvMergeCase {
         .value_created(&budget, Site::new(module, Span::new(2, 3)), None)
         .unwrap();
 
-    let mut left_captures = workspace.begin_captures(&budget).unwrap();
-    workspace
-        .push_capture(&budget, &mut left_captures, left_value, None)
+    let mut left_captures = BindingBatch::new(&budget).unwrap();
+    left_captures
+        .push_capture(&budget, left_value, None)
         .unwrap();
     let left = workspace
         .env_from_capture_build(&budget, left_captures)
@@ -30,9 +30,9 @@ fn env_merge_case() -> EnvMergeCase {
         .env_bind_local(&budget, left, 9, left_value, 41)
         .unwrap();
 
-    let mut right_captures = workspace.begin_captures(&budget).unwrap();
-    workspace
-        .push_capture(&budget, &mut right_captures, right_value, None)
+    let mut right_captures = BindingBatch::new(&budget).unwrap();
+    right_captures
+        .push_capture(&budget, right_value, None)
         .unwrap();
     let right = workspace
         .env_from_capture_build(&budget, right_captures)
@@ -111,13 +111,9 @@ fn persistent_environments_preserve_extreme_slots_nested_options_and_parent_snap
         .value_created(&budget, Site::new(module, Span::new(2, 3)), None)
         .unwrap();
 
-    let mut captures = workspace.begin_captures(&budget).unwrap();
-    workspace
-        .push_capture(&budget, &mut captures, None, None)
-        .unwrap();
-    workspace
-        .push_capture(&budget, &mut captures, first, None)
-        .unwrap();
+    let mut captures = BindingBatch::new(&budget).unwrap();
+    captures.push_capture(&budget, None, None).unwrap();
+    captures.push_capture(&budget, first, None).unwrap();
     let captured = workspace.env_from_capture_build(&budget, captures).unwrap();
     assert_eq!(
         workspace.env_capture(&budget, captured, 0).unwrap(),
@@ -293,13 +289,9 @@ fn environment_merge_keeps_capture_alignment_left_birth_and_fast_paths() {
         .value_created(&budget, Site::new(module, Span::new(2, 3)), None)
         .unwrap();
 
-    let mut left_captures = workspace.begin_captures(&budget).unwrap();
-    workspace
-        .push_capture(&budget, &mut left_captures, first, None)
-        .unwrap();
-    workspace
-        .push_capture(&budget, &mut left_captures, None, None)
-        .unwrap();
+    let mut left_captures = BindingBatch::new(&budget).unwrap();
+    left_captures.push_capture(&budget, first, None).unwrap();
+    left_captures.push_capture(&budget, None, None).unwrap();
     let left = workspace
         .env_from_capture_build(&budget, left_captures)
         .unwrap();
@@ -307,10 +299,8 @@ fn environment_merge_keeps_capture_alignment_left_birth_and_fast_paths() {
         .env_bind_local(&budget, left, 9, first, 41)
         .unwrap();
 
-    let mut right_captures = workspace.begin_captures(&budget).unwrap();
-    workspace
-        .push_capture(&budget, &mut right_captures, second, None)
-        .unwrap();
+    let mut right_captures = BindingBatch::new(&budget).unwrap();
+    right_captures.push_capture(&budget, second, None).unwrap();
     let right = workspace
         .env_from_capture_build(&budget, right_captures)
         .unwrap();
@@ -416,8 +406,8 @@ fn every_capture_callable_update_poll_preserves_the_parent_root() {
         let original = workspace.callable_single(budget, CallableTarget::Named(FnId(0)))?;
         let replacement =
             workspace.callable_single(budget, CallableTarget::Builtin(BuiltinId(0)))?;
-        let mut captures = workspace.begin_captures(budget)?;
-        workspace.push_capture(budget, &mut captures, None, original)?;
+        let mut captures = BindingBatch::new(budget)?;
+        captures.push_capture(budget, None, original)?;
         let env = workspace.env_from_capture_build(budget, captures)?;
         Ok((workspace, env, original, replacement))
     }

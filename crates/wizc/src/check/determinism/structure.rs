@@ -70,46 +70,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn indexed_place_path(
-        &mut self,
-        module: ModuleId,
-        expr: ExprId,
-        index: ExprId,
-        path: PathId,
-        value: &mut ValueId,
-    ) -> Result<Option<PathId>, CompilerError> {
-        self.budget.lookup(4)?;
-        match self.tables(module).index_kind.get(&expr) {
-            Some(IndexKind::ListIndex | IndexKind::MapKey) => {
-                let key = self.index_key(module, index);
-                self.workspace
-                    .path_prepend(self.budget, Projection::Element(key), path)
-                    .map(Some)
-            }
-            Some(IndexKind::ListSlice) => self.sliced_place_path(path, value),
-            None => Ok(None),
-        }
-    }
-
-    fn sliced_place_path(
-        &mut self,
-        mut path: PathId,
-        value: &mut ValueId,
-    ) -> Result<Option<PathId>, CompilerError> {
-        match self.workspace.path_first(path) {
-            Some(Projection::Element(_)) => path = self.workspace.path_tail(path),
-            None => {
-                *value =
-                    self.workspace
-                        .value_projected(self.budget, *value, Projection::ANY_ELEMENT)?;
-            }
-            _ => return Ok(None),
-        }
-        self.workspace
-            .path_prepend(self.budget, Projection::ANY_ELEMENT, path)
-            .map(Some)
-    }
-
     pub(super) fn bind_pattern(
         &mut self,
         module: ModuleId,
@@ -133,7 +93,7 @@ impl Checker<'_, '_> {
                 if let Some(PatRes::Binding(slot)) =
                     self.tables(module).pattern_resolutions.get(&pat)
                 {
-                    updates.push(self.budget, *slot, value, tick)?;
+                    updates.push_update(self.budget, *slot, value, tick)?;
                     continue;
                 }
                 self.push_pattern_parts(module, pat, value, &mut pending)?;
@@ -147,6 +107,27 @@ impl Checker<'_, '_> {
                 .workspace
                 .env_bind_local_updates(self.budget, env, updates),
             Err(error) => updates.finish(self.budget, Err(error)),
+        }
+    }
+
+    fn indexed_place_path(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        index: ExprId,
+        path: PathId,
+        value: &mut ValueId,
+    ) -> Result<Option<PathId>, CompilerError> {
+        self.budget.lookup(4)?;
+        match self.tables(module).index_kind.get(&expr) {
+            Some(IndexKind::ListIndex | IndexKind::MapKey) => {
+                let key = self.index_key(module, index);
+                self.workspace
+                    .path_prepend(self.budget, Projection::Element(key), path)
+                    .map(Some)
+            }
+            Some(IndexKind::ListSlice) => self.sliced_place_path(path, value),
+            None => Ok(None),
         }
     }
 
@@ -189,6 +170,25 @@ impl Checker<'_, '_> {
             _ => {}
         }
         Ok(())
+    }
+
+    fn sliced_place_path(
+        &mut self,
+        mut path: PathId,
+        value: &mut ValueId,
+    ) -> Result<Option<PathId>, CompilerError> {
+        match self.workspace.path_first(path) {
+            Some(Projection::Element(_)) => path = self.workspace.path_tail(path),
+            None => {
+                *value =
+                    self.workspace
+                        .value_projected(self.budget, *value, Projection::ANY_ELEMENT)?;
+            }
+            _ => return Ok(None),
+        }
+        self.workspace
+            .path_prepend(self.budget, Projection::ANY_ELEMENT, path)
+            .map(Some)
     }
 
     fn push_path_pattern_parts(
@@ -372,19 +372,6 @@ fn push_types_reversed<'ty>(
     Ok(())
 }
 
-fn push_type_pairs<'ty>(
-    budget: &dyn Budget,
-    pending: &mut Stack<(&'ty Ty, &'ty Ty)>,
-    left: &'ty [Ty],
-    right: &'ty [Ty],
-) -> Result<(), CompilerError> {
-    for pair in left.iter().zip(right).rev() {
-        budget.work(1)?;
-        pending.push(budget, pair)?;
-    }
-    Ok(())
-}
-
 fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, CompilerError> {
     let mut pending = Stack::new(budget)?;
     if let Err(error) = pending.push(budget, (left, right)) {
@@ -440,4 +427,17 @@ fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, Compiler
         Ok(true)
     })();
     pending.finish(budget, result)
+}
+
+fn push_type_pairs<'ty>(
+    budget: &dyn Budget,
+    pending: &mut Stack<(&'ty Ty, &'ty Ty)>,
+    left: &'ty [Ty],
+    right: &'ty [Ty],
+) -> Result<(), CompilerError> {
+    for pair in left.iter().zip(right).rev() {
+        budget.work(1)?;
+        pending.push(budget, pair)?;
+    }
+    Ok(())
 }

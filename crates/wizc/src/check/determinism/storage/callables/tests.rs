@@ -13,6 +13,8 @@ use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::materialize::doubles::assert_stopped;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
+use super::callable_target_cmp;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct CallableStorageState {
     targets: usize,
@@ -168,11 +170,9 @@ fn closure_storage_state(workspace: &Workspace<'_>) -> ClosureStorageState {
     }
 }
 
-fn capture_batch(workspace: &Workspace<'_>, budget: &dyn Budget) -> BindingBatch {
-    let mut captures = workspace.begin_captures(budget).unwrap();
-    workspace
-        .push_capture(budget, &mut captures, None, None)
-        .unwrap();
+fn capture_batch(budget: &dyn Budget) -> BindingBatch {
+    let mut captures = BindingBatch::new(budget).unwrap();
+    captures.push_capture(budget, None, None).unwrap();
     captures
 }
 
@@ -240,10 +240,8 @@ fn merge_fixture() -> (Workspace<'static>, CallableValueId, CallableValueId) {
 }
 
 fn capture_snapshot(workspace: &mut Workspace<'static>, budget: &dyn Budget) -> CaptureSnapshot {
-    let mut captures = workspace.begin_captures(budget).unwrap();
-    workspace
-        .push_capture(budget, &mut captures, None, None)
-        .unwrap();
+    let mut captures = BindingBatch::new(budget).unwrap();
+    captures.push_capture(budget, None, None).unwrap();
     workspace.finish_capture_build(budget, captures).unwrap()
 }
 
@@ -359,9 +357,7 @@ fn callable_targets_have_one_total_canonical_order() {
         let previous = workspace.callable_target(targets, index - 1);
         let current = workspace.callable_target(targets, index);
         assert_eq!(
-            workspace
-                .callable_target_cmp(&budget, previous, current)
-                .unwrap(),
+            callable_target_cmp(&budget, previous, current).unwrap(),
             Ordering::Less
         );
     }
@@ -497,7 +493,7 @@ fn every_union_poll_preserves_callable_storage_on_abnormal_exit() {
 fn every_closure_poll_preserves_callable_and_capture_storage_on_abnormal_exit() {
     let seed = unlimited();
     let mut success_workspace = Workspace::new(&seed).unwrap();
-    let success_captures = capture_batch(&success_workspace, &seed);
+    let success_captures = capture_batch(&seed);
     let success = PollBudget::new(None);
     let callable = success_workspace
         .callable_closure(&success, ModuleId(7), ExprId(11), success_captures)
@@ -515,7 +511,7 @@ fn every_closure_poll_preserves_callable_and_capture_storage_on_abnormal_exit() 
         ] {
             let seed = unlimited();
             let mut workspace = Workspace::new(&seed).unwrap();
-            let captures = capture_batch(&workspace, &seed);
+            let captures = capture_batch(&seed);
             let before = closure_storage_state(&workspace);
             let budget = PollBudget::new(Some((target, stop)));
             assert_stopped(stop, || {
@@ -524,7 +520,7 @@ fn every_closure_poll_preserves_callable_and_capture_storage_on_abnormal_exit() 
             assert!(budget.triggered.get());
             assert_eq!(closure_storage_state(&workspace), before);
 
-            let captures = capture_batch(&workspace, &seed);
+            let captures = capture_batch(&seed);
             let callable = workspace
                 .callable_closure(&seed, ModuleId(7), ExprId(11), captures)
                 .unwrap();
@@ -567,7 +563,7 @@ fn every_union_admission_preserves_callable_storage_on_abnormal_exit() {
 fn every_closure_admission_preserves_callable_and_capture_storage_on_abnormal_exit() {
     let seed = unlimited();
     let mut success_workspace = Workspace::new(&seed).unwrap();
-    let success_captures = capture_batch(&success_workspace, &seed);
+    let success_captures = capture_batch(&seed);
     let success = AdmissionBudget::new(None);
     let callable = success_workspace
         .callable_closure(&success, ModuleId(7), ExprId(11), success_captures)
@@ -586,7 +582,7 @@ fn every_closure_admission_preserves_callable_and_capture_storage_on_abnormal_ex
         ] {
             let seed = unlimited();
             let mut workspace = Workspace::new(&seed).unwrap();
-            let captures = capture_batch(&workspace, &seed);
+            let captures = capture_batch(&seed);
             let before = closure_storage_state(&workspace);
             let budget = AdmissionBudget::new(Some((target, stop)));
             assert_stopped(stop, || {
@@ -596,7 +592,7 @@ fn every_closure_admission_preserves_callable_and_capture_storage_on_abnormal_ex
             assert_eq!(budget.admitted.borrow().as_slice(), &recorded[..target]);
             assert_eq!(closure_storage_state(&workspace), before);
 
-            let captures = capture_batch(&workspace, &seed);
+            let captures = capture_batch(&seed);
             let callable = workspace
                 .callable_closure(&seed, ModuleId(7), ExprId(11), captures)
                 .unwrap();

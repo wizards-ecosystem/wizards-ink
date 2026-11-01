@@ -6,6 +6,7 @@ use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
+use super::paths::{index_cmp, projection_cmp};
 use super::{
     CanonicalCandidates, ChannelId, ContextId, IndexKey, KnownChannel, PathId, Projection, Segment,
     ValueBuild, ValueId, ValueListId, ValueRecord, Workspace,
@@ -282,7 +283,7 @@ impl<'paths> Workspace<'paths> {
                 let Some(first) = workspace.path_first(entry.path) else {
                     continue;
                 };
-                if workspace.projections_overlap(budget, first, projection)? {
+                if projections_overlap(budget, first, projection)? {
                     entry.path = workspace.path_tail(entry.path);
                     known.push(budget, entry)?;
                 }
@@ -292,7 +293,7 @@ impl<'paths> Workspace<'paths> {
                 let path = workspace.unknown_paths.values[record.unknown.start + index];
                 match workspace.path_first(path) {
                     None => unknown.push(budget, None)?,
-                    Some(first) if workspace.projections_overlap(budget, first, projection)? => {
+                    Some(first) if projections_overlap(budget, first, projection)? => {
                         unknown.push(budget, workspace.path_tail(path))?;
                     }
                     Some(_) => {}
@@ -308,7 +309,7 @@ impl<'paths> Workspace<'paths> {
         values: ValueListId,
     ) -> Result<ValueId, CompilerError> {
         self.build_from_candidates(budget, |workspace, known, unknown| {
-            for index in 0..workspace.value_list_len(values) {
+            for index in 0..values.len() {
                 budget.work(1)?;
                 let value = workspace
                     .value_list_get(budget, values, index)?
@@ -494,6 +495,10 @@ impl<'paths> Workspace<'paths> {
         self.append_built_known(budget, value, channel)
     }
 
+    fn known_slice(&self, segment: Segment) -> &[KnownChannel] {
+        &self.known_channels.values[segment.start..segment.start + segment.len]
+    }
+
     fn known_cmp(
         &self,
         budget: &dyn Budget,
@@ -504,6 +509,10 @@ impl<'paths> Workspace<'paths> {
             Ordering::Equal => self.channel_cmp(budget, left.id, right.id),
             ordering => Ok(ordering),
         }
+    }
+
+    fn unknown_slice(&self, segment: Segment) -> &[PathId] {
+        &self.unknown_paths.values[segment.start..segment.start + segment.len]
     }
 
     fn value_projected_exact(
@@ -547,29 +556,6 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, projected)
     }
 
-    fn projections_overlap(
-        &self,
-        budget: &dyn Budget,
-        left: Projection<'paths>,
-        right: Projection<'paths>,
-    ) -> Result<bool, CompilerError> {
-        budget.work(1)?;
-        match (left, right) {
-            (Projection::Field(left), Projection::Field(right))
-            | (Projection::Variant(left), Projection::Variant(right)) => Ok(left == right),
-            (Projection::Element(left), Projection::Element(right))
-            | (Projection::MapKey(left), Projection::MapKey(right)) => {
-                if matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) {
-                    Ok(true)
-                } else {
-                    Ok(self.index_cmp(budget, left, right)? == Ordering::Equal)
-                }
-            }
-            (Projection::TaskResult, Projection::TaskResult) => Ok(true),
-            _ => Ok(false),
-        }
-    }
-
     fn build_from_candidates(
         &mut self,
         budget: &dyn Budget,
@@ -597,6 +583,33 @@ impl<'paths> Workspace<'paths> {
                 known.finish(budget, result)
             }
         }
+    }
+
+    fn path_precise(&self, budget: &dyn Budget, mut path: PathId) -> Result<bool, CompilerError> {
+        while let Some(id) = path {
+            budget.work(1)?;
+            let node = self.paths.values[id];
+            if matches!(
+                node.head,
+                Projection::Element(IndexKey::Any) | Projection::MapKey(IndexKey::Any)
+            ) {
+                return Ok(false);
+            }
+            path = node.tail;
+        }
+        Ok(true)
+    }
+
+    fn projection_range<T: Copy>(
+        &self,
+        budget: &dyn Budget,
+        entries: &[T],
+        path_of: impl Fn(T) -> PathId,
+        projection: Projection<'paths>,
+    ) -> Result<Range<usize>, CompilerError> {
+        let start = self.projection_bound(budget, entries, &path_of, projection, false)?;
+        let end = self.projection_bound(budget, entries, &path_of, projection, true)?;
+        Ok(start..end)
     }
 
     fn publish_value_candidates(
@@ -669,6 +682,33 @@ impl<'paths> Workspace<'paths> {
         Ok(Some(value_index))
     }
 
+    fn projection_bound<T: Copy>(
+        &self,
+        budget: &dyn Budget,
+        entries: &[T],
+        path_of: &impl Fn(T) -> PathId,
+        projection: Projection<'paths>,
+        upper: bool,
+    ) -> Result<usize, CompilerError> {
+        let mut low = 0usize;
+        let mut high = entries.len();
+        while low < high {
+            budget.work(1)?;
+            let middle = low + (high - low) / 2;
+            let ordering = match self.path_first(path_of(entries[middle])) {
+                Some(first) => projection_cmp(budget, first, projection)?,
+                None => Ordering::Less,
+            };
+            if ordering == Ordering::Less || (upper && ordering == Ordering::Equal) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        budget.poll()?;
+        Ok(low)
+    }
+
     fn canonicalize_value_candidates(
         &self,
         budget: &dyn Budget,
@@ -684,67 +724,29 @@ impl<'paths> Workspace<'paths> {
             Ok(self.path_cmp(budget, left, right)? == Ordering::Equal)
         })
     }
+}
 
-    fn path_precise(&self, budget: &dyn Budget, mut path: PathId) -> Result<bool, CompilerError> {
-        while let Some(id) = path {
-            budget.work(1)?;
-            let node = self.paths.values[id];
-            if matches!(
-                node.head,
-                Projection::Element(IndexKey::Any) | Projection::MapKey(IndexKey::Any)
-            ) {
-                return Ok(false);
-            }
-            path = node.tail;
+fn extends_sorted_tail<T: Copy>(
+    budget: &dyn Budget,
+    segment: Segment,
+    tail: &[T],
+    item: T,
+    compare: impl FnOnce(T, T) -> Result<Ordering, CompilerError>,
+) -> Result<bool, CompilerError> {
+    let end = segment.end(budget)?;
+    if end != tail.len() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    if segment.len == 0 {
+        return Ok(true);
+    }
+    match compare(tail[end - 1], item)? {
+        Ordering::Less => Ok(true),
+        Ordering::Equal => {
+            budget.poll()?;
+            Ok(false)
         }
-        Ok(true)
-    }
-
-    fn known_slice(&self, segment: Segment) -> &[KnownChannel] {
-        &self.known_channels.values[segment.start..segment.start + segment.len]
-    }
-
-    fn unknown_slice(&self, segment: Segment) -> &[PathId] {
-        &self.unknown_paths.values[segment.start..segment.start + segment.len]
-    }
-
-    fn projection_range<T: Copy>(
-        &self,
-        budget: &dyn Budget,
-        entries: &[T],
-        path_of: impl Fn(T) -> PathId,
-        projection: Projection<'paths>,
-    ) -> Result<Range<usize>, CompilerError> {
-        let start = self.projection_bound(budget, entries, &path_of, projection, false)?;
-        let end = self.projection_bound(budget, entries, &path_of, projection, true)?;
-        Ok(start..end)
-    }
-
-    fn projection_bound<T: Copy>(
-        &self,
-        budget: &dyn Budget,
-        entries: &[T],
-        path_of: &impl Fn(T) -> PathId,
-        projection: Projection<'paths>,
-        upper: bool,
-    ) -> Result<usize, CompilerError> {
-        let mut low = 0usize;
-        let mut high = entries.len();
-        while low < high {
-            budget.work(1)?;
-            let middle = low + (high - low) / 2;
-            let ordering = match self.path_first(path_of(entries[middle])) {
-                Some(first) => self.projection_cmp(budget, first, projection)?,
-                None => Ordering::Less,
-            };
-            if ordering == Ordering::Less || (upper && ordering == Ordering::Equal) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        budget.poll()?;
-        Ok(low)
+        Ordering::Greater => Err(budget.stop_error(CompilerError::Invalidated)),
     }
 }
 
@@ -779,6 +781,28 @@ fn next_merged<T: Copy>(
     })
 }
 
+fn projections_overlap(
+    budget: &dyn Budget,
+    left: Projection<'_>,
+    right: Projection<'_>,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    match (left, right) {
+        (Projection::Field(left), Projection::Field(right))
+        | (Projection::Variant(left), Projection::Variant(right)) => Ok(left == right),
+        (Projection::Element(left), Projection::Element(right))
+        | (Projection::MapKey(left), Projection::MapKey(right)) => {
+            if matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) {
+                Ok(true)
+            } else {
+                Ok(index_cmp(budget, left, right)? == Ordering::Equal)
+            }
+        }
+        (Projection::TaskResult, Projection::TaskResult) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
 fn sorted_covers<T: Copy>(
     budget: &dyn Budget,
     wide: &[T],
@@ -800,28 +824,4 @@ fn sorted_covers<T: Copy>(
         }
     }
     Ok(true)
-}
-
-fn extends_sorted_tail<T: Copy>(
-    budget: &dyn Budget,
-    segment: Segment,
-    tail: &[T],
-    item: T,
-    compare: impl FnOnce(T, T) -> Result<Ordering, CompilerError>,
-) -> Result<bool, CompilerError> {
-    let end = segment.end(budget)?;
-    if end != tail.len() {
-        return Err(budget.stop_error(CompilerError::Invalidated));
-    }
-    if segment.len == 0 {
-        return Ok(true);
-    }
-    match compare(tail[end - 1], item)? {
-        Ordering::Less => Ok(true),
-        Ordering::Equal => {
-            budget.poll()?;
-            Ok(false)
-        }
-        Ordering::Greater => Err(budget.stop_error(CompilerError::Invalidated)),
-    }
 }

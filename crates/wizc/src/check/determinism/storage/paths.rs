@@ -7,89 +7,6 @@ use crate::compiler_control::materialize::Budget;
 use super::{ContextId, ContextNode, IndexKey, PathId, PathNode, Projection, Stack, Workspace};
 
 impl<'paths> Workspace<'paths> {
-    pub(in crate::check::determinism) fn text_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: &str,
-        right: &str,
-    ) -> Result<Ordering, CompilerError> {
-        let common = left.len().min(right.len());
-        for index in 0..common {
-            budget.work(2)?;
-            match left.as_bytes()[index].cmp(&right.as_bytes()[index]) {
-                Ordering::Equal => {}
-                ordering => return Ok(ordering),
-            }
-        }
-        budget.work(1)?;
-        Ok(left.len().cmp(&right.len()))
-    }
-
-    pub(super) fn index_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: IndexKey<'paths>,
-        right: IndexKey<'paths>,
-    ) -> Result<Ordering, CompilerError> {
-        budget.work(1)?;
-        let rank = |key: IndexKey<'_>| match key {
-            IndexKey::Any => 0,
-            IndexKey::Int(_) => 1,
-            IndexKey::Bool(_) => 2,
-            IndexKey::Str(_) => 3,
-        };
-        let ordering = rank(left).cmp(&rank(right));
-        if ordering != Ordering::Equal {
-            return Ok(ordering);
-        }
-        match (left, right) {
-            (IndexKey::Any, IndexKey::Any) => Ok(Ordering::Equal),
-            (IndexKey::Int(left), IndexKey::Int(right)) => {
-                budget.work(1)?;
-                Ok(left.cmp(&right))
-            }
-            (IndexKey::Bool(left), IndexKey::Bool(right)) => {
-                budget.work(1)?;
-                Ok(left.cmp(&right))
-            }
-            (IndexKey::Str(left), IndexKey::Str(right)) => self.text_cmp(budget, left, right),
-            _ => unreachable!("equal index-key ranks have equal variants"),
-        }
-    }
-
-    pub(super) fn projection_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: Projection<'paths>,
-        right: Projection<'paths>,
-    ) -> Result<Ordering, CompilerError> {
-        budget.work(1)?;
-        let rank = |projection: Projection<'_>| match projection {
-            Projection::Field(_) => 0,
-            Projection::Variant(_) => 1,
-            Projection::Element(_) => 2,
-            Projection::MapKey(_) => 3,
-            Projection::TaskResult => 4,
-        };
-        let ordering = rank(left).cmp(&rank(right));
-        if ordering != Ordering::Equal {
-            return Ok(ordering);
-        }
-        match (left, right) {
-            (Projection::Field(left), Projection::Field(right))
-            | (Projection::Variant(left), Projection::Variant(right)) => {
-                budget.work(1)?;
-                Ok(left.cmp(&right))
-            }
-            (Projection::Element(left), Projection::Element(right))
-            | (Projection::MapKey(left), Projection::MapKey(right)) => {
-                self.index_cmp(budget, left, right)
-            }
-            (Projection::TaskResult, Projection::TaskResult) => Ok(Ordering::Equal),
-            _ => unreachable!("equal projection ranks have equal variants"),
-        }
-    }
-
     pub(in crate::check::determinism) fn path_prepend(
         &mut self,
         budget: &dyn Budget,
@@ -151,7 +68,7 @@ impl<'paths> Workspace<'paths> {
                 (Some(left_id), Some(right_id)) => {
                     let left_node = self.paths.values[left_id];
                     let right_node = self.paths.values[right_id];
-                    let ordering = self.projection_cmp(budget, left_node.head, right_node.head)?;
+                    let ordering = projection_cmp(budget, left_node.head, right_node.head)?;
                     if ordering != Ordering::Equal {
                         return Ok(ordering);
                     }
@@ -175,7 +92,7 @@ impl<'paths> Workspace<'paths> {
             };
             let path_node = self.paths.values[path_id];
             let prefix_node = self.paths.values[prefix_id];
-            if self.projection_cmp(budget, path_node.head, prefix_node.head)? != Ordering::Equal {
+            if projection_cmp(budget, path_node.head, prefix_node.head)? != Ordering::Equal {
                 return Ok(false);
             }
             path = path_node.tail;
@@ -260,17 +177,94 @@ impl<'paths> Workspace<'paths> {
             Ok(ordering)
         }
     }
+}
 
-    pub(in crate::check::determinism) fn index_keys_overlap(
-        &self,
-        budget: &dyn Budget,
-        left: IndexKey<'paths>,
-        right: IndexKey<'paths>,
-    ) -> Result<bool, CompilerError> {
-        if matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) {
-            budget.work(1)?;
-            return Ok(true);
-        }
-        Ok(self.index_cmp(budget, left, right)? == Ordering::Equal)
+pub(super) fn projection_cmp(
+    budget: &dyn Budget,
+    left: Projection<'_>,
+    right: Projection<'_>,
+) -> Result<Ordering, CompilerError> {
+    budget.work(1)?;
+    let rank = |projection: Projection<'_>| match projection {
+        Projection::Field(_) => 0,
+        Projection::Variant(_) => 1,
+        Projection::Element(_) => 2,
+        Projection::MapKey(_) => 3,
+        Projection::TaskResult => 4,
+    };
+    let ordering = rank(left).cmp(&rank(right));
+    if ordering != Ordering::Equal {
+        return Ok(ordering);
     }
+    match (left, right) {
+        (Projection::Field(left), Projection::Field(right))
+        | (Projection::Variant(left), Projection::Variant(right)) => {
+            budget.work(1)?;
+            Ok(left.cmp(&right))
+        }
+        (Projection::Element(left), Projection::Element(right))
+        | (Projection::MapKey(left), Projection::MapKey(right)) => index_cmp(budget, left, right),
+        (Projection::TaskResult, Projection::TaskResult) => Ok(Ordering::Equal),
+        _ => unreachable!("equal projection ranks have equal variants"),
+    }
+}
+
+pub(in crate::check::determinism) fn index_keys_overlap(
+    budget: &dyn Budget,
+    left: IndexKey<'_>,
+    right: IndexKey<'_>,
+) -> Result<bool, CompilerError> {
+    if matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) {
+        budget.work(1)?;
+        return Ok(true);
+    }
+    Ok(index_cmp(budget, left, right)? == Ordering::Equal)
+}
+
+pub(super) fn index_cmp(
+    budget: &dyn Budget,
+    left: IndexKey<'_>,
+    right: IndexKey<'_>,
+) -> Result<Ordering, CompilerError> {
+    budget.work(1)?;
+    let rank = |key: IndexKey<'_>| match key {
+        IndexKey::Any => 0,
+        IndexKey::Int(_) => 1,
+        IndexKey::Bool(_) => 2,
+        IndexKey::Str(_) => 3,
+    };
+    let ordering = rank(left).cmp(&rank(right));
+    if ordering != Ordering::Equal {
+        return Ok(ordering);
+    }
+    match (left, right) {
+        (IndexKey::Any, IndexKey::Any) => Ok(Ordering::Equal),
+        (IndexKey::Int(left), IndexKey::Int(right)) => {
+            budget.work(1)?;
+            Ok(left.cmp(&right))
+        }
+        (IndexKey::Bool(left), IndexKey::Bool(right)) => {
+            budget.work(1)?;
+            Ok(left.cmp(&right))
+        }
+        (IndexKey::Str(left), IndexKey::Str(right)) => text_cmp(budget, left, right),
+        _ => unreachable!("equal index-key ranks have equal variants"),
+    }
+}
+
+pub(in crate::check::determinism) fn text_cmp(
+    budget: &dyn Budget,
+    left: &str,
+    right: &str,
+) -> Result<Ordering, CompilerError> {
+    let common = left.len().min(right.len());
+    for index in 0..common {
+        budget.work(2)?;
+        match left.as_bytes()[index].cmp(&right.as_bytes()[index]) {
+            Ordering::Equal => {}
+            ordering => return Ok(ordering),
+        }
+    }
+    budget.work(1)?;
+    Ok(left.len().cmp(&right.len()))
 }

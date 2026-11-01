@@ -589,7 +589,7 @@ impl<'paths> Workspace<'paths> {
                 )?;
             }
             candidates.sort_by(budget, |left, right| {
-                self.owner_cmp(budget, left.owner, right.owner)
+                owner_cmp(budget, left.owner, right.owner)
             })?;
             candidates.dedup_by(budget, |left, right| Ok(left.owner == right.owner))?;
             candidates.retirement_work(budget)
@@ -703,16 +703,6 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    fn owner_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: Owner,
-        right: Owner,
-    ) -> Result<Ordering, CompilerError> {
-        budget.work(1)?;
-        Ok(left.cmp(&right))
-    }
-
     fn channel_fact_cmp(
         &self,
         budget: &dyn Budget,
@@ -721,10 +711,15 @@ impl<'paths> Workspace<'paths> {
     ) -> Result<Ordering, CompilerError> {
         match self.channel_cmp(budget, left.channel, right.channel)? {
             Ordering::Equal => match left.role.cmp(&right.role) {
-                Ordering::Equal => self.owner_cmp(budget, left.owner, right.owner),
+                Ordering::Equal => owner_cmp(budget, left.owner, right.owner),
                 ordering => Ok(ordering),
             },
             ordering => Ok(ordering),
         }
     }
+}
+
+fn owner_cmp(budget: &dyn Budget, left: Owner, right: Owner) -> Result<Ordering, CompilerError> {
+    budget.work(1)?;
+    Ok(left.cmp(&right))
 }
