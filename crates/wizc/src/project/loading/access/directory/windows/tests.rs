@@ -738,4 +738,16 @@ fn only_a_name_surrogate_reparse_tag_is_a_link() {
             PathKind::Directory
         );
     }
+    for tag in [
+        REPARSE_TAG_APPEXECLINK,
+        REPARSE_TAG_AF_UNIX,
+        REPARSE_TAG_LX_FIFO,
+        REPARSE_TAG_LX_CHR,
+        REPARSE_TAG_LX_BLK,
+    ] {
+        assert_eq!(
+            kind_from_attributes(FILE_ATTRIBUTE_REPARSE_POINT, tag),
+            PathKind::Other
+        );
+    }
 }

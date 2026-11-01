@@ -34,6 +34,11 @@ const ATTRIBUTES_OFFSET: usize = offset_of!(FILE_ID_BOTH_DIR_INFO, FileAttribute
 // A directory record keeps a reparse point's tag in its extended attribute size.
 const REPARSE_TAG_OFFSET: usize = offset_of!(FILE_ID_BOTH_DIR_INFO, EaSize);
 const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+const REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+const REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
+const REPARSE_TAG_LX_FIFO: u32 = 0x8000_0024;
+const REPARSE_TAG_LX_CHR: u32 = 0x8000_0025;
+const REPARSE_TAG_LX_BLK: u32 = 0x8000_0026;
 
 struct Scratch {
     words: Vec<u64>,
@@ -485,11 +490,22 @@ fn wide_path(request: &CompilerRequest, path: &Path) -> Result<Vec<u16>, Compile
 }
 
 fn kind_from_attributes(attributes: u32, reparse_tag: u32) -> PathKind {
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        && reparse_tag & REPARSE_TAG_NAME_SURROGATE != 0
-    {
-        PathKind::Symlink
-    } else if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        if reparse_tag & REPARSE_TAG_NAME_SURROGATE != 0 {
+            return PathKind::Symlink;
+        }
+        if matches!(
+            reparse_tag,
+            REPARSE_TAG_APPEXECLINK
+                | REPARSE_TAG_AF_UNIX
+                | REPARSE_TAG_LX_FIFO
+                | REPARSE_TAG_LX_CHR
+                | REPARSE_TAG_LX_BLK
+        ) {
+            return PathKind::Other;
+        }
+    }
+    if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
         PathKind::Directory
     } else if attributes & FILE_ATTRIBUTE_DEVICE != 0 {
         PathKind::Other
