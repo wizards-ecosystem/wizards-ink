@@ -114,6 +114,8 @@ impl Builder<'_> {
     }
 
     /// The same comment, for a caller about to break the line: ending it twice leaves a blank one.
+    // One space, never column-aligned: alignment makes an edit rewrite its neighbours, and
+    // mechanical `uses` rewrites would land that churn in every effect diff.
     pub(super) fn trailing_comment_before_break(&mut self) -> FResult<Option<DocId>> {
         let mut index = self.cursor;
         let mut passed_comma = false;
