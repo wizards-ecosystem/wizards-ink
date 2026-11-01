@@ -12,7 +12,7 @@ use crate::span::Span;
 
 use super::bootstrap::materialize::record;
 use super::policy::Policy;
-use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
+use super::{InterfaceId, ModuleId, ModuleInfo, RESERVED_TYPE_NAMES, STD_MODULES, TypeDef, World};
 
 #[derive(Clone, Copy)]
 enum ImportTarget {
@@ -415,6 +415,19 @@ fn bind_import<M: Policy>(
             info.storage
                 .imports
                 .insert(meter, &mut info.imports, alias, || record(meter, || Ok(id)))?;
+        }
+        Some(ImportTarget::Type(_) | ImportTarget::Interface(_))
+            if RESERVED_TYPE_NAMES.contains(&alias) =>
+        {
+            meter.diagnostic(
+                diagnostics,
+                bank,
+                "reserved-type-name",
+                span,
+                format_args!(
+                    "`{alias}` is a built-in type name, so the import cannot bind it: give the import its own name with `as`"
+                ),
+            )?;
         }
         Some(ImportTarget::Type(def)) => {
             info.storage

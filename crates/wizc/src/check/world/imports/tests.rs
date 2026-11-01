@@ -408,6 +408,30 @@ fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
 }
 
 #[test]
+fn a_type_import_never_binds_a_reserved_type_name() {
+    let (mut world, main, users) = world();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut diagnostics = Vec::new();
+    let ast = module([
+        import(&["std", "fs", "Error"], Some("Int"), 0),
+        import(&["std", "fs", "Error"], Some("Caps"), 1),
+    ]);
+    world
+        .resolve_imports_in(
+            &budget,
+            main,
+            &ast,
+            &users,
+            &mut diagnostics,
+            &TableStorage::default(),
+        )
+        .unwrap();
+    let codes: Vec<_> = diagnostics.iter().map(|found| found.code).collect();
+    assert_eq!(codes, ["reserved-type-name", "reserved-type-name"]);
+    assert!(world.module(main).types.is_empty());
+}
+
+#[test]
 fn ordinary_import_admits_every_owner_before_abnormal_exit() {
     const ADMISSIONS: [u64; 5] = [1, 1, 1, 1, 1];
     let (mut world, main, users) = world();
