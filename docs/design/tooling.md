@@ -4,14 +4,16 @@
 and query servers ship with the compiler and read its model directly.
 
 They are part of the language rather than separate projects. This page records what each
-command does, the rules every tool follows, and how the toolchain will be distributed.
+command does, the rules every tool follows, and how the toolchain will be distributed. Every
+command in these tables runs today unless its row says otherwise;
+[the CLI reference](../../site/src/content/docs/reference/cli.md) lists the flags.
 
-## v0.1 commands
+## Project, run, check and format commands
 
 | Command | Does |
 | --- | --- |
 | `wzi new <name>` | Scaffold `src/main.wzi` + `tests/` + the project instruction files; no manifest until the package system parses one |
-| `wzi run [file]` | Type-check and execute. The v0.1 checkpoint used the tree walker; the VM is now the default and `--tree-walk` selects the reference backend. |
+| `wzi run [file]` | Type-check and execute. The VM is the default and `--tree-walk` selects the reference backend. |
 | `wzi check` | Type-check only; structured diagnostics |
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests. `--allow` and `--deny-all` gate it exactly as they gate `run`, checked against the tests about to run before any of them starts, because `git clone` then `wzi test` is the ordinary way to run code one did not write |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
@@ -494,19 +496,19 @@ separate result. An assessor is never called on incomplete execution/replay fact
 With neither observation flag, selection, scheduling, output and failure behavior
 stay on the ordinary test path.
 
-## v0.2 commands
+## Fix, query and inspection commands
 
 | Command | Does |
 | --- | --- |
-| `wzi fix` | Apply compiler fix-its and semantic canonical-name migrations as one project transaction. **Shipped.** |
-| `wzi effects [path]` | Effect tree of a module/function. **Shipped.** |
-| `wzi explain <code>` | Long-form explanation + examples for a diagnostic. **Shipped.** |
-| `wzi serve` | The query service over stdio: one JSON object per line. **Shipped.** |
-| `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
-| `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** Confined to `--root` (the current directory by default): its client is a model, and a model reading a repository can be steered by what it reads, so a path outside the root is refused rather than opened. |
-| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items as data. **Shipped.** |
-| `wzi repl` | Interactive session on the VM. **Shipped.** Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
-| `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
+| `wzi fix` | Apply compiler fix-its and semantic canonical-name migrations as one project transaction. |
+| `wzi effects [path]` | Effect tree of a module/function. |
+| `wzi explain <code>` | Long-form explanation + examples for a diagnostic. |
+| `wzi serve` | The query service over stdio: one JSON object per line. |
+| `wzi lsp` | The Language Server Protocol, over the same queries. |
+| `wzi mcp` | The Model Context Protocol, over the same queries. Confined to `--root` (the current directory by default): its client is a model, and a model reading a repository can be steered by what it reads, so a path outside the root is refused rather than opened. |
+| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items as data. |
+| `wzi repl` | Interactive session on the VM. Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
+| `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). |
 
 MCP source reads are relative to one retained root directory. Relative symbolic links may
 name another location inside that root; absolute links and links that escape it are refused
@@ -530,37 +532,37 @@ remain an internal property of each checked batch and are resolved only when the
 in particular, inserting a declaration before generated `main` cannot retarget an older `main`
 value to that declaration.
 
-## v0.3 commands
+## Build, authority and package commands
 
 | Command | Does |
 | --- | --- |
-| `wzi build` | Portable bytecode image. **Shipped for the closed v1 subset.** |
-| `wzi build --wasm` | Component Model module. Planned, not shipped. |
-| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). **Shipped.** |
-| `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). **Shipped.** |
-| `wzi add <pkg>` | Add dependency with capability-diff approval |
-| `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
-| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, how each channel send and spawned capture crosses to another task, and which requirement calls and which calls to a function whose Copy plan the checker declined run the callee's general ownership plan. |
+| `wzi build` | Portable bytecode image for the closed v1 subset. |
+| `wzi build --wasm` | Component Model module. Planned, not built. |
+| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
+| `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
+| `wzi add <pkg>` | Add dependency with capability-diff approval. Planned, not built. |
+| `wzi audit` | Effect/capability/unsafe deltas across dependency updates. Planned, not built. |
+| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. It reports what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, how each channel send and spawned capture crosses to another task, and which requirement calls and which calls to a function whose Copy plan the checker declined run the callee's general ownership plan. |
 
 `wzi build` publishes only a new destination through the shared output transaction. Its
 random create-new stage is synchronized before a no-clobber link, cleanup verifies the
 stage's physical identity, and supported directory metadata is synchronized after install
 and cleanup. An existing file, link, or directory and a concurrent newcomer are never replaced.
 
-## Testing beyond v0.1
+## Planned testing features
 
-In order of arrival: capability-value mocking (fake `time`/`random`/`net`, the tail-resumptive capability values of [effects.md](effects.md), which falls out of
-Dial-3 enforcement), snapshot testing, property testing, deterministic-schedule
-concurrency tests (the scheduler is ours, so schedules can be recorded and replayed),
-fuzzing.
+None of these is a `wzi test` feature yet. In planned order: capability-value mocking (fake
+`time`/`random`/`net`, the tail-resumptive capability values of [effects.md](effects.md)),
+snapshot testing, property testing, deterministic-schedule concurrency tests (the library's
+simulation and replay already record and replay schedules, and `--fault-matrix` is their one
+CLI surface), and fuzzing.
 
 ## Design rules for all tooling
 
 1. Every command whose output is an *answer* has a `--json` twin (the human text is a
    rendering of it), and diagnostics also emit `--format sarif` for
    CI/code-scanning interop. The twin is the *query's* answer rather than a second
-   rendering of it, because a parallel implementation drifts, and this one did before it was
-   deleted. Three commands are outside the rule because their output is not the
+   rendering of it, so the two cannot drift. Three commands are outside the rule because their output is not the
    compiler's: `wzi run` prints what the *program* prints, `wzi repl` is a session rather
    than a command, and `wzi merge` writes a file and answers with its exit status.
 
@@ -588,11 +590,10 @@ fuzzing.
    byte offset into the file, and is the number to use when the other two disagree.
 
    **`--format` has no default.** `--json` names the data twin and `--format` names an
-   emitter, so a caller may write either; when both are written, `--format` is what was
-   asked for. It had a default of `human`, which made a written `--format human`
-   indistinguishable from an absent one, so `--json --format human` gave JSON.
+   emitter, so a caller may write either; when both are written, `--format` wins, so
+   `--json --format human` gives human text.
 2. Anything exposed to a tool comes from the compiler query database; no frontend owns
-   separate language knowledge. The CLI, JSON-RPC service, LSP server, and MCP server are
+   separate language knowledge. The CLI, JSON query service, LSP server, and MCP server are
    thin clients of that engine ([compiler-architecture.md](compiler-architecture.md)).
    The service catalogue and MCP tools literally share one dispatch table, and the MCP
    tool list is generated from it. LSP maps the editor operations its protocol advertises
@@ -630,7 +631,7 @@ fuzzing.
    the fix is to stop erasing it, not to re-derive it heuristically.
 4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic
    merge driver for `uses` clauses** ships with the toolchain so machine-maintained
-   effect lines never cause manual merge conflicts (`wzi merge`, **shipped**; install it
+   effect lines never cause manual merge conflicts (`wzi merge`; install it
    with `git config merge.wzi.driver "wzi merge %O %A %B %A"` and
    `*.wzi merge=wzi` in `.gitattributes`; it resolves a conflict **only** when the base and
    sides name the same functions and the sides differ nowhere but their clauses. Its
@@ -638,8 +639,9 @@ fuzzing.
    Divergent public additions remain a conflict unless one side already approved the
    complete superset, because public excess is legal compatibility headroom rather than a
    `dead-effect` error
-   ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md))); CI treats effect-*added* as a
-   human-ack change (like a lockfile) and effect-*removed* as auto-clean.
+   ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md))). A CI check that treats
+   effect-*added* as a human-ack change (like a lockfile) and effect-*removed* as auto-clean
+   is designed, and no workflow runs it yet.
    Both the semantic result and Git's ordinary three-way fallback render in memory before the
    shared output transaction publishes them. When the destination is `%A` or a physical alias,
    publication requires the exact bytes the driver analyzed; Git never truncates the worktree
@@ -665,9 +667,8 @@ explained in [editor setup](../../site/src/content/docs/guides/editor-setup.md).
 
 ## Distribution
 
-How the toolchain reaches someone who has not cloned the repository. Until it does, every
-other adoption question is downstream of this one: the commands above exist, and nobody
-outside this repository can run them.
+This section covers how the toolchain reaches someone who has not cloned the repository.
+Today the commands above run only from a clone.
 
 **Every channel here is inert while the repository is private.** Releases on a private
 repository are visible only to people who already have access, and crates.io is a *source*
@@ -691,13 +692,12 @@ publications are that bootstrap and not a separate errand.
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
-**The crate version names a language milestone.** `0.1.0` means the v0.1 exit gate in
-[ROADMAP.md](../../ROADMAP.md) holds, `0.2.0` the v0.2 gate, and so on; until the first of
-them closes the crates sit at `0.0.x`, which is also exactly what Cargo reads as "no
-compatibility is promised between any two of these." One number, one meaning, and it is a
-meaning CI already checks rather than a label applied by hand. A published version can
-never be renumbered or withdrawn, so spending `0.1.0` before the gate closes would leave
-nothing to say when it does.
+**The crate version names a language gate.** The
+[program map](../../ROADMAP.md#program-map) gives each gate a version: `0.3.0` means the
+v0.3 exit gate holds, and so on. Until the first of them closes the crates sit at `0.0.x`,
+which is also exactly what Cargo reads as "no compatibility is promised between any two of
+these." A published version can never be renumbered or withdrawn, so a version waits for
+its gate.
 
 The first publication follows dependency order: `wizrt`, `wizc`, `wizrun`, then `wzi`.
 The registry resolves path dependencies by their versions, which are written literally in
@@ -737,10 +737,9 @@ reproducibility still has to hold across candidate and release builds: a changed
 blocks promotion and requires a corrected candidate process. Neither archive metadata
 normalization nor the existing-release comparison permits replacing the rehearsed bytes.
 
-Releases are the reason the CI matrix in `.github/workflows/ci.yml` runs three operating
-systems rather than one. A release job that first learns about a platform difference on
-tag day has already failed.
+The CI matrix in `.github/workflows/ci.yml` runs three operating systems so a platform
+difference appears before a release tag does.
 
 The compiler also builds for `wasm32-unknown-unknown` with its native backend `cfg`'d out,
-which is what a browser playground would need; CI checks that target so it cannot rot
-silently. The playground itself is not built.
+which is what a browser playground would need, and CI compiles that target. The playground
+itself is not built.

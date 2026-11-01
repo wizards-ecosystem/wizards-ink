@@ -70,7 +70,7 @@ OCaml's mode-annotated fragment over an Iris model whose premises are modes, cap
 reader-writer locks; it is a proof template for T5's re-argument under task migration
 ([G-093](../../ROADMAP.md#after-the-preview-m6),
 [ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)),
-and Wizzy's premise is different, green-thread confinement established by the scheduler's
+and Wizzy's premise is different, green-task confinement established by the scheduler's
 handoff with no user-visible modes, so the template's proof is not borrowed with its
 names.
 
@@ -121,7 +121,7 @@ proposition and everything it quantifies over are closed; it is not a proof clai
 
 Memory-engine correctness (Perceus garbage freedom, drop-guided reuse, and TRMC) is
 imported rather than reproved. The published algorithms' results and the claim that a
-future implementation faithfully instantiates them are `assumed`; green-thread
+future implementation faithfully instantiates them are `assumed`; green-task
 confinement will be an explicit premise of the later proof.
 
 ## Mechanization

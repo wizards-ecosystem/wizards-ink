@@ -1,6 +1,7 @@
 # Interactions and failure domains
 
-This document is the shared cross-feature contract required by
+This document states what each kind of failure ends and how each pair of features behaves
+where they meet: the cross-feature contract required by
 [ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)
 and roadmap item G-122. A feature that changes a row changes this document and its
 executable gate in the same slice. `current` describes the shipped tree; `planned` names

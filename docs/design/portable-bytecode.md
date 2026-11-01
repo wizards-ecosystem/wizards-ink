@@ -167,10 +167,10 @@ The `wizrt` adapter implements that typed outcome; the
 [G-027 record](../research/guest-depth-runtime-2026-09-05.md) is its evidence and
 [STATUS.md](../../STATUS.md) states what holds today. Version 1's image bytes,
 validation, supported scalar surface and other
-quotas do not change. The existing frame setter need not narrow from `usize`; the shared portable configuration
-range is 0 through 65,536, including root admission. Default-argument and aggregate bodies
-remain unsupported. Keep `wizrt` independent of the compiler; sharing the small admission
-law does not introduce a compiler dependency or a second artifact interpreter.
+quotas do not change. The shared portable configuration range is 0 through 65,536,
+including root admission. Default-argument and aggregate bodies remain unsupported. `wizrt`
+stays independent of the compiler; sharing the small admission law introduces no compiler
+dependency and no second artifact interpreter.
 
 `wizrun` is the `std` host adapter and depends on `wizrt`, not `wizc`. A target adapter
 implements the same two current console operations. The runtime never grants an operation

@@ -6,7 +6,7 @@ an editor, and an agent all ask the same engine the same questions.
 Source becomes a lossless tree, then a typed IR that keeps types, effects, ownership, and
 concurrency facts, then a register program that the bytecode VM, the native tier, and the
 portable image consume. This page names what each level must preserve and what each pass
-may change.
+may change, and says which parts are built and which are designed.
 
 Decision: [ADR-0011](../decisions/0011-interpreter-before-vm.md),
 [ADR-0001](../decisions/0001-rust-stage0.md),
@@ -24,11 +24,11 @@ AST (concrete enough for wzi fmt; loses nothing)
    ↓ name resolution, type + effect checking
 WIR-H   high-level typed IR: generics, effects, capabilities, ownership facts,
         pattern matches, structured concurrency, nothing semantic erased
-   ↓ lowering: monomorphization, match compilation, RC insertion + elision + reuse,
+   ↓ lowering: match compilation, RC insertion + elision + reuse,
      explicit suspension points
 WIR-M   mid-level: explicit control flow, resolved memory decisions
    ↓
-WIR-L   low-level: bytecode / Wasm / Cranelift input
+WIR-L   low-level: bytecode, the portable image, Cranelift input
 ```
 
 The three names are semantic levels, not three separate framework implementations. In
@@ -37,7 +37,8 @@ side tables; WIR-M is the register `Program`/`Op` representation of
 `crates/wizc/src/vm/code.rs` after the ownership pass in `vm/memory.rs`; WIR-L is what
 leaves that representation for the VM, the portable image, or Cranelift. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
-today.
+today. Generic bodies stay type-erased, so no level monomorphizes, and a WebAssembly input
+to WIR-L is [designed and not built](#wasm-is-designed-and-not-built).
 
 ### Standard sources
 
@@ -118,34 +119,44 @@ and `implemented` in release insertion, with `tested` runtime controls in
 is adopted for migration step 5 with the corrected coupled controls and
 [measured-cost evidence](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs), `tested`.
 
-MLIR's lesson, applied: **don't erase semantic information prematurely**: diagnostics,
-security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
-all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode
-VM (v0.2, **shipped**) → Cranelift native (pre-package gate, **shipped**) → WebAssembly
-(v0.3; LLVM not planned). **A supported semantic surface never depends on the backend**,
-the spec plus decided designs define one meaning, and each backend must implement it or
-refuse the unsupported program explicitly. The shared non-concurrent corpus and semantics
-probes run on both live backends and require byte-identical output, panic text and stack
-trace included. VM-only concurrency cases instead require the tree-walker's named refusal
-and successful VM execution.
-The tree-walker is a reference backend **frozen at the v0.1 language**: green
-threads need frames that are data, which is the VM's design and not the walker's, so a
-program using `spawn`/`scope`/`Channel` is refused there in as many words. The gate reads
-that refusal and checks the VM ran the program, so the two backends are held identical over
-everything both implement, and nothing is quietly skipped.
-Both backends keep guest call frames as data. The tree-walker drives the typed AST with
+### Backends and what each level keeps
+
+The levels keep semantic information until the tools that need it have read it, the point
+of MLIR's multi-level design: diagnostics, `wzi effects`, `wzi capabilities` and the query
+service read WIR-H, and `wzi explain-memory` reads the compiled WIR-M code.
+
+Three execution backends are built and one is designed. The tree walker interprets the
+typed AST as the reference interpreter. The bytecode VM is the default for `run` and
+`test`. The Cranelift native tier compiles hot regions inside a VM run. A WebAssembly
+backend is designed and not built, and LLVM is not planned.
+
+**A supported semantic surface never depends on the backend**: the spec plus decided
+designs define one meaning, and each backend must implement it or refuse the unsupported
+program explicitly. The shared non-concurrent corpus and semantics probes run on both live
+backends and require byte-identical output, panic text and stack trace included. VM-only
+concurrency cases instead require the tree walker's named refusal and successful VM
+execution.
+
+The tree walker tracks the non-concurrent language as it grows: fixed-width numerics and
+`Bytes` run on it (`crates/wizc/src/interp/builtins/bytes.rs`). It has no scheduler, so a
+program that reaches `spawn` or `scope` stops with the panic "structured concurrency needs
+the bytecode VM: drop `--tree-walk`". The gate reads that refusal and checks the VM ran the
+program, so the comparison covers everything both backends implement and skips nothing
+silently.
+Both backends keep guest call frames as data. The tree walker drives the typed AST with
 its own explicit continuation machine; it does not borrow the VM's bytecode or native
 stack. The [G-027 implementation](../research/guest-depth-runtime-2026-09-05.md)
-replaces the fixed call-depth panic policy with the declared per-task budget and typed
-FD-08 outcome of [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md);
+implements the declared per-task budget and the typed resource-limit outcome (FD-08 in
+[interactions.md](interactions.md)) of
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md);
 [STATUS.md](../../STATUS.md) states what holds today.
 Its execution machinery is independent, but it shares parsing, lowering,
 checking and primitive implementations with the VM. Backend agreement alone therefore
 does not establish a semantic law; G-023 requires expectations derived independently
 from the Core rules and spec beside that comparison.
-Two guarantees that make that pledge real (from the research
-pass): Map iteration is insertion-ordered, and every backend traps before Float arithmetic
-can produce a non-finite value ([spec/03](../spec/03-types.md)).
+Two language rules remove common sources of backend disagreement, both `specified` in
+[spec/03](../spec/03-types.md): Map iteration is insertion-ordered, and every backend traps
+before Float arithmetic can produce a non-finite value.
 
 G-027's shared admission owner tracks semantic call permits independently of diagnostic
 traces and register frames. The native lowering keeps one heap-continuation driver, the
@@ -188,25 +199,27 @@ Larger host stacks or silently routing every call through VM do not implement th
 
 Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
 
-**The VM is register-based.** It follows the wasmi/Lua-5 lineage (~46% fewer executed
-instructions than stack designs), with function-local register frames on a contiguous per-task
-value stack. Opcodes are **specialized by static type at compile time** (`add.i64`),
-no inline caches, no NaN-boxing (both solve dynamic-language problems Wizzy doesn't
-have). Dispatch: structured `loop+match` first, tail-call dispatch behind the same
-handler interface when Rust's `become` stabilizes. VM generics execute **type-erased**
-(dictionary passing once trait bounds exist); monomorphization is an AOT-backend
-concern.
+**The VM is register-based.** It follows the wasmi and Lua 5 design; the VM Showdown study
+reports about 46% fewer executed instructions than stack designs (`cited` in
+[research/runtime.md](../research/runtime.md), not reproduced here). Frames are
+function-local register windows on a contiguous per-task value stack. Opcodes are
+**specialized by static type at compile time** (`AddInt`), with no inline caches and no
+NaN-boxing, which serve dynamic languages. Dispatch is a structured loop over a `match`;
+tail-call dispatch behind the same handler interface waits for Rust's `become` to
+stabilize. VM generics execute **type-erased**, and a call through an interface bound goes
+through a dictionary ([ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md)).
+Monomorphization is left to an ahead-of-time backend, and none exists.
 
-**Green threads are plain data (shipped in v0.2).** Guest frames live on heap-allocated
-VM stacks, and a context switch is three vector swaps back into the scheduler loop, with no
-assembly, portable everywhere including Wasm. Every blocking instruction is written to
-be **restartable**: parking rewinds the program counter by one, so a wake-up needs no
-resume point and a spurious one costs nothing. There is no host-stack edge left: the
-higher-order library functions are Wizzy source in the prelude, so nothing calls back
-from Rust into a guest body. A native stackful coroutine would be needed only at a host-reentrancy edge, and none exists. Scheduler
-slots are **recycled**: a `Task<T>` handle owns the answer, so the moment a thread
-retires its slot goes back on a free list, and a program that spawns forever does not
-grow forever. Channels are reference-counted like any other value.
+**Green tasks are plain data.** Guest frames live on heap-allocated VM stacks, and a
+context switch is three vector swaps (frames, registers, value stack) back into the
+scheduler loop, with no assembly. Every blocking instruction is written to be
+**restartable**: parking rewinds the program counter by one, so a wake-up needs no resume
+point and a spurious one costs nothing. There is no host-stack edge left: the higher-order
+library functions are Wizzy source in the prelude, so nothing calls back from Rust into a
+guest body. A native stackful coroutine would be needed only at a host-reentrancy edge, and
+none exists. Scheduler slots are **recycled**: a `Task<T>` handle owns the answer, so a
+retiring task's slot goes back on a free list, and slot storage follows peak live tasks
+rather than total spawns. Channels are reference-counted like any other value.
 
 **Cranelift's division of labor.** It contributes register allocation and local
 optimization only; every ownership-aware transform, meaning RC insertion and elision, borrow
@@ -243,9 +256,13 @@ ownership boundaries are executable invariants, not profile
 assumptions
 ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
 
-**Wasm.** The VM-compiled-to-Wasm backend runs green threads with no Wasm support at
-all; the direct-AOT backend gates on the stack-switching proposal (Asyncify as
-fallback); linear-memory RC always, never WasmGC; emitted WASI components carry WIT
+### Wasm is designed and not built
+
+Nothing emits or executes Wasm today: CI compiles `wizc` for `wasm32-unknown-unknown` as a
+target only ([STATUS.md](../../STATUS.md)). The design is this. A VM compiled to Wasm would
+run green tasks with no Wasm support at all, because their frames are data. A direct
+ahead-of-time backend would gate on the stack-switching proposal, with Asyncify as
+fallback. Both use linear-memory RC, never WasmGC. Emitted WASI components would carry WIT
 worlds mirroring the capability manifest.
 
 ## Compiler queries
@@ -255,29 +272,32 @@ that the compiler owns
 ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md);
 [research/syntax-tooling.md](../research/syntax-tooling.md)):
 
-- Crates: `line-index`, `text-size`. The incremental queries are not a crate: each
+- Crates: `line-index`. The incremental queries are not a crate: each
   source, module and program version is a record in a generational arena with fixed cells
   for its lex, parse, lower, analyze and check results
   ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)).
-- Parser: hand-written resilient recursive descent + Pratt (matklad's rust-analyzer
-  recipe), never panics, always yields a full tree with error nodes.
-- Query graph: `parse(file)` → `item_tree(file)` (**outline-first**: signatures without
-  bodies, the Kentucky Mule result that makes body-checking embarrassingly parallel and
-  incremental) → `type_of(def)` → `check_body(def) -> Vec<Diagnostic>` → `eval(def)`.
-  **The v0.1 tree-walker is just another query** over the same database.
+- Parser: hand-written resilient recursive descent (matklad's rust-analyzer recipe). It
+  always yields a full tree with error nodes, `tested` in
+  `crates/wizc/tests/resilience.rs`.
+- Query order: those cells run lex, parse, lower, analyze, check, and
+  `Session::query_counts` counts each. Inside a check, a definition's body result depends
+  on the outlines of what it reads, signatures without bodies, the Kentucky Mule split
+  (`cited` in [research/syntax-tooling.md](../research/syntax-tooling.md));
+  [the checker boundary](#the-checker-boundary-and-its-decomposition) gives the reuse rules.
+  Running a program is not a query: it is the [fallible transition](#execution-is-a-fallible-transition)
+  below.
 - The typed AST is a **flattened arena** (u32 indices, types in side tables: the
   design literature reports large interpreter speedups from that locality, and a
   postorder flattened AST is already half a bytecode; this repository retains no
   measurement of its own for that choice); environments are per-frame slot vectors
-  resolved at check time (which *is* the VM's register model). v0.1 carries into v0.2
-  instead of being thrown away.
-- One library crate; the `wzi` CLI, the persistent JSON-RPC service, the LSP server, and
+  resolved at check time, which is the VM's register model.
+- One library crate; the `wzi` CLI, the line-delimited JSON query service, the LSP server, and
   an **MCP server** are thin frontends over one compiler query engine. Each protocol maps
   the operations it supports; their wire-level catalogues are not identical.
 
 ### The checker boundary and its decomposition
 
-The program query now reuses immutable inference results for constants, functions
+The program query reuses immutable inference results for constants, functions
 and tests. Stable definition identities, resolved outlines and actual positive and
 negative lookup dependencies decide whether an earlier result remains valid.
 Metered assembly rebinds its expression, pattern, type and declaration identities,
@@ -388,16 +408,19 @@ These paths are `implemented` and `tested`; their full-source validation cost re
 inside the [current scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix),
 alongside repeated edits, concurrent clients and process resident memory.
 
-Execution is a fallible transition, not a convention between those queries and a backend.
+### Execution is a fallible transition
+
+Execution is a checked step, not a convention between those queries and a backend.
 Only a diagnostic-free check bound to the exact analyzed module order can compile or run;
 the bound AST is available to clients only by immutable reference,
 bytecode is privately tied to that check, and native code to that bytecode. Invalid entry
 indices, stale units, and cross-program backend objects are structured preparation errors
 ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)).
 
-The catalogue API (same engine the CLI uses), **shipped in v0.2** through `wzi serve`
-and `wzi mcp` over one dispatch table; `wzi lsp` maps its supported editor operations
-into the same engine:
+### The query catalogue
+
+The catalogue API uses the same engine as the CLI. `wzi serve` and `wzi mcp` serve it over
+one dispatch table, and `wzi lsp` maps its supported editor operations into the same engine:
 
 ```text
 open(file|root)                  edit(file, source)
@@ -408,7 +431,9 @@ members(position)                hover(position)
 definition(position)             effects()
 holes()                          fits(position)
 contextFor(position)             prefixTypability(position, revision)
-format(file)                     explain(code) / explained()
+rename(position, new_name)       format(file)
+capabilities(file)               authorityTransition(file, source, positions, expectedRevision)
+explain(code) / explained()
 ```
 
 Open editor buffers are inputs to this database, not patches applied to an arbitrary
@@ -436,37 +461,42 @@ generic substitutions and bounds, optional reads, and mutable `inout` places use
 checker's own laws one token early. A real access with no legal candidates remains an
 empty member context rather than falling back to unrelated global symbols.
 
-`possible_tokens(position)` is still last, for the reason below. `expectedType` answers
+`possible_tokens(position)` is not built, for the reason below. `expectedType` answers
 from the checker's own result, between tokens too on the recovered expression paths the
 query API supports; a bare missing right-hand side still recovers as `Unit` before the
 query layer and offers no `fits`, so not every incomplete parser state is a hole position.
 
-An agent asks *"what can legally appear here?"* instead of guessing:
+A client asks what can legally appear at a position instead of guessing. From the
+repository root, `wzi serve` takes one JSON request per line. For the `???` in
+`examples/site/diagnostics/typed_hole.wzi`, inside `fn main() uses io`, with the file open:
 
-```json
-{
-  "expected_type": "Result<User, net.Error>",
-  "allowed_effects": ["net"],
-  "visible_symbols": ["user_id", "client", "retry_count"]
-}
+```text
+{"id":3,"method":"expectedType","params":{"file":"examples/site/diagnostics/typed_hole.wzi","line":5,"column":20}}
+{"id":3,"ok":true,"result":{"expected_type":"Int"}}
+{"id":4,"method":"allowedEffects","params":{"file":"examples/site/diagnostics/typed_hole.wzi","line":5,"column":20}}
+{"id":4,"ok":true,"result":{"allowed_effects":["io"]}}
 ```
 
-Priority order, set by evidence about what agents use (the
-generate → compile → read structured diagnostics → fix loop dominates):
-(1) `diagnostics(partial_program)` with fix-its, (2) `expected_type` + ranked hole fits,
-(3) the MCP server exposing both, (4) `allowed_effects`, (5) `possible_tokens` **last**.
-Logit masking only pays inside an inference server, so it waits for a completion/FIM
-integration; until then the grammar is published machine-readably to keep that door
-open.
+Query names are camelCase and answer fields are snake_case. `symbols` answers what is
+nameable at the same position.
+
+The priority order comes from
+[research/syntax-tooling.md](../research/syntax-tooling.md), which found that coding tools
+mostly use a compiler through a generate, compile, read structured diagnostics, fix loop:
+(1) `diagnostics` with fix-its, (2) `expectedType` and ranked hole fits, (3) the MCP server
+exposing both, (4) `allowedEffects`, (5) `possible_tokens` **last**. The first four are
+built. Logit masking only pays inside an inference server, so `possible_tokens` waits for a
+completion/FIM integration. That record also asks for a machine-readable grammar; none is
+published yet beyond the highlighting grammar `site/src/languages/wzi.tmLanguage.json`.
 
 **Generation-time queries (committed in ADR-0023 decision 5, from the 2026 alignment
-audit [research/alignment.md](../research/archive/alignment.md)):** the 2025 research wave
-(type-constrained decoding at PLDI 2025, Hazel's typed holes for language models at
-OOPSLA 2024 and its incremental typing at OOPSLA 2025) says AI-era compilers are judged on
+audit [research/alignment.md](../research/archive/alignment.md)):** research from 2024 and
+2025 (`cited`: type-constrained decoding at PLDI 2025, Hazel's typed holes for language
+models at OOPSLA 2024 and its incremental typing at OOPSLA 2025) asks a compiler
 *generation-time* questions as well as after-the-fact diagnostics. What ships today is the
 inhabitation half: `expectedType` answers between tokens on recovered paths, `holes` and
 `fits` rank candidates by type and by the enclosing authority budget, and
-`contextFor(hole)` assembles the expected type, the scope, and the related definitions
+`contextFor` assembles the expected type, the scope, and the related definitions
 ([ADR-0029](../decisions/0029-marked-core.md)). The other half is
 **prefix typability**: whether the bytes of a file before a position can still extend to
 a well-typed program when only a suffix is appended and every other source stays fixed.
@@ -477,7 +507,7 @@ the [tooling page](tooling.md#prefix-typability) describes the answer. The decod
 queries that would consume it inside an inference loop stay set aside under ADR-0029
 until Wizzy owns such a loop. The shipped queries are incremental on compiler-owned cells
 under [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md) and serve
-structure editors and refactoring tools as well as agents: one API, two audiences.
+structure editors and refactoring tools with the same API as coding tools.
 
 **The context an answer is bound to.** `contextFor` returns the hole (its expected
 type, the enclosing `uses` allowance, the symbols in scope and the ranked fits), the
@@ -498,43 +528,62 @@ revision it was written for and either published atomically or dropped, `wzi fix
 already refuses a source that changed after it was analyzed, rename edits carry the
 revision they were computed against, and a `prefixTypability` request naming a revision
 the session has moved past is refused with `compiler-invalidated`, never answered
-against the newer source. A candidate that compiles is only that: intent is a
-different question, and the
+against the newer source. Compiling does not establish that a candidate does what was
+intended; the
 [evaluation shape](../research/frontier-review-integration-2026-09-07.md#evaluation-shape-for-compiler-guided-tooling)
-of the frontier integration record keeps the two apart.
+of the frontier integration record measures the two separately.
 
 ## Partial programs and typed holes
 
-Editors and agents work with incomplete programs. Following Hazel's marked-calculus
-principle, **the checker produces a typed result for every parseable program**
-(error nodes get an error type
-that unifies with everything, so one mistake never cascades into fifty). `???` is a
-first-class **typed hole**, **shipped early**: it arrived with the query API rather
-than waiting for v0.3, because the queries are what make it worth having:
+Editors and other tools work with incomplete programs. Following Hazel's marked-calculus
+principle, **the checker produces a typed result for every parseable program**: an error
+node gets an error type that unifies with everything, so a mistake does not repeat through
+everything that uses it (`tested` in `crates/wizc/tests/resilience.rs`). `???` is a
+first-class **typed hole**. This is `examples/site/diagnostics/typed_hole.wzi`:
 
 ```wzi
-fn get_user(id: Int) -> User {
-    ???
+fn default_port(secure: Bool) -> Int {
+    if secure { 443 } else { 80 }
+}
+
+fn main() uses io {
+    let port: Int = ???
+    print("port {port}")
 }
 ```
 
+`wzi check` reports the hole's type and accepts the program with a warning:
+
 ```text
-hole: expected User
-allowed effects here: net
-in scope: id: Int, client: HttpClient
-fits (ranked): client.fetch_user(id) · refine: client.get(_) 
+warning[hole]: `???` here is Int
+ --> examples/site/diagnostics/typed_hole.wzi:6:21
+6 |     let port: Int = ???
+  |                     ^^^
+  = help: `wzi serve` and `wzi mcp` answer `fits` with what would go here
+
+examples/site/diagnostics/typed_hole.wzi: ok
 ```
 
-Hole fits follow GHC's proven design: expected type from bidirectional checking, ranked
-candidates (exact match first, then refinement fits needing ≤2 arguments, capped), served
-as JSON by the `holes` and `fits` queries. Wizzy adds one question GHC cannot ask: a
-candidate whose effects the enclosing `uses` clause does not allow **is not a fit**,
-however well it types, so the ranking knows the difference between code that would
-compile and code that would compile *here*. A function that still has a hole is exempt
-from clause checking in both directions, because a clause is a proof about a body and
-this body is not written yet. *Executing* a hole traps with the type that belonged there,
-identically on both backends; Hazel-style evaluation *around* holes is a research option
-for later.
+The `holes` query answers with the same type, the clause in force, and candidates. Here
+`in_scope` and `fits` are cut to one entry each and `...` marks the omissions:
+
+```text
+{"expected":"Int","allowed_effects":["io"],
+ "in_scope":[{"name":"default_port","kind":"function","ty":"fn(Bool) -> Int",...},...],
+ "fits":[{"text":"default_port(_)","kind":"refine","ty":"fn(Bool) -> Int",...},...],...}
+```
+
+Hole fits follow the design of GHC's typed holes (`cited`): expected type from
+bidirectional checking, ranked candidates (exact match first, then refinement fits needing
+≤2 arguments, capped), served as JSON by the `holes` and `fits` queries. Wizzy also filters
+on authority: a candidate whose effects the enclosing `uses` clause does not allow **is not
+a fit**, however well it types, so the ranking separates code that would compile from code
+that would compile at this position. A function that still has a hole is exempt from clause
+checking in both directions, because a clause describes a body and this body is not written
+yet. *Executing* a hole panics with the type that belonged there ("reached a hole: `???`
+here has to be Int"), identically on both backends, `tested` in
+`crates/wizc/tests/holes.rs`; Hazel-style evaluation *around* holes is a research option for
+later.
 
 ## Pass contracts
 
@@ -560,7 +609,7 @@ a recovered program and not a semantic verdict.
 | --- | --- | --- | --- | --- | --- |
 | Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that exceeds its budget, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates. Debug inspection of lexer partitions, lossless-tree structure and arena references before return is `implemented`; bounded success, corruption, refusal, cancellation and panic controls are `tested` in the [source-boundary record](../research/semantic-oracles-2026-09-05.md#2026-10-09-source-and-arena-boundaries). Those checks establish structural consistency, not literal meaning or evaluation order; G-024 owns the typed stops |
 | Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models (the Core model also admits bounded `for` and `while` loops and direct calls with `inout` writeback between generated functions: 96 programs match it on the tree walker and the VM, and it rejects both backends when a range's lowering is made wrong in an isolated copy, `tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
-| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `TakePlace`, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
+| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `Move` operand, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
 | WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Results, traps and defined signals; the order of guest-visible effects; cleanup obligations and their specified order; logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)); the source attribution the language promises; the live state a tier exit transports; and, as [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)'s differential obligation on the tier rather than a guest-observable fact, agreement with the VM on driver observations and memory counters for every operation the lowering implements, with scheduler turns kept at the fuel checkpoints where cancellation is delivered | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference, the Core reference's 96 loop-and-call programs on the VM with native regions, where runs start a native region 67 times, in 32 of the programs (in the other 64 no native code runs), and native code compiles none of their generated functions whole (`tested`), and all five metamorphic relations on the VM with native code over the same 720 generated programs per rewrite as on the tree walker and the VM (`tested`), extraction since the repair of the native miscompilation of a `match` passed as a call argument that it exposed ([native correctness record](../research/native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03); [oracle record](../research/semantic-oracles-2026-09-05.md#metamorphic-relations-2026-10-02)). Of each relation's 1,440 native-enabled runs, the programs and their rewrites, 91 to 102 run wholly as compiled code, entering `main` at its first instruction with no fallback to the VM, and the rest run native regions with the VM running the rest; each test reports its counts and fails below half of them (`tested`), so these relations are complete-native evidence only for those runs. The pass's invariant check on emitted code is Cranelift's IR verifier, set on explicitly in debug and release builds: it checks each function native lowering emits before Cranelift optimizes it, after each of Cranelift's IR passes and before machine code is emitted (`implemented`), and a malformed function is refused with a verifier error (`tested`). It establishes well-formed Cranelift IR, its types, dominance and signatures, not that the IR computes what the WIR-M body does. In release builds it costs about a tenth of native compile time (measured on 120 generated programs) |
 | WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
 
@@ -649,17 +698,19 @@ observations and CLI failure-path reporting are `tested` through the
 Every diagnostic is a structured object rendered secondarily as friendly text:
 
 ```text
-Diagnostic { code, severity, spans+labels, message,
+Diagnostic { code, severity, span, labels, message,
              fixits: [{ edit, applicability: MachineApplicable | MaybeIncorrect }] }
 ```
 
-The **applicability** field (Rust's lesson) is what makes `wzi fix` trustworthy: only
-`MachineApplicable` suggestions are auto-applied; everything else asks. One diagnostic
-serves terminal, IDE, CI, and agents, including Dial-3 effect fix-its (`add uses net`)
-and review-facing capability summaries ("this change adds `proc.spawn`, full-authority
-equivalent"). Message style: state the fact, show the code, list concrete fixes; never
-bare codes. `--format=sarif` is emitted for GitHub code scanning and CI interop (SARIF
-is an interchange format, never the internal model).
+The **applicability** field decides what `wzi fix` may do, as in Rust: only
+`MachineApplicable` suggestions are auto-applied, and everything else stays a suggestion.
+One diagnostic serves the terminal, an editor, CI and coding tools, including the effect
+fix-its (`write uses io`). `wzi capabilities` marks a `proc` requirement "full-authority
+equivalent"; a review summary of what a change adds is designed with package diffs
+([authority.md](authority.md#layer-4-manifests-computed-never-promised)). Message style:
+state the fact, show the code, list concrete fixes; never bare codes. `--format sarif` is
+emitted for GitHub code scanning and CI interop (SARIF is an interchange format, never the
+internal model).
 
 ## Stage 0 and self-hosting
 

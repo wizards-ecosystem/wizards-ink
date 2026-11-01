@@ -17,11 +17,10 @@ Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0083](../decisions/0083-one-runtime-driver.md), and
 [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md).
 
-The compiler builds nominal capture summaries, launch attenuation, capability reporting,
-opaque representation boundaries, the unified production/simulation/replay driver, and the
-**root capability handed to `main`**. Attenuating that root, scoped grants, and
-capability-taking standard-library operations are unbuilt; the v0.3 capability runtime is
-not yet complete.
+The compiler builds nominal capture summaries, whole-effect launch checks, capability
+reporting, opaque representation boundaries, the unified production/simulation/replay
+driver, and the **root capability handed to `main`**. Attenuating that root, scoped grants,
+and capability-taking standard-library operations are unbuilt M2 work.
 
 The [capability-runtime threat model](../research/capability-runtime-threat-model-2026-10-07.md)
 and [paired fixture contracts](../research/capability-runtime-adversarial-fixtures-2026-10-07.md)
@@ -57,9 +56,9 @@ stated in [spec/09](../spec/09-modules.md).
 
 Everything below in this section, from attenuation to narrowing to a target to
 capability-taking primitives, is the design the root exists for and is **not built**.
-`fn main()` remains valid and unchanged, and the v0.1/v0.2 corpus is entirely ambient.
-
-Effectful stdlib primitives require one:
+`fn main()` remains valid and unchanged, and every program in the accepted corpus today
+uses ambient authority. In the design, effectful stdlib primitives require a capability
+value. This sketch does not run today, and `net` is not yet a declared effect:
 
 ```wzi
 fn main(caps: Caps) uses io, fs.read, net {
@@ -67,8 +66,7 @@ fn main(caps: Caps) uses io, fs.read, net {
     let data_dir = caps.fs.read_only("./data")     // attenuate: narrower authority
     let api = caps.net.host("api.example.com")     // this host only
 
-    run_plugin(plugin, data_dir)    // the plugin can read ./data and do NOTHING else,
-                                    // not because a sandbox watches it, but because
+    run_plugin(plugin, data_dir)    // the plugin can read ./data and do NOTHING else:
                                     // no other authority value exists in its world
 }
 ```
@@ -82,10 +80,11 @@ fn main(caps: Caps) uses io, fs.read, net {
   distinguished **`ambient` effect**. Cap-strict mode is "`ambient` is denied at
   this package/program boundary", checked by the ordinary effect system. One stdlib,
   no second API; a dependency that leans on ambient authority shows `ambient` in its
-  derived manifest, which the install diff renders as a red flag. (This closes
-  the "two-stdlibs" ambient-authority hole the research pass found; CHERI's
-  hybrid-mode lesson: convenient and strict code may coexist iff the boundary is visible
-  in the type system.)
+  derived manifest, which the install diff renders as a red flag. This avoids shipping two
+  standard libraries, one ambient and one strict. As in CHERI's hybrid mode (`cited` in
+  [research/authority.md](../research/authority.md)), convenient and strict code may coexist
+  iff the boundary is visible in the type system. The `ambient` effect is not declared today: `uses ambient` is an
+  `unknown-effect` error.
 - This is the object-capability discipline: no ambient authority (or ambient as a
   declared effect), and attenuation by construction. It is what would let a third-party
   package, a plugin, or generated code run with only the authority it was handed.
@@ -98,21 +97,28 @@ fn main(caps: Caps) uses io, fs.read, net {
 
 ## Layer 3: launch flags
 
-The deleted `allow { } / deny { }` language blocks return as *how you run a program*: a
+A whole-program grant is a flag on the launch command, not a language block: a
 launch is refused unless the grant covers what the checked entry needs, and the root
 `main` receives is that need, not the grant
 ([ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)):
 
 ```bash
 wzi run app.wzi --allow io --allow fs.read
-wzi run untrusted.wzi --deny-all            # main's caps grant nothing
+wzi run untrusted.wzi --deny-all            # refused if main needs any authority
+```
+
+A refused launch names what is missing, and the program does not start:
+
+```text
+error: this program uses io, which you did not allow
+  = help: add --allow io, or drop the flags to grant everything it declares
 ```
 
 **Built today, whole effects only.** A grant is a namespace, so `--allow fs` covers both
 halves of it, and the check happens *before* `main` runs. Nothing the entry can reach is
 outside its inferred ground effect set: receiving a `Caps` adds no effect, and no operation
-turns one into authority the check did not see, which makes refusing to start an exhaustive
-attenuation rather than a sampling one. A scoped grant
+turns one into authority the check did not see, so refusing to start covers everything the
+run could do at effect granularity. This is not an OS sandbox. A scoped grant
 (`--allow net:api.example.com`) is **refused with a message** rather than silently widened,
 because narrowing an effect to one target is an attenuation operation, and those do not
 exist yet.
@@ -222,14 +228,18 @@ theorem in [formal.md](formal.md).
 
 **Escape hatches are top-of-lattice.** Anything reaching `unsafe.ffi`, `proc.spawn`,
 or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
-`fs.read`, which is the hole the NDSS Deno study found, and silencing it in the diff
-requires an explicit audit entry.
+`fs.read`; the NDSS 2025 Deno study (`cited` in
+[research/authority.md](../research/authority.md)) found that gap in Deno's permissions.
+Silencing it in the diff requires an explicit audit entry. `wzi capabilities` already marks
+a `proc` requirement "full-authority equivalent"; the audit entry needs the package system.
 
 Scopes and the install-time diff below are not built: they need a package system, which
 Wizzy does not have yet.
 
-Approval is **diff-based, never list-based**, because permission lists get rubber-stamped
-(Android's measured ~84% grant rate); deltas get read:
+Approval is **diff-based, never list-based**: Android users grant about 84% of permission
+requests and rarely read them (`cited` in [research/authority.md](../research/authority.md)),
+so the design shows what changed rather than the whole list. `wzi add` does not exist yet;
+this is the designed prompt:
 
 ```text
 $ wzi add image-tools
@@ -239,16 +249,16 @@ image-tools 2.1, changes since approved 2.0:
 Approve? [y/N]
 ```
 
-First install shows the full manifest once; upgrades show only deltas; acknowledgments
-are recorded in the lockfile; CI fails on unacknowledged deltas. A dependency update
-that gains authority is visible before any code runs.
+In this design, first install shows the full manifest once, upgrades show only deltas,
+acknowledgments are recorded in the lockfile, and CI fails on unacknowledged deltas, so a
+dependency update that gains authority would be visible before any code runs.
 
 ## How the four layers compose
 
 Each layer answers one question and feeds the next: the compiler derives what a program
 can do (effects), the program controls what its parts may do (capability values), the
 user controls what the whole program may do (launch flags), and the ecosystem sees all of
-it (manifests). No mechanism duplicates another, and deleting any one reopens a hole.
+it (manifests). The first and third are built, as this page's opening states.
 Foreign code is not an escape hatch from the design:
 [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md) gives Wizzy exactly two
 foreign boundaries, a capability-enforced Wasm component and a generated, contract-checked

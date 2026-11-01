@@ -14,14 +14,14 @@ Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 ([research/runtime.md](../research/runtime.md)) and by
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md). Suspension, cleanup,
 capture facts, deterministic scopes, and the runtime boundary are completed by
-[ADRs 0078, 0080, 0082, and 0083](../decisions/README.md). Basic tasks shipped in v0.2;
-the unified unwind/driver and deterministic-scope discipline are now held. The normative
-surface is [spec/11](../spec/11-concurrency.md); actors and `Shared<T>` are later work.
+[ADRs 0078, 0080, 0082, and 0083](../decisions/README.md). Tasks, the unified unwind and
+driver, and the deterministic-scope discipline are built on the VM. The normative surface
+is [spec/11](../spec/11-concurrency.md); actors and `Shared<T>` are later work.
 
 ## No function coloring
 
 There is no `async` keyword, no `await`, and no async function type. **Any function may
-suspend** (network, disk, sleep, channel receive); the runtime schedules green threads
+suspend** (network, disk, sleep, channel receive); the runtime schedules green tasks
 Go/BEAM-style. The compiler infers an internal `suspend` fact ([effects.md](effects.md))
 that never appears in `uses` clauses and retains it in the full capture summary.
 ADR-0078 supersedes the
@@ -30,12 +30,13 @@ consumer requires it, with no assertion syntax.
 
 ## Preemption: fuel, not signals
 
-Scheduling is **fuel-based, BEAM-style**: every green thread gets a budget of reduction
-units (≈4000 to start), decremented and checked at **call entries and loop back-edges**;
+Scheduling is **fuel-based, BEAM-style**: every green task gets a budget of 4000 reduction
+units, decremented and checked at **call entries and loop back-edges**;
 exhaustion yields to the scheduler. Straight-line code between back-edges is finite, so
 guest work between checkpoints is bounded without per-instruction cost, and *every*
 Wizzy loop is preemptible, with no Go-style async-signal machinery. This does not bound
-the wall-clock duration of a synchronous host callback. Builtins declare a cost.
+the wall-clock duration of a synchronous host callback. The design has builtins declare a
+fuel cost; none declares one today.
 The VM implements those checkpoints. The tree-walker is a sequential reference backend
 and does not expose the concurrency surface.
 
@@ -99,19 +100,20 @@ fn dashboard(id: Int) -> Page uses net {
 }
 ```
 
-- `spawn expr` starts the expression on a new green thread and returns a
+- `spawn expr` starts the expression on a new green task and returns a
   `Task<T>`; `task.join()` suspends until the value is ready.
 - `scope { }` is the structure: **no task outlives the scope that owns it**. Leaving the
   scope, normally or by early return or an abnormal signal, first guarantees every child
   task has completed, failed, or been cancelled; a child that still cannot run when its
   owner has finished unwinding under deadlock passes to the scope above
-  ([spec 11](../spec/11-concurrency.md)). Leaks are impossible by construction.
+  ([spec 11](../spec/11-concurrency.md)). This is `specified` as T7 and `tested` on the VM
+  in `crates/wizc/tests/concurrency.rs`.
 - A task's result belongs to its scope, so no handle outlives it either: the scope closes
   every result no join took as it leaves, and a handle the checker sees leave the scope
   is `task-escapes-scope`.
 - A `try`-style failing task returns its `Result` through `join()` like any value.
-- Detaching (rare, explicit) is a stdlib call that requires a capability; an escaped
-  background task is an authority, not a default.
+- Detaching is designed as a rare, explicit stdlib call that requires a capability, so an
+  escaped background task is an authority rather than a default. It is not built.
 
 ### Failure and cancellation semantics
 
@@ -131,8 +133,8 @@ The rules follow Trio's structured-concurrency model, stated exactly:
   A cancelled task can still flush and close; an all-blocked cleanup remains an
   all-blocked runtime error rather than acquiring a hidden timeout.
 - **Channel handoff is atomic.** A send/receive interrupted by cancellation either fully
-  transfers the message or leaves it with the sender, so cancellation can never corrupt a
-  channel. [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)
+  transfers the message or leaves it with the sender, `tested` on the VM and the native tier
+  (IX-02 in [interactions.md](interactions.md)). [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)
   extends the rule to moved resources, and G-092's model names the four states a value
   passes through, sender-owned, in flight, receiver-owned and retired, and requires
   exactly one owner and exactly one discharge of the resource obligation at every
@@ -240,11 +242,12 @@ Data-race freedom for the shipped Core without `Shared` is `specified` as T5. It
 `argued` or `mechanized`; conformance tests are not a proof
 ([ADR-0042](../decisions/0042-theory-sequencing.md)).
 
-Value semantics does the heavy lifting: values crossing task boundaries are semantically
-copies. There is no shared mutable memory to race on. Channels (`Channel<T>`, v0.2)
-implement the send ladder from [memory.md](memory.md): a uniquely-held message **moves**
-(zero copy, zero atomics, so the common freshly-built-message case is free); an aliased
-one deep-copies. The two differ only in speed, never in semantics. Closures passed to `spawn`
+Value semantics carries this: values crossing task boundaries are semantically
+copies, and the current language surface has no shared mutable memory between tasks.
+Channels (`Channel<T>`) implement the send ladder from [memory.md](memory.md): a
+uniquely-held message **moves** (zero copy, zero atomics, so a freshly built message costs
+no copy); an aliased one is shared copy-on-write in today's runtime, and deep-copies in the
+multicore design. The two differ only in speed, never in semantics. Closures passed to `spawn`
 follow the escaping-capture rules ([spec/05](../spec/05-functions.md)): captures are
 values, so a spawned task can never share mutable state by accident.
 
@@ -305,5 +308,5 @@ The dependency graph of a straight-line body (`profile`/`orders`/`friends` all d
 only on `id`) is fully visible to the compiler. Calls that satisfy the full query-safe
 predicate may become candidates for reordering after dependency and alias checks; an
 empty `uses` projection is not enough. Auto-parallelizing them is a **research
-experiment** for after v0.3, gated on demonstrated wins in determinism, debuggability,
+experiment** for after the Foundation Baseline, gated on demonstrated wins in determinism, debuggability,
 and real performance. Until then, parallelism is what `spawn` says it is.

@@ -33,8 +33,8 @@ carry effect rows (§Function types). The later piece is capability-value mockin
 ## The model
 
 An **effect** in source is a nominal authority kind running a function may exercise:
-`io`, `fs.read`, `fs.write`, `net`, `proc`, `time`, `random`, and `ambient`
-([authority.md](authority.md)). Authority is transitive: a function has the union of its
+`io`, `fs.read`, `fs.write`, `env`, `proc`, `time`, `random`, and, as designed and not yet
+declared, `net` and `ambient` ([authority.md](authority.md)). Authority is transitive: a function has the union of its
 own exercised kinds and those of everything it calls, including kinds reached through a
 handed capability. `random` is the replayable generator; the secure source is `std.secrets`
 under the sibling effect `secrets`, decided by
@@ -59,7 +59,7 @@ One summary, several projections, and a consumer reads the one its question need
 | Unknown/top | Every strict consumer, which reports an incomplete answer rather than under-approximating |
 | Declared public ceiling beside inferred exercise (G-053) | Interface compatibility, audit mode, package diffs, `wzi effects` |
 
-Three rules keep the projections honest as the model grows. Equality of one projection
+Three rules hold for the projections as the model grows. Equality of one projection
 never implies equality of the summary: two functions with the same `uses` clause may
 differ in provenance, cleanup positions or facets, and the summary's own equality compares
 every component. Unknown never becomes authority-free or pure: erasing a concrete callable
@@ -79,7 +79,7 @@ and a task boundary is stated per boundary in
 [compiler-architecture.md](compiler-architecture.md#pass-contracts) and per row in
 [interactions.md](interactions.md).
 
-Suspension is never displayed in `uses`: under green threads nearly every I/O operation
+Suspension is never displayed in `uses`: under green tasks nearly every I/O operation
 implies it, so displaying it would double diff churn and re-introduce function coloring.
 It is tracked in the full summary and exposed separately in callable queries and
 runtime observations. ADR-0078 resolves the old `@nosuspend` conflict: a context that
@@ -111,10 +111,10 @@ fn save(r: Report) -> Result<(), fs.Error>
 fn main() uses io, fs.write, net { ... }          // complete authority projection
 ```
 
-Why this beats the alternatives: with fully inferred, invisible effects, a dependency
-update can silently start exfiltrating data (the type system knew; no human saw), and
-declaring effects only at public boundaries hides effect creep inside modules. Dial 3
-costs a little signature length, and the compiler pays the bookkeeping.
+The alternatives were rejected for these reasons: with fully inferred, invisible effects, a
+dependency update can start exfiltrating data with no change a reviewer sees, and declaring
+effects only at public boundaries hides effect creep inside modules. Dial 3 costs signature
+length, and the compiler does the bookkeeping.
 
 Compiler authority results name the current body's exercise `inferred` and keep its
 written ceiling in `declared`, which is null when no clause is written. An `unknown`
@@ -152,11 +152,14 @@ host-callback duration.
 
 - Nominal declarations display as a dotted hierarchy: `fs.read` and `fs.write` roll up to
   `fs`; `uses fs` grants the sealed member set of the compiled module interface.
-- **The compiler has no built-in effect list.** Effects are *declared* where their
-  primitives live: `std.fs` declares `fs.*`, `std.net` declares `net`. A third-party AI
+- **The design has no built-in effect list.** Effects are *declared* where their
+  primitives live: `std.fs` declares `fs.*`, `std.net` declares `net`. A third-party
   library declares `effect ai` and its `ask` primitives carry `uses ai`, and the language
-  never hard-codes `ai` (or anything else). New domains extend the system without
-  compiler changes.
+  never hard-codes `ai` (or anything else), so new domains extend the system without
+  compiler changes. Today every primitive is a compiler builtin with its effects in the
+  builtin table, so a declared effect is refused where it is used, with
+  `unperformable-effect`, until capability values give it a primitive. `std.net` does not
+  exist.
 - **An effect belongs nominally to the module that declared it.** Equal text in unrelated
   modules is not equal authority. It may be declared once; `pub effect` exports the name,
   and a private one is only nameable where it was written. A local `effect io.extra`
@@ -176,13 +179,13 @@ host-callback duration.
 
 ## Function types: where effect syntax does appear
 
-The research pass confirmed what every effect-typed language discovered: the "never
-write effect syntax" promise must draw its honest boundary at **functions stored in
-data**. The rule (Flix's, proven livable):
+The promise that nobody writes effect syntax stops at **functions stored in data**, as it
+does in other effect-typed languages. The rule is Flix's (`cited` in
+[research/effects.md](../research/effects.md)):
 
 - A bare `fn(A) -> B` type in **parameter position**, by value or `read`, is implicitly
   capture-polymorphic: callbacks and HOFs never need annotation, and a bare-looking `map`
-  signature is *polymorphic*, not authority-free. Documented loudly.
+  signature is *polymorphic*, not authority-free.
 - A bare `fn(A) -> B` in a **struct field, return position or `inout` parameter** means
   **authority-free**.
   Storing or returning an authority-using function writes the authority row into the type:
@@ -201,8 +204,8 @@ data**. The rule (Flix's, proven livable):
 The two rules answer two different questions, and both stay. A parameter callback is
 polymorphic because its supplier is the call site, where the concrete summary is known
 and flows through the forwarded position. A stored or returned bare `fn` is a promise
-about a value whose supplier the consumer may never see, so authority-free is the only
-default that cannot lie, and a row is how a wider promise is written.
+about a value whose supplier the consumer may never see, so a bare type promises no
+authority, and a row is how a wider promise is written.
 
 The mechanism is bounded and rank-1. Inference copies a function value's type where it
 flows into a typed position, with a fresh row variable in place of each of its rows, and
@@ -225,37 +228,39 @@ without spreading unrelated authority into any signature
 
 ## Machine-maintenance hygiene
 
-The failure modes of generated annotations (F# signature files' drift, diff noise,
-review blindness) are designed against, not hoped away:
+Generated annotations can drift (F# signature files), add diff noise, and stop being
+reviewed. Three mechanisms answer those failures, and the first two are built:
 
 - Canonical formatting: sorted effects, deterministic layout, `uses fs` rollup when all
   sub-effects are present, so the formatter and fixer can never disagree.
-- A **semantic merge driver for `uses` lines** ships with the toolchain from day one. It
+- A **semantic merge driver for `uses` lines** ships with the toolchain as `wzi merge`. It
   performs a base-aware set merge, so removals survive and divergent public headroom is
   never invented ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md)).
-- CI distinguishes **effect added** (requires human acknowledgment, reviewed like a
-  lockfile change) from **effect removed** (auto-cleaned silently). Annotation blindness
-  is prevented by making only the dangerous direction demand attention.
+- A designed CI check distinguishes **effect added** (requires human acknowledgment,
+  reviewed like a lockfile change) from **effect removed** (auto-cleaned silently), so only
+  the dangerous direction demands attention. No workflow runs this check yet.
 - There is no effect-exempt guest trace intrinsic. A future guest `debug.trace` is an
   ordinary nominal capability/effect; compiler-host tracing is outside guest semantics.
 
 ## Panics are not effects
 
-Panics (bugs, overflow, bad indexing) are untracked aborts; a `panics` effect would end
-up on nearly every function and prove nothing. Recoverable failure is already visible as
-`Result`. See [spec/07-errors.md](../spec/07-errors.md).
+Panics (bugs, overflow, bad indexing) are not tracked as effects. A panic unwinds through
+structural cleanup and ends its fault domain (FD-02 in [interactions.md](interactions.md)).
+A `panics` effect would end up on nearly every function and tell a reader nothing.
+Recoverable failure is already visible as `Result`. See
+[spec/07-errors.md](../spec/07-errors.md).
 
 ## Effects power determinism and testing, via capability values rather than handlers
 
-Because `time`, `random`, and `net` are effects backed by opaque capability values, `wzi test`
+This is designed and **not yet implemented**: it needs the capability values of M2. Once
+`time`, `random`, and `net` are effects backed by opaque capability values, `wzi test`
 swaps implementations: fake clock, seeded randomness, recorded network,
 `with time = FakeClock(start: 0) { body }`. These are **tail-resumptive capability
 values** (a fake clock is just a record of functions), *not* delimited-continuation
 effect handlers: multi-shot continuations are permanently out of the language because they
-duplicate stack references, which is poison for the non-atomic refcounting memory model
+duplicate stack references, which the non-atomic refcounting memory model cannot allow
 ([research/effects.md](../research/effects.md)), and mocking never needs them.
-Generators, if ever wanted, arrive as green-thread coroutines instead. (**Not yet
-implemented**: it needs the capability values of v0.3.)
+Generators, if ever wanted, arrive as green-task coroutines instead.
 
 ## The core semantics: `uses` projects capture facts
 
@@ -281,6 +286,6 @@ assumptions from Wizzy's invocation, cleanup and ownership obligations. What thi
 ## Static authority is not a runtime grant
 
 An effect item names an authority kind and a capture summary says what code can exercise.
-Neither mints the capability value that lets an operation run. Runtime possession and
-launch attenuation control what code may do: [authority.md](authority.md). The
+Neither mints the capability value that lets an operation run. The launch grant, and in the
+design runtime possession, control what code may do: [authority.md](authority.md). The
 `wzi capabilities` manifest is derived from capture summaries, never hand-written.

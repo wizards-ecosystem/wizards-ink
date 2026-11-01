@@ -1,7 +1,8 @@
 # Resources and uniqueness
 
 A `resource` is a type whose values have exactly one owner, such as a file handle or a
-transaction: passing one moves it, and every exit runs its cleanup once.
+transaction: passing one moves it, and on the supported runtime paths every exit runs its
+cleanup once.
 
 Using a resource after the move is a compile error. Separately, the compiler proves
 ordinary values unique so it can update them in place. This page draws the line between
@@ -21,8 +22,7 @@ inout copy-out. The [runtime record](../research/guest-depth-runtime-2026-09-05.
 implementation evidence for these boundaries, including nested failure projection, and
 [STATUS.md](../../STATUS.md) states what holds today.
 
-Wizzy has two systems that reason about uniqueness. The original draft brief never said
-where one ends and the other begins; that boundary is the entire content of this design:
+Wizzy has two systems that reason about uniqueness, and this boundary separates them:
 
 > **`resource` is a semantic contract. Uniqueness inference is an invisible
 > optimization. The first may produce compile errors; the second never may.**
@@ -34,19 +34,46 @@ transaction, a lock, a GPU buffer, a non-duplicable capability. Declaring a type
 `resource` makes linearity part of its **public API**:
 
 ```wzi
-resource FileHandle {
-    // fields...
+resource Ledger {
+    name: String
 }
 
-fn process(input: FileHandle) { ... }     // takes ownership
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
 
-let f = try open("data.txt")
-process(f)                 // ownership moves into process
-f.read_line()              // COMPILE ERROR: f was moved
-                           //   note: moved into `process` on the previous line
+fn process(ledger: Ledger) uses io {
+    close(ledger)
+}
+
+fn main() uses io {
+    let ledger = Ledger(name: "audit")
+    process(ledger)
+    process(ledger)
+}
 ```
 
-Guarantees:
+The standard library has no resource handles yet, so a program declares its own, as here.
+`wzi check` on this file, saved as `use_after_move.wzi`, refuses the second call:
+
+```text
+error[use-after-move]: this linear value was already moved
+  --> use_after_move.wzi:18:13
+18 |     process(ledger)
+   |             ^^^^^^
+   note: moved here
+  --> use_after_move.wzi:17:13
+17 |     process(ledger)
+   |             ^^^^^^
+   = help: a linear value is not copyable: use it before the move, or have the callee give it back
+```
+
+Guarantees, `specified` in [spec/12](../spec/12-resources.md) and `tested` in
+`crates/wizc/tests/resources.rs` across the supported runtime paths. A `close` that creates a
+resource in its own cleanup is outside them: it grows memory until the host aborts the
+process ([STATUS.md](../../STATUS.md#known-defects-and-limitations)).
 
 - **Non-copyable.** Assignment and argument passing *move*; use-after-move is a compile
   error with a note pointing at the move.
@@ -104,8 +131,10 @@ storage and skip copies. Rules of engagement:
 - It never changes observable behavior.
 - It never produces an error or warning.
 - It never leaks into signatures, docs, or diagnostics, except through *opt-in*
-  transparency: `wzi explain-memory` shows its decisions
-  ("`buffer` reused in place; `user` stack-allocated; no counting on this path").
+  transparency: `wzi explain-memory` shows its decisions ("`p` moved out and put back around
+  `bump`"; "`p.xs[0] = 9` written through, 2 hops uniquified").
 
-A programmer can write Wizzy for years without knowing this layer exists: the contract is
-visible and the optimization is invisible.
+These rules are `specified` here. The metamorphic relations in the
+[pass contracts](compiler-architecture.md#pass-contracts) test the first on generated
+programs, `tested`. The `large-send` warning comes from the linear checker's reading of a
+send in source, not from this analysis.

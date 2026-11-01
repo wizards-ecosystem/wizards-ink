@@ -42,7 +42,9 @@ for a declared language level under
 [ADR-0126](decisions/0126-stability-is-earned-in-stages.md), changed only through a
 migration), `current implementation` (what the tree does today, replaceable without a
 record), `experiment` (running for evidence, not promised), and `deferred` (accepted or
-refused for delivery, not a shipped guarantee). The evidence that reopens an identity
+refused for delivery, not a shipped guarantee). A crucible is one of the permanent programs
+of [G-110](../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) that judge
+every feature. The evidence that reopens an identity
 choice is one of: a failing representative program, a security finding, a proof conflict,
 or a reproducible measurement. Nothing else does.
 
@@ -74,8 +76,8 @@ The cross-feature interaction matrix and the unified failure-domain table live i
 Design goals: statically typed · aggressively inferred · memory-safe at the language
 boundary · no shared mutable aliases in the current task model · pleasant to read · fast
 enough for serious applications · capable of self-hosting its compiler · explicit about
-dangerous effects and authority · easy to tool · portable (interpreter, bytecode VM,
-WebAssembly, native via Cranelift).
+dangerous effects and authority · easy to tool · portable (interpreter, bytecode VM, native
+via Cranelift, and WebAssembly, which is designed and not built).
 
 The language favors **simple source + sophisticated compiler** over sophisticated source +
 simple compiler.
@@ -84,7 +86,7 @@ simple compiler.
 self-hosting fixed point is M4 work in the [program map](../ROADMAP.md#program-map), while
 the current scheduler is reproducible under controlled inputs. Runtime behavior may vary
 through declared host effects, including I/O, filesystem, environment, time, randomness,
-network, and host behavior, and through concurrency. Swapping effect handlers is intended
+network, and host behavior, and through concurrency. Swapping capability values is intended
 to make traditionally hard testing, such as fake clocks and recorded network responses,
 ordinary.
 
@@ -110,9 +112,10 @@ quantifier needs a superseding ADR.
 
 ## What's already decided
 
-Every foundational fork has been decided and recorded, see
-[decisions/](decisions/) for the full set with rationale, and
-[research/brief-audit.md](research/archive/brief-audit.md) for the audit of the original draft brief. Headlines:
+Every foundational fork has been decided and recorded: [decisions/](decisions/) holds the
+full set with rationale, and the [brief audit](research/archive/brief-audit.md) audits the
+original draft brief. This table lists the decisions, not what is built;
+[STATUS.md](../STATUS.md) owns that. Headlines:
 
 | Area | Decision |
 | --- | --- |
