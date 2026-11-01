@@ -365,16 +365,8 @@ impl Session {
                 project::load_project_with_analyzer(request, root, sources, &mut analyze)
             }
         };
-        match loaded {
-            Ok((modules, entry)) => {
-                Self::assemble_loaded_database(request, inputs, modules, entry, true)
-            }
-            Err(error) if recover_load && matches!(error, CompilerError::Load(_)) => {
-                drop(inputs);
-                Err(error)
-            }
-            Err(error) => Err(error),
-        }
+        let (modules, entry) = loaded?;
+        Self::assemble_loaded_database(request, inputs, modules, entry, true)
     }
 
     fn assemble_database(

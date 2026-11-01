@@ -5,7 +5,9 @@ use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, admit_collection_growth, copy_owned_text, push_prepaid,
     reserve_vec, text_eq, u64_len,
 };
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest};
+use crate::compiler_control::{
+    ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerRequest,
+};
 
 use super::{
     At, CallableFacts, CaptureOrigin, FileDiagnostic, Location, PreparedSessionEdit, ProgramView,
@@ -374,7 +376,10 @@ fn snapshot(
             })
         })
         .transpose()?;
-    let inference_complete = !recovery && declaration.as_ref().is_some_and(|d| !d.callable.unknown);
+    let inference_complete = !recovery
+        && declaration
+            .as_ref()
+            .is_some_and(|declaration| !declaration.callable.unknown);
     admit_aggregate_owner(meter)?;
     Ok((
         TransitionSnapshot {
@@ -430,117 +435,36 @@ fn analyze_transition(
     let meter = request.control();
     let selected = before.declaration.as_ref().zip(after.declaration.as_ref());
     let complete = reason.is_none();
-    let (
-        old_ground,
-        new_ground,
-        old_bound,
-        new_bound,
-        old_forward,
-        new_forward,
-        old_cleanup,
-        new_cleanup,
-        old_behavior,
-        new_behavior,
-        old_origins,
-        new_origins,
-    ) = match selected {
-        Some((old, new)) => (
-            old.ground.as_slice(),
-            new.ground.as_slice(),
-            old.effective_bound.as_slice(),
-            new.effective_bound.as_slice(),
-            old.forwarding_positions.as_slice(),
-            new.forwarding_positions.as_slice(),
-            old.cleanup_positions.as_slice(),
-            new.cleanup_positions.as_slice(),
-            old.callable.behavior.as_slice(),
-            new.callable.behavior.as_slice(),
-            old.callable.origins.as_slice(),
-            new.callable.origins.as_slice(),
-        ),
-        None => (
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-            &[][..],
-        ),
-    };
     let exercise_complete = correspondence
         && before.inference_complete
         && after.inference_complete
         && selected.is_some();
-    let exercise = authority_delta(request, old_ground, new_ground, exercise_complete)?;
-    let bound = authority_delta(request, old_bound, new_bound, complete)?;
-    let ceiling = CeilingDelta {
-        complete: bound.complete,
-        change: match bound.change {
-            AuthorityChange::Unchanged => CeilingChange::Unchanged,
-            AuthorityChange::Increased => CeilingChange::Widened,
-            AuthorityChange::Decreased => CeilingChange::Narrowed,
-            AuthorityChange::Mixed => CeilingChange::Mixed,
-            AuthorityChange::Incomplete => CeilingChange::Incomplete,
-        },
-        added: bound.added,
-        removed: bound.removed,
-    };
-    let forwarding = position_delta(request, old_forward, new_forward, exercise_complete)?;
-    let cleanup = position_delta(request, old_cleanup, new_cleanup, exercise_complete)?;
-    let (old_nonescaping, new_nonescaping) = selected.map_or((&[][..], &[][..]), |(old, new)| {
-        (
-            old.nonescaping_positions.as_slice(),
-            new.nonescaping_positions.as_slice(),
-        )
+    let (old, new) = old_and_new(selected, |declaration| declaration.ground.as_slice());
+    let exercise = authority_delta(request, old, new, exercise_complete)?;
+    let (old, new) = old_and_new(selected, |declaration| {
+        declaration.effective_bound.as_slice()
     });
-    let nonescaping = position_delta(request, old_nonescaping, new_nonescaping, exercise_complete)?;
-    let added = difference(
-        request,
-        new_behavior,
-        old_behavior,
-        |a, b| text_eq(meter, a, b),
-        |row| copy_owned_text(meter, row),
-    )?;
-    let removed = difference(
-        request,
-        old_behavior,
-        new_behavior,
-        |a, b| text_eq(meter, a, b),
-        |row| copy_owned_text(meter, row),
-    )?;
-    admit_aggregate_owner(meter)?;
-    let behavior = TextDelta {
-        complete: exercise_complete,
-        added,
-        removed,
-    };
-    let origin_eq = |a: &CaptureOrigin, b: &CaptureOrigin| {
-        Ok(text_eq(meter, &a.module, &b.module)?
-            && text_eq(meter, &a.effect, &b.effect)?
-            && text_eq(meter, &a.provenance, &b.provenance)?)
-    };
-    let origin_copy = |row: &CaptureOrigin| {
-        admit_aggregate_owner(meter)?;
-        Ok(CaptureOrigin {
-            module: copy_owned_text(meter, &row.module)?,
-            effect: copy_owned_text(meter, &row.effect)?,
-            provenance: copy_owned_text(meter, &row.provenance)?,
-        })
-    };
-    let added = difference(request, new_origins, old_origins, origin_eq, origin_copy)?;
-    let removed = difference(request, old_origins, new_origins, origin_eq, origin_copy)?;
-    admit_aggregate_owner(meter)?;
-    let provenance = OriginDelta {
-        complete: exercise_complete,
-        added,
-        removed,
-    };
+    let ceiling = ceiling_delta(authority_delta(request, old, new, complete)?);
+    let (old, new) = old_and_new(selected, |declaration| {
+        declaration.forwarding_positions.as_slice()
+    });
+    let forwarding = position_delta(request, old, new, exercise_complete)?;
+    let (old, new) = old_and_new(selected, |declaration| {
+        declaration.cleanup_positions.as_slice()
+    });
+    let cleanup = position_delta(request, old, new, exercise_complete)?;
+    let (old, new) = old_and_new(selected, |declaration| {
+        declaration.nonescaping_positions.as_slice()
+    });
+    let nonescaping = position_delta(request, old, new, exercise_complete)?;
+    let (old, new) = old_and_new(selected, |declaration| {
+        declaration.callable.behavior.as_slice()
+    });
+    let behavior = behavior_delta(request, old, new, exercise_complete)?;
+    let (old, new) = old_and_new(selected, |declaration| {
+        declaration.callable.origins.as_slice()
+    });
+    let provenance = provenance_delta(request, old, new, exercise_complete)?;
     let public_compatibility = if selected.is_some_and(|(old, new)| !old.is_pub && !new.is_pub) {
         PublicCompatibility::NotApplicable
     } else if !complete {
@@ -550,22 +474,7 @@ fn analyze_transition(
     } else {
         PublicCompatibility::Compatible
     };
-    let mut written_changed = false;
-    if let Some((old, new)) = selected {
-        written_changed = old.callable.declared.is_some() != new.callable.declared.is_some();
-        if let Some((old, new)) = old
-            .callable
-            .declared
-            .as_ref()
-            .zip(new.callable.declared.as_ref())
-        {
-            written_changed |= old.len() != new.len();
-            for (old, new) in old.iter().zip(new) {
-                written_changed |= !text_eq(meter, old, new)?;
-            }
-        }
-    }
-    let other_changed = written_changed
+    let other_changed = written_clause_changed(meter, selected)?
         || !forwarding.added.is_empty()
         || !forwarding.removed.is_empty()
         || !cleanup.added.is_empty()
@@ -697,6 +606,16 @@ fn copy_positions(
     Ok(output)
 }
 
+fn old_and_new<'declaration, T>(
+    selected: Option<(
+        &'declaration TransitionDeclaration,
+        &'declaration TransitionDeclaration,
+    )>,
+    rows: impl Fn(&'declaration TransitionDeclaration) -> &'declaration [T],
+) -> (&'declaration [T], &'declaration [T]) {
+    selected.map_or((&[], &[]), |(old, new)| (rows(old), rows(new)))
+}
+
 fn authority_delta(
     request: &CompilerRequest,
     before: &[NominalAuthority],
@@ -708,14 +627,14 @@ fn authority_delta(
         request,
         after,
         before,
-        |a, b| nominal_eq(meter, a, b),
+        |left, right| nominal_eq(meter, left, right),
         |row| copy_atom(request, row),
     )?;
     let removed = difference(
         request,
         before,
         after,
-        |a, b| nominal_eq(meter, a, b),
+        |left, right| nominal_eq(meter, left, right),
         |row| copy_atom(request, row),
     )?;
     let change = if !complete {
@@ -737,6 +656,21 @@ fn authority_delta(
     })
 }
 
+fn ceiling_delta(bound: AuthorityDelta) -> CeilingDelta {
+    CeilingDelta {
+        complete: bound.complete,
+        change: match bound.change {
+            AuthorityChange::Unchanged => CeilingChange::Unchanged,
+            AuthorityChange::Increased => CeilingChange::Widened,
+            AuthorityChange::Decreased => CeilingChange::Narrowed,
+            AuthorityChange::Mixed => CeilingChange::Mixed,
+            AuthorityChange::Incomplete => CeilingChange::Incomplete,
+        },
+        added: bound.added,
+        removed: bound.removed,
+    }
+}
+
 fn position_delta(
     request: &CompilerRequest,
     before: &[u32],
@@ -753,6 +687,87 @@ fn position_delta(
         added,
         removed,
     })
+}
+
+fn behavior_delta(
+    request: &CompilerRequest,
+    old: &[String],
+    new: &[String],
+    complete: bool,
+) -> Result<TextDelta, CompilerError> {
+    let meter = request.control();
+    let added = difference(
+        request,
+        new,
+        old,
+        |left, right| text_eq(meter, left, right),
+        |row| copy_owned_text(meter, row),
+    )?;
+    let removed = difference(
+        request,
+        old,
+        new,
+        |left, right| text_eq(meter, left, right),
+        |row| copy_owned_text(meter, row),
+    )?;
+    admit_aggregate_owner(meter)?;
+    Ok(TextDelta {
+        complete,
+        added,
+        removed,
+    })
+}
+
+fn provenance_delta(
+    request: &CompilerRequest,
+    old: &[CaptureOrigin],
+    new: &[CaptureOrigin],
+    complete: bool,
+) -> Result<OriginDelta, CompilerError> {
+    let meter = request.control();
+    let origin_eq = |left: &CaptureOrigin, right: &CaptureOrigin| {
+        Ok(text_eq(meter, &left.module, &right.module)?
+            && text_eq(meter, &left.effect, &right.effect)?
+            && text_eq(meter, &left.provenance, &right.provenance)?)
+    };
+    let origin_copy = |row: &CaptureOrigin| {
+        admit_aggregate_owner(meter)?;
+        Ok(CaptureOrigin {
+            module: copy_owned_text(meter, &row.module)?,
+            effect: copy_owned_text(meter, &row.effect)?,
+            provenance: copy_owned_text(meter, &row.provenance)?,
+        })
+    };
+    let added = difference(request, new, old, origin_eq, origin_copy)?;
+    let removed = difference(request, old, new, origin_eq, origin_copy)?;
+    admit_aggregate_owner(meter)?;
+    Ok(OriginDelta {
+        complete,
+        added,
+        removed,
+    })
+}
+
+fn written_clause_changed(
+    meter: &CompilerControl,
+    selected: Option<(&TransitionDeclaration, &TransitionDeclaration)>,
+) -> Result<bool, CompilerError> {
+    let mut written_changed = false;
+    if let Some((old, new)) = selected {
+        written_changed = old.callable.declared.is_some() != new.callable.declared.is_some();
+        if let Some((old, new)) = old
+            .callable
+            .declared
+            .as_ref()
+            .zip(new.callable.declared.as_ref())
+        {
+            written_changed |= old.len() != new.len();
+            for (old, new) in old.iter().zip(new) {
+                written_changed |= !text_eq(meter, old, new)?;
+            }
+        }
+    }
+    Ok(written_changed)
 }
 
 fn push_value<T>(
