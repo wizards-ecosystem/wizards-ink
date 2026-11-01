@@ -4,7 +4,7 @@ mod expressions;
 mod functions;
 mod items;
 mod literals;
-mod metering;
+mod materialize;
 mod patterns;
 mod statements;
 mod types;
@@ -22,7 +22,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{SyntaxTree, is_trivia};
 
-use metering::materialize_tree;
+use materialize::materialize_tree;
 
 /// Shared budget for nested constructs and left-associated expression chains.
 const MAX_NESTING: u32 = 256;
@@ -540,6 +540,54 @@ impl<'source> Parser<'source, '_, '_> {
             T::Newline | T::HoleRejected | T::StringRejected
         ) || self.at(T::RBrace)?
             || self.at_eof()?)
+    }
+
+    fn spelled(&self, text: &str, word: &str) -> Result<bool, CompilerError> {
+        self.meter.work(1)?;
+        if text.len() != word.len() {
+            return Ok(false);
+        }
+        for index in 0..text.len() {
+            self.meter.work(1)?;
+            if text.as_bytes()[index] != word.as_bytes()[index] {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn push_event(&mut self, event: Event) -> Result<(), CompilerError> {
+        self.meter.nodes(1)?;
+        self.meter.work(1)?;
+        let required = next_len(self.meter, self.events.len())?;
+        self.meter
+            .reserve_vec(&mut self.events, &mut self.event_capacity, required)?;
+        self.events.push(event);
+        Ok(())
+    }
+
+    fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
+        self.meter.work(1)?;
+        let required = next_len(self.meter, self.diagnostics.len())?;
+        self.meter.reserve_vec(
+            &mut self.diagnostics,
+            &mut self.diagnostic_capacity,
+            required,
+        )?;
+        self.diagnostics.push(diagnostic);
+        Ok(())
+    }
+
+    fn discard_diagnostics(&mut self, keep: usize) -> Result<(), CompilerError> {
+        self.meter.work((self.diagnostics.len() - keep) as u64)?;
+        for diagnostic in &self.diagnostics[keep..] {
+            self.meter.work(diagnostic.fixits.len() as u64)?;
+            for fixit in &diagnostic.fixits {
+                self.meter.work(fixit.edits.len() as u64)?;
+            }
+        }
+        self.diagnostics.truncate(keep);
+        Ok(())
     }
 }
 

@@ -4,7 +4,7 @@ use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage}
 use crate::db::phase::with_test_meter;
 use crate::diagnostics::Applicability;
 use crate::syntax::kind::NodeKind::*;
-use crate::syntax::parser::{T, parse_with_meter};
+use crate::syntax::parser::{Parser, T, parse_with_meter};
 
 fn limits(work: u64, storage: u64) -> CompilerLimits {
     CompilerLimits {
