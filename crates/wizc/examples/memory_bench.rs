@@ -42,17 +42,7 @@ fn main() -> Result<(), String> {
     let program = wizc::vm::compile(&session.checked, &units).map_err(|error| error.to_string())?;
     let native = wizc::native::NativeProgram::compile(&program)?;
     if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
-        for (body_id, body) in program.bodies().iter().enumerate() {
-            eprintln!(
-                "body {body_id} {} native={}",
-                body.name,
-                native.supports(wizc::vm::code::BodyId(body_id as u32))
-            );
-            eprintln!("scalar types: {:?}", body.scalar_types);
-            for (pc, op) in body.code.iter().enumerate() {
-                eprintln!("{pc:04} {op:?}");
-            }
-        }
+        dump_bodies(&program, &native);
     }
     let main = session
         .checked
@@ -101,6 +91,21 @@ fn main() -> Result<(), String> {
 #[cfg(target_family = "wasm")]
 fn main() -> Result<(), String> {
     Err("the native memory benchmark is unavailable on WebAssembly".to_string())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn dump_bodies(program: &wizc::vm::Program, native: &wizc::native::NativeProgram) {
+    for (body_id, body) in program.bodies().iter().enumerate() {
+        eprintln!(
+            "body {body_id} {} native={}",
+            body.name,
+            native.supports(wizc::vm::code::BodyId(body_id as u32))
+        );
+        eprintln!("scalar types: {:?}", body.scalar_types);
+        for (pc, op) in body.code.iter().enumerate() {
+            eprintln!("{pc:04} {op:?}");
+        }
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

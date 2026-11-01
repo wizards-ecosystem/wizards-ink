@@ -14,11 +14,7 @@ fn main() {
     let checker = file_ending(&session, "/src/checker.wzi");
     let diagnostics = file_ending(&session, "/src/diagnostics.wzi");
 
-    let checker_source = session
-        .source(&checker)
-        .expect("source query completes")
-        .expect("checker is open")
-        .to_string();
+    let checker_source = published_source(&session, &checker).to_string();
     let before_noop = session.query_counts();
     let (_, no_op_recheck_ns) = timed(|| {
         assert!(
@@ -41,10 +37,7 @@ fn main() {
     });
     let after_function = session.query_counts();
 
-    let type_offset = session
-        .source(&checker)
-        .expect("source query completes")
-        .expect("edited checker is open")
+    let type_offset = published_source(&session, &checker)
         .find("depth - 1")
         .expect("integer expression remains") as u32;
     let (type_at, type_at_after_edit_ns) = timed(|| {
@@ -53,11 +46,7 @@ fn main() {
             .expect("type query completes")
     });
 
-    let diagnostics_source = session
-        .source(&diagnostics)
-        .expect("source query completes")
-        .expect("diagnostics is open")
-        .to_string();
+    let diagnostics_source = published_source(&session, &diagnostics).to_string();
     let diagnostics_edited = insert_after_function_open(&diagnostics_source, "pub fn lex_error(");
     let before_imported = session.query_counts();
     let (_, imported_edit_ns) = timed(|| {
@@ -69,20 +58,14 @@ fn main() {
     });
     let after_imported = session.query_counts();
 
-    let fit_offset = session
-        .source(&checker)
-        .expect("source query completes")
-        .expect("checker remains open")
+    let fit_offset = published_source(&session, &checker)
         .find("report(&c, diag.")
         .map(|offset| offset + "report(&c, ".len())
         .expect("completion gap remains") as u32;
     let (fits, fits_ns) = timed(|| session.fits(&checker, fit_offset));
     let fits = fits.expect("completion compiles");
 
-    let rename_offset = session
-        .source(&checker)
-        .expect("source query completes")
-        .expect("checker remains open")
+    let rename_offset = published_source(&session, &checker)
         .find("report(c:")
         .expect("checker has report") as u32;
     let (renamed, project_rename_ns) =
@@ -128,6 +111,13 @@ fn file_ending(session: &Session, ending: &str) -> String {
         .into_iter()
         .find(|file| file.replace('\\', "/").ends_with(ending))
         .unwrap_or_else(|| panic!("project has {ending}"))
+}
+
+fn published_source<'session>(session: &'session Session, file: &str) -> &'session str {
+    session
+        .source(file)
+        .expect("source query completes")
+        .expect("open file")
 }
 
 fn insert_after_function_open(source: &str, name: &str) -> String {

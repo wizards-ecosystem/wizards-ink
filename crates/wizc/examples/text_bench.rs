@@ -17,6 +17,9 @@ use wizc::runtime::ProductionDriver;
 use wizc::vm;
 
 #[cfg(not(target_family = "wasm"))]
+const USAGE: &str = "usage: text_bench <program.wzi|project-dir> <tree|vm>";
+
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy)]
 enum Backend {
     Tree,
@@ -57,21 +60,7 @@ struct Report {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1);
-    let path = args
-        .next()
-        .map(PathBuf::from)
-        .ok_or_else(|| "usage: text_bench <program.wzi|project-dir> <tree|vm>".to_string())?;
-    let backend = args
-        .next()
-        .ok_or_else(|| "usage: text_bench <program.wzi|project-dir> <tree|vm>".to_string())?
-        .into_string()
-        .map_err(|_| "backend is not Unicode".to_string())?;
-    let backend = Backend::parse(&backend)?;
-    if args.next().is_some() {
-        return Err("usage: text_bench <program.wzi|project-dir> <tree|vm>".to_string());
-    }
-
+    let (path, backend) = arguments()?;
     let (modules, entry) = load(&path)?;
     let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
     let diagnostics: Vec<_> = checked
@@ -133,6 +122,25 @@ fn main() -> Result<(), String> {
 #[cfg(target_family = "wasm")]
 fn main() -> Result<(), String> {
     Err("the text benchmark is unavailable on WebAssembly".to_string())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn arguments() -> Result<(PathBuf, Backend), String> {
+    let mut args = std::env::args_os().skip(1);
+    let path = args
+        .next()
+        .map(PathBuf::from)
+        .ok_or_else(|| USAGE.to_string())?;
+    let backend = args
+        .next()
+        .ok_or_else(|| USAGE.to_string())?
+        .into_string()
+        .map_err(|_| "backend is not Unicode".to_string())?;
+    let backend = Backend::parse(&backend)?;
+    if args.next().is_some() {
+        return Err(USAGE.to_string());
+    }
+    Ok((path, backend))
 }
 
 #[cfg(not(target_family = "wasm"))]
