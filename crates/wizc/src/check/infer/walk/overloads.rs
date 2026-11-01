@@ -1,5 +1,6 @@
 use crate::ast::{self, ExprId};
 use crate::check::infer::finalize::UnresolvedCall;
+use crate::check::infer::names::FirstLabel;
 use crate::check::infer::{CallReceiver, CheckResult, Checker, materialize};
 use crate::check::types::{BuiltinId, FnId, Ty};
 use crate::check::world::{ReceiverUse, UfcsSelection};
@@ -44,19 +45,19 @@ impl<'input> Walk<'input> {
         self.next(move |checker, walk| {
             let first = match args.first() {
                 Some(arg) if arg.label.is_none() => Some(0),
-                _ => {
-                    if let Ok(found) = checker.labeled_first(&name, &args)? {
-                        found.map(|found| {
-                            args.iter()
-                                .position(|arg| std::ptr::eq(arg, found))
-                                .expect("the selected argument")
-                        })
-                    } else {
+                _ => match checker.labeled_first(&name, &args)? {
+                    FirstLabel::None => None,
+                    FirstLabel::One(found) => Some(
+                        args.iter()
+                            .position(|arg| std::ptr::eq(arg, found))
+                            .expect("the selected argument"),
+                    ),
+                    FirstLabel::Several => {
                         reject_overload_labels(checker, &name, span)?;
                         walk.abandon_call(args)?;
                         return Ok(());
                     }
-                }
+                },
             };
             let scope = walk.transaction(checker, receiver.is_none())?;
             let first_expr = first.map(|index| (args[index].value, args[index].by_ref));

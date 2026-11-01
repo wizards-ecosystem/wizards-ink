@@ -252,7 +252,7 @@ impl Probes {
         &mut self,
         context: ProbeContext,
         inputs: Inputs<'_>,
-        mut checking: Context<'_>,
+        mut checking: ProbeChecking<'_>,
     ) -> Result<ProbeOutcome, CompilerError> {
         let ProbeContext {
             start,
@@ -437,14 +437,12 @@ impl CandidateProbe {
         self.tainted_audit.truncate(saved.tainted_audit);
         self.tainted_expr_tys.truncate(saved.tainted_expr_tys);
     }
-}
 
-impl CandidateProbe {
     fn is_viable(
         &self,
         start: ProbeStart,
         inputs: Inputs<'_>,
-        checking: &mut Context<'_>,
+        checking: &mut ProbeChecking<'_>,
     ) -> Result<bool, CompilerError> {
         for (offset, (_, ty)) in inputs.expr_tys[start.expr_tys..].iter().enumerate() {
             checking.budget.work(1)?;
@@ -713,7 +711,7 @@ pub(super) struct Inputs<'input> {
     pub(super) expr_tys: &'input [(ExprId, Ty)],
 }
 
-pub(super) struct Context<'input> {
+pub(super) struct ProbeChecking<'input> {
     pub(super) lookups: Option<&'input crate::check::definitions::LookupRecorder>,
     pub(super) budget: &'input dyn Budget,
     pub(super) unifier_storage: &'input UnifierStorage,
@@ -725,7 +723,7 @@ pub(super) struct Context<'input> {
     pub(super) names: &'input [String],
 }
 
-impl Context<'_> {
+impl ProbeChecking<'_> {
     fn obligations(&self) -> obligations::Context<'_> {
         obligations::Context {
             lookups: self.lookups,

@@ -167,7 +167,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 args: None,
             } if segments.len() == 1
                 && !character(self.checker.budget, &segments[0].text, 0)?
-                    .is_some_and(char::is_uppercase) =>
+                    .is_some_and(|first| first.is_ascii_uppercase()) =>
             {
                 Some((
                     copy_text(self.checker.budget, &segments[0].text)?,

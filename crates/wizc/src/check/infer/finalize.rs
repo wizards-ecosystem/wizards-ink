@@ -1025,9 +1025,8 @@ pub(super) fn contains_nominal_in(
     let mut pending = Vec::new();
     let mut capacity = 0;
     push(budget, &mut pending, &mut capacity, ty)?;
-    while !pending.is_empty() {
+    while let Some(ty) = pending.pop() {
         budget.work(1)?;
-        let ty = pending.pop().expect("a pending type");
         match ty {
             Ty::Struct(id, _) if matches!(wanted, OpaqueNominal::Struct(wanted) if *id == wanted) =>
             {

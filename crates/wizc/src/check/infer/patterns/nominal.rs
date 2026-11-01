@@ -39,7 +39,8 @@ impl Patterns<'_, '_> {
         if matches!(self.mode, Mode::Binder { .. })
             && segments.len() == 1
             && args.is_none()
-            && character(self.checker.budget, &segments[0].text, 0)?.is_some_and(char::is_uppercase)
+            && character(self.checker.budget, &segments[0].text, 0)?
+                .is_some_and(|first| first.is_ascii_uppercase())
         {
             self.refutable_binder(span)?;
             return Ok(());

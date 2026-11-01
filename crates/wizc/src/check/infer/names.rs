@@ -6,6 +6,12 @@ use crate::compiler_control::materialize::{reserve_next, reserve_vec, text_eq};
 
 use super::{CheckResult, Checker, Resolved, materialize};
 
+pub(super) enum FirstLabel<'args> {
+    None,
+    One(&'args ast::Arg),
+    Several,
+}
+
 impl Checker<'_> {
     pub(super) fn resolve_name(&mut self, name: &str) -> CheckResult<Resolved> {
         if let Some(local) = self.resolve_local_name(name)? {
@@ -119,7 +125,7 @@ impl Checker<'_> {
         &self,
         name: &str,
         args: &'args [ast::Arg],
-    ) -> CheckResult<Result<Option<&'args ast::Arg>, ()>> {
+    ) -> CheckResult<FirstLabel<'args>> {
         if let Some(lookups) = self.lookup_dependencies {
             lookups.value(self.budget, self.module_id, name)?;
         }
@@ -190,9 +196,9 @@ impl Checker<'_> {
             }
         }
         Ok(match named.as_slice() {
-            [] => Ok(None),
-            [one] => Ok(Some(*one)),
-            _ => Err(()),
+            [] => FirstLabel::None,
+            [one] => FirstLabel::One(one),
+            _ => FirstLabel::Several,
         })
     }
 
@@ -202,7 +208,7 @@ impl Checker<'_> {
         }
         Ok(self
             .lookup_local(name)?
-            .map(|(resolution, ty, _, _)| Resolved::Value(resolution, ty)))
+            .map(|(resolution, ty)| Resolved::Value(resolution, ty)))
     }
 
     fn resolve_nonlocal_name(&mut self, name: &str) -> CheckResult<Resolved> {

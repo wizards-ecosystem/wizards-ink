@@ -210,6 +210,12 @@ impl PartialEq for BodyContext {
     }
 }
 
+struct ReceiverParam {
+    ty: Ty,
+    nonescaping: bool,
+    inout: bool,
+}
+
 enum Resolved {
     Value(NameRes, Ty),
     MarkedLocal(MarkedName, Ty),
@@ -461,7 +467,7 @@ impl<'input> Checker<'input> {
                 obligations: &self.obligations,
                 expr_tys: &self.expr_tys,
             },
-            probes::Context {
+            probes::ProbeChecking {
                 lookups: self.lookup_dependencies,
                 budget: self.budget,
                 unifier_storage: &self.resources.unifier,
@@ -657,7 +663,7 @@ impl<'input> Checker<'input> {
     fn contextual_receiver_expected(
         &mut self,
         target: CallTarget,
-    ) -> CheckResult<Option<(Ty, bool, bool)>> {
+    ) -> CheckResult<Option<ReceiverParam>> {
         let world = self.world;
         Ok(match target {
             CallTarget::Fn(id) => {
@@ -666,11 +672,11 @@ impl<'input> Checker<'input> {
                     return Ok(None);
                 };
                 let args = self.fresh_many(info.bounds.len())?;
-                Some((
-                    self.instantiate_ty(&first.ty, &args)?,
-                    first.nonescaping,
-                    first.inout,
-                ))
+                Some(ReceiverParam {
+                    ty: self.instantiate_ty(&first.ty, &args)?,
+                    nonescaping: first.nonescaping,
+                    inout: first.inout,
+                })
             }
             CallTarget::Builtin(id) => {
                 let signature = world.builtin(id);
@@ -678,11 +684,11 @@ impl<'input> Checker<'input> {
                     return Ok(None);
                 };
                 let args = self.fresh_many(signature.generics as usize)?;
-                Some((
-                    self.instantiate_ty(first, &args)?,
-                    false,
-                    signature.first_inout,
-                ))
+                Some(ReceiverParam {
+                    ty: self.instantiate_ty(first, &args)?,
+                    nonescaping: false,
+                    inout: signature.first_inout,
+                })
             }
             CallTarget::Requirement {
                 interface,
@@ -701,7 +707,11 @@ impl<'input> Checker<'input> {
                     }
                 };
                 retire::finish(self.budget, substitution, Ok(()))?;
-                Some((expected, first.nonescaping, first.inout))
+                Some(ReceiverParam {
+                    ty: expected,
+                    nonescaping: first.nonescaping,
+                    inout: first.inout,
+                })
             }
             _ => None,
         })

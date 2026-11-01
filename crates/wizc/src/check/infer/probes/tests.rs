@@ -106,7 +106,7 @@ impl Fixture {
                     obligations: &self.obligations,
                     expr_tys: &self.expressions,
                 },
-                Context {
+                ProbeChecking {
                     lookups: None,
                     budget: &probes.control,
                     unifier_storage: &self.storage,
@@ -460,7 +460,7 @@ fn candidate_finish_includes_typed_pair_admission_and_retains_on_refusal() {
         let outcome = probes.finish(
             context,
             inputs(),
-            Context {
+            ProbeChecking {
                 lookups: None,
                 budget: &budget,
                 unifier_storage: &unifier_storage,

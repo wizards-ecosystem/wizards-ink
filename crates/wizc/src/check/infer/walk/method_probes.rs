@@ -206,18 +206,16 @@ impl<'input> Walk<'input> {
         name: String,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let Some((expected, nonescaping, inout)) =
-                checker.contextual_receiver_expected(target)?
-            else {
+            let Some(param) = checker.contextual_receiver_expected(target)? else {
                 return Ok(());
             };
             walk.next(move |checker, walk| {
                 reject_receiver_mismatch(checker, walk, target, base, &name)
             })?;
-            if inout {
-                walk.inout_receiver(base, expected)?;
+            if param.inout {
+                walk.inout_receiver(base, param.ty)?;
             } else {
-                walk.argument(base, Some(expected), nonescaping)?;
+                walk.argument(base, Some(param.ty), param.nonescaping)?;
             }
 
             Ok(())

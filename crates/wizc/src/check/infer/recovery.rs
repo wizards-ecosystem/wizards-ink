@@ -89,9 +89,8 @@ impl<'budget> Recovery<'budget> {
             missing: 0,
         };
         frontier.push(budget, Step::Expr(expr))?;
-        while !frontier.pending.is_empty() {
+        while let Some(step) = frontier.pending.pop() {
             budget.work(1)?;
-            let step = frontier.pending.pop().expect("a pending inference step");
             let expr = match step {
                 Step::Expr(expr) => expr,
                 Step::Scope => {
@@ -143,9 +142,8 @@ impl<'budget> Recovery<'budget> {
         let mut pending = Vec::new();
         let mut capacity = 0;
         push_node(budget, &mut pending, &mut capacity, pat)?;
-        while !pending.is_empty() {
+        while let Some(pat) = pending.pop() {
             budget.work(1)?;
-            let pat = pending.pop().expect("a pending inference step");
             match &self.ast.pat(pat).kind {
                 ast::PatKind::Missing(_) => return Ok(true),
                 ast::PatKind::Wildcard(parts)
@@ -182,9 +180,8 @@ impl<'budget> Recovery<'budget> {
         let mut pending = Vec::new();
         let mut capacity = 0;
         push_node(budget, &mut pending, &mut capacity, (pat, role))?;
-        while !pending.is_empty() {
+        while let Some((pat, role)) = pending.pop() {
             budget.work(1)?;
-            let (pat, role) = pending.pop().expect("a pending inference step");
             match &self.ast.pat(pat).kind {
                 ast::PatKind::Wildcard(parts) if !matches!(role, PatternRole::Mark) => {
                     for &pat in parts.iter().rev() {
@@ -454,9 +451,8 @@ impl<'budget> Recovery<'budget> {
         let mut pending = Vec::new();
         let mut capacity = 0;
         push_node(budget, &mut pending, &mut capacity, ty)?;
-        while !pending.is_empty() {
+        while let Some(ty) = pending.pop() {
             budget.work(1)?;
-            let ty = pending.pop().expect("a pending inference step");
             match &self.ast.ty(ty).kind {
                 ast::TypeRefKind::Missing => return Ok(true),
                 ast::TypeRefKind::Path { args, .. } | ast::TypeRefKind::Tuple(args) => {
@@ -542,9 +538,8 @@ pub(super) fn collect_recovery_marks(
     let mut pending = Vec::new();
     let mut capacity = 0;
     push_node(budget, &mut pending, &mut capacity, expr)?;
-    while !pending.is_empty() {
+    while let Some(expr) = pending.pop() {
         budget.work(1)?;
-        let expr = pending.pop().expect("a pending inference step");
         match &ast.expr(expr).kind {
             ExprKind::Hole => push_node(budget, holes, hole_capacity, expr)?,
             ExprKind::Missing(children) => {

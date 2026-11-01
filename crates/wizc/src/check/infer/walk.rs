@@ -225,12 +225,12 @@ impl<'input> Walk<'input> {
             .len()
             .checked_sub(start)
             .expect("an inference value suffix");
-        let mut output = Vec::new();
-        reserve_vec(self.budget, &mut output, &mut 0, count)?;
+        let mut taken = Vec::new();
+        reserve_vec(self.budget, &mut taken, &mut 0, count)?;
         self.budget
             .work(u64::try_from(count).map_err(|_| self.budget.overflow_error())?)?;
-        output.extend(self.values.drain(start..));
-        Ok(output)
+        taken.extend(self.values.drain(start..));
+        Ok(taken)
     }
 
     fn discard(&mut self) -> CheckResult<()> {

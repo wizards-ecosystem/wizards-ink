@@ -515,10 +515,8 @@ impl<'input> Walk<'input> {
                 Ok(())
             })?;
             match checker.contextual_receiver_expected(target)? {
-                Some((expected, _, true)) => self.inout_receiver(base, expected)?,
-                Some((expected, nonescaping, false)) => {
-                    self.argument(base, Some(expected), nonescaping)?;
-                }
+                Some(param) if param.inout => self.inout_receiver(base, param.ty)?,
+                Some(param) => self.argument(base, Some(param.ty), param.nonescaping)?,
                 None => self.infer(base, None)?,
             }
         } else {
@@ -543,10 +541,10 @@ impl<'input> Walk<'input> {
         let [target] = checker.dot_candidates(&state.input.name.text, &open)?[..] else {
             return Ok(None);
         };
-        let Some((expected, _, _)) = checker.contextual_receiver_expected(target)? else {
+        let Some(param) = checker.contextual_receiver_expected(target)? else {
             return Ok(None);
         };
-        let expected = checker.known(&expected)?;
+        let expected = checker.known(&param.ty)?;
         Ok(checker.names_numeric_domain(&expected)?.then_some(target))
     }
 

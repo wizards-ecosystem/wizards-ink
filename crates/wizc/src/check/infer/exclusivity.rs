@@ -114,7 +114,7 @@ impl<'budget> Exclusivity<'budget> {
             self.budget.work(1)?;
             held.push(path);
         }
-        let mut output = TransferredVec::new(self.budget)?;
+        let mut reports = TransferredVec::new(self.budget)?;
         for (index, left) in held.iter().enumerate() {
             self.budget.work(1)?;
             for right in &held[index + 1..] {
@@ -132,24 +132,24 @@ impl<'budget> Exclusivity<'budget> {
                             left.name
                         ),
                     )?;
-                    output.push(self.budget, diagnostic)?;
+                    reports.push(self.budget, diagnostic)?;
                 }
             }
         }
         if held.is_empty() {
-            return Ok(output.finish());
+            return Ok(reports.finish());
         }
         for arg in args {
             self.budget.work(1)?;
             if !arg.by_ref {
                 for closure in self.closures(arg.value)? {
                     let diagnostics = self.reads(closure, &held, span, Context::Call)?;
-                    output.extend(self.budget, diagnostics)?;
+                    reports.extend(self.budget, diagnostics)?;
                 }
             }
         }
         self.budget.poll()?;
-        Ok(output.finish())
+        Ok(reports.finish())
     }
 
     pub(super) fn iteration(
@@ -241,7 +241,7 @@ impl<'budget> Exclusivity<'budget> {
             }
             Ok(())
         })?;
-        let mut output = TransferredVec::new(self.budget)?;
+        let mut reports = TransferredVec::new(self.budget)?;
         for (_, name) in hits {
             self.budget.work(1)?;
             let diagnostic = match context {
@@ -264,23 +264,22 @@ impl<'budget> Exclusivity<'budget> {
                     ),
                 )?,
             };
-            output.push(self.budget, diagnostic)?;
+            reports.push(self.budget, diagnostic)?;
         }
         self.budget.poll()?;
-        Ok(output.finish())
+        Ok(reports.finish())
     }
 
     fn accesses(
         &self,
         expr: ExprId,
-        f: &mut impl FnMut(StorageRoot, &str, &[Seg]) -> CheckResult<()>,
+        visit: &mut impl FnMut(StorageRoot, &str, &[Seg]) -> CheckResult<()>,
     ) -> CheckResult<()> {
         let mut pending = Vec::new();
         let mut capacity = 0;
         self.step(&mut pending, &mut capacity, Access::Expr(expr))?;
-        while !pending.is_empty() {
+        while let Some(step) = pending.pop() {
             self.budget.work(1)?;
-            let step = pending.pop().expect("a pending inference step");
             let expr = match step {
                 Access::Expr(expr) => expr,
                 Access::Path(expr) => {
@@ -301,12 +300,12 @@ impl<'budget> Exclusivity<'budget> {
                 ExprKind::Name(name) => {
                     self.budget.lookup(4)?;
                     if let Some(root) = self.tables.storage_roots.get(&expr) {
-                        f(*root, name, &[])?;
+                        visit(*root, name, &[])?;
                     }
                 }
                 ExprKind::Field { .. } | ExprKind::Index { .. } => {
                     if let Some(path) = self.path(expr)? {
-                        f(path.storage, &path.name, &path.segments)?;
+                        visit(path.storage, &path.name, &path.segments)?;
                         self.step(&mut pending, &mut capacity, Access::Path(expr))?;
                     } else {
                         self.children(expr, &mut pending, &mut capacity)?;

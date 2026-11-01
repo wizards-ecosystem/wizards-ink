@@ -345,7 +345,7 @@ impl Checker<'_> {
                         self.budget.work(width - 1)?;
                     }
                     let first = text.chars().next();
-                    !first.is_some_and(char::is_uppercase)
+                    !first.is_some_and(|first| first.is_ascii_uppercase())
                 }
                 _ => false,
             }
@@ -583,9 +583,8 @@ impl Checker<'_> {
         let result = (|| {
             let mut ty = self.place_root_type(expr, &mut pending, &mut capacity)?;
             let mut resource_ancestor = false;
-            while !pending.is_empty() {
+            while let Some(expr) = pending.pop() {
                 self.budget.work(2)?;
-                let expr = pending.pop().expect("a pending inference step");
                 let base = match self.shallow(&ty) {
                     Ok(base) => base,
                     Err(error) => return Err(retire::reject_owner(self.budget, ty, error)),

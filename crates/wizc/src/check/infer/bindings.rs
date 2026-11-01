@@ -19,8 +19,6 @@ use super::{
     BodyContext, CaptureInfo, CaptureKey, CheckResult, Checker, LocalInfo, Mutability, materialize,
 };
 
-pub(super) type LocalLookup = (NameRes, Ty, bool, bool);
-
 struct BindingSpec<'name> {
     name: &'name str,
     ty: BindingTy<'name>,
@@ -514,6 +512,19 @@ impl Checker<'_> {
             .try_publish(|| Ok((copy_text(budget, name)?, binding)))
     }
 
+    fn report_duplicate_binding(&mut self, name: &str, span: Span) -> CheckResult<()> {
+        self.error(
+            "duplicate-binding",
+            span,
+            format_text(
+                self.budget,
+                format_args!(
+                    "`{name}` is already defined in this scope: shadowing needs a new scope"
+                ),
+            )?,
+        )
+    }
+
     pub(super) fn declare(
         &mut self,
         name: &str,
@@ -524,16 +535,7 @@ impl Checker<'_> {
     ) -> CheckResult<u32> {
         let recovered_use = self.probes.recovered_use(span, self.budget)?;
         if name != "_" && self.binding_exists(name)? {
-            self.error(
-                "duplicate-binding",
-                span,
-                format_text(
-                    self.budget,
-                    format_args!(
-                        "`{name}` is already defined in this scope: shadowing needs a new scope"
-                    ),
-                )?,
-            )?;
+            self.report_duplicate_binding(name, span)?;
         }
         let binding = self.push_binding(BindingSpec {
             name,
@@ -576,16 +578,7 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<()> {
         if self.binding_exists(name)? {
-            self.error(
-                "duplicate-binding",
-                span,
-                format_text(
-                    self.budget,
-                    format_args!(
-                        "`{name}` is already defined in this scope: shadowing needs a new scope"
-                    ),
-                )?,
-            )?;
+            self.report_duplicate_binding(name, span)?;
         }
         let local_ty = self.copy_ty(&self.body().locals[slot as usize].ty)?;
         let binding = self.push_binding(BindingSpec {
@@ -689,7 +682,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    pub(super) fn lookup_local(&mut self, name: &str) -> CheckResult<Option<LocalLookup>> {
+    pub(super) fn lookup_local(&mut self, name: &str) -> CheckResult<Option<(NameRes, Ty)>> {
         let top = self.bodies.len() - 1;
         let mut owner = None;
         'bodies: for level in (0..=top).rev() {
@@ -719,7 +712,7 @@ impl Checker<'_> {
         let ty = self.copy_ty(&local.ty)?;
         let assignable = local.assignable;
         if level == top {
-            return Ok(Some((NameRes::Local(slot), ty, assignable, false)));
+            return Ok(Some((NameRes::Local(slot), ty)));
         }
         let mut all_nonescaping = true;
         for body in &self.bodies[level + 1..=top] {
@@ -780,12 +773,7 @@ impl Checker<'_> {
             };
             source = CaptureSource::Capture(index);
         }
-        Ok(Some((
-            NameRes::Capture(index),
-            ty,
-            mutability == Mutability::Yes,
-            true,
-        )))
+        Ok(Some((NameRes::Capture(index), ty)))
     }
 
     fn storage_root(&self, resolution: NameRes) -> CheckResult<Option<StorageRoot>> {
