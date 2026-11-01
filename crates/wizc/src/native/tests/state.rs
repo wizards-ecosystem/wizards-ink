@@ -53,7 +53,7 @@ fn borrow_owner_does_not_confuse_object_and_tree_handles() {
         0,
         NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Unit]))),
     );
-    state.tree_storage.borrow_mut().fields.push(9);
+    state.tree_arena.storage.borrow_mut().fields.push(9);
     state.refresh_tree_view();
     state.registers[2] = 0;
     state.registers[3] = SLOT_TREE_OBJECT;
@@ -220,7 +220,7 @@ fn tree_helper_rejects_inconsistent_schema_metadata() {
     state.materialize_elided_allocations = false;
     state.write(0, NativeValue::Int(7));
 
-    state.tree_schema_tags = Vec::<Vec<u8>>::new().into();
+    state.tree_arena.schema_tags = Vec::<Vec<u8>>::new().into();
     let registers = state.registers.as_mut_ptr();
     assert_eq!(
         call_tree_helper(&mut state, registers, 2, 1, 0, 1, 0),
@@ -228,7 +228,7 @@ fn tree_helper_rejects_inconsistent_schema_metadata() {
     );
     assert_eq!(state.read(0), Some(NativeValue::Int(7)));
 
-    state.tree_schema_tags = vec![Vec::new()].into();
+    state.tree_arena.schema_tags = vec![Vec::new()].into();
     let registers = state.registers.as_mut_ptr();
     assert_eq!(
         call_tree_helper(&mut state, registers, 2, 1, 0, 1, 0),
@@ -406,7 +406,7 @@ fn tree_fallback_preserves_an_unimportable_guest_field() {
     };
     assert_eq!(id, StructId(77));
     assert!(matches!(fields.as_slice(), [GuestValue::List(_)]));
-    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert!(state.tree_arena.storage.borrow().fields.is_empty());
 }
 
 #[test]
@@ -424,7 +424,7 @@ fn tree_fallback_preserves_fields_when_the_root_schema_is_missing() {
 
     assert!(!state.construct_tree(1, 0, 1, PackedKind::Struct(StructId(77))));
     assert_eq!(state.read(0), Some(NativeValue::Int(9)));
-    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert!(state.tree_arena.storage.borrow().fields.is_empty());
 }
 
 #[test]
@@ -581,29 +581,29 @@ fn deep_tree_transfer_and_materialization_use_bounded_host_stack() {
             .into();
             let schema_tags: Rc<[Vec<u8>]> = vec![Vec::new(), vec![SLOT_TREE_OBJECT as u8]].into();
             let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
-            let source = Rc::new(RefCell::new(TreeStorage::new(&pool)));
-            let mut tree = TreeAggregate::append(
-                source,
-                Rc::clone(&schemas),
-                Rc::clone(&schema_tags),
-                0,
-                std::iter::empty(),
-            )
-            .expect("the empty tree fits");
+            let source = TreeArena {
+                schemas: Rc::clone(&schemas),
+                schema_tags: Rc::clone(&schema_tags),
+                storage: Rc::new(RefCell::new(TreeStorage::new(&pool))),
+            };
+            let mut tree =
+                TreeAggregate::append(source, 0, std::iter::empty()).expect("the empty tree fits");
             for _ in 0..DEPTH {
                 tree = TreeAggregate::append(
-                    Rc::clone(&tree.storage),
-                    Rc::clone(&schemas),
-                    Rc::clone(&schema_tags),
+                    tree.arena.clone(),
                     1,
                     std::iter::once(TreeField::aggregate(tree.handle)),
                 )
                 .expect("the deep tree fits");
             }
 
-            let target = Rc::new(RefCell::new(TreeStorage::new(&pool)));
-            let imported = TreeAggregate::import_tree(target, schemas, schema_tags, tree)
-                .expect("the complete tree transfers");
+            let target = TreeArena {
+                schemas,
+                schema_tags,
+                storage: Rc::new(RefCell::new(TreeStorage::new(&pool))),
+            };
+            let imported =
+                TreeAggregate::import_tree(target, tree).expect("the complete tree transfers");
             let mut value = imported.into_value();
             for level in 0..=DEPTH {
                 let GuestValue::Struct { id, fields } = value else {

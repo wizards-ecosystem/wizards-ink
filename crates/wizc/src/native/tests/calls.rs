@@ -582,9 +582,7 @@ fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
     let root = depth.admit().expect("root admission");
     let callee = native.start_region(BodyId(0)).expect("callee region");
     let delivered = TreeAggregate::import_value(
-        Rc::clone(&callee.tree_storage),
-        Rc::clone(&callee.tree_schemas),
-        Rc::clone(&callee.tree_schema_tags),
+        callee.tree_arena.clone(),
         GuestValue::Enum {
             id: EnumId(0),
             variant: 1,
@@ -596,7 +594,7 @@ fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
     state.set_pc(1);
     state.write_native_object(0, NativeObject::Tree(delivered));
     assert_eq!(state.registers[1], SLOT_OBJECT);
-    state.tree_storage.borrow_mut().fields.reserve(4);
+    state.tree_arena.storage.borrow_mut().fields.reserve(4);
     state.refresh_tree_view();
 
     let (chunk, fuel) = native
@@ -623,7 +621,7 @@ fn a_call_result_delivered_in_the_same_state_constructs_in_its_arena() {
     let mut depth = CallDepth::new(ExecutionProfile::default());
     let root = depth.admit().expect("root admission");
     let mut state = native.start_region(BodyId(1)).expect("caller region");
-    state.tree_storage.borrow_mut().fields.reserve(4);
+    state.tree_arena.storage.borrow_mut().fields.reserve(4);
     state.refresh_tree_view();
 
     let (chunk, _) = native

@@ -550,10 +550,15 @@ pub(super) struct TreeView {
 }
 
 #[derive(Clone)]
-pub(crate) struct TreeAggregate {
-    pub(super) storage: Rc<RefCell<TreeStorage>>,
+pub(super) struct TreeArena {
     pub(super) schemas: Rc<[TreeSchema]>,
     pub(super) schema_tags: Rc<[Vec<u8>]>,
+    pub(super) storage: Rc<RefCell<TreeStorage>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct TreeAggregate {
+    pub(super) arena: TreeArena,
     pub(super) handle: i64,
 }
 
@@ -581,15 +586,10 @@ impl TreeAggregate {
             .and_then(|schema| u32::try_from(schema).ok())
     }
 
-    pub(super) fn shares_arena(
-        &self,
-        storage: &Rc<RefCell<TreeStorage>>,
-        schemas: &Rc<[TreeSchema]>,
-        schema_tags: &Rc<[Vec<u8>]>,
-    ) -> bool {
-        Rc::ptr_eq(&self.storage, storage)
-            && Rc::ptr_eq(&self.schemas, schemas)
-            && Rc::ptr_eq(&self.schema_tags, schema_tags)
+    pub(super) fn shares_arena(&self, arena: &TreeArena) -> bool {
+        Rc::ptr_eq(&self.arena.storage, &arena.storage)
+            && Rc::ptr_eq(&self.arena.schemas, &arena.schemas)
+            && Rc::ptr_eq(&self.arena.schema_tags, &arena.schema_tags)
     }
 
     pub(super) fn storage_schema(schemas: &[TreeSchema], mut schema: u32) -> Option<u32> {
@@ -604,14 +604,12 @@ impl TreeAggregate {
     }
 
     pub(super) fn append(
-        storage: Rc<RefCell<TreeStorage>>,
-        schemas: Rc<[TreeSchema]>,
-        schema_tags: Rc<[Vec<u8>]>,
+        arena: TreeArena,
         schema: u32,
         fields: impl IntoIterator<Item = TreeField>,
     ) -> Option<Self> {
         let fields = fields.into_iter().collect::<Vec<_>>();
-        let mut data = storage.borrow_mut();
+        let mut data = arena.storage.borrow_mut();
         if !data.can_append(fields.len()) {
             return None;
         }
@@ -623,9 +621,7 @@ impl TreeAggregate {
         let root = if end == start { u32::MAX } else { start };
         drop(data);
         Some(Self {
-            storage,
-            schemas,
-            schema_tags,
+            arena,
             handle: Self::encode_handle(root, schema),
         })
     }
@@ -673,16 +669,16 @@ impl TreeAggregate {
         schemas: &[TreeSchema],
         schema_tags: &[Vec<u8>],
     ) -> Option<usize> {
-        let storage = self.storage.borrow();
+        let storage = self.arena.storage.borrow();
         let mut work = vec![self.handle];
         let mut fields_to_append = 0usize;
         while let Some(handle) = work.pop() {
             let (root, schema_id) = Self::decode_handle(handle);
-            let schema = *self.schemas.get(schema_id as usize)?;
+            let schema = *self.arena.schemas.get(schema_id as usize)?;
             let (fields, imported_tags) = if schema.nested == u32::MAX {
                 (
                     schema.fields,
-                    self.schema_tags.get(schema_id as usize)?.as_slice(),
+                    self.arena.schema_tags.get(schema_id as usize)?.as_slice(),
                 )
             } else {
                 (1, packed_field_tags(true))
@@ -702,7 +698,7 @@ impl TreeAggregate {
             if root == u32::MAX {
                 return None;
             }
-            let tags = self.schema_tags.get(schema_id as usize)?;
+            let tags = self.arena.schema_tags.get(schema_id as usize)?;
             let start = root as usize;
             let end = start.checked_add(fields as usize)?;
             let values = storage.fields.get(start..end)?;
@@ -720,24 +716,17 @@ impl TreeAggregate {
         Some(fields_to_append)
     }
 
-    pub(super) fn import_packed(
-        storage: Rc<RefCell<TreeStorage>>,
-        schemas: Rc<[TreeSchema]>,
-        schema_tags: Rc<[Vec<u8>]>,
-        value: PackedAggregate,
-    ) -> Option<Self> {
+    pub(super) fn import_packed(arena: TreeArena, value: PackedAggregate) -> Option<Self> {
         let mut root: Option<Self> = None;
         for kind in value.kind_chain().into_iter().rev() {
             let schema = Self::simple_schema(
-                &schemas,
-                &schema_tags,
+                &arena.schemas,
+                &arena.schema_tags,
                 kind,
                 packed_field_tags(root.is_some()),
             )?;
             root = Some(Self::append(
-                Rc::clone(&storage),
-                Rc::clone(&schemas),
-                Rc::clone(&schema_tags),
+                arena.clone(),
                 schema,
                 root.into_iter()
                     .map(|value| TreeField::aggregate(value.handle)),
@@ -746,18 +735,13 @@ impl TreeAggregate {
         root
     }
 
-    pub(super) fn import_tree(
-        storage: Rc<RefCell<TreeStorage>>,
-        schemas: Rc<[TreeSchema]>,
-        schema_tags: Rc<[Vec<u8>]>,
-        value: Self,
-    ) -> Option<Self> {
-        if value.shares_arena(&storage, &schemas, &schema_tags) {
+    pub(super) fn import_tree(arena: TreeArena, value: Self) -> Option<Self> {
+        if value.shares_arena(&arena) {
             return Some(value);
         }
-        let before = storage.borrow().fields.len();
-        let copy = Self::import_value(storage, schemas, schema_tags, value.into_value())?;
-        let copied = (copy.storage.borrow().fields.len() - before) as u64;
+        let before = arena.storage.borrow().fields.len();
+        let copy = Self::import_value(arena, value.into_value())?;
+        let copied = (copy.arena.storage.borrow().fields.len() - before) as u64;
         count_transition(|count| {
             count.tree_copies += 1;
             count.tree_copied_fields += copied;
@@ -765,16 +749,11 @@ impl TreeAggregate {
         Some(copy)
     }
 
-    pub(super) fn import_value(
-        storage: Rc<RefCell<TreeStorage>>,
-        schemas: Rc<[TreeSchema]>,
-        schema_tags: Rc<[Vec<u8>]>,
-        value: GuestValue,
-    ) -> Option<Self> {
+    pub(super) fn import_value(arena: TreeArena, value: GuestValue) -> Option<Self> {
         if !matches!(value, GuestValue::Struct { .. } | GuestValue::Enum { .. }) {
             return None;
         }
-        let plan = Self::import_plan(&schemas, &schema_tags, value)?;
+        let plan = Self::import_plan(&arena.schemas, &arena.schema_tags, value)?;
         let mut planned = Vec::with_capacity(plan.len());
         for step in plan {
             match step {
@@ -782,29 +761,21 @@ impl TreeAggregate {
                 ImportedField::Aggregate { schema, fields } => {
                     let start = planned.len().checked_sub(fields)?;
                     let fields = planned.split_off(start);
-                    let value = Self::append(
-                        Rc::clone(&storage),
-                        Rc::clone(&schemas),
-                        Rc::clone(&schema_tags),
-                        schema,
-                        fields,
-                    )?;
+                    let value = Self::append(arena.clone(), schema, fields)?;
                     planned.push(TreeField::aggregate(value.handle));
                 }
             }
         }
         let root = planned.pop()?.aggregate_handle()?;
         planned.is_empty().then_some(Self {
-            storage,
-            schemas,
-            schema_tags,
+            arena,
             handle: root,
         })
     }
 
     pub(super) fn take_field(self, field: usize) -> Option<NativeOwned> {
         let (root, schema_id) = Self::decode_handle(self.handle);
-        let schema = *self.schemas.get(schema_id as usize)?;
+        let schema = *self.arena.schemas.get(schema_id as usize)?;
         if schema.nested != u32::MAX {
             return (field == 0).then(|| {
                 NativeOwned::Object(NativeObject::Tree(Self {
@@ -816,7 +787,7 @@ impl TreeAggregate {
         if field >= schema.fields as usize {
             return None;
         }
-        let value = self.field_at(&self.storage.borrow().fields, root, schema_id, field);
+        let value = self.field_at(&self.arena.storage.borrow().fields, root, schema_id, field);
         if let Some(value) = value.scalar_value() {
             return Some(NativeOwned::Scalar(value));
         }
@@ -828,14 +799,14 @@ impl TreeAggregate {
 
     pub(super) fn enum_tag(&self) -> Option<(EnumId, u32)> {
         let (_, schema) = Self::decode_handle(self.handle);
-        match self.schemas.get(schema as usize)?.kind() {
+        match self.arena.schemas.get(schema as usize)?.kind() {
             PackedKind::Enum(id, variant) => Some((id, variant)),
             PackedKind::Struct(_) => None,
         }
     }
 
     pub(super) fn into_value(self) -> GuestValue {
-        let storage = self.storage.borrow();
+        let storage = self.arena.storage.borrow();
         let mut work = vec![RebuildStep::Visit(self.handle)];
         let mut values = Vec::new();
         while let Some(step) = work.pop() {
@@ -905,13 +876,13 @@ impl TreeAggregate {
     fn field_at(&self, fields: &[i64], root: u32, schema: u32, field: usize) -> TreeField {
         TreeField {
             value: fields[root as usize + field],
-            tag: i64::from(self.schema_tags[schema as usize][field]),
+            tag: i64::from(self.arena.schema_tags[schema as usize][field]),
         }
     }
 
     fn push_rebuild_steps(&self, fields: &[i64], handle: i64, work: &mut Vec<RebuildStep>) {
         let (root, schema_id) = Self::decode_handle(handle);
-        let schema = self.schemas[schema_id as usize];
+        let schema = self.arena.schemas[schema_id as usize];
         let kind = schema.kind();
         if schema.nested != u32::MAX {
             work.push(RebuildStep::Finish(kind, 1));

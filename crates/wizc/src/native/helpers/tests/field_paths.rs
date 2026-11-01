@@ -275,12 +275,12 @@ fn full_field_paths_walk_packed_and_tree_descriptors_without_consuming_ancestors
             for borrowed in [false, true] {
                 let mut state = state(4);
                 if tree {
-                    let mut schemas = state.tree_schemas.to_vec();
+                    let mut schemas = state.tree_arena.schemas.to_vec();
                     schemas.push(
                         TreeSchema::simple(PackedKind::Struct(WRAPPER), &[SLOT_TREE_OBJECT as u8])
                             .unwrap(),
                     );
-                    let mut tags = state.tree_schema_tags.to_vec();
+                    let mut tags = state.tree_arena.schema_tags.to_vec();
                     tags.push(vec![SLOT_TREE_OBJECT as u8]);
                     let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
                     state = NativeState::new(
@@ -309,13 +309,7 @@ fn full_field_paths_walk_packed_and_tree_descriptors_without_consuming_ancestors
                 );
                 let object = if tree {
                     NativeObject::Tree(
-                        TreeAggregate::import_value(
-                            Rc::clone(&state.tree_storage),
-                            Rc::clone(&state.tree_schemas),
-                            Rc::clone(&state.tree_schema_tags),
-                            value,
-                        )
-                        .unwrap(),
+                        TreeAggregate::import_value(state.tree_arena.clone(), value).unwrap(),
                     )
                 } else {
                     NativeObject::Packed(PackedAggregate::from_value(value).unwrap())
@@ -564,13 +558,8 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
         }
         let mut tree = state(3);
         let value = structure(NEST, vec![structure(BOX, vec![GuestValue::Int(17)])]);
-        let aggregate = TreeAggregate::import_value(
-            Rc::clone(&tree.tree_storage),
-            Rc::clone(&tree.tree_schemas),
-            Rc::clone(&tree.tree_schema_tags),
-            value.clone(),
-        )
-        .unwrap();
+        let aggregate =
+            TreeAggregate::import_value(tree.tree_arena.clone(), value.clone()).unwrap();
         tree.write_native_object(0, NativeObject::Tree(aggregate));
         tree.refresh_tree_view();
         assert!(tree.write_borrowed(2, 0));

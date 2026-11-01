@@ -100,12 +100,18 @@ pub(super) struct DirectCondition {
     pub(super) expected: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FusionRun<'body> {
+    pub(super) body: &'body Body,
+    pub(super) native: &'body [bool],
+    pub(super) entries: &'body [bool],
+}
+
 pub(super) fn fused_aggregate_pairs(
-    body: &Body,
-    native: &[bool],
-    entries: &[bool],
+    run: FusionRun<'_>,
     covered: &mut [bool],
 ) -> (Vec<Option<FusedAggregatePair>>, Vec<bool>) {
+    let body = run.body;
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
@@ -124,7 +130,7 @@ pub(super) fn fused_aggregate_pairs(
         if moved != first.dst
             || second.start != intermediate
             || registers.windows(2).any(|pair| pair[0] == pair[1])
-            || !run_can_fuse(body, native, entries, covered, pc)
+            || !run_can_fuse(run, covered, pc)
         {
             continue;
         }
@@ -197,20 +203,15 @@ pub(super) fn collect_tree_schemas(
     (schemas, schema_tags)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the fuser takes the body's kind proofs, its eligibility and the schema table"
-)]
 pub(super) fn fused_tree_wrappers(
-    body: &Body,
+    run: FusionRun<'_>,
     program: &Program,
     kinds: &[Option<ScalarKind>],
-    native: &[bool],
-    entries: &[bool],
     schemas: &[TreeSchema],
     schema_tags: &[Vec<u8>],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedTreeWrapper>>, Vec<bool>) {
+    let body = run.body;
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
@@ -232,7 +233,7 @@ pub(super) fn fused_tree_wrappers(
             || outputs[0] == outputs[2]
             || outputs[1] == outputs[2]
             || (inner.start..inner.start + inner.fields).any(|reg| outputs.contains(&reg))
-            || !run_can_fuse(body, native, entries, covered, pc)
+            || !run_can_fuse(run, covered, pc)
         {
             continue;
         }
@@ -345,13 +346,16 @@ pub(super) fn direct_guarded_returns(
 }
 
 pub(super) fn fused_struct_projects(
-    body: &Body,
+    run: FusionRun<'_>,
     program: &Program,
     kinds: &[Option<ScalarKind>],
-    native: &[bool],
-    entries: &[bool],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedStruct>>, Vec<bool>) {
+    let FusionRun {
+        body,
+        native,
+        entries,
+    } = run;
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len() {
@@ -417,13 +421,12 @@ fn unary_construction(op: Op) -> Option<AggregateConstruction> {
     call_construction(op).filter(|construction| construction.fields == 1)
 }
 
-fn run_can_fuse(
-    body: &Body,
-    native: &[bool],
-    entries: &[bool],
-    covered: &[bool],
-    pc: usize,
-) -> bool {
+fn run_can_fuse(run: FusionRun<'_>, covered: &[bool], pc: usize) -> bool {
+    let FusionRun {
+        body,
+        native,
+        entries,
+    } = run;
     !((pc..=pc + 2).any(|pc| !native[pc] || covered[pc])
         || entries[pc + 1]
         || entries[pc + 2]

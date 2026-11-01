@@ -24,14 +24,14 @@ use crate::vm::code::{
 };
 
 use super::aggregates::{
-    NativeIntMap, NativeIntMapData, PackedAggregate, PackedKind, TreeAggregate, TreeField,
-    TreeStorage, count_fits_u32,
+    NativeIntMap, NativeIntMapData, PackedAggregate, PackedKind, TreeAggregate, TreeArena,
+    TreeField, TreeStorage, count_fits_u32,
 };
 use super::dataflow::{
     entry_reaches_without_write, op_successors, reaching_writes, unique_reaching_assignment,
 };
 use super::eligibility::list_index;
-use super::fusion::{FusedStruct, fused_struct_projects};
+use super::fusion::{FusedStruct, FusionRun, fused_struct_projects};
 use super::guards::{
     ListGuard, ListGuards, guarded_loop_entries, invalidates_list_root, native_list_guards,
     native_resume_points,

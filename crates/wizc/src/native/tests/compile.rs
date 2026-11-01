@@ -123,8 +123,12 @@ fn fused_projections(program: &Program) -> (NativeProgram, Vec<Option<FusedStruc
         .collect();
     let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
     let mut covered = vec![false; body.code.len()];
-    let (fused, skipped) =
-        fused_struct_projects(body, program, &kinds, &supported, entries, &mut covered);
+    let run = FusionRun {
+        body,
+        native: &supported,
+        entries,
+    };
+    let (fused, skipped) = fused_struct_projects(run, program, &kinds, &mut covered);
     (native, fused, skipped)
 }
 
@@ -666,7 +670,7 @@ fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
     let mut depth = CallDepth::new(ExecutionProfile::default());
     let root = depth.admit().expect("root admission");
     let mut state = native.start_region(BodyId(1)).expect("caller region");
-    state.tree_storage.borrow_mut().fields.reserve(4);
+    state.tree_arena.storage.borrow_mut().fields.reserve(4);
     state.refresh_tree_view();
 
     let (chunk, _) = native

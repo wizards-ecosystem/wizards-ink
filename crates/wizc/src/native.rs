@@ -516,8 +516,8 @@ impl NativeProgram {
 
     /// Keeps the state only when nothing it holds can outlive the task.
     pub(crate) fn keep_closure_state(&self, state: NativeState) {
-        let arena_idle = Rc::strong_count(&state.tree_storage) == 1
-            && state.tree_storage.borrow().fields.capacity() == 0;
+        let arena_idle = Rc::strong_count(&state.tree_arena.storage) == 1
+            && state.tree_arena.storage.borrow().fields.capacity() == 0;
         let tasks_idle = state
             .task_arena
             .as_ref()

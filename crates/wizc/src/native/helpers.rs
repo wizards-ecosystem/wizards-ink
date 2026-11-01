@@ -56,13 +56,14 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     // entry's direct-call windows, validated above, and nothing else reads or
     // writes it until this helper returns.
     let window = unsafe { std::slice::from_raw_parts_mut(registers, register_len) };
-    let Some(storage_schema) = TreeAggregate::storage_schema(&state.tree_schemas, schema) else {
+    let Some(storage_schema) = TreeAggregate::storage_schema(&state.tree_arena.schemas, schema)
+    else {
         return HELPER_FALLBACK;
     };
-    let Some(storage) = state.tree_schemas.get(storage_schema as usize) else {
+    let Some(storage) = state.tree_arena.schemas.get(storage_schema as usize) else {
         return HELPER_FALLBACK;
     };
-    let Some(expected_tags) = state.tree_schema_tags.get(storage_schema as usize) else {
+    let Some(expected_tags) = state.tree_arena.schema_tags.get(storage_schema as usize) else {
         return HELPER_FALLBACK;
     };
     if storage.fields != count || expected_tags.len() != count as usize {
@@ -93,7 +94,7 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     }
     state.sync_tree_storage();
     let root = {
-        let mut tree = state.tree_storage.borrow_mut();
+        let mut tree = state.tree_arena.storage.borrow_mut();
         if !tree.can_append(count as usize) {
             return HELPER_FALLBACK;
         }
@@ -828,7 +829,8 @@ pub(super) unsafe extern "C" fn is_variant(
     let matches = if tree_tag(state.registers[src as usize * 2 + 1]) {
         let (_, schema) = TreeAggregate::decode_handle(state.registers[src as usize * 2]);
         state
-            .tree_schemas
+            .tree_arena
+            .schemas
             .get(schema as usize)
             .and_then(|schema| match schema.kind() {
                 PackedKind::Enum(actual, actual_variant) => {
@@ -1099,7 +1101,7 @@ fn schema_chain(state: &NativeState, schema: u32) -> Option<Vec<TreeSchema>> {
     let mut chain = Vec::new();
     let mut at = schema;
     loop {
-        let value = state.tree_schemas.get(at as usize).copied()?;
+        let value = state.tree_arena.schemas.get(at as usize).copied()?;
         chain.push(value);
         if value.nested == u32::MAX {
             return Some(chain);

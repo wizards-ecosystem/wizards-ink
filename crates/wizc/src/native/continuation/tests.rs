@@ -132,7 +132,7 @@ fn reclaimable_tree_state() -> NativeState {
         &pool,
     );
     {
-        let mut tree = state.tree_storage.borrow_mut();
+        let mut tree = state.tree_arena.storage.borrow_mut();
         tree.fields.reserve(8);
         tree.fields.extend([7, 11, 19]);
     }
@@ -156,7 +156,7 @@ fn tree_frame(tag: i64) -> NativeCallFrame {
 
 fn assert_tree_arena_retained(state: &mut NativeState) {
     state.reclaim_tree_arena();
-    assert_eq!(state.tree_storage.borrow().fields, [7, 11, 19]);
+    assert_eq!(state.tree_arena.storage.borrow().fields, [7, 11, 19]);
     assert_eq!(state.tree_view.field_len, 3);
     assert_eq!(transitions().tree_arena_resets, 0);
     assert_eq!(transitions().tree_reclaimed_fields, 0);
@@ -647,7 +647,7 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
     let mut state = suspended_chain(&native);
     assert_eq!(state.pc(), 3);
     assert_eq!(state.registers[1], SLOT_TREE_OBJECT);
-    let storage = Rc::clone(&state.tree_storage);
+    let storage = Rc::clone(&state.tree_arena.storage);
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .expect("resume in the arena");
@@ -662,7 +662,7 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
         value = fields.as_slice()[0].clone();
     }
     assert!(matches!(value, GuestValue::Enum { variant: 1, .. }));
-    assert!(Rc::ptr_eq(&state.tree_storage, &storage));
+    assert!(Rc::ptr_eq(&state.tree_arena.storage, &storage));
 
     let mut frames = suspended_chain(&native).into_continuation().frames;
     assert_eq!(frames.len(), 1);
@@ -760,9 +760,7 @@ fn tree_arena_reclamation_keeps_owned_and_borrowed_summaries() {
 fn tree_arena_reclamation_waits_for_an_exported_handle() {
     let mut state = reclaimable_tree_state();
     let exported = TreeAggregate {
-        storage: Rc::clone(&state.tree_storage),
-        schemas: Rc::clone(&state.tree_schemas),
-        schema_tags: Rc::clone(&state.tree_schema_tags),
+        arena: state.tree_arena.clone(),
         handle: TreeAggregate::encode_handle(0, 0),
     };
     assert_tree_arena_retained(&mut state);
@@ -770,9 +768,9 @@ fn tree_arena_reclamation_waits_for_an_exported_handle() {
         exported.take_field(0),
         Some(NativeOwned::Scalar(NativeValue::Int(7)))
     ));
-    assert_eq!(Rc::strong_count(&state.tree_storage), 1);
+    assert_eq!(Rc::strong_count(&state.tree_arena.storage), 1);
     state.reclaim_tree_arena();
-    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert!(state.tree_arena.storage.borrow().fields.is_empty());
     assert_eq!(transitions().tree_arena_resets, 1);
     assert_eq!(transitions().tree_reclaimed_fields, 3);
 }
@@ -785,7 +783,7 @@ fn tree_arena_reclamation_preserves_capacity_and_refreshes_the_view() {
     state.summary = Some((SLOT_TREE_BORROWED, SLOT_INT));
     let mut depth = CallDepth::new(profile(2));
     state.ownership = Some(CallOwnership::Guest(depth.admit().expect("root admission")));
-    let capacity = state.tree_storage.borrow().fields.capacity();
+    let capacity = state.tree_arena.storage.borrow().fields.capacity();
     let fields = state.tree_view.fields;
     let schemas = state.tree_view.schemas;
     let schema_len = state.tree_view.schema_len;
@@ -793,7 +791,7 @@ fn tree_arena_reclamation_preserves_capacity_and_refreshes_the_view() {
 
     state.reclaim_tree_arena();
 
-    let tree = state.tree_storage.borrow();
+    let tree = state.tree_arena.storage.borrow();
     assert!(tree.fields.is_empty());
     assert_eq!(tree.fields.capacity(), capacity);
     assert_eq!(state.tree_view.fields, fields);
@@ -820,7 +818,7 @@ fn tree_arena_reclamation_preserves_capacity_and_refreshes_the_view() {
 #[test]
 fn tree_arena_reclamation_skips_empty_storage() {
     let mut state = reclaimable_tree_state();
-    state.tree_storage.borrow_mut().fields.clear();
+    state.tree_arena.storage.borrow_mut().fields.clear();
     state.refresh_tree_view();
     let capacity = state.tree_view.field_capacity;
     state.registers[5] = SLOT_TREE_OBJECT;
@@ -838,7 +836,7 @@ fn tree_arena_reclamation_skips_empty_storage() {
 fn tree_arena_reclamation_synchronizes_appends_before_testing_empty() {
     let mut state = reclaimable_tree_state();
     {
-        let mut tree = state.tree_storage.borrow_mut();
+        let mut tree = state.tree_arena.storage.borrow_mut();
         tree.fields.clear();
         for (slot, value) in tree.fields.spare_capacity_mut().iter_mut().zip([29, 31]) {
             slot.write(value);
@@ -848,7 +846,7 @@ fn tree_arena_reclamation_synchronizes_appends_before_testing_empty() {
 
     state.reclaim_tree_arena();
 
-    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert!(state.tree_arena.storage.borrow().fields.is_empty());
     assert_eq!(state.tree_view.field_len, 0);
     assert_eq!(transitions().tree_arena_resets, 1);
     assert_eq!(transitions().tree_reclaimed_fields, 2);
@@ -862,9 +860,7 @@ fn tree_arena_reclamation_allows_repeated_storage_reuse() {
     state.reclaim_tree_arena();
     for value in [41, 43, 47] {
         let tree = TreeAggregate::append(
-            Rc::clone(&state.tree_storage),
-            Rc::clone(&state.tree_schemas),
-            Rc::clone(&state.tree_schema_tags),
+            state.tree_arena.clone(),
             0,
             [TreeField::scalar(NativeValue::Int(value))],
         )
@@ -876,7 +872,7 @@ fn tree_arena_reclamation_allows_repeated_storage_reuse() {
             Some(NativeOwned::Scalar(NativeValue::Int(found))) if found == value
         ));
         state.reclaim_tree_arena();
-        assert!(state.tree_storage.borrow().fields.is_empty());
+        assert!(state.tree_arena.storage.borrow().fields.is_empty());
         assert_eq!(state.tree_view.field_len, 0);
         assert_eq!(state.tree_view.field_capacity, capacity);
         assert_eq!(state.tree_view.fields, fields);
@@ -894,7 +890,7 @@ fn tree_arena_reclamation_ignores_retired_register_windows() {
 
     state.reclaim_tree_arena();
 
-    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert!(state.tree_arena.storage.borrow().fields.is_empty());
     assert_eq!(state.register_pool.len(), 1);
     assert_eq!(transitions().tree_arena_resets, 1);
     assert_eq!(transitions().tree_reclaimed_fields, 3);

@@ -25,8 +25,8 @@ use super::emit::{
     store_exit,
 };
 use super::fusion::{
-    DirectGuardedReturn, FusedAggregatePair, FusedStruct, FusedTreeWrapper, fused_aggregate_pairs,
-    fused_struct_projects, fused_tree_wrappers,
+    DirectGuardedReturn, FusedAggregatePair, FusedStruct, FusedTreeWrapper, FusionRun,
+    fused_aggregate_pairs, fused_struct_projects, fused_tree_wrappers,
 };
 use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
 use super::registers::{
@@ -624,23 +624,26 @@ fn fused_instructions(plan: &BodyCompile<'_>) -> FusedInstructions {
     } = *plan;
     // A direct body lowers constructions as trees, which struct and pair fusion do not describe.
     let mut covered = vec![false; body.code.len()];
+    let run = FusionRun {
+        body,
+        native,
+        entries,
+    };
     let (fused_structs, struct_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     } else {
-        fused_struct_projects(body, program, kinds, native, entries, &mut covered)
+        fused_struct_projects(run, program, kinds, &mut covered)
     };
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     } else {
-        fused_aggregate_pairs(body, native, entries, &mut covered)
+        fused_aggregate_pairs(run, &mut covered)
     };
     let (fused_tree_wrappers, wrapper_skipped) = if direct {
         fused_tree_wrappers(
-            body,
+            run,
             program,
             kinds,
-            native,
-            entries,
             tree_schemas,
             tree_schema_tags,
             &mut covered,
