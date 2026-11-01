@@ -14,7 +14,7 @@ const PREPARED_OUTPUT_RETIREMENT: u64 = 5;
 const OUTPUTS_SHELL_RETIREMENT: u64 = 2;
 
 pub(super) struct Outputs {
-    modules: Vec<ModuleOutput>,
+    modules: Vec<ModuleDiagnostics>,
     capacity: u64,
 }
 
@@ -23,7 +23,7 @@ impl Outputs {
         budget.work(1)?;
         budget.nodes(1)?;
         let permit = RetirementPermit::new(budget, OUTPUTS_SHELL_RETIREMENT)?;
-        let mut output = permit
+        let mut outputs = permit
             .create(|| Self {
                 modules: Vec::new(),
                 capacity: 0,
@@ -31,25 +31,25 @@ impl Outputs {
             .into_inner();
         if count != 0
             && let Err(error) =
-                materialize::reserve_vec(budget, &mut output.modules, &mut output.capacity, count)
+                materialize::reserve_vec(budget, &mut outputs.modules, &mut outputs.capacity, count)
         {
-            return Err(output.reject(budget, error));
+            return Err(outputs.reject(budget, error));
         }
         for _ in 0..count {
             if let Err(error) = budget.nodes(1) {
-                return Err(output.reject(budget, error));
+                return Err(outputs.reject(budget, error));
             }
             let prepared = match RetirementPermit::new(budget, PREPARED_OUTPUT_RETIREMENT) {
                 Ok(permit) => permit,
-                Err(error) => return Err(output.reject(budget, error)),
+                Err(error) => return Err(outputs.reject(budget, error)),
             };
             let diagnostics = match TransferredVec::new(budget) {
                 Ok(diagnostics) => diagnostics,
-                Err(error) => return Err(output.reject(budget, error)),
+                Err(error) => return Err(outputs.reject(budget, error)),
             };
-            output.modules.push(
+            outputs.modules.push(
                 prepared
-                    .create(|| ModuleOutput {
+                    .create(|| ModuleDiagnostics {
                         diagnostics,
                         prepared: PreparedOutput {
                             target_len: 0,
@@ -59,14 +59,14 @@ impl Outputs {
                     .into_inner(),
             );
         }
-        Ok(output)
+        Ok(outputs)
     }
 
     pub(super) fn reject(self, budget: &dyn Budget, mut error: CompilerError) -> CompilerError {
         error = retire::reject_owner(budget, OutputsShell, error);
-        for output in self.modules {
-            error = output.diagnostics.finish().reject_in(budget, error);
-            error = retire::reject_owner(budget, output.prepared, error);
+        for module in self.modules {
+            error = module.diagnostics.finish().reject_in(budget, error);
+            error = retire::reject_owner(budget, module.prepared, error);
         }
         error
     }
@@ -77,7 +77,7 @@ impl Outputs {
         module: ModuleId,
         diagnostic: retire::Transferred<Diagnostic>,
     ) -> Result<(), CompilerError> {
-        let Some(output) = self.module_output(module) else {
+        let Some(output) = self.module_diagnostics(module) else {
             return diagnostic
                 .finish_in(budget, Err(budget.stop_error(CompilerError::Invalidated)));
         };
@@ -90,7 +90,7 @@ impl Outputs {
         module: ModuleId,
     ) -> Result<(), CompilerError> {
         let output = self
-            .module_output(module)
+            .module_diagnostics(module)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         output.diagnostics.pop_retired_scratch(budget)?.into_inner();
         Ok(())
@@ -140,7 +140,7 @@ impl Outputs {
         Ok(())
     }
 
-    fn module_output(&mut self, module: ModuleId) -> Option<&mut ModuleOutput> {
+    fn module_diagnostics(&mut self, module: ModuleId) -> Option<&mut ModuleDiagnostics> {
         let index = (module.0 as usize).checked_sub(world::STD_MODULES)?;
         self.modules.get_mut(index)
     }
@@ -188,7 +188,7 @@ impl Outputs {
     }
 }
 
-struct ModuleOutput {
+struct ModuleDiagnostics {
     diagnostics: TransferredVec<Diagnostic>,
     prepared: PreparedOutput,
 }

@@ -11,6 +11,11 @@ use super::storage::{
 };
 use super::{Checker, Site};
 
+pub(super) struct CallParts {
+    pub(super) callee: Option<ExprId>,
+    pub(super) receiver: Option<ExprId>,
+}
+
 #[derive(Clone, Copy)]
 struct GivenArgs {
     receiver_value: ValueId,
@@ -86,16 +91,13 @@ impl<'budget> Checker<'budget, '_> {
         )
     }
 
-    pub(super) fn call_ends(
-        &self,
-        module: ModuleId,
-        call: ExprId,
-    ) -> (Option<ExprId>, Option<ExprId>) {
-        match &self.ast(module).expr(call).kind {
+    pub(super) fn call_callee_and_receiver(&self, module: ModuleId, call: ExprId) -> CallParts {
+        let (callee, receiver) = match &self.ast(module).expr(call).kind {
             ExprKind::Call { callee, .. } => (Some(*callee), None),
             ExprKind::MethodCall { base, .. } => (None, Some(*base)),
             _ => (None, None),
-        }
+        };
+        CallParts { callee, receiver }
     }
 
     pub(super) fn resolved_arg_expr(
@@ -173,7 +175,7 @@ impl<'budget> Checker<'budget, '_> {
         kind: world::Builtin,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        let (_, receiver) = self.call_ends(work.module, call);
+        let receiver = self.call_callee_and_receiver(work.module, call).receiver;
         self.budget.lookup(4)?;
         if self
             .tables(work.module)
@@ -191,7 +193,7 @@ impl<'budget> Checker<'budget, '_> {
         function: FnId,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        let (_, receiver) = self.call_ends(work.module, call);
+        let receiver = self.call_callee_and_receiver(work.module, call).receiver;
         self.budget.lookup(4)?;
         if self
             .tables(work.module)
@@ -387,7 +389,7 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    // A call through a bound reaches whichever implementation the caller's type argument selects.
+    // A call with no known target may reach any implementation.
     pub(super) fn note_unresolved_call(
         &mut self,
         site: Site,
@@ -491,7 +493,7 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let expr = args.call;
-        let (callee, receiver) = self.call_ends(module, expr);
+        let CallParts { callee, receiver } = self.call_callee_and_receiver(module, expr);
         let closure_writes = self.call_closure_may_write(module, expr)?;
         if closure_writes {
             let turn = self.flow_mark(turn, work);
@@ -594,7 +596,7 @@ impl<'budget> Checker<'budget, '_> {
         let mut head = turn.entry;
         let mut after = work.env;
         let mut wrote = false;
-        let callee = self.call_ends(module, args.call).0;
+        let callee = self.call_callee_and_receiver(module, args.call).callee;
         let count = self.call_arg_count(module, args.call);
         for position in 0..=count {
             self.budget.work(1)?;
@@ -633,7 +635,7 @@ impl<'budget> Checker<'budget, '_> {
         module: ModuleId,
         call: ExprId,
     ) -> Result<bool, CompilerError> {
-        if let (Some(callee), _) = self.call_ends(module, call)
+        if let Some(callee) = self.call_callee_and_receiver(module, call).callee
             && self.closure_may_write(module, callee)?
         {
             return Ok(true);

@@ -76,7 +76,7 @@ impl Checker<'_, '_> {
         pat: PatId,
         value: ValueId,
         env: EnvId,
-        tick: u64,
+        born: u64,
     ) -> Result<EnvId, CompilerError> {
         let mut pending = Stack::new(self.budget)?;
         if let Err(error) = pending.push(self.budget, PatternStep { pat, value }) {
@@ -93,7 +93,7 @@ impl Checker<'_, '_> {
                 if let Some(PatRes::Binding(slot)) =
                     self.tables(module).pattern_resolutions.get(&pat)
                 {
-                    updates.push_update(self.budget, *slot, value, tick)?;
+                    updates.push_update(self.budget, *slot, value, born)?;
                     continue;
                 }
                 self.push_pattern_parts(module, pat, value, &mut pending)?;

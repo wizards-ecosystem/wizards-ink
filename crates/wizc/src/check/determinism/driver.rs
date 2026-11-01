@@ -9,12 +9,12 @@ use super::storage::{
     AggregateKind, CallableListId, CallableValueId, CaptureSnapshot, EnvId, IndexKey, MapListId,
     Segment, Stack, ValueId, ValueListId,
 };
-use super::{Checker, Owner, ScopeFacts, Site, WalkState};
+use super::{Checker, ScopeFacts, Site, TaskOwner, WalkState};
 
 #[derive(Clone, Copy)]
 pub(super) struct Caller {
     pub(super) module: ModuleId,
-    pub(super) owner: Owner,
+    pub(super) owner: TaskOwner,
     pub(super) env: EnvId,
 }
 
@@ -75,7 +75,7 @@ pub(super) struct CallableState {
 pub(super) struct MapState {
     pub(super) expr: ExprId,
     pub(super) index: usize,
-    pub(super) found: ValueId,
+    pub(super) built: ValueId,
     pub(super) entries: MapListId,
 }
 
@@ -258,14 +258,14 @@ pub(super) enum Frame<'key> {
         entries: MapListId,
         current: MapListId,
         at: Site,
-        found: ValueId,
+        built: ValueId,
     },
 }
 
 pub(super) struct Traversal<'pending> {
     pending: Stack<Frame<'pending>>,
     pub(super) module: ModuleId,
-    pub(super) owner: Owner,
+    pub(super) owner: TaskOwner,
     pub(super) env: EnvId,
     pub(super) state: WalkState,
     pub(super) value: ValueId,
@@ -294,7 +294,7 @@ impl<'pending> Traversal<'pending> {
         Ok(())
     }
 
-    pub(super) fn enter(&mut self, module: ModuleId, owner: Owner, env: EnvId) -> Caller {
+    pub(super) fn enter(&mut self, module: ModuleId, owner: TaskOwner, env: EnvId) -> Caller {
         Caller {
             module: std::mem::replace(&mut self.module, module),
             owner: std::mem::replace(&mut self.owner, owner),
@@ -315,7 +315,7 @@ impl<'budget> Checker<'budget, '_> {
         module: ModuleId,
         expr: ExprId,
         env: &mut EnvId,
-        owner: Owner,
+        owner: TaskOwner,
         state: &mut WalkState,
     ) -> Result<ValueId, CompilerError> {
         let pending = Stack::new(self.budget)?;
@@ -486,8 +486,8 @@ impl<'budget> Checker<'budget, '_> {
                 entries,
                 current,
                 at,
-                found,
-            } => self.next_map_cleanup(entries, current, at, found, work),
+                built,
+            } => self.next_map_cleanup(entries, current, at, built, work),
         }
     }
 

@@ -4,7 +4,7 @@ use crate::compiler_control::CompilerError;
 
 use super::driver::{Caller, ElementState, Frame, MatchState, Traversal};
 use super::storage::{AggregateKind, CallableListId, EnvId, Projection, ValueId, ValueListId};
-use super::{Checker, Owner, Site, WalkState};
+use super::{Checker, Site, TaskOwner, WalkState};
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_expr(
@@ -579,8 +579,8 @@ impl<'budget> Checker<'budget, '_> {
         let body = *body;
         let site = Site::new(module, self.ast(module).expr(expr).span);
         let owner = match self.workspace.site_stack_top(work.state.loops) {
-            Some(of) => Owner::SpawnMany { site, of },
-            None => Owner::Spawn(site),
+            Some(of) => TaskOwner::SpawnMany { site, of },
+            None => TaskOwner::Spawn(site),
         };
         let env = self.closure_env(module, thunk, work.env)?;
         let caller = work.enter(module, owner, env);
@@ -613,7 +613,7 @@ impl<'budget> Checker<'budget, '_> {
             work.state = WalkState::scope(facts, type_args);
             let caller = work.enter(
                 module,
-                Owner::Scope(Site::new(module, self.ast(module).expr(expr).span)),
+                TaskOwner::Scope(Site::new(module, self.ast(module).expr(expr).span)),
                 work.env,
             );
             work.defer(self.budget, Frame::ScopeDone { caller, original })?;

@@ -11,7 +11,7 @@ use crate::compiler_control::diagnostics as controlled_diagnostics;
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 
 use super::storage::{ChannelId, ChannelRole, PathId, UnknownKind, ValueListId};
-use super::{Checker, Owner, ScopeFacts, Site};
+use super::{Checker, ScopeFacts, Site, TaskOwner};
 
 struct SiteName<'world> {
     world: &'world World,
@@ -29,16 +29,16 @@ impl fmt::Display for SiteName<'_> {
     }
 }
 
-struct OwnerName<'world> {
+struct TaskOwnerName<'world> {
     world: &'world World,
-    owner: Owner,
+    owner: TaskOwner,
 }
 
-impl fmt::Display for OwnerName<'_> {
+impl fmt::Display for TaskOwnerName<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.owner {
-            Owner::Scope(_) => formatter.write_str("the scope body"),
-            Owner::Spawn(site) => write!(
+            TaskOwner::Scope(_) => formatter.write_str("the scope body"),
+            TaskOwner::Spawn(site) => write!(
                 formatter,
                 "spawn `{}`",
                 SiteName {
@@ -46,7 +46,7 @@ impl fmt::Display for OwnerName<'_> {
                     site,
                 },
             ),
-            Owner::SpawnMany { site, .. } => write!(
+            TaskOwner::SpawnMany { site, .. } => write!(
                 formatter,
                 "every loop turn's spawn `{}`",
                 SiteName {
@@ -170,7 +170,7 @@ impl<'budget> Checker<'budget, '_> {
         for index in 0..facts.drivers.len {
             self.budget.work(1)?;
             let fact = self.workspace.driver_fact(facts, index);
-            if matches!(fact.owner, Owner::SpawnMany { .. }) {
+            if matches!(fact.owner, TaskOwner::SpawnMany { .. }) {
                 plural = Some(fact);
                 break;
             }
@@ -308,8 +308,8 @@ impl<'budget> Checker<'budget, '_> {
         Ok(false)
     }
 
-    fn owner_name(&self, owner: Owner) -> OwnerName<'budget> {
-        OwnerName {
+    fn owner_name(&self, owner: TaskOwner) -> TaskOwnerName<'budget> {
+        TaskOwnerName {
             world: self.world,
             owner,
         }
@@ -352,7 +352,7 @@ impl<'budget> Checker<'budget, '_> {
         for index in start..end {
             self.budget.work(1)?;
             let fact = self.workspace.channel_fact(facts, index);
-            if let Owner::SpawnMany { of, .. } = fact.owner
+            if let TaskOwner::SpawnMany { of, .. } = fact.owner
                 && !self.workspace.loop_fresh(self.budget, channel, of)?
             {
                 plural = Some(fact);

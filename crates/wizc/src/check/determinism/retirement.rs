@@ -153,7 +153,7 @@ impl<'budget> Checker<'budget, '_> {
         if self.world.builtin(id).kind != world::Builtin::ChanReceive {
             return Ok(None);
         }
-        let receiver = self.call_ends(module, call).1;
+        let receiver = self.call_callee_and_receiver(module, call).receiver;
         let Some(channel) = self.resolved_arg_expr(module, call, 0, receiver)? else {
             return Ok(None);
         };

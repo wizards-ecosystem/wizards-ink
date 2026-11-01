@@ -276,7 +276,7 @@ impl<'paths> Workspace<'paths> {
         ) {
             return self.value_projected_exact(budget, record, projection);
         }
-        self.build_from_candidates(budget, |workspace, known, unknown| {
+        self.collect_from_candidates(budget, |workspace, known, unknown| {
             for index in 0..record.known.len {
                 budget.work(1)?;
                 let mut entry = workspace.known_channels.values[record.known.start + index];
@@ -308,7 +308,7 @@ impl<'paths> Workspace<'paths> {
         budget: &dyn Budget,
         values: ValueListId,
     ) -> Result<ValueId, CompilerError> {
-        self.build_from_candidates(budget, |workspace, known, unknown| {
+        self.collect_from_candidates(budget, |workspace, known, unknown| {
             for index in 0..values.len() {
                 budget.work(1)?;
                 let value = workspace
@@ -358,7 +358,7 @@ impl<'paths> Workspace<'paths> {
         path: PathId,
         replacement: ValueId,
     ) -> Result<ValueId, CompilerError> {
-        self.build_from_candidates(budget, |workspace, known, unknown| {
+        self.collect_from_candidates(budget, |workspace, known, unknown| {
             let precise = workspace.path_precise(budget, path)?;
             if let Some(record) = workspace.value_record(base) {
                 for index in 0..record.known.len {
@@ -556,7 +556,7 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, projected)
     }
 
-    fn build_from_candidates(
+    fn collect_from_candidates(
         &mut self,
         budget: &dyn Budget,
         collect: impl FnOnce(

@@ -24,7 +24,7 @@ use crate::check::infer::TableStorage;
 use crate::check::linear::Definition;
 use crate::check::transaction::retire::Retirement;
 use crate::check::transaction::{TransferredVec, retire};
-use crate::check::types::{FnId, ModuleId, Ty};
+use crate::check::types::{EnumId, FnId, ModuleId, Ty};
 use crate::check::world::{self, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
@@ -68,7 +68,7 @@ impl Site {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-enum Owner {
+enum TaskOwner {
     Scope(Site),
     Spawn(Site),
     SpawnMany { site: Site, of: Site },
@@ -232,7 +232,7 @@ impl<'budget> Checker<'budget, '_> {
         let args = self.workspace.finish_types(self.budget, start)?;
         let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
         let mut state = WalkState::scan(type_args);
-        let owner = Owner::Scope(Site::new(info.module, info.span));
+        let owner = TaskOwner::Scope(Site::new(info.module, info.span));
         self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
         Ok(())
     }
@@ -244,7 +244,7 @@ impl<'budget> Checker<'budget, '_> {
             .type_stack_push(self.budget, None, Segment::EMPTY)?;
         let mut env = None;
         let mut state = WalkState::scan(type_args);
-        let owner = Owner::Scope(Site::new(info.module, info.span));
+        let owner = TaskOwner::Scope(Site::new(info.module, info.span));
         self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
         Ok(())
     }
@@ -392,7 +392,7 @@ impl<'budget> Checker<'budget, '_> {
 
     fn variant_projection(
         &self,
-        enum_id: crate::check::types::EnumId,
+        enum_id: EnumId,
         name: &str,
     ) -> Result<Projection<'budget>, CompilerError> {
         for (index, (candidate, _)) in self.world.enum_info(enum_id).variants.iter().enumerate() {
@@ -743,16 +743,16 @@ impl ReachResult {
     }
 
     pub(super) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
-        let mut result = Self::new(rebind.budget)?;
-        result.local = self.local;
+        let mut rebound = Self::new(rebind.budget)?;
+        rebound.local = self.local;
         for callee in &self.calls {
             rebind.budget.work(1)?;
-            result
+            rebound
                 .calls
                 .insert_in(rebind.budget, rebind.function_id(*callee)?)?;
         }
         rebind.budget.poll()?;
-        Ok(result)
+        Ok(rebound)
     }
 }
 
@@ -771,12 +771,11 @@ pub(super) fn check(
     effects: &EffectAnalysis,
     mut pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<(), CompilerError> {
-    let outputs = Outputs::new(budget, tables.len())?;
+    let mut outputs = Outputs::new(budget, tables.len())?;
     let mut workspace = match Workspace::new(budget) {
         Ok(workspace) => workspace,
         Err(error) => return Err(outputs.reject(budget, error)),
     };
-    let mut outputs = outputs;
     let result = (|| {
         shapes::solve(budget, world, &mut workspace, pass.as_deref_mut())?;
         deterministic_reach(

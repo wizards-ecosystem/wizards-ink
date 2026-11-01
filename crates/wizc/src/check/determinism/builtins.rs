@@ -1,6 +1,6 @@
 use crate::ast::ExprId;
 use crate::check::types::{BuiltinId, ModuleId};
-use crate::check::world;
+use crate::check::world::{self, Builtin};
 use crate::compiler_control::CompilerError;
 
 use super::driver::{Frame, Traversal};
@@ -39,26 +39,28 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn apply_builtin_mutation(
         &mut self,
         module: ModuleId,
-        kind: world::Builtin,
+        kind: Builtin,
         call: ExprId,
         receiver: Option<ExprId>,
         actuals: ValueListId,
         env: &mut EnvId,
     ) -> Result<(), CompilerError> {
-        use world::Builtin as B;
         let Some(target) = self.resolved_arg_expr(module, call, 0, receiver)? else {
             return Ok(());
         };
         let mut updated = self.actual_or_none(actuals, 0)?;
         match kind {
-            B::ListPush | B::DequePushFront | B::DequePushBack | B::SetAdd => {
+            Builtin::ListPush
+            | Builtin::DequePushFront
+            | Builtin::DequePushBack
+            | Builtin::SetAdd => {
                 let added = self.actual_or_none(actuals, 1)?;
                 let added =
                     self.workspace
                         .value_prefixed(self.budget, added, Projection::ANY_ELEMENT)?;
                 updated = self.workspace.value_merge(self.budget, updated, added)?;
             }
-            B::ListSwap => {
+            Builtin::ListSwap => {
                 let left = self.actual_key(module, call, 1)?;
                 let right = self.actual_key(module, call, 2)?;
                 let left_value = self.workspace.value_projected(
@@ -84,7 +86,7 @@ impl<'budget> Checker<'budget, '_> {
                     self.workspace
                         .value_replace(self.budget, updated, right_path, left_value)?;
             }
-            B::ListSort => {
+            Builtin::ListSort => {
                 let all = self.workspace.value_projected(
                     self.budget,
                     updated,
@@ -95,7 +97,7 @@ impl<'budget> Checker<'budget, '_> {
                         .value_prefixed(self.budget, all, Projection::ANY_ELEMENT)?;
                 updated = self.workspace.value_merge(self.budget, updated, all)?;
             }
-            B::MapRemove => {
+            Builtin::MapRemove => {
                 let key = self.actual_key(module, call, 1)?;
                 let path =
                     self.workspace
@@ -123,7 +125,7 @@ impl<'budget> Checker<'budget, '_> {
 
     fn record_builtin_facts(
         &mut self,
-        kind: world::Builtin,
+        kind: Builtin,
         operation: Site,
         actuals: ValueListId,
         type_args: Segment,
@@ -147,7 +149,7 @@ impl<'budget> Checker<'budget, '_> {
                         ChannelRole::Send,
                     )?;
                     work.state.facts = Some(facts);
-                    if kind == world::Builtin::ChanSend
+                    if kind == Builtin::ChanSend
                         && let Some(payload) = self.workspace.type_slice(type_args).first()
                     {
                         let payload = payload.copy_in(self.budget)?;
@@ -176,7 +178,7 @@ impl<'budget> Checker<'budget, '_> {
     fn enter_builtin_cleanups(
         &mut self,
         id: BuiltinId,
-        kind: world::Builtin,
+        kind: Builtin,
         operation: Site,
         actuals: ValueListId,
         type_args: Segment,
@@ -213,7 +215,7 @@ impl<'budget> Checker<'budget, '_> {
         call: ExprId,
         index: usize,
     ) -> Result<IndexKey<'budget>, CompilerError> {
-        let receiver = self.call_ends(module, call).1;
+        let receiver = self.call_callee_and_receiver(module, call).receiver;
         Ok(self
             .resolved_arg_expr(module, call, index, receiver)?
             .map_or(IndexKey::Any, |expr| self.index_key(module, expr)))
@@ -227,19 +229,19 @@ impl<'budget> Checker<'budget, '_> {
         actuals: ValueListId,
         state: &WalkState,
     ) -> Result<ValueId, CompilerError> {
-        use world::Builtin as B;
         let kind = self.world.builtin(id).kind;
         let operation = Site::new(module, self.ast(module).expr(expr).span);
         match kind {
-            B::ChanNew => self
-                .workspace
-                .value_created(self.budget, operation, state.call_context),
-            B::TaskJoin => {
+            Builtin::ChanNew => {
+                self.workspace
+                    .value_created(self.budget, operation, state.call_context)
+            }
+            Builtin::TaskJoin => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 self.workspace
                     .value_projected(self.budget, value, Projection::TaskResult)
             }
-            B::ListGet | B::MapRemove => {
+            Builtin::ListGet | Builtin::MapRemove => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 let key = self.actual_key(module, expr, 1)?;
                 let value =
@@ -247,14 +249,18 @@ impl<'budget> Checker<'budget, '_> {
                         .value_projected(self.budget, value, Projection::Element(key))?;
                 self.wrap_option(value)
             }
-            B::ListPop | B::DequePopFront | B::DequePopBack | B::DequeFront | B::DequeBack => {
+            Builtin::ListPop
+            | Builtin::DequePopFront
+            | Builtin::DequePopBack
+            | Builtin::DequeFront
+            | Builtin::DequeBack => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 let value =
                     self.workspace
                         .value_projected(self.budget, value, Projection::ANY_ELEMENT)?;
                 self.wrap_option(value)
             }
-            B::MapKeys => {
+            Builtin::MapKeys => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 let value = self.workspace.value_projected(
                     self.budget,
@@ -264,7 +270,7 @@ impl<'budget> Checker<'budget, '_> {
                 self.workspace
                     .value_prefixed(self.budget, value, Projection::ANY_ELEMENT)
             }
-            B::MapValues => {
+            Builtin::MapValues => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 let value =
                     self.workspace
@@ -272,29 +278,29 @@ impl<'budget> Checker<'budget, '_> {
                 self.workspace
                     .value_prefixed(self.budget, value, Projection::ANY_ELEMENT)
             }
-            B::SetUnion | B::SetIntersect | B::SetDifference => {
+            Builtin::SetUnion | Builtin::SetIntersect | Builtin::SetDifference => {
                 let left = self.actual_or_none(actuals, 0)?;
-                if kind == B::SetDifference {
+                if kind == Builtin::SetDifference {
                     Ok(left)
                 } else {
                     let right = self.actual_or_none(actuals, 1)?;
                     self.workspace.value_merge(self.budget, left, right)
                 }
             }
-            B::OptUnwrap => {
+            Builtin::OptUnwrap => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 self.variant_payload(value, self.option_variant("Some")?)
             }
-            B::ResUnwrap => {
+            Builtin::ResUnwrap => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 self.variant_payload(value, self.result_variant("Ok")?)
             }
-            B::OptUnwrapOr => {
+            Builtin::OptUnwrapOr => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 let value = self.variant_payload(value, self.option_variant("Some")?)?;
                 self.merge_fallback(value, actuals)
             }
-            B::ResUnwrapOr => {
+            Builtin::ResUnwrapOr => {
                 let value = self.actual_or_unknown(actuals, 0)?;
                 let value = self.variant_payload(value, self.result_variant("Ok")?)?;
                 self.merge_fallback(value, actuals)

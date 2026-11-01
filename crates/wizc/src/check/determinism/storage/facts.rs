@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::ast::ExprId;
-use crate::check::determinism::{Owner, ScopeFacts, Site};
+use crate::check::determinism::{ScopeFacts, Site, TaskOwner};
 use crate::check::types::{FnId, ModuleId};
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, materialize};
@@ -426,7 +426,7 @@ impl<'paths> Workspace<'paths> {
         &mut self,
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
-        owner: Owner,
+        owner: TaskOwner,
         operation: Site,
     ) -> Result<(), CompilerError> {
         let end = facts.drivers.end(budget)?;
@@ -445,7 +445,7 @@ impl<'paths> Workspace<'paths> {
         budget: &dyn Budget,
         facts: &mut ScopeFacts,
         value: ValueId,
-        owner: Owner,
+        owner: TaskOwner,
         operation: Site,
         role: ChannelRole,
     ) -> Result<(), CompilerError> {
@@ -719,7 +719,11 @@ impl<'paths> Workspace<'paths> {
     }
 }
 
-fn owner_cmp(budget: &dyn Budget, left: Owner, right: Owner) -> Result<Ordering, CompilerError> {
+fn owner_cmp(
+    budget: &dyn Budget,
+    left: TaskOwner,
+    right: TaskOwner,
+) -> Result<Ordering, CompilerError> {
     budget.work(1)?;
     Ok(left.cmp(&right))
 }

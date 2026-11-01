@@ -96,11 +96,11 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
         assert!(matches!((first_key, end), (IndexKey::Str("alpha"), None)));
 
         let mut facts = workspace.facts_start(module, scope, ast::ExprId(0));
-        workspace.fact_driver(budget, &mut facts, Owner::Spawn(first_site), first_site)?;
+        workspace.fact_driver(budget, &mut facts, TaskOwner::Spawn(first_site), first_site)?;
         workspace.fact_driver(
             budget,
             &mut facts,
-            Owner::SpawnMany {
+            TaskOwner::SpawnMany {
                 site: second_site,
                 of: scope,
             },
@@ -110,7 +110,7 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
             budget,
             &mut facts,
             merged,
-            Owner::Spawn(first_site),
+            TaskOwner::Spawn(first_site),
             first_site,
             ChannelRole::Send,
         )?;
@@ -118,7 +118,7 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
             budget,
             &mut facts,
             merged,
-            Owner::Spawn(second_site),
+            TaskOwner::Spawn(second_site),
             second_site,
             ChannelRole::Send,
         )?;

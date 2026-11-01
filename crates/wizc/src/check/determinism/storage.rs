@@ -17,7 +17,7 @@ use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 
-use super::{Owner, Site};
+use super::{Site, TaskOwner};
 use canonical::CanonicalCandidates;
 use trie::{Trie, TrieRoot};
 
@@ -377,7 +377,7 @@ struct FnStackNode {
 /// What a walk of one function depends on besides the function.
 #[derive(Clone, Copy)]
 pub(super) struct Activation {
-    pub(super) owner: Owner,
+    pub(super) owner: TaskOwner,
     pub(super) innermost_loop: Option<Site>,
     pub(super) actuals: ValueListId,
     pub(super) callables: CallableListId,
@@ -444,7 +444,7 @@ struct MapEntry<'key> {
 
 #[derive(Clone, Copy)]
 pub(super) struct DriverFact {
-    pub(super) owner: Owner,
+    pub(super) owner: TaskOwner,
     pub(super) operation: Site,
 }
 
@@ -457,7 +457,7 @@ pub(super) enum ChannelRole {
 #[derive(Clone, Copy)]
 pub(super) struct ChannelFact {
     pub(super) channel: ChannelId,
-    pub(super) owner: Owner,
+    pub(super) owner: TaskOwner,
     pub(super) operation: Site,
     pub(super) role: ChannelRole,
 }

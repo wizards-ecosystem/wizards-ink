@@ -16,7 +16,7 @@ impl<'budget> Checker<'budget, '_> {
             Frame::MapNext(MapState {
                 expr,
                 index: 0,
-                found: None,
+                built: None,
                 entries: None,
             }),
         )
@@ -37,7 +37,7 @@ impl<'budget> Checker<'budget, '_> {
                     entries: state.entries,
                     current: state.entries,
                     at: Site::new(work.module, self.ast(work.module).expr(state.expr).span),
-                    found: state.found,
+                    built: state.built,
                 },
             )?;
             return Ok(());
@@ -57,13 +57,13 @@ impl<'budget> Checker<'budget, '_> {
         let projected =
             self.workspace
                 .value_prefixed(self.budget, work.value, Projection::MapKey(key))?;
-        let found = self
+        let built = self
             .workspace
-            .value_merge(self.budget, state.found, projected)?;
+            .value_merge(self.budget, state.built, projected)?;
         work.defer(
             self.budget,
             Frame::MapValueDone {
-                state: MapState { found, ..state },
+                state: MapState { built, ..state },
                 key,
                 value: value_expr,
             },
@@ -78,20 +78,20 @@ impl<'budget> Checker<'budget, '_> {
         value_expr: ExprId,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        let mut found = state.found;
+        let mut built = state.built;
         let stored = work.value;
         if matches!(key, IndexKey::Any) {
             let projected =
                 self.workspace
                     .value_prefixed(self.budget, stored, Projection::Element(key))?;
-            found = self.workspace.value_merge(self.budget, found, projected)?;
+            built = self.workspace.value_merge(self.budget, built, projected)?;
         } else {
             let path = self
                 .workspace
                 .path_prepend(self.budget, Projection::Element(key), None)?;
-            found = self
+            built = self
                 .workspace
-                .value_replace(self.budget, found, path, stored)?;
+                .value_replace(self.budget, built, path, stored)?;
         }
 
         self.budget.lookup(4)?;
@@ -118,7 +118,7 @@ impl<'budget> Checker<'budget, '_> {
             self.budget,
             Frame::MapNext(MapState {
                 index: next,
-                found,
+                built,
                 entries,
                 ..state
             }),
@@ -130,11 +130,11 @@ impl<'budget> Checker<'budget, '_> {
         entries: MapListId,
         current: MapListId,
         at: Site,
-        found: ValueId,
+        built: ValueId,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let Some((key, ty, stored, parent)) = self.workspace.map_entry(current) else {
-            work.value = found;
+            work.value = built;
             return Ok(());
         };
         let mut displaced = false;
@@ -156,7 +156,7 @@ impl<'budget> Checker<'budget, '_> {
                 entries,
                 current: parent,
                 at,
-                found,
+                built,
             },
         )?;
         if displaced && let Some(ty) = ty {
