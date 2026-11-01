@@ -1,5 +1,5 @@
 use crate::ast::{ExprId, ExprKind, PatId};
-use crate::check::types::{BuiltinId, FnId, ModuleId};
+use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::check::world;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -568,6 +568,18 @@ impl<'budget> Checker<'budget, '_> {
         let value = work.value;
         work.defer(self.budget, Frame::RestoreFinished { expr, value })?;
         let found = self.ast(work.module).expr(expr);
+        if matches!(
+            found.kind,
+            ExprKind::Call { .. } | ExprKind::MethodCall { .. }
+        ) {
+            self.budget.lookup(4)?;
+            if matches!(
+                self.tables(work.module).expr_tys.get(&expr),
+                Some(Ty::Never)
+            ) {
+                work.diverged = true;
+            }
+        }
         if matches!(found.kind, ExprKind::Spawn(_)) {
             return work.defer(self.budget, Frame::StarterCleanup(found.span));
         }
