@@ -10,12 +10,13 @@ use windows_sys::Win32::Foundation::{
     GENERIC_READ, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_ID_BOTH_DIR_INFO, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdBothDirectoryInfo,
-    FileIdBothDirectoryRestartInfo, GetFileAttributesW, GetFileInformationByHandleEx,
-    GetFinalPathNameByHandleW, INVALID_FILE_ATTRIBUTES, OPEN_EXISTING,
+    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdBothDirectoryInfo,
+    FileIdBothDirectoryRestartInfo, GetFileAttributesW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, INVALID_FILE_ATTRIBUTES,
+    OPEN_EXISTING,
 };
 
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
@@ -501,6 +502,31 @@ fn handle_kind(
     request: &CompilerRequest,
     file: &(impl AsRawHandle + ?Sized),
 ) -> Result<PathKind, EntryError> {
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    request.work(1)?;
+    // SAFETY: the handle remains borrowed and `information` is writable for its full size.
+    let succeeded =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) };
+    let error = (succeeded == 0).then(std::io::Error::last_os_error);
+    request.poll()?;
+    if let Some(error) = error {
+        return Err(EntryError::Io(error));
+    }
+    let attributes = information.dwFileAttributes;
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return Ok(kind_from_attributes(attributes, 0));
+    }
+    Ok(kind_from_attributes(
+        attributes,
+        handle_reparse_tag(request, file)?,
+    ))
+}
+
+// FAT fails this query, so only a file with the reparse attribute makes it.
+fn handle_reparse_tag(
+    request: &CompilerRequest,
+    file: &(impl AsRawHandle + ?Sized),
+) -> Result<u32, EntryError> {
     let mut information = FILE_ATTRIBUTE_TAG_INFO::default();
     request.work(1)?;
     // SAFETY: the handle remains borrowed and `information` is writable for its full size.
@@ -517,10 +543,7 @@ fn handle_kind(
     if let Some(error) = error {
         return Err(EntryError::Io(error));
     }
-    Ok(kind_from_attributes(
-        information.FileAttributes,
-        information.ReparseTag,
-    ))
+    Ok(information.ReparseTag)
 }
 
 fn open_directory(
