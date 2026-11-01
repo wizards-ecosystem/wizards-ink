@@ -46,7 +46,7 @@ plans through a hash map and memoizes each body's scope plan by span. The base's
 `intern_cleanup`, which scanned the plan table. Now every emit resolves a plan, a memo
 lookup when its span was seen before; the [lowering-time section](#lowering-time-on-the-corpus)
 measures the cost. The one `Call` the base emitted without a pending plan, the `Range`
-constructor in [`vm/compile/expr.rs`](../../crates/wizc/src/vm/compile/expr.rs), now names
+constructor in [`vm/compile/expr.rs`](../../crates/wizc/src/vm/compile/expressions.rs), now names
 the scope plan of its span; a scope plan is its own resume plan, so that instruction runs
 the same plan before and after dispatch, which is what the base's span lookup ran.
 
