@@ -1,11 +1,5 @@
-//! `wzi mcp`: the Model Context Protocol over the same queries.
-//!
-//! An agent's loop is generate → compile → read structured diagnostics → fix,
-//! so the tools it needs are the ones an IDE needs, in a different envelope
-//! ([docs/design/compiler-architecture.md]). Every catalogued compiler question
-//! is one entry in [`crate::queries::QUERIES`], so the plain service and MCP tool
-//! list stay in lockstep. The modern protocol adds only its explicit workspace
-//! release.
+//! `wzi mcp`: the Model Context Protocol over the catalogued compiler queries.
+//! The modern protocol adds only its explicit workspace release.
 
 #[path = "mcp/modern.rs"]
 mod modern;
@@ -22,15 +16,15 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::queries::{
     ParamRule, ParamType, QUERIES, Query, QueryAnswer, QueryError, Service, request_error,
 };
-use crate::wire::{Line, MAX_MESSAGE_BYTES};
+use crate::wire::{Line, MAX_MESSAGE_BYTES, write_line};
 
 use modern::{
     ModernMetadataError, dispatch_modern, has_modern_protocol_field, is_modern_attempt,
     validate_modern_metadata,
 };
 use replies::{
-    prepare_legacy_tool_response, publish_legacy_tool_error, reply_legacy, write_error,
-    write_error_data, write_line,
+    prepare_legacy_tool_response, publish_legacy_tool_error, reply_legacy, server_info,
+    write_error, write_error_data, write_request_error,
 };
 
 const MODERN_PROTOCOL: &str = "2026-07-28";
@@ -39,7 +33,6 @@ const TOOL_LIST_TTL_MS: u64 = 3_600_000;
 const MAX_WORKSPACES: usize = 32;
 const CLOSE_WORKSPACE: &str = "closeWorkspace";
 
-/// Initialization-era versions this server speaks, newest first.
 const LEGACY_PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +55,97 @@ struct Incoming<'method> {
     params: Option<&'method serde_json::Map<String, Value>>,
 }
 
+struct Session {
+    profile: CompilerProfile,
+    phase: Phase,
+    era: WireEra,
+    legacy_service: Service,
+    workspaces: Workspaces,
+}
+
+impl Session {
+    fn new(profile: CompilerProfile, workspaces: Workspaces) -> Self {
+        Self {
+            profile,
+            phase: Phase::AwaitingInitialize,
+            era: WireEra::Undecided,
+            legacy_service: workspaces.service(),
+            workspaces,
+        }
+    }
+
+    fn handle(&mut self, out: &mut dyn Write, incoming: Incoming<'_>) -> std::io::Result<()> {
+        if incoming.method == "notifications/cancelled" {
+            return write_request_error(out, incoming.id, -32600, "cancelled is a notification");
+        }
+        let modern_attempt = is_modern_attempt(&incoming);
+        if self.era != WireEra::Modern && !modern_attempt {
+            if incoming.method == "initialize" {
+                if initialize_legacy(out, incoming, &mut self.phase)? {
+                    self.era = WireEra::Legacy;
+                }
+                return Ok(());
+            }
+            if incoming.method == "notifications/initialized" {
+                return initialized_legacy(out, incoming, &mut self.phase);
+            }
+        }
+        if self.era == WireEra::Legacy && modern_attempt {
+            return write_request_error(
+                out,
+                incoming.id,
+                -32600,
+                "the stdio process uses the legacy MCP era",
+            );
+        }
+        if self.era == WireEra::Modern || modern_attempt {
+            return self.handle_modern(out, incoming);
+        }
+        dispatch_legacy(
+            self.profile,
+            out,
+            incoming,
+            self.phase,
+            &mut self.legacy_service,
+        )
+    }
+
+    fn handle_modern(
+        &mut self,
+        out: &mut dyn Write,
+        incoming: Incoming<'_>,
+    ) -> std::io::Result<()> {
+        let Some(id) = incoming.id.clone() else {
+            return Ok(());
+        };
+        match validate_modern_metadata(incoming.params) {
+            Ok(()) => {
+                self.era = WireEra::Modern;
+                dispatch_modern(self.profile, out, incoming, &mut self.workspaces)
+            }
+            Err(ModernMetadataError::Invalid(message)) => {
+                if has_modern_protocol_field(&incoming) {
+                    self.era = WireEra::Modern;
+                }
+                write_error(out, id, -32602, message)
+            }
+            Err(ModernMetadataError::Unsupported(requested)) => {
+                self.era = WireEra::Modern;
+                write_error_data(
+                    out,
+                    id,
+                    -32022,
+                    "Unsupported protocol version",
+                    json!({
+                        "supported": [MODERN_PROTOCOL],
+                        "requested": requested,
+                    }),
+                )
+            }
+        }
+    }
+}
+
 struct Workspace {
     handle: String,
     service: Service,
@@ -69,7 +153,6 @@ struct Workspace {
 
 struct Workspaces {
     open: Vec<Workspace>,
-    /// Where every service made here is confined to.
     root: Arc<wizc::project::ConfinedSourceRoot>,
 }
 
@@ -130,42 +213,16 @@ impl Workspaces {
         request.work(add_work(request, moved_work, 2)?)?;
         let mut next_open = Vec::new();
         let mut capacity = 0;
-        let required =
-            self.open.len().checked_add(1).ok_or_else(|| {
-                request.fail(wizc::compiler_control::CompilerError::AllocationFailed)
-            })?;
+        let required = self
+            .open
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
         request.reserve_vec(&mut next_open, &mut capacity, required)?;
         request.work(1)?;
         let response =
             service.call_prepared_with_request(request, "open", arguments, &[], |result| {
-                let QueryAnswer::Files {
-                    files,
-                    workspace: None,
-                } = result
-                else {
-                    return Err(request_error(
-                        request,
-                        format_args!("the compiler returned an invalid open result"),
-                    ));
-                };
-                let mut copied = Vec::new();
-                let mut copied_capacity = 0;
-                for file in files {
-                    if copied.is_empty() {
-                        crate::compiler::admit_scalar_collection_owner(request)?;
-                    }
-                    crate::compiler::admit_scalar_owner(request)?;
-                    let file = request.copy_temporary_text(file)?;
-                    request.push_vec(&mut copied, &mut copied_capacity, file)?;
-                }
-                crate::queries::prepare_query_answer(
-                    request,
-                    QueryAnswer::Files {
-                        files: copied,
-                        workspace: Some(request.copy_temporary_text(&handle)?),
-                    },
-                    prepare,
-                )
+                prepare_opened_workspace(request, result, &handle, prepare)
             })?;
         next_open.append(&mut self.open);
         next_open.push(Workspace { handle, service });
@@ -173,8 +230,7 @@ impl Workspaces {
         Ok(response)
     }
 
-    /// One compiler service, confined the way this server is. A root that has
-    /// stopped existing is a refusal here, not a silent widening.
+    /// A service confined like this server; a root that no longer exists is refused, not widened.
     fn service(&self) -> Service {
         Service::within(Arc::clone(&self.root))
     }
@@ -191,16 +247,7 @@ impl Workspaces {
             let mut bytes = [0_u8; 16];
             fill(&mut bytes)?;
             let handle = encode_handle(request, bytes)?;
-            let mut unique = true;
-            for workspace in &self.open {
-                request.work(1)?;
-                request.lookup(35)?;
-                if workspace.handle == handle {
-                    unique = false;
-                    break;
-                }
-            }
-            if unique {
+            if self.handle_is_unique(request, &handle)? {
                 return Ok(handle);
             }
         }
@@ -226,6 +273,21 @@ impl Workspaces {
             }
             _ => self.in_workspace(request, name, arguments, prepare),
         }
+    }
+
+    fn handle_is_unique(
+        &self,
+        request: &CompilerRequest,
+        handle: &str,
+    ) -> Result<bool, CompilerError> {
+        for workspace in &self.open {
+            request.work(1)?;
+            request.lookup(35)?;
+            if workspace.handle == handle {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn close<'request, R>(
@@ -257,23 +319,7 @@ impl Workspaces {
                     format_args!("`closeWorkspace` needs a string `workspace`"),
                 )
             })?;
-        let handle_len = u64::try_from(handle.len())
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-        let mut found = None;
-        for (index, workspace) in self.open.iter().enumerate() {
-            request.work(1)?;
-            request.lookup(handle_len)?;
-            if workspace.handle == handle {
-                found = Some(index);
-                break;
-            }
-        }
-        let index = found.ok_or_else(|| {
-            request_error(
-                request,
-                format_args!("unknown or closed workspace `{handle}`"),
-            )
-        })?;
+        let index = self.workspace_index(request, handle)?;
         let shifted = u64::try_from(self.open.len() - index)
             .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
         let retirement = workspace_retirement_work(request, &self.open[index])?;
@@ -305,23 +351,7 @@ impl Workspaces {
             .ok_or_else(|| {
                 request_error(request, format_args!("`{name}` needs a string `workspace`"))
             })?;
-        let handle_len = u64::try_from(handle.len())
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-        let mut found = None;
-        for (index, workspace) in self.open.iter().enumerate() {
-            request.work(1)?;
-            request.lookup(handle_len)?;
-            if workspace.handle == handle {
-                found = Some(index);
-                break;
-            }
-        }
-        let index = found.ok_or_else(|| {
-            request_error(
-                request,
-                format_args!("unknown or closed workspace `{handle}`"),
-            )
-        })?;
+        let index = self.workspace_index(request, handle)?;
         let workspace = &mut self.open[index];
         workspace.service.call_prepared_with_request(
             request,
@@ -332,40 +362,25 @@ impl Workspaces {
         )
     }
 
-    #[cfg(test)]
-    fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let answer = self
-            .call_prepared_with_request(&request, name, arguments, |answer| Ok(answer.to_value()));
-        crate::queries::publish_prepared_query(&request, answer)
-    }
-
-    #[cfg(test)]
-    fn call_prepared_with_handle_source<'request, R>(
-        &mut self,
-        request: &'request CompilerRequest,
-        name: &str,
-        arguments: &Value,
-        fill_handle: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
-        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
-    ) -> Result<R, QueryError> {
-        request.poll()?;
-        if name == "open" {
-            self.open_with_handle_source(request, arguments, fill_handle, prepare)
-        } else {
-            self.call_prepared_with_request(request, name, arguments, prepare)
+    fn workspace_index(
+        &self,
+        request: &CompilerRequest,
+        handle: &str,
+    ) -> Result<usize, QueryError> {
+        let handle_len = u64::try_from(handle.len())
+            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+        for (index, workspace) in self.open.iter().enumerate() {
+            request.work(1)?;
+            request.lookup(handle_len)?;
+            if workspace.handle == handle {
+                return Ok(index);
+            }
         }
+        Err(request_error(
+            request,
+            format_args!("unknown or closed workspace `{handle}`"),
+        ))
     }
-}
-
-/// Serves an agent, answering only about files under `root`.
-#[cfg(test)]
-pub(crate) fn run(
-    root: &Path,
-    input: &mut dyn BufRead,
-    out: &mut dyn Write,
-) -> std::io::Result<()> {
-    run_with_profile(CompilerProfile::default(), root, input, out)
 }
 
 pub(crate) fn run_with_profile(
@@ -383,176 +398,6 @@ pub(crate) fn run_with_profile(
         out,
         MAX_MESSAGE_BYTES,
     )
-}
-
-fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
-fn retirement_work_for_handle(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    Ok(1)
-}
-
-fn encode_handle(request: &CompilerRequest, bytes: [u8; 16]) -> Result<String, CompilerError> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-
-    request.work(3)?;
-    let mut encoded = [b'0'; 35];
-    encoded[..3].copy_from_slice(b"ws_");
-    for (index, byte) in bytes.into_iter().enumerate() {
-        request.work(1)?;
-        encoded[3 + index * 2] = HEX[usize::from(byte >> 4)];
-        encoded[4 + index * 2] = HEX[usize::from(byte & 0x0f)];
-    }
-    request.work(35)?;
-    let encoded =
-        std::str::from_utf8(&encoded).map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-    request.copy_text(encoded)
-}
-
-fn workspace_retirement_work(
-    request: &CompilerRequest,
-    workspace: &Workspace,
-) -> Result<u64, CompilerError> {
-    request.work(2)?;
-    add_work(
-        request,
-        2,
-        workspace.service.retirement_work_with_request(request)?,
-    )
-}
-
-fn run_with_limits(
-    profile: CompilerProfile,
-    mut workspaces: Workspaces,
-    input: &mut dyn BufRead,
-    out: &mut dyn Write,
-    message_limit: usize,
-) -> std::io::Result<()> {
-    let mut legacy_service = workspaces.service();
-    let mut phase = Phase::AwaitingInitialize;
-    let mut era = WireEra::Undecided;
-    loop {
-        let line = match crate::wire::read_line_with_limit(input, message_limit)? {
-            Line::Bytes(line) => line,
-            Line::Eof => return Ok(()),
-            Line::TooLong => {
-                write_error(
-                    out,
-                    Value::Null,
-                    -32700,
-                    format!("message exceeds the {message_limit}-byte limit"),
-                )?;
-                continue;
-            }
-        };
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        let message: Value = match serde_json::from_slice(&line) {
-            Ok(message) => message,
-            Err(error) => {
-                write_error(out, Value::Null, -32700, format!("parse error: {error}"))?;
-                continue;
-            }
-        };
-        let error_id = readable_id(&message).cloned().unwrap_or(Value::Null);
-        let incoming = match parse_incoming(&message) {
-            Ok(incoming) => incoming,
-            Err(message) => {
-                write_error(out, error_id, -32600, message)?;
-                continue;
-            }
-        };
-        if incoming.method == "notifications/cancelled" {
-            if let Some(id) = incoming.id {
-                write_error(out, id, -32600, "cancelled is a notification")?;
-            }
-            continue;
-        }
-        let modern_attempt = is_modern_attempt(&incoming);
-        if incoming.method == "initialize" && era != WireEra::Modern && !modern_attempt {
-            if initialize_legacy(out, incoming, &mut phase)? {
-                era = WireEra::Legacy;
-            }
-            continue;
-        }
-        if incoming.method == "notifications/initialized"
-            && era != WireEra::Modern
-            && !modern_attempt
-        {
-            initialized_legacy(out, incoming, &mut phase)?;
-            continue;
-        }
-        if era == WireEra::Legacy && modern_attempt {
-            if let Some(id) = incoming.id {
-                write_error(out, id, -32600, "the stdio process uses the legacy MCP era")?;
-            }
-            continue;
-        }
-        if era == WireEra::Modern || modern_attempt {
-            let Some(id) = incoming.id.clone() else {
-                continue;
-            };
-            match validate_modern_metadata(incoming.params) {
-                Ok(()) => {
-                    era = WireEra::Modern;
-                    dispatch_modern(profile, out, incoming, &mut workspaces)?;
-                }
-                Err(ModernMetadataError::Invalid(message)) => {
-                    if has_modern_protocol_field(&incoming) {
-                        era = WireEra::Modern;
-                    }
-                    write_error(out, id, -32602, message)?;
-                }
-                Err(ModernMetadataError::Unsupported(requested)) => {
-                    era = WireEra::Modern;
-                    write_error_data(
-                        out,
-                        id,
-                        -32022,
-                        "Unsupported protocol version",
-                        json!({
-                            "supported": [MODERN_PROTOCOL],
-                            "requested": requested,
-                        }),
-                    )?;
-                }
-            }
-        } else {
-            dispatch_legacy(profile, out, incoming, phase, &mut legacy_service)?;
-        }
-    }
-}
-
-fn readable_id(message: &Value) -> Option<&Value> {
-    message.as_object()?.get("id").filter(|id| valid_id(id))
-}
-
-fn parse_incoming(message: &Value) -> Result<Incoming<'_>, &'static str> {
-    let object = message
-        .as_object()
-        .ok_or("an MCP message must be an object")?;
-    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Err("an MCP message must say `jsonrpc: 2.0`");
-    }
-    let method = object
-        .get("method")
-        .and_then(Value::as_str)
-        .ok_or("an MCP request or notification needs a string `method`")?;
-    let id = match object.get("id") {
-        Some(id) if valid_id(id) => Some(id.clone()),
-        Some(_) => return Err("an MCP request ID must be a string or integer"),
-        None => None,
-    };
-    let params = match object.get("params") {
-        Some(Value::Object(params)) => Some(params),
-        Some(_) => return Err("MCP method parameters must be an object"),
-        None => None,
-    };
-    Ok(Incoming { id, method, params })
 }
 
 fn initialize_legacy(
@@ -603,12 +448,9 @@ fn initialized_legacy(
 ) -> std::io::Result<()> {
     if incoming.id.is_none() && *phase == Phase::AwaitingInitialized {
         *phase = Phase::Ready;
-        Ok(())
-    } else if let Some(id) = incoming.id {
-        write_error(out, id, -32600, "initialized is a notification")
-    } else {
-        Ok(())
+        return Ok(());
     }
+    write_request_error(out, incoming.id, -32600, "initialized is a notification")
 }
 
 fn dispatch_legacy(
@@ -622,26 +464,16 @@ fn dispatch_legacy(
         return reply_legacy(out, incoming.id, json!({}));
     }
     if phase != Phase::Ready {
-        return match incoming.id {
-            Some(id) => write_error(out, id, -32002, "server is not initialized"),
-            None => Ok(()),
-        };
+        return write_request_error(out, incoming.id, -32002, "server is not initialized");
     }
     match incoming.method {
-        "tools/list" => {
-            if incoming
-                .params
-                .is_some_and(|params| params.contains_key("cursor"))
-            {
-                if let Some(id) = incoming.id {
-                    write_error(out, id, -32602, "the tool list has no continuation cursor")
-                } else {
-                    Ok(())
-                }
-            } else {
-                reply_legacy(out, incoming.id, json!({ "tools": tools(false) }))
-            }
-        }
+        "tools/list" if has_cursor(incoming.params) => write_request_error(
+            out,
+            incoming.id,
+            -32602,
+            "the tool list has no continuation cursor",
+        ),
+        "tools/list" => reply_legacy(out, incoming.id, json!({ "tools": tools(false) })),
         "tools/call" => dispatch_legacy_tool_call(profile, out, incoming, service),
         _ => match incoming.id {
             Some(id) => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
@@ -650,8 +482,123 @@ fn dispatch_legacy(
     }
 }
 
-fn valid_id(id: &Value) -> bool {
-    id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
+fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
+}
+
+fn prepare_opened_workspace<'request, R>(
+    request: &'request CompilerRequest,
+    opened: &QueryAnswer<'request>,
+    handle: &str,
+    prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+) -> Result<R, QueryError> {
+    let QueryAnswer::Files {
+        files,
+        workspace: None,
+    } = opened
+    else {
+        return Err(request_error(
+            request,
+            format_args!("the compiler returned an invalid open result"),
+        ));
+    };
+    let mut copied = Vec::new();
+    let mut copied_capacity = 0;
+    for file in files {
+        if copied.is_empty() {
+            crate::compiler::admit_scalar_collection_owner(request)?;
+        }
+        crate::compiler::admit_scalar_owner(request)?;
+        let file = request.copy_temporary_text(file)?;
+        request.push_vec(&mut copied, &mut copied_capacity, file)?;
+    }
+    crate::queries::prepare_query_answer(
+        request,
+        QueryAnswer::Files {
+            files: copied,
+            workspace: Some(request.copy_temporary_text(handle)?),
+        },
+        prepare,
+    )
+}
+
+fn retirement_work_for_handle(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    Ok(1)
+}
+
+fn encode_handle(request: &CompilerRequest, bytes: [u8; 16]) -> Result<String, CompilerError> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
+    request.work(3)?;
+    let mut encoded = [b'0'; 35];
+    encoded[..3].copy_from_slice(b"ws_");
+    for (index, byte) in bytes.into_iter().enumerate() {
+        request.work(1)?;
+        encoded[3 + index * 2] = HEX[usize::from(byte >> 4)];
+        encoded[4 + index * 2] = HEX[usize::from(byte & 0x0f)];
+    }
+    request.work(35)?;
+    let encoded =
+        std::str::from_utf8(&encoded).map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    request.copy_text(encoded)
+}
+
+fn workspace_retirement_work(
+    request: &CompilerRequest,
+    workspace: &Workspace,
+) -> Result<u64, CompilerError> {
+    request.work(2)?;
+    add_work(
+        request,
+        2,
+        workspace.service.retirement_work_with_request(request)?,
+    )
+}
+
+fn run_with_limits(
+    profile: CompilerProfile,
+    workspaces: Workspaces,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    message_limit: usize,
+) -> std::io::Result<()> {
+    let mut session = Session::new(profile, workspaces);
+    loop {
+        let line = match crate::wire::read_line_with_limit(input, message_limit)? {
+            Line::Bytes(line) => line,
+            Line::Eof => return Ok(()),
+            Line::TooLong => {
+                write_error(
+                    out,
+                    Value::Null,
+                    -32700,
+                    format!("message exceeds the {message_limit}-byte limit"),
+                )?;
+                continue;
+            }
+        };
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let message: Value = match serde_json::from_slice(&line) {
+            Ok(message) => message,
+            Err(error) => {
+                write_error(out, Value::Null, -32700, format!("parse error: {error}"))?;
+                continue;
+            }
+        };
+        let error_id = readable_id(&message).cloned().unwrap_or(Value::Null);
+        let incoming = match parse_incoming(&message) {
+            Ok(incoming) => incoming,
+            Err(message) => {
+                write_error(out, error_id, -32600, message)?;
+                continue;
+            }
+        };
+        session.handle(out, incoming)?;
+    }
 }
 
 fn initialize_version(
@@ -677,57 +624,23 @@ fn initialize_version(
     Ok(version)
 }
 
-fn server_info() -> Value {
-    json!({
-        "name": "wzi",
-        "title": "Wizzy compiler",
-        "version": env!("CARGO_PKG_VERSION"),
-    })
+fn has_cursor(params: Option<&serde_json::Map<String, Value>>) -> bool {
+    params.is_some_and(|params| params.contains_key("cursor"))
 }
 
-/// The tool list, generated from the query table so the two cannot disagree.
 fn tools(modern: bool) -> Vec<Value> {
     let mut tools: Vec<Value> = QUERIES
         .iter()
         .map(|query| {
-            let mut description = query.summary.to_string();
-            if modern && query_needs_workspace(query) {
-                description.push_str(" Pass the `workspace` returned by `open`.");
-            } else if !modern && query_needs_workspace(query) {
-                description.push_str(" Call `open` first.");
-            }
-            if query.name == "open" {
-                description.push_str(" Give exactly one of `file` or `root`.");
-                if modern {
-                    description.push_str(
-                        " It returns a process-local handle valid until `closeWorkspace` or exit.",
-                    );
-                }
-            }
             json!({
                 "name": query.name,
-                "description": description,
+                "description": tool_description(query, modern),
                 "inputSchema": input_schema(query, modern),
             })
         })
         .collect();
     if modern {
-        tools.push(json!({
-            "name": CLOSE_WORKSPACE,
-            "description": "Release a workspace handle and its compiler state.",
-            "inputSchema": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": {
-                    "workspace": {
-                        "type": "string",
-                        "description": "the handle returned by `open`",
-                    },
-                },
-                "required": ["workspace"],
-                "additionalProperties": false,
-            },
-        }));
+        tools.push(close_workspace_tool());
     }
     tools
 }
@@ -774,8 +687,50 @@ fn dispatch_legacy_tool_call(
     }
 }
 
-fn query_needs_workspace(query: &Query) -> bool {
-    !matches!(query.name, "open" | "explain" | "explained")
+fn readable_id(message: &Value) -> Option<&Value> {
+    message.as_object()?.get("id").filter(|id| valid_id(id))
+}
+
+fn parse_incoming(message: &Value) -> Result<Incoming<'_>, &'static str> {
+    let object = message
+        .as_object()
+        .ok_or("an MCP message must be an object")?;
+    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err("an MCP message must say `jsonrpc: 2.0`");
+    }
+    let method = object
+        .get("method")
+        .and_then(Value::as_str)
+        .ok_or("an MCP request or notification needs a string `method`")?;
+    let id = match object.get("id") {
+        Some(id) if valid_id(id) => Some(id.clone()),
+        Some(_) => return Err("an MCP request ID must be a string or integer"),
+        None => None,
+    };
+    let params = match object.get("params") {
+        Some(Value::Object(params)) => Some(params),
+        Some(_) => return Err("MCP method parameters must be an object"),
+        None => None,
+    };
+    Ok(Incoming { id, method, params })
+}
+
+fn tool_description(query: &Query, modern: bool) -> String {
+    let mut description = query.summary.to_string();
+    if modern && query_needs_workspace(query) {
+        description.push_str(" Pass the `workspace` returned by `open`.");
+    } else if !modern && query_needs_workspace(query) {
+        description.push_str(" Call `open` first.");
+    }
+    if query.name == "open" {
+        description.push_str(" Give exactly one of `file` or `root`.");
+        if modern {
+            description.push_str(
+                " It returns a process-local handle valid until `closeWorkspace` or exit.",
+            );
+        }
+    }
+    description
 }
 
 fn input_schema(query: &Query, modern: bool) -> Value {
@@ -807,13 +762,7 @@ fn input_schema(query: &Query, modern: bool) -> Value {
         }
     }
     if modern && query_needs_workspace(query) {
-        properties.insert(
-            "workspace".to_string(),
-            json!({
-                "type": "string",
-                "description": "the handle returned by `open`",
-            }),
-        );
+        properties.insert("workspace".to_string(), workspace_property());
         required.push("workspace");
     }
     let mut schema = json!({
@@ -824,19 +773,26 @@ fn input_schema(query: &Query, modern: bool) -> Value {
         "additionalProperties": false,
     });
     if !exclusive.is_empty() {
-        let groups = exclusive
+        schema["allOf"] = exclusive
             .into_iter()
-            .map(|(_, members)| {
-                let alternatives = members
-                    .into_iter()
-                    .map(|name| json!({ "required": [name] }))
-                    .collect::<Vec<_>>();
-                json!({ "oneOf": alternatives })
-            })
-            .collect::<Vec<_>>();
-        schema["allOf"] = Value::Array(groups);
+            .map(|(_, members)| one_of_required(members))
+            .collect();
     }
     schema
+}
+
+fn close_workspace_tool() -> Value {
+    json!({
+        "name": CLOSE_WORKSPACE,
+        "description": "Release a workspace handle and its compiler state.",
+        "inputSchema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": { "workspace": workspace_property() },
+            "required": ["workspace"],
+            "additionalProperties": false,
+        },
+    })
 }
 
 fn tool_invocation(
@@ -854,20 +810,27 @@ fn tool_invocation(
     Ok((name, arguments))
 }
 
-#[cfg(test)]
-fn run_with_limit(
-    workspaces: Workspaces,
-    input: &mut dyn BufRead,
-    out: &mut dyn Write,
-    message_limit: usize,
-) -> std::io::Result<()> {
-    run_with_limits(
-        CompilerProfile::default(),
-        workspaces,
-        input,
-        out,
-        message_limit,
-    )
+fn valid_id(id: &Value) -> bool {
+    id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
+}
+
+fn query_needs_workspace(query: &Query) -> bool {
+    !matches!(query.name, "open" | "explain" | "explained")
+}
+
+fn workspace_property() -> Value {
+    json!({
+        "type": "string",
+        "description": "the handle returned by `open`",
+    })
+}
+
+fn one_of_required(members: Vec<&str>) -> Value {
+    let alternatives = members
+        .into_iter()
+        .map(|name| json!({ "required": [name] }))
+        .collect::<Vec<_>>();
+    json!({ "oneOf": alternatives })
 }
 
 #[cfg(test)]

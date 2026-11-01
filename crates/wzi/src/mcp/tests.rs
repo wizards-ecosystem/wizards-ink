@@ -1,8 +1,54 @@
+use super::*;
+
 use std::io::Cursor;
 
 use serde_json::{Value, json};
 
 use crate::serve::tests::{PROGRAM, scratch};
+
+impl Workspaces {
+    fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, QueryError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let answer = self
+            .call_prepared_with_request(&request, name, arguments, |answer| Ok(answer.to_value()));
+        crate::queries::publish_prepared_query(&request, answer)
+    }
+
+    fn call_prepared_with_handle_source<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        name: &str,
+        arguments: &Value,
+        fill_handle: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        request.poll()?;
+        if name == "open" {
+            self.open_with_handle_source(request, arguments, fill_handle, prepare)
+        } else {
+            self.call_prepared_with_request(request, name, arguments, prepare)
+        }
+    }
+}
+
+fn run(root: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+    run_with_profile(CompilerProfile::default(), root, input, out)
+}
+
+fn run_with_limit(
+    workspaces: Workspaces,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    message_limit: usize,
+) -> std::io::Result<()> {
+    run_with_limits(
+        CompilerProfile::default(),
+        workspaces,
+        input,
+        out,
+        message_limit,
+    )
+}
 
 fn talk(messages: &[Value]) -> Vec<Value> {
     let mut input = String::new();
@@ -10,14 +56,14 @@ fn talk(messages: &[Value]) -> Vec<Value> {
         input.push_str(&message.to_string());
         input.push('\n');
     }
-    let mut out = Vec::new();
-    super::run(
+    let mut output = Vec::new();
+    run(
         &std::env::temp_dir(),
         &mut Cursor::new(input.into_bytes()),
-        &mut out,
+        &mut output,
     )
     .expect("the server runs");
-    String::from_utf8(out)
+    String::from_utf8(output)
         .expect("utf-8")
         .lines()
         .map(|line| serde_json::from_str(line).expect("one object per line"))
@@ -48,7 +94,7 @@ fn modern(id: u32, method: &str, mut params: Value) -> Value {
         .insert(
             "_meta".to_string(),
             json!({
-                "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL,
                 "io.modelcontextprotocol/clientCapabilities": {},
                 "io.modelcontextprotocol/clientInfo": {
                     "name": "wzi-modern-test",
@@ -75,7 +121,7 @@ fn legacy_answer_bytes_include_the_envelope_and_text_twin() {
             ..CompilerLimits::default()
         };
         let request = CompilerRequest::new(limits.validate().unwrap());
-        let result = super::prepare_legacy_tool_response(&request, &json!(7), &Value::Null);
+        let result = prepare_legacy_tool_response(&request, &json!(7), &Value::Null);
         if bytes == EXPECTED.len() {
             assert_eq!(result.unwrap(), EXPECTED);
             request.try_publish().unwrap();
@@ -84,7 +130,7 @@ fn legacy_answer_bytes_include_the_envelope_and_text_twin() {
                 accounting_version: 1,
                 limits,
             };
-            assert_eq!(result, Err(super::QueryError::Compiler(error.clone())));
+            assert_eq!(result, Err(QueryError::Compiler(error.clone())));
             assert_eq!(request.try_publish(), Err(error));
         }
     }
@@ -100,14 +146,14 @@ fn a_zero_answer_limit_refuses_before_emitting_either_result_twin() {
     };
     let request = CompilerRequest::new(limits.validate().unwrap());
     let value = json!([1, 2, 3]);
-    let failure = super::prepare_legacy_tool_response(&request, &json!(7), &value)
+    let failure = prepare_legacy_tool_response(&request, &json!(7), &value)
         .expect_err("a zero-byte answer limit must refuse the response");
     assert!(matches!(
         failure,
-        super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        QueryError::Compiler(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(request.usage(), CompilerUsage::default());
-    let super::QueryError::Compiler(error) = failure else {
+    let QueryError::Compiler(error) = failure else {
         unreachable!()
     };
     assert_eq!(request.try_publish(), Err(error));
@@ -133,14 +179,14 @@ fn a_zero_answer_limit_refuses_a_borrowed_sarif_tool_result() {
     let received_sarif = Cell::new(false);
     let result = service.call_prepared_with_request(&request, "sarif", &json!({}), &[], |answer| {
         received_sarif.set(matches!(answer, QueryAnswer::Sarif(_)));
-        super::prepare_legacy_tool_response(&request, &json!(7), answer)
+        prepare_legacy_tool_response(&request, &json!(7), answer)
     });
     let error = CompilerError::BudgetExceeded {
         accounting_version: 1,
         limits,
     };
     assert!(received_sarif.get(), "SARIF stayed a serializable report");
-    assert_eq!(result, Err(super::QueryError::Compiler(error.clone())));
+    assert_eq!(result, Err(QueryError::Compiler(error.clone())));
     assert_eq!(request.try_publish(), Err(error));
 }
 
@@ -150,7 +196,7 @@ fn the_text_twin_keeps_the_existing_pretty_json_spelling() {
 
     let value = json!({ "light": "Ã©", "numbers": [1, 2] });
     let request = CompilerRequest::new(CompilerProfile::default());
-    let body = super::prepare_legacy_tool_response(&request, &json!(7), &value).unwrap();
+    let body = prepare_legacy_tool_response(&request, &json!(7), &value).unwrap();
     let response: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
         response["result"]["content"][0]["text"],
@@ -165,7 +211,7 @@ fn the_pretty_json_adapter_carries_split_utf8_and_rejects_an_incomplete_tail() {
     use std::io::Write as _;
 
     let mut output = String::new();
-    let mut writer = super::replies::Utf8FormatWriter::new(&mut output);
+    let mut writer = replies::Utf8FormatWriter::new(&mut output);
     writer.write_all(&[0xf0, 0x9f]).unwrap();
     writer.write_all(&[0x92]).unwrap();
     writer.write_all(&[0xa1]).unwrap();
@@ -173,7 +219,7 @@ fn the_pretty_json_adapter_carries_split_utf8_and_rejects_an_incomplete_tail() {
     assert_eq!(output, char::from_u32(0x1f4a1).unwrap().to_string());
 
     let mut output = String::new();
-    let mut writer = super::replies::Utf8FormatWriter::new(&mut output);
+    let mut writer = replies::Utf8FormatWriter::new(&mut output);
     writer.write_all(&[0xc3]).unwrap();
     assert!(writer.finish().is_err());
     assert!(writer.flush().is_err());
@@ -186,7 +232,7 @@ fn modern_tool_answers_keep_the_previous_compact_wire_envelope() {
 
     let id = json!(7);
     let value = json!({ "light": "Ã©", "numbers": [1, 2] });
-    let expected = super::replies::modern_payload(
+    let expected = replies::modern_payload(
         &id,
         json!({
             "content": [{
@@ -205,14 +251,14 @@ fn modern_tool_answers_keep_the_previous_compact_wire_envelope() {
             ..CompilerLimits::default()
         };
         let request = CompilerRequest::new(limits.validate().unwrap());
-        let prepared = super::replies::prepare_modern_tool_response(&request, &id, &value);
+        let prepared = replies::prepare_modern_tool_response(&request, &id, &value);
         if bytes == expected.len() {
             let body = prepared.unwrap();
             assert_eq!(body, expected);
             request.try_publish().unwrap();
         } else {
             let error = prepared.unwrap_err();
-            let super::QueryError::Compiler(error) = error else {
+            let QueryError::Compiler(error) = error else {
                 panic!("the one-under response must stop at the compiler boundary")
             };
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -236,7 +282,7 @@ fn workspace_handle_encoding_has_value_independent_accounting() {
     let mut expected_usage = None;
     for bytes in patterns {
         let request = CompilerRequest::new(CompilerProfile::default());
-        let handle = super::encode_handle(&request, bytes).unwrap();
+        let handle = encode_handle(&request, bytes).unwrap();
         assert_eq!(handle.len(), 35);
         assert_eq!(
             request.usage(),
@@ -252,14 +298,14 @@ fn colliding_workspace_handles_have_exact_request_boundaries() {
 
     let seeded = || {
         let mut workspaces =
-            super::Workspaces::confined(&std::env::temp_dir()).expect("confined workspaces");
-        workspaces.open.push(super::Workspace {
+            Workspaces::confined(&std::env::temp_dir()).expect("confined workspaces");
+        workspaces.open.push(Workspace {
             handle: format!("ws_{}", "11".repeat(16)),
             service: crate::queries::Service::new(),
         });
         workspaces
     };
-    let generate = |workspaces: &super::Workspaces, request: &CompilerRequest| {
+    let generate = |workspaces: &Workspaces, request: &CompilerRequest| {
         let mut candidates = [[0x11; 16], [0x22; 16]].into_iter();
         workspaces.fresh_handle(request, |bytes| {
             *bytes = candidates.next().expect("two handle candidates");
@@ -306,7 +352,7 @@ fn colliding_workspace_handles_have_exact_request_boundaries() {
             .expect_err("a one-under request must reject the generated handle");
         assert!(matches!(
             failure,
-            super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(workspaces.open.len(), 1);
         assert_eq!(workspaces.open[0].handle, expected_handle);
@@ -319,7 +365,7 @@ fn colliding_workspace_handles_have_exact_request_boundaries() {
                 .expect_err("the failure must be sticky"),
             failure
         );
-        let super::QueryError::Compiler(error) = failure else {
+        let QueryError::Compiler(error) = failure else {
             panic!("the one-under handle must stop at the compiler boundary")
         };
         assert_eq!(request.try_publish(), Err(error));
@@ -330,9 +376,8 @@ fn colliding_workspace_handles_have_exact_request_boundaries() {
 fn cancellation_after_a_handle_collision_preserves_the_workspace_registry() {
     use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
-    let mut workspaces =
-        super::Workspaces::confined(&std::env::temp_dir()).expect("confined workspaces");
-    workspaces.open.push(super::Workspace {
+    let mut workspaces = Workspaces::confined(&std::env::temp_dir()).expect("confined workspaces");
+    workspaces.open.push(Workspace {
         handle: format!("ws_{}", "11".repeat(16)),
         service: crate::queries::Service::new(),
     });
@@ -349,14 +394,11 @@ fn cancellation_after_a_handle_collision_preserves_the_workspace_registry() {
                 Ok(())
             } else {
                 assert!(cancel.cancel());
-                request.poll().map_err(super::QueryError::from)
+                request.poll().map_err(QueryError::from)
             }
         })
         .expect_err("cancellation must stop generation after the collision");
-    assert_eq!(
-        failure,
-        super::QueryError::Compiler(CompilerError::Cancelled)
-    );
+    assert_eq!(failure, QueryError::Compiler(CompilerError::Cancelled));
     assert_eq!(attempt, 2);
     assert_eq!(workspaces.open.len(), 1);
     assert_eq!(workspaces.open[0].handle, expected_handle);
@@ -370,7 +412,7 @@ fn refused_modern_responses_preserve_workspace_membership() {
 
     let file = scratch("modern_budget.wzi", "fn main() {}\n");
     let mut workspaces =
-        super::Workspaces::confined(std::path::Path::new(&file).parent().unwrap()).unwrap();
+        Workspaces::confined(std::path::Path::new(&file).parent().unwrap()).unwrap();
     let capacity = workspaces.open.capacity();
     let limit = CompilerLimits {
         answer_bytes: 0,
@@ -381,17 +423,17 @@ fn refused_modern_responses_preserve_workspace_membership() {
     let request = CompilerRequest::new(limit);
     let refused =
         workspaces.call_prepared_with_request(&request, "open", &json!({"file": file}), |value| {
-            super::replies::prepare_modern_tool_response(&request, &json!(1), &value)
+            replies::prepare_modern_tool_response(&request, &json!(1), &value)
         });
     assert!(matches!(
         &refused,
-        Err(super::QueryError::Compiler(
+        Err(QueryError::Compiler(
             wizc::compiler_control::CompilerError::BudgetExceeded { .. }
         ))
     ));
     assert!(workspaces.open.is_empty());
     assert_eq!(workspaces.open.capacity(), capacity);
-    let super::QueryError::Compiler(error) = refused.unwrap_err() else {
+    let QueryError::Compiler(error) = refused.unwrap_err() else {
         unreachable!()
     };
     assert_eq!(request.try_publish(), Err(error));
@@ -402,17 +444,17 @@ fn refused_modern_responses_preserve_workspace_membership() {
     let failure = workspaces
         .call_prepared_with_request(
             &request,
-            super::CLOSE_WORKSPACE,
+            CLOSE_WORKSPACE,
             &json!({"workspace": handle}),
-            |value| super::replies::prepare_modern_tool_response(&request, &json!(2), &value),
+            |value| replies::prepare_modern_tool_response(&request, &json!(2), &value),
         )
         .expect_err("a zero-byte answer limit must refuse the close");
     assert!(matches!(
         failure,
-        super::QueryError::Compiler(wizc::compiler_control::CompilerError::BudgetExceeded { .. })
+        QueryError::Compiler(wizc::compiler_control::CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(workspaces.open.len(), 1);
-    let super::QueryError::Compiler(error) = failure else {
+    let QueryError::Compiler(error) = failure else {
         unreachable!()
     };
     assert_eq!(request.try_publish(), Err(error));
@@ -421,9 +463,9 @@ fn refused_modern_responses_preserve_workspace_membership() {
     workspaces
         .call_prepared_with_request(
             &request,
-            super::CLOSE_WORKSPACE,
+            CLOSE_WORKSPACE,
             &json!({"workspace": handle}),
-            |value| super::replies::prepare_modern_tool_response(&request, &json!(3), &value),
+            |value| replies::prepare_modern_tool_response(&request, &json!(3), &value),
         )
         .unwrap();
     assert!(workspaces.open.is_empty());
@@ -439,7 +481,7 @@ fn modern_workspace_open_has_exact_request_boundaries() {
     let file = scratch("modern_open_boundary.wzi", "fn main() {}\n");
     let root = std::path::Path::new(&file).parent().unwrap();
     let arguments = json!({ "file": file });
-    let run = |workspaces: &mut super::Workspaces, request: &CompilerRequest| {
+    let run = |workspaces: &mut Workspaces, request: &CompilerRequest| {
         workspaces.call_prepared_with_handle_source(
             request,
             "open",
@@ -448,11 +490,11 @@ fn modern_workspace_open_has_exact_request_boundaries() {
                 *bytes = [0x5a; 16];
                 Ok(())
             },
-            |value| super::replies::prepare_modern_tool_response(request, &json!(7), &value),
+            |value| replies::prepare_modern_tool_response(request, &json!(7), &value),
         )
     };
 
-    let mut baseline = super::Workspaces::confined(root).unwrap();
+    let mut baseline = Workspaces::confined(root).unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
     let response: Value = serde_json::from_str(&run(&mut baseline, &request).unwrap()).unwrap();
     let usage = request.usage();
@@ -475,7 +517,7 @@ fn modern_workspace_open_has_exact_request_boundaries() {
         .validate()
         .unwrap()
     };
-    let mut exact = super::Workspaces::confined(root).unwrap();
+    let mut exact = Workspaces::confined(root).unwrap();
     let request = CompilerRequest::new(profile(usage.work, usage.storage));
     run(&mut exact, &request).unwrap();
     assert_eq!(request.usage(), usage);
@@ -485,13 +527,13 @@ fn modern_workspace_open_has_exact_request_boundaries() {
         (usage.work - 1, CompilerLimits::V1.storage),
         (CompilerLimits::V1.work, usage.storage - 1),
     ] {
-        let mut workspaces = super::Workspaces::confined(root).unwrap();
+        let mut workspaces = Workspaces::confined(root).unwrap();
         let capacity = workspaces.open.capacity();
         let request = CompilerRequest::new(profile(work, storage));
         let failure = run(&mut workspaces, &request).expect_err("open must be refused");
         assert!(matches!(
             failure,
-            super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
         ));
         assert!(workspaces.open.is_empty());
         assert_eq!(workspaces.open.capacity(), capacity);
@@ -499,26 +541,26 @@ fn modern_workspace_open_has_exact_request_boundaries() {
             run(&mut workspaces, &request).expect_err("failure must be sticky"),
             failure
         );
-        let super::QueryError::Compiler(error) = failure else {
+        let QueryError::Compiler(error) = failure else {
             unreachable!()
         };
         assert_eq!(request.try_publish(), Err(error));
     }
 
-    let mut cancelled = super::Workspaces::confined(root).unwrap();
+    let mut cancelled = Workspaces::confined(root).unwrap();
     let capacity = cancelled.open.capacity();
     let request = CompilerRequest::new(profile(usage.work, usage.storage));
     assert!(request.cancel_handle().cancel());
     assert!(matches!(
         run(&mut cancelled, &request),
-        Err(super::QueryError::Compiler(CompilerError::Cancelled))
+        Err(QueryError::Compiler(CompilerError::Cancelled))
     ));
     assert!(cancelled.open.is_empty());
     assert_eq!(cancelled.open.capacity(), capacity);
     assert_eq!(request.usage(), CompilerUsage::default());
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
 
-    let mut cancelled = super::Workspaces::confined(root).unwrap();
+    let mut cancelled = Workspaces::confined(root).unwrap();
     let capacity = cancelled.open.capacity();
     let request = CompilerRequest::new(CompilerProfile::default());
     let failure = cancelled
@@ -532,13 +574,13 @@ fn modern_workspace_open_has_exact_request_boundaries() {
             },
             |value| {
                 assert!(request.cancel_handle().cancel());
-                super::replies::prepare_modern_tool_response(&request, &json!(7), &value)
+                replies::prepare_modern_tool_response(&request, &json!(7), &value)
             },
         )
         .expect_err("publication-time cancellation must refuse the open");
     assert!(matches!(
         failure,
-        super::QueryError::Compiler(CompilerError::Cancelled)
+        QueryError::Compiler(CompilerError::Cancelled)
     ));
     assert!(cancelled.open.is_empty());
     assert_eq!(cancelled.open.capacity(), capacity);
@@ -553,7 +595,7 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
     let root = std::path::Path::new(&file).parent().unwrap();
     let arguments = json!({ "file": file });
     let seeded = || {
-        let mut workspaces = super::Workspaces::confined(root).unwrap();
+        let mut workspaces = Workspaces::confined(root).unwrap();
         let request = CompilerRequest::new(CompilerProfile::default());
         workspaces
             .call_prepared_with_handle_source(
@@ -564,13 +606,13 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
                     *bytes = [0x11; 16];
                     Ok(())
                 },
-                |value| super::replies::prepare_modern_tool_response(&request, &json!(6), &value),
+                |value| replies::prepare_modern_tool_response(&request, &json!(6), &value),
             )
             .unwrap();
         assert_eq!(workspaces.open.len(), 1);
         workspaces
     };
-    let run = |workspaces: &mut super::Workspaces, request: &CompilerRequest| {
+    let run = |workspaces: &mut Workspaces, request: &CompilerRequest| {
         workspaces.call_prepared_with_handle_source(
             request,
             "open",
@@ -579,11 +621,11 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
                 *bytes = [0x5a; 16];
                 Ok(())
             },
-            |value| super::replies::prepare_modern_tool_response(request, &json!(7), &value),
+            |value| replies::prepare_modern_tool_response(request, &json!(7), &value),
         )
     };
 
-    let mut empty = super::Workspaces::confined(root).unwrap();
+    let mut empty = Workspaces::confined(root).unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
     run(&mut empty, &request).unwrap();
     let empty_usage = request.usage();
@@ -625,7 +667,7 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
         let failure = run(&mut workspaces, &request).expect_err("open must be refused");
         assert!(matches!(
             failure,
-            super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(workspaces.open.len(), 1);
         assert_eq!(workspaces.open[0].handle, existing_handle);
@@ -634,7 +676,7 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
             run(&mut workspaces, &request).expect_err("failure must be sticky"),
             failure
         );
-        let super::QueryError::Compiler(error) = failure else {
+        let QueryError::Compiler(error) = failure else {
             unreachable!()
         };
         assert_eq!(request.try_publish(), Err(error));
@@ -655,13 +697,13 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
             },
             |value| {
                 assert!(request.cancel_handle().cancel());
-                super::replies::prepare_modern_tool_response(&request, &json!(7), &value)
+                replies::prepare_modern_tool_response(&request, &json!(7), &value)
             },
         )
         .expect_err("publication-time cancellation must refuse the open");
     assert!(matches!(
         failure,
-        super::QueryError::Compiler(CompilerError::Cancelled)
+        QueryError::Compiler(CompilerError::Cancelled)
     ));
     assert_eq!(cancelled.open.len(), 1);
     assert_eq!(cancelled.open[0].handle, existing_handle);
@@ -678,17 +720,17 @@ fn modern_workspace_close_has_exact_request_boundaries() {
     let file = scratch("modern_close_boundary.wzi", "fn main() {}\n");
     let root = std::path::Path::new(&file).parent().unwrap();
     let opened = || {
-        let mut workspaces = super::Workspaces::confined(root).unwrap();
+        let mut workspaces = Workspaces::confined(root).unwrap();
         let answer = workspaces.call("open", &json!({ "file": file })).unwrap();
         let handle = answer["workspace"].as_str().unwrap().to_string();
         (workspaces, handle)
     };
-    let run = |workspaces: &mut super::Workspaces, handle: &str, request: &CompilerRequest| {
+    let run = |workspaces: &mut Workspaces, handle: &str, request: &CompilerRequest| {
         workspaces.call_prepared_with_request(
             request,
-            super::CLOSE_WORKSPACE,
+            CLOSE_WORKSPACE,
             &json!({ "workspace": handle }),
-            |value| super::replies::prepare_modern_tool_response(request, &json!(7), &value),
+            |value| replies::prepare_modern_tool_response(request, &json!(7), &value),
         )
     };
 
@@ -724,7 +766,7 @@ fn modern_workspace_close_has_exact_request_boundaries() {
         let failure = run(&mut workspaces, &handle, &request).expect_err("close must be refused");
         assert!(matches!(
             failure,
-            super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(workspaces.open.len(), 1);
         assert_eq!(workspaces.open[0].handle, handle);
@@ -732,7 +774,7 @@ fn modern_workspace_close_has_exact_request_boundaries() {
             run(&mut workspaces, &handle, &request).expect_err("failure must be sticky"),
             failure
         );
-        let super::QueryError::Compiler(error) = failure else {
+        let QueryError::Compiler(error) = failure else {
             unreachable!()
         };
         assert_eq!(request.try_publish(), Err(error));
@@ -743,7 +785,7 @@ fn modern_workspace_close_has_exact_request_boundaries() {
     assert!(request.cancel_handle().cancel());
     assert!(matches!(
         run(&mut cancelled, &handle, &request),
-        Err(super::QueryError::Compiler(CompilerError::Cancelled))
+        Err(QueryError::Compiler(CompilerError::Cancelled))
     ));
     assert_eq!(cancelled.open.len(), 1);
     assert_eq!(cancelled.open[0].handle, handle);
@@ -754,14 +796,11 @@ fn modern_workspace_close_has_exact_request_boundaries() {
 #[test]
 fn the_tool_list_is_the_query_table() {
     let out = talk(&[
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
     ]);
-    assert_eq!(
-        out[0]["result"]["protocolVersion"],
-        json!(super::LEGACY_PROTOCOL)
-    );
+    assert_eq!(out[0]["result"]["protocolVersion"], json!(LEGACY_PROTOCOL));
     let instructions = out[0]["result"]["instructions"]
         .as_str()
         .expect("server instructions");
@@ -771,7 +810,7 @@ fn the_tool_list_is_the_query_table() {
     assert_eq!(tools.len(), crate::queries::QUERIES.len());
     let open = tools
         .iter()
-        .find(|t| t["name"] == json!("open"))
+        .find(|tool| tool["name"] == json!("open"))
         .expect("open");
     assert_eq!(
         open["inputSchema"]["properties"]["file"]["type"],
@@ -786,7 +825,7 @@ fn the_tool_list_is_the_query_table() {
     );
     let type_at = tools
         .iter()
-        .find(|t| t["name"] == json!("typeAt"))
+        .find(|tool| tool["name"] == json!("typeAt"))
         .expect("typeAt");
     assert_eq!(
         type_at["inputSchema"]["properties"]["line"]["type"],
@@ -818,13 +857,10 @@ fn modern_discovery_and_tools_are_self_describing() {
     ]);
 
     let discovery = &out[0]["result"];
-    assert_eq!(
-        discovery["supportedVersions"],
-        json!([super::MODERN_PROTOCOL])
-    );
+    assert_eq!(discovery["supportedVersions"], json!([MODERN_PROTOCOL]));
     assert_eq!(discovery["resultType"], json!("complete"));
     assert_eq!(discovery["cacheScope"], json!("public"));
-    assert_eq!(discovery["ttlMs"], json!(super::TOOL_LIST_TTL_MS));
+    assert_eq!(discovery["ttlMs"], json!(TOOL_LIST_TTL_MS));
     assert_eq!(
         discovery["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         json!("wzi")
@@ -833,7 +869,7 @@ fn modern_discovery_and_tools_are_self_describing() {
     let listing = &out[1]["result"];
     assert_eq!(listing["resultType"], json!("complete"));
     assert_eq!(listing["cacheScope"], json!("public"));
-    assert_eq!(listing["ttlMs"], json!(super::TOOL_LIST_TTL_MS));
+    assert_eq!(listing["ttlMs"], json!(TOOL_LIST_TTL_MS));
     assert_eq!(listing["tools"], out[2]["result"]["tools"]);
     let tools = listing["tools"].as_array().expect("modern tools");
     assert_eq!(tools.len(), crate::queries::QUERIES.len() + 1);
@@ -849,7 +885,7 @@ fn modern_discovery_and_tools_are_self_describing() {
     assert_eq!(explain["inputSchema"]["required"], json!(["code"]));
     let close = tools
         .iter()
-        .find(|tool| tool["name"] == json!(super::CLOSE_WORKSPACE))
+        .find(|tool| tool["name"] == json!(CLOSE_WORKSPACE))
         .expect("closeWorkspace");
     assert_eq!(close["inputSchema"]["additionalProperties"], json!(false));
 
@@ -873,7 +909,7 @@ fn modern_discovery_and_tools_are_self_describing() {
 #[test]
 fn modern_metadata_is_an_executable_boundary() {
     let mut missing_capabilities = json!({
-        "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+        "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL,
     });
     let missing_capabilities = json!({
         "jsonrpc": "2.0",
@@ -898,7 +934,7 @@ fn modern_metadata_is_an_executable_boundary() {
         "method": "tools/list",
         "params": {
             "_meta": {
-                "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL,
                 "io.modelcontextprotocol/clientCapabilities": {},
                 "io.modelcontextprotocol/clientInfo": { "name": "missing-version" },
             },
@@ -910,7 +946,7 @@ fn modern_metadata_is_an_executable_boundary() {
         "method": "tools/list",
         "params": {
             "_meta": {
-                "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL,
                 "io.modelcontextprotocol/clientCapabilities": {},
                 "not a key": true,
             },
@@ -931,7 +967,7 @@ fn modern_metadata_is_an_executable_boundary() {
     assert_eq!(
         out[2]["error"]["data"],
         json!({
-            "supported": [super::MODERN_PROTOCOL],
+            "supported": [MODERN_PROTOCOL],
             "requested": "1900-01-01",
         })
     );
@@ -947,7 +983,7 @@ fn modern_client_identity_is_optional() {
         "method": "tools/list",
         "params": {
             "_meta": {
-                "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL,
                 "io.modelcontextprotocol/clientCapabilities": {},
             },
         },
@@ -967,7 +1003,7 @@ fn modern_client_identity_is_optional() {
 fn modern_workspaces_are_explicit_isolated_and_releasable() {
     let first = scratch("modern_first.wzi", PROGRAM);
     let second = scratch("modern_second.wzi", "fn main() {\n    missing\n}\n");
-    let mut workspaces = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
+    let mut workspaces = Workspaces::confined(&std::env::temp_dir()).unwrap();
     let first_open = workspaces
         .call("open", &json!({ "file": first }))
         .expect("first opens");
@@ -1001,10 +1037,7 @@ fn modern_workspaces_are_explicit_isolated_and_releasable() {
 
     assert_eq!(
         workspaces
-            .call(
-                super::CLOSE_WORKSPACE,
-                &json!({ "workspace": first_handle }),
-            )
+            .call(CLOSE_WORKSPACE, &json!({ "workspace": first_handle }),)
             .expect("close"),
         json!({ "closed": true })
     );
@@ -1024,9 +1057,9 @@ fn modern_workspaces_are_explicit_isolated_and_releasable() {
 
 #[test]
 fn the_modern_workspace_registry_has_a_hard_capacity() {
-    let mut workspaces = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
-    for index in 0..super::MAX_WORKSPACES {
-        workspaces.open.push(super::Workspace {
+    let mut workspaces = Workspaces::confined(&std::env::temp_dir()).unwrap();
+    for index in 0..MAX_WORKSPACES {
+        workspaces.open.push(Workspace {
             handle: format!("occupied-{index}"),
             service: crate::queries::Service::new(),
         });
@@ -1035,15 +1068,10 @@ fn the_modern_workspace_registry_has_a_hard_capacity() {
         .call("open", &json!({ "file": "never-read.wzi" }))
         .expect_err("capacity is enforced before more state is created");
     assert!(
-        error
-            .to_string()
-            .contains(&super::MAX_WORKSPACES.to_string()),
+        error.to_string().contains(&MAX_WORKSPACES.to_string()),
         "{error}"
     );
-    assert!(
-        error.to_string().contains(super::CLOSE_WORKSPACE),
-        "{error}"
-    );
+    assert!(error.to_string().contains(CLOSE_WORKSPACE), "{error}");
 }
 
 #[test]
@@ -1054,7 +1082,7 @@ fn callable_queries_keep_both_mcp_twins_across_body_transitions() {
     let file = scratch("mcp-callables.wzi", CALLABLE_TARGETS);
     let cases = callable_cases();
     let mut requests = vec![
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "open", "arguments": { "file": file } } }),
     ];
@@ -1064,7 +1092,7 @@ fn callable_queries_keep_both_mcp_twins_across_body_transitions() {
         requests.push(json!({ "jsonrpc": "2.0", "id": index * 2 + 4, "method": "tools/call", "params": { "name": "hover", "arguments": { "file": file, "line": line, "column": column } } }));
     }
     let out = talk(&requests);
-    let mut modern = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
+    let mut modern = Workspaces::confined(&std::env::temp_dir()).unwrap();
     let workspace = modern.call("open", &json!({ "file": file })).unwrap()["workspace"]
         .as_str()
         .unwrap()
@@ -1090,7 +1118,7 @@ fn callable_queries_keep_both_mcp_twins_across_body_transitions() {
                 &request,
                 "hover",
                 &json!({ "workspace": workspace, "file": file, "line": line, "column": column }),
-                |answer| super::replies::prepare_modern_tool_response(&request, &json!(7), answer),
+                |answer| replies::prepare_modern_tool_response(&request, &json!(7), answer),
             )
             .unwrap();
         let reply: Value = serde_json::from_str(&prepared).unwrap();
@@ -1109,7 +1137,7 @@ fn authority_transition_is_one_noncommitting_operation_in_both_mcp_eras() {
     let file = scratch("mcp_authority_transition.wzi", before);
     let arguments = json!({"file":file,"source":"pub fn answer() -> Int { 2 }\n","expectedRevision":0,"beforeLine":0,"beforeColumn":7,"afterLine":0,"afterColumn":7});
     let replies = talk(&[
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"file":file}}}),
         json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"authorityTransition","arguments":arguments}}),
@@ -1118,7 +1146,7 @@ fn authority_transition_is_one_noncommitting_operation_in_both_mcp_eras() {
     let twin: Value = serde_json::from_str(legacy["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(twin, legacy["structuredContent"]);
     assert_eq!(twin["overall"], "noChange");
-    let mut workspaces = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
+    let mut workspaces = Workspaces::confined(&std::env::temp_dir()).unwrap();
     let workspace = workspaces.call("open", &json!({"file":file})).unwrap()["workspace"]
         .as_str()
         .unwrap()
@@ -1130,7 +1158,7 @@ fn authority_transition_is_one_noncommitting_operation_in_both_mcp_eras() {
     );
     let prepared = workspaces
         .call_prepared_with_request(&request, "authorityTransition", &arguments, |answer| {
-            super::replies::prepare_modern_tool_response(&request, &json!(7), answer)
+            replies::prepare_modern_tool_response(&request, &json!(7), answer)
         })
         .unwrap();
     let modern: Value = serde_json::from_str(&prepared).unwrap();
@@ -1175,7 +1203,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
         let file = scratch(name, before);
         let arguments = json!({"file":file,"source":after,"expectedRevision":0,"beforeLine":2,"beforeColumn":7,"afterLine":2,"afterColumn":7});
         let replies = talk(&[
-            initialize(1, super::LEGACY_PROTOCOL),
+            initialize(1, LEGACY_PROTOCOL),
             initialized(),
             json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"file":file}}}),
             json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"authorityTransition","arguments":arguments}}),
@@ -1201,7 +1229,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
 fn a_tool_call_answers_in_both_shapes() {
     let file = scratch("mcp.wzi", PROGRAM);
     let out = talk(&[
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -1221,8 +1249,6 @@ fn a_tool_call_answers_in_both_shapes() {
         answer["structuredContent"]["allowed_effects"],
         json!(["io"])
     );
-    // The text twin is what a model reads; the structure is what a program
-    // parses. Both, always.
     assert!(
         answer["content"][0]["text"]
             .as_str()
@@ -1234,7 +1260,7 @@ fn a_tool_call_answers_in_both_shapes() {
 #[test]
 fn an_unknown_tool_is_a_protocol_error() {
     let out = talk(&[
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -1250,14 +1276,11 @@ fn the_client_version_is_answered_when_it_is_one_we_speak() {
     let out = talk(&[initialize(1, "2024-11-05")]);
     assert_eq!(out[0]["result"]["protocolVersion"], json!("2024-11-05"));
     let out = talk(&[initialize(1, "1999-01-01")]);
+    assert_eq!(out[0]["result"]["protocolVersion"], json!(LEGACY_PROTOCOL));
+    let out = talk(&[initialize(1, MODERN_PROTOCOL)]);
     assert_eq!(
         out[0]["result"]["protocolVersion"],
-        json!(super::LEGACY_PROTOCOL)
-    );
-    let out = talk(&[initialize(1, super::MODERN_PROTOCOL)]);
-    assert_eq!(
-        out[0]["result"]["protocolVersion"],
-        json!(super::LEGACY_PROTOCOL),
+        json!(LEGACY_PROTOCOL),
         "the modern era is never negotiated through initialize"
     );
 }
@@ -1269,22 +1292,19 @@ fn envelopes_and_lifecycle_are_protocol_state() {
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         json!({
             "jsonrpc": "2.0", "id": 3, "method": "initialize",
-            "params": { "protocolVersion": super::LEGACY_PROTOCOL },
+            "params": { "protocolVersion": LEGACY_PROTOCOL },
         }),
-        initialize(4, super::LEGACY_PROTOCOL),
+        initialize(4, LEGACY_PROTOCOL),
         json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list" }),
         initialized(),
         json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/list" }),
-        initialize(7, super::LEGACY_PROTOCOL),
+        initialize(7, LEGACY_PROTOCOL),
         json!({ "jsonrpc": "2.0", "id": 6, "method": "ping" }),
     ]);
     assert_eq!(out[0]["error"]["code"], json!(-32600));
     assert_eq!(out[1]["error"]["code"], json!(-32002));
     assert_eq!(out[2]["error"]["code"], json!(-32602));
-    assert_eq!(
-        out[3]["result"]["protocolVersion"],
-        json!(super::LEGACY_PROTOCOL)
-    );
+    assert_eq!(out[3]["result"]["protocolVersion"], json!(LEGACY_PROTOCOL));
     assert_eq!(out[4]["error"]["code"], json!(-32002));
     assert!(out[5]["result"]["tools"].is_array());
     assert_eq!(out[6]["error"]["code"], json!(-32600));
@@ -1300,7 +1320,7 @@ fn envelopes_and_lifecycle_are_protocol_state() {
 
 #[test]
 fn completed_request_ids_are_not_retained_as_session_state() {
-    let mut messages = vec![initialize(1, super::LEGACY_PROTOCOL), initialized()];
+    let mut messages = vec![initialize(1, LEGACY_PROTOCOL), initialized()];
     messages.extend(
         (0..2_048).map(|_| json!({ "jsonrpc": "2.0", "id": 2, "method": "ping", "params": {} })),
     );
@@ -1316,7 +1336,7 @@ fn completed_request_ids_are_not_retained_as_session_state() {
 #[test]
 fn tool_protocol_errors_stay_outside_tool_results() {
     let out = talk(&[
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/list",
@@ -1348,7 +1368,7 @@ fn tool_protocol_errors_stay_outside_tool_results() {
 #[test]
 fn a_failure_answers_in_both_shapes_too() {
     let out = talk(&[
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -1366,7 +1386,7 @@ fn a_failure_answers_in_both_shapes_too() {
 #[test]
 fn the_schema_says_what_the_query_accepts() {
     let out = talk(&[
-        initialize(1, super::LEGACY_PROTOCOL),
+        initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
     ]);
@@ -1381,7 +1401,7 @@ fn the_schema_says_what_the_query_accepts() {
     }
     let type_at = tools
         .iter()
-        .find(|t| t["name"] == json!("typeAt"))
+        .find(|tool| tool["name"] == json!("typeAt"))
         .expect("typeAt");
     assert_eq!(
         type_at["inputSchema"]["properties"]["line"]["minimum"],
@@ -1394,14 +1414,14 @@ fn a_line_that_is_not_json_is_answered_not_swallowed() {
     let mut input = String::from("not json\n");
     input.push_str(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }).to_string());
     input.push('\n');
-    let mut out = Vec::new();
-    super::run(
+    let mut output = Vec::new();
+    run(
         &std::env::temp_dir(),
         &mut Cursor::new(input.into_bytes()),
-        &mut out,
+        &mut output,
     )
     .expect("the server runs");
-    let lines: Vec<Value> = String::from_utf8(out)
+    let lines: Vec<Value> = String::from_utf8(output)
         .expect("utf-8")
         .lines()
         .map(|line| serde_json::from_str(line).expect("json"))
@@ -1417,15 +1437,15 @@ fn an_oversized_message_is_drained_before_the_next_line() {
     input.push('\n');
     input.push_str(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }).to_string());
     input.push('\n');
-    let mut out = Vec::new();
-    super::run_with_limit(
-        super::Workspaces::confined(&std::env::temp_dir()).unwrap(),
+    let mut output = Vec::new();
+    run_with_limit(
+        Workspaces::confined(&std::env::temp_dir()).unwrap(),
         &mut Cursor::new(input.into_bytes()),
-        &mut out,
+        &mut output,
         128,
     )
     .expect("the server runs");
-    let lines: Vec<Value> = String::from_utf8(out)
+    let lines: Vec<Value> = String::from_utf8(output)
         .expect("utf-8")
         .lines()
         .map(|line| serde_json::from_str(line).expect("json"))

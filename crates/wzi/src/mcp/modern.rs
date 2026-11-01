@@ -4,14 +4,20 @@ use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
 use crate::queries::QUERIES;
+use crate::wire::write_line;
 
 use super::replies::{
-    prepare_modern_tool_response, publish_modern_tool_error, reply_modern, write_error, write_line,
+    prepare_modern_tool_response, publish_modern_tool_error, reply_modern, write_error,
 };
 use super::{
-    CLOSE_WORKSPACE, Incoming, MODERN_PROTOCOL, TOOL_LIST_TTL_MS, Workspaces, tool_invocation,
-    tools, valid_id,
+    CLOSE_WORKSPACE, Incoming, MODERN_PROTOCOL, TOOL_LIST_TTL_MS, Workspaces, has_cursor,
+    tool_invocation, tools, valid_id,
 };
+
+const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
+const CLIENT_INFO_KEY: &str = "io.modelcontextprotocol/clientInfo";
+const LOG_LEVEL_KEY: &str = "io.modelcontextprotocol/logLevel";
 
 pub(super) enum ModernMetadataError {
     Invalid(&'static str),
@@ -42,24 +48,18 @@ pub(super) fn dispatch_modern(
                 "cacheScope": "public",
             }),
         ),
-        "tools/list" => {
-            if incoming
-                .params
-                .is_some_and(|params| params.contains_key("cursor"))
-            {
-                write_error(out, id, -32602, "the tool list has no continuation cursor")
-            } else {
-                reply_modern(
-                    out,
-                    Some(id),
-                    json!({
-                        "tools": tools(true),
-                        "ttlMs": TOOL_LIST_TTL_MS,
-                        "cacheScope": "public",
-                    }),
-                )
-            }
+        "tools/list" if has_cursor(incoming.params) => {
+            write_error(out, id, -32602, "the tool list has no continuation cursor")
         }
+        "tools/list" => reply_modern(
+            out,
+            Some(id),
+            json!({
+                "tools": tools(true),
+                "ttlMs": TOOL_LIST_TTL_MS,
+                "cacheScope": "public",
+            }),
+        ),
         "tools/call" => dispatch_modern_tool_call(profile, out, id, incoming.params, workspaces),
         _ => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
     }
@@ -69,46 +69,44 @@ pub(super) fn is_modern_attempt(incoming: &Incoming<'_>) -> bool {
     if incoming.method == "server/discover" {
         return true;
     }
-    let Some(meta) = incoming.params.and_then(|params| params.get("_meta")) else {
+    let Some(meta) = meta_field(incoming.params) else {
         return false;
     };
     let Some(meta) = meta.as_object() else {
         return true;
     };
     [
-        "io.modelcontextprotocol/protocolVersion",
-        "io.modelcontextprotocol/clientCapabilities",
-        "io.modelcontextprotocol/clientInfo",
-        "io.modelcontextprotocol/logLevel",
+        PROTOCOL_VERSION_KEY,
+        CLIENT_CAPABILITIES_KEY,
+        CLIENT_INFO_KEY,
+        LOG_LEVEL_KEY,
     ]
     .iter()
     .any(|name| meta.contains_key(*name))
 }
 
 pub(super) fn has_modern_protocol_field(incoming: &Incoming<'_>) -> bool {
-    incoming
-        .params
-        .and_then(|params| params.get("_meta"))
+    meta_field(incoming.params)
         .and_then(Value::as_object)
-        .is_some_and(|meta| meta.contains_key("io.modelcontextprotocol/protocolVersion"))
+        .is_some_and(|meta| meta.contains_key(PROTOCOL_VERSION_KEY))
 }
 
 pub(super) fn validate_modern_metadata(
     params: Option<&serde_json::Map<String, Value>>,
 ) -> Result<(), ModernMetadataError> {
-    let meta = params
-        .and_then(|params| params.get("_meta"))
-        .and_then(Value::as_object)
-        .ok_or(ModernMetadataError::Invalid(
-            "modern requests need object `params._meta`",
-        ))?;
+    let meta =
+        meta_field(params)
+            .and_then(Value::as_object)
+            .ok_or(ModernMetadataError::Invalid(
+                "modern requests need object `params._meta`",
+            ))?;
     if !meta.keys().all(|key| valid_meta_key(key)) {
         return Err(ModernMetadataError::Invalid(
             "request metadata contains an invalid key",
         ));
     }
     let version = meta
-        .get("io.modelcontextprotocol/protocolVersion")
+        .get(PROTOCOL_VERSION_KEY)
         .and_then(Value::as_str)
         .ok_or(ModernMetadataError::Invalid(
             "modern requests need a string protocol version in `_meta`",
@@ -117,7 +115,7 @@ pub(super) fn validate_modern_metadata(
         return Err(ModernMetadataError::Unsupported(version.to_string()));
     }
     let capabilities = meta
-        .get("io.modelcontextprotocol/clientCapabilities")
+        .get(CLIENT_CAPABILITIES_KEY)
         .ok_or(ModernMetadataError::Invalid(
             "modern requests need client capabilities in `_meta`",
         ))?;
@@ -127,7 +125,7 @@ pub(super) fn validate_modern_metadata(
         ));
     }
     if meta
-        .get("io.modelcontextprotocol/clientInfo")
+        .get(CLIENT_INFO_KEY)
         .is_some_and(|info| !valid_implementation(info))
     {
         return Err(ModernMetadataError::Invalid(
@@ -135,7 +133,7 @@ pub(super) fn validate_modern_metadata(
         ));
     }
     if meta
-        .get("io.modelcontextprotocol/logLevel")
+        .get(LOG_LEVEL_KEY)
         .is_some_and(|level| !valid_log_level(level))
     {
         return Err(ModernMetadataError::Invalid(
@@ -195,6 +193,10 @@ fn dispatch_modern_tool_call(
     }
 }
 
+fn meta_field(params: Option<&serde_json::Map<String, Value>>) -> Option<&Value> {
+    params?.get("_meta")
+}
+
 fn valid_meta_key(key: &str) -> bool {
     let Some((prefix, name)) = key.split_once('/') else {
         return valid_meta_name(key);
@@ -209,33 +211,30 @@ fn valid_client_capabilities(value: &Value) -> bool {
     let Some(capabilities) = value.as_object() else {
         return false;
     };
-    for name in [
-        "roots",
-        "sampling",
-        "elicitation",
-        "experimental",
-        "extensions",
-    ] {
-        if capabilities
-            .get(name)
-            .is_some_and(|value| !value.is_object())
-        {
-            return false;
-        }
+    let all_objects = |object: &serde_json::Map<String, Value>, names: &[&str]| {
+        names
+            .iter()
+            .all(|name| object.get(*name).is_none_or(Value::is_object))
+    };
+    if !all_objects(
+        capabilities,
+        &[
+            "roots",
+            "sampling",
+            "elicitation",
+            "experimental",
+            "extensions",
+        ],
+    ) {
+        return false;
     }
     if let Some(sampling) = capabilities.get("sampling").and_then(Value::as_object)
-        && ["context", "tools"]
-            .iter()
-            .any(|name| sampling.get(*name).is_some_and(|value| !value.is_object()))
+        && !all_objects(sampling, &["context", "tools"])
     {
         return false;
     }
     if let Some(elicitation) = capabilities.get("elicitation").and_then(Value::as_object)
-        && ["form", "url"].iter().any(|name| {
-            elicitation
-                .get(*name)
-                .is_some_and(|value| !value.is_object())
-        })
+        && !all_objects(elicitation, &["form", "url"])
     {
         return false;
     }
