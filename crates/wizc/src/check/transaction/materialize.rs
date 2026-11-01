@@ -5,7 +5,7 @@ use crate::compiler_control::allocation::{self, BoxReservation};
 use crate::compiler_control::materialize::{self, Budget};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
-use super::restore_slots::{MapStorage, RestoreCredit};
+use super::map_storage::{MapStorage, RestoreCredit};
 use super::retire::Retirement;
 
 pub(super) trait Reservation<T> {
@@ -25,12 +25,12 @@ impl<T> Reservation<T> for BoxReservation<T> {
     }
 }
 
-pub(super) trait Materializer {
+pub(super) trait JournalPolicy {
     type Error;
     type Box<T>: Reservation<T>;
 
     fn work(&self, count: usize) -> Result<(), Self::Error>;
-    fn record(&self) -> Result<(), Self::Error>;
+    fn charge_node(&self) -> Result<(), Self::Error>;
     fn add(&self, left: u64, right: u64) -> Result<u64, Self::Error>;
     fn dispose(&self, work: u64) -> Result<(), Self::Error>;
     fn debt(&self, work: u64) -> Option<u64>;
@@ -62,13 +62,13 @@ pub(super) trait Materializer {
     ) -> Result<(), Self::Error>;
 }
 
-pub(super) trait Measure<T>: Materializer {
+pub(super) trait Measure<T>: JournalPolicy {
     fn retirement(&self, value: &T) -> Result<u64, Self::Error>;
 }
 
-pub(super) struct Controlled<'budget>(pub(super) &'budget dyn Budget);
+pub(super) struct Metered<'budget>(pub(super) &'budget dyn Budget);
 
-impl Controlled<'_> {
+impl Metered<'_> {
     fn required(&self, length: usize, count: usize) -> Result<usize, CompilerError> {
         length
             .checked_add(count)
@@ -76,13 +76,13 @@ impl Controlled<'_> {
     }
 }
 
-impl<T: Retirement> Measure<T> for Controlled<'_> {
+impl<T: Retirement> Measure<T> for Metered<'_> {
     fn retirement(&self, value: &T) -> Result<u64, CompilerError> {
         value.retirement_work_in(self.0)
     }
 }
 
-impl Materializer for Controlled<'_> {
+impl JournalPolicy for Metered<'_> {
     type Error = CompilerError;
     type Box<T> = BoxReservation<T>;
 
@@ -91,7 +91,7 @@ impl Materializer for Controlled<'_> {
             .work(u64::try_from(count).map_err(|_| self.0.overflow_error())?)
     }
 
-    fn record(&self) -> Result<(), Self::Error> {
+    fn charge_node(&self) -> Result<(), Self::Error> {
         self.0.nodes(1)
     }
 
@@ -111,7 +111,7 @@ impl Materializer for Controlled<'_> {
     }
 
     fn prepare_box<T>(&self) -> Result<Self::Box<T>, Self::Error> {
-        self.record()?;
+        self.charge_node()?;
         self.0.storage(LOGICAL_SLOT_BYTES)?;
         allocation::prepare_box(self.0)
     }
@@ -159,24 +159,24 @@ impl Materializer for Controlled<'_> {
 }
 
 #[cfg(test)]
-pub(super) struct Ordinary;
+pub(super) struct Unmetered;
 
 #[cfg(test)]
-impl<T> Measure<T> for Ordinary {
+impl<T> Measure<T> for Unmetered {
     fn retirement(&self, _: &T) -> Result<u64, std::convert::Infallible> {
         Ok(0)
     }
 }
 
 #[cfg(test)]
-impl Materializer for Ordinary {
+impl JournalPolicy for Unmetered {
     type Error = std::convert::Infallible;
     type Box<T> = Box<std::mem::MaybeUninit<T>>;
 
     fn work(&self, _: usize) -> Result<(), Self::Error> {
         Ok(())
     }
-    fn record(&self) -> Result<(), Self::Error> {
+    fn charge_node(&self) -> Result<(), Self::Error> {
         Ok(())
     }
     fn add(&self, _: u64, _: u64) -> Result<u64, Self::Error> {
@@ -228,7 +228,7 @@ impl Materializer for Ordinary {
 }
 
 #[cfg(test)]
-pub(super) fn ordinary<T>(result: Result<T, std::convert::Infallible>) -> T {
+pub(super) fn unmetered<T>(result: Result<T, std::convert::Infallible>) -> T {
     match result {
         Ok(value) => value,
         Err(error) => match error {},

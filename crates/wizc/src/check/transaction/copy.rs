@@ -3,9 +3,10 @@ use std::hash::Hash;
 
 use crate::ast::{ExprId, PatId};
 use crate::check::traits::{Trait, TraitSet};
+use crate::check::transaction::retire::Retirement;
 use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget};
+use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
@@ -13,7 +14,7 @@ macro_rules! scalars {
     ($($ty:ty),* $(,)?) => {$(
         impl BeforeImage for $ty {
             fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-                record(budget)?;
+                charge_before_image(budget)?;
                 Ok(*self)
             }
         }
@@ -34,7 +35,7 @@ pub(in crate::check) trait BeforeImage: Clone {
 
 impl BeforeImage for String {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         materialize::copy_text(budget, self)
     }
 }
@@ -53,7 +54,7 @@ impl BeforeImage for Diagnostic {
 
 impl<T: BeforeImage> BeforeImage for Vec<T> {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         let mut result = Self::new();
         materialize::reserve_vec(budget, &mut result, &mut 0, self.len())?;
         for value in self {
@@ -66,14 +67,14 @@ impl<T: BeforeImage> BeforeImage for Vec<T> {
 
 impl<T: BeforeImage> BeforeImage for Option<T> {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         self.as_ref().map(|value| value.copy_in(budget)).transpose()
     }
 }
 
 impl<A: BeforeImage, B: BeforeImage> BeforeImage for (A, B) {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok((self.0.copy_in(budget)?, self.1.copy_in(budget)?))
     }
 }
@@ -86,7 +87,7 @@ impl BeforeImage for TraitSet {
 
 impl<K: Key> BeforeImage for HashSet<K> {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         let mut result = Self::new();
         materialize::reserve_set(budget, &mut result, &mut 0, self.len())?;
         for value in self {
@@ -100,7 +101,7 @@ impl<K: Key> BeforeImage for HashSet<K> {
 
 impl BeforeImage for crate::check::InoutSource {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(Self {
             param: self.param,
             mode: self.mode,
@@ -111,12 +112,10 @@ impl BeforeImage for crate::check::InoutSource {
 
 impl BeforeImage for crate::check::CallRes {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        use crate::check::transaction::retire::Retirement;
-        use crate::compiler_control::materialize::RetirementPermit;
         let work = self.retirement_work_in(budget)?;
         let copied = RetirementPermit::new(budget, work)?.try_create(
             || -> Result<Self, CompilerError> {
-                record(budget)?;
+                charge_before_image(budget)?;
                 Ok(Self {
                     target: self.target,
                     args: self.args.copy_in(budget)?,
@@ -154,7 +153,7 @@ scalars!(
 
 keys!(u32 => 4, usize => 8, i32 => 4, ExprId => 4, PatId => 4, Span => 8);
 
-pub(in crate::check) fn record(budget: &dyn Budget) -> Result<(), CompilerError> {
+pub(in crate::check) fn charge_before_image(budget: &dyn Budget) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.nodes(1)
 }

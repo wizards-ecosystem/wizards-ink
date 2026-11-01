@@ -212,7 +212,7 @@ impl<T: Retirement> Transferred<T> {
     ) -> Result<Self, CompilerError> {
         match continue_with(&mut self.0) {
             Ok(()) => Ok(self),
-            Err(error) => Err(reject(budget, self, error)),
+            Err(error) => Err(self.reject_in(budget, error)),
         }
     }
 
@@ -646,7 +646,7 @@ pub(in crate::check) fn remap<T: Retirement, U: Retirement>(
 ) -> Result<Transferred<U>, CompilerError> {
     let permit = match RetirementPermit::new(budget, added_retirement_work) {
         Ok(permit) => permit,
-        Err(error) => return Err(reject(budget, source, error)),
+        Err(error) => return Err(source.reject_in(budget, error)),
     };
     let value = Transferred(permit.create(|| map(source.into_inner())).into_inner());
     poll_transfer(budget, value)
@@ -658,7 +658,7 @@ pub(super) fn poll_transfer<T: Retirement>(
 ) -> Result<Transferred<T>, CompilerError> {
     match budget.poll() {
         Ok(()) => Ok(value),
-        Err(error) => Err(reject(budget, value, error)),
+        Err(error) => Err(value.reject_in(budget, error)),
     }
 }
 
@@ -730,24 +730,24 @@ pub(in crate::check) fn prepare_diagnostic_batch<'budget>(
 ) -> Result<PreparedDiagnosticBatch<'budget>, CompilerError> {
     let Ok(count) = u64::try_from(diagnostics.as_ref().len()) else {
         let error = budget.overflow_error();
-        return Err(reject(budget, diagnostics, error));
+        return Err(diagnostics.reject_in(budget, error));
     };
     let Some(work) = count.checked_add(1) else {
         let error = budget.overflow_error();
-        return Err(reject(budget, diagnostics, error));
+        return Err(diagnostics.reject_in(budget, error));
     };
     if let Err(error) = budget.work(work) {
-        return Err(reject(budget, diagnostics, error));
+        return Err(diagnostics.reject_in(budget, error));
     }
     let index = target.len();
     let Some(required) = index.checked_add(diagnostics.as_ref().len()) else {
         let error = budget.overflow_error();
-        return Err(reject(budget, diagnostics, error));
+        return Err(diagnostics.reject_in(budget, error));
     };
     let initial_capacity = capacity.get();
     let mut next_capacity = initial_capacity;
     if let Err(error) = reserve_vec(budget, target, &mut next_capacity, required) {
-        return Err(reject(budget, diagnostics, error));
+        return Err(diagnostics.reject_in(budget, error));
     }
     Ok(PreparedDiagnosticBatch {
         budget,
@@ -878,7 +878,7 @@ pub(in crate::check) fn finish<T: Retirement, R: Copy>(
 ) -> Result<R, CompilerError> {
     let result = match result {
         Ok(result) => result,
-        Err(error) => return rescue(budget, owner, error),
+        Err(error) => return Err(reject_owner(budget, owner, error)),
     };
     let retirement = owner
         .retirement_work_in(budget)
@@ -889,7 +889,7 @@ pub(in crate::check) fn finish<T: Retirement, R: Copy>(
             drop(owner);
             Ok(result)
         }
-        Err(error) => rescue(budget, owner, error),
+        Err(error) => Err(reject_owner(budget, owner, error)),
     }
 }
 
@@ -954,14 +954,6 @@ pub(in crate::check) fn add(
         .ok_or_else(|| budget.overflow_error())
 }
 
-fn reject<T: Retirement>(
-    budget: &dyn Budget,
-    value: Transferred<T>,
-    error: CompilerError,
-) -> CompilerError {
-    value.reject_in(budget, error)
-}
-
 fn prepare_transferred_vec_extend<'budget, T: Retirement>(
     budget: &'budget dyn Budget,
     target: &'budget mut Vec<T>,
@@ -994,15 +986,8 @@ fn prepare_transferred_vec_extend<'budget, T: Retirement>(
             index,
             values,
         }),
-        Err(error) => Err(reject(budget, values, error)),
+        Err(error) => Err(values.reject_in(budget, error)),
     }
-}
-
-fn rescue<T, R>(budget: &dyn Budget, owner: T, error: CompilerError) -> Result<R, CompilerError> {
-    let stopped = budget.poll();
-    drop(owner);
-    stopped?;
-    Err(error)
 }
 
 #[cfg(test)]

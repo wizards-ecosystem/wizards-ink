@@ -2,7 +2,7 @@
 //! ([ADR-0037](../../../../../docs/decisions/0037-surface-forks.md) section 4).
 
 use crate::ast::ExprId;
-use crate::check::transaction::copy::{BeforeImage, record};
+use crate::check::transaction::copy::{BeforeImage, charge_before_image};
 use crate::check::transaction::retire;
 use crate::check::types::{Row, Ty};
 use crate::compiler_control::CompilerError;
@@ -31,7 +31,7 @@ impl retire::Publication for PendingFlow {
 
 impl BeforeImage for PendingFlow {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(self.clone())
     }
 }
@@ -57,7 +57,7 @@ impl retire::Publication for PendingRowCheck {
 
 impl BeforeImage for PendingRowCheck {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(self.clone())
     }
 }

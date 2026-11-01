@@ -1,11 +1,11 @@
 pub(super) mod copy;
 mod edits;
+mod map_storage;
 mod materialize;
-mod restore_slots;
 pub(super) mod retire;
 mod undo;
 
-pub(super) use restore_slots::{MapStorage, PreparedMapCapacity};
+pub(super) use map_storage::{MapStorage, PreparedMapCapacity};
 pub(super) use retire::TransferredVec;
 
 use std::fmt;
@@ -108,7 +108,7 @@ impl<T> Snapshot<Append<T>> for Appended {
 
 impl<T: Retirement> ControlledSnapshot<Append<T>> for Appended {
     fn prepare_in(budget: &dyn Budget, value: &Append<T>) -> Result<usize, CompilerError> {
-        copy::record(budget)?;
+        copy::charge_before_image(budget)?;
         Ok(Self::prepare(value))
     }
     fn settlement_work(
@@ -390,7 +390,7 @@ impl<T> Journal<T> {
         &self,
         budget: &dyn Budget,
     ) -> Result<JournalCheckpoint, CompilerError> {
-        copy::record(budget)?;
+        copy::charge_before_image(budget)?;
         Ok(JournalCheckpoint {
             entries: self.undo.len(),
             depth: self

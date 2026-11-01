@@ -2,7 +2,7 @@
 //! ([ADR-0158](../../../../../docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
 
 use crate::ast::ExprId;
-use crate::check::transaction::copy::{BeforeImage, record};
+use crate::check::transaction::copy::{BeforeImage, charge_before_image};
 use crate::check::transaction::retire;
 use crate::check::types::materialize::Controlled;
 use crate::check::types::{ConformanceId, Ty};
@@ -39,7 +39,7 @@ impl BeforeImage for PendingConversion {
         let work = self.retirement_work_in(budget)?;
         let copied = RetirementPermit::new(budget, work)?.try_create(
             || -> Result<Self, CompilerError> {
-                record(budget)?;
+                charge_before_image(budget)?;
                 Ok(Self {
                     expr: self.expr,
                     from: self.from.copy_in(budget)?,

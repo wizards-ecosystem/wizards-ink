@@ -6,9 +6,9 @@ use crate::compiler_control::allocation::BoxReservation;
 use crate::compiler_control::materialize::Budget;
 
 use super::copy::{BeforeImage, Key};
-use super::materialize::{Controlled, Materializer, Measure, Reservation};
+use super::materialize::{JournalPolicy, Measure, Metered, Reservation};
 use super::retire::{Publication, Retirement, TransferProducer, Transferred, prepare_transfer};
-use super::undo::{Field, Included, MapEntry, Popped, Restore, Truncate};
+use super::undo::{Extended, Field, Included, MapEntry, Popped, Restore};
 use super::{Journal, JournalStorage, MapStorage, Undo};
 
 struct InsertedKey<K, C> {
@@ -19,15 +19,15 @@ struct InsertedKey<K, C> {
 
 struct Edit<'policy, M> {
     policy: &'policy M,
-    undo: &'policy mut u64,
-    target: &'policy mut u64,
+    undo_capacity: &'policy mut u64,
+    target_capacity: &'policy mut u64,
 }
 
 pub(in crate::check) struct PreparedJournalPush<'target, T, U, F> {
     target: &'target mut Vec<U>,
     undo: &'target mut Vec<Undo<T>>,
     at: F,
-    reservation: Option<BoxReservation<Truncate<F>>>,
+    reservation: Option<BoxReservation<Extended<F>>>,
     budget: &'target dyn Budget,
     length: usize,
 }
@@ -101,7 +101,7 @@ where
         assert_eq!(target.len(), length, "changed prepared journal target");
         debug_assert!(target.len() < target.capacity());
         let inverse = reservation.map(|reservation| Undo {
-            restore: reservation.write(Truncate { at, length }),
+            restore: reservation.write(Extended { at, length }),
             commit: rollback.map(|_| 1),
             rollback,
         });
@@ -117,7 +117,7 @@ pub(in crate::check) struct PreparedJournalExtend<'target, T, U, F> {
     target: &'target mut Vec<U>,
     undo: &'target mut Vec<Undo<T>>,
     at: F,
-    reservation: Option<BoxReservation<Truncate<F>>>,
+    reservation: Option<BoxReservation<Extended<F>>>,
     budget: &'target dyn Budget,
     length: usize,
     count: usize,
@@ -174,7 +174,7 @@ where
         assert_eq!(target.len(), length, "changed prepared journal target");
         debug_assert!(target.capacity() - target.len() >= count);
         let inverse = reservation.map(|reservation| Undo {
-            restore: reservation.write(Truncate { at, length }),
+            restore: reservation.write(Extended { at, length }),
             commit: Some(1),
             rollback,
         });
@@ -224,7 +224,7 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut U + 'static,
         update: impl FnOnce(&mut U),
     ) {
-        super::materialize::ordinary(self.modify_with(
+        super::materialize::unmetered(self.modify_with(
             at,
             |value| {
                 update(value);
@@ -232,9 +232,9 @@ impl<T: 'static> Journal<T> {
             },
             |value| Ok(value.clone()),
             Edit {
-                policy: &super::materialize::Ordinary,
-                undo: &mut 0,
-                target: &mut 0,
+                policy: &super::materialize::Unmetered,
+                undo_capacity: &mut 0,
+                target_capacity: &mut 0,
             },
         ));
     }
@@ -251,9 +251,9 @@ impl<T: 'static> Journal<T> {
             update,
             |value| value.copy_in(budget),
             Edit {
-                policy: &Controlled(budget),
-                undo: &mut storage.undo,
-                target: &mut 0,
+                policy: &Metered(budget),
+                undo_capacity: &mut storage.undo,
+                target_capacity: &mut 0,
             },
         )
     }
@@ -264,15 +264,15 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
         value: U,
     ) {
-        super::materialize::ordinary(self.append_with(
+        super::materialize::unmetered(self.append_with(
             at,
             1,
             0,
             |target| target.push(value),
             Edit {
-                policy: &super::materialize::Ordinary,
-                undo: &mut 0,
-                target: &mut 0,
+                policy: &super::materialize::Unmetered,
+                undo_capacity: &mut 0,
+                target_capacity: &mut 0,
             },
         ));
     }
@@ -287,16 +287,16 @@ impl<T: 'static> Journal<T> {
     where
         F: Fn(&mut T) -> &mut Vec<U> + 'static,
     {
-        let policy = Controlled(budget);
+        let policy = Metered(budget);
         policy.work(1)?;
         let mut edit = Edit {
             policy: &policy,
-            undo: &mut storage.undo,
-            target: capacity,
+            undo_capacity: &mut storage.undo,
+            target_capacity: capacity,
         };
-        let reservation = self.prepare_undo::<Truncate<F>, _>(&mut edit)?;
+        let reservation = self.prepare_undo::<Extended<F>, _>(&mut edit)?;
         let target = at(&mut self.value);
-        policy.grow(target, edit.target, 1)?;
+        policy.grow(target, edit.target_capacity, 1)?;
         let length = target.len();
         Ok(PreparedJournalPush {
             target,
@@ -314,15 +314,15 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
         values: impl IntoIterator<Item = U>,
     ) {
-        super::materialize::ordinary(self.append_with(
+        super::materialize::unmetered(self.append_with(
             at,
             0,
             0,
             |target| target.extend(values),
             Edit {
-                policy: &super::materialize::Ordinary,
-                undo: &mut 0,
-                target: &mut 0,
+                policy: &super::materialize::Unmetered,
+                undo_capacity: &mut 0,
+                target_capacity: &mut 0,
             },
         ));
     }
@@ -339,16 +339,16 @@ impl<T: 'static> Journal<T> {
         F: Fn(&mut T) -> &mut Vec<U> + 'static,
     {
         budget.work(1)?;
-        let policy = Controlled(budget);
+        let policy = Metered(budget);
         policy.work(count)?;
         let mut edit = Edit {
             policy: &policy,
-            undo: &mut storage.undo,
-            target: capacity,
+            undo_capacity: &mut storage.undo,
+            target_capacity: capacity,
         };
-        let reservation = self.prepare_undo::<Truncate<F>, _>(&mut edit)?;
+        let reservation = self.prepare_undo::<Extended<F>, _>(&mut edit)?;
         let target = at(&mut self.value);
-        policy.grow(target, edit.target, count)?;
+        policy.grow(target, edit.target_capacity, count)?;
         let length = target.len();
         Ok(PreparedJournalExtend {
             target,
@@ -366,13 +366,13 @@ impl<T: 'static> Journal<T> {
         &mut self,
         at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
     ) -> Option<U> {
-        super::materialize::ordinary(self.pop_with(
+        super::materialize::unmetered(self.pop_with(
             at,
             |value| Ok(value.clone()),
             Edit {
-                policy: &super::materialize::Ordinary,
-                undo: &mut 0,
-                target: &mut 0,
+                policy: &super::materialize::Unmetered,
+                undo_capacity: &mut 0,
+                target_capacity: &mut 0,
             },
         ))
     }
@@ -387,9 +387,9 @@ impl<T: 'static> Journal<T> {
             at,
             |value| value.copy_in(budget),
             Edit {
-                policy: &Controlled(budget),
-                undo: &mut storage.undo,
-                target: &mut 0,
+                policy: &Metered(budget),
+                undo_capacity: &mut storage.undo,
+                target_capacity: &mut 0,
             },
         )
     }
@@ -401,7 +401,7 @@ impl<T: 'static> Journal<T> {
         key: K,
         value: V,
     ) {
-        super::materialize::ordinary(self.insert_with(
+        super::materialize::unmetered(self.insert_with(
             at,
             InsertedKey {
                 key,
@@ -411,9 +411,9 @@ impl<T: 'static> Journal<T> {
             value,
             &MapStorage::default(),
             Edit {
-                policy: &super::materialize::Ordinary,
-                undo: &mut 0,
-                target: &mut 0,
+                policy: &super::materialize::Unmetered,
+                undo_capacity: &mut 0,
+                target_capacity: &mut 0,
             },
         ));
     }
@@ -438,9 +438,9 @@ impl<T: 'static> Journal<T> {
             value,
             map_storage,
             Edit {
-                policy: &Controlled(budget),
-                undo: &mut storage.undo,
-                target: &mut 0,
+                policy: &Metered(budget),
+                undo_capacity: &mut storage.undo,
+                target_capacity: &mut 0,
             },
         )
     }
@@ -451,15 +451,15 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
         key: K,
     ) {
-        super::materialize::ordinary(self.remove_with(
+        super::materialize::unmetered(self.remove_with(
             at,
             key,
             0,
             &MapStorage::default(),
             Edit {
-                policy: &super::materialize::Ordinary,
-                undo: &mut 0,
-                target: &mut 0,
+                policy: &super::materialize::Unmetered,
+                undo_capacity: &mut 0,
+                target_capacity: &mut 0,
             },
         ));
     }
@@ -479,9 +479,9 @@ impl<T: 'static> Journal<T> {
             bytes,
             map_storage,
             Edit {
-                policy: &Controlled(budget),
-                undo: &mut storage.undo,
-                target: &mut 0,
+                policy: &Metered(budget),
+                undo_capacity: &mut storage.undo,
+                target_capacity: &mut 0,
             },
         )
     }
@@ -501,9 +501,9 @@ impl<T: 'static> Journal<T> {
             |key| key.copy_in(budget),
             bytes,
             Edit {
-                policy: &Controlled(budget),
-                undo: &mut storage.undo,
-                target: capacity,
+                policy: &Metered(budget),
+                undo_capacity: &mut storage.undo,
+                target_capacity: capacity,
             },
         )
     }
@@ -519,11 +519,11 @@ impl<T: 'static> Journal<T> {
         let reservation = self.prepare_undo::<Field<F, U>, _>(&mut edit)?;
         let value = at(&mut self.value);
         if let Some(reservation) = reservation {
-            let old = copy(value)?;
-            let commit = edit.policy.retirement(&old)?;
+            let previous = copy(value)?;
+            let commit = edit.policy.retirement(&previous)?;
             let index = self.undo.len();
             self.undo.push(Undo {
-                restore: reservation.write(Field { at, old }),
+                restore: reservation.write(Field { at, previous }),
                 commit: edit.policy.debt(commit),
                 rollback: None,
             });
@@ -537,7 +537,7 @@ impl<T: 'static> Journal<T> {
     }
 
     #[cfg(test)]
-    fn append_with<U: 'static, F: Fn(&mut T) -> &mut Vec<U> + 'static, M: Materializer>(
+    fn append_with<U: 'static, F: Fn(&mut T) -> &mut Vec<U> + 'static, M: JournalPolicy>(
         &mut self,
         at: F,
         count: usize,
@@ -546,14 +546,14 @@ impl<T: 'static> Journal<T> {
         mut edit: Edit<'_, M>,
     ) -> Result<(), M::Error> {
         edit.policy.work(count)?;
-        let reservation = self.prepare_undo::<Truncate<F>, _>(&mut edit)?;
+        let reservation = self.prepare_undo::<Extended<F>, _>(&mut edit)?;
         let target = at(&mut self.value);
-        edit.policy.grow(target, edit.target, count)?;
+        edit.policy.grow(target, edit.target_capacity, count)?;
         let length = target.len();
         if let Some(reservation) = reservation {
             let rollback = edit.policy.add(1, introduced)?;
             self.undo.push(Undo {
-                restore: reservation.write(Truncate { at, length }),
+                restore: reservation.write(Extended { at, length }),
                 commit: edit.policy.debt(1),
                 rollback: edit.policy.debt(rollback),
             });
@@ -562,15 +562,15 @@ impl<T: 'static> Journal<T> {
         Ok(())
     }
 
-    fn prepare_undo<R: Restore<T> + 'static, M: Materializer>(
+    fn prepare_undo<R: Restore<T> + 'static, M: JournalPolicy>(
         &mut self,
         edit: &mut Edit<'_, M>,
     ) -> Result<Option<M::Box<R>>, M::Error> {
         if !self.active() {
             return Ok(None);
         }
-        edit.policy.record()?;
-        edit.policy.grow(&mut self.undo, edit.undo, 1)?;
+        edit.policy.charge_node()?;
+        edit.policy.grow(&mut self.undo, edit.undo_capacity, 1)?;
         edit.policy.prepare_box().map(Some)
     }
 
@@ -587,10 +587,10 @@ impl<T: 'static> Journal<T> {
         let reservation = self.prepare_undo::<Popped<F, U>, _>(&mut edit)?;
         let target = at(&mut self.value);
         if let Some(reservation) = reservation {
-            let old = copy(target.last().expect("nonempty journal target"))?;
-            let commit = edit.policy.retirement(&old)?;
+            let previous = copy(target.last().expect("nonempty journal target"))?;
+            let commit = edit.policy.retirement(&previous)?;
             self.undo.push(Undo {
-                restore: reservation.write(Popped { at, old }),
+                restore: reservation.write(Popped { at, previous }),
                 commit: edit.policy.debt(commit),
                 rollback: edit.policy.debt(0),
             });
@@ -608,7 +608,7 @@ impl<T: 'static> Journal<T> {
     ) -> Result<(), M::Error>
     where
         F: Fn(&mut T) -> &mut HashMap<K, V> + 'static,
-        M: Materializer + Measure<K> + Measure<V>,
+        M: JournalPolicy + Measure<K> + Measure<V>,
     {
         let InsertedKey {
             key,
@@ -618,7 +618,7 @@ impl<T: 'static> Journal<T> {
         edit.policy.lookup(key_bytes)?;
         let exists = at(&mut self.value).contains_key(&key);
         if !exists {
-            edit.policy.record()?;
+            edit.policy.charge_node()?;
         }
         let reservation = self.prepare_undo::<MapEntry<F, K, V>, _>(&mut edit)?;
         let target = at(&mut self.value);
@@ -629,11 +629,13 @@ impl<T: 'static> Journal<T> {
             let inserted_key_work = edit.policy.retirement(&inserted_key)?;
             let introduced = edit.policy.retirement(&value)?;
             edit.policy.lookup(key_bytes)?;
-            let old_work = match target.get(&key) {
-                Some(old) => edit.policy.retirement(old)?,
+            let previous_work = match target.get(&key) {
+                Some(previous) => edit.policy.retirement(previous)?,
                 None => 0,
             };
-            let commit = edit.policy.add(2, edit.policy.add(key_work, old_work)?)?;
+            let commit = edit
+                .policy
+                .add(2, edit.policy.add(key_work, previous_work)?)?;
             let lookup = edit.policy.add(1, key_bytes)?;
             let mut rollback = edit.policy.add(
                 2,
@@ -651,10 +653,10 @@ impl<T: 'static> Journal<T> {
             let mut restore = reservation.write(MapEntry {
                 at,
                 key,
-                old: None,
+                previous: None,
                 credit: None,
             });
-            restore.old = target.insert(inserted_key, value);
+            restore.previous = target.insert(inserted_key, value);
             self.undo.push(Undo {
                 restore,
                 commit: edit.policy.debt(commit),
@@ -664,9 +666,10 @@ impl<T: 'static> Journal<T> {
             if exists {
                 let incoming_key = edit.policy.retirement(&key)?;
                 edit.policy.lookup(key_bytes)?;
-                let old = target.get(&key).expect("existing journal map entry");
-                let old = edit.policy.retirement(old)?;
-                edit.policy.dispose(edit.policy.add(incoming_key, old)?)?;
+                let previous = target.get(&key).expect("existing journal map entry");
+                let previous = edit.policy.retirement(previous)?;
+                edit.policy
+                    .dispose(edit.policy.add(incoming_key, previous)?)?;
             }
             edit.policy.lookup(key_bytes)?;
             target.insert(key, value);
@@ -684,7 +687,7 @@ impl<T: 'static> Journal<T> {
     ) -> Result<(), M::Error>
     where
         F: Fn(&mut T) -> &mut HashMap<K, V> + 'static,
-        M: Materializer + Measure<K> + Measure<V>,
+        M: JournalPolicy + Measure<K> + Measure<V>,
     {
         edit.policy.lookup(key_bytes)?;
         if !at(&mut self.value).contains_key(&key) {
@@ -698,18 +701,19 @@ impl<T: 'static> Journal<T> {
             .map_remove(target, map_storage, reservation.is_some())?;
         let key_work = edit.policy.retirement(&key)?;
         edit.policy.lookup(key_bytes)?;
-        let (resident, old) = target
+        let (resident, previous) = target
             .get_key_value(&key)
             .expect("existing journal map entry");
         let resident_work = edit.policy.retirement(resident)?;
-        let old_work = edit.policy.retirement(old)?;
+        let previous_work = edit.policy.retirement(previous)?;
         let immediate = edit.policy.add(1, resident_work)?;
         if let Some(reservation) = reservation {
             // The operational MapStorage remains alive throughout selected settlement.
             let credit_work = if credit.is_some() { 4 } else { 1 };
             let commit = edit.policy.add(
                 credit_work,
-                edit.policy.add(1, edit.policy.add(key_work, old_work)?)?,
+                edit.policy
+                    .add(1, edit.policy.add(key_work, previous_work)?)?,
             )?;
             let rollback = edit.policy.add(
                 credit_work,
@@ -720,10 +724,10 @@ impl<T: 'static> Journal<T> {
             let mut restore = reservation.write(MapEntry {
                 at,
                 key,
-                old: None,
+                previous: None,
                 credit,
             });
-            restore.old = target.remove(&restore.key);
+            restore.previous = target.remove(&restore.key);
             self.undo.push(Undo {
                 restore,
                 commit: edit.policy.debt(commit),
@@ -732,7 +736,7 @@ impl<T: 'static> Journal<T> {
         } else {
             edit.policy.dispose(
                 edit.policy
-                    .add(immediate, edit.policy.add(key_work, old_work)?)?,
+                    .add(immediate, edit.policy.add(key_work, previous_work)?)?,
             )?;
             edit.policy.lookup(key_bytes)?;
             target.remove(&key);
@@ -756,10 +760,10 @@ impl<T: 'static> Journal<T> {
             edit.policy.dispose(edit.policy.retirement(&key)?)?;
             return Ok(());
         }
-        edit.policy.record()?;
+        edit.policy.charge_node()?;
         let reservation = self.prepare_undo::<Included<F, K>, _>(&mut edit)?;
         let target = at(&mut self.value);
-        edit.policy.set(target, edit.target, 1)?;
+        edit.policy.set(target, edit.target_capacity, 1)?;
         if let Some(reservation) = reservation {
             let inserted_key = copy_key(&key)?;
             let commit = edit.policy.retirement(&key)?;

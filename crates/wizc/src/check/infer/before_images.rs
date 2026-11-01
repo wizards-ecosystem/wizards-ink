@@ -1,4 +1,4 @@
-use crate::check::transaction::copy::{BeforeImage, record};
+use crate::check::transaction::copy::{BeforeImage, charge_before_image};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -6,7 +6,7 @@ use super::{BodyContext, CaptureInfo, CaptureKey, LocalInfo, ScopeBindings};
 
 impl BeforeImage for LocalInfo {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(Self {
             assignable: self.assignable,
             parameter: self.parameter,
@@ -19,7 +19,7 @@ impl BeforeImage for LocalInfo {
 
 impl BeforeImage for CaptureInfo {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(Self {
             source: self.source,
             key: self.key.copy_in(budget)?,
@@ -40,7 +40,7 @@ impl BeforeImage for CaptureKey {
 
 impl BeforeImage for BodyContext {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(Self {
             storage: self.storage,
             key: self.key,
@@ -59,7 +59,7 @@ impl BeforeImage for BodyContext {
 
 impl BeforeImage for ScopeBindings {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(Self {
             storage: self.storage,
             entries: self.entries.copy_in(budget)?,
@@ -69,21 +69,21 @@ impl BeforeImage for ScopeBindings {
 
 impl BeforeImage for super::resources::ScopeBinding {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(*self)
     }
 }
 
 impl BeforeImage for super::MarkedName {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(*self)
     }
 }
 
 impl BeforeImage for super::BoundWitness {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        record(budget)?;
+        charge_before_image(budget)?;
         Ok(Self {
             param: self.param,
             interface: self.interface,
@@ -99,7 +99,7 @@ impl BeforeImage for super::PendingInout {
         let work = self.retirement_work_in(budget)?;
         let copied = RetirementPermit::new(budget, work)?.try_create(
             || -> Result<Self, CompilerError> {
-                record(budget)?;
+                charge_before_image(budget)?;
                 Ok(Self {
                     call: self.call,
                     param: self.param,

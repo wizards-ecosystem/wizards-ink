@@ -674,9 +674,9 @@ impl Snapshot<Probes> for Probed {
 
 impl ControlledSnapshot<Probes> for Probed {
     fn prepare_in(budget: &dyn Budget, value: &Probes) -> Result<Self::Prepared, CompilerError> {
-        crate::check::transaction::copy::record(budget)?;
+        crate::check::transaction::copy::charge_before_image(budget)?;
         let candidate = if let Some(candidate) = &value.candidate {
-            crate::check::transaction::copy::record(budget)?;
+            crate::check::transaction::copy::charge_before_image(budget)?;
             Some(candidate.checkpoint())
         } else {
             None

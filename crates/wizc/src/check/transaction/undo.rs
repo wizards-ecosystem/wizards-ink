@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-use super::restore_slots::RestoreCredit;
+use super::map_storage::RestoreCredit;
 
 pub(super) trait Restore<T> {
     fn restore(self: Box<Self>, value: &mut T);
@@ -9,21 +9,21 @@ pub(super) trait Restore<T> {
 
 pub(super) struct Field<F, U> {
     pub(super) at: F,
-    pub(super) old: U,
+    pub(super) previous: U,
 }
 
 impl<T, F: Fn(&mut T) -> &mut U, U> Restore<T> for Field<F, U> {
     fn restore(self: Box<Self>, value: &mut T) {
-        *(self.at)(value) = self.old;
+        *(self.at)(value) = self.previous;
     }
 }
 
-pub(super) struct Truncate<F> {
+pub(super) struct Extended<F> {
     pub(super) at: F,
     pub(super) length: usize,
 }
 
-impl<T, F: Fn(&mut T) -> &mut Vec<U>, U> Restore<T> for Truncate<F> {
+impl<T, F: Fn(&mut T) -> &mut Vec<U>, U> Restore<T> for Extended<F> {
     fn restore(self: Box<Self>, value: &mut T) {
         (self.at)(value).truncate(self.length);
     }
@@ -31,27 +31,27 @@ impl<T, F: Fn(&mut T) -> &mut Vec<U>, U> Restore<T> for Truncate<F> {
 
 pub(super) struct Popped<F, U> {
     pub(super) at: F,
-    pub(super) old: U,
+    pub(super) previous: U,
 }
 
 impl<T, F: Fn(&mut T) -> &mut Vec<U>, U> Restore<T> for Popped<F, U> {
     fn restore(self: Box<Self>, value: &mut T) {
-        (self.at)(value).push(self.old);
+        (self.at)(value).push(self.previous);
     }
 }
 
 pub(super) struct MapEntry<F, K, V> {
     pub(super) at: F,
     pub(super) key: K,
-    pub(super) old: Option<V>,
+    pub(super) previous: Option<V>,
     pub(super) credit: Option<RestoreCredit>,
 }
 
 impl<T, F: Fn(&mut T) -> &mut HashMap<K, V>, K: Eq + Hash, V> Restore<T> for MapEntry<F, K, V> {
     fn restore(self: Box<Self>, value: &mut T) {
         let map = (self.at)(value);
-        if let Some(old) = self.old {
-            map.insert(self.key, old);
+        if let Some(previous) = self.previous {
+            map.insert(self.key, previous);
         } else {
             map.remove(&self.key);
         }
