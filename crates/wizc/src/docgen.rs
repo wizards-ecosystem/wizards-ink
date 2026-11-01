@@ -1,17 +1,14 @@
-//! `wzi doc`: the documentation a program already carries.
-//!
-//! Everything here is read from the checker: signatures come from the resolved
-//! types, effect facts and declared ceilings from the checked program, prose
-//! from the `///` lines above each item. Nothing is re-derived from source text,
-//! so a page cannot disagree with what the compiler would say
-//! ([docs/design/tooling.md]).
-//!
-//! One self-contained HTML file, no assets and no scripts: a documentation
-//! site that needs a build step is a documentation site nobody regenerates.
+//! `wzi doc`: the documentation a program already carries ([docs/design/tooling.md]).
+//! Types and effects come from the checker, so a page cannot disagree with the compiler.
 
 use crate::api::Session;
-use crate::check::types::{Row, Ty, WithParams, display};
-use crate::check::world::{RequirementNames, World};
+use crate::check::effects::{EffectSet, FnEffects};
+use crate::check::types::{ModuleId, Row, Ty, TypeNames, WithParams, display};
+use crate::check::world::{
+    EnumInfo, FnInfo, InterfaceInfo, ParamSig, RequirementInfo, RequirementNames, STD_MODULES,
+    StructInfo, World,
+};
+use crate::project::ModuleData;
 
 const HEAD: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -55,7 +52,6 @@ p { margin: .5rem 0 }
 </style></head><body>
 "#;
 
-/// One documented item, in the order the source declares it.
 #[derive(Debug, serde::Serialize)]
 pub struct Entry {
     pub kind: &'static str,
@@ -69,8 +65,7 @@ pub struct Entry {
     pub reserved: Vec<String>,
     /// Whether a hole or unresolved call leaves `inferred` a lower bound.
     pub unknown: bool,
-    /// What each function type in the signature lets a call exercise, which
-    /// depends on where the type is written.
+    /// What each function type in the signature lets a call exercise where it is written.
     pub function_types: Vec<String>,
     pub docs: String,
 }
@@ -81,7 +76,7 @@ pub struct Module {
     pub items: Vec<Entry>,
 }
 
-/// Renders every public item of every module to one HTML page.
+/// One self-contained HTML page of every public item, with no assets and no scripts.
 pub fn render(session: &Session, private: bool) -> String {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("docs.render");
@@ -110,60 +105,7 @@ pub fn render(session: &Session, private: bool) -> String {
             escape(&module.name)
         ));
         for entry in &module.items {
-            page.push_str("<article><h3><span class=\"kw\">");
-            page.push_str(entry.kind);
-            page.push_str("</span> ");
-            page.push_str(&escape(&entry.name));
-            page.push_str("</h3>");
-            if !entry.signature.is_empty() {
-                page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
-            }
-            if entry.unknown {
-                let found = if entry.inferred.is_empty() {
-                    "nothing found yet".to_string()
-                } else {
-                    format!("uses {}", escape(&entry.inferred.join(", ")))
-                };
-                page.push_str(&format!(
-                    "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>"
-                ));
-            } else if entry.inferred.is_empty() && entry.kind == "fn" {
-                page.push_str(
-                    "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
-                );
-            } else if !entry.inferred.is_empty() {
-                page.push_str(&format!(
-                    "<p class=\"uses\">inferred: uses {}</p>",
-                    escape(&entry.inferred.join(", "))
-                ));
-            }
-            if let Some(declared) = &entry.declared {
-                let declared = if declared.is_empty() {
-                    "authority-free".to_string()
-                } else {
-                    format!("uses {}", escape(&declared.join(", ")))
-                };
-                page.push_str(&format!(
-                    "<p class=\"contract\">declared ceiling: {declared}</p>"
-                ));
-            }
-            if !entry.reserved.is_empty() {
-                page.push_str(&format!(
-                    "<p class=\"contract\">reserved headroom: {}</p>",
-                    escape(&entry.reserved.join(", "))
-                ));
-            }
-            for note in &entry.function_types {
-                page.push_str(&format!("<p class=\"contract\">{}</p>", escape(note)));
-            }
-            if entry.docs.is_empty() {
-                page.push_str("<p class=\"undocumented\">undocumented</p>");
-            } else {
-                for paragraph in entry.docs.split("\n\n") {
-                    page.push_str(&format!("<p>{}</p>", escape(paragraph)));
-                }
-            }
-            page.push_str("</article>");
+            push_article(&mut page, entry);
         }
         page.push_str("</section>");
     }
@@ -171,271 +113,19 @@ pub fn render(session: &Session, private: bool) -> String {
     page
 }
 
-/// Every documented item of every module, in declaration order.
-///
-/// `private` includes what a module keeps to itself, which is what you want
-/// while writing it and not what you publish.
-///
-/// The HTML page is a rendering of this and the `--json` output is this, so
-/// the two cannot disagree.
+/// Every documented item of every module; `private` includes what a module keeps to itself.
 pub fn collect(session: &Session, private: bool) -> Vec<Module> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("docs.collect");
     let world = &session.checked.world;
     let mut modules: Vec<Module> = Vec::new();
-    for index in 0..session.modules.len() {
-        let id = crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32);
+    for (index, module) in session.modules.iter().enumerate() {
+        let id = ModuleId((index + STD_MODULES) as u32);
         if world.is_standard_module(id) {
             continue;
         }
         let name = world.module(id).name.clone();
-        let mut entries = Vec::new();
-
-        for info in world.structs.iter().filter(|s| s.module == id) {
-            if info.name.is_empty() || (!info.public && !private) {
-                continue;
-            }
-            let sealed = info.opaque && !private;
-            let names = show_with(world, &info.generic_names);
-            let fields: Vec<String> = if sealed {
-                Vec::new()
-            } else {
-                info.fields
-                    .iter()
-                    .map(|(field, ty)| format!("    {field}: {}", display(ty, &names)))
-                    .collect()
-            };
-            entries.push(Entry {
-                kind: if info.opaque && info.resource {
-                    "opaque resource"
-                } else if info.opaque {
-                    "opaque struct"
-                } else if info.resource {
-                    "resource"
-                } else {
-                    "struct"
-                },
-                name: info.name.clone(),
-                signature: if sealed {
-                    String::new()
-                } else {
-                    braced(&info.generic_names, &fields.join("\n"))
-                },
-                inferred: Vec::new(),
-                declared: None,
-                reserved: Vec::new(),
-                unknown: false,
-                function_types: if sealed {
-                    Vec::new()
-                } else {
-                    function_type_notes(
-                        world,
-                        info.fields.iter().map(|(field, ty)| (field.as_str(), ty)),
-                    )
-                },
-                docs: info.docs.clone(),
-            });
-        }
-        for info in world.enums.iter().filter(|e| e.module == id) {
-            if info.name.is_empty() || (!info.public && !private) {
-                continue;
-            }
-            let sealed = info.opaque && !private;
-            let names = show_with(world, &info.generic_names);
-            let variants: Vec<String> = if sealed {
-                Vec::new()
-            } else {
-                info.variants
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (variant, payload))| {
-                        if payload.is_empty() {
-                            format!("    {variant}")
-                        } else {
-                            let labels = info.variant_labels(index as u32);
-                            let shown: Vec<String> = payload
-                                .iter()
-                                .enumerate()
-                                .map(|(field, ty)| match labels.get(field) {
-                                    Some(label) => format!("{label}: {}", display(ty, &names)),
-                                    None => display(ty, &names),
-                                })
-                                .collect();
-                            format!("    {variant}({})", shown.join(", "))
-                        }
-                    })
-                    .collect()
-            };
-            entries.push(Entry {
-                kind: if info.opaque { "opaque enum" } else { "enum" },
-                name: info.name.clone(),
-                signature: if sealed {
-                    String::new()
-                } else {
-                    braced(&info.generic_names, &variants.join("\n"))
-                },
-                inferred: Vec::new(),
-                declared: None,
-                reserved: Vec::new(),
-                unknown: false,
-                function_types: Vec::new(),
-                docs: info.docs.clone(),
-            });
-        }
-        for info in world.interfaces.iter().filter(|i| i.module == id) {
-            if info.name.is_empty() || (!info.public && !private) {
-                continue;
-            }
-            let names = RequirementNames {
-                world,
-                interface: info,
-            };
-            let requirements: Vec<String> = info
-                .requirements
-                .iter()
-                .map(|requirement| {
-                    let params: Vec<String> = requirement
-                        .params
-                        .iter()
-                        .map(|p| {
-                            let mode = p.mode_prefix();
-                            let pattern = session.modules[index]
-                                .lowered
-                                .module
-                                .pat(p.pattern)
-                                .span
-                                .text(&session.modules[index].source);
-                            format!("{pattern}: {mode}{}", display(&p.ty, &names))
-                        })
-                        .collect();
-                    let ret = if requirement.ret == Ty::unit() {
-                        String::new()
-                    } else {
-                        format!(" -> {}", display(&requirement.ret, &names))
-                    };
-                    let ceiling: Vec<String> = world
-                        .effects
-                        .canonical(&requirement.declared_effects)
-                        .iter()
-                        .map(|effect| world.effects.path(effect).to_string())
-                        .collect();
-                    let uses = if ceiling.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" uses {}", ceiling.join(", "))
-                    };
-                    format!(
-                        "    fn {}({}){ret}{uses}",
-                        requirement.name,
-                        params.join(", ")
-                    )
-                })
-                .collect();
-            entries.push(Entry {
-                kind: "interface",
-                name: info.name.clone(),
-                signature: braced(&info.generic_names, &requirements.join("\n")),
-                inferred: Vec::new(),
-                declared: None,
-                reserved: Vec::new(),
-                unknown: false,
-                function_types: Vec::new(),
-                docs: info.docs.clone(),
-            });
-        }
-        for (position, info) in world.fns.iter().enumerate() {
-            if info.module != id || info.name.is_empty() || (!info.public && !private) {
-                continue;
-            }
-            let names = show_with(world, &info.generic_names);
-            let patterns: Vec<&str> = info
-                .params
-                .iter()
-                .map(|p| {
-                    session.modules[index]
-                        .lowered
-                        .module
-                        .pat(p.pattern)
-                        .span
-                        .text(&session.modules[index].source)
-                })
-                .collect();
-            let params: Vec<String> = info
-                .params
-                .iter()
-                .zip(&patterns)
-                .map(|(p, pattern)| {
-                    let mode = p.mode_prefix();
-                    format!("{pattern}: {mode}{}", display(&p.ty, &names))
-                })
-                .collect();
-            let function_types = function_type_notes(
-                world,
-                patterns
-                    .iter()
-                    .copied()
-                    .zip(info.params.iter().map(|p| &p.ty))
-                    .chain([("result", &info.ret)]),
-            );
-            let ret = if info.ret == Ty::unit() {
-                String::new()
-            } else {
-                format!(" -> {}", display(&info.ret, &names))
-            };
-            let found = &session.checked.effects.fns[position];
-            let inferred: Vec<String> = world
-                .effects
-                .canonical(&found.ground)
-                .iter()
-                .map(|effect| world.effects.path(effect).to_string())
-                .collect();
-            let declared: Option<Vec<String>> = info.uses_span.map(|_| {
-                world
-                    .effects
-                    .canonical(&info.declared_effects)
-                    .iter()
-                    .map(|effect| world.effects.path(effect).to_string())
-                    .collect()
-            });
-            let reserved = declared
-                .iter()
-                .flatten()
-                .filter(|effect| !inferred.contains(effect))
-                .cloned()
-                .collect();
-            entries.push(Entry {
-                kind: "fn",
-                name: info.name.clone(),
-                signature: format!(
-                    "{}({}){ret}",
-                    generics_prefix(&info.generic_names),
-                    params.join(", ")
-                ),
-                inferred,
-                declared,
-                reserved,
-                unknown: found.unknown,
-                function_types,
-                docs: info.docs.clone(),
-            });
-        }
-        for info in world.consts.iter().filter(|c| c.module == id) {
-            if info.name.is_empty() || (!info.public && !private) {
-                continue;
-            }
-            entries.push(Entry {
-                kind: "let",
-                name: info.name.clone(),
-                signature: String::new(),
-                inferred: Vec::new(),
-                declared: None,
-                reserved: Vec::new(),
-                unknown: false,
-                function_types: Vec::new(),
-                docs: info.docs.clone(),
-            });
-        }
-
+        let entries = module_entries(session, module, id, private);
         if !entries.is_empty() {
             modules.push(Module {
                 name,
@@ -446,13 +136,280 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
     modules
 }
 
-/// Escapes for both text and attribute position: a module name reaches both.
+/// Text escaped for both text and attribute position: a module name reaches both.
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+fn push_article(page: &mut String, entry: &Entry) {
+    page.push_str("<article><h3><span class=\"kw\">");
+    page.push_str(entry.kind);
+    page.push_str("</span> ");
+    page.push_str(&escape(&entry.name));
+    page.push_str("</h3>");
+    if !entry.signature.is_empty() {
+        page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
+    }
+    push_authority(page, entry);
+    for note in &entry.function_types {
+        page.push_str(&format!("<p class=\"contract\">{}</p>", escape(note)));
+    }
+    if entry.docs.is_empty() {
+        page.push_str("<p class=\"undocumented\">undocumented</p>");
+    } else {
+        for paragraph in entry.docs.split("\n\n") {
+            page.push_str(&format!("<p>{}</p>", escape(paragraph)));
+        }
+    }
+    page.push_str("</article>");
+}
+
+fn module_entries(
+    session: &Session,
+    module: &ModuleData,
+    id: ModuleId,
+    private: bool,
+) -> Vec<Entry> {
+    let world = &session.checked.world;
+    let documented = |name: &str, public: bool| !name.is_empty() && (public || private);
+    let mut entries = Vec::new();
+    entries.extend(
+        world
+            .structs
+            .iter()
+            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .map(|info| struct_entry(world, info, private)),
+    );
+    entries.extend(
+        world
+            .enums
+            .iter()
+            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .map(|info| enum_entry(world, info, private)),
+    );
+    entries.extend(
+        world
+            .interfaces
+            .iter()
+            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .map(|info| interface_entry(world, module, info)),
+    );
+    entries.extend(
+        world
+            .fns
+            .iter()
+            .enumerate()
+            .filter(|(_, info)| info.module == id && documented(&info.name, info.public))
+            .map(|(position, info)| {
+                fn_entry(world, module, info, &session.checked.effects.fns[position])
+            }),
+    );
+    entries.extend(
+        world
+            .consts
+            .iter()
+            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .map(|info| {
+                entry_without_authority("let", &info.name, String::new(), Vec::new(), &info.docs)
+            }),
+    );
+    entries
+}
+
+fn push_authority(page: &mut String, entry: &Entry) {
+    if entry.unknown {
+        let found = if entry.inferred.is_empty() {
+            "nothing found yet".to_string()
+        } else {
+            format!("uses {}", escape(&entry.inferred.join(", ")))
+        };
+        page.push_str(&format!(
+            "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>"
+        ));
+    } else if entry.inferred.is_empty() && entry.kind == "fn" {
+        page.push_str(
+            "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
+        );
+    } else if !entry.inferred.is_empty() {
+        page.push_str(&format!(
+            "<p class=\"uses\">inferred: uses {}</p>",
+            escape(&entry.inferred.join(", "))
+        ));
+    }
+    if let Some(declared) = &entry.declared {
+        let declared = if declared.is_empty() {
+            "authority-free".to_string()
+        } else {
+            format!("uses {}", escape(&declared.join(", ")))
+        };
+        page.push_str(&format!(
+            "<p class=\"contract\">declared ceiling: {declared}</p>"
+        ));
+    }
+    if !entry.reserved.is_empty() {
+        page.push_str(&format!(
+            "<p class=\"contract\">reserved headroom: {}</p>",
+            escape(&entry.reserved.join(", "))
+        ));
+    }
+}
+
+fn struct_entry(world: &World, info: &StructInfo, private: bool) -> Entry {
+    let kind = if info.opaque && info.resource {
+        "opaque resource"
+    } else if info.opaque {
+        "opaque struct"
+    } else if info.resource {
+        "resource"
+    } else {
+        "struct"
+    };
+    if info.opaque && !private {
+        return entry_without_authority(kind, &info.name, String::new(), Vec::new(), &info.docs);
+    }
+    let names = show_with(world, &info.generic_names);
+    let fields: Vec<String> = info
+        .fields
+        .iter()
+        .map(|(field, ty)| format!("    {field}: {}", display(ty, &names)))
+        .collect();
+    entry_without_authority(
+        kind,
+        &info.name,
+        braced(&info.generic_names, &fields.join("\n")),
+        function_type_notes(
+            world,
+            info.fields.iter().map(|(field, ty)| (field.as_str(), ty)),
+        ),
+        &info.docs,
+    )
+}
+
+fn enum_entry(world: &World, info: &EnumInfo, private: bool) -> Entry {
+    let kind = if info.opaque { "opaque enum" } else { "enum" };
+    if info.opaque && !private {
+        return entry_without_authority(kind, &info.name, String::new(), Vec::new(), &info.docs);
+    }
+    let names = show_with(world, &info.generic_names);
+    let variants: Vec<String> = info
+        .variants
+        .iter()
+        .enumerate()
+        .map(|(index, (variant, payload))| {
+            if payload.is_empty() {
+                return format!("    {variant}");
+            }
+            let labels = info.variant_labels(index as u32);
+            let shown: Vec<String> = payload
+                .iter()
+                .enumerate()
+                .map(|(field, ty)| match labels.get(field) {
+                    Some(label) => format!("{label}: {}", display(ty, &names)),
+                    None => display(ty, &names),
+                })
+                .collect();
+            format!("    {variant}({})", shown.join(", "))
+        })
+        .collect();
+    entry_without_authority(
+        kind,
+        &info.name,
+        braced(&info.generic_names, &variants.join("\n")),
+        Vec::new(),
+        &info.docs,
+    )
+}
+
+fn interface_entry(world: &World, module: &ModuleData, info: &InterfaceInfo) -> Entry {
+    let names = RequirementNames {
+        world,
+        interface: info,
+    };
+    let requirements: Vec<String> = info
+        .requirements
+        .iter()
+        .map(|requirement| requirement_line(world, module, &names, requirement))
+        .collect();
+    entry_without_authority(
+        "interface",
+        &info.name,
+        braced(&info.generic_names, &requirements.join("\n")),
+        Vec::new(),
+        &info.docs,
+    )
+}
+
+fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, found: &FnEffects) -> Entry {
+    let names = show_with(world, &info.generic_names);
+    let patterns: Vec<&str> = info
+        .params
+        .iter()
+        .map(|param| pattern_text(module, param))
+        .collect();
+    let params: Vec<String> = info
+        .params
+        .iter()
+        .zip(&patterns)
+        .map(|(param, pattern)| param_text(pattern, param, &names))
+        .collect();
+    let function_types = function_type_notes(
+        world,
+        patterns
+            .iter()
+            .copied()
+            .zip(info.params.iter().map(|param| &param.ty))
+            .chain([("result", &info.ret)]),
+    );
+    let returned = return_suffix(&info.ret, &names);
+    let inferred = effect_paths(world, &found.ground);
+    let declared = info
+        .uses_span
+        .map(|_| effect_paths(world, &info.declared_effects));
+    let reserved = declared
+        .iter()
+        .flatten()
+        .filter(|effect| !inferred.contains(effect))
+        .cloned()
+        .collect();
+    Entry {
+        kind: "fn",
+        name: info.name.clone(),
+        signature: format!(
+            "{}({}){returned}",
+            generics_prefix(&info.generic_names),
+            params.join(", ")
+        ),
+        inferred,
+        declared,
+        reserved,
+        unknown: found.unknown,
+        function_types,
+        docs: info.docs.clone(),
+    }
+}
+
+fn entry_without_authority(
+    kind: &'static str,
+    name: &str,
+    signature: String,
+    function_types: Vec<String>,
+    docs: &str,
+) -> Entry {
+    Entry {
+        kind,
+        name: name.to_string(),
+        signature,
+        inferred: Vec::new(),
+        declared: None,
+        reserved: Vec::new(),
+        unknown: false,
+        function_types,
+        docs: docs.to_string(),
+    }
 }
 
 fn show_with<'world>(world: &'world World, generic_names: &'world [String]) -> WithParams<'world> {
@@ -471,8 +428,7 @@ fn braced(generic_names: &[String], lines: &str) -> String {
     }
 }
 
-/// One note per top-level function type among `typed`, naming what a call of
-/// a value of that type may exercise there.
+/// One note per top-level function type among `typed`: what a call may exercise there.
 fn function_type_notes<'typed>(
     world: &World,
     typed: impl IntoIterator<Item = (&'typed str, &'typed Ty)>,
@@ -504,6 +460,62 @@ fn function_type_notes<'typed>(
                 Row::Var(_) => format!("{name}: inferred"),
             })
         })
+        .collect()
+}
+
+fn requirement_line(
+    world: &World,
+    module: &ModuleData,
+    names: &RequirementNames<'_>,
+    requirement: &RequirementInfo,
+) -> String {
+    let params: Vec<String> = requirement
+        .params
+        .iter()
+        .map(|param| param_text(pattern_text(module, param), param, names))
+        .collect();
+    let returned = return_suffix(&requirement.ret, names);
+    let ceiling = effect_paths(world, &requirement.declared_effects);
+    let uses = if ceiling.is_empty() {
+        String::new()
+    } else {
+        format!(" uses {}", ceiling.join(", "))
+    };
+    format!(
+        "    fn {}({}){returned}{uses}",
+        requirement.name,
+        params.join(", ")
+    )
+}
+
+fn pattern_text<'module>(module: &'module ModuleData, param: &ParamSig) -> &'module str {
+    module
+        .lowered
+        .module
+        .pat(param.pattern)
+        .span
+        .text(&module.source)
+}
+
+fn param_text(pattern: &str, param: &ParamSig, names: &dyn TypeNames) -> String {
+    let mode = param.mode_prefix();
+    format!("{pattern}: {mode}{}", display(&param.ty, names))
+}
+
+fn return_suffix(ty: &Ty, names: &dyn TypeNames) -> String {
+    if *ty == Ty::unit() {
+        String::new()
+    } else {
+        format!(" -> {}", display(ty, names))
+    }
+}
+
+fn effect_paths(world: &World, effects: &EffectSet) -> Vec<String> {
+    world
+        .effects
+        .canonical(effects)
+        .iter()
+        .map(|effect| world.effects.path(effect).to_string())
         .collect()
 }
 

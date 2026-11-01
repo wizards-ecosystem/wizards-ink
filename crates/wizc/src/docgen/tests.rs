@@ -1,8 +1,6 @@
-use crate::api::Session;
+use super::*;
 use crate::project;
 
-/// A public interface is documented with each requirement's signature and
-/// ceiling; a private one only when the page includes private items.
 #[test]
 fn an_interface_is_documented_with_its_requirements() {
     let source = "/// Says what a value is.
@@ -17,7 +15,7 @@ interface Hidden {
 ";
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
-    let public = super::collect(&session, false);
+    let public = collect(&session, false);
     let interfaces: Vec<_> = public[0]
         .items
         .iter()
@@ -30,7 +28,7 @@ interface Hidden {
         interfaces[0].signature,
         "{\n    fn describe(value: Self) -> String\n    fn tell(value: Self, prefix: String) uses io\n}"
     );
-    let private = super::collect(&session, true);
+    let private = collect(&session, true);
     assert_eq!(
         private[0]
             .items
