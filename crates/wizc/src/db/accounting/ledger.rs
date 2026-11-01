@@ -7,10 +7,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 
 use super::plan::{GraphPlan, PlanTarget};
-use super::{
-    CompletedPhase, Entry, Ledger, MAP_KEY_BYTES, MAX_PHASE_NODES, PhaseAccount, PhaseKey,
-    RoleEntry, RoleHandle, invalid,
-};
+use super::{CompletedPhase, MAP_KEY_BYTES, MAX_PHASE_NODES, PhaseKey, RoleHandle, invalid};
 
 #[derive(Clone, Copy)]
 pub(super) struct NewRecord {
@@ -69,8 +66,7 @@ struct PreparedAdmission {
     result: PreparedResult,
 }
 
-#[expect(clippy::allow_attributes)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "variants retain one bounded, precharged publication plan"
 )]
@@ -112,8 +108,8 @@ impl Ledger {
         role: RoleHandle,
         key: PhaseKey,
     ) -> Result<PhaseAccount, CompilerError> {
-        let control = self.control.clone();
-        let prepared = self.prepare_begin(&control, role, key)?;
+        let meter = self.control.clone();
+        let prepared = self.prepare_begin(&meter, role, key)?;
         Ok(self.commit_begin(prepared))
     }
 
@@ -123,8 +119,8 @@ impl Ledger {
         account: &PhaseAccount,
         usage: CompilerUsage,
     ) -> Result<(), CompilerError> {
-        let control = self.control.clone();
-        self.precharge_with(&control, account, usage)
+        let meter = self.control.clone();
+        self.precharge_with(&meter, account, usage)
     }
 
     #[inline]
@@ -193,8 +189,8 @@ impl Ledger {
         role: RoleHandle,
         root: Arc<CompletedPhase>,
     ) -> Result<Arc<CompletedPhase>, CompilerError> {
-        let control = self.control.clone();
-        self.admit_with(&control, role, root)
+        let meter = self.control.clone();
+        self.admit_with(&meter, role, root)
     }
 
     pub(super) fn prepare_begin(
@@ -588,4 +584,30 @@ fn prepare_entries(
         records,
         record_len,
     })
+}
+
+pub(in crate::db) struct Ledger {
+    pub(super) control: CompilerControl,
+    pub(super) roles: HashMap<RoleHandle, RoleEntry>,
+    pub(super) roles_capacity: u64,
+    pub(super) entries: Vec<Entry>,
+    pub(super) entries_capacity: u64,
+    pub(super) brand: Arc<()>,
+}
+
+pub(in crate::db) struct PhaseAccount {
+    pub(super) brand: Arc<()>,
+    pub(super) index: usize,
+}
+
+pub(super) struct RoleEntry {
+    pub(super) phases: HashMap<PhaseKey, usize>,
+    pub(super) capacity: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Entry {
+    pub(super) charged: CompilerUsage,
+    pub(super) completed: Option<Arc<CompletedPhase>>,
+    pub(super) begun: bool,
 }

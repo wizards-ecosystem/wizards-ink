@@ -32,7 +32,7 @@ pub struct TextEdit {
 }
 
 #[derive(Default)]
-pub(super) struct EditSelection<'values> {
+pub(crate) struct EditSelection<'values> {
     values: Vec<&'values TextEdit>,
     capacity: u64,
     owner: Option<Prepaid<()>>,

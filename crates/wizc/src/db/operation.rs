@@ -350,29 +350,29 @@ impl Bindings {
         request: &Request,
         store: &Arc<ArenaStore>,
     ) -> Result<Bound, CompilerError> {
-        let control = &request.control;
+        let meter = &request.control;
         for binding in &self.values {
-            control.work(1)?;
+            meter.work(1)?;
             if binding.request == request.id && Arc::ptr_eq(binding.root.store(), store) {
-                return Ok(binding.bound(control));
+                return Ok(binding.bound(meter));
             }
         }
-        let required = next_len(control, self.values.len())?;
-        control.reserve_vec(&mut self.values, &mut self.capacity, required)?;
-        let root = ScopedRoot::new(Arc::clone(store), control)?;
-        control.nodes(1)?;
-        control.work(1)?;
+        let required = next_len(meter, self.values.len())?;
+        meter.reserve_vec(&mut self.values, &mut self.capacity, required)?;
+        let root = ScopedRoot::new(Arc::clone(store), meter)?;
+        meter.nodes(1)?;
+        meter.work(1)?;
         let payload =
-            RetirementPermit::new(control, 1)?.create(|| Box::new(Ledger::new(control.clone())));
-        let ledger = RetirementPermit::new(control, 1)?
+            RetirementPermit::new(meter, 1)?.create(|| Box::new(Ledger::new(meter.clone())));
+        let ledger = RetirementPermit::new(meter, 1)?
             .create(|| Arc::new(Mutex::new(RequestState::Ready(payload.into_inner()))));
-        control.poll()?;
+        meter.poll()?;
         let binding = Binding {
             request: request.id,
             root,
             ledger: ledger.into_inner(),
         };
-        let bound = binding.bound(control);
+        let bound = binding.bound(meter);
         self.values.push(binding);
         Ok(bound)
     }
@@ -385,9 +385,9 @@ struct Binding {
 }
 
 impl Binding {
-    fn bound(&self, control: &CompilerControl) -> Bound {
+    fn bound(&self, meter: &CompilerControl) -> Bound {
         Bound {
-            control: control.clone(),
+            control: meter.clone(),
             store: Arc::clone(self.root.store()),
             root: self.root.root(),
             ledger: Arc::clone(&self.ledger),
@@ -508,31 +508,31 @@ pub(super) fn run<T>(
 ) -> Result<T, CompilerError> {
     require_detached(request)?;
     let claimed = request.claim()?;
-    let control = request.control();
+    let meter = request.control();
     let bound = request.bind(db)?;
     let speculative = matches!(role.purpose, AnalysisPurpose::Speculation { .. });
-    let role = bound.store().retain_role(control, bound.root(), role)?;
+    let role = bound.store().retain_role(meter, bound.root(), role)?;
     let operating = Operating::enter();
     let entered = db
         .operation_context()
         .enter(request, bound, role, speculative)?;
-    control.poll()?;
+    meter.poll()?;
     let result = work();
     drop(entered);
     drop(operating);
     drop(claimed);
     match result {
-        Ok(value) => finish_success(control, value),
-        Err(error) => Err(control.stop_error(error)),
+        Ok(value) => finish_success(meter, value),
+        Err(error) => Err(meter.stop_error(error)),
     }
 }
 
 /// Refuses to start an operation on a thread that is already inside one.
 pub(crate) fn require_detached(request: &Request) -> Result<(), CompilerError> {
-    let control = request.control();
+    let meter = request.control();
     request.poll()?;
     if OPERATING.with(Cell::get) {
-        return Err(control.stop_error(CompilerError::Invalidated));
+        return Err(meter.stop_error(CompilerError::Invalidated));
     }
     Ok(())
 }
@@ -547,8 +547,8 @@ pub(super) fn finish_success<T>(
 
 /// The handle of a source input this operation was seeded with; any other input is refused.
 pub(super) fn seeded_source(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerError> {
-    let control = context(db).request.control;
-    control.lookup(INPUT_KEY_BYTES)?;
+    let meter = context(db).request.control;
+    meter.lookup(INPUT_KEY_BYTES)?;
     let seeded = db
         .operation_context()
         .inputs
@@ -558,7 +558,7 @@ pub(super) fn seeded_source(db: &dyn Db, file: SourceFile) -> Result<SourceHandl
     if seeded {
         Ok(file.0)
     } else {
-        Err(control.stop_error(CompilerError::Invalidated))
+        Err(meter.stop_error(CompilerError::Invalidated))
     }
 }
 
@@ -567,8 +567,8 @@ pub(super) fn seeded_module(
     db: &dyn Db,
     module: ModuleFile,
 ) -> Result<(ModuleHandle, SourceHandle), CompilerError> {
-    let control = context(db).request.control;
-    control.lookup(INPUT_KEY_BYTES)?;
+    let meter = context(db).request.control;
+    meter.lookup(INPUT_KEY_BYTES)?;
     let seeded = db
         .operation_context()
         .inputs
@@ -578,19 +578,19 @@ pub(super) fn seeded_module(
         .copied();
     match seeded {
         Some(source) => Ok((module.0, source.0)),
-        None => Err(control.stop_error(CompilerError::Invalidated)),
+        None => Err(meter.stop_error(CompilerError::Invalidated)),
     }
 }
 
 pub(super) fn seed_source(db: &dyn Db, file: SourceFile) -> Result<(), CompilerError> {
-    let control = context(db).request.control;
+    let meter = context(db).request.control;
     let mut inputs = db.operation_context().inputs.borrow_mut();
     let Inputs {
         sources,
         sources_capacity,
         ..
     } = &mut *inputs;
-    remember_source(&control, sources, sources_capacity, file)
+    remember_source(&meter, sources, sources_capacity, file)
 }
 
 /// Seeds a module and the source it reads.
@@ -599,7 +599,7 @@ pub(super) fn seed_module(
     module: ModuleFile,
     source: SourceFile,
 ) -> Result<(), CompilerError> {
-    let control = context(db).request.control;
+    let meter = context(db).request.control;
     let mut inputs = db.operation_context().inputs.borrow_mut();
     let Inputs {
         sources,
@@ -607,8 +607,8 @@ pub(super) fn seed_module(
         modules,
         modules_capacity,
     } = &mut *inputs;
-    remember(&control, modules, modules_capacity, module, source)?;
-    remember_source(&control, sources, sources_capacity, source)
+    remember(&meter, modules, modules_capacity, module, source)?;
+    remember_source(&meter, sources, sources_capacity, source)
 }
 
 pub(super) fn context(db: &dyn Db) -> Active {

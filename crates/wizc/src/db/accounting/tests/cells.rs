@@ -2,6 +2,8 @@ use super::*;
 
 use std::sync::Weak;
 
+use crate::db::accounting::arenas::Programs;
+
 /// The record's resolution, then the retained reference's retirement.
 const PUBLISHED_READ: u64 = 1 + 1;
 

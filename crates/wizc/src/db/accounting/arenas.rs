@@ -1,17 +1,17 @@
 use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, next_len, reserve_map, reserve_vec};
 use crate::db::arena::{Arena, Handle, Reserved};
-use crate::db::intern::{BucketSlot, TextHandle};
-use crate::db::root::{Owned, RootHandle};
+use crate::db::intern::{BucketSlot, Buckets, Interner, TextHandle};
+use crate::db::root::{Owned, RootHandle, RootSet};
 
 use super::{
-    AnalysisPurpose, AnalysisRole, ArenaCounts, Arenas, CompletedPhase, Keyed, MAP_KEY_BYTES,
-    ModuleCells, ModuleHandle, ModuleRecord, ModuleTexts, PhaseKey, ProgramHandle, ProgramRecord,
-    Programs, RoleHandle, RolePurpose, RoleRecord, SourceCells, SourceHandle, SourceRecord, Stored,
+    AnalysisPurpose, AnalysisRole, ArenaCounts, CompletedPhase, MAP_KEY_BYTES, ModuleCells,
+    ModuleHandle, ModuleRecord, ModuleTexts, PhaseKey, ProgramHandle, ProgramRecord, RoleHandle,
+    RolePurpose, RoleRecord, SourceCells, SourceHandle, SourceRecord, Stored,
 };
 
 #[derive(Clone, Copy)]
@@ -605,4 +605,28 @@ fn source_cell(key: PhaseKey) -> usize {
         PhaseKey::Lower(_) => 2,
         PhaseKey::Analyze { .. } => unreachable!("an analysis lives in its module's cell"),
     }
+}
+
+pub(super) struct Keyed<R, C> {
+    pub(super) arena: Arena<Stored<R, C>>,
+    pub(super) index: HashMap<R, Handle<Stored<R, C>>>,
+    pub(super) index_capacity: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Programs<S = RandomState> {
+    pub(super) arena: Arena<ProgramRecord>,
+    pub(super) buckets: Buckets<ProgramHandle>,
+    pub(super) hasher: S,
+}
+
+#[derive(Default)]
+pub(super) struct Arenas {
+    pub(super) texts: Interner,
+    pub(super) sources: Keyed<SourceRecord, SourceCells>,
+    pub(super) modules: Keyed<ModuleRecord, ModuleCells>,
+    pub(super) programs: Programs,
+    pub(super) roles: Keyed<RoleRecord, ()>,
+    pub(super) roots: RootSet,
+    pub(super) cells: usize,
 }

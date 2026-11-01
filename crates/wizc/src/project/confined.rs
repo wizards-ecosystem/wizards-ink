@@ -134,16 +134,15 @@ impl ConfinedSourceRoot {
         request: &CompilerRequest,
         path: &Path,
     ) -> Result<PathBuf, RelativeWithRequestError> {
-        request.poll().map_err(RelativeWithRequestError::Compiler)?;
-        scan_bytes(request.control(), path.as_os_str().len())
-            .map_err(RelativeWithRequestError::Compiler)?;
+        request.poll()?;
+        scan_bytes(request.control(), path.as_os_str().len())?;
         if forbidden_windows_path(path) || has_parent_component(path) {
             return Err(RelativeWithRequestError::OutsideRoot);
         }
         let absolute = absolute_path_with_request(request, path, &self.ambient_base)?;
         let relative = confined_relative_with_request(request, &absolute, &self.named);
         if request.poll().is_ok() {
-            charge_path_retirement_walk(request).map_err(RelativeWithRequestError::Compiler)?;
+            charge_path_retirement_walk(request)?;
         }
         relative
     }
@@ -170,6 +169,12 @@ enum RelativeError {
 enum RelativeWithRequestError {
     Compiler(CompilerError),
     OutsideRoot,
+}
+
+impl From<CompilerError> for RelativeWithRequestError {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
 }
 
 #[cfg(windows)]
@@ -204,8 +209,7 @@ fn absolute_path_with_request(
     path: &Path,
     ambient_base: &Path,
 ) -> Result<PathBuf, RelativeWithRequestError> {
-    scan_bytes(request.control(), path.as_os_str().len())
-        .map_err(RelativeWithRequestError::Compiler)?;
+    scan_bytes(request.control(), path.as_os_str().len())?;
     let absolute = if path.is_absolute() {
         copy_path_with_request(request, path)
     } else {
@@ -229,8 +233,7 @@ fn confined_relative_with_request(
             request.control(),
             path_component.as_os_str().len(),
             root_component.as_os_str().len(),
-        )
-        .map_err(RelativeWithRequestError::Compiler)?;
+        )?;
         if !path_component
             .as_os_str()
             .eq_ignore_ascii_case(root_component.as_os_str())
@@ -252,8 +255,7 @@ fn confined_relative_with_request(
         request.control(),
         path.as_os_str().len(),
         root.as_os_str().len(),
-    )
-    .map_err(RelativeWithRequestError::Compiler)?;
+    )?;
     let relative = path
         .strip_prefix(root)
         .map_err(|_| RelativeWithRequestError::OutsideRoot)?;

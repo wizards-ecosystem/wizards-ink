@@ -207,14 +207,15 @@ impl MaterializedSources {
             return retire_owned_text(request.control(), display);
         }
 
-        let text = match read::source(request.control(), file, spelling, LoadFailureMode::Recover) {
-            Ok(text) => text,
-            Err(CompilerError::Load(error)) => {
-                retire_path_owner(request, target)?;
-                return self.push_failed(request, display, error);
-            }
-            Err(error) => return Err(error),
-        };
+        let text =
+            match read::read_stream(request.control(), file, spelling, LoadFailureMode::Recover) {
+                Ok(text) => text,
+                Err(CompilerError::Load(error)) => {
+                    retire_path_owner(request, target)?;
+                    return self.push_failed(request, display, error);
+                }
+                Err(error) => return Err(error),
+            };
         let source = loaded_source(request, display, target, text)?;
         push_owned_value(
             request,
@@ -506,11 +507,11 @@ fn materialize_candidates(
 }
 
 fn not_regular_error(request: &CompilerRequest, path: &Path) -> Result<LoadError, CompilerError> {
-    let control = request.control();
-    LoadError::admit(control)?;
+    let meter = request.control();
+    LoadError::admit(meter)?;
     let path = path_display_with_request(request, path)?;
-    let message = format_owned_text(control, format_args!("{path} is not a regular source file"))?;
-    LoadError::finish(control, "not-regular-file", path, message)
+    let message = format_owned_text(meter, format_args!("{path} is not a regular source file"))?;
+    LoadError::finish(meter, "not-regular-file", path, message)
 }
 
 fn operation_entry(
@@ -545,21 +546,21 @@ fn no_sources_error(
     path: &Path,
     defaults: bool,
 ) -> Result<LoadError, CompilerError> {
-    let control = request.control();
-    LoadError::admit(control)?;
+    let meter = request.control();
+    LoadError::admit(meter)?;
     let path = path_display_with_request(request, path)?;
     let message = if defaults {
         format_owned_text(
-            control,
+            meter,
             format_args!("no .wzi files under {path}/src or {path}/tests"),
         )?
     } else {
         format_owned_text(
-            control,
+            meter,
             format_args!("no .wzi source files found under {path}"),
         )?
     };
-    LoadError::finish(control, "no-sources", path, message)
+    LoadError::finish(meter, "no-sources", path, message)
 }
 
 #[cfg(test)]

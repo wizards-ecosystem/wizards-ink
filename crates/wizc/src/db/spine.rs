@@ -121,20 +121,20 @@ pub(super) fn checked_recording(
     work: impl FnOnce() -> Result<CheckOutput, CompilerError>,
 ) -> Result<Arc<CheckedProgram>, CompilerError> {
     let active = operation::context(db);
-    let control = active.request.control();
+    let meter = active.request.control();
     let store = active.bound.store();
-    let handle = ResultHandleProducer::prepare(control)?;
-    if let Some(published) = store.published_check(control, version)? {
+    let handle = ResultHandleProducer::prepare(meter)?;
+    if let Some(published) = store.published_check(meter, version)? {
         return Ok(handle.create(&published));
     }
     if !active.speculative {
         db.query_counters().check.fetch_add(1, Ordering::Relaxed);
     }
-    let producer = CheckedProgramProducer::prepare(control)?;
-    control.charge_work(CHECK_PUBLICATION_WORK)?;
+    let producer = CheckedProgramProducer::prepare(meter)?;
+    meter.charge_work(CHECK_PUBLICATION_WORK)?;
     let checked = producer.publish_recording(work()?);
     let result = handle.create(&checked);
-    store.prepare_check(control, version)?.publish(checked);
+    store.prepare_check(meter, version)?.publish(checked);
     Ok(result)
 }
 

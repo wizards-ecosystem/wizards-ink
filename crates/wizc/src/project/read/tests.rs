@@ -85,7 +85,7 @@ fn raw_utf8_bytes_have_an_exact_boundary_and_one_byte_lookahead() {
         consumed: 0,
     };
     assert_eq!(
-        source(
+        read_stream(
             &operation,
             &mut input,
             Path::new("main.wzi"),
@@ -106,7 +106,7 @@ fn raw_utf8_bytes_have_an_exact_boundary_and_one_byte_lookahead() {
         consumed: 0,
     };
     assert_eq!(
-        source(
+        read_stream(
             &operation,
             &mut input,
             Path::new("main.wzi"),
@@ -131,7 +131,7 @@ fn fragmented_reads_have_the_same_bill_and_result() {
             fragment,
             consumed: 0,
         };
-        let result = source(
+        let result = read_stream(
             &operation,
             &mut input,
             Path::new("main.wzi"),
@@ -154,7 +154,7 @@ fn interrupted_reads_and_buffer_retirement_have_exact_work_limits() {
         interrupted: false,
     };
     assert_eq!(
-        source(
+        read_stream(
             &measured,
             input,
             Path::new("main.wzi"),
@@ -174,7 +174,7 @@ fn interrupted_reads_and_buffer_retirement_have_exact_work_limits() {
         interrupted: false,
     };
     assert_eq!(
-        source(&exact, input, Path::new("main.wzi"), LoadFailureMode::Stop).unwrap(),
+        read_stream(&exact, input, Path::new("main.wzi"), LoadFailureMode::Stop).unwrap(),
         "// é\n"
     );
     assert_eq!(exact.usage(), usage);
@@ -185,7 +185,7 @@ fn interrupted_reads_and_buffer_retirement_have_exact_work_limits() {
         bytes: SOURCE,
         interrupted: false,
     };
-    let error = source(
+    let error = read_stream(
         &limited,
         input,
         Path::new("main.wzi"),
@@ -232,7 +232,7 @@ fn file_open_and_handle_retirement_are_admitted_before_opening() {
 fn zero_source_allowance_distinguishes_empty_input_without_copying() {
     let operation = control(0);
     assert_eq!(
-        source(
+        read_stream(
             &operation,
             &[][..],
             Path::new("empty.wzi"),
@@ -247,7 +247,7 @@ fn zero_source_allowance_distinguishes_empty_input_without_copying() {
         consumed: 0,
     };
     assert!(matches!(
-        source(
+        read_stream(
             &operation,
             &mut input,
             Path::new("main.wzi"),
@@ -277,7 +277,7 @@ fn existing_io_failure_is_a_load_failure_with_its_path() {
         message: "cannot read main.wzi: permission denied".into(),
     });
     assert_eq!(
-        source(
+        read_stream(
             &operation,
             Failed,
             Path::new("main.wzi"),
@@ -297,7 +297,7 @@ fn existing_io_failure_is_a_load_failure_with_its_path() {
 
     let batch = control(6);
     assert!(matches!(
-        source(
+        read_stream(
             &batch,
             Failed,
             Path::new("main.wzi"),
@@ -310,7 +310,7 @@ fn existing_io_failure_is_a_load_failure_with_its_path() {
     ));
     assert_eq!(batch.stop_reason(), None);
     assert_eq!(
-        source(
+        read_stream(
             &batch,
             &b""[..],
             Path::new("main.wzi"),
@@ -330,7 +330,7 @@ fn cancelled_input_is_not_read_and_invalid_utf8_keeps_the_load_error() {
         consumed: 0,
     };
     assert_eq!(
-        source(
+        read_stream(
             &operation,
             &mut input,
             Path::new("main.wzi"),
@@ -340,7 +340,7 @@ fn cancelled_input_is_not_read_and_invalid_utf8_keeps_the_load_error() {
     );
     assert_eq!(input.consumed, 0);
     let operation = control(1);
-    let error = source(
+    let error = read_stream(
         &operation,
         &[0xff][..],
         Path::new("invalid.wzi"),

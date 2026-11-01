@@ -29,9 +29,9 @@ impl Request {
         program: Program,
     ) -> Result<ProgramInputs, CompilerError> {
         self.poll()?;
-        let control = self.control();
+        let meter = self.control();
         let store = db.arena_store();
-        let parts = store.resolve_program(control, program.0)?;
+        let parts = store.resolve_program(meter, program.0)?;
         let admission = |module: ModuleHandle| self.stored_module_admission(store, module);
         let admitted_prelude = parts.implicit_prelude.map(admission).transpose()?;
         let admitted = self.admit_target(
@@ -40,21 +40,21 @@ impl Request {
             admitted_prelude,
         )?;
         if admitted.modules.len() != parts.modules.len() {
-            return Err(control.stop_error(CompilerError::Invalidated));
+            return Err(meter.stop_error(CompilerError::Invalidated));
         }
         let bound = self.bind(db)?;
-        store.adopt(control, bound.root(), Owned::Program(program.0))?;
+        store.adopt(meter, bound.root(), Owned::Program(program.0))?;
         let count = parts
             .modules
             .len()
             .checked_add(usize::from(parts.implicit_prelude.is_some()))
-            .ok_or_else(|| control.overflow_error())?;
+            .ok_or_else(|| meter.overflow_error())?;
         let mut modules = Vec::new();
         let mut capacity = 0;
-        control.reserve_vec(&mut modules, &mut capacity, count)?;
+        meter.reserve_vec(&mut modules, &mut capacity, count)?;
         for module in parts.modules.iter().copied().chain(parts.implicit_prelude) {
-            control.work(1)?;
-            let source = store.module_source(control, module)?;
+            meter.work(1)?;
+            let source = store.module_source(meter, module)?;
             modules.push((ModuleFile(module), SourceFile(source)));
         }
         Ok(ProgramInputs {
@@ -115,16 +115,16 @@ impl Request {
         entry: usize,
     ) -> Result<ProgramHandle, CompilerError> {
         self.poll()?;
-        let control = self.control();
+        let meter = self.control();
         let bound = self.bind(db)?;
         let store = bound.store();
         let mut modules = Vec::new();
         let mut capacity = 0;
-        control.reserve_vec(&mut modules, &mut capacity, files.len())?;
+        meter.reserve_vec(&mut modules, &mut capacity, files.len())?;
         let mut has_prelude = false;
         for file in files {
-            control.work(1)?;
-            has_prelude |= store.is_prelude(control, file.0)?;
+            meter.work(1)?;
+            has_prelude |= store.is_prelude(meter, file.0)?;
             modules.push(file.0);
         }
         let implicit_prelude = if has_prelude {
@@ -132,7 +132,7 @@ impl Request {
         } else {
             Some(ModuleFile::prelude(self, db)?.0)
         };
-        store.retain_program(control, bound.root(), &modules, entry, implicit_prelude)
+        store.retain_program(meter, bound.root(), &modules, entry, implicit_prelude)
     }
 
     pub(crate) fn admit_modules(

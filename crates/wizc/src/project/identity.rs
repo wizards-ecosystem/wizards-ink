@@ -30,10 +30,10 @@ pub(crate) fn path_text_with_request(
 }
 
 pub(super) fn path_text_with_control(
-    control: &CompilerControl,
+    meter: &CompilerControl,
     path: &Path,
 ) -> Result<String, CompilerError> {
-    path_text_platform(control, path)
+    path_text_platform(meter, path)
 }
 
 pub fn same_file(left: &str, right: &str) -> bool {
@@ -103,40 +103,40 @@ pub(super) fn is_virtual_uri_with_budget(
 }
 
 #[cfg(unix)]
-fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
+fn path_text_platform(meter: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
     use std::os::unix::ffi::OsStrExt;
 
-    path_text_from_bytes(control, path.as_os_str().as_bytes())
+    path_text_from_bytes(meter, path.as_os_str().as_bytes())
 }
 
 #[cfg(all(not(unix), not(windows)))]
-fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
-    path_text_from_bytes(control, path.as_os_str().as_encoded_bytes())
+fn path_text_platform(meter: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
+    path_text_from_bytes(meter, path.as_os_str().as_encoded_bytes())
 }
 
 #[cfg(windows)]
-fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
+fn path_text_platform(meter: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
     use std::os::windows::ffi::OsStrExt;
 
-    super::paths::scan_bytes(control, path.as_os_str().len())?;
+    super::paths::scan_bytes(meter, path.as_os_str().len())?;
     let mut output = String::new();
     let mut capacity = 0;
     if let Some(text) = path.to_str() {
-        append_owned_text(control, &mut output, &mut capacity, text)?;
-        control.poll()?;
+        append_owned_text(meter, &mut output, &mut capacity, text)?;
+        meter.poll()?;
         return Ok(output);
     }
     for decoded in char::decode_utf16(path.as_os_str().encode_wide()) {
         let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
         let mut encoded = [0; 4];
         append_owned_text(
-            control,
+            meter,
             &mut output,
             &mut capacity,
             character.encode_utf8(&mut encoded),
         )?;
     }
-    control.poll()?;
+    meter.poll()?;
     Ok(output)
 }
 
@@ -287,19 +287,19 @@ fn virtual_uri<E>(text: &str, work: &mut impl FnMut(u64) -> Result<(), E>) -> Re
 }
 
 #[cfg(not(windows))]
-fn path_text_from_bytes(control: &CompilerControl, bytes: &[u8]) -> Result<String, CompilerError> {
-    super::paths::scan_bytes(control, bytes.len())?;
+fn path_text_from_bytes(meter: &CompilerControl, bytes: &[u8]) -> Result<String, CompilerError> {
+    super::paths::scan_bytes(meter, bytes.len())?;
     let mut output = String::new();
     let mut capacity = 0;
     for chunk in bytes.utf8_chunks() {
         if !chunk.valid().is_empty() {
-            append_owned_text(control, &mut output, &mut capacity, chunk.valid())?;
+            append_owned_text(meter, &mut output, &mut capacity, chunk.valid())?;
         }
         if !chunk.invalid().is_empty() {
-            append_owned_text(control, &mut output, &mut capacity, "\u{fffd}")?;
+            append_owned_text(meter, &mut output, &mut capacity, "\u{fffd}")?;
         }
     }
-    control.poll()?;
+    meter.poll()?;
     Ok(output)
 }
 

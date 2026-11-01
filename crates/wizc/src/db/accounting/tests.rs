@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
 use crate::ast::Module;
-use crate::compiler_control::{CompilerLimits, LOGICAL_SLOT_BYTES};
+use crate::compiler_control::{CompilerControl, CompilerLimits, LOGICAL_SLOT_BYTES};
 use crate::db::root::ScopedRoot;
 use crate::db::tests::Collision;
 use crate::db::tests::{Fault, ProbeBudget};

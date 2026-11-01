@@ -631,12 +631,12 @@ pub(crate) fn local_imports(
     request: &CompilerRequest,
     module: &ast::Module,
 ) -> Result<Vec<String>, CompilerError> {
-    let control = request.control();
-    control.work(1)?;
+    let meter = request.control();
+    meter.work(1)?;
     let mut imports = Vec::new();
     let mut capacity = 0;
     for item in &module.items {
-        control.charge_work(1)?;
+        meter.charge_work(1)?;
         let ast::Item::Import(import) = item else {
             continue;
         };
@@ -644,7 +644,7 @@ pub(crate) fn local_imports(
             [name] => name,
             [name, ty] => {
                 if !crate::naming::is_canonical_in(
-                    control,
+                    meter,
                     &ty.text,
                     crate::naming::NameClass::UpperCamel,
                 )? {
@@ -654,13 +654,13 @@ pub(crate) fn local_imports(
             }
             _ => continue,
         };
-        control.charge_storage(LOGICAL_NODE_BYTES)?;
-        let name = copy_owned_text(control, &name.text)?;
-        let required = next_len(control, imports.len())?;
-        control.reserve_vec(&mut imports, &mut capacity, required)?;
+        meter.charge_storage(LOGICAL_NODE_BYTES)?;
+        let name = copy_owned_text(meter, &name.text)?;
+        let required = next_len(meter, imports.len())?;
+        meter.reserve_vec(&mut imports, &mut capacity, required)?;
         imports.push(name);
     }
-    control.poll()?;
+    meter.poll()?;
     Ok(imports)
 }
 
@@ -772,25 +772,25 @@ fn standard_imports(
     request: &CompilerRequest,
     module: &ast::Module,
 ) -> Result<Vec<&'static crate::standard::StandardSource>, CompilerError> {
-    let control = request.control();
+    let meter = request.control();
     let mut found = Vec::new();
     let mut capacity = 0;
     for item in &module.items {
-        control.charge_work(1)?;
+        meter.charge_work(1)?;
         let ast::Item::Import(import) = item else {
             continue;
         };
         let [root, name, ..] = import.path.as_slice() else {
             continue;
         };
-        if !text_eq(control, &root.text, "std")? {
+        if !text_eq(meter, &root.text, "std")? {
             continue;
         }
-        let Some(source) = crate::standard::imported(control, &name.text)? else {
+        let Some(source) = crate::standard::imported(meter, &name.text)? else {
             continue;
         };
-        let required = next_len(control, found.len())?;
-        control.reserve_vec(&mut found, &mut capacity, required)?;
+        let required = next_len(meter, found.len())?;
+        meter.reserve_vec(&mut found, &mut capacity, required)?;
         found.push(source);
     }
     Ok(found)

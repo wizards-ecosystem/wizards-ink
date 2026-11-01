@@ -31,13 +31,13 @@ pub(super) fn read_source(
     path: &Path,
     failure: LoadFailureMode,
 ) -> Result<String, CompilerError> {
-    let control = request.control();
-    control.poll()?;
+    let meter = request.control();
+    meter.poll()?;
     precharge_file_open_and_retirement(request)?;
     let file =
-        std::fs::File::open(path).map_err(|error| unreadable(control, path, &error, failure))?;
-    control.poll()?;
-    source(control, file, path, failure)
+        std::fs::File::open(path).map_err(|error| unreadable(meter, path, &error, failure))?;
+    meter.poll()?;
+    read_stream(meter, file, path, failure)
 }
 
 pub(super) fn precharge_file_open_and_retirement(
@@ -46,8 +46,8 @@ pub(super) fn precharge_file_open_and_retirement(
     request.control().charge_work(2)
 }
 
-pub(super) fn source(
-    control: &CompilerControl,
+pub(super) fn read_stream(
+    meter: &CompilerControl,
     mut input: impl Read,
     path: &Path,
     failure: LoadFailureMode,
@@ -56,16 +56,16 @@ pub(super) fn source(
     let mut capacity = 0_u64;
     let mut chunk = [0_u8; CHUNK_BYTES];
     loop {
-        let remaining = control.limits().source_bytes - bytes.len() as u64;
+        let remaining = meter.limits().source_bytes - bytes.len() as u64;
         let requested = (remaining.min(CHUNK_BYTES as u64 - 1) + 1) as usize;
-        let count = fill(control, &mut input, &mut chunk[..requested], path, failure)?;
+        let count = fill(meter, &mut input, &mut chunk[..requested], path, failure)?;
         if count == 0 {
             break;
         }
         let length = bytes.len() as u64 + count as u64;
-        control.check_source_bytes(length)?;
+        meter.check_source_bytes(length)?;
         let next_capacity =
-            logical_capacity_growth(capacity, length).ok_or_else(|| control.overflow_error())?;
+            logical_capacity_growth(capacity, length).ok_or_else(|| meter.overflow_error())?;
         let moved = if next_capacity > capacity {
             bytes.len() as u64
         } else {
@@ -74,24 +74,24 @@ pub(super) fn source(
         let work = moved
             .checked_add(count as u64)
             .and_then(|work| work.checked_add(u64::from(capacity == 0)))
-            .ok_or_else(|| control.overflow_error())?;
-        control.charge(CompilerUsage {
+            .ok_or_else(|| meter.overflow_error())?;
+        meter.charge(CompilerUsage {
             work,
             storage: next_capacity - capacity,
             ..CompilerUsage::default()
         })?;
         let requested_capacity = usize::try_from(next_capacity)
-            .map_err(|_| control.stop_error(CompilerError::AllocationFailed))?;
+            .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
         bytes
             .try_reserve_exact(requested_capacity - bytes.len())
-            .map_err(|_| control.stop_error(CompilerError::AllocationFailed))?;
+            .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
         capacity = next_capacity;
         bytes.extend_from_slice(&chunk[..count]);
     }
-    control.charge_work(bytes.len() as u64)?;
+    meter.charge_work(bytes.len() as u64)?;
     String::from_utf8(bytes).map_err(|_| {
         unreadable(
-            control,
+            meter,
             path,
             &io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -103,19 +103,19 @@ pub(super) fn source(
 }
 
 fn unreadable(
-    control: &CompilerControl,
+    meter: &CompilerControl,
     path: &Path,
     error: &io::Error,
     failure: LoadFailureMode,
 ) -> CompilerError {
     failure.resolve(
-        control,
-        LoadError::unreadable_with_control(control, path, error),
+        meter,
+        LoadError::unreadable_with_control(meter, path, error),
     )
 }
 
 fn fill(
-    control: &CompilerControl,
+    meter: &CompilerControl,
     input: &mut impl Read,
     chunk: &mut [u8],
     path: &Path,
@@ -123,12 +123,12 @@ fn fill(
 ) -> Result<usize, CompilerError> {
     let mut filled = 0;
     while filled < chunk.len() {
-        control.poll()?;
+        meter.poll()?;
         match input.read(&mut chunk[filled..]) {
             Ok(0) => break,
             Ok(count) => filled += count,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => control.charge_work(1)?,
-            Err(error) => return Err(unreadable(control, path, &error, failure)),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => meter.charge_work(1)?,
+            Err(error) => return Err(unreadable(meter, path, &error, failure)),
         }
     }
     Ok(filled)

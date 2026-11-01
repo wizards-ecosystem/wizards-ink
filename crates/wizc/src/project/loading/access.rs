@@ -91,7 +91,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
             )
         })?;
         request.control().poll()?;
-        read::source(request.control(), file, path, failure)
+        read::read_stream(request.control(), file, path, failure)
     }
 }
 

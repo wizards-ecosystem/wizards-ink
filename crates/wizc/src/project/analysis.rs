@@ -91,12 +91,12 @@ pub(super) fn analyze(
     origin: ModuleOrigin,
 ) -> Result<ModuleData, CompilerError> {
     let standard = origin == ModuleOrigin::Standard;
-    let input = input(request, db, name, path, &source, standard)?;
+    let input = module_input(request, db, name, path, &source, standard)?;
     drop(source);
     analyze_input(request, db, role, input)
 }
 
-pub(crate) fn prelude(
+pub(crate) fn prelude_with_request(
     request: &CompilerRequest,
     db: &dyn Db,
     role: &AnalysisRole,
@@ -105,7 +105,7 @@ pub(crate) fn prelude(
     analyze_input(request, db, role, input)
 }
 
-pub(crate) fn input(
+pub(crate) fn module_input(
     request: &CompilerRequest,
     db: &dyn Db,
     name: &str,
@@ -239,7 +239,7 @@ fn check_modules_in_database(
     for module in modules {
         request.control().charge_work(1)?;
         request.admit_source(&module.path, &module.source)?;
-        let input = input(
+        let input = module_input(
             request,
             db,
             module.input_name(),
@@ -252,7 +252,7 @@ fn check_modules_in_database(
     let fallback = if prelude_position(request.control(), modules)?.is_some() {
         None
     } else {
-        Some(prelude(request, db, role)?)
+        Some(prelude_with_request(request, db, role)?)
     };
     request.admit_modules(modules, entry, fallback.as_ref())?;
     request.control().poll()?;

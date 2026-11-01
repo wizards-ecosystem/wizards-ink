@@ -1,7 +1,5 @@
 //! Roots own records; releasing a root releases what only it kept alive.
 
-pub(super) mod scoped;
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

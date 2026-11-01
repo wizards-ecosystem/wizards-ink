@@ -3,25 +3,26 @@ mod ledger;
 mod plan;
 mod store;
 
+use arenas::Arenas;
+use ledger::RoleEntry;
+
+pub(super) use ledger::{Ledger, PhaseAccount};
 pub(super) use store::ArenaStore;
 #[cfg(test)]
 pub(super) use store::{RELEASE_ON_LEASING_THREAD, observe_returns};
 
-use std::collections::HashMap;
-use std::hash::RandomState;
 use std::sync::Arc;
 
 use crate::compiler_control::materialize::Budget;
-use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
+use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::lower::Lowered;
 use crate::project::ModuleData;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
-use super::arena::{Arena, Handle};
-use super::intern::{Buckets, Interner, TextHandle};
+use super::arena::Handle;
+use super::intern::TextHandle;
 use super::queries::CheckedProgram;
-use super::root::RootSet;
 
 const MAX_PHASE_NODES: usize = 4;
 const MAP_KEY_BYTES: u64 = 8;
@@ -148,30 +149,6 @@ pub struct ArenaCounts {
     pub logical_capacity: u64,
 }
 
-struct Keyed<R, C> {
-    arena: Arena<Stored<R, C>>,
-    index: HashMap<R, Handle<Stored<R, C>>>,
-    index_capacity: u64,
-}
-
-#[derive(Default)]
-struct Programs<S = RandomState> {
-    arena: Arena<ProgramRecord>,
-    buckets: Buckets<ProgramHandle>,
-    hasher: S,
-}
-
-#[derive(Default)]
-struct Arenas {
-    texts: Interner,
-    sources: Keyed<SourceRecord, SourceCells>,
-    modules: Keyed<ModuleRecord, ModuleCells>,
-    programs: Programs,
-    roles: Keyed<RoleRecord, ()>,
-    roots: RootSet,
-    cells: usize,
-}
-
 #[derive(Clone)]
 pub(super) enum PhaseValue {
     Lex(Arc<Lexed>),
@@ -250,32 +227,6 @@ impl PhaseDependencies {
             Self::Analyze { .. } => PhaseKind::Analyze,
         }
     }
-}
-
-pub(super) struct Ledger {
-    control: CompilerControl,
-    roles: HashMap<RoleHandle, RoleEntry>,
-    roles_capacity: u64,
-    entries: Vec<Entry>,
-    entries_capacity: u64,
-    brand: Arc<()>,
-}
-
-pub(super) struct PhaseAccount {
-    brand: Arc<()>,
-    index: usize,
-}
-
-struct RoleEntry {
-    phases: HashMap<PhaseKey, usize>,
-    capacity: u64,
-}
-
-#[derive(Default)]
-struct Entry {
-    charged: CompilerUsage,
-    completed: Option<Arc<CompletedPhase>>,
-    begun: bool,
 }
 
 fn invalid<T>(budget: &dyn Budget) -> Result<T, CompilerError> {

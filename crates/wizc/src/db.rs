@@ -11,6 +11,7 @@ pub(super) mod phase;
 mod queries;
 mod root;
 mod spine;
+mod uses;
 
 pub use accounting::ArenaCounts;
 pub(super) use accounting::{AnalysisPurpose, AnalysisRole};
@@ -77,7 +78,7 @@ pub(super) trait Db {
     fn query_counters(&self) -> &QueryCounters;
     fn operation_context(&self) -> &operation::OperationContext;
     fn arena_store(&self) -> &Arc<accounting::ArenaStore>;
-    fn uses(&self) -> &root::scoped::Uses;
+    fn uses(&self) -> &uses::Uses;
 }
 
 #[derive(Default)]
@@ -85,7 +86,7 @@ pub(super) struct Database {
     counters: QueryCounters,
     operation: operation::OperationContext,
     arenas: Arc<accounting::ArenaStore>,
-    uses: root::scoped::Uses,
+    uses: uses::Uses,
 }
 
 #[cfg(test)]
@@ -108,7 +109,7 @@ impl Db for Database {
         &self.arenas
     }
 
-    fn uses(&self) -> &root::scoped::Uses {
+    fn uses(&self) -> &uses::Uses {
         &self.uses
     }
 }

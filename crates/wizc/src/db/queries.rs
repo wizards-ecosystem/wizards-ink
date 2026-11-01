@@ -243,17 +243,17 @@ fn check_work_recording(
     previous: Option<&CheckedProgram>,
 ) -> Result<CheckOutput, CompilerError> {
     let request = operation::context(db).request;
-    let control = request.control();
+    let meter = request.control();
     let has_implicit_prelude = inputs.modules.len() > inputs.program_len;
-    let mut sources = ModuleSources::prepare(control, inputs.program_len, has_implicit_prelude)?;
+    let mut sources = ModuleSources::prepare(meter, inputs.program_len, has_implicit_prelude)?;
     for &(module, _) in &inputs.modules {
         let analyzed = analyze_attached(db, module)?;
-        sources.push(control, || analyzed)?;
+        sources.push(meter, || analyzed)?;
     }
     let modules = project::copy_modules(&request, sources.program_modules())?;
     let mut inference = None;
     let checked = project::check_modules_recording_with_world_inner(
-        control,
+        meter,
         &modules,
         inputs.entry,
         sources.fallback(),
@@ -264,8 +264,8 @@ fn check_work_recording(
         &db.query_counters().inference,
         &mut inference,
     );
-    let checked = sources.finish_checked(control, checked)?;
-    let ready = checked.prepare_publish(control, control.poll())?;
+    let checked = sources.finish_checked(meter, checked)?;
+    let ready = checked.prepare_publish(meter, meter.poll())?;
     Ok(CheckOutput {
         modules,
         ready,
