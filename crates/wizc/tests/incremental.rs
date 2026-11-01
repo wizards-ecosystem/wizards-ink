@@ -1077,6 +1077,24 @@ fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
 }
 
 #[test]
+fn a_pattern_name_depends_on_what_it_resolves_to() {
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/a_pattern_name_depends_on_what_it_resolves_to-01.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/a_pattern_name_depends_on_what_it_resolves_to-02.wzi"
+    );
+    let mut session = fresh_session(first);
+    session.edit("main.wzi", second).unwrap();
+    let fresh = fresh_session(second);
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+}
+
+#[test]
 fn refused_inference_candidates_preserve_published_results() {
     use std::sync::Arc;
     use wizc::compiler_control::{CompilerError, CompilerLimits};

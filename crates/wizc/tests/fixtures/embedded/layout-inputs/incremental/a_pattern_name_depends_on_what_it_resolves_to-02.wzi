@@ -1,0 +1,13 @@
+enum Shape {
+    Circle(Int)
+}
+
+enum Other {
+    Circle(Int)
+}
+
+fn area(shape: Shape) -> Int {
+    match shape {
+        Circle(r) => r
+    }
+}
