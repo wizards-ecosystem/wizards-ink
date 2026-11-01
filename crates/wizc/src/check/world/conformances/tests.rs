@@ -1,6 +1,8 @@
 use super::*;
 
+use crate::ast;
 use crate::check::traits;
+use crate::check::traits::Trait;
 use crate::check::types::materialize::Ordinary;
 use crate::check::world::EnumInfo;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
