@@ -443,10 +443,10 @@ impl Parser<'_, '_, '_> {
         let mut depth = 1usize;
         while !self.at_eof()? {
             match self.nth(0)? {
-                T::HoleRejected | T::StringRejected | T::RBrace => break,
+                T::HoleRejected | T::StringRejected => break,
                 T::LBracket | T::LParen | T::LBrace => depth += 1,
-                T::RBracket | T::RParen if depth == 1 => break,
-                T::RBracket | T::RParen => depth -= 1,
+                T::RBracket | T::RParen | T::RBrace if depth == 1 => break,
+                T::RBracket | T::RParen | T::RBrace => depth -= 1,
                 _ => {}
             }
             self.advance()?;

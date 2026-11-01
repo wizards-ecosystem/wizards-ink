@@ -254,6 +254,34 @@ fn main() {}
 }
 
 #[test]
+fn a_keyless_map_skips_a_balanced_brace_and_stops_at_the_enclosing_one() {
+    assert_eq!(
+        parse_codes(
+            "fn main() {
+    let x = [: {1}]
+    let y = 2
+}
+
+fn other() {
+}
+"
+        ),
+        vec!["map-entry-needs-a-key"]
+    );
+    assert_eq!(
+        parse_codes(
+            "fn main() {
+    let x = [: 1 }
+
+fn other() {
+}
+"
+        ),
+        vec!["map-entry-needs-a-key", "expected"]
+    );
+}
+
+#[test]
 fn opaque_in_a_name_position_is_an_ordinary_keyword_name_error() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/syntax-errors/type-syntax/opaque_is_a_keyword_not_a_name-01.wzi"
