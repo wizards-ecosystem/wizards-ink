@@ -1109,6 +1109,27 @@ fn a_closure_and_a_default_run_the_plan_of_their_creator() {
 }
 
 #[test]
+fn a_call_window_past_the_register_range_is_refused_behind_a_default() {
+    let mut changed = compile_source(COPY_PLANS);
+    let main = (0..changed.bodies().len())
+        .find(|index| changed.bodies[*index].name == "main")
+        .unwrap();
+    let call = changed.bodies[main]
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Call(..)))
+        .expect("main calls with a default");
+    let Op::Call(dst, callee, _, _, writebacks) = changed.bodies[main].code[call] else {
+        unreachable!()
+    };
+    changed.bodies[main].code[call] = Op::Call(dst, callee, u32::MAX, 2, writebacks);
+    assert_eq!(
+        refused(&changed),
+        "a default runs the plan of the call it fills"
+    );
+}
+
+#[test]
 fn a_map_failure_names_the_first_bad_entry_in_key_order() {
     for _ in 0..32 {
         let mut program = compile_source(COPY_PLANS);

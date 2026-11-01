@@ -533,7 +533,9 @@ impl BodyVerifier<'_> {
                     held.push(dst);
                 }
                 Op::Call(_, callee, start, count, _)
-                    if held.iter().any(|reg| (start..start + count).contains(reg)) =>
+                    if held
+                        .iter()
+                        .any(|reg| (start..start.saturating_add(count)).contains(reg)) =>
                 {
                     return callee == Callee::Fn(function)
                         && self.body.enters_copy(pc as usize + 1 + offset)
