@@ -663,7 +663,10 @@ fn remaining_corpus_task_result_premises_choose_both_publication_paths() {
                         module: ModuleId(0),
                         site: ClosureId::new(ItemId::Main, 0),
                         copy: false,
-                        captures: vec![(2, false, ScalarKind::Int)],
+                        captures: vec![ScalarCapture {
+                            reg: 2,
+                            moved: false,
+                        }],
                         result_scalar,
                     }),
                 )]));
@@ -673,7 +676,6 @@ fn remaining_corpus_task_result_premises_choose_both_publication_paths() {
                     NativeObject::ScalarClosure(NativeScalarClosure {
                         plan: Rc::clone(&state.closure_plans[&(1, 0)]),
                         captures: vec![NativeValue::Int(7)],
-                        materialized: None,
                     }),
                 );
                 state.materialize_elided_allocations = materialized;
@@ -742,11 +744,13 @@ fn remaining_corpus_unknown_task_refusal_keeps_the_closure_unpublished() {
                 module: ModuleId(0),
                 site: ClosureId::new(ItemId::Main, 0),
                 copy: false,
-                captures: vec![(2, false, ScalarKind::Int)],
+                captures: vec![ScalarCapture {
+                    reg: 2,
+                    moved: false,
+                }],
                 result_scalar: None,
             }),
             captures: vec![NativeValue::Int(7)],
-            materialized: None,
         }),
     );
     state.task_profile = crate::execution::ExecutionOptions { max_call_depth: 0 }

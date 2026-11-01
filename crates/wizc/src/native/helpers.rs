@@ -895,14 +895,14 @@ pub(super) unsafe extern "C" fn construct_closure(
     let Some(values) = plan
         .captures
         .iter()
-        .map(|(reg, _, _)| state.read(*reg))
+        .map(|capture| state.read(capture.reg))
         .collect::<Option<Vec<_>>>()
     else {
         return HELPER_FALLBACK;
     };
-    for (reg, moved, _) in &plan.captures {
-        if *moved {
-            state.clear_scalar(*reg);
+    for capture in &plan.captures {
+        if capture.moved {
+            state.clear_scalar(capture.reg);
         }
     }
     state.write_native_object(
@@ -910,7 +910,6 @@ pub(super) unsafe extern "C" fn construct_closure(
         NativeObject::ScalarClosure(NativeScalarClosure {
             plan,
             captures: values,
-            materialized: None,
         }),
     );
     HELPER_SUCCESS
@@ -950,7 +949,7 @@ pub(super) unsafe extern "C" fn iter_len(state: *mut NativeState, dst: u32, src:
     HELPER_SUCCESS
 }
 
-pub(super) unsafe extern "C" fn iter_elem(
+pub(super) unsafe extern "C" fn iter_element(
     state: *mut NativeState,
     dst: u32,
     src: u32,

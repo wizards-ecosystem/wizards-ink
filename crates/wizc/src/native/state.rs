@@ -16,12 +16,12 @@ use super::helpers::scalar_ref;
 use super::objects::{NativeCallFrame, NativeObject, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
-    NativeValue, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
+    NativeValue, OWNED_TAGS, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
     SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OPAQUE, SLOT_PACKED_BORROWED,
     SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_PACKED_BORROWED,
     SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarKind,
-    count_transition, owned_tag,
+    count_transition,
 };
 
 pub(super) const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
@@ -811,6 +811,10 @@ impl NativeState {
         };
         Some(TreeField::aggregate(aggregate.handle))
     }
+}
+
+pub(super) fn owned_tag(tag: i64) -> bool {
+    OWNED_TAGS.contains(&tag)
 }
 
 pub(super) fn borrowed_tag(tag: i64) -> bool {

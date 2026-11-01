@@ -15,7 +15,7 @@ use crate::execution::{CallDepth, ExecutionOptions, ExecutionProfile, TaskKey};
 use crate::interp::value::WzList;
 use crate::native::aggregates::TreeFieldPool;
 use crate::native::objects::NativeStartedTask;
-use crate::native::tasks::{NativeScalarTask, ScalarClosurePlan};
+use crate::native::tasks::{NativeScalarTask, ScalarCapture, ScalarClosurePlan};
 use crate::native::{
     NativeChunk, NativeProgram, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
     SLOT_INT_MAP_OBJECT, SLOT_PACKED_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
@@ -87,7 +87,7 @@ pub(super) fn guest_task(result: TaskResult) -> GuestValue {
     GuestValue::Task(Heap::new(RefCell::new(result)))
 }
 
-pub(super) fn plan(captures: Vec<(Reg, bool, ScalarKind)>) -> Rc<ScalarClosurePlan> {
+pub(super) fn plan(captures: Vec<ScalarCapture>) -> Rc<ScalarClosurePlan> {
     Rc::new(ScalarClosurePlan {
         body: BodyId(1),
         module: ModuleId(0),
@@ -312,9 +312,9 @@ pub(super) fn iter_len(state: &mut NativeState, dst: u32, src: u32) -> i32 {
     unsafe { super::iter_len(std::ptr::from_mut(state), dst, src) }
 }
 
-pub(super) fn iter_elem(state: &mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
+pub(super) fn iter_element(state: &mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
-    unsafe { super::iter_elem(std::ptr::from_mut(state), dst, src, index) }
+    unsafe { super::iter_element(std::ptr::from_mut(state), dst, src, index) }
 }
 
 pub(super) fn task_join(state: &mut NativeState, dst: u32, src: u32) -> i32 {
@@ -387,7 +387,7 @@ fn every_helper_refuses_a_null_state() {
             super::release_object(null, 0),
             super::construct_closure(null, 0, 1, 0),
             super::iter_len(null, 0, 0),
-            super::iter_elem(null, 0, 0, 0),
+            super::iter_element(null, 0, 0, 0),
             super::task_join(null, 0, 0),
             continuation::start_task(null, 0, 0, 0),
         ]

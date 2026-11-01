@@ -275,7 +275,7 @@ fn emit_value_op(
             context,
             pc,
             &[dst, src, at],
-            helpers.iter_elem,
+            helpers.iter_element,
             &[dst as i64, src as i64, at as i64],
         ),
         Op::IsVariant(dst, src, id, variant) => {

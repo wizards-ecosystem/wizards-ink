@@ -508,10 +508,10 @@ fn iter_elem_reads_every_list_form() {
         ]),
     );
     state.write(2, NativeValue::Int(0));
-    assert_eq!(iter_elem(&mut state, 0, 1, 2), HELPER_SUCCESS);
+    assert_eq!(iter_element(&mut state, 0, 1, 2), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Bool(true)));
     state.write(2, NativeValue::Int(1));
-    assert_eq!(iter_elem(&mut state, 0, 1, 2), HELPER_SUCCESS);
+    assert_eq!(iter_element(&mut state, 0, 1, 2), HELPER_SUCCESS);
     assert_eq!(
         take_value(&mut state, 0),
         "Struct { id: StructId(77), fields: [Int(4)] }"
@@ -519,7 +519,7 @@ fn iter_elem_reads_every_list_form() {
     assert_eq!(tag(&state, 1), SLOT_OBJECT);
 
     state.write_object(1, list(vec![GuestValue::Int(5), GuestValue::Int(6)]));
-    assert_eq!(iter_elem(&mut state, 0, 1, 2), HELPER_SUCCESS);
+    assert_eq!(iter_element(&mut state, 0, 1, 2), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Int(6)));
     assert_eq!(tag(&state, 1), SLOT_INT_LIST_OBJECT);
 
@@ -529,7 +529,7 @@ fn iter_elem_reads_every_list_form() {
     tasks.push(task);
     state.write_native_object(1, NativeObject::TaskList(tasks));
     state.write(2, NativeValue::Int(0));
-    assert_eq!(iter_elem(&mut state, 0, 1, 2), HELPER_SUCCESS);
+    assert_eq!(iter_element(&mut state, 0, 1, 2), HELPER_SUCCESS);
     let Some(NativeObject::ScalarTask(element)) = state.take_native_object(0) else {
         panic!("a compact task")
     };
@@ -565,7 +565,7 @@ fn iter_len_and_iter_elem_refuse_bad_registers_indices_and_lists_unchanged() {
         (1, 0, 1),
         (1, 4, 1),
     ] {
-        assert_eq!(iter_elem(&mut state, dst, src, index), HELPER_FALLBACK);
+        assert_eq!(iter_element(&mut state, dst, src, index), HELPER_FALLBACK);
         assert_eq!(state.registers, before);
     }
 
@@ -573,6 +573,6 @@ fn iter_len_and_iter_elem_refuse_bad_registers_indices_and_lists_unchanged() {
     state.materialize_elided_allocations = true;
     let before = state.registers.clone();
     assert_eq!(iter_len(&mut state, 3, 0), HELPER_FALLBACK);
-    assert_eq!(iter_elem(&mut state, 3, 0, 1), HELPER_FALLBACK);
+    assert_eq!(iter_element(&mut state, 3, 0, 1), HELPER_FALLBACK);
     assert_eq!(state.registers, before);
 }

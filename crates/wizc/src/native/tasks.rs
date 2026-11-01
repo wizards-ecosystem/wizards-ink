@@ -8,8 +8,8 @@ use crate::interp::value::{
 };
 use crate::vm::code::{BodyId, Reg, ScalarType};
 
+use super::NativeValue;
 use super::helpers::native_value;
-use super::{NativeValue, ScalarKind};
 
 #[derive(Clone)]
 pub(super) struct ScalarClosurePlan {
@@ -17,33 +17,35 @@ pub(super) struct ScalarClosurePlan {
     pub(super) module: ModuleId,
     pub(super) site: ClosureId,
     pub(super) copy: bool,
-    pub(super) captures: Vec<(Reg, bool, ScalarKind)>,
+    pub(super) captures: Vec<ScalarCapture>,
     pub(super) result_scalar: Option<ScalarType>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ScalarCapture {
+    pub(super) reg: Reg,
+    pub(super) moved: bool,
 }
 
 #[derive(Clone)]
 pub(crate) struct NativeScalarClosure {
     pub(super) plan: Rc<ScalarClosurePlan>,
     pub(super) captures: Vec<NativeValue>,
-    pub(super) materialized: Option<Heap<ClosureValue>>,
 }
 
 impl NativeScalarClosure {
     pub(super) fn into_value(self) -> GuestValue {
-        let closure = self.materialized.unwrap_or_else(|| {
-            Heap::new(ClosureValue {
-                module: self.plan.module,
-                site: self.plan.site,
-                copy: self.plan.copy,
-                captures: self
-                    .captures
-                    .iter()
-                    .copied()
-                    .map(|value| Capture::Snapshot(native_value(value)))
-                    .collect(),
-            })
-        });
-        GuestValue::Closure(closure)
+        GuestValue::Closure(Heap::new(ClosureValue {
+            module: self.plan.module,
+            site: self.plan.site,
+            copy: self.plan.copy,
+            captures: self
+                .captures
+                .iter()
+                .copied()
+                .map(|value| Capture::Snapshot(native_value(value)))
+                .collect(),
+        }))
     }
 }
 

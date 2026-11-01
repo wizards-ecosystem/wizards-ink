@@ -9,7 +9,7 @@ use super::objects::{
     NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
     NativePendingHandle, NativeSlot, NativeSpawn, NativeSpawnDestination, NativeStartedTask,
 };
-use super::state::NativeState;
+use super::state::{NativeState, owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
     HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeProgram,
@@ -19,8 +19,7 @@ use super::{
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_PACKED_BORROWED,
     SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, STATUS_CALL,
     STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
-    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarKind, count_transition, direct_stack_floor,
-    owned_tag, stack,
+    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarKind, count_transition, direct_stack_floor, stack,
 };
 
 impl NativeProgram {

@@ -430,19 +430,19 @@ fn tree_fallback_preserves_fields_when_the_root_schema_is_missing() {
 #[test]
 fn tree_field_handles_reject_counts_beyond_their_width() {
     let maximum = u32::MAX as usize;
-    assert!(tree_field_count_fits(maximum, 0));
-    assert!(tree_field_count_fits(maximum - 1, 1));
-    assert!(!tree_field_count_fits(maximum, 1));
-    assert!(!tree_field_count_fits(usize::MAX, 1));
+    assert!(count_fits_u32(maximum, 0));
+    assert!(count_fits_u32(maximum - 1, 1));
+    assert!(!count_fits_u32(maximum, 1));
+    assert!(!count_fits_u32(usize::MAX, 1));
 }
 
 #[test]
 fn packed_handles_reject_counts_beyond_their_width() {
     let maximum = u32::MAX as usize;
-    assert!(packed_node_count_fits(maximum, 0));
-    assert!(packed_node_count_fits(maximum - 2, 2));
-    assert!(!packed_node_count_fits(maximum - 1, 2));
-    assert!(!packed_node_count_fits(usize::MAX, 1));
+    assert!(count_fits_u32(maximum, 0));
+    assert!(count_fits_u32(maximum - 2, 2));
+    assert!(!count_fits_u32(maximum - 1, 2));
+    assert!(!count_fits_u32(usize::MAX, 1));
 }
 
 #[test]

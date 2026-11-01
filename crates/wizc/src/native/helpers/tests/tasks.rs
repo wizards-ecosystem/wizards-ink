@@ -6,8 +6,14 @@ fn construct_closure_captures_the_registers_its_plan_names() {
     state.closure_plans = Rc::new(HashMap::from([(
         (1, 0),
         plan(vec![
-            (1, true, ScalarKind::Int),
-            (2, false, ScalarKind::Bool),
+            ScalarCapture {
+                reg: 1,
+                moved: true,
+            },
+            ScalarCapture {
+                reg: 2,
+                moved: false,
+            },
         ]),
     )]));
     state.write(1, NativeValue::Int(7));
@@ -30,7 +36,10 @@ fn construct_closure_refuses_a_missing_plan_or_capture_unchanged() {
     let mut state = state(3);
     state.closure_plans = Rc::new(HashMap::from([(
         (1, 0),
-        plan(vec![(1, false, ScalarKind::Int)]),
+        plan(vec![ScalarCapture {
+            reg: 1,
+            moved: false,
+        }]),
     )]));
     let before = state.registers.clone();
     for (dst, body, captures) in [(3, 1, 0), (0, 2, 0), (0, 1, 1), (0, 1, 0)] {
@@ -111,7 +120,10 @@ fn start_task_starts_a_closure_in_its_own_call_depth() {
         let mut state = state(3);
         state.closure_plans = Rc::new(HashMap::from([(
             (1, 0),
-            plan(vec![(2, false, ScalarKind::Int)]),
+            plan(vec![ScalarCapture {
+                reg: 2,
+                moved: false,
+            }]),
         )]));
         state.write(2, NativeValue::Int(7));
         assert_eq!(construct_closure(&mut state, 1, 1, 0), HELPER_SUCCESS);

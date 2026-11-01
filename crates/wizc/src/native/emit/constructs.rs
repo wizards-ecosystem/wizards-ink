@@ -335,10 +335,8 @@ fn emit_struct_construct(
 }
 
 fn encode_packed_kind(kind: PackedKind) -> (i64, i64, i64) {
-    match kind {
-        PackedKind::Struct(id) => (0_i64, id.0 as i64, 0_i64),
-        PackedKind::Enum(id, variant) => (1_i64, id.0 as i64, variant as i64),
-    }
+    let (tag, id, variant) = kind.parts();
+    (i64::from(tag), i64::from(id), i64::from(variant))
 }
 
 fn emit_pair_room_check(

@@ -25,7 +25,7 @@ use crate::vm::code::{
 
 use super::aggregates::{
     NativeIntMap, NativeIntMapData, PackedAggregate, PackedKind, TreeAggregate, TreeField,
-    TreeStorage, packed_node_count_fits, tree_field_count_fits,
+    TreeStorage, count_fits_u32,
 };
 use super::dataflow::{
     entry_reaches_without_write, op_successors, reaching_writes, unique_reaching_assignment,
@@ -42,7 +42,7 @@ use super::preparation::{borrowed_list_origin, register_kinds, scalar_kind_at};
 use super::regions::{guaranteed_tree_value, loop_regions};
 use super::registers::{abnormal_cleanup_publication, initialized_registers, preserved_registers};
 use super::sign::SignFacts;
-use super::tasks::{NativeScalarClosure, NativeTaskArena};
+use super::tasks::{NativeScalarClosure, NativeTaskArena, ScalarCapture};
 
 pub(super) const ELIDING_PROGRAMS: [&str; 4] = [
     "../../benchmarks/memory/cow_unique.wzi",

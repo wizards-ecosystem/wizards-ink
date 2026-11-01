@@ -207,7 +207,7 @@ impl PackedKind {
         }
     }
 
-    fn parts(self) -> (u32, u32, u32) {
+    pub(super) fn parts(self) -> (u32, u32, u32) {
         match self {
             Self::Struct(id) => (0, id.0, 0),
             Self::Enum(id, variant) => (1, id.0, variant),
@@ -271,7 +271,7 @@ impl PackedAggregate {
         let mut cursor = &value;
         loop {
             node_count = match node_count.checked_add(1) {
-                Some(count) if packed_node_count_fits(0, count) => count,
+                Some(count) if count_fits_u32(0, count) => count,
                 _ => return Err(value),
             };
             let Some((_, fields)) = PackedKind::of_guest(cursor) else {
@@ -305,7 +305,7 @@ impl PackedAggregate {
     }
 
     pub(super) fn can_wrap(&self, additional: usize) -> bool {
-        packed_node_count_fits(self.storage.nodes.len(), additional)
+        count_fits_u32(self.storage.nodes.len(), additional)
     }
 
     pub(super) fn wrap(self, kind: PackedKind) -> Option<Self> {
@@ -523,7 +523,7 @@ impl TreeStorage {
     }
 
     pub(super) fn can_append(&self, additional: usize) -> bool {
-        tree_field_count_fits(self.fields.len(), additional)
+        count_fits_u32(self.fields.len(), additional)
     }
 }
 
@@ -990,13 +990,7 @@ impl NativeObject {
     }
 }
 
-pub(super) fn packed_node_count_fits(current: usize, additional: usize) -> bool {
-    current
-        .checked_add(additional)
-        .is_some_and(|total| u32::try_from(total).is_ok())
-}
-
-pub(super) fn tree_field_count_fits(current: usize, additional: usize) -> bool {
+pub(super) fn count_fits_u32(current: usize, additional: usize) -> bool {
     current
         .checked_add(additional)
         .is_some_and(|total| u32::try_from(total).is_ok())

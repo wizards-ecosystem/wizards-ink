@@ -54,9 +54,9 @@ use eligibility::{
 use fusion::{DirectGuardedReturn, collect_tree_schemas, direct_guarded_returns};
 use helpers::{
     clone_object, construct_aggregate_pair, construct_closure, construct_enum,
-    construct_project_struct, construct_struct, construct_tree_at, is_variant, iter_elem, iter_len,
-    list_new, list_push, list_read, list_write, map_new, map_read, map_write, release_object,
-    select_field_object, task_join,
+    construct_project_struct, construct_struct, construct_tree_at, is_variant, iter_element,
+    iter_len, list_new, list_push, list_read, list_write, map_new, map_read, map_write,
+    release_object, select_field_object, task_join,
 };
 use regions::{
     cyclic_instructions, function_recurses, native_computation_entries, native_cycle_entries,
@@ -140,7 +140,7 @@ const IS_VARIANT_HELPER: &str = "wizzy_native_is_variant";
 const RELEASE_HELPER: &str = "wizzy_native_release";
 const CLOSURE_HELPER: &str = "wizzy_native_closure";
 const ITER_LEN_HELPER: &str = "wizzy_native_iter_len";
-const ITER_ELEM_HELPER: &str = "wizzy_native_iter_elem";
+const ITER_ELEMENT_HELPER: &str = "wizzy_native_iter_elem";
 const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
 const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
 const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
@@ -939,7 +939,7 @@ fn native_module() -> Result<JITModule, String> {
     jit.symbol(RELEASE_HELPER, release_object as *const u8);
     jit.symbol(CLOSURE_HELPER, construct_closure as *const u8);
     jit.symbol(ITER_LEN_HELPER, iter_len as *const u8);
-    jit.symbol(ITER_ELEM_HELPER, iter_elem as *const u8);
+    jit.symbol(ITER_ELEMENT_HELPER, iter_element as *const u8);
     jit.symbol(TASK_JOIN_HELPER, task_join as *const u8);
     jit.symbol(TREE_CONSTRUCT_HELPER, construct_tree_at as *const u8);
     jit.symbol(STAGE_CALL_HELPER, continuation::stage_call as *const u8);
@@ -1337,10 +1337,6 @@ fn direct_stack_floor(here: usize, low: Option<usize>, reserve: usize) -> usize 
         here.saturating_sub(NATIVE_STACK_BUDGET)
             .max(low.saturating_add(reserve))
     })
-}
-
-fn owned_tag(tag: i64) -> bool {
-    OWNED_TAGS.contains(&tag)
 }
 
 #[cfg(test)]

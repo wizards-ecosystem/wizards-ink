@@ -16,7 +16,7 @@ use super::emit::{native_number, native_numeric};
 use super::fusion::aggregate_construction;
 use super::preparation::{register_kinds, scalar_kind_at};
 use super::registers::{list_push_writeback, native_regs};
-use super::tasks::ScalarClosurePlan;
+use super::tasks::{ScalarCapture, ScalarClosurePlan};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DirectParameterKind {
@@ -338,10 +338,9 @@ pub(super) fn scalar_closure_plan(
     let captures = captures
         .into_iter()
         .map(|(reg, moved)| {
-            (!outer.cells.contains(&reg))
-                .then(|| scalar_kind_at(outer, program, kinds, pc, reg))
-                .flatten()
-                .map(|kind| (reg, moved, kind))
+            (!outer.cells.contains(&reg)
+                && scalar_kind_at(outer, program, kinds, pc, reg).is_some())
+            .then_some(ScalarCapture { reg, moved })
         })
         .collect::<Option<Vec<_>>>()?;
     let (module, site) = program.body(body).site?;
