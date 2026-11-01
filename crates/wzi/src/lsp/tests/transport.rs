@@ -461,7 +461,7 @@ fn a_header_with_no_length_is_an_error_not_a_disappearance() {
         &bye(),
     ])));
     let (out, ok) = talk_raw(&input);
-    assert!(ok);
+    assert!(!ok, "a frame with no length cannot be drained");
     assert_eq!(out[0]["error"]["code"], json!(-32700));
 }
 
@@ -475,7 +475,7 @@ fn conflicting_content_lengths_close_at_the_ambiguous_boundary() {
         "params": {},
     })]));
     let (out, ok) = talk_raw(&input);
-    assert!(ok);
+    assert!(!ok, "a fatal transport failure is not a clean exit");
     assert_eq!(
         out.len(),
         1,
@@ -641,4 +641,58 @@ fn an_unknown_method_is_an_error_not_a_hang() {
         &bye(),
     ]));
     assert_eq!(reply(&out, 2)["error"]["code"], json!(-32601));
+}
+
+#[test]
+fn a_request_backlog_overload_is_not_a_clean_exit() {
+    struct TrackedInput {
+        input: Cursor<Vec<u8>>,
+        _reading: std::sync::mpsc::Sender<()>,
+    }
+    impl std::io::Read for TrackedInput {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.input.read(buffer)
+        }
+    }
+    impl std::io::BufRead for TrackedInput {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            self.input.fill_buf()
+        }
+        fn consume(&mut self, amount: usize) {
+            self.input.consume(amount);
+        }
+    }
+    struct OutputAfterReading {
+        reading: std::sync::mpsc::Receiver<()>,
+        written: Vec<u8>,
+    }
+    impl std::io::Write for OutputAfterReading {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let _ = self.reading.recv();
+            self.written.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let messages: Vec<Value> = (0..200)
+        .map(|id| json!({ "jsonrpc": "2.0", "id": id, "method": "shutdown", "params": {} }))
+        .collect();
+    let (sender, reading) = std::sync::mpsc::channel();
+    let mut output = OutputAfterReading {
+        reading,
+        written: Vec::new(),
+    };
+    let result = crate::lsp::run(
+        TrackedInput {
+            input: Cursor::new(frame(&messages)),
+            _reading: sender,
+        },
+        &mut output,
+    );
+    assert!(result.is_err(), "an overload closes as a failure");
+    let out = unframe(&output.written);
+    assert_eq!(out.last().unwrap()["error"]["code"], json!(-32000));
 }

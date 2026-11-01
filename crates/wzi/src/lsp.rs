@@ -588,16 +588,12 @@ pub(crate) fn run_with_profile(
             }
             Frame::Unrecoverable(why) => {
                 error(server.out, &Value::Null, PARSE_ERROR, &why)?;
-                return Ok(());
+                return Err(std::io::Error::other(why));
             }
             Frame::Overloaded => {
-                error(
-                    server.out,
-                    &Value::Null,
-                    BACKLOG_EXCEEDED,
-                    "the LSP request backlog limit was exceeded",
-                )?;
-                return Ok(());
+                const OVERLOADED: &str = "the LSP request backlog limit was exceeded";
+                error(server.out, &Value::Null, BACKLOG_EXCEEDED, OVERLOADED)?;
+                return Err(std::io::Error::other(OVERLOADED));
             }
             Frame::Io(error) => return Err(error),
         };

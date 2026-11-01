@@ -380,10 +380,6 @@ fn malformed_framing_is_answered_rather_than_fatal() {
             b"Content-Length: 999999\r\n\r\n{}",
         ),
         (
-            "a length that is not a number",
-            b"Content-Length: banana\r\n\r\n{}",
-        ),
-        (
             "a body that is not JSON",
             b"Content-Length: 6\r\n\r\n{[[[[[",
         ),
@@ -397,6 +393,10 @@ fn malformed_framing_is_answered_rather_than_fatal() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    let fatal = send(b"Content-Length: banana\r\n\r\n{}");
+    assert!(!fatal.status.success(), "{fatal:?}");
+    assert!(String::from_utf8_lossy(&fatal.stdout).contains("-32700"));
+    assert!(String::from_utf8_lossy(&fatal.stderr).contains("Content-Length"));
 }
 
 /// A client waiting on an id it never gets back hangs.
