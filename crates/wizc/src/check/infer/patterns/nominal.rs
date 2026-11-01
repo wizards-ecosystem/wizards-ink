@@ -662,6 +662,7 @@ impl Patterns<'_, '_> {
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
             shared: input.shared,
             span,
+            field_rejected: false,
         })?;
         Ok(())
     }
@@ -771,6 +772,7 @@ impl Patterns<'_, '_> {
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
             shared: input.shared,
             span,
+            field_rejected: false,
         })?;
         Ok(())
     }

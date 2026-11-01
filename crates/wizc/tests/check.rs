@@ -1193,11 +1193,9 @@ fn a_failed_pattern_keeps_its_names() {
             "unknown-variant",
             "unknown-variant",
             "unknown-field",
-            "missing-fields",
             "duplicate-field",
             "duplicate-field",
             "struct-pattern-field",
-            "missing-fields",
             "pattern-type",
             "pattern-arity",
         ]
@@ -1235,6 +1233,16 @@ fn a_rejected_variant_call_owes_no_inference() {
             "fixtures/embedded/programs/check/a_rejected_variant_call_owes_no_inference-01.wzi"
         )),
         ["unknown-variant"; 2]
+    );
+}
+
+#[test]
+fn a_rejected_tuple_pattern_owes_no_coverage() {
+    assert_eq!(
+        checked_codes(include_str!(
+            "fixtures/embedded/programs/check/a_rejected_tuple_pattern_owes_no_coverage-01.wzi"
+        )),
+        ["pattern-type"]
     );
 }
 

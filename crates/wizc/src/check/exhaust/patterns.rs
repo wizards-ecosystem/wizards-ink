@@ -38,6 +38,10 @@ impl<'world> Context<'world> {
             let mut found = false;
             match &self.ast.pat(*pat.as_ref()).kind {
                 PatKind::Missing(_) => found = true,
+                // A tuple pattern holds a resolution only where the checker rejected it.
+                PatKind::Tuple(_) if self.pat_resolutions.contains_key(pat.as_ref()) => {
+                    found = true;
+                }
                 PatKind::Tuple(elements) | PatKind::Or(elements) => {
                     for &child in elements.iter().rev() {
                         workspace.mark_pending.push_shallow(budget, || child)?;

@@ -54,6 +54,7 @@ struct StructPattern {
     args: ast::PatArgs,
     shared: SharedBindings,
     span: Span,
+    field_rejected: bool,
 }
 
 enum Step {
@@ -346,7 +347,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 return self.check_literal(pat, expected, span);
             }
             ast::PatKind::Tuple(items) => {
-                return self.check_tuple(items, expected, &shared, span);
+                return self.check_tuple(pat, items, expected, &shared, span);
             }
             ast::PatKind::Or(alts) => {
                 self.refutable_binder(span)?;
@@ -402,6 +403,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
 
     fn check_tuple(
         &mut self,
+        pat: PatId,
         items: Vec<PatId>,
         expected: Ty,
         shared: &SharedBindings,
@@ -411,7 +413,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         let result = (|| {
             let shown = self.checker.show_resolved(&expected)?;
             shown.retire_in(budget, |shown| {
-                let types = self.tuple_element_types(&items, &expected, span, shown)?;
+                let types = self.tuple_element_types(pat, &items, &expected, span, shown)?;
                 for pat in items.iter().skip(types.len()) {
                     self.mark_pattern(*pat, shared.as_deref().map(Vec::as_slice))?;
                 }
@@ -424,8 +426,17 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         retire::finish(budget, expected, result)
     }
 
+    fn mark_rejected_tuple(&mut self, pat: PatId) -> CheckResult<()> {
+        let slot = self
+            .checker
+            .reserve_hidden(materialize::error_type(self.checker.budget)?)?;
+        self.checker
+            .insert_pattern_resolution(pat, PatRes::Binding(slot))
+    }
+
     fn tuple_element_types(
         &mut self,
+        pat: PatId,
         items: &[PatId],
         expected: &Ty,
         span: Span,
@@ -447,6 +458,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                         ),
                     )?,
                 )?;
+                self.mark_rejected_tuple(pat)?;
                 std::mem::take(parts)
             }
             Ty::Never => materialize::sequence(budget, items, |_| materialize::never_type(budget))?,
@@ -469,6 +481,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                         format_args!("`{shown}` is not a tuple, so it cannot be taken apart here"),
                     )?,
                 )?;
+                self.mark_rejected_tuple(pat)?;
                 materialize::sequence(budget, items, |_| materialize::error_type(budget))?
             }
         })
@@ -486,7 +499,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     }
     fn struct_fields(
         &mut self,
-        input: StructPattern,
+        mut input: StructPattern,
         mut next: usize,
         mut mapping: Vec<(u32, PatId)>,
         mut covered: HashSet<usize>,
@@ -500,6 +513,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             };
             next += 1;
             let Some(field_name) = self.struct_pattern_field_name(arg)? else {
+                input.field_rejected = true;
                 self.mark_pattern(arg.pat, input.shared.as_deref().map(Vec::as_slice))?;
                 continue;
             };
@@ -512,6 +526,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                         format_args!("`{}` has no field `{field_name}`", input.name),
                     )?,
                 )?;
+                input.field_rejected = true;
                 self.mark_pattern(arg.pat, input.shared.as_deref().map(Vec::as_slice))?;
                 continue;
             };
@@ -561,7 +576,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             self.pattern(pat, ty, shared)?;
             return Ok(());
         }
-        if !input.args.rest {
+        if !input.args.rest && !input.field_rejected {
             self.reject_missing_fields(&input, &covered)?;
         }
         let resolution = match input.owner {

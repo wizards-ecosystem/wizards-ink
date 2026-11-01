@@ -465,26 +465,42 @@ fn equal_name_sets_still_require_compatible_binding_types() {
 
 #[test]
 fn struct_field_diagnostics_follow_child_then_field_then_completion_order() {
-    const SOURCE: &str = include_str!(
-        "../../../../tests/fixtures/embedded/programs/pattern_owner/struct_field_diagnostics_follow_child_then_field_then_completion_order-01.wzi"
-    );
-    let module = crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap();
-    assert!(module.syntax_diagnostics().is_empty());
-    let checked = crate::project::check_modules(&[module], 0).unwrap();
-    let diagnostics = &checked.module_tables()[0].diagnostics;
-    assert_eq!(
-        diagnostics
-            .iter()
-            .map(|diagnostic| diagnostic.code)
-            .collect::<Vec<_>>(),
-        [
-            "refutable-binder",
-            "type-mismatch",
-            "unknown-field",
-            "duplicate-field",
-            "missing-fields"
-        ]
-    );
+    for (source, expected) in [
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/pattern_owner/struct_field_diagnostics_follow_child_then_field_then_completion_order-01.wzi"
+            ),
+            &[
+                "refutable-binder",
+                "type-mismatch",
+                "unknown-field",
+                "duplicate-field",
+            ][..],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/pattern_owner/struct_field_diagnostics_follow_child_then_field_then_completion_order-02.wzi"
+            ),
+            &[
+                "refutable-binder",
+                "type-mismatch",
+                "duplicate-field",
+                "missing-fields",
+            ][..],
+        ),
+    ] {
+        let module = crate::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap();
+        assert!(module.syntax_diagnostics().is_empty());
+        let checked = crate::project::check_modules(&[module], 0).unwrap();
+        let diagnostics = &checked.module_tables()[0].diagnostics;
+        assert_eq!(
+            diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code)
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
 }
 
 #[test]
