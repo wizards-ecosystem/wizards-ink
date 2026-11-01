@@ -334,16 +334,12 @@ impl Builder<'_> {
         let mut params_index = None;
         let mut uses = None;
         let mut body = None;
-        let mut after_fn = false;
         for child in self.significant_children(node)? {
             self.budget.work(1)?;
             match child {
                 SignificantChild::Token(index) => match self.kind(index) {
                     T::Pub => self.push_token_space(&mut signature, index)?,
-                    T::Fn => {
-                        self.push_token_space(&mut signature, index)?;
-                        after_fn = true;
-                    }
+                    T::Fn => self.push_token_space(&mut signature, index)?,
                     T::Arrow => {
                         self.push_space_token(&mut signature, index)?;
                         self.push_space(&mut signature)?;
@@ -362,12 +358,8 @@ impl Builder<'_> {
                     }
                     N::UsesClause => uses = Some(inner),
                     N::Block => body = Some(inner),
-                    _ if after_fn => {
-                        let doc = self.type_ref(inner)?;
-                        signature.push(self.budget, doc)?;
-                    }
                     _ => {
-                        let doc = self.verbatim(inner)?;
+                        let doc = self.type_ref(inner)?;
                         signature.push(self.budget, doc)?;
                     }
                 },

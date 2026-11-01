@@ -97,14 +97,14 @@ impl Builder<'_> {
 
     fn emit_binary(&mut self, node: NodeId) -> Result<(), CompilerError> {
         let mut left = None;
-        let mut operator = Buffer::new();
+        let mut operator_tokens = Buffer::new();
         let mut right = None;
         for child in self.significant_children(node)? {
             self.budget.work(1)?;
             match child {
                 SignificantChild::Node(node) if left.is_none() => left = Some(node),
                 SignificantChild::Node(node) => right = Some(node),
-                SignificantChild::Token(index) => operator.push(self.budget, index)?,
+                SignificantChild::Token(index) => operator_tokens.push(self.budget, index)?,
             }
         }
         self.later(move |this| {
@@ -112,12 +112,11 @@ impl Builder<'_> {
             if left.is_some() {
                 head.push(this.budget, this.take_doc()?)?;
             }
-            let mut docs = Buffer::new();
-            for index in operator {
+            let mut operator = Buffer::new();
+            for index in operator_tokens {
                 this.budget.work(1)?;
-                this.push_token(&mut docs, index)?;
+                this.push_token(&mut operator, index)?;
             }
-            let operator = docs;
             let Some(right) = right else {
                 for doc in operator {
                     this.budget.work(1)?;

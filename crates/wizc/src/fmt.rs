@@ -7,6 +7,7 @@ mod control;
 mod doc;
 mod expressions;
 mod items;
+mod patterns;
 mod sequence;
 mod text;
 mod types;

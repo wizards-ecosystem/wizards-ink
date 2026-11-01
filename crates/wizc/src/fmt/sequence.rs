@@ -427,7 +427,7 @@ impl Builder<'_> {
         };
         Ok(matches!(
             self.tree.kind(inner),
-            N::MatchExpr | N::Block | N::ForStmt | N::WhileStmt | N::LoopStmt | N::IfExpr
+            N::MatchExpr | N::Block | N::IfExpr
         ))
     }
 
