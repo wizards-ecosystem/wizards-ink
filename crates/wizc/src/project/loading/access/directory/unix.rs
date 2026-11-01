@@ -551,9 +551,12 @@ fn fstat(
     })
 }
 
+#[cfg(any(target_os = "android", target_os = "linux"))]
 const PROC_FD_PREFIX: &[u8] = b"/proc/self/fd/";
+#[cfg(any(target_os = "android", target_os = "linux"))]
 const U32_DIGITS: usize = 10;
 // Charged whole: a descriptor's number depends on what else the process has open.
+#[cfg(any(target_os = "android", target_os = "linux"))]
 const PROC_FD_PATH_WORK: u64 = (PROC_FD_PREFIX.len() + U32_DIGITS) as u64;
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
