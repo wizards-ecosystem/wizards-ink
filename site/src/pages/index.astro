@@ -52,7 +52,7 @@ const structuredData = {
 ---
 
 <BaseLayout
-  title="Wizzy | A language whose compiler carries the bookkeeping"
+  title="Wizzy | An experimental language whose compiler checks values, tasks, and authority"
   description="Wizzy is an experimental language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
   structuredData={structuredData}
 >
@@ -67,8 +67,9 @@ const structuredData = {
           Wizzy is a language for long-lived backend and userland software.
           Values copy instead of aliasing, tasks live inside the scope that
           started them, and the compiler reports what a program is allowed to
-          do. The compiler carries the reasoning those guarantees need, so the
-          source stays small.
+          do. You write no lifetime annotations and no <code>async</code>, and
+          <code>wzi fix</code> writes the <code>uses</code> clauses, so that reasoning
+          lives in the compiler rather than in the source.
         </p>
         <p class="status-line">
           Experimental · pre-0.1 · source-only · not for production · repository
@@ -85,7 +86,7 @@ const structuredData = {
           >
         </div>
       </div>
-      <WizzyExample name="intro" title="value_semantics.wzi" />
+      <WizzyExample name="intro" />
     </div>
   </section>
 
@@ -94,9 +95,10 @@ const structuredData = {
       <p class="section-kicker">What works today</p>
       <h2 id="pillars-title">What the compiler checks for you</h2>
       <p class="section-intro">
-        Wizzy is early, and the three groups below run in the current source
-        build. The <a href={sitePath("project/status/")}>status page</a> says where
-        each one stops.
+        Wizzy is early. The three groups below are <code>implemented</code> and
+        <code>tested</code> in the current source build, and neither word means proved.
+        The <a href={sitePath("project/status/")}>status page</a> says where each
+        one stops.
       </p>
       <div class="pillars">
         <article class="pillar">
@@ -136,12 +138,12 @@ const structuredData = {
           <p>
             Nothing narrows that root and no primitive asks for it yet.
             Attenuation, capability-taking operations, scoped grants, package
-            approval, and dependency authority diffs are M2 work, not current
-            security claims.
+            approval, and dependency authority diffs are planned for the
+            roadmap's M2 milestone and are not current security claims.
           </p>
         </article>
         <article class="pillar">
-          <h3>The compiler is a service</h3>
+          <h3>One compiler model answers every tool</h3>
           <p>
             Structured diagnostics, typed holes, expected-type queries, ranked
             fits, semantic rename, JSON and SARIF, documentation generation, a
@@ -184,7 +186,7 @@ const structuredData = {
   <section class="section soft" aria-labelledby="demo-title">
     <div class="shell">
       <p class="section-kicker">Authority</p>
-      <h2 id="demo-title">Authority is compiler output.</h2>
+      <h2 id="demo-title">The compiler reports what a program can reach</h2>
       <p class="section-intro">
         This checked program asks the filesystem whether a cache file exists and
         prints the answer. The report below is derived from its call graph, not
@@ -226,12 +228,13 @@ const structuredData = {
         <article class="proof">
           <h3>Checked corpus</h3>
           <p>
-            CI defines the v0.1 and v0.2 acceptance checks for Linux, macOS, and
-            Windows, plus an Ubuntu CLI gate for formatting and warnings; the
-            platforms that have actually run them are recorded on the status
-            page. Site examples add output and backend checks. <a
-              href={sitePath("learn/examples/")}>Inspect the examples</a
-            >{" "}and the <a
+            CI defines the test suite for Linux, macOS, and Windows, plus a
+            Linux job that runs every accepted example through <code>wzi</code> for
+            formatting and warnings; the platforms that have actually run them are
+            recorded on the status page. Site examples add output and backend checks.
+            <a href={sitePath("learn/examples/")}>Inspect the examples</a>{
+              " "
+            }and the <a
               href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml"
               >cross-platform workflow</a
             >.
@@ -254,7 +257,7 @@ const structuredData = {
               href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/src/fmt/tests.rs"
               >formatter tests</a
             >, and the <a
-              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml#L212"
+              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml#L419"
               >scheduled soak gate</a
             >.
           </p>
@@ -262,11 +265,18 @@ const structuredData = {
         <article class="proof">
           <h3>Measured, scoped performance</h3>
           <p>
-            All seven workloads held the project's 1.5x gate in one
-            source-bound, five-sample Windows record measured on 2026-09-02. The
-            rows, machine, toolchains, and source identity are stated once, in
-            the retained record. This native-tier result is not a general speed
-            claim.
+            Seven native-tier workloads are timed against paired Go programs,
+            and the project's gate asks for at most 1.5x Go's time. The
+            2026-09-02 record, five samples at commit 12e1564 on one Windows
+            machine (Intel Core i7-13700KF, rustc 1.97.1, Go 1.27.0), holds all
+            seven at 0.226x to 1.284x; its slowest rows are same-frame reuse at
+            1.284x, list and map churn at 1.282x, and unique copy-on-write
+            mutation at 1.260x. The gate is not held on the laptop reference
+            machine (Intel Core i7-10510U, Linux, rustc 1.97.1, Go 1.27.0): two
+            samples of five at commit 80cf76c on 2026-10-29 put unique
+            copy-on-write mutation at 2.389x and 2.493x and the 100k green-task
+            fan-out at 1.515x and 1.509x. These native-tier results are not a
+            general speed claim.
             {" "}<a href={sitePath("design/evidence/memory-results/")}
               >Read every row</a
             >.
@@ -313,73 +323,12 @@ const structuredData = {
       <p class="section-kicker">Status</p>
       <h2 id="status-title">What runs today, and what does not</h2>
       <p class="section-intro">
-        Wizzy programs run today. There are no public release artifacts, no
-        package ecosystem, and no self-hosted compiler. The
-        {" "}<a href={sitePath("project/status/")}>status page</a> is the full picture
-        and this page does not restate it.
+        Wizzy programs run today from a source build. There are no public
+        release artifacts, no package ecosystem, and no self-hosted compiler,
+        and it is not ready for production. The
+        {" "}<a href={sitePath("project/status/")}>status page</a> states what holds,
+        where it stops, and its evidence.
       </p>
-      <div class="status-grid">
-        <article class="status-card">
-          <h3>Core language</h3><p>
-            <strong>Held checkpoint.</strong> Accepted syntax, types, value semantics,
-            errors, matching, and formatter.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Bytecode VM</h3><p>
-            <strong>Default runner.</strong> Register VM with green-task scheduling
-            and differential coverage.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Tree walker</h3><p>
-            <strong>Reference backend.</strong> Shared subset only; structured concurrency
-            is refused.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Native tier</h3><p>
-            <strong>Experimental.</strong> Cranelift hot regions exist internally,
-            not as a native-output CLI.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Effects and authority</h3><p>
-            <strong>Compiler reporting and launch preflight.</strong> Capability values
-            and package approval are future.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Resources</h3><p>
-            <strong>Structural linearity and unwind.</strong> No standard-library
-            resource handles yet.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Tooling</h3><p>
-            <strong>Broad protocol surface.</strong> CLI, query service, LSP, MCP,
-            docs, REPL, JSON, and SARIF.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Packages</h3><p class="future">
-            <strong>Not built.</strong> Resolver, integrity, approval diffs, and runtime
-            capability path target v0.3.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Self-hosting</h3><p class="future">
-            <strong>Rehearsal only.</strong> The production compiler begins after
-            the declared Foundation Baseline and lands at M4.
-          </p>
-        </article>
-        <article class="status-card">
-          <h3>Production</h3><p class="future">
-            <strong>Not ready.</strong> Pre-0.1, source-only, not independently audited,
-            and unpublished.
-          </p>
-        </article>
-      </div>
       <div class="actions">
         <a class="button primary" href={sitePath("project/status/")}
           >Read the full status</a
