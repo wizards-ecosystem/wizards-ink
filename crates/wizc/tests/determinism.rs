@@ -478,11 +478,10 @@ fn helper_allocations_are_fresh_but_forwarded_channels_are_not() {
         "{forwarded:?}"
     );
 
-    // This program has one owner per role and fails only through the cut-off.
     let recursive = codes(include_str!(
         "fixtures/embedded/programs/determinism/helper_allocations_are_fresh_but_forwarded_channels_are_not-04.wzi"
     ));
-    assert_eq!(recursive, ["deterministic-channel-unknown"]);
+    assert!(recursive.is_empty(), "{recursive:?}");
 }
 
 #[test]
@@ -1736,6 +1735,103 @@ fn main() {
 }
 "#;
     assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+}
+
+#[test]
+fn a_recursive_summary_settles_when_nothing_grows() {
+    let accepted = r#"
+fn f(c: inout Channel<Int>, n: Int) {
+    if n > 0 {
+        f(&c, n - 1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        var c = a
+        f(&c, 1)
+        c.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let accepted_2 = r#"
+fn pick(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        pick(c, n - 1)
+    } else {
+        c
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        pick(a, 1).send(2)
+    }
+}
+"#;
+    assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
+    let rejected = r#"
+fn set(c: inout Channel<Int>, d: Channel<Int>, n: Int) {
+    if n > 0 {
+        set(&c, d, n - 1)
+    } else {
+        c = d
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        set(&c, b, 1)
+        let t = spawn b.send(1)
+        c.send(2)
+        t.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let rejected_2 = r#"
+fn pick(c: Channel<Int>, d: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        pick(c, d, n - 1)
+    } else {
+        d
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let t = spawn b.send(1)
+        pick(a, b, 1).send(2)
+        t.join()
+    }
+}
+"#;
+    assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
+    let rejected_3 = r#"
+fn deeper(c: Channel<Int>, n: Int) {
+    let d: Channel<Int> = channel(1)
+    if n > 0 {
+        deeper(d, n - 1)
+    }
+    c.send(1)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        deeper(a, 1)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_3), ["deterministic-channel-unknown"]);
 }
 
 #[test]

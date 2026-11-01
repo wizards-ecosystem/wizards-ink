@@ -377,6 +377,8 @@ struct SiteStackNode {
 struct FnStackNode {
     function: FnId,
     activation: Activation,
+    summary: CallSummary,
+    reentered: bool,
     parent: FnStackId,
     members: TrieRoot<()>,
 }
@@ -391,9 +393,23 @@ pub(super) struct Activation {
     pub(super) type_args: Segment,
 }
 
+/// What a recursive call of a walk still in progress is taken to yield, from the turn before.
+#[derive(Clone, Copy)]
+pub(super) struct CallSummary {
+    pub(super) returned: ValueId,
+    pub(super) inout: ValueListId,
+}
+
+impl CallSummary {
+    pub(super) const EMPTY: Self = Self {
+        returned: None,
+        inout: ValueListId::EMPTY,
+    };
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Recursion {
-    Covered,
+    Covered(CallSummary),
     New,
     Exhausted,
 }

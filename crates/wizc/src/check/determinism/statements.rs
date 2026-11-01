@@ -479,11 +479,7 @@ impl<'budget> Checker<'budget, '_> {
         if self.workspace.env_covers(self.budget, turn.entry, head)? {
             return Ok(true);
         }
-        if let (Some(mut facts), Some(mark)) = (work.state.facts, turn.facts) {
-            self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
-            work.state.facts = Some(facts);
-        }
-        self.discard_diagnostics(turn.diagnostics)?;
+        self.discard_turn(turn, work)?;
         work.env = if turn.number + 1 >= LOOP_TURNS {
             self.workspace.env_widen(self.budget, turn.entry, head)?
         } else {
@@ -495,6 +491,18 @@ impl<'budget> Checker<'budget, '_> {
     fn loop_turn(&mut self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
         self.workspace.loop_clear_exits(work.state.loops);
         self.flow_mark(number, work)
+    }
+
+    pub(super) fn discard_turn(
+        &mut self,
+        turn: LoopTurn,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if let (Some(mut facts), Some(mark)) = (work.state.facts, turn.facts) {
+            self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
+            work.state.facts = Some(facts);
+        }
+        self.discard_diagnostics(turn.diagnostics)
     }
 
     pub(super) fn flow_mark(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {

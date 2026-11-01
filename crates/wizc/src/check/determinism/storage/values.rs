@@ -446,7 +446,7 @@ impl<'paths> Workspace<'paths> {
             .map(|entry| (entry.path, entry.id))
     }
 
-    pub(super) fn value_covers(
+    pub(in crate::check::determinism) fn value_covers(
         &self,
         budget: &dyn Budget,
         wide: ValueId,

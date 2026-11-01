@@ -5,9 +5,9 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    Activation, CleanupNominal, EnvId, FnStackId, FnStackNode, NominalStackId, NominalStackNode,
-    Recursion, ReturnFrame, ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot,
-    TypeStackId, TypeStackNode, ValueId, ValueListId, Workspace,
+    Activation, CallSummary, CleanupNominal, EnvId, FnStackId, FnStackNode, NominalStackId,
+    NominalStackNode, Recursion, ReturnFrame, ReturnStackId, Segment, SiteStackId, SiteStackNode,
+    TrieRoot, TypeStackId, TypeStackNode, ValueId, ValueListId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -199,7 +199,7 @@ impl Workspace<'_> {
 
     /// How a call of `function` stands against the walks of it already in progress.
     pub(in crate::check::determinism) fn fn_stack_recursion(
-        &self,
+        &mut self,
         budget: &dyn Budget,
         stack: FnStackId,
         function: FnId,
@@ -216,7 +216,8 @@ impl Workspace<'_> {
             }
             walks += 1;
             if self.activation_covers(budget, node.activation, activation)? {
-                return Ok(Recursion::Covered);
+                self.fn_stacks.values[id].reentered = true;
+                return Ok(Recursion::Covered(node.summary));
             }
         }
         Ok(if walks < RECURSIVE_WALKS {
@@ -278,6 +279,7 @@ impl Workspace<'_> {
         parent: FnStackId,
         function: FnId,
         activation: Activation,
+        summary: CallSummary,
     ) -> Result<FnStackId, CompilerError> {
         let parent_members = match parent {
             Some(id) => {
@@ -299,6 +301,8 @@ impl Workspace<'_> {
             .create(|| FnStackNode {
                 function,
                 activation,
+                summary,
+                reentered: false,
                 parent,
                 members,
             })
@@ -306,6 +310,10 @@ impl Workspace<'_> {
         self.fn_stacks.values.push(node);
         self.fn_stacks.capacity = capacity;
         Ok(Some(index))
+    }
+
+    pub(in crate::check::determinism) fn fn_stack_reentered(&self, stack: FnStackId) -> bool {
+        stack.is_some_and(|id| self.fn_stacks.values[id].reentered)
     }
 
     pub(in crate::check::determinism) fn fn_stack_pop(&self, stack: FnStackId) -> FnStackId {

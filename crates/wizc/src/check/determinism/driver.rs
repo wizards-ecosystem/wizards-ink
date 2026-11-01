@@ -6,8 +6,8 @@ use crate::compiler_control::materialize::Budget;
 use crate::span::Span;
 
 use super::storage::{
-    AggregateKind, CallableListId, CallableValueId, CaptureSnapshot, EnvId, IndexKey, MapListId,
-    Segment, Stack, ValueId, ValueListId,
+    AggregateKind, CallSummary, CallableListId, CallableValueId, CaptureSnapshot, EnvId, IndexKey,
+    MapListId, Segment, Stack, ValueId, ValueListId,
 };
 use super::{Checker, ScopeFacts, Site, TaskOwner, WalkState};
 
@@ -63,6 +63,15 @@ pub(super) struct LoopTurn {
     pub(super) number: u32,
     pub(super) facts: Option<ScopeFacts>,
     pub(super) diagnostics: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NamedCall {
+    pub(super) id: FnId,
+    pub(super) actuals: ValueListId,
+    pub(super) callable_actuals: CallableListId,
+    pub(super) type_args: Segment,
+    pub(super) call_site: Site,
 }
 
 #[derive(Clone, Copy)]
@@ -246,8 +255,9 @@ pub(super) enum Frame<'key> {
         call: ExprId,
     },
     NamedDone {
-        function: FnId,
-        actuals: ValueListId,
+        call: NamedCall,
+        summary: CallSummary,
+        turn: LoopTurn,
         discover: bool,
         caller: Caller,
     },
@@ -497,11 +507,12 @@ impl<'budget> Checker<'budget, '_> {
             }
             Frame::UnknownCallResult { call } => self.finish_unknown_call(call, work),
             Frame::NamedDone {
-                function,
-                actuals,
+                call,
+                summary,
+                turn,
                 discover,
                 caller,
-            } => self.finish_named(function, actuals, discover, caller, work),
+            } => self.finish_named(call, summary, turn, discover, caller, work),
             Frame::BuiltinResult {
                 call,
                 builtin,

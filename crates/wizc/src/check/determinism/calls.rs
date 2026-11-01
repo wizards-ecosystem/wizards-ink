@@ -4,12 +4,12 @@ use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::{ArgSource, CallTarget, PatRes, world};
 use crate::compiler_control::CompilerError;
 
-use super::driver::{CallArgs, Caller, Frame, LoopTurn, Traversal};
+use super::driver::{CallArgs, Caller, Frame, LoopTurn, NamedCall, Traversal};
 use super::storage::{
-    Activation, AggregateKind, CallableListId, CallableValueId, EnvId, Projection, Recursion,
-    Segment, TypeStackId, UnknownKind, ValueId, ValueListId,
+    Activation, AggregateKind, CallSummary, CallableListId, CallableValueId, EnvId, Projection,
+    Recursion, Segment, TypeStackId, UnknownKind, ValueId, ValueListId,
 };
-use super::{Checker, Site};
+use super::{Checker, LOOP_TURNS, Site};
 
 pub(super) struct CallParts {
     pub(super) callee: Option<ExprId>,
@@ -230,6 +230,30 @@ impl<'budget> Checker<'budget, '_> {
         call_site: Site,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let call = NamedCall {
+            id,
+            actuals,
+            callable_actuals,
+            type_args,
+            call_site,
+        };
+        self.enter_named_turn(call, CallSummary::EMPTY, 0, work)
+    }
+
+    fn enter_named_turn(
+        &mut self,
+        call: NamedCall,
+        summary: CallSummary,
+        number: u32,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let NamedCall {
+            id,
+            actuals,
+            callable_actuals,
+            type_args,
+            call_site,
+        } = call;
         self.read_body(id)?;
         let info = self.world.fn_info(id);
         let activation = Activation {
@@ -239,29 +263,40 @@ impl<'budget> Checker<'budget, '_> {
             callables: callable_actuals,
             type_args,
         };
-        if self
-            .workspace
-            .fn_stack_contains(self.budget, work.state.active_calls, id)?
+        if number == 0
+            && self
+                .workspace
+                .fn_stack_contains(self.budget, work.state.active_calls, id)?
         {
-            let recursion = self.workspace.fn_stack_recursion(
+            match self.workspace.fn_stack_recursion(
                 self.budget,
                 work.state.active_calls,
                 id,
                 activation,
-            )?;
-            if let Recursion::Exhausted = recursion {
-                self.note_unknown(UnknownKind::Channel, call_site, work)?;
-            }
-            if !matches!(recursion, Recursion::New) {
-                work.actuals = self.recursive_post_actuals(id, actuals)?;
-                work.value = self.workspace.value_unknown(self.budget)?;
-                return Ok(());
+            )? {
+                Recursion::Covered(summary) => {
+                    work.actuals = self.recursive_post_actuals(id, actuals, Some(summary))?;
+                    work.value = summary.returned;
+                    return Ok(());
+                }
+                Recursion::Exhausted => {
+                    self.note_unknown(UnknownKind::Channel, call_site, work)?;
+                    work.actuals = self.recursive_post_actuals(id, actuals, None)?;
+                    work.value = self.workspace.value_unknown(self.budget)?;
+                    return Ok(());
+                }
+                Recursion::New => {}
             }
         }
+        let turn = self.flow_mark(number, work);
 
-        work.state.active_calls =
-            self.workspace
-                .fn_stack_push(self.budget, work.state.active_calls, id, activation)?;
+        work.state.active_calls = self.workspace.fn_stack_push(
+            self.budget,
+            work.state.active_calls,
+            id,
+            activation,
+            summary,
+        )?;
         let mut env = None;
         for (index, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;
@@ -292,8 +327,9 @@ impl<'budget> Checker<'budget, '_> {
         work.defer(
             self.budget,
             Frame::NamedDone {
-                function: id,
-                actuals,
+                call,
+                summary,
+                turn,
                 discover,
                 caller,
             },
@@ -305,12 +341,14 @@ impl<'budget> Checker<'budget, '_> {
 
     pub(super) fn finish_named(
         &mut self,
-        id: FnId,
-        actuals: ValueListId,
+        call: NamedCall,
+        summary: CallSummary,
+        turn: LoopTurn,
         discover: bool,
         caller: Caller,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let NamedCall { id, actuals, .. } = call;
         work.state.discover_scopes = discover;
         self.merge_returned(work)?;
 
@@ -328,12 +366,20 @@ impl<'budget> Checker<'budget, '_> {
                 .value_list_push(self.budget, post_actuals, value)?;
         }
 
+        let reentered = self.workspace.fn_stack_reentered(work.state.active_calls);
         work.state.call_context = self.workspace.context_parent(work.state.call_context);
         work.state.type_args = self.workspace.type_stack_pop(work.state.type_args);
         work.state.active_calls = self.workspace.fn_stack_pop(work.state.active_calls);
         work.actuals = post_actuals;
         work.restore(caller);
-        Ok(())
+        if !reentered {
+            return Ok(());
+        }
+        let Some(grown) = self.grown_summary(id, summary, post_actuals, turn.number, work)? else {
+            return Ok(());
+        };
+        self.discard_turn(turn, work)?;
+        self.enter_named_turn(call, grown, turn.number + 1, work)
     }
 
     pub(super) fn call_type_args(
@@ -688,17 +734,70 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.poll()
     }
 
+    /// The summary with this walk's results joined in, if they added to it; what still grows
+    /// after the last turn is unknown.
+    fn grown_summary(
+        &mut self,
+        id: FnId,
+        summary: CallSummary,
+        post_actuals: ValueListId,
+        number: u32,
+        work: &Traversal<'budget>,
+    ) -> Result<Option<CallSummary>, CompilerError> {
+        let last = number + 1 >= LOOP_TURNS;
+        let mut returned = self
+            .workspace
+            .value_merge(self.budget, summary.returned, work.value)?;
+        let mut grew = !self
+            .workspace
+            .value_covers(self.budget, summary.returned, returned)?;
+        if grew && last {
+            returned = self.workspace.value_unknown(self.budget)?;
+        }
+        let mut inout = ValueListId::EMPTY;
+        for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
+            self.budget.work(1)?;
+            let held = self
+                .workspace
+                .value_list_get(self.budget, summary.inout, index)?
+                .flatten();
+            let mut value = held;
+            if param.inout {
+                let given = self.actual_or_none(post_actuals, index)?;
+                value = self.workspace.value_merge(self.budget, held, given)?;
+                if !self.workspace.value_covers(self.budget, held, value)? {
+                    grew = true;
+                    if last {
+                        value = self.workspace.value_unknown(self.budget)?;
+                    }
+                }
+            }
+            inout = self.workspace.value_list_push(self.budget, inout, value)?;
+        }
+        Ok(grew.then_some(CallSummary { returned, inout }))
+    }
+
     fn recursive_post_actuals(
         &mut self,
         id: FnId,
         actuals: ValueListId,
+        summary: Option<CallSummary>,
     ) -> Result<ValueListId, CompilerError> {
         let mut post_actuals = ValueListId::EMPTY;
         for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
             self.budget.work(1)?;
             let mut value = self.actual_or_none(actuals, index)?;
             if param.inout && self.ty_may_hold_channel(&param.ty)? {
-                value = self.workspace.value_unknown(self.budget)?;
+                value = match summary {
+                    Some(summary) => {
+                        let held = self
+                            .workspace
+                            .value_list_get(self.budget, summary.inout, index)?
+                            .flatten();
+                        self.workspace.value_merge(self.budget, value, held)?
+                    }
+                    None => self.workspace.value_unknown(self.budget)?,
+                };
             }
             post_actuals = self
                 .workspace
