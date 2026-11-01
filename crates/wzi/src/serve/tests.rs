@@ -1,3 +1,5 @@
+use super::*;
+
 use std::cell::Cell;
 use std::io::Cursor;
 
@@ -9,8 +11,6 @@ pub(crate) const CALLABLE_TARGETS: &str = include_str!(
     "../../../wizc/tests/fixtures/embedded/programs/queries/g053_callable_targets.wzi"
 );
 
-/// Writes a program to a scratch file and returns its path, so the
-/// frontends can be driven exactly as an editor would drive them.
 pub(crate) fn scratch(name: &str, source: &str) -> String {
     let dir = std::env::temp_dir().join(format!("wzi-frontend-tests-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch directory");
@@ -19,16 +19,27 @@ pub(crate) fn scratch(name: &str, source: &str) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// Runs the line-based service over a script of requests.
+fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+    run_with_profile(CompilerProfile::default(), input, out)
+}
+
+fn run_with_limit(
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    message_limit: usize,
+) -> std::io::Result<()> {
+    run_with_limits(CompilerProfile::default(), input, out, message_limit)
+}
+
 fn serve(requests: &[Value]) -> Vec<Value> {
     let mut input = String::new();
     for request in requests {
         input.push_str(&request.to_string());
         input.push('\n');
     }
-    let mut out = Vec::new();
-    super::run(&mut Cursor::new(input.into_bytes()), &mut out).expect("the service runs");
-    String::from_utf8(out)
+    let mut output = Vec::new();
+    run(&mut Cursor::new(input.into_bytes()), &mut output).expect("the service runs");
+    String::from_utf8(output)
         .expect("utf-8")
         .lines()
         .map(|line| serde_json::from_str(line).expect("one object per line"))
@@ -55,8 +66,8 @@ pub(crate) fn callable_cases_for(base: &str) -> Vec<(String, bool, bool)> {
 }
 
 pub(crate) fn callable_position(source: &str, needle: &str) -> (u32, u32) {
-    let at = source.rfind(needle).expect("query marker");
-    let head = &source[..at];
+    let offset = source.rfind(needle).expect("query marker");
+    let head = &source[..offset];
     (
         head.bytes().filter(|byte| *byte == b'\n').count() as u32,
         head.rsplit('\n').next().unwrap().encode_utf16().count() as u32,
@@ -130,7 +141,7 @@ fn the_complete_response_is_admitted_before_an_edit_publishes() {
             "edit",
             &json!({"file": FILE, "source": AFTER}),
             &[],
-            |result| super::prepare_response(&request, &json!(7), &result),
+            |result| prepare_response(&request, &json!(7), &result),
         );
         if bytes == RESPONSE.len() {
             assert_eq!(result.unwrap(), RESPONSE);
@@ -179,9 +190,9 @@ fn a_zero_answer_limit_refuses_before_visiting_the_result() {
     let visited = Cell::new(0);
     let id = json!(7);
     let result = Counted(&visited);
-    let refused = super::prepare_json(
+    let refused = prepare_json(
         &request,
-        &super::SuccessResponse {
+        &SuccessResponse {
             id: &id,
             ok: true,
             result: &result,
@@ -217,7 +228,7 @@ fn a_zero_answer_limit_refuses_a_borrowed_sarif_response() {
     let received_sarif = Cell::new(false);
     let result = service.call_prepared_with_request(&request, "sarif", &json!({}), &[], |answer| {
         received_sarif.set(matches!(answer, QueryAnswer::Sarif(_)));
-        super::prepare_response(&request, &json!(7), answer)
+        prepare_response(&request, &json!(7), answer)
     });
     let error = CompilerError::BudgetExceeded {
         accounting_version: 1,
@@ -302,7 +313,7 @@ fn the_banner_lists_every_query() {
         .as_array()
         .expect("queries")
         .iter()
-        .map(|q| q["name"].as_str().expect("a name"))
+        .map(|query| query["name"].as_str().expect("a name"))
         .collect();
     assert!(names.contains(&"diagnostics"), "{names:?}");
     assert!(names.contains(&"allowedEffects"), "{names:?}");
@@ -331,9 +342,12 @@ fn a_malformed_request_does_not_end_the_session() {
     let mut input = String::from("not json\n");
     input.push_str(&json!({ "id": 2, "method": "shutdown" }).to_string());
     input.push('\n');
-    let mut out = Vec::new();
-    super::run(&mut Cursor::new(input.into_bytes()), &mut out).expect("the service runs");
-    let lines: Vec<&str> = std::str::from_utf8(&out).expect("utf-8").lines().collect();
+    let mut output = Vec::new();
+    run(&mut Cursor::new(input.into_bytes()), &mut output).expect("the service runs");
+    let lines: Vec<&str> = std::str::from_utf8(&output)
+        .expect("utf-8")
+        .lines()
+        .collect();
     assert_eq!(lines.len(), 3, "banner, error, shutdown");
     assert!(lines[1].contains("bad request"), "{}", lines[1]);
 }
@@ -341,9 +355,9 @@ fn a_malformed_request_does_not_end_the_session() {
 #[test]
 fn an_oversized_request_is_drained_before_the_next_line() {
     let mut input = Cursor::new(b"12345\n{}\n".to_vec());
-    let mut out = Vec::new();
-    super::run_with_limit(&mut input, &mut out, 4).expect("the service runs");
-    let lines: Vec<Value> = std::str::from_utf8(&out)
+    let mut output = Vec::new();
+    run_with_limit(&mut input, &mut output, 4).expect("the service runs");
+    let lines: Vec<Value> = std::str::from_utf8(&output)
         .expect("utf-8")
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON response"))
@@ -380,7 +394,7 @@ fn every_position_query_answers_from_the_checker() {
         .as_array()
         .expect("symbols")
         .iter()
-        .map(|s| s["name"].as_str().expect("a name"))
+        .map(|symbol| symbol["name"].as_str().expect("a name"))
         .collect();
     assert!(names.contains(&"total"), "the local is in scope");
     assert!(names.contains(&"double"), "so is the function");
@@ -388,7 +402,7 @@ fn every_position_query_answers_from_the_checker() {
     let rows = out[8]["result"].as_array().expect("effects");
     assert!(
         rows.iter()
-            .any(|r| r["function"] == json!("main") && r["inferred"] == json!(["io"]))
+            .any(|row| row["function"] == json!("main") && row["inferred"] == json!(["io"]))
     );
     assert!(out[9]["result"]["explanation"].is_string());
 }

@@ -1,4 +1,5 @@
-use std::io::{self, BufRead};
+use std::fmt::Display;
+use std::io::{self, BufRead, Write};
 
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -31,6 +32,11 @@ pub(crate) enum DetailedLine {
     TooLong,
 }
 
+pub(crate) fn write_line<T: Display + ?Sized>(out: &mut dyn Write, payload: &T) -> io::Result<()> {
+    writeln!(out, "{payload}")?;
+    out.flush()
+}
+
 pub(crate) fn read_line_with_limit(input: &mut dyn BufRead, limit: usize) -> io::Result<Line> {
     Ok(match read_line_with_limit_and_ending(input, limit)? {
         DetailedLine::Bytes(bytes, _) => Line::Bytes(bytes),
@@ -49,19 +55,13 @@ pub(crate) fn read_line_with_limit_and_ending(
     loop {
         let available = input.fill_buf()?;
         if available.is_empty() {
-            return if too_long || bytes.len() > limit {
-                Ok(DetailedLine::TooLong)
-            } else if bytes.is_empty() {
-                Ok(DetailedLine::Eof)
-            } else {
-                Ok(DetailedLine::Bytes(bytes, LineEnding::Eof))
-            };
+            return Ok(line_at_end_of_input(bytes, too_long, limit));
         }
 
         let consumed = available
             .iter()
             .position(|byte| *byte == b'\n')
-            .map_or(available.len(), |at| at + 1);
+            .map_or(available.len(), |newline| newline + 1);
         if !too_long {
             if bytes.len().saturating_add(consumed) > buffered_limit {
                 too_long = true;
@@ -76,20 +76,34 @@ pub(crate) fn read_line_with_limit_and_ending(
         let ended = available[..consumed].ends_with(b"\n");
         input.consume(consumed);
         if ended {
-            let mut ending = LineEnding::Lf;
-            if bytes.ends_with(b"\n") {
-                bytes.pop();
-                if bytes.ends_with(b"\r") {
-                    bytes.pop();
-                    ending = LineEnding::CrLf;
-                }
-            }
-            if too_long || bytes.len() > limit {
-                return Ok(DetailedLine::TooLong);
-            }
-            return Ok(DetailedLine::Bytes(bytes, ending));
+            return Ok(line_at_newline(bytes, too_long, limit));
         }
     }
+}
+
+fn line_at_end_of_input(bytes: Vec<u8>, too_long: bool, limit: usize) -> DetailedLine {
+    if too_long || bytes.len() > limit {
+        DetailedLine::TooLong
+    } else if bytes.is_empty() {
+        DetailedLine::Eof
+    } else {
+        DetailedLine::Bytes(bytes, LineEnding::Eof)
+    }
+}
+
+fn line_at_newline(mut bytes: Vec<u8>, too_long: bool, limit: usize) -> DetailedLine {
+    let mut ending = LineEnding::Lf;
+    if bytes.ends_with(b"\n") {
+        bytes.pop();
+        if bytes.ends_with(b"\r") {
+            bytes.pop();
+            ending = LineEnding::CrLf;
+        }
+    }
+    if too_long || bytes.len() > limit {
+        return DetailedLine::TooLong;
+    }
+    DetailedLine::Bytes(bytes, ending)
 }
 
 #[cfg(test)]
