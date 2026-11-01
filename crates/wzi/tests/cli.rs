@@ -58,6 +58,22 @@ fn project(name: &str) -> PathBuf {
     root.join("app")
 }
 
+fn transition_args_at_line(line: &str) -> [&str; 11] {
+    [
+        "authority-transition",
+        "before.wzi",
+        "after.wzi",
+        "--before-line",
+        line,
+        "--before-column",
+        "8",
+        "--after-line",
+        line,
+        "--after-column",
+        "8",
+    ]
+}
+
 #[test]
 fn authority_transition_uses_one_based_declaration_coordinates_without_writing_sources() {
     let root =
@@ -67,19 +83,7 @@ fn authority_transition_uses_one_based_declaration_coordinates_without_writing_s
     let after = "pub fn answer() -> Int { 2 }\n";
     std::fs::write(root.join("before.wzi"), before).unwrap();
     std::fs::write(root.join("after.wzi"), after).unwrap();
-    let args = [
-        "authority-transition",
-        "before.wzi",
-        "after.wzi",
-        "--before-line",
-        "1",
-        "--before-column",
-        "8",
-        "--after-line",
-        "1",
-        "--after-column",
-        "8",
-    ];
+    let args = transition_args_at_line("1");
     let output = wzi(&root, &args);
     assert!(output.status.success(), "{}", combined_output(&output));
     assert!(combined_output(&output).contains("Assessment: NoChange"));
@@ -155,19 +159,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
     ] {
         std::fs::write(root.join("before.wzi"), before).unwrap();
         std::fs::write(root.join("after.wzi"), after).unwrap();
-        let args = [
-            "authority-transition",
-            "before.wzi",
-            "after.wzi",
-            "--before-line",
-            "3",
-            "--before-column",
-            "8",
-            "--after-line",
-            "3",
-            "--after-column",
-            "8",
-        ];
+        let args = transition_args_at_line("3");
         let output = wzi(&root, &args);
         assert!(output.status.success(), "{}", combined_output(&output));
         assert!(

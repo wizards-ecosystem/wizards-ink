@@ -162,6 +162,20 @@ fn on_one_mib_thread(source: &'static str, left: Option<usize>) -> (Observed, Tr
         .expect("the run stays on its host stack")
 }
 
+fn assert_nested_transitions(transitions: Transitions, vm_fallbacks: u64) {
+    for actual in [transitions.arena, transitions.counted] {
+        assert_eq!(
+            actual,
+            NativeTransitions {
+                region_starts: 2,
+                vm_fallbacks,
+                exports: 2,
+                ..NativeTransitions::default()
+            }
+        );
+    }
+}
+
 #[test]
 fn depth_refusal_at_the_exact_limit_inside_a_nested_direct_call() {
     let exact = include_str!(
@@ -270,17 +284,7 @@ fn a_trap_inside_a_nested_direct_call_matches_the_vm() {
     );
     assert_eq!(observed.stdout, "175\nclosed held\n");
     assert_eq!(observed.failure, None);
-    for actual in [transitions.arena, transitions.counted] {
-        assert_eq!(
-            actual,
-            NativeTransitions {
-                region_starts: 2,
-                vm_fallbacks: 2,
-                exports: 2,
-                ..NativeTransitions::default()
-            }
-        );
-    }
+    assert_nested_transitions(transitions, 2);
 
     let (observed, transitions) = agreed(
         include_str!(
@@ -294,17 +298,7 @@ fn a_trap_inside_a_nested_direct_call_matches_the_vm() {
         failure(&observed).starts_with("panic: Int overflow in `*`\n"),
         "{observed:?}"
     );
-    for actual in [transitions.arena, transitions.counted] {
-        assert_eq!(
-            actual,
-            NativeTransitions {
-                region_starts: 2,
-                vm_fallbacks: 1,
-                exports: 2,
-                ..NativeTransitions::default()
-            }
-        );
-    }
+    assert_nested_transitions(transitions, 1);
 }
 
 #[test]
@@ -318,17 +312,7 @@ fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
     );
     assert_eq!(observed.stdout, "60\nclosed held\n");
     assert_eq!(observed.failure, None);
-    for actual in [transitions.arena, transitions.counted] {
-        assert_eq!(
-            actual,
-            NativeTransitions {
-                region_starts: 2,
-                vm_fallbacks: 2,
-                exports: 2,
-                ..NativeTransitions::default()
-            }
-        );
-    }
+    assert_nested_transitions(transitions, 2);
 
     let (observed, transitions) = agreed(
         include_str!(
@@ -342,17 +326,7 @@ fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
         failure(&observed).starts_with("panic: division by zero\n"),
         "{observed:?}"
     );
-    for actual in [transitions.arena, transitions.counted] {
-        assert_eq!(
-            actual,
-            NativeTransitions {
-                region_starts: 2,
-                vm_fallbacks: 1,
-                exports: 2,
-                ..NativeTransitions::default()
-            }
-        );
-    }
+    assert_nested_transitions(transitions, 1);
 }
 
 #[test]

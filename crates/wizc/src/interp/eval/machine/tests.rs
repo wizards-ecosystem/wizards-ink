@@ -7,6 +7,41 @@ use crate::interp::eval::TEST_SEED;
 use crate::interp::eval::tests::{failure, load, named, profile};
 use crate::project::ModuleData;
 
+fn pattern_slot(
+    tables: &crate::check::ModuleTables,
+    ast: &ast::Module,
+    source: &str,
+    name: &str,
+) -> Option<u32> {
+    tables
+        .pattern_resolutions
+        .iter()
+        .find_map(|(pat, resolution)| {
+            let span = ast.pat(*pat).span;
+            match resolution {
+                PatRes::Binding(slot)
+                    if &source[span.start as usize..span.end as usize] == name =>
+                {
+                    Some(*slot)
+                }
+                _ => None,
+            }
+        })
+}
+
+fn marker_values(checked: &crate::check::Checked) -> impl Fn(&str) -> Value {
+    let marker = checked
+        .world
+        .structs
+        .iter()
+        .position(|info| info.name == "Marker")
+        .unwrap();
+    move |name| Value::Struct {
+        id: crate::check::types::StructId(marker as u32),
+        fields: Heap::new(vec![Value::str(name)]),
+    }
+}
+
 #[test]
 fn failed_delivery_cleans_remaining_finals_result_and_restored_caller_in_order() {
     let source = r#"
@@ -56,34 +91,10 @@ let result = transfer(&first, &values[0], &third)
                     _ => None,
                 }
             })
-            .or_else(|| {
-                tables
-                    .pattern_resolutions
-                    .iter()
-                    .find_map(|(pat, resolution)| {
-                        let span = ast.pat(*pat).span;
-                        match resolution {
-                            PatRes::Binding(slot)
-                                if &source[span.start as usize..span.end as usize] == name =>
-                            {
-                                Some(*slot)
-                            }
-                            _ => None,
-                        }
-                    })
-            })
+            .or_else(|| pattern_slot(tables, ast, source, name))
             .unwrap()
     };
-    let marker = checked
-        .world
-        .structs
-        .iter()
-        .position(|info| info.name == "Marker")
-        .unwrap();
-    let value = |name: &str| Value::Struct {
-        id: crate::check::types::StructId(marker as u32),
-        fields: Heap::new(vec![Value::str(name)]),
-    };
+    let value = marker_values(&checked);
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
     for limit in [1, 4] {
         let mut output = Vec::new();
@@ -200,33 +211,8 @@ take(&first, &values[0], Marker(name: "supplied"))
     let ast::ExprKind::Call { args, .. } = ast.expr(call).kind.clone() else {
         panic!("named fixture call")
     };
-    let slot = |name: &str| {
-        tables
-            .pattern_resolutions
-            .iter()
-            .find_map(|(pat, resolution)| {
-                let span = ast.pat(*pat).span;
-                match resolution {
-                    PatRes::Binding(slot)
-                        if &source[span.start as usize..span.end as usize] == name =>
-                    {
-                        Some(*slot)
-                    }
-                    _ => None,
-                }
-            })
-            .unwrap()
-    };
-    let marker = checked
-        .world
-        .structs
-        .iter()
-        .position(|info| info.name == "Marker")
-        .unwrap();
-    let value = |name: &str| Value::Struct {
-        id: crate::check::types::StructId(marker as u32),
-        fields: Heap::new(vec![Value::str(name)]),
-    };
+    let slot = |name: &str| pattern_slot(tables, ast, source, name).unwrap();
+    let value = marker_values(&checked);
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
     for invalidated in [false, true] {
         let mut output = Vec::new();
@@ -345,33 +331,8 @@ push(&rows[0], Marker(name: "new"))
         panic!("builtin fixture call")
     };
     let receiver = args[0].value;
-    let slot = |name: &str| {
-        tables
-            .pattern_resolutions
-            .iter()
-            .find_map(|(pat, resolution)| {
-                let span = ast.pat(*pat).span;
-                match resolution {
-                    PatRes::Binding(slot)
-                        if &source[span.start as usize..span.end as usize] == name =>
-                    {
-                        Some(*slot)
-                    }
-                    _ => None,
-                }
-            })
-            .unwrap()
-    };
-    let marker = checked
-        .world
-        .structs
-        .iter()
-        .position(|info| info.name == "Marker")
-        .unwrap();
-    let value = |name: &str| Value::Struct {
-        id: crate::check::types::StructId(marker as u32),
-        fields: Heap::new(vec![Value::str(name)]),
-    };
+    let slot = |name: &str| pattern_slot(tables, ast, source, name).unwrap();
+    let value = marker_values(&checked);
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
     let mut output = Vec::new();
     let mut stderr = Vec::new();

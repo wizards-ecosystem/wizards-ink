@@ -173,3 +173,60 @@ pub(super) fn evaluation_fixture() -> (
         outline::Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
     (modules, checked, catalog)
 }
+
+pub(super) fn assert_exact_limits(
+    exercise: &impl Fn(&dyn Budget) -> Result<(), CompilerError>,
+    usage: CompilerUsage,
+) {
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = exercise(&budget);
+        if success {
+            assert_eq!(result, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+}
+
+pub(super) fn assert_every_stop(
+    exercise: &impl Fn(&dyn Budget) -> Result<(), CompilerError>,
+    boundary: &str,
+) {
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, outcome) {
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
+                _ => panic!("{boundary} {admission}/{index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+}

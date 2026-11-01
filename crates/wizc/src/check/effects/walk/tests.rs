@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::effects::tests::limited;
 use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
@@ -11,7 +12,7 @@ use crate::check::world::{self, World};
 use crate::check::{CallRes, ModuleTables};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerControl, CompilerUsage};
 
 struct AdmissionBudget {
     control: CompilerControl,
@@ -170,18 +171,6 @@ fn expect_stop(stop: InjectedStop, operation: impl FnOnce() -> Result<(), Compil
     }
 }
 
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
 fn exact_boundary(
     work: u64,
     storage: u64,
@@ -264,6 +253,41 @@ fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {
         span: Span::new(0, 0),
     });
     id
+}
+
+fn drained_of_one_step(budget: &dyn Budget) -> Pending<'_> {
+    let mut pending = Pending::new(budget).unwrap();
+    pending
+        .push(|| Step::Expr(ExprId(0), Position::Value))
+        .unwrap();
+    let step = pending.next().unwrap();
+    budget.work(1).unwrap();
+    budget.poll().unwrap();
+    assert!(step.is_some());
+    pending
+}
+
+fn holding_a_region(budget: &dyn Budget, deterministic: bool) -> Pending<'_> {
+    let mut outer = FnEffects::new_in(budget).unwrap();
+    outer.unknown = true;
+    let mut pending = Pending::new(budget).unwrap();
+    if deterministic {
+        pending
+            .push(move || Step::Deterministic {
+                expr: ExprId(3),
+                outer,
+            })
+            .unwrap();
+    } else {
+        pending
+            .push(move || Step::Closure {
+                expr: ExprId(3),
+                position: None,
+                outer,
+            })
+            .unwrap();
+    }
+    pending
 }
 
 #[test]
@@ -509,14 +533,7 @@ fn push_admits_the_step_before_construction_and_preserves_existing_capacity() {
         InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new();
-        let mut pending = Pending::new(&budget).unwrap();
-        pending
-            .push(|| Step::Expr(ExprId(0), Position::Value))
-            .unwrap();
-        let step = pending.next().unwrap();
-        budget.work(1).unwrap();
-        budget.poll().unwrap();
-        assert!(step.is_some());
+        let mut pending = drained_of_one_step(&budget);
         let before = (pending.steps.len(), pending.capacity);
         let constructed = Cell::new(0);
         budget.arm(1, stop);
@@ -557,14 +574,7 @@ fn extend_admits_each_step_before_advancing_its_iterator() {
         InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new();
-        let mut pending = Pending::new(&budget).unwrap();
-        pending
-            .push(|| Step::Expr(ExprId(0), Position::Value))
-            .unwrap();
-        let step = pending.next().unwrap();
-        budget.work(1).unwrap();
-        budget.poll().unwrap();
-        assert!(step.is_some());
+        let mut pending = drained_of_one_step(&budget);
         let before = (pending.steps.len(), pending.capacity);
         let constructed = Cell::new(0);
         budget.arm(1, stop);
@@ -635,25 +645,7 @@ fn next_admits_one_output_wrapper_before_empty_and_populated_results() {
 
     for deterministic in [false, true] {
         let budget = AdmissionBudget::new();
-        let mut outer = FnEffects::new_in(&budget).unwrap();
-        outer.unknown = true;
-        let mut pending = Pending::new(&budget).unwrap();
-        if deterministic {
-            pending
-                .push(move || Step::Deterministic {
-                    expr: ExprId(3),
-                    outer,
-                })
-                .unwrap();
-        } else {
-            pending
-                .push(move || Step::Closure {
-                    expr: ExprId(3),
-                    position: None,
-                    outer,
-                })
-                .unwrap();
-        }
+        let mut pending = holding_a_region(&budget, deterministic);
         budget.reset();
         let output = pending.next().unwrap();
         assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
@@ -692,25 +684,7 @@ fn next_output_admission_stops_without_popping_or_cleanup_work() {
             InjectedStop::Panic,
         ] {
             let budget = AdmissionBudget::new();
-            let mut outer = FnEffects::new_in(&budget).unwrap();
-            outer.unknown = true;
-            let mut pending = Pending::new(&budget).unwrap();
-            if deterministic {
-                pending
-                    .push(move || Step::Deterministic {
-                        expr: ExprId(3),
-                        outer,
-                    })
-                    .unwrap();
-            } else {
-                pending
-                    .push(move || Step::Closure {
-                        expr: ExprId(3),
-                        position: None,
-                        outer,
-                    })
-                    .unwrap();
-            }
+            let mut pending = holding_a_region(&budget, deterministic);
             budget.arm(1, stop);
             expect_stop(stop, || pending.next().map(drop));
             assert_eq!(pending.steps.len(), 1);
@@ -755,25 +729,7 @@ fn next_output_consumption_stops_while_the_wrapper_is_intact() {
             InjectedStop::Panic,
         ] {
             let budget = PollBudget::new();
-            let mut outer = FnEffects::new_in(&budget).unwrap();
-            outer.unknown = true;
-            let mut pending = Pending::new(&budget).unwrap();
-            if deterministic {
-                pending
-                    .push(move || Step::Deterministic {
-                        expr: ExprId(3),
-                        outer,
-                    })
-                    .unwrap();
-            } else {
-                pending
-                    .push(move || Step::Closure {
-                        expr: ExprId(3),
-                        position: None,
-                        outer,
-                    })
-                    .unwrap();
-            }
+            let mut pending = holding_a_region(&budget, deterministic);
             let output = pending.next().unwrap();
             assert!(pending.steps.is_empty());
             budget.arm(1, stop);
@@ -870,14 +826,7 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
         InjectedStop::Panic,
     ] {
         let budget = PollBudget::new();
-        let mut pending = Pending::new(&budget).unwrap();
-        pending
-            .push(|| Step::Expr(ExprId(0), Position::Value))
-            .unwrap();
-        let step = pending.next().unwrap();
-        budget.work(1).unwrap();
-        budget.poll().unwrap();
-        assert!(step.is_some());
+        let mut pending = drained_of_one_step(&budget);
         let before = (pending.steps.len(), pending.capacity);
         let constructed = Cell::new(0);
         budget.arm(3, stop);
@@ -914,14 +863,7 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
         InjectedStop::Panic,
     ] {
         let budget = PollBudget::new();
-        let mut pending = Pending::new(&budget).unwrap();
-        pending
-            .push(|| Step::Expr(ExprId(0), Position::Value))
-            .unwrap();
-        let step = pending.next().unwrap();
-        budget.work(1).unwrap();
-        budget.poll().unwrap();
-        assert!(step.is_some());
+        let mut pending = drained_of_one_step(&budget);
         let before = (pending.steps.len(), pending.capacity);
         let constructed = Cell::new(0);
         budget.arm(3, stop);
@@ -964,14 +906,7 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
             InjectedStop::Panic,
         ] {
             let budget = PollBudget::new();
-            let mut pending = Pending::new(&budget).unwrap();
-            pending
-                .push(|| Step::Expr(ExprId(0), Position::Value))
-                .unwrap();
-            let step = pending.next().unwrap();
-            budget.work(1).unwrap();
-            budget.poll().unwrap();
-            assert!(step.is_some());
+            let mut pending = drained_of_one_step(&budget);
             let before = (pending.steps.len(), pending.capacity);
             budget.arm(target, stop);
             expect_stop(stop, || pending.next().map(drop));

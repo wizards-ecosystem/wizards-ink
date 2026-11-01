@@ -65,31 +65,7 @@ fn comparison_loan_owners_have_exact_and_abnormal_boundaries() {
         let budget = limited(work, storage, usage.diagnostics);
         assert_eq!(exercise(&budget).is_ok(), success);
     }
-    let admissions = AdmissionBudget::new(None);
-    exercise(&admissions).unwrap();
-    for index in 1..=admissions.seen.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((index, stop)));
-            assert_injected_stop(stop, || exercise(&budget));
-        }
-    }
-    let polls = PollBudget::new();
-    exercise(&polls).unwrap();
-    for index in 1..=polls.polls.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            budget.stop_at(index, stop);
-            assert_injected_stop(stop, || exercise(&budget));
-        }
-    }
+    assert_every_stop(&exercise, || {});
 }
 
 #[test]

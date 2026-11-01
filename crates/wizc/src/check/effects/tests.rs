@@ -2,6 +2,18 @@ mod metering;
 
 use super::*;
 
+pub(super) fn limited(work: u64, storage: u64) -> crate::compiler_control::CompilerControl {
+    crate::compiler_control::CompilerControl::new(
+        crate::compiler_control::CompilerLimits {
+            work,
+            storage,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
 fn std_effects() -> Effects {
     let mut effects = Effects::default();
     effects.declare("io");

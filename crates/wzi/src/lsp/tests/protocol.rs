@@ -8,6 +8,57 @@ use crate::lsp::protocol::ClientCapabilities;
 use crate::queries::QueryError;
 use crate::serve::test_support::PROGRAM;
 
+fn profile(work: u64, storage: u64, answer_bytes: u64) -> CompilerProfile {
+    CompilerLimits {
+        work,
+        storage,
+        answer_bytes,
+        ..CompilerLimits::V1
+    }
+    .validate()
+    .unwrap()
+}
+
+fn assert_one_under_refused<T: PartialEq + std::fmt::Debug>(
+    usage: wizc::compiler_control::CompilerUsage,
+    run: &impl Fn(&CompilerRequest, &mut crate::queries::Service) -> Result<T, QueryError>,
+) {
+    for (work, storage, answer_bytes) in [
+        (
+            usage.work - 1,
+            CompilerLimits::V1.storage,
+            CompilerLimits::V1.answer_bytes,
+        ),
+        (
+            CompilerLimits::V1.work,
+            usage.storage - 1,
+            CompilerLimits::V1.answer_bytes,
+        ),
+        (
+            CompilerLimits::V1.work,
+            CompilerLimits::V1.storage,
+            usage.answer_bytes - 1,
+        ),
+    ] {
+        let mut service = crate::queries::Service::new();
+        let request = CompilerRequest::new(profile(work, storage, answer_bytes));
+        let failure = run(&request, &mut service).expect_err("one-under request is refused");
+        assert!(matches!(
+            failure,
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(
+            run(&request, &mut service).expect_err("failure is sticky"),
+            failure
+        );
+        assert_eq!(service.sessions().count(), 0);
+        let QueryError::Compiler(error) = failure else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
+    }
+}
+
 #[test]
 fn initialize_announces_what_the_server_can_do() {
     let out = talk(&script(&[
@@ -116,7 +167,7 @@ fn initialized_publishes_the_workspace_loaded_during_initialize() {
 
 #[test]
 fn initialize_projection_has_exact_request_boundaries() {
-    use wizc::compiler_control::{CompilerLimits, CompilerUsage};
+    use wizc::compiler_control::CompilerUsage;
 
     let project = std::env::temp_dir().join(format!(
         "wzi-lsp-initialize-boundary-{}-{}",
@@ -186,16 +237,6 @@ fn initialize_projection_has_exact_request_boundaries() {
     assert!(!baseline.cancel_handle().cancel());
     assert_eq!(baseline.try_publish(), Err(CompilerError::Invalidated));
 
-    let profile = |work, storage, answer_bytes| {
-        CompilerLimits {
-            work,
-            storage,
-            answer_bytes,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap()
-    };
     let mut service = crate::queries::Service::new();
     let exact = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));
     assert_eq!(run(&exact, &mut service).unwrap(), expected);
@@ -204,40 +245,7 @@ fn initialize_projection_has_exact_request_boundaries() {
     assert!(!exact.cancel_handle().cancel());
     assert_eq!(exact.try_publish(), Err(CompilerError::Invalidated));
 
-    for (work, storage, answer_bytes) in [
-        (
-            usage.work - 1,
-            CompilerLimits::V1.storage,
-            CompilerLimits::V1.answer_bytes,
-        ),
-        (
-            CompilerLimits::V1.work,
-            usage.storage - 1,
-            CompilerLimits::V1.answer_bytes,
-        ),
-        (
-            CompilerLimits::V1.work,
-            CompilerLimits::V1.storage,
-            usage.answer_bytes - 1,
-        ),
-    ] {
-        let mut service = crate::queries::Service::new();
-        let request = CompilerRequest::new(profile(work, storage, answer_bytes));
-        let failure = run(&request, &mut service).expect_err("initialization must be refused");
-        assert!(matches!(
-            failure,
-            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
-        ));
-        assert_eq!(
-            run(&request, &mut service).expect_err("failure must be sticky"),
-            failure
-        );
-        assert_eq!(service.sessions().count(), 0);
-        let QueryError::Compiler(error) = failure else {
-            unreachable!()
-        };
-        assert_eq!(request.try_publish(), Err(error));
-    }
+    assert_one_under_refused(usage, &run);
 
     let mut service = crate::queries::Service::new();
     let cancelled = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));
@@ -254,7 +262,7 @@ fn initialize_projection_has_exact_request_boundaries() {
 
 #[test]
 fn initialize_recovers_from_root_load_errors_at_exact_boundaries() {
-    use wizc::compiler_control::{CompilerLimits, CompilerUsage};
+    use wizc::compiler_control::CompilerUsage;
 
     let project = std::env::temp_dir().join(format!(
         "wzi-lsp-initialize-load-error-{}-{}",
@@ -292,16 +300,6 @@ fn initialize_recovers_from_root_load_errors_at_exact_boundaries() {
     assert!(!baseline.cancel_handle().cancel());
     assert_eq!(baseline.try_publish(), Err(CompilerError::Invalidated));
 
-    let profile = |work, storage, answer_bytes| {
-        CompilerLimits {
-            work,
-            storage,
-            answer_bytes,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap()
-    };
     let mut service = crate::queries::Service::new();
     let exact = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));
     assert_eq!(
@@ -313,40 +311,7 @@ fn initialize_recovers_from_root_load_errors_at_exact_boundaries() {
     assert!(!exact.cancel_handle().cancel());
     assert_eq!(exact.try_publish(), Err(CompilerError::Invalidated));
 
-    for (work, storage, answer_bytes) in [
-        (
-            usage.work - 1,
-            CompilerLimits::V1.storage,
-            CompilerLimits::V1.answer_bytes,
-        ),
-        (
-            CompilerLimits::V1.work,
-            usage.storage - 1,
-            CompilerLimits::V1.answer_bytes,
-        ),
-        (
-            CompilerLimits::V1.work,
-            CompilerLimits::V1.storage,
-            usage.answer_bytes - 1,
-        ),
-    ] {
-        let mut service = crate::queries::Service::new();
-        let request = CompilerRequest::new(profile(work, storage, answer_bytes));
-        let failure = run(&request, &mut service).expect_err("one-under request is refused");
-        assert!(matches!(
-            failure,
-            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
-        ));
-        assert_eq!(
-            run(&request, &mut service).expect_err("failure is sticky"),
-            failure
-        );
-        assert_eq!(service.sessions().count(), 0);
-        let QueryError::Compiler(error) = failure else {
-            unreachable!()
-        };
-        assert_eq!(request.try_publish(), Err(error));
-    }
+    assert_one_under_refused(usage, &run);
 
     let mut service = crate::queries::Service::new();
     let cancelled = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));

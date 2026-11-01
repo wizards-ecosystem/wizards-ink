@@ -733,51 +733,8 @@ fn initial_catalog_construction_capture_and_reuse_have_exact_abnormal_boundaries
         let measured = CompilerControl::new(CompilerProfile::default());
         exercise(&measured).unwrap();
         let usage = measured.usage();
-        for (work, storage, success) in [
-            (usage.work, usage.storage, true),
-            (usage.work - 1, usage.storage, false),
-            (usage.work, usage.storage - 1, false),
-        ] {
-            let budget = CompilerControl::new(
-                CompilerLimits {
-                    work,
-                    storage,
-                    ..CompilerLimits::V1
-                }
-                .validate()
-                .unwrap(),
-            );
-            let result = exercise(&budget);
-            if success {
-                assert_eq!(result, Ok(()));
-                assert_eq!(budget.usage(), usage);
-            } else {
-                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-            }
-        }
-        let trace = Stops::new(None);
-        exercise(&trace).unwrap();
-        for (admission, index) in (1..=trace.admissions.get())
-            .map(|index| (true, index))
-            .chain((1..=trace.polls.get()).map(|index| (false, index)))
-        {
-            for kind in [
-                InjectedStop::Error,
-                InjectedStop::Cancel,
-                InjectedStop::Panic,
-            ] {
-                let budget = Stops::new(Some((admission, index, kind)));
-                let outcome =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
-                match (kind, outcome) {
-                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (InjectedStop::Panic, Err(_)) => {}
-                    _ => panic!("unexpected initial catalog owner exit {admission}/{index}"),
-                }
-                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
-            }
-        }
+        assert_exact_limits(&exercise, usage);
+        assert_every_stop(&exercise, "unexpected initial catalog owner exit");
     }
     let captured = original
         .capture_initial(&setup, &world, &coordinates)
@@ -855,28 +812,7 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
     let measured = CompilerControl::new(CompilerProfile::default());
     exercise(&measured).unwrap();
     let usage = measured.usage();
-    for (work, storage, success) in [
-        (usage.work, usage.storage, true),
-        (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
-    ] {
-        let budget = CompilerControl::new(
-            CompilerLimits {
-                work,
-                storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let result = exercise(&budget);
-        if success {
-            assert_eq!(result, Ok(()));
-            assert_eq!(budget.usage(), usage);
-        } else {
-            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-        }
-    }
+    assert_exact_limits(&exercise, usage);
     let trace = Stops::new(None);
     exercise(&trace).unwrap();
     for (admission, index) in (1..=trace.admissions.get())

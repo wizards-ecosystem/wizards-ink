@@ -1,3 +1,4 @@
+use super::limited;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -142,18 +143,6 @@ fn declare_in(
     effects
         .declare_for(&Controlled(budget), path, Some((module, public)))
         .map(|id| id.ok_or(DeclareError::Duplicate))
-}
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 fn meanings(effects: &Effects) -> Vec<Meaning> {

@@ -2,6 +2,7 @@ use super::*;
 
 use std::cell::Cell;
 
+use crate::check::effects::tests::limited;
 use crate::check::types::ModuleId;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
@@ -83,18 +84,6 @@ impl Budget for CancelAtAdmission {
         }
         Ok(())
     }
-}
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 fn exact<T: std::fmt::Debug + PartialEq>(

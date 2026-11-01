@@ -202,6 +202,37 @@ fn edit_evidence(session: &mut Session, source: &str) -> EditEvidence {
     (executions(after, before), changed(&old, &current, complete))
 }
 
+fn assert_only_independent_rechecked(
+    session: &Session,
+    fresh: &Session,
+    executions_before: (u64, u64),
+    old: &[InferenceResult],
+) {
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(session, fresh);
+    let after = session.semantic_query_counts();
+    assert_eq!(after.inference_executions - executions_before.0, 1);
+    assert_eq!(after.linearity_executions - executions_before.1, 1);
+    let current = published_results(session);
+    for result in current.iter().filter(|result| result.module == "main") {
+        let previous = old
+            .iter()
+            .find(|previous| previous.module == result.module && previous.name == result.name)
+            .unwrap();
+        let retained = result.name != "independent";
+        assert_eq!(result.identity == previous.identity, retained);
+        assert!(result.linearity_identity.is_some());
+        assert_eq!(
+            result.linearity_identity == previous.linearity_identity,
+            retained
+        );
+    }
+}
+
 fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
     for current in [session, fresh] {
         let owners = current.retained().semantic;
@@ -319,29 +350,12 @@ fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
         "{:?}",
         fresh.diagnostics().unwrap()
     );
-    assert_eq!(
-        session.checked.module_tables(),
-        fresh.checked.module_tables()
+    assert_only_independent_rechecked(
+        &session,
+        &fresh,
+        (before.inference_executions, before.linearity_executions),
+        &old,
     );
-    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    assert_summaries_match_fresh(&session, &fresh);
-    let after = session.semantic_query_counts();
-    assert_eq!(after.inference_executions - before.inference_executions, 1);
-    assert_eq!(after.linearity_executions - before.linearity_executions, 1);
-    let current = published_results(&session);
-    for result in current.iter().filter(|result| result.module == "main") {
-        let previous = old
-            .iter()
-            .find(|previous| previous.module == result.module && previous.name == result.name)
-            .unwrap();
-        let retained = result.name != "independent";
-        assert_eq!(result.identity == previous.identity, retained);
-        assert!(result.linearity_identity.is_some());
-        assert_eq!(
-            result.linearity_identity == previous.linearity_identity,
-            retained
-        );
-    }
     let ast = session.modules[0].ast();
     let tables = &session.checked.module_tables()[0];
     let slice = ast
@@ -385,29 +399,12 @@ fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
     let before = session.semantic_query_counts();
     session.edit("main.wzi", &second).unwrap();
     let fresh = fresh_session(&second);
-    assert_eq!(
-        session.checked.module_tables(),
-        fresh.checked.module_tables()
+    assert_only_independent_rechecked(
+        &session,
+        &fresh,
+        (before.inference_executions, before.linearity_executions),
+        &old,
     );
-    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    assert_summaries_match_fresh(&session, &fresh);
-    let after = session.semantic_query_counts();
-    assert_eq!(after.inference_executions - before.inference_executions, 1);
-    assert_eq!(after.linearity_executions - before.linearity_executions, 1);
-    let current = published_results(&session);
-    for result in current.iter().filter(|result| result.module == "main") {
-        let previous = old
-            .iter()
-            .find(|previous| previous.module == result.module && previous.name == result.name)
-            .unwrap();
-        let retained = result.name != "independent";
-        assert_eq!(result.identity == previous.identity, retained);
-        assert!(result.linearity_identity.is_some());
-        assert_eq!(
-            result.linearity_identity == previous.linearity_identity,
-            retained
-        );
-    }
     let tables = &session.checked.module_tables()[0];
     assert!(
         tables

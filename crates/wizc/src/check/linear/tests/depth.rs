@@ -69,14 +69,7 @@ fn deep_value_contexts_preserve_live_sibling_cleanup_on_default_stack() {
     for tables in checked.module_tables() {
         assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
     }
-    let function = FnId(
-        checked
-            .world
-            .fns
-            .iter()
-            .position(|info| info.name == "main")
-            .unwrap() as u32,
-    );
+    let function = main_function(&checked);
     let world = checked.world;
     let tables = checked.module_tables.remove(0);
     let mut ast = modules[0].ast().clone();

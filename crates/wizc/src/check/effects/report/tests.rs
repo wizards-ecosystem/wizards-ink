@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::effects::tests::limited;
 use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
@@ -143,18 +144,6 @@ impl Budget for FaultBudget {
         }
         Ok(())
     }
-}
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 fn world_with(kinds: &[Builtin]) -> World {

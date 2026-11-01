@@ -110,6 +110,28 @@ fn modern(id: u32, method: &str, mut params: Value) -> Value {
     })
 }
 
+fn publication_cancel_failure(
+    workspaces: &mut Workspaces,
+    request: &CompilerRequest,
+    arguments: &Value,
+) -> QueryError {
+    workspaces
+        .call_prepared_with_handle_source(
+            request,
+            "open",
+            arguments,
+            |bytes| {
+                *bytes = [0x5a; 16];
+                Ok(())
+            },
+            |value| {
+                assert!(request.cancel_handle().cancel());
+                replies::prepare_modern_tool_response(request, &json!(7), &value)
+            },
+        )
+        .expect_err("publication-time cancellation must refuse the open")
+}
+
 #[test]
 fn legacy_answer_bytes_include_the_envelope_and_text_twin() {
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
@@ -563,21 +585,7 @@ fn modern_workspace_open_has_exact_request_boundaries() {
     let mut cancelled = Workspaces::confined(root).unwrap();
     let capacity = cancelled.open.capacity();
     let request = CompilerRequest::new(CompilerProfile::default());
-    let failure = cancelled
-        .call_prepared_with_handle_source(
-            &request,
-            "open",
-            &arguments,
-            |bytes| {
-                *bytes = [0x5a; 16];
-                Ok(())
-            },
-            |value| {
-                assert!(request.cancel_handle().cancel());
-                replies::prepare_modern_tool_response(&request, &json!(7), &value)
-            },
-        )
-        .expect_err("publication-time cancellation must refuse the open");
+    let failure = publication_cancel_failure(&mut cancelled, &request, &arguments);
     assert!(matches!(
         failure,
         QueryError::Compiler(CompilerError::Cancelled)
@@ -686,21 +694,7 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
     let existing_handle = cancelled.open[0].handle.clone();
     let capacity = cancelled.open.capacity();
     let request = CompilerRequest::new(CompilerProfile::default());
-    let failure = cancelled
-        .call_prepared_with_handle_source(
-            &request,
-            "open",
-            &arguments,
-            |bytes| {
-                *bytes = [0x5a; 16];
-                Ok(())
-            },
-            |value| {
-                assert!(request.cancel_handle().cancel());
-                replies::prepare_modern_tool_response(&request, &json!(7), &value)
-            },
-        )
-        .expect_err("publication-time cancellation must refuse the open");
+    let failure = publication_cancel_failure(&mut cancelled, &request, &arguments);
     assert!(matches!(
         failure,
         QueryError::Compiler(CompilerError::Cancelled)

@@ -136,9 +136,8 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|module| module.unit()).collect()
 }
 
-fn both_runs(source: &str) -> (Run, Run) {
-    let modules = analyzed(source.to_string());
-    for module in &modules {
+fn assert_no_syntax_diagnostics(modules: &[ModuleData]) {
+    for module in modules {
         assert!(
             module.syntax_diagnostics().is_empty(),
             "{}: {:?}",
@@ -146,7 +145,9 @@ fn both_runs(source: &str) -> (Run, Run) {
             module.syntax_diagnostics()
         );
     }
-    let checked = project::check_modules(&modules, 0).unwrap();
+}
+
+fn assert_no_check_diagnostics(modules: &[ModuleData], checked: &wizc::check::Checked) {
     for (module, tables) in modules.iter().zip(checked.module_tables()) {
         assert!(
             tables.diagnostics.is_empty(),
@@ -155,58 +156,60 @@ fn both_runs(source: &str) -> (Run, Run) {
             tables.diagnostics
         );
     }
+}
+
+fn walk(
+    checked: &wizc::check::Checked,
+    units: &[ModuleUnit<'_>],
+    output: &mut Vec<u8>,
+) -> Result<(), String> {
+    interp::run_main(
+        checked,
+        units,
+        vec!["main.wzi".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        output,
+    )
+}
+
+fn compile_and_run(
+    checked: &wizc::check::Checked,
+    units: &[ModuleUnit<'_>],
+    output: &mut Vec<u8>,
+) -> Result<(), String> {
+    vm::run_main(
+        checked,
+        units,
+        vec!["main.wzi".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        output,
+    )
+}
+
+fn both_runs(source: &str) -> (Run, Run) {
+    let modules = analyzed(source.to_string());
+    assert_no_syntax_diagnostics(&modules);
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert_no_check_diagnostics(&modules, &checked);
     let units = units(&modules);
     let mut walked = Vec::new();
-    let walk = interp::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut walked,
-    );
+    let walk = walk(&checked, &units, &mut walked);
     let mut compiled = Vec::new();
-    let compile = vm::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut compiled,
-    );
+    let compile = compile_and_run(&checked, &units, &mut compiled);
     ((walk, walked), (compile, compiled))
 }
 
 fn exercise() {
     let modules = analyzed(chain(false));
-    for module in &modules {
-        assert!(
-            module.syntax_diagnostics().is_empty(),
-            "{}: {:?}",
-            module.name,
-            module.syntax_diagnostics()
-        );
-    }
+    assert_no_syntax_diagnostics(&modules);
     let checked = project::check_modules(&modules, 0).unwrap();
-    for (module, tables) in modules.iter().zip(checked.module_tables()) {
-        assert!(
-            tables.diagnostics.is_empty(),
-            "{}: {:?}",
-            module.name,
-            tables.diagnostics
-        );
-    }
+    assert_no_check_diagnostics(&modules, &checked);
     let units = units(&modules);
 
     let mut walked = Vec::new();
     // The runtime has no work meter; a superlinear walk of this width takes minutes.
     let started = Instant::now();
-    interp::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut walked,
-    )
-    .expect("tree-walker runs the constant chain");
+    walk(&checked, &units, &mut walked).expect("tree-walker runs the constant chain");
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(10),
@@ -215,25 +218,11 @@ fn exercise() {
     assert_eq!(walked, b"20000 true false\n");
 
     let mut compiled = Vec::new();
-    vm::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut compiled,
-    )
-    .expect("VM runs the constant chain");
+    compile_and_run(&checked, &units, &mut compiled).expect("VM runs the constant chain");
     assert_eq!(compiled, walked);
 
     let modules = analyzed(chain(true));
-    for module in &modules {
-        assert!(
-            module.syntax_diagnostics().is_empty(),
-            "{}: {:?}",
-            module.name,
-            module.syntax_diagnostics()
-        );
-    }
+    assert_no_syntax_diagnostics(&modules);
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
@@ -255,14 +244,7 @@ fn exercise_shared_failure() {
     let mut walked = Vec::new();
     // The runtime has no work meter; a superlinear walk of this width takes minutes.
     let started = Instant::now();
-    interp::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut walked,
-    )
-    .expect("lazy parents do not surface their shared failure");
+    walk(&checked, &units, &mut walked).expect("lazy parents do not surface their shared failure");
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(10),
@@ -271,14 +253,7 @@ fn exercise_shared_failure() {
     assert_eq!(walked, b"20000\n");
 
     let mut compiled = Vec::new();
-    vm::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut compiled,
-    )
-    .expect("VM keeps the same lazy result");
+    compile_and_run(&checked, &units, &mut compiled).expect("VM keeps the same lazy result");
     assert_eq!(compiled, walked);
 }
 

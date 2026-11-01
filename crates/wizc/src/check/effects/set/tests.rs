@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::check::effects::tests::limited;
 use crate::check::types::materialize::Controlled;
 use crate::compiler_control::materialize::doubles::CancelAtBudget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
@@ -26,18 +27,6 @@ impl Budget for CancelAtStorage {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
-}
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 #[test]

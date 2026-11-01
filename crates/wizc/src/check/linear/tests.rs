@@ -608,6 +608,70 @@ fn assert_injected_stop(stop: InjectedStop, run: impl FnOnce() -> Result<()>) {
     }
 }
 
+fn assert_every_stop(exercise: &impl Fn(&dyn Budget) -> Result<()>, after_stop: impl Fn()) {
+    let admissions = AdmissionBudget::new(None);
+    exercise(&admissions).unwrap();
+    for admission in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((admission, stop)));
+            assert_injected_stop(stop, || exercise(&budget));
+            after_stop();
+        }
+    }
+    let polls = PollBudget::new();
+    exercise(&polls).unwrap();
+    for poll in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(poll, stop);
+            assert_injected_stop(stop, || exercise(&budget));
+            after_stop();
+        }
+    }
+}
+
+fn retire_output(budget: &dyn Budget, output: ModuleOutput) -> Result<()> {
+    output.diagnostics.finish().finish_in(budget, Ok(()))?;
+    let work = retire::record(
+        budget,
+        [
+            &output.temps as &dyn Retirement,
+            &output.drops,
+            &output.unwind_drops,
+            &output.pre_call_drops,
+            &output.writeback_drops,
+        ],
+    )?;
+    budget.work(work)?;
+    drop((
+        output.temps,
+        output.drops,
+        output.unwind_drops,
+        output.pre_call_drops,
+        output.writeback_drops,
+    ));
+    budget.poll()
+}
+
+fn main_function(checked: &crate::check::Checked) -> FnId {
+    FnId(
+        checked
+            .world
+            .fns
+            .iter()
+            .position(|info| info.name == "main")
+            .unwrap() as u32,
+    )
+}
+
 fn merge_states<'ty>(
     budget: &dyn Budget,
     ty: &'ty Ty,
@@ -686,14 +750,7 @@ fn capture_rejection_observes_exact_limits_and_every_stop() {
     assert!(module.syntax_diagnostics().is_empty());
     let modules = crate::project::with_prelude(vec![module]).unwrap();
     let checked = crate::project::check_modules(&modules, 0).unwrap();
-    let function = FnId(
-        checked
-            .world
-            .fns
-            .iter()
-            .position(|info| info.name == "main")
-            .unwrap() as u32,
-    );
+    let function = main_function(&checked);
     let body = checked.world.fn_info(function).body;
     let before = LinearSnapshot::of(&checked.module_tables[0]);
     let exercise = |budget: &dyn Budget| {
@@ -738,33 +795,9 @@ fn capture_rejection_observes_exact_limits_and_every_stop() {
         ));
         assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
     }
-    let admissions = AdmissionBudget::new(None);
-    exercise(&admissions).unwrap();
-    for admission in 1..=admissions.seen.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((admission, stop)));
-            assert_injected_stop(stop, || exercise(&budget));
-            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
-        }
-    }
-    let polls = PollBudget::new();
-    exercise(&polls).unwrap();
-    for poll in 1..=polls.polls.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            budget.stop_at(poll, stop);
-            assert_injected_stop(stop, || exercise(&budget));
-            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
-        }
-    }
+    assert_every_stop(&exercise, || {
+        assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before)
+    });
 }
 
 #[test]

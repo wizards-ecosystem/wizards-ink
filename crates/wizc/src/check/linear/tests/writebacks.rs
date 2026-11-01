@@ -197,35 +197,10 @@ fn writeback_fact_ownership_stops_at_every_admission_and_poll() {
         let budget = limited(work, storage, usage.diagnostics);
         assert_eq!(published_writeback_fixture(&budget, true).is_ok(), success);
     }
-    let admissions = AdmissionBudget::new(None);
-    published_writeback_fixture(&admissions, true).unwrap();
-    for index in 1..=admissions.seen.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((index, stop)));
-            assert_injected_stop(stop, || {
-                published_writeback_fixture(&budget, true).map(|_| ())
-            });
-        }
-    }
-    let polls = PollBudget::new();
-    published_writeback_fixture(&polls, true).unwrap();
-    for index in 1..=polls.polls.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            budget.stop_at(index, stop);
-            assert_injected_stop(stop, || {
-                published_writeback_fixture(&budget, true).map(|_| ())
-            });
-        }
-    }
+    assert_every_stop(
+        &|budget: &dyn Budget| published_writeback_fixture(budget, true).map(|_| ()),
+        || {},
+    );
 }
 
 #[test]

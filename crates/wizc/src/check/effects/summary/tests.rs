@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::effects::tests::limited;
 use crate::compiler_control::CompilerProfile;
 
 use std::fmt::Debug;
@@ -8,18 +9,6 @@ use crate::check::effects::EffectId;
 use crate::compiler_control::materialize::doubles::AdmissionBudget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
 
 fn exact_boundary(
     work: u64,

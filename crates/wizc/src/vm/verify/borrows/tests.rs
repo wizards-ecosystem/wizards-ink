@@ -3,9 +3,10 @@ mod cells;
 mod dependencies;
 mod owners;
 
-use crate::check::types::{FnId, ModuleId};
+use crate::check::types::FnId;
 use crate::span::Span;
 use crate::vm::code::{CleanupDrop, CleanupPlan, Mode, Operand, Place, PlanKind, Writeback};
+use crate::vm::verify::tests::fixture_body;
 use crate::vm::verify::*;
 
 pub(super) const STALE: &str = "a borrowed slot retains its original live owner";
@@ -13,44 +14,7 @@ pub(super) const OWNED: &str = "an owning operation has an owned slot";
 pub(super) const ESCAPE: &str = "a returned borrow outlives its frame";
 
 pub(super) fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
-    Body {
-        failure_metadata: None,
-        name: "borrow fixture".into(),
-        module: ModuleId(0),
-        span: Span::new(0, 0),
-        site: None,
-        params: vec![
-            crate::vm::code::ParamDecl {
-                mode: crate::vm::code::ParamMode::ByValue,
-                ownership: crate::vm::code::OwnershipClass::Counted
-            };
-            params as usize
-        ],
-        captures: Vec::new(),
-        registers,
-        scalar: vec![false; registers as usize],
-        scalar_types: vec![None; registers as usize],
-        scalar_results: vec![None; code.len()],
-        result_ownership: code
-            .iter()
-            .map(|op| {
-                if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
-                    crate::vm::code::OwnershipClass::Counted
-                } else {
-                    crate::vm::code::OwnershipClass::None
-                }
-            })
-            .collect(),
-        result_scalar: None,
-
-        unwind: vec![0; code.len()],
-        reuse_capacity: 0,
-        copy_calls: Vec::new(),
-        retires_argument: false,
-        cells: Vec::new(),
-        spans: vec![Span::new(0, 0); code.len()],
-        code,
-    }
+    fixture_body("borrow fixture", registers, params, code)
 }
 
 pub(super) fn program(bodies: Vec<Body>) -> Program {

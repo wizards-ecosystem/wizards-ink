@@ -61,26 +61,7 @@ fn consuming_slice_fixture(budget: &dyn Budget) -> Result<()> {
             .collect::<Vec<_>>(),
         [1]
     );
-    output.diagnostics.finish().finish_in(budget, Ok(()))?;
-    let work = retire::record(
-        budget,
-        [
-            &output.temps as &dyn Retirement,
-            &output.drops,
-            &output.unwind_drops,
-            &output.pre_call_drops,
-            &output.writeback_drops,
-        ],
-    )?;
-    budget.work(work)?;
-    drop((
-        output.temps,
-        output.drops,
-        output.unwind_drops,
-        output.pre_call_drops,
-        output.writeback_drops,
-    ));
-    budget.poll()
+    retire_output(budget, output)
 }
 
 #[test]
@@ -153,14 +134,7 @@ fn consuming_cursor_cleanup_observes_every_stop() {
     .unwrap();
     let checked = crate::project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let function = FnId(
-        checked
-            .world
-            .fns
-            .iter()
-            .position(|info| info.name == "main")
-            .unwrap() as u32,
-    );
+    let function = main_function(&checked);
     let body = checked.world.fn_info(function).body;
     let before = LinearSnapshot::of(&checked.module_tables[0]);
     let exercise = |budget: &dyn Budget| {
@@ -201,33 +175,9 @@ fn consuming_cursor_cleanup_observes_every_stop() {
             success
         );
     }
-    let admissions = AdmissionBudget::new(None);
-    exercise(&admissions).unwrap();
-    for admission in 1..=admissions.seen.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((admission, stop)));
-            assert_injected_stop(stop, || exercise(&budget));
-            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
-        }
-    }
-    let polls = PollBudget::new();
-    exercise(&polls).unwrap();
-    for poll in 1..=polls.polls.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            budget.stop_at(poll, stop);
-            assert_injected_stop(stop, || exercise(&budget));
-            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
-        }
-    }
+    assert_every_stop(&exercise, || {
+        assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before)
+    });
 }
 
 #[test]
@@ -300,29 +250,8 @@ fn consuming_list_slice_cleanup_owners_observe_every_stop() {
             success
         );
     }
-    let admissions = AdmissionBudget::new(None);
-    consuming_slice_fixture(&admissions).unwrap();
-    for admission in 1..=admissions.seen.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((admission, stop)));
-            assert_injected_stop(stop, || consuming_slice_fixture(&budget));
-        }
-    }
-    let polls = PollBudget::new();
-    consuming_slice_fixture(&polls).unwrap();
-    for poll in 1..=polls.polls.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            budget.stop_at(poll, stop);
-            assert_injected_stop(stop, || consuming_slice_fixture(&budget));
-        }
-    }
+    assert_every_stop(
+        &|budget: &dyn Budget| consuming_slice_fixture(budget),
+        || {},
+    );
 }

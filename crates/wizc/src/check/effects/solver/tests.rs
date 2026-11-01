@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::effects::tests::limited;
 use crate::compiler_control::CompilerProfile;
 
 use std::cell::{Cell, RefCell};
@@ -112,18 +113,6 @@ fn expect_stop<T>(
         InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(operation)).is_err()),
     }
     budget.assert_stopped();
-}
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 fn exact_boundary(

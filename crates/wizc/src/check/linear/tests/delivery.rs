@@ -1,5 +1,34 @@
 use super::*;
 
+fn checked_without_errors(source: String) -> crate::check::Checked {
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let tables = &checked.module_tables()[0];
+    assert!(
+        !tables
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Error),
+        "{:?}",
+        tables.diagnostics
+    );
+    checked
+}
+
+fn call_to(checked: &crate::check::Checked, name: &str) -> ExprId {
+    checked.module_tables()[0]
+        .call_resolutions
+        .iter()
+        .find_map(|(expr, resolution)| match resolution.target {
+            CallTarget::Fn(id) if checked.world.fn_info(id).name == name => Some(*expr),
+            _ => None,
+        })
+        .unwrap()
+}
+
 fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
     let world = World::new();
     let mut ast = ast::Module::default();
@@ -80,26 +109,7 @@ fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
         output.unwind_drops.values[&ast.expr(indexed).span][0].moved,
         [vec![0]]
     );
-    output.diagnostics.finish().finish_in(budget, Ok(()))?;
-    let work = retire::record(
-        budget,
-        [
-            &output.temps as &dyn Retirement,
-            &output.drops,
-            &output.unwind_drops,
-            &output.pre_call_drops,
-            &output.writeback_drops,
-        ],
-    )?;
-    budget.work(work)?;
-    drop((
-        output.temps,
-        output.drops,
-        output.unwind_drops,
-        output.pre_call_drops,
-        output.writeback_drops,
-    ));
-    budget.poll()
+    retire_output(budget, output)
 }
 
 #[test]
@@ -198,31 +208,7 @@ fn tuple_delivery_owners_stop_at_every_admission_and_poll() {
         let budget = limited(work, storage, usage.diagnostics);
         assert_eq!(tuple_delivery_fixture(&budget).is_ok(), success);
     }
-    let admissions = AdmissionBudget::new(None);
-    tuple_delivery_fixture(&admissions).unwrap();
-    for index in 1..=admissions.seen.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((index, stop)));
-            assert_injected_stop(stop, || tuple_delivery_fixture(&budget));
-        }
-    }
-    let polls = PollBudget::new();
-    tuple_delivery_fixture(&polls).unwrap();
-    for index in 1..=polls.polls.get() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            budget.stop_at(index, stop);
-            assert_injected_stop(stop, || tuple_delivery_fixture(&budget));
-        }
-    }
+    assert_every_stop(&|budget: &dyn Budget| tuple_delivery_fixture(budget), || {});
 }
 
 #[test]
@@ -243,28 +229,9 @@ fn main() {{
 }}
 "
         );
-        let modules = crate::project::with_prelude(vec![
-            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
-        ])
-        .unwrap();
-        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let checked = checked_without_errors(source);
         let tables = &checked.module_tables()[0];
-        assert!(
-            !tables
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.severity == Severity::Error),
-            "{:?}",
-            tables.diagnostics
-        );
-        let call = tables
-            .call_resolutions
-            .iter()
-            .find_map(|(expr, resolution)| match resolution.target {
-                CallTarget::Fn(id) if checked.world.fn_info(id).name == "update" => Some(*expr),
-                _ => None,
-            })
-            .unwrap();
+        let call = call_to(&checked, "update");
         let drops = &tables.writeback_drops[&(call, 0)];
         assert_eq!(drops.len(), 2);
         let name = if destination.starts_with("holder") {
@@ -320,28 +287,9 @@ fn main() {{
 }}
 "
         );
-        let modules = crate::project::with_prelude(vec![
-            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
-        ])
-        .unwrap();
-        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let checked = checked_without_errors(source);
         let tables = &checked.module_tables()[0];
-        assert!(
-            !tables
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.severity == Severity::Error),
-            "{:?}",
-            tables.diagnostics
-        );
-        let call = tables
-            .call_resolutions
-            .iter()
-            .find_map(|(expr, resolution)| match resolution.target {
-                CallTarget::Fn(id) if checked.world.fn_info(id).name == "nested" => Some(*expr),
-                _ => None,
-            })
-            .unwrap();
+        let call = call_to(&checked, "nested");
         let before = &tables.writeback_drops[&(call, 0)];
         let after = &tables.writeback_drops[&(call, 1)];
         let builtin = tables
