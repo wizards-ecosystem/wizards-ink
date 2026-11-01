@@ -506,7 +506,7 @@ stay on the ordinary test path.
 | `wzi serve` | The query service over stdio: one JSON object per line. |
 | `wzi lsp` | The Language Server Protocol, over the same queries. |
 | `wzi mcp` | The Model Context Protocol, over the same queries. Confined to `--root` (the current directory by default): its client is a model, and a model reading a repository can be steered by what it reads, so a path outside the root is refused rather than opened. |
-| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items as data. |
+| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items and the program's diagnostics as data. |
 | `wzi repl` | Interactive session on the VM. Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). |
 

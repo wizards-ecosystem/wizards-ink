@@ -1949,6 +1949,17 @@ fn documentation_is_produced_for_a_program_with_only_warnings() {
     let output = wzi(&root, &["doc"]);
     assert!(output.status.success(), "{}", combined_output(&output));
     assert!(String::from_utf8_lossy(&output.stdout).contains("answer"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("warning"),
+        "{}",
+        combined_output(&output)
+    );
+    let output = wzi(&root, &["doc", "--json"]);
+    assert!(output.status.success(), "{}", combined_output(&output));
+    assert!(output.stderr.is_empty(), "{}", combined_output(&output));
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["diagnostics"][0]["severity"], "warning", "{answer}");
+    assert!(answer["modules"].is_array(), "{answer}");
     std::fs::write(root.join("src/main.wzi"), "fn main() { missing }\n").unwrap();
     let refused = wzi(&root, &["doc"]);
     assert!(!refused.status.success(), "{}", combined_output(&refused));

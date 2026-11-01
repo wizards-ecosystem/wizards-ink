@@ -21,6 +21,9 @@ pub(super) fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: 
         }
         return ExitCode::FAILURE;
     }
+    if !json && let Err(error) = report_diagnostics(&session, &found, Format::Human) {
+        return fail(Format::Human, error);
+    }
     let visibility = if private {
         wizc::docgen::Visibility::IncludingPrivate
     } else {
@@ -28,7 +31,11 @@ pub(super) fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: 
     };
     let page = if json {
         let modules = wizc::docgen::collect(&session, visibility);
-        let mut text = serde_json::to_string_pretty(&modules).expect("documentation serializes");
+        let mut text = serde_json::to_string_pretty(&serde_json::json!({
+            "diagnostics": found,
+            "modules": modules,
+        }))
+        .expect("documentation serializes");
         text.push('\n');
         text
     } else {
