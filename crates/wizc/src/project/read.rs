@@ -1,11 +1,13 @@
 use std::io::{self, Read};
 use std::path::Path;
 
+use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerRequest, CompilerUsage, logical_capacity_growth,
 };
 
 use super::LoadError;
+use super::loading::LoadFailureMode;
 
 const CHUNK_BYTES: usize = 4_096;
 
@@ -13,7 +15,7 @@ pub fn read_source_with_request(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<String, CompilerError> {
-    read_source(request, path, true)
+    read_source(request, path, LoadFailureMode::Stop)
 }
 
 /// Reads one source in a batch while leaving ordinary load errors recoverable.
@@ -21,7 +23,7 @@ pub fn read_source_in_batch_with_request(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<String, CompilerError> {
-    read_source(request, path, false)
+    read_source(request, path, LoadFailureMode::Recover)
 }
 
 pub(in crate::project) fn precharge_file_open_and_retirement(
@@ -30,43 +32,25 @@ pub(in crate::project) fn precharge_file_open_and_retirement(
     request.control().charge_work(2)
 }
 
-#[cfg(any(test, not(target_family = "wasm")))]
-pub(super) fn source(
-    control: &CompilerControl,
-    input: impl Read,
-    path: &Path,
-) -> Result<String, CompilerError> {
-    source_with_policy(control, input, path, true)
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub(super) fn source_in_batch(
-    control: &CompilerControl,
-    input: impl Read,
-    path: &Path,
-) -> Result<String, CompilerError> {
-    source_with_policy(control, input, path, false)
-}
-
-fn read_source(
+pub(super) fn read_source(
     request: &CompilerRequest,
     path: &Path,
-    stop_on_load_error: bool,
+    failure: LoadFailureMode,
 ) -> Result<String, CompilerError> {
     let control = request.control();
     control.poll()?;
     precharge_file_open_and_retirement(request)?;
-    let file = std::fs::File::open(path)
-        .map_err(|error| unreadable(control, path, error, stop_on_load_error))?;
+    let file =
+        std::fs::File::open(path).map_err(|error| unreadable(control, path, error, failure))?;
     control.poll()?;
-    source_with_policy(control, file, path, stop_on_load_error)
+    source(control, file, path, failure)
 }
 
-fn source_with_policy(
+pub(super) fn source(
     control: &CompilerControl,
     mut input: impl Read,
     path: &Path,
-    stop_on_load_error: bool,
+    failure: LoadFailureMode,
 ) -> Result<String, CompilerError> {
     let mut bytes = Vec::new();
     let mut capacity = 0_u64;
@@ -74,20 +58,14 @@ fn source_with_policy(
     loop {
         let remaining = control.limits().source_bytes - bytes.len() as u64;
         let requested = (remaining.min(CHUNK_BYTES as u64 - 1) + 1) as usize;
-        let count = fill(
-            control,
-            &mut input,
-            &mut chunk[..requested],
-            path,
-            stop_on_load_error,
-        )?;
+        let count = fill(control, &mut input, &mut chunk[..requested], path, failure)?;
         if count == 0 {
             break;
         }
         let length = bytes.len() as u64 + count as u64;
         control.check_source_bytes(length)?;
-        let next_capacity = logical_capacity_growth(capacity, length)
-            .ok_or_else(|| stop(control, control.budget_error()))?;
+        let next_capacity =
+            logical_capacity_growth(capacity, length).ok_or_else(|| control.overflow_error())?;
         let moved = if next_capacity > capacity {
             bytes.len() as u64
         } else {
@@ -96,17 +74,17 @@ fn source_with_policy(
         let work = moved
             .checked_add(count as u64)
             .and_then(|work| work.checked_add(u64::from(capacity == 0)))
-            .ok_or_else(|| stop(control, control.budget_error()))?;
+            .ok_or_else(|| control.overflow_error())?;
         control.charge(CompilerUsage {
             work,
             storage: next_capacity - capacity,
             ..CompilerUsage::default()
         })?;
         let requested_capacity = usize::try_from(next_capacity)
-            .map_err(|_| stop(control, CompilerError::AllocationFailed))?;
+            .map_err(|_| control.stop_error(CompilerError::AllocationFailed))?;
         bytes
             .try_reserve_exact(requested_capacity - bytes.len())
-            .map_err(|_| stop(control, CompilerError::AllocationFailed))?;
+            .map_err(|_| control.stop_error(CompilerError::AllocationFailed))?;
         capacity = next_capacity;
         bytes.extend_from_slice(&chunk[..count]);
     }
@@ -119,7 +97,7 @@ fn source_with_policy(
                 io::ErrorKind::InvalidData,
                 "stream did not contain valid UTF-8",
             ),
-            stop_on_load_error,
+            failure,
         )
     })
 }
@@ -128,18 +106,17 @@ fn unreadable(
     control: &CompilerControl,
     path: &Path,
     error: io::Error,
-    stop_on_load_error: bool,
+    failure: LoadFailureMode,
 ) -> CompilerError {
     match LoadError::unreadable_with_control(control, path, &error) {
         Ok(error) => {
             let error = CompilerError::Load(error);
-            if stop_on_load_error {
-                stop(control, error)
-            } else {
-                error
+            match failure {
+                LoadFailureMode::Stop => control.stop_error(error),
+                LoadFailureMode::Recover => error,
             }
         }
-        Err(error) => stop(control, error),
+        Err(error) => control.stop_error(error),
     }
 }
 
@@ -148,7 +125,7 @@ fn fill(
     input: &mut impl Read,
     chunk: &mut [u8],
     path: &Path,
-    stop_on_load_error: bool,
+    failure: LoadFailureMode,
 ) -> Result<usize, CompilerError> {
     let mut filled = 0;
     while filled < chunk.len() {
@@ -160,15 +137,10 @@ fn fill(
                 control.charge_work(1)?;
                 continue;
             }
-            Err(error) => return Err(unreadable(control, path, error, stop_on_load_error)),
+            Err(error) => return Err(unreadable(control, path, error, failure)),
         }
     }
     Ok(filled)
-}
-
-fn stop(control: &CompilerControl, error: CompilerError) -> CompilerError {
-    control.stop(error.clone());
-    control.stop_reason().unwrap_or(error)
 }
 
 #[cfg(test)]

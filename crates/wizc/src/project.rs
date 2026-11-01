@@ -12,8 +12,6 @@ mod paths;
 mod provenance;
 mod read;
 
-#[cfg(all(not(target_family = "wasm"), windows))]
-pub(super) use crate::compiler_control::materialize::retire_text as charge_text_retirement_walk;
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,
     with_prelude, with_prelude_with_request,

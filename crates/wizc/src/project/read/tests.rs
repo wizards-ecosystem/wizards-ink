@@ -85,7 +85,13 @@ fn raw_utf8_bytes_have_an_exact_boundary_and_one_byte_lookahead() {
         consumed: 0,
     };
     assert_eq!(
-        source(&operation, &mut input, Path::new("main.wzi")).unwrap(),
+        source(
+            &operation,
+            &mut input,
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop
+        )
+        .unwrap(),
         "// é\n"
     );
     assert_eq!(input.consumed, 6);
@@ -100,7 +106,12 @@ fn raw_utf8_bytes_have_an_exact_boundary_and_one_byte_lookahead() {
         consumed: 0,
     };
     assert_eq!(
-        source(&operation, &mut input, Path::new("main.wzi")),
+        source(
+            &operation,
+            &mut input,
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop
+        ),
         Err(CompilerError::BudgetExceeded {
             accounting_version: 1,
             limits: operation.limits(),
@@ -120,7 +131,13 @@ fn fragmented_reads_have_the_same_bill_and_result() {
             fragment,
             consumed: 0,
         };
-        let result = source(&operation, &mut input, Path::new("main.wzi")).unwrap();
+        let result = source(
+            &operation,
+            &mut input,
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop,
+        )
+        .unwrap();
         assert_eq!(input.consumed, 6);
         results.push((result, operation.usage()));
     }
@@ -137,7 +154,13 @@ fn interrupted_reads_and_buffer_retirement_have_exact_work_limits() {
         interrupted: false,
     };
     assert_eq!(
-        source(&measured, input, Path::new("main.wzi")).unwrap(),
+        source(
+            &measured,
+            input,
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop
+        )
+        .unwrap(),
         "// é\n"
     );
     let usage = measured.usage();
@@ -151,7 +174,7 @@ fn interrupted_reads_and_buffer_retirement_have_exact_work_limits() {
         interrupted: false,
     };
     assert_eq!(
-        source(&exact, input, Path::new("main.wzi")).unwrap(),
+        source(&exact, input, Path::new("main.wzi"), LoadFailureMode::Stop).unwrap(),
         "// é\n"
     );
     assert_eq!(exact.usage(), usage);
@@ -162,7 +185,13 @@ fn interrupted_reads_and_buffer_retirement_have_exact_work_limits() {
         bytes: SOURCE,
         interrupted: false,
     };
-    let error = source(&limited, input, Path::new("main.wzi")).unwrap_err();
+    let error = source(
+        &limited,
+        input,
+        Path::new("main.wzi"),
+        LoadFailureMode::Stop,
+    )
+    .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(limited.usage().work, 8);
     assert_eq!(limited.usage().storage, 6);
@@ -203,7 +232,12 @@ fn file_open_and_handle_retirement_are_admitted_before_opening() {
 fn zero_source_allowance_distinguishes_empty_input_without_copying() {
     let operation = control(0);
     assert_eq!(
-        source(&operation, &[][..], Path::new("empty.wzi")),
+        source(
+            &operation,
+            &[][..],
+            Path::new("empty.wzi"),
+            LoadFailureMode::Stop
+        ),
         Ok(String::new())
     );
     assert_eq!(operation.usage(), CompilerUsage::default());
@@ -213,7 +247,12 @@ fn zero_source_allowance_distinguishes_empty_input_without_copying() {
         consumed: 0,
     };
     assert!(matches!(
-        source(&operation, &mut input, Path::new("main.wzi")),
+        source(
+            &operation,
+            &mut input,
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop
+        ),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(input.consumed, 1);
@@ -238,7 +277,12 @@ fn existing_io_failure_is_a_load_failure_with_its_path() {
         message: "cannot read main.wzi: permission denied".into(),
     });
     assert_eq!(
-        source(&operation, Failed, Path::new("main.wzi")),
+        source(
+            &operation,
+            Failed,
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop
+        ),
         Err(expected.clone())
     );
     assert_eq!(operation.stop_reason(), Some(expected));
@@ -253,7 +297,12 @@ fn existing_io_failure_is_a_load_failure_with_its_path() {
 
     let batch = control(6);
     assert!(matches!(
-        source_with_policy(&batch, Failed, Path::new("main.wzi"), false),
+        source(
+            &batch,
+            Failed,
+            Path::new("main.wzi"),
+            LoadFailureMode::Recover
+        ),
         Err(CompilerError::Load(LoadError {
             code: "cannot-read",
             ..
@@ -261,7 +310,12 @@ fn existing_io_failure_is_a_load_failure_with_its_path() {
     ));
     assert_eq!(batch.stop_reason(), None);
     assert_eq!(
-        source(&batch, &b""[..], Path::new("main.wzi")),
+        source(
+            &batch,
+            &b""[..],
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop
+        ),
         Ok(String::new())
     );
 }
@@ -276,12 +330,23 @@ fn cancelled_input_is_not_read_and_invalid_utf8_keeps_the_load_error() {
         consumed: 0,
     };
     assert_eq!(
-        source(&operation, &mut input, Path::new("main.wzi")),
+        source(
+            &operation,
+            &mut input,
+            Path::new("main.wzi"),
+            LoadFailureMode::Stop
+        ),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(input.consumed, 0);
     let operation = control(1);
-    let error = source(&operation, &[0xff][..], Path::new("invalid.wzi")).unwrap_err();
+    let error = source(
+        &operation,
+        &[0xff][..],
+        Path::new("invalid.wzi"),
+        LoadFailureMode::Stop,
+    )
+    .unwrap_err();
     let CompilerError::Load(error) = error else {
         panic!("invalid UTF-8 is a load failure")
     };

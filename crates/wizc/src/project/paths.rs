@@ -71,13 +71,7 @@ pub(crate) fn path_extension_is_with_request(
     path: &Path,
     expected: &str,
 ) -> Result<bool, CompilerError> {
-    let budget = request.control();
-    scan_bytes(budget, path.as_os_str().len())?;
-    let Some(extension) = path.extension() else {
-        return Ok(false);
-    };
-    scan_pair(budget, extension.len(), expected.len())?;
-    Ok(extension == expected)
+    path_part_is(request, path, Path::extension, expected)
 }
 
 pub(crate) fn path_file_stem_is_with_request(
@@ -85,12 +79,7 @@ pub(crate) fn path_file_stem_is_with_request(
     path: &Path,
     expected: &str,
 ) -> Result<bool, CompilerError> {
-    let budget = request.control();
-    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
-        return Ok(false);
-    };
-    scan_pair(budget, stem.len(), expected.len())?;
-    Ok(stem == expected)
+    path_part_is(request, path, Path::file_stem, expected)
 }
 
 pub(crate) fn path_file_name_is_with_request(
@@ -98,13 +87,7 @@ pub(crate) fn path_file_name_is_with_request(
     path: &Path,
     expected: &str,
 ) -> Result<bool, CompilerError> {
-    let budget = request.control();
-    scan_bytes(budget, path.as_os_str().len())?;
-    let Some(name) = path.file_name() else {
-        return Ok(false);
-    };
-    scan_pair(budget, name.len(), expected.len())?;
-    Ok(name == expected)
+    path_part_is(request, path, Path::file_name, expected)
 }
 
 #[doc(hidden)]
@@ -112,11 +95,7 @@ pub fn copy_path_with_request(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<PathBuf, CompilerError> {
-    let capacity = charge_path_allocation(request, path.as_os_str().len())?;
-    let mut output = prepare_path(request, capacity)?;
-    output.push(path);
-    request.poll()?;
-    Ok(output)
+    new_path(request, path.as_os_str().len(), |output| output.push(path))
 }
 
 pub(crate) fn join_path_with_request(
@@ -124,18 +103,11 @@ pub(crate) fn join_path_with_request(
     base: &Path,
     path: &Path,
 ) -> Result<PathBuf, CompilerError> {
-    let bytes = base
-        .as_os_str()
-        .len()
-        .checked_add(path.as_os_str().len())
-        .and_then(|bytes| bytes.checked_add(1))
-        .ok_or_else(|| path_overflow(request))?;
-    let capacity = charge_path_allocation(request, bytes)?;
-    let mut output = prepare_path(request, capacity)?;
-    output.push(base);
-    output.push(path);
-    request.poll()?;
-    Ok(output)
+    let bytes = joined_bytes(request, base.as_os_str(), path.as_os_str())?;
+    new_path(request, bytes, |output| {
+        output.push(base);
+        output.push(path);
+    })
 }
 
 pub(crate) fn replace_file_name_with_request(
@@ -143,16 +115,47 @@ pub(crate) fn replace_file_name_with_request(
     path: &Path,
     file_name: &OsStr,
 ) -> Result<PathBuf, CompilerError> {
-    let bytes = path
-        .as_os_str()
-        .len()
-        .checked_add(file_name.len())
+    let bytes = joined_bytes(request, path.as_os_str(), file_name)?;
+    new_path(request, bytes, |output| {
+        output.push(path);
+        output.set_file_name(file_name);
+    })
+}
+
+fn path_part_is(
+    request: &CompilerRequest,
+    path: &Path,
+    part: fn(&Path) -> Option<&OsStr>,
+    expected: &str,
+) -> Result<bool, CompilerError> {
+    let budget = request.control();
+    scan_bytes(budget, path.as_os_str().len())?;
+    let Some(part) = part(path) else {
+        return Ok(false);
+    };
+    scan_pair(budget, part.len(), expected.len())?;
+    Ok(part == expected)
+}
+
+fn joined_bytes(
+    request: &CompilerRequest,
+    left: &OsStr,
+    right: &OsStr,
+) -> Result<usize, CompilerError> {
+    left.len()
+        .checked_add(right.len())
         .and_then(|bytes| bytes.checked_add(1))
-        .ok_or_else(|| path_overflow(request))?;
+        .ok_or_else(|| path_overflow(request))
+}
+
+fn new_path(
+    request: &CompilerRequest,
+    bytes: usize,
+    fill: impl FnOnce(&mut PathBuf),
+) -> Result<PathBuf, CompilerError> {
     let capacity = charge_path_allocation(request, bytes)?;
     let mut output = prepare_path(request, capacity)?;
-    output.push(path);
-    output.set_file_name(file_name);
+    fill(&mut output);
     request.poll()?;
     Ok(output)
 }

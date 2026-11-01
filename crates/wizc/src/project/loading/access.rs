@@ -93,10 +93,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
             )
         })?;
         request.control().poll()?;
-        match failure {
-            LoadFailureMode::Stop => read::source(request.control(), file, path),
-            LoadFailureMode::Recover => read::source_in_batch(request.control(), file, path),
-        }
+        read::source(request.control(), file, path, failure)
     }
 }
 
@@ -146,10 +143,7 @@ impl SourceAccess for AmbientSourceAccess {
         path: &Path,
         failure: LoadFailureMode,
     ) -> Result<String, CompilerError> {
-        match failure {
-            LoadFailureMode::Stop => read::read_source_with_request(request, path),
-            LoadFailureMode::Recover => read::read_source_in_batch_with_request(request, path),
-        }
+        read::read_source(request, path, failure)
     }
 }
 

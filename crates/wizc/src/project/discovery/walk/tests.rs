@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::api::RetireWithRequest;
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
+use crate::project::discover_format_sources_with_request;
 
 static FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -176,20 +177,16 @@ fn discovery_has_exact_limits_and_prepays_cancelled_candidates() {
     }
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
-    let mut candidates = Vec::new();
-    let mut capacity = 0;
-    let mut key_bytes = 0;
-    push_candidate(
-        &cancelled,
-        &mut candidates,
-        &mut capacity,
-        &mut key_bytes,
-        super::super::copy_path_with_request(&cancelled, &path).unwrap(),
-        true,
-    )
-    .unwrap();
+    let mut candidates = Candidates::default();
+    candidates
+        .push(
+            &cancelled,
+            copy_path_with_request(&cancelled, &path).unwrap(),
+            true,
+        )
+        .unwrap();
     assert!(cancelled.cancel_handle().cancel());
-    let error = materialize_candidates(&cancelled, candidates).unwrap_err();
+    let error = materialize_candidates(&cancelled, candidates.values).unwrap_err();
     assert_eq!(error, CompilerError::Cancelled);
     assert_eq!(cancelled.poll(), Err(CompilerError::Cancelled));
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
