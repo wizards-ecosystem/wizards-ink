@@ -71,14 +71,18 @@ impl<'budget> Walk<'budget> {
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let scrut_ty = walk.take()?;
-            let resolved = checker.resolve(&scrut_ty)?;
+            let settled_by_arms = checker.copy_ty(&scrut_ty)?;
             let finished_arms = materialize::copy_arms(checker.budget, &arms)?;
             walk.next(move |checker, walk| {
                 if finished_arms.is_empty() {
                     walk.take()?;
                     checker.error("empty-match", span, "match needs at least one arm")?;
                     walk.result(materialize::error_type(walk.budget)?)?;
-                } else if !matches!(resolved, Ty::Error | Ty::Never) {
+                    return Ok(());
+                }
+                let open = matches!(checker.shallow(&settled_by_arms)?, Ty::Var(_));
+                let resolved = checker.resolve(&settled_by_arms)?;
+                if open || !matches!(resolved, Ty::Error | Ty::Never) {
                     let diagnostics = exhaust::check_match(
                         checker.budget,
                         checker.world,

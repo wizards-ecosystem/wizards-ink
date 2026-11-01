@@ -1108,6 +1108,23 @@ fn stored_callables_have_only_their_structural_interface() {
 }
 
 #[test]
+fn exhaustiveness_uses_what_the_arms_settled() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/exhaustiveness_uses_what_the_arms_settled-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/exhaustiveness_uses_what_the_arms_settled-02.wzi"
+        ),
+    ] {
+        assert_eq!(checked_codes(source), ["non-exhaustive"]);
+    }
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/exhaustiveness_uses_what_the_arms_settled-03.wzi"
+    ));
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),

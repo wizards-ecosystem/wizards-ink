@@ -1,0 +1,9 @@
+fn main() {
+    let o = None
+    let r = match o {
+        Some(true) => 1
+        Some(false) => 2
+        None => 3
+    }
+    let _ = r
+}

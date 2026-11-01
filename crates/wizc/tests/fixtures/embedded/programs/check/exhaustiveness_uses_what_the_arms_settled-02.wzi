@@ -1,0 +1,9 @@
+fn main() {
+    let f =
+        fn(n) {
+            match n {
+                m if m == m => 1
+            }
+        }
+    let _ = f(1)
+}

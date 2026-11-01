@@ -1,0 +1,9 @@
+fn main() {
+    let f =
+        fn(n) {
+            match n {
+                0 => "zero"
+            }
+        }
+    let _ = f(1)
+}
