@@ -219,14 +219,17 @@ scope may not pass one channel identity into two of its parameter paths
 A loop body is checked until the channels each binding can hold stop growing, so a binding
 reassigned in one turn counts in the next; a loop that has not settled after eight turns
 treats what still grows as an unknown channel (`deterministic-channel-unknown`).
-Recursion is bounded the same way. A recursive call with no new arguments, type arguments,
-task or loop yields what the walk in progress has found, and that function is walked again
-until this stops growing; what still grows after eight turns is an unknown channel. A call
-with new arguments is walked, up to eight repeated functions on one call path. Past that,
-and for every later such call in the scope, it is an unknown channel, so a helper that
-passes a freshly allocated channel down its own recursion is refused. An equal call that
-already finished reuses that walk when it spawned nothing and returned no allocation of its
-own, and more than 16,384 walks in one scope make further calls unknown channels. A spawn
+Recursion is bounded the same way. A recursive call from the same spawn site and loop, with
+no new arguments or type arguments, yields what the walk in progress has found, and that
+function is walked again until this stops growing; what still grows after eight turns is an
+unknown channel. A call with new arguments is walked, up to eight repeated functions on one
+call path. Past that it is an unknown channel, and from then on in the scope so is any
+recursive call with new arguments, so a helper that passes a freshly allocated channel down
+its own recursion is refused. A call by the same task with equal arguments reuses a walk
+that already finished, if that walk spawned nothing, was passed no closure, and yields no
+channel allocated in it or in a recursive walk it depends on. More than 16,384 walks of
+functions and closures in one scope or function scan make further calls unknown channels,
+and an unknown channel from a function scan can enter a later scope. A spawn
 under a recursive call is one task per call: it conflicts with itself on a channel not
 allocated under that call, and inside a loop the channel must also be fresh for the loop.
 A channel a deeper level returned counts as allocated under the call. Its tasks retire with
