@@ -1,0 +1,57 @@
+resource Token {
+    name: String
+}
+
+resource Blocker {
+    dead: Channel<Int>
+}
+
+resource Opener {
+    name: String
+}
+
+fn close(t: Token) uses io {
+    match t {
+        Token(name: n) => print("closed {n}")
+    }
+}
+
+fn close(b: Blocker) {
+    match b {
+        Blocker(dead: dead) => {
+            let _ = dead.receive()
+        }
+    }
+}
+
+fn close(o: Opener) uses io {
+    match o {
+        Opener(name: _) => {
+            let dead: Channel<Int> = channel(0)
+            let ready: Channel<Int> = channel(2)
+            scope {
+                let _a = spawn stuck(ready, dead)
+                let _b = spawn released(ready)
+                let _ = ready.receive()
+                let _ = ready.receive()
+                panic("x")
+            }
+        }
+    }
+}
+
+fn released(ready: Channel<Int>) -> Token {
+    ready.send(1)
+    Token(name: "released")
+}
+
+fn stuck(ready: Channel<Int>, dead: Channel<Int>) {
+    let held = Blocker(dead: dead)
+    ready.send(1)
+    let _ = dead.receive()
+}
+
+fn main() uses io {
+    let o = Opener(name: "o")
+    panic("root")
+}

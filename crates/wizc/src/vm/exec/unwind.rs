@@ -859,6 +859,7 @@ impl Vm<'_> {
             .as_ref()
             .map(|_| ObservedFailure::of(&failure));
         self.suppress_above(failure, target_depth);
+        self.cancel_open_children(self.current);
         let mut cursor = self.entry_unwind_cursor(site);
         self.adopt_frame_cleanup(&mut cursor, target_depth);
         let unwind = self.unwind.as_mut().expect("active unwind");

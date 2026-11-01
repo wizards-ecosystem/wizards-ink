@@ -2125,20 +2125,9 @@ fn a_failing_close_under_an_unwind_keeps_its_sibling_closes() {
     ));
     assert_eq!(
         out,
-        "closing pair
-closing third
-closing second
-closed first
-closed guard
-"
+        "closing pair\nclosing third\nclosing second\nclosed first\nclosed guard\n"
     );
-    assert!(
-        panic.starts_with(
-            "panic: primary
-"
-        ),
-        "{panic}"
-    );
+    assert!(panic.starts_with("panic: primary\n"), "{panic}");
     for name in ["third", "second"] {
         assert!(
             panic.contains(&format!("suppressed panic: close failed {name}")),
@@ -2148,20 +2137,8 @@ closed guard
     let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/a_failing_close_under_an_unwind_keeps_its_sibling_closes-02.wzi"
     ));
-    assert_eq!(
-        out,
-        "closing held
-closed kept held
-closed guard
-"
-    );
-    assert!(
-        panic.starts_with(
-            "panic: primary
-"
-        ),
-        "{panic}"
-    );
+    assert_eq!(out, "closing held\nclosed kept held\nclosed guard\n");
+    assert!(panic.starts_with("panic: primary\n"), "{panic}");
     assert!(
         panic.contains("suppressed panic: close failed held"),
         "{panic}"
@@ -2942,8 +2919,16 @@ fn a_scope_retires_its_children_before_older_owners() {
                 "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-27.wzi"
             ),
             wizc::execution::ExecutionProfile::default(),
-            "sending\nclosed released\n",
-            "panic: root\n  --> main.wzi:54:5\n  in main at main.wzi:50:1\nsuppressed panic: x\n  --> main.wzi:35:17\nsuppressed panic: every task is blocked: the program cannot make progress\n  --> main.wzi:35:17\n",
+            "sending\n",
+            "panic: root\n  --> main.wzi:54:5\n  in main at main.wzi:50:1\nsuppressed panic: x\n  --> main.wzi:35:17\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-28.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "closed released\n",
+            "panic: root\n  --> main.wzi:56:5\n  in main at main.wzi:54:1\nsuppressed panic: x\n  --> main.wzi:37:17\nsuppressed panic: every task is blocked: the program cannot make progress\n  --> main.wzi:37:17\n",
         ),
     ] {
         for (backend, launched) in vm_and_native(backends::launch_everywhere_with(source, profile))

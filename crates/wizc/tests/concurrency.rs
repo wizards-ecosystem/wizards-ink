@@ -354,6 +354,19 @@ fn payload_operations_are_called_not_passed() {
 }
 
 #[test]
+fn a_failing_close_under_an_unwind_cancels_the_children_of_its_scope() {
+    let (_, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_failing_close_under_an_unwind_cancels_the_children_of_its_scope-01.wzi"
+    ));
+    assert!(panic.starts_with("panic: primary\n"), "{panic}");
+    assert!(
+        panic.contains("suppressed panic: close failed held"),
+        "{panic}"
+    );
+    assert!(!panic.contains("every task is blocked"), "{panic}");
+}
+
+#[test]
 fn a_rendezvous_send_waits_for_a_receiver() {
     let out = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_rendezvous_send_waits_for_a_receiver-01.wzi"
