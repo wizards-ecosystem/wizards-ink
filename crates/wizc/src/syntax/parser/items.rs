@@ -21,10 +21,12 @@ impl Parser<'_, '_, '_> {
             let before = self.position;
             self.item()?;
             if !self.at(T::Newline)? && !self.at_eof()? {
-                self.error_here(
-                    "expected",
-                    format_args!("expected a newline after this item"),
-                )?;
+                if !self.at_rejected()? {
+                    self.error_here(
+                        "expected",
+                        format_args!("expected a newline after this item"),
+                    )?;
+                }
                 self.sync_to_newline()?;
             }
             if self.position == before {
@@ -93,6 +95,8 @@ impl Parser<'_, '_, '_> {
                 }
                 self.close(mark, ErrorTree)?;
             }
+            // The string this marker closes was already refused where it opened.
+            T::HoleRejected | T::StringRejected => self.sync_to_newline()?,
             _ => {
                 self.error_here(
                     "expected-item",

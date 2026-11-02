@@ -816,3 +816,21 @@ fn only_an_item_header_wraps_before_its_brace() {
         );
     }
 }
+
+#[test]
+fn a_string_left_open_at_the_end_is_refused_once() {
+    for source in [
+        include_str!(
+            "../../../tests/fixtures/embedded/syntax-errors/strings/a_string_left_open_at_the_end_is_refused_once-01.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/syntax-errors/strings/a_string_left_open_at_the_end_is_refused_once-02.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/syntax-errors/strings/a_string_left_open_at_the_end_is_refused_once-03.wzi"
+        ),
+    ] {
+        let lexed = lex(source);
+        assert_eq!(parse(source, &lexed).diagnostics.len(), 1, "{source:?}");
+    }
+}
