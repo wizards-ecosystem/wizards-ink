@@ -15,7 +15,7 @@ retains its edit, completion and rename misses. No measurement declares
 held; a declaration does, and the release delegate
 [ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
 names declared it held at `80cf76c` on the candidate record below
-([declaration](../../docs/research/milestone-declarations-2026-10-29.md)).
+([declaration](../../docs/declarations/m1.md)).
 
 ## Candidate 80cf76c on the laptop reference machine
 
@@ -109,7 +109,7 @@ on the laptop.
 
 The cold-open ratio, 6.957065999 s over 4.691174300 s, is 1.48301; 5 s times that ratio is
 7.4151 s, published as 7.41 s. The laptop record is
-[gate-2026-10-29-0476ae39.json](gate-2026-10-29-0476ae39.json) (SHA-256
+[gate-2026-10-29-0476ae39.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-10-29-0476ae39.json) (SHA-256
 `2710a88c15b3b4f89f162aa354bd35eb51bf62f124f72140300ed83ca0570193`); the desktop record is
 the one of 2026-10-10 below. An earlier laptop sample of `0476ae39`, started at 11:49:23 UTC
 the moment the candidate's run ended and without a settle interval, opened in 7.301 s; it
@@ -182,10 +182,10 @@ nearest-rank p50 is 0.4185284s; p95 and p99 both select the observed maximum,
 record separates submission backpressure, queue, service and response intervals; the
 session owner serves compiler requests serially.
 
-The retained Tier A matrix is [gate-2026-10-10.json](gate-2026-10-10.json) (SHA-256
+The retained Tier A matrix is [gate-2026-10-10.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-10-10.json) (SHA-256
 `79a3a57a226031d40473473b4599e0fb1065671129c5794df7c4e03128409371`), and its
 qualification disposition, which states the host conditions, is
-[gate-2026-10-10-disposition.json](gate-2026-10-10-disposition.json) (SHA-256
+[gate-2026-10-10-disposition.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-10-10-disposition.json) (SHA-256
 `98ef680484a236bd90a937f4d89aad366669eec4b27ae6b49181e3d895cbcbdb`).
 The production release binary SHA-256 is
 `55260107136956d05cbf610e00f4b0ba106a910136913c3002ff94a5afaf4609`.
@@ -271,20 +271,20 @@ Two records were kept because the first run changed the compiler.
 
 ### The first run refused two of the three sizes
 
-[gate-2026-09-06-before.json](gate-2026-09-06-before.json), commit `32557e8` with the
+[gate-2026-09-06-before.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-09-06-before.json), commit `32557e8` with the
 benchmark uncommitted: the declared compiler limits of that commit (2^28 work, 1 GiB of
 cumulative logical storage) admitted the 10K-line project and refused the 100K-line and
 1M-line projects during the cold open with `compiler-budget-exceeded`, after 3.2 s and
 4.4 s. A probe found the storage ceiling tripping at about 64 modules, roughly 80K
 lines, and found the function-body phase growing superlinearly: 6.6 MB of logical
 storage per module at 16 modules, 10.9 MB at 48. The cause and its repair are in the
-[compiler-limits record](../../docs/research/compiler-budgets-2026-09-06.md); in short,
+[compiler-limits record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md); in short,
 solved trait tables were keyed by the asking module and re-solved over the whole world
 for every module that owned no opaque type.
 
 ### The second run, after the repair and recalibration
 
-[gate-2026-09-06.json](gate-2026-09-06.json), the same commit with the trait-table
+[gate-2026-09-06.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-09-06.json), the same commit with the trait-table
 repair and the recalibrated limits (2^32 work, 32 GiB of logical storage) uncommitted.
 All three sizes open and answer every operation. Times in milliseconds unless marked.
 
@@ -342,7 +342,7 @@ not the final quiet-host result. The new harness also uses published-default req
 for all operations where the old convenience wrappers sometimes used internal
 unbounded requests, so these observations do not isolate a regression since September.
 
-The [dated pre-checker baseline](gate-2026-10-07.json) retains all three regular sizes,
+The [dated pre-checker baseline](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-10-07.json) retains all three regular sizes,
 their source and binary hashes, raw edit samples and successful concurrent responses.
 This baseline checks cardinality and counts per client; the subsequent harness also
 records repeat ordinals and rejects a duplicated response replacing a missing pair.

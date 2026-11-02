@@ -14,7 +14,7 @@ qualification; all three gates below remain unchanged.
 
 The first public launch follows Gate 2. Gate 2 follows Gate 1, the Foundation and
 Bootstrap Baseline, and the v0.4 self-hosting fixed point: the staged-stability decision
-D18 in the [retired planning record](../research/archive/godfile-2026-09-03.md) and
+D18 in the [retired planning record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) and
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). The version label is
 secondary. Launch only when a person on a clean supported machine can:
 
@@ -51,7 +51,7 @@ one immutable commit. Nothing about Gate 1 is a public action.
 ### Law and surface
 
 D01 to D18 are the eighteen owner decisions of the retired planning record. The
-[reconciliation record](../research/godfile-reconciliation-2026-09-04.md) maps each decision
+[reconciliation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/godfile-reconciliation-2026-09-04.md) maps each decision
 to its current ADR or reaffirmation, which is the evidence for the first box.
 
 - [x] Every decision D01 to D18 is represented by a current ADR or an explicit
@@ -69,15 +69,15 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
 - [x] No 256 MiB stack wrapper remains.
 - [x] Speculative inference has one auditable transaction invariant.
 - [x] Fuzzing and resource-exhaustion gates are green: G-024 and G-025 are held
-  ([declaration](../research/milestone-declarations-2026-10-29.md)).
+  ([declaration](../declarations/m1.md)).
 - [x] Unsafe runtime paths pass the expanded evidence matrix: G-026 is held
-  ([declaration](../research/milestone-declarations-2026-10-29.md)).
+  ([declaration](../declarations/m1.md)).
 - [ ] Compiler service scale meets the Tier B thresholds at 1M lines published in
   [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds); Tier A at
   100K lines is G-028's own acceptance.
 - [x] Independent semantic-preservation checks cover every active lowering boundary
   under the pass contracts G-023 names: G-023 is held
-  ([declaration](../research/milestone-declarations-2026-10-29.md)).
+  ([declaration](../declarations/m1.md)).
 
 ### Authority packages and interop
 
@@ -223,7 +223,7 @@ moves alone. Flipping visibility is therefore one change, not a setting:
   of their prompts, transcripts, project snapshots, and graders. Evidence branches share
   the repository's visibility.
 - [ ] The repository description, topics, and homepage are set in the same session
-  ([outlets.md](outlets.md)).
+  (outlets.md).
 
 ### Package and authority path
 
@@ -308,7 +308,7 @@ At 1.0:
 ## Strongly preferred before Beat 1
 
 Beat 1 is the first public announcement, made at Gate 2
-([news beats](news-beats.md#beat-1-public-introduction)). These items improve conversion and trust but may ship shortly after launch if the absence is
+(news beats). These items improve conversion and trust but may ship shortly after launch if the absence is
 prominent and the core path is still excellent:
 
 - [ ] Native artifacts are exercised on Linux, macOS, and Windows rather than merely
@@ -320,7 +320,7 @@ prominent and the core path is still excellent:
 - [ ] The Beat 1 agent-enablement set exists at the candidate SHA: `llms.txt` linked
   from the README and docs, Markdown routes for docs pages, an `AGENTS.md` in the
   `wzi new` template, and the regenerated agent primer
-  ([adoption](adoption.md#agent-facing-adoption)).
+  (adoption).
 - [ ] Two external technical readers complete installation and the authority demo
   without maintainer intervention, and their friction results are fixed or documented.
 - [ ] Editor installation is one command or one marketplace action on the supported
@@ -382,8 +382,8 @@ commit, the owner of the milestone must review:
 
 1. the relevant readiness boxes;
 2. the matching row in [claims.md](claims.md);
-3. the corresponding plan in [news-beats.md](news-beats.md); and
-4. any route in [outlets.md](outlets.md) whose evidence has aged past 30 days.
+3. the corresponding plan in news-beats.md; and
+4. any route in outlets.md whose evidence has aged past 30 days.
 
 Before Beat 1, the public-docs owner refreshes all HEAD-sensitive statements after the
 final engineering batch. Before any later beat, the release owner records a new

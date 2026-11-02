@@ -87,7 +87,7 @@ and storage, exact callee `inout` writebacks, and initialized `inout` parameters
 return. Builtin modes must agree with the checker's canonical signatures. Before a
 REPL candidate is published, its retained closure-site declarations must agree with
 the last successful program. These declaration checks are `implemented` and `tested`
-in [the WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-07-ownership-declarations-migration-step-2).
+in [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-07-ownership-declarations-migration-step-2).
 
 Explicit operands distinguish copying, borrowing and moving a selected place. The
 independently authored ownership validator derives live owners, moved paths, index
@@ -95,7 +95,7 @@ vacancies and call-delivery state from those operations before and after ownersh
 optimization. This analysis is `implemented`; reviewed source controls are `tested`,
 and the focused validator family passes 145 tests, including 53 independent ownership
 controls. The corrected original corpus, codec, runtime-counter and compiler-cost results are
-`tested` in [the final semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
+`tested` in [the final semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
 Pointwise ownership classes remain trusted typed facts. Cleanup order remains the
 checker's reverse lexical order, tested by ordered runtime traces; the validator
 compares sets and moved paths, not order.
@@ -106,18 +106,18 @@ concrete function with the requirement's parameter modes and ownership classes i
 generic caller's context. Those classes remain trusted typed facts; the validator checks
 actual transfers against them without downgrading caller ownership. Ordinary direct
 function calls retain their existing compatibility rule. This declaration is `implemented`
-with [focused tests](../research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls);
+with [focused tests](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls);
 the coupled stage-5 corpus, runtime and measured declaration costs are `tested`
-in [the final semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
+in [the final semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
 
 An instruction inserted by the ownership pass must carry the cleanup plan for the
 continuation it enters. In particular, an inserted `Release` after a successful call
 must include restored `inout` destinations and any published linear result. This is
 `specified` by [ADR-0152](../decisions/0152-inserted-instructions-use-continuation-ownership.md)
 and `implemented` in release insertion, with `tested` runtime controls in
-[the WIR-M record](../research/wirm-plans-2026-09-22.md). Its independent validator
+[the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md). Its independent validator
 is adopted for migration step 5 with the corrected coupled controls and
-[measured-cost evidence](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs), `tested`.
+[measured-cost evidence](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs), `tested`.
 
 ### Backends and what each level keeps
 
@@ -147,7 +147,7 @@ program, so the comparison covers everything both backends implement and skips n
 silently.
 Both backends keep guest call frames as data. The tree walker drives the typed AST with
 its own explicit continuation machine; it does not borrow the VM's bytecode or native
-stack. The [G-027 implementation](../research/guest-depth-runtime-2026-09-05.md)
+stack. The [G-027 implementation](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md)
 implements the declared per-task budget and the typed resource-limit outcome (FD-08 in
 [interactions.md](interactions.md)) of
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md);
@@ -196,14 +196,14 @@ declared limit
 continuation controls, independent transition reference and portable countdown retain
 separate evidence scopes in the runtime record; the direct path's controls are `tested` in
 `crates/wizc/tests/native_direct_calls.rs`
-([native cost record](../research/native-cost-2026-09-27.md)).
+([native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md)).
 Larger host stacks or silently routing every call through VM do not implement this contract.
 
-Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
+Backend specifics decided by the research pass ([research/runtime.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md)):
 
 **The VM is register-based.** It follows the wasmi and Lua 5 design; the VM Showdown study
 reports about 46% fewer executed instructions than stack designs (`cited` in
-[research/runtime.md](../research/runtime.md), not reproduced here). Frames are
+[research/runtime.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md), not reproduced here). Frames are
 function-local register windows on a contiguous per-task value stack. Opcodes are
 **specialized by static type at compile time** (`AddInt`), with no inline caches and no
 NaN-boxing, which serve dynamic languages. Dispatch is a structured loop over a `match`;
@@ -273,7 +273,7 @@ worlds mirroring the capability manifest.
 The CLI, editors, CI, static analyzers, and agents share one incremental query database
 that the compiler owns
 ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md);
-[research/syntax-tooling.md](../research/syntax-tooling.md)):
+[research/syntax-tooling.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/syntax-tooling.md)):
 
 - The incremental queries are not a crate: each source, module and program version is a
   record in a generational arena with fixed cells for its lex, parse, lower, analyze and
@@ -287,7 +287,7 @@ that the compiler owns
 - Query order: those cells run lex, parse, lower, analyze, check, and
   `Session::query_counts` counts each. Inside a check, a definition's body result depends
   on the outlines of what it reads, signatures without bodies, the Kentucky Mule split
-  (`cited` in [research/syntax-tooling.md](../research/syntax-tooling.md));
+  (`cited` in [research/syntax-tooling.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/syntax-tooling.md));
   [the checker boundary](#the-checker-boundary-and-its-decomposition) gives the reuse rules.
   Running a program is not a query: it is the [fallible transition](#execution-is-a-fallible-transition)
   below.
@@ -309,16 +309,16 @@ Metered assembly rebinds its expression, pattern, type and declaration identitie
 source spans and every semantic table field into the current program. The checked
 program and its retained results publish together through the existing session
 transaction. This is `implemented` and `tested` in
-[the spine record](../research/compiler-owned-spine-2026-10-02.md#g-028-stage-2-consumed-inference-reuse-2026-10-07).
+[the spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md#g-028-stage-2-consumed-inference-reuse-2026-10-07).
 Per-definition linearity and cleanup results also reuse their actual immutable owners
 when inference and consumed bindings remain valid. Their temporary layouts, cleanup
 plans and diagnostics are rebound into the current program; this is `implemented`
-and `tested` in the [linearity record](../research/compiler-owned-spine-2026-10-02.md#2026-10-07-consumed-per-definition-linearity-results).
+and `tested` in the [linearity record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md#2026-10-07-consumed-per-definition-linearity-results).
 Effects, reachability, determinism and channel-shape analyses retain immutable
 results with validated semantic dependencies. Dirty recursive summary components
 are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
-the [spine record](../research/compiler-owned-spine-2026-10-02.md). The
+the [spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md). The
 [current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
 meets Tier A on the desktop, and the laptop reference machine meets it at `80cf76c` ([candidate record](../../benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)); current Tier B qualification remains due.
 [STATUS.md](../../STATUS.md) states the invalidation limit and
@@ -361,7 +361,7 @@ request-local coordinate mappings stay private. Namespace dependencies similarly
 the actual live immutable World allocation to avoid reconstructing unchanged lookups.
 Unbound, mismatched or expired anchors reconstruct them, and the full per-definition
 version comparison remains in place. These paths are `implemented` and `tested` in
-the [spine record](../research/compiler-owned-spine-2026-10-02.md).
+the [spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md).
 
 Initial declaration keys, version handles, lookup buckets and constant types share an
 immutable catalogue only when the live World, exact coordinate allocation and complete
@@ -369,7 +369,7 @@ initial type vector match. Each request keeps its evaluated replacements and map
 cache private; replacements leave the retained initial versions intact. Admission and
 full payload retirement apply even when the catalogue is shared. These paths and their
 failure, cancellation and panic controls are `tested` in the
-[initial catalogue record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-immutable-initial-catalog-facts).
+[initial catalogue record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md#2026-10-09-immutable-initial-catalog-facts).
 
 Per-body projections record weak World and coordinate identities. When both allocations
 are live and exactly match, they borrow the current request's identity bindings for that
@@ -378,7 +378,7 @@ requests reconstruct the complete owned mapping, and public tables remain indepe
 owned. Borrowed carriers retire their bounded record; the request still retires its
 bindings payload at the existing owner boundary. These paths and their budget refusal,
 cancellation and panic controls are `tested` in the
-[projection record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-request-scoped-projection-bindings).
+[projection record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md#2026-10-09-request-scoped-projection-bindings).
 
 Each immutable stored inference, linearity, effect, reach and determinism result captures
 its complete normal-retirement bill during preparation. One producer mechanism admits the
@@ -389,17 +389,17 @@ Normal retirement still charges the complete payload for every owned occurrence,
 including shared and nested diagnostic handles. This changes neither reuse validation nor
 public table ownership. The five producers, inspection, observation and actual retirement
 boundaries are `tested` in the
-[inference](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
-and [phase](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
+[inference](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
+and [phase](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
 records. The retention soak and the nightly compiler-memory job qualify them at `80cf76c`
-([declaration](../research/milestone-declarations-2026-10-29.md)).
+([declaration](../declarations/m1.md)).
 
 The controlled retention query snapshots active and spare handles, releases state locks,
 then counts semantic owners reachable from those immutable archives. It counts owned
 occurrences rather than unique allocations, including nested determinism bodies and weak
 allocation identities. Each increment charges work, polls cancellation and checks
 arithmetic; refused or panicking observations preserve the published roots. The
-[owner observation controls](../research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations)
+[owner observation controls](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations)
 are `tested`; their ordinary plateau does not qualify the earlier soak for these new
 owners or replace process resident-memory measurements.
 
@@ -486,7 +486,7 @@ Query names are camelCase and answer fields are snake_case. `symbols` answers wh
 nameable at the same position.
 
 The priority order comes from
-[research/syntax-tooling.md](../research/syntax-tooling.md), which found that coding tools
+[research/syntax-tooling.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/syntax-tooling.md), which found that coding tools
 mostly use a compiler through a generate, compile, read structured diagnostics, fix loop:
 (1) `diagnostics` with fix-its, (2) `expectedType` and ranked hole fits, (3) the MCP server
 exposing both, (4) `allowedEffects`, (5) `possible_tokens` **last**. The first four are
@@ -495,7 +495,7 @@ completion/FIM integration. That record also asks for a machine-readable grammar
 published yet beyond the highlighting grammar `site/src/languages/wzi.tmLanguage.json`.
 
 **Generation-time queries (committed in ADR-0023 decision 5, from the 2026 alignment
-audit [research/alignment.md](../research/archive/alignment.md)):** research from 2024 and
+audit [research/alignment.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/alignment.md)):** research from 2024 and
 2025 (`cited`: type-constrained decoding at PLDI 2025, Hazel's typed holes for language
 models at OOPSLA 2024 and its incremental typing at OOPSLA 2025) asks a compiler
 *generation-time* questions as well as after-the-fact diagnostics. What ships today is the
@@ -535,7 +535,7 @@ revision they were computed against, and a `prefixTypability` request naming a r
 the session has moved past is refused with `compiler-invalidated`, never answered
 against the newer source. Compiling does not establish that a candidate does what was
 intended; the
-[evaluation shape](../research/frontier-review-integration-2026-09-07.md#evaluation-shape-for-compiler-guided-tooling)
+[evaluation shape](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/frontier-review-integration-2026-09-07.md#evaluation-shape-for-compiler-guided-tooling)
 of the frontier integration record measures the two separately.
 
 ## Partial programs and typed holes
@@ -601,13 +601,13 @@ Every transformation between the levels above names, in one place, what it assum
 what it must preserve, what it may change, how it refuses, and who holds its evidence.
 The table is the contract
 [G-023](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
-checks passes against; the [oracle record](../research/semantic-oracles-2026-09-05.md)
+checks passes against; the [oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md)
 holds the current evidence for each boundary and its admitted subset, and this page does
 not restate it. A structural check establishes a consistent representation, a finite
 conformance model establishes agreement on its inputs, and a bounded translation check
 establishes equivalence on its subset; none of the three is a proof, and none moves a
 theorem out of `specified`. Every pass runs as a compiler operation under the declared
-profile ([compiler-limits record](../research/compiler-budgets-2026-09-06.md)), so beside
+profile ([compiler-limits record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md)), so beside
 the refusal each row names, an operation that exceeds its budget, is cancelled, cannot
 allocate or is invalidated stops with the typed `compiler-budget-exceeded`,
 `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and
@@ -617,10 +617,10 @@ a recovered program and not a semantic verdict.
 
 | Pass | Preconditions | Preserved observations | Permitted changes | Refusal or fallback | Evidence owner |
 | --- | --- | --- | --- | --- | --- |
-| Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that exceeds its budget, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates. Debug inspection of lexer partitions, lossless-tree structure and arena references before return is `implemented`; bounded success, corruption, refusal, cancellation and panic controls are `tested` in the [source-boundary record](../research/semantic-oracles-2026-09-05.md#2026-10-09-source-and-arena-boundaries). Those checks establish structural consistency, not literal meaning or evaluation order; G-024 owns the typed stops |
+| Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that exceeds its budget, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates. Debug inspection of lexer partitions, lossless-tree structure and arena references before return is `implemented`; bounded success, corruption, refusal, cancellation and panic controls are `tested` in the [source-boundary record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-source-and-arena-boundaries). Those checks establish structural consistency, not literal meaning or evaluation order; G-024 owns the typed stops |
 | Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models (the Core model also admits bounded `for` and `while` loops and direct calls with `inout` writeback between generated functions: 96 programs match it on the tree walker and the VM, and it rejects both backends when a range's lowering is made wrong in an isolated copy, `tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
-| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `Move` operand, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
-| WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Results, traps and defined signals; the order of guest-visible effects; cleanup obligations and their specified order; logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)); the source attribution the language promises; the live state a tier exit transports; and, as [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)'s differential obligation on the tier rather than a guest-observable fact, agreement with the VM on driver observations and memory counters for every operation the lowering implements, with scheduler turns kept at the fuel checkpoints where cancellation is delivered | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference, the Core reference's 96 loop-and-call programs on the VM with native regions, where runs start a native region 67 times, in 32 of the programs (in the other 64 no native code runs), and native code compiles none of their generated functions whole (`tested`), and all five metamorphic relations on the VM with native code over the same 720 generated programs per rewrite as on the tree walker and the VM (`tested`), extraction since the repair of the native miscompilation of a `match` passed as a call argument that it exposed ([native correctness record](../research/native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03); [oracle record](../research/semantic-oracles-2026-09-05.md#metamorphic-relations-2026-10-02)). Of each relation's 1,440 native-enabled runs, the programs and their rewrites, 91 to 102 run wholly as compiled code, entering `main` at its first instruction with no fallback to the VM, and the rest run native regions with the VM running the rest; each test reports its counts and fails below half of them (`tested`), so these relations are complete-native evidence only for those runs. The pass's invariant check on emitted code is Cranelift's IR verifier, set on explicitly in debug and release builds: it checks each function native lowering emits before Cranelift optimizes it, after each of Cranelift's IR passes and before machine code is emitted (`implemented`), and a malformed function is refused with a verifier error (`tested`). It establishes well-formed Cranelift IR, its types, dominance and signatures, not that the IR computes what the WIR-M body does. In release builds it costs about a tenth of native compile time (measured on 120 generated programs) |
+| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `Move` operand, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
+| WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Results, traps and defined signals; the order of guest-visible effects; cleanup obligations and their specified order; logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)); the source attribution the language promises; the live state a tier exit transports; and, as [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)'s differential obligation on the tier rather than a guest-observable fact, agreement with the VM on driver observations and memory counters for every operation the lowering implements, with scheduler turns kept at the fuel checkpoints where cancellation is delivered | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference, the Core reference's 96 loop-and-call programs on the VM with native regions, where runs start a native region 67 times, in 32 of the programs (in the other 64 no native code runs), and native code compiles none of their generated functions whole (`tested`), and all five metamorphic relations on the VM with native code over the same 720 generated programs per rewrite as on the tree walker and the VM (`tested`), extraction since the repair of the native miscompilation of a `match` passed as a call argument that it exposed ([native correctness record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03); [oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#metamorphic-relations-2026-10-02)). Of each relation's 1,440 native-enabled runs, the programs and their rewrites, 91 to 102 run wholly as compiled code, entering `main` at its first instruction with no fallback to the VM, and the rest run native regions with the VM running the rest; each test reports its counts and fails below half of them (`tested`), so these relations are complete-native evidence only for those runs. The pass's invariant check on emitted code is Cranelift's IR verifier, set on explicitly in debug and release builds: it checks each function native lowering emits before Cranelift optimizes it, after each of Cranelift's IR passes and before machine code is emitted (`implemented`), and a malformed function is refused with a verifier error (`tested`). It establishes well-formed Cranelift IR, its types, dominance and signatures, not that the IR computes what the WIR-M body does. In release builds it costs about a tenth of native compile time (measured on 120 generated programs) |
 | WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
 
 The observations every runtime transformation must preserve, whether it is one of the
@@ -658,7 +658,7 @@ bounded native check, not validators for WIR or for this frontend.
 
 ### Bounded semantic references
 
-The [2026-10-09 reference extension](../research/semantic-oracles-2026-09-05.md#2026-10-09-wider-core-references-and-complete-native-domain)
+The [2026-10-09 reference extension](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-wider-core-references-and-complete-native-domain)
 adds independent observations beside the pass-contract table. Standard-library-only
 models admit 57 capture cases and 14 owner-delivery cases, including ordered
 cleanup on ordinary and abnormal exits. Typed primary and suppressed failures and output
@@ -698,10 +698,10 @@ copy outcome or signal probes onto those instructions. The validator checks
 alignment, origins, probe compatibility and required declarations after the existing
 structural, initialization, ownership and borrow checks. This producer contract is
 `implemented`, with bounded controls `tested` in the
-[failure-origin record](../research/semantic-oracles-2026-09-05.md#2026-10-09-compiler-failure-origins).
+[failure-origin record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-compiler-failure-origins).
 Constructed and portable programs may execute without a source catalogue. Runtime
 observations and CLI failure-path reporting are `tested` through the
-[test coverage and fault matrix](tooling.md#test-coverage-and-fault-matrix); G-058 is held at `80cf76c` ([declaration](../research/milestone-declarations-2026-10-29.md)).
+[test coverage and fault matrix](tooling.md#test-coverage-and-fault-matrix); G-058 is held at `80cf76c` ([declaration](../declarations/m1.md)).
 
 ## Diagnostics are data
 

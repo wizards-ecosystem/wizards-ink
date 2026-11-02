@@ -11,7 +11,7 @@ Decision: [ADR-0010](../decisions/0010-memory-optimized-rc.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md),
 [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and
 [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)
-after the [memory research](../research/memory.md). The design includes later multicore
+after the [memory research](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/memory.md). The design includes later multicore
 and shared-state work; [STATUS.md](../../STATUS.md) owns the implementation boundary.
 
 ## The decision in brief
@@ -69,7 +69,7 @@ cannot express this engine). A VM compiled to Wasm would need nothing else from 
 all: green tasks are heap data the interpreter switches itself. Only an ahead-of-time Wasm
 backend would wait on the stack-switching proposal (Wasmtime has it natively), with
 Asyncify as the fallback at a reported ~1.3× slowdown (`cited` in
-[research/memory.md](../research/memory.md)).
+[research/memory.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/memory.md)).
 
 ## Candidates considered
 
@@ -152,7 +152,7 @@ pays on nested updates. The VM's `WritePath` instruction does this walk, and
 `wzi explain-memory` reports the hops ("written through, 2 hops uniquified").
 
 **Drop is iterative.** Recursive drop overflows the stack at real-world depths (Rust's
-overflow at about 300k nodes, `cited` in [research/memory.md](../research/memory.md)), so
+overflow at about 300k nodes, `cited` in [research/memory.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/memory.md)), so
 last-owner destruction walks a worklist. In the design the worklist is the freed objects
 themselves (pointer-reversal links in dead memory): O(1) auxiliary space. Today's worklist
 is still a `Vec<Value>`, so its worst case stays O(n) until that lands. Large drops above a
@@ -183,7 +183,7 @@ places releases on control-flow edges. Independent bytecode validation of live
 owners, moved paths, vacancies and call-delivery state is `implemented` before and
 after that pass. Reviewed source controls and corrected corpus, codec, runtime-counter
 and measured-cost results are `tested` in
-[the WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
+[the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
 Pointwise classes remain trusted typed facts, and ordered cleanup is tested separately.
 Borrow inference today remains that pass: liveness
 turns a last use into a transfer, parameters, closure cells, borrowed roots and
@@ -191,7 +191,7 @@ unwind-owned slots are protected, and a projection borrows a stable local base t
 conservative scan that stops at control flow and redefinition. Inferring an owner's
 lifetime across helper calls, the borrows-with-lifetimes result of Brandon and others
 (OOPSLA 2026, `cited`), is the bounded experiment E-5 of the
-[frontier integration record](../research/frontier-review-integration-2026-09-07.md#bounded-experiments),
+[frontier integration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/frontier-review-integration-2026-09-07.md#bounded-experiments),
 with this pass as its semantics-preserving fallback: a failure to infer keeps the explicit
 duplicate and never rejects a program or asks for an annotation, which is the rule
 [resources.md](resources.md) already states. Dead exact-type nodes may be retained only by
@@ -217,7 +217,7 @@ During VM fallback, reading a compact native integer list's length or copying an
 reads its current scalar storage directly. Direct slots and absolute borrowed-slot chains are
 `tested` without a guest-list reconstruction at those two operations. Consuming element
 moves still materialize their owning list, and a separate out-of-frame import probe can
-still reconstruct a guest list. The [native iteration record](../research/native-iteration-cost-2026-10-11.md)
+still reconstruct a guest list. The [native iteration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-iteration-cost-2026-10-11.md)
 separates those paths and their measured costs; it makes no general native performance
 claim.
 
@@ -277,7 +277,7 @@ synchronizes appended fields and clears its arena if no exported aggregate share
 no owned or borrowed tree remains in its current, outer, staged or pending-result windows.
 The clear keeps the field buffer's capacity; a live tree prevents reclamation. These
 ownership checks and reuse are `tested` by the host-built continuation tests and the
-VM/native agreement fixtures in the [native cost record](../research/native-cost-2026-09-27.md#resident-arena-reclamation-2026-10-07).
+VM/native agreement fixtures in the [native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md#resident-arena-reclamation-2026-10-07).
 The compiled program reuses one ownership-released
 high-water field buffer, and a native closure task that finishes in its first chunk hands
 its state to the body's next task when the state holds nothing that can outlive the task:
@@ -368,7 +368,7 @@ the rest of items 3 and 6 remain separate work, and item 4 and item 7 cannot run
 The ordered 12-step implementation checklist for the VM engine (allocator → RC ops →
 iterative drop → Perceus insertion → drop-guided reuse → COW/uniquify-chain → scheduler
 contract → channels → deferred frees → borrow inference → `Shared` acyclicity →
-Wasm build) lives in [research/memory.md](../research/memory.md) §D.
+Wasm build) lives in [research/memory.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/memory.md) §D.
 
 ## Revisit if
 

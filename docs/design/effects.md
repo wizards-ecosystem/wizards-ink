@@ -14,7 +14,7 @@ rationale; the normative rules are in the specification.
 
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
-research pass ([research/effects.md](../research/effects.md)), and reconciled by
+research pass ([research/effects.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/effects.md)), and reconciled by
 [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md). Clause merging follows
 [ADR-0103](../decisions/0103-uses-merge-is-base-aware.md).
 
@@ -71,7 +71,7 @@ implementation's own inferred exercise is held under that ceiling where its conf
 is declared ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md),
 [chapter 10](../spec/10-traits.md#interfaces)). The facets are independent axes, not a
 tree: a tree-shaped classifier of the kind the capability-classification literature
-studies (`cited` in the [reset record](../research/documentation-reset-2026-09-06.md#research-recheck))
+studies (`cited` in the [reset record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/documentation-reset-2026-09-06.md#research-recheck))
 is a candidate vocabulary for ceilings and grants over the nominal effect forest, and
 would be wrong for facets, where one value is at once, say, suspending and portable.
 What a summary must survive as a value crosses storage, an edit, an optimization pass
@@ -183,7 +183,7 @@ host-callback duration.
 
 The promise that nobody writes effect syntax stops at **functions stored in data**, as it
 does in other effect-typed languages. The rule is Flix's (`cited` in
-[research/effects.md](../research/effects.md)):
+[research/effects.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/effects.md)):
 
 - A bare `fn(A) -> B` type in **parameter position**, by value or `read`, is implicitly
   capture-polymorphic: callbacks and HOFs never need annotation, and a bare-looking `map`
@@ -261,7 +261,7 @@ swaps implementations: fake clock, seeded randomness, recorded network,
 values** (a fake clock is just a record of functions), *not* delimited-continuation
 effect handlers: multi-shot continuations are permanently out of the language because they
 duplicate stack references, which the non-atomic refcounting memory model cannot allow
-([research/effects.md](../research/effects.md)), and mocking never needs them.
+([research/effects.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/effects.md)), and mocking never needs them.
 Generators, if ever wanted, arrive as green-task coroutines instead.
 
 ## The core semantics: `uses` projects capture facts
@@ -272,7 +272,7 @@ capture origins, forwarded capture variables, behavior facets, and uncertainty. 
 changes. System Capless motivates tracking captures hidden by generic abstractions;
 modal effect types offer a separate account of effects and capabilities. These are
 specific precedents, not a consensus or a proof of Wizzy's implementation. The
-[dated research comparison](../research/frontier-alignment-2026-10-11.md) separates their
+[dated research comparison](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/frontier-alignment-2026-10-11.md) separates their
 assumptions from Wizzy's invocation, cleanup and ownership obligations. What this buys:
 
 - Effects and capabilities ([authority.md](authority.md)) are **one theory at the

@@ -7,14 +7,6 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn ids_with_prefix(text: &str, prefix: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| line.strip_prefix(prefix))
-        .filter_map(|line| line.split_whitespace().next())
-        .map(str::to_owned)
-        .collect()
-}
-
 fn section<'text>(text: &'text str, start: &str, end: &str) -> &'text str {
     let (_, tail) = text
         .split_once(start)
@@ -40,21 +32,67 @@ fn markdown_bullets(text: &str) -> Vec<String> {
     bullets
 }
 
-/// The dated records the research index labels a declaration, as the roadmap spells their paths.
-fn declaration_records(index: &str) -> BTreeSet<String> {
-    let mut records = BTreeSet::new();
-    for line in index.lines() {
-        let fields: Vec<_> = line.split(" | ").map(str::trim).collect();
-        if fields.len() < 2 || fields[1] != "declaration" {
-            continue;
+/// The declaration pages, as a roadmap row spells their paths.
+fn declaration_pages() -> BTreeSet<String> {
+    std::fs::read_dir(root().join("docs/declarations"))
+        .expect("declarations")
+        .map(|entry| {
+            let name = entry.expect("declaration").file_name();
+            format!("docs/declarations/{}", name.to_string_lossy())
+        })
+        .collect()
+}
+
+/// A section per revision: its full revision, an evidence tag, rows and limitations, and each row held and linking this page.
+fn declaration_page_defects(
+    path: &str,
+    text: &str,
+    held: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut defects = Vec::new();
+    let mut declared = BTreeSet::new();
+    let sections: Vec<&str> = text.split("\n## Held at `").skip(1).collect();
+    if sections.is_empty() {
+        defects.push(format!("{path} declares no revision"));
+    }
+    for section in sections {
+        let short = section.split('`').next().unwrap_or_default();
+        let revision = section
+            .split_once("| Source revision | `")
+            .and_then(|(_, tail)| tail.split_once('`'))
+            .map_or("", |(revision, _)| revision);
+        if revision.len() != 40 || !revision.starts_with(short) {
+            defects.push(format!("{path}: `{short}` has no full source revision"));
         }
-        if let Some((_, tail)) = fields[0].split_once("](")
-            && let Some((path, _)) = tail.split_once(')')
-        {
-            records.insert(format!("docs/research/{path}"));
+        let tagged = section
+            .lines()
+            .any(|line| line.starts_with("| Evidence tag |") && line.contains("evidence-"));
+        if !tagged {
+            defects.push(format!("{path}: `{short}` names no evidence tag"));
+        }
+        if !section.contains("### Rows") || !section.contains("### Limitations\n\n- ") {
+            defects.push(format!("{path}: `{short}` lacks its rows or limitations"));
+        }
+        if section.contains("FILL") {
+            defects.push(format!("{path}: `{short}` is unfinished"));
+        }
+        for line in section.lines().filter(|line| line.starts_with("| G-")) {
+            let id = line.split(' ').nth(1).unwrap_or_default();
+            declared.insert(id.to_owned());
+            if !held
+                .get(id)
+                .is_some_and(|acceptance| acceptance.contains(path))
+            {
+                defects.push(format!("{path} declares {id}, which is not held on it"));
+            }
         }
     }
-    records
+    for (id, acceptance) in held {
+        if acceptance.contains(path) && !declared.contains(id) {
+            defects.push(format!("{id} links {path}, which does not declare it"));
+        }
+    }
+    defects
 }
 
 /// A milestone row: six fields, a closed status, no placeholder and, once held, its declaration.
@@ -133,68 +171,6 @@ fn status_legend_defect(roadmap: &str) -> Option<String> {
         }
     }
     None
-}
-
-#[test]
-fn godfile_archive_is_retired_and_fully_dispositioned() {
-    let root = root();
-    assert!(
-        !root.join("WIZZY_GODFILE.md").exists(),
-        "the root Godfile is a duplicate backlog; keep only the retired research record"
-    );
-
-    let godfile = std::fs::read_to_string(root.join("docs/research/archive/godfile-2026-09-03.md"))
-        .expect("godfile record");
-    assert!(
-        godfile
-            .contains("**Status:** reconciled source record; retired from authority on 2026-09-04")
-    );
-    let reconciliation_link = "../godfile-reconciliation-2026-09-04.md";
-    assert!(godfile.contains(&format!("[reconciliation]({reconciliation_link})")));
-    assert!(
-        root.join("docs/research/archive")
-            .join(reconciliation_link)
-            .is_file(),
-        "the godfile's reconciliation link resolves from the archive"
-    );
-
-    let reconciliation =
-        std::fs::read_to_string(root.join("docs/research/godfile-reconciliation-2026-09-04.md"))
-            .expect("godfile reconciliation");
-    let rows: Vec<_> = reconciliation
-        .lines()
-        .filter(|line| {
-            line.strip_prefix("| ")
-                .and_then(|line| line.split('|').next())
-                .is_some_and(|field| field.trim().parse::<u8>().is_ok())
-        })
-        .collect();
-    let sections: BTreeSet<_> = rows
-        .iter()
-        .filter_map(|line| line.split('|').nth(1))
-        .map(str::trim)
-        .map(str::to_owned)
-        .collect();
-    let expected: BTreeSet<_> = (1..=14).map(|number| number.to_string()).collect();
-    assert_eq!(
-        sections, expected,
-        "not every Godfile section has a disposition"
-    );
-    assert_eq!(rows.len(), expected.len(), "duplicate section disposition");
-    for row in rows {
-        let fields: Vec<_> = row.trim_matches('|').split('|').map(str::trim).collect();
-        assert_eq!(
-            fields.len(),
-            4,
-            "disposition row has the wrong shape: {row}"
-        );
-        assert!(
-            matches!(fields[2], "Documented" | "Documented and discarded"),
-            "unknown disposition: {row}"
-        );
-        assert!(fields.iter().all(|field| !field.is_empty()));
-        assert!(fields.iter().all(|field| !field.contains("TBD")));
-    }
 }
 
 #[test]
@@ -277,52 +253,36 @@ fn every_subtracted_plan_has_an_owner() {
 
 #[test]
 fn every_owner_decision_has_one_current_record() {
-    let root = root();
-    let godfile = std::fs::read_to_string(root.join("docs/research/archive/godfile-2026-09-03.md"))
-        .expect("godfile record");
     let constitution = std::fs::read_to_string(
-        root.join("docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md"),
+        root()
+            .join("docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md"),
     )
     .expect("constitutional decision");
     let expected: BTreeSet<_> = (1..=18).map(|number| format!("D{number:02}")).collect();
-
-    for (name, text) in [("godfile", godfile), ("constitution", constitution)] {
-        let ids: Vec<_> = text
-            .lines()
-            .filter_map(|line| line.split('|').nth(1))
-            .map(|id| id.trim().trim_matches('*').to_owned())
-            .filter(|id| {
-                id.len() == 3
-                    && id.starts_with('D')
-                    && id[1..].bytes().all(|byte| byte.is_ascii_digit())
-            })
-            .collect();
-        let unique: BTreeSet<_> = ids.iter().cloned().collect();
-        assert_eq!(unique, expected, "{name} does not cover D01 to D18");
-        assert_eq!(ids.len(), expected.len(), "duplicate decision in {name}");
-    }
+    let ids: Vec<_> = constitution
+        .lines()
+        .filter_map(|line| line.split('|').nth(1))
+        .map(|id| id.trim().trim_matches('*').to_owned())
+        .filter(|id| {
+            id.len() == 3
+                && id.starts_with('D')
+                && id[1..].bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .collect();
+    let unique: BTreeSet<_> = ids.iter().cloned().collect();
+    assert_eq!(
+        unique, expected,
+        "the constitution does not cover D01 to D18"
+    );
+    assert_eq!(ids.len(), expected.len(), "duplicate owner decision");
 }
 
 #[test]
-fn every_godfile_change_has_one_acyclic_roadmap_home() {
-    let root = root();
-    let godfile = std::fs::read_to_string(root.join("docs/research/archive/godfile-2026-09-03.md"))
-        .expect("godfile record");
-    let roadmap = std::fs::read_to_string(root.join("ROADMAP.md")).expect("roadmap");
-    let index =
-        std::fs::read_to_string(root.join("docs/research/README.md")).expect("research index");
-    let declarations = declaration_records(&index);
-    assert!(
-        !declarations.is_empty(),
-        "the research index labels no declaration"
-    );
+fn every_roadmap_row_is_well_formed_and_acyclic() {
+    let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
+    let declarations = declaration_pages();
+    assert!(!declarations.is_empty(), "no declaration page exists");
     assert_eq!(status_legend_defect(&roadmap), None);
-
-    let source_ids = ids_with_prefix(&godfile, "#### ");
-    let source_ids: Vec<_> = source_ids
-        .into_iter()
-        .filter(|id| id.starts_with("G-"))
-        .collect();
 
     let mut rows = BTreeMap::<String, (String, BTreeSet<String>)>::new();
     for line in roadmap.lines() {
@@ -342,20 +302,6 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
             "duplicate {id}"
         );
     }
-
-    let source_set: BTreeSet<_> = source_ids.iter().cloned().collect();
-    assert_eq!(source_set.len(), 75, "Godfile ledger item count changed");
-    assert_eq!(
-        source_ids.len(),
-        source_set.len(),
-        "duplicate godfile ledger id"
-    );
-    let roadmap_ids = rows.keys().cloned().collect();
-    assert!(
-        source_set.is_subset(&roadmap_ids),
-        "Godfile items missing from roadmap: {:?}",
-        source_set.difference(&roadmap_ids).collect::<Vec<_>>()
-    );
     for (id, (_, deps)) in &rows {
         assert!(!deps.contains(id), "{id} depends on itself");
         for dep in deps {
@@ -380,14 +326,69 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
 }
 
 #[test]
-fn the_row_checker_catches_a_malformed_status_or_an_unbacked_held_row() {
-    let declarations: BTreeSet<String> = ["docs/research/decl-2026-09-06.md".to_owned()]
-        .into_iter()
+fn every_declaration_page_binds_its_rows() {
+    let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
+    let held: BTreeMap<String, String> = roadmap
+        .lines()
+        .filter(|line| line.starts_with("| G-"))
+        .filter_map(|line| {
+            let fields: Vec<_> = line
+                .split(" | ")
+                .map(|field| field.trim_matches('|').trim())
+                .collect();
+            (fields.get(1) == Some(&"held")).then(|| {
+                (
+                    fields[0].to_owned(),
+                    fields.get(5).copied().unwrap_or("").to_owned(),
+                )
+            })
+        })
         .collect();
+    let mut defects = Vec::new();
+    for path in declaration_pages() {
+        let text = std::fs::read_to_string(root().join(&path)).expect("declaration page");
+        defects.extend(declaration_page_defects(&path, &text, &held));
+    }
+    assert_eq!(defects, Vec::<String>::new());
+}
+
+#[test]
+fn the_declaration_checker_names_what_a_page_lacks() {
+    let path = "docs/declarations/m9.md";
+    let page = format!(
+        "# M9\n\n## Held at `abc1234`\n\n| Source revision | `abc1234{}` |\n\
+         | Evidence tag | `evidence-2026-11` |\n\n### Rows\n\n| G-900 | None |\n\n\
+         ### Limitations\n\n- One host.\n",
+        "0".repeat(33)
+    );
+    let held =
+        |id: &str| BTreeMap::from([(id.to_owned(), format!("Held ([declaration]({path}))"))]);
+    assert!(declaration_page_defects(path, &page, &held("G-900")).is_empty());
+    for (broken, wanted) in [
+        (page.replace("`abc1234000", "`abc"), "full source revision"),
+        (page.replace("evidence-2026-11", "none"), "evidence tag"),
+        (page.replace("### Limitations", "### Notes"), "limitations"),
+        (page.replace("One host.", "FILL"), "unfinished"),
+        ("# M9\n".to_owned(), "declares no revision"),
+    ] {
+        let found = declaration_page_defects(path, &broken, &held("G-900"));
+        assert!(
+            found.iter().any(|defect| defect.contains(wanted)),
+            "{wanted}: {found:?}"
+        );
+    }
+    assert!(!declaration_page_defects(path, &page, &held("G-901")).is_empty());
+    assert!(!declaration_page_defects(path, &page, &BTreeMap::new()).is_empty());
+}
+
+#[test]
+fn the_row_checker_catches_a_malformed_status_or_an_unbacked_held_row() {
+    let declarations: BTreeSet<String> =
+        ["docs/declarations/m0.md".to_owned()].into_iter().collect();
     let row = |status: &str, acceptance: &str| {
         format!("| G-900 | {status} | A decision | none | none yet | {acceptance} |")
     };
-    let backed = "met ([declaration](docs/research/decl-2026-09-06.md))";
+    let backed = "met ([declaration](docs/declarations/m0.md))";
 
     assert_eq!(row_defect(&row("held", backed), &declarations), None);
     assert_eq!(
@@ -469,25 +470,4 @@ fn the_legend_checker_catches_an_undefined_status() {
     };
     assert_eq!(status_legend_defect(&map("`held`")), None);
     assert!(status_legend_defect(&map("held")).is_some());
-}
-
-#[test]
-fn the_prior_security_audit_has_a_complete_ledger() {
-    let ledger =
-        std::fs::read_to_string(root().join("docs/research/security-audit-ledger-2026-09-04.md"))
-            .expect("security audit ledger");
-    let rows: Vec<_> = ledger
-        .lines()
-        .filter(|line| line.starts_with("| F-"))
-        .collect();
-    let expected: BTreeSet<_> = (1..=17).map(|number| format!("F-{number:02}")).collect();
-    let actual: BTreeSet<_> = rows
-        .iter()
-        .filter_map(|line| line.split('|').nth(1))
-        .map(str::trim)
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(actual, expected);
-    assert_eq!(rows.len(), expected.len(), "duplicate security finding");
-    assert!(rows.iter().all(|row| !row.contains("TBD")));
 }

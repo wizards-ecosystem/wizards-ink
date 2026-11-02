@@ -2,7 +2,7 @@
 
 These thirteen chapters define Wizzy's syntax and semantics under the accepted
 [decision records](../decisions/). Consult [STATUS.md](../../STATUS.md) for what is
-implemented and the [foundation matrix](../research/foundation-law-matrix.md) for
+implemented and the [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md) for
 evidence by decision.
 
 | Chapter | What it settles |
@@ -48,5 +48,5 @@ fence; `wzi no-parse` is the only opt-out, for deliberately invalid or non-progr
 fragments. Follow the [writing guide](../writing.md) and
 [documentation workflow](../README.md#changing-a-fact) when editing.
 
-The [foundation matrix](../research/foundation-law-matrix.md) maps the accepted rules
+The [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md) maps the accepted rules
 to their specifications and implementation evidence.

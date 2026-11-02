@@ -20,7 +20,7 @@ states propositions and does not claim proofs.
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
 relation with declared guest-call depth and resource-limit propagation. That extension is
 accepted, specified, and implemented: the
-[runtime record](../research/guest-depth-runtime-2026-09-05.md) is its implementation
+[runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is its implementation
 evidence, [STATUS.md](../../STATUS.md) states what holds today, and the
 [index](core-index.md) attaches the extension's own fixtures to the rule families they
 exercise. Existing pre-extension fixtures do not establish these transitions.

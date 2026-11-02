@@ -164,7 +164,7 @@ target-specific deadline or backpressure policy.
 the host depth outcome here: report `resource-limit` for `guest-call-depth`, configured
 maximum and attempted count, with logical body/PC attribution when source is absent.
 The `wizrt` adapter implements that typed outcome; the
-[G-027 record](../research/guest-depth-runtime-2026-09-05.md) is its evidence and
+[G-027 record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is its evidence and
 [STATUS.md](../../STATUS.md) states what holds today. Version 1's image bytes,
 validation, supported scalar surface and other
 quotas do not change. The shared portable configuration range is 0 through 65,536,

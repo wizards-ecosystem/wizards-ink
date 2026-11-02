@@ -68,7 +68,7 @@ option. No project manifest or environment variable sets compiler limits.
 | `answer_bytes` | 16777216 | Cumulative prepared answer bytes |
 
 Storage accounting measures cumulative logical allocation, not resident memory.
-The [accounting record](../research/compiler-budgets-2026-09-06.md) defines the
+The [accounting record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md) defines the
 units and explains memoized charges. `check` includes its diagnostics and complete
 human, JSON, or SARIF report in one operation. `fmt` and `fix` prepare the complete
 report before publishing source edits. The answer budget includes both output
@@ -374,7 +374,7 @@ host field, `max_call_depth: u32`, on explicit run/test/native entrypoints and
 Check, format and compile do not consume it. Existing convenience entrypoints select
 65,536, exactly like an explicit default. Every value from 0 through 65,536 must be
 supported; larger values may be supported, without clamping, environment overrides or
-backend-dependent defaults. The [G-027 implementation](../research/guest-depth-runtime-2026-09-05.md)
+backend-dependent defaults. The [G-027 implementation](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md)
 supports exactly 0 through 65,536, with typed host profiles and the CLI option on current
 `run`, `test` and `repl` commands. Simulation/replay uses its host API. The test command
 owns the current fault-matrix surface; there is no standalone simulation or replay CLI

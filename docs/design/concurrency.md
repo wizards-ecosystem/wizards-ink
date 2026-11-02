@@ -11,7 +11,7 @@ parts are built.
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
-([research/runtime.md](../research/runtime.md)) and by
+([research/runtime.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md)) and by
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md). Suspension, cleanup,
 capture facts, deterministic scopes, and the runtime boundary are completed by
 [ADRs 0078, 0080, 0082, and 0083](../decisions/README.md). Tasks, the unified unwind and
@@ -50,7 +50,7 @@ callbacks and compiled Wizzy execution do not establish foreign-call behavior
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) and
 [spec/07](../spec/07-errors.md#guest-call-depth-budget) define the accepted per-task
-guest-call budget. The [runtime record](../research/guest-depth-runtime-2026-09-05.md) is
+guest-call budget. The [runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is
 its implementation evidence, and [STATUS.md](../../STATUS.md) states what holds today. The
 shared semantic owner sits below backend representations, outside `RuntimeDriver` and
 capability grants.

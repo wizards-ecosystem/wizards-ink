@@ -75,14 +75,14 @@ checkpoint after each case and can resume only matching successful cases. See th
 [runner contracts](harness/README.md) for reviewed probe expectations, resume rules,
 benchmark modes, and source-bound manifest reconciliation.
 
-The [array comparison set](comparisons/arrays/README.md) adds full original
+The [array comparison set](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/arrays/README.md) adds full original
 constraint maxima and independent result validators for eight named algorithms.
 Its scorecards retain the 150-task denominator and separate original contracts
 from tested extensions, process timings from solver intervals, and reviewer
 judgments from human-study evidence. It preserves the recovered suite's original
 programs and historical verification records.
 
-The [numeric sequence family](comparisons/numeric-sequences/README.md) applies
+The [numeric sequence family](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/numeric-sequences/README.md) applies
 the same source-bound machinery to seventeen further named original contracts.
 Its required full-domain VM/tree/reference population remains distinct from
 bounded native diagnostics. The denominator stays 150, and these comparison
@@ -124,84 +124,84 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 
 ## Retained checkpoints
 
-The current evidence is the requalification at `80cf76c` ([REPORT](REPORT.md#requalified-at-80cf76c)),
+The current evidence is the requalification at `80cf76c` ([REPORT](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/REPORT.md#requalified-at-80cf76c)),
 which reran the 2026-10-22 refresh on a `wzi` built from that revision. The
 full-catalogue run `results/catalogue-80cf76c5.json` at clean commit `80cf76c5` checks all
 131 present programs at a 120-second process budget: all 131 pass on both backends with
 620 test blocks each, and LC271 passes but stays unqualified, because its statement is premium-only
-([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The
+([WZA-011](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/findings/WZA-011-unbounded-generic-list-argument-cost.md)). The
 [qualification record](qualification.json) qualifies 130 of the 150 tasks, up from 76 before the 2026-10-22 refresh:
 every comparison family ran its full original-domain population on the VM, the tree
 walker, Python, Go and Rust against an independent oracle, with allocation observers and
-one warmup and three timed samples. The [REPORT](REPORT.md) gives the counts per category
+one warmup and three timed samples. The [REPORT](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/REPORT.md) gives the counts per category
 and the findings. The sections below are history.
 
 Started 2026-09-05 against commit `d2e9519` on Windows 11 with the release `wzi` binary.
 
 The interrupted session is now part of the owner's active Foundation preparation.
-The [integration record](../../docs/research/audit-suite-integration-2026-09-05.md)
+The [integration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/audit-suite-integration-2026-09-05.md)
 maps unfinished coverage, reviews, reports, and findings to the existing roadmap.
 Recovered author claims are historical evidence; the run harness and independent
 review establish current results. The suite retains its reporting role while the
 implementation program repairs accepted defects through ordinary compiler changes.
 
-The latest source-bound result is the [crucible run](results/crucible-0f3049a.json) at
+The latest source-bound result is the [crucible run](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/crucible-0f3049a.json) at
 committed base `0f3049a`. It passes all 82 files, with 390 test blocks per backend at a
 120-second subprocess budget, and its 1,829 compiler inputs match that commit's bytes
-with no overlay. The [reconciliation](results/reconciliation.md) binds every current
-pass to it. The [historical probe table](REPORT.md#latest-source-bound-run-at-0f3049a)
-records which findings reproduced against that binary; the [findings index](FINDINGS.md)
+with no overlay. The [reconciliation](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/reconciliation.md) binds every current
+pass to it. The [historical probe table](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/REPORT.md#latest-source-bound-run-at-0f3049a)
+records which findings reproduced against that binary; the [findings index](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/FINDINGS.md)
 separately records current dispositions.
 The runs below remain history.
 
-An earlier complete [portfolio run](results/memory-oracle-reviewed82-2026-09-05.json)
+An earlier complete [portfolio run](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/memory-oracle-reviewed82-2026-09-05.json)
 passes all **82 files**, with 390 test blocks per backend at a 120-second subprocess
-budget. Its [dated reconciliation](results/memory-oracle-7ae3565-reconciliation.md)
+budget. Its [dated reconciliation](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/memory-oracle-7ae3565-reconciliation.md)
 retains 82 source-matching reviews and 82 passes across the unchanged 150-task catalog;
 68 tasks had no implementation at that checkpoint. The 1,551 recorded compiler inputs
 match the 1,518-pass Rust gate on preparation base `7ae3565` with the independent
-ownership oracle. The [composition packet](../../docs/research/artifacts/memory-oracle-combined-7ae3565/README.md)
+ownership oracle. The [composition packet](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/artifacts/memory-oracle-combined-7ae3565/README.md)
 retains the source joins and independent raw-output readback; this is a preparation-tree
-result. The prior [Core/scalar/validator run](results/oracles-combined-reviewed82-2026-09-05.json),
-[checker-owner run](results/owners-combined-reviewed82-2026-09-05.json),
-[canonical-source run](results/preparation-0bdc012-reviewed82-2026-09-05.json) and its
+result. The prior [Core/scalar/validator run](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/oracles-combined-reviewed82-2026-09-05.json),
+[checker-owner run](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/owners-combined-reviewed82-2026-09-05.json),
+[canonical-source run](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/preparation-0bdc012-reviewed82-2026-09-05.json) and its
 committed `0bdc012` input proof remain unchanged. The remaining Foundation gates apply.
 
-The [ten new implementations](results/author-batch10-2026-09-05.json) have a separate
-[independent review](results/review-batch11-2026-09-05.json) covering their original
+The [ten new implementations](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/author-batch10-2026-09-05.json) have a separate
+[independent review](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/review-batch11-2026-09-05.json) covering their original
 constraints, 27 functions, 39 test blocks and 169 assertion statements. Independent
 finite-domain counting checks cover 27,477 principal small cases. Their original
 maximum-size workloads pass in the complete run. The retained
-[format record](results/batch10-format-2026-09-05/record.json) preserves the author's
+[format record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/batch10-format-2026-09-05/record.json) preserves the author's
 pre-format bytes and the reviewed layout-only transformation.
 
-The [scope review](results/scope-review-2026-09-05.json) covers all 150 catalog entries:
+The [scope review](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/scope-review-2026-09-05.json) covers all 150 catalog entries:
 143 official statements were readable and seven remain unverified behind subscription
 access. Its recorded `STATUS.md` and `ROADMAP.md` context has since changed; the original
 snapshot stays intact and the manifest exposes that staleness. A passing local test
 file does not establish omitted original-depth coverage, node-splicing or identity
 requirements, or LC0271's unavailable original contract.
 
-The earlier [six-file batch](results/author-batch9-2026-09-05.json) has a separate
-[independent review](results/review-batch9-2026-09-05.json), including original bounds,
+The earlier [six-file batch](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/author-batch9-2026-09-05.json) has a separate
+[independent review](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/review-batch9-2026-09-05.json), including original bounds,
 oracle mechanisms, finite-domain counts and materialization costs. The
-[header cleanup](results/source-header-cleanup-2026-09-05/transform.json) archives every
+[header cleanup](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/source-header-cleanup-2026-09-05/transform.json) archives every
 pre-edit file and preserves all 222,776 declaration/body bytes. A
-[conservation review](results/review-batch10-2026-09-05.json) binds the previous 66
+[conservation review](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/review-batch10-2026-09-05.json) binds the previous 66
 algorithm reviews to the new comment-only hashes; it is not another complete algorithm
 opinion and grants no runtime credit. Verification state belongs in the
 [manifest](problems/manifest.json) and retained results, not source comments.
 
-The earlier [preparation snapshot](results/preparation-4c6a214-reconciliation.md), failed
+The earlier [preparation snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/preparation-4c6a214-reconciliation.md), failed
 runs, reviewed author repairs and longer-budget observations remain unchanged.
-WZA-008/009's [runtime repair evidence](../../docs/research/artifacts/runtime-owner-bounds-f31e56c/README.md)
+WZA-008/009's [runtime repair evidence](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/artifacts/runtime-owner-bounds-f31e56c/README.md)
 explains the generic cleanup and place-alias costs that the new compiler removes.
-The [counter rerun](results/text-bench-0f3049a.md) at clean `0f3049a` compares its counts
+The [counter rerun](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/results/text-bench-0f3049a.md) at clean `0f3049a` compares its counts
 with that evidence.
 The original Min Stack workload now passes; its earlier 600-second timeouts remain
 historical evidence. Concurrent elapsed times are not controlled benchmarks.
 
-The [report](REPORT.md) retains the checkpoint history and remaining gaps. Final
+The [report](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/REPORT.md) retains the checkpoint history and remaining gaps. Final
 correctness, readability and cross-language cost grades remain unassigned until their
 required evidence is complete. Later compiler or problem changes invalidate current
 verification automatically; dated snapshots remain available.

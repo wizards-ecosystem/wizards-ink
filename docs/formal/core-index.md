@@ -10,16 +10,16 @@ a proof.
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends the
 relation with declared guest-call depth and typed resource-limit propagation. The
 extension is implemented: the
-[runtime record](../research/guest-depth-runtime-2026-09-05.md) is its implementation
+[runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is its implementation
 evidence, [STATUS.md](../../STATUS.md) states what holds today, and the
-[2026-09-06 declaration](../research/milestone-declarations-2026-09-06.md) holds G-027 on
+[2026-09-06 declaration](../declarations/m0.md) holds G-027 on
 the local Windows GNU and Linux gates with hosted platform qualification a recorded
 limitation.
 
 Its conformance evidence is independent of the production admission owner and is
 attached to the rule families it exercises in the table below.
 `crates/wizc/tests/call_depth_oracle.rs` checks the
-[fourteen declared controls](../research/guest-depth-budget-2026-09-05.md#acceptance-plan)
+[fourteen declared controls](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-budget-2026-09-05.md#acceptance-plan)
 against the reference model in `crates/wizc/tests/call_depth_reference/mod.rs`, which
 does not import the production owner. `crates/wizc/tests/call_depth_children.rs` covers
 child failure, waiting cleanup failure and replay after quiescence;
@@ -30,7 +30,7 @@ countdown on the tree walker, the VM and the native path; and
 observations do not substitute for the reference.
 
 `crates/wizc/tests/guest_depth_boundaries.rs` supplies the two dedicated controls the
-[documentation reset](../research/documentation-reset-2026-09-06.md) recorded as missing
+[documentation reset](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/documentation-reset-2026-09-06.md) recorded as missing
 under G-023. Its mutating-iteration cases (`R-FOR-INOUT`) compare typed admission and refusal outcomes at limits
 zero through three, the taken binder and remaining cleanup owners with an independent
 reference. Its strategy cases (`D-CONTRACT`) compare FIFO and four seeded profiles under
@@ -38,7 +38,7 @@ declared limits with the legal terminal observations of a finite scheduler refer
 The separate suspension comparison in `crates/wizc/tests/core_oracle/suspension.rs`
 observes actual receive/join parking and helper completion before cleanup returns.
 These controls are `tested` in the
-[bounded-reference record](../research/semantic-oracles-2026-09-05.md#2026-10-09-wider-core-references-and-complete-native-domain).
+[bounded-reference record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-wider-core-references-and-complete-native-domain).
 They certify the named protocols without inspecting every private task slot. T1 and T7
 remain `specified`; scoped conformance does not prove either proposition. The executed
 countdown supplies one Windows observation at 65,536 calls; it does not establish all

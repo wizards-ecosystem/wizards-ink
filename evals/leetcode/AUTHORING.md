@@ -8,7 +8,7 @@ got in the way.
 
 The original guide reported verification against `wzi 0.0.1` at `d2e9519`. That is
 historical evidence, not verification of a new file or the current compiler. Current
-law, [review records](results/) and the source-bound [manifest](problems/manifest.json)
+law, [review records](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11/evals/leetcode/results) and the source-bound [manifest](problems/manifest.json)
 take precedence over an old symptom or an archived author status claim.
 
 ## Hard rules

@@ -110,7 +110,7 @@ models can propose edits, humans can review small source, and the compiler can r
 violations. This is a supporting demonstration after the systems-language and authority
 case has been made. The concrete disclosure practice, one human-written statement
 repeated on every public surface plus a published accountability rule, is specified in
-[earned media](earned-media.md#ai-provenance-disclosure).
+earned media.
 
 Do not use any of these definitions:
 

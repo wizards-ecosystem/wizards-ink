@@ -22,7 +22,7 @@ The running Wizzy program is the *guest*, and the toolchain or embedding that ru
    ([FD-05 and FD-09](../design/interactions.md)). Panics are **not** catchable in
    v0.1 and are **not tracked as effects**, because a `throw`/`panics` annotation system
    would end up on nearly every function and prove nothing (see
-   [brief-audit.md](../research/archive/brief-audit.md), defect 11).
+   [brief-audit.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/brief-audit.md), defect 11).
 
 Host execution can also stop through cancellation, termination or the resource limit
 below, row FD-08 of the [fault-domain table](../design/interactions.md). Those outcomes
@@ -132,7 +132,7 @@ not one character where the caller can count characters first.
 
 Guest calls are bounded by a declared execution budget
 ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). This section
-states the contract. The [runtime record](../research/guest-depth-runtime-2026-09-05.md) is
+states the contract. The [runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is
 its implementation evidence, and [STATUS.md](../../STATUS.md) states what holds today.
 
 An execution declares one immutable maximum of simultaneous logical guest calls **per

@@ -498,7 +498,7 @@ operator works on `Result`; failure handling belongs to `try`
   **Iteration order is insertion order, guaranteed on every backend**: updating an
   existing key keeps its position; removing and reinserting moves it to the end. (The
   only order that is identical across interpreter/VM/Wasm/native by construction and
-  reproducible in tests; see [research](../research/runtime.md).)
+  reproducible in tests; see [research](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md).)
 - `Set<T>`: insertion-ordered hash set whose element type must have `Hash`, constructed
   empty as `Set<T>()`.
   `add(value)` mutates and returns `()`; `remove(value)` returns whether an element was

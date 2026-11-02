@@ -47,8 +47,8 @@ counts runs in the merge tier.
 Measured across 2026-09-06 into 2026-09-07 on Windows 11, one machine,
 `x86_64-pc-windows-gnu`, Rust 1.97.1,
 release profile, from the working tree described in
-[the hardening record](../../docs/research/hardening-pass-2026-09-06.md). Total run
-1,876 s. The retained record is [soak-2026-09-06.json](soak-2026-09-06.json).
+[the hardening record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/hardening-pass-2026-09-06.md). Total run
+1,876 s. The retained record is [soak-2026-09-06.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/soak-2026-09-06.json).
 
 | Workload | Operations | Wall | Floor, first half | Floor, second half | Growth | Allowed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -90,7 +90,7 @@ every withdrawal classified. That harness reached `main` in commit
 `8a439d2684e2f17f5432745ebff729e4d16eff27`; the run predates the merge and was taken from
 the candidate revision that became it. Other gates were compiling and running on the host
 at the same time, so the wall times carry that contention. Total run 1,889 s.
-The retained record is [soak-2026-09-07.json](soak-2026-09-07.json).
+The retained record is [soak-2026-09-07.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/soak-2026-09-07.json).
 
 | Workload | Operations | Wall | Floor, first half | Floor, second half | Growth | Allowed | Detectable per operation |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -131,7 +131,7 @@ commit `82d34b2077ef71f387caa7b672875f2af0bccbb7`, with the gate described in
 tests held both other build slots in 63 of the 72 one-minute load samples taken while the
 workloads ran and one of them in 7 more, and the processor load ranged from 3 to 100
 percent, with a median of 50, so the wall times carry that contention. Total run 4,624 s.
-The retained record is [soak-2026-10-03.json](soak-2026-10-03.json).
+The retained record is [soak-2026-10-03.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/soak-2026-10-03.json).
 
 This record covers the twelve owner dimensions implemented at that revision. It predates
 semantic archive retention and the later persistent-frontend ceilings. The October 9
@@ -180,7 +180,7 @@ Every first-half floor is lower than the 2026-09-07 run's, by 6 percent in
 `session-cycles` (726,958 against 771,895) to 37 percent in `file-cycling` (3,654,095
 against 5,798,536). That run kept its inputs, memos and revisions in Salsa; this one keeps
 them in the compiler's own arenas
-([the spine record](../../docs/research/compiler-owned-spine-2026-10-02.md)). The
+([the spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md)). The
 comparison is between two single runs on one machine.
 
 ## What the numbers do not say

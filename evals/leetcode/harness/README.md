@@ -2,10 +2,10 @@
 
 # Running and reconciling the recovered suite
 
-The [eight-array comparisons](../comparisons/arrays/README.md) and
-[seventeen numeric sequence comparisons](../comparisons/numeric-sequences/README.md)
-and [seventeen text comparisons](../comparisons/text-algorithms/README.md), plus
-[seventeen matrix/numeric comparisons](../comparisons/matrix-numeric-algorithms/README.md),
+The [eight-array comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/arrays/README.md) and
+[seventeen numeric sequence comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/numeric-sequences/README.md)
+and [seventeen text comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/text-algorithms/README.md), plus
+[seventeen matrix/numeric comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/matrix-numeric-algorithms/README.md),
 use the same concrete `compare_arrays.py` runner. Its consumed `--family`
 selection chooses `arrays` (the default), `numeric-sequences`, `text-algorithms` or
 `matrix-numeric-algorithms`, with shared

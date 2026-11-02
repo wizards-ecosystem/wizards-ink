@@ -68,7 +68,7 @@ gate, and whether ADR-0163 is revisited, are the owner's decisions.
 ## Source-bound run, 2026-09-28 (schema 3)
 
 **All seven rows hold on the final tree.** Five samples, retained record in
-[gate-2026-09-28.json](gate-2026-09-28.json), measured at `2026-09-28T02:46:39.9969052Z`
+[gate-2026-09-28.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-09-28.json), measured at `2026-09-28T02:46:39.9969052Z`
 by `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`, which exited 0. Its SHA-256 is
 `157a7e5f047166a56dd2992236f791859c45d5499378ff05188c4b1e41a1296b`.
 
@@ -96,13 +96,13 @@ counter these workloads observe.
 ## Source-bound run, 2026-09-27 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
-[gate-2026-09-27.json](gate-2026-09-27.json), measured at `2026-09-27T14:43:53.8402417Z`
+[gate-2026-09-27.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-09-27.json), measured at `2026-09-27T14:43:53.8402417Z`
 by `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`, which exited 0. Its SHA-256 is
 `66923ce7d0b0d19df6cd785d37ee2b4262715bf6d745d82afca84da863d962ab`.
 
 The run measured the native-cost change at `eabd06decdd39427fa4a2e6d3744e8ca1f65481d`,
 before that change's stack-bounds fix ([its implementation
-record](../../docs/research/native-cost-2026-09-27.md)). The integrator ran it from a
+record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md)). The integrator ran it from a
 `git archive` copy of `eabd06d` inside the integration worktree, so the record's
 `repository` field names that worktree's clean commit `f1682fd`, not the tree measured; the
 Wizzy runner the record hashes (`7f81c4e9...f08fe9`) was built from the `eabd06d` copy. The
@@ -140,7 +140,7 @@ On 2026-10-01: that run was made on 2026-09-28, and it is the entry above.
 was run for.** `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out
 benchmarks/memory/gate-2026-09-22.json`, on the clean tree at `1a5c92b` (the native sign
 analysis change, [its implementation
-record](../../docs/research/nonnegative-analysis-review-2026-09-19.md#implementation-record-2026-09-22)),
+record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/nonnegative-analysis-review-2026-09-19.md#implementation-record-2026-09-22)),
 stopped at `alloc_churn` sample 1 with the Wizzy runner's own
 `instrumented execution changed benchmark output`. No JSON exists for this run, and this
 entry retains the refusal rather than a table, because a refused gate is a result.
@@ -178,7 +178,7 @@ implementation record. The 2026-09-02 record below stays the last retained gate.
 
 **Every output equals its reference and the instrumented check passes, and four rows miss
 the 1.5× threshold.** Five samples, retained record in
-[gate-2026-09-23.json](gate-2026-09-23.json), measured at `2026-09-23T17:21:50.6917341Z`
+[gate-2026-09-23.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-09-23.json), measured at `2026-09-23T17:21:50.6917341Z`
 from clean commit `b3a2f790a07bda0b3a34ae37c1ff06e1c12d343c` and tree
 `3bf37af5ad581d99237067e142d756930d83f895` by `./benchmarks/memory/run.ps1 -Samples 5
 -RequireGate -Out benchmarks/memory/gate-2026-09-23.json`, which exits 1 because the gate
@@ -186,7 +186,7 @@ does not hold. Its SHA-256 is
 `c76ebdd961f2694c8962e2ee9d54ec6aef0c97708ac34a2bf7a38f205c5acd70`.
 
 This run establishes the cause of the refused run above and supersedes that entry's
-"likely mechanism" line. [The native yield record](../../docs/research/native-yield-2026-09-23.md)
+"likely mechanism" line. [The native yield record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-yield-2026-09-23.md)
 traces the wrong `alloc_churn` answer to a native tree proof that trusted a call result
 across a scheduler yield. It also covers the arena that a resumed continuation did not
 keep, the repair of both, and the tests.
@@ -261,7 +261,7 @@ them ([ADR-0107](../../docs/decisions/0107-native-optimization-follows-pointwise
 ## Source-bound run, 2026-09-02 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
-[gate-2026-09-02.json](gate-2026-09-02.json), measured at
+[gate-2026-09-02.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-09-02.json), measured at
 `2026-09-03T01:26:23.5310200Z` from clean commit
 `12e15648c58d6d3703af6284ad2bf881f1168804` and tree
 `5c13af7f16f7053904e356360a80c3fe1ef2fb1e`. Its SHA-256 is
@@ -309,7 +309,7 @@ distance.
 ## Source-bound run, 2026-09-01 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
-[gate-2026-09-01.json](gate-2026-09-01.json), measured at
+[gate-2026-09-01.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-09-01.json), measured at
 `2026-09-01T15:42:39.1502204Z` from clean commit
 `b7b248ae86e93b9fd33917fdcb9c88740abd4fc3` and tree
 `61d4ba70907b3438535d76919a2d90b8ec0099fd`. The record carries every raw sample,
@@ -347,7 +347,7 @@ taken after that path was repaired.
 ## Source-bound run, 2026-08-31 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
-[gate-2026-08-31.json](gate-2026-08-31.json), produced from a detached clean checkout of
+[gate-2026-08-31.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-08-31.json), produced from a detached clean checkout of
 commit `d2291cd0e547dd96e5ed913fa900d9ab72f9e62b` and tree
 `9fd31ada15125ed64e5c914de140d8274f4c77f5`. The record carries every raw sample, exact
 source revision and cleanliness, toolchain versions, executable hashes, and hashes of
@@ -370,7 +370,7 @@ recursive hot path before timing. All seven ran on the Cranelift tier without cr
 generic VM boundary.
 
 The preceding post-fix schema-2 run remains retained in
-[gate-2026-08-30.json](gate-2026-08-30.json), SHA-256
+[gate-2026-08-30.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-08-30.json), SHA-256
 `1b65c4efe650029fa3e78f8d7bbeea666c83b3a31bd4db9cea8a73fc21334d5f`. Schema 3 adds the
 clean commit and tree identity required to bind the measurements to reachable source.
 

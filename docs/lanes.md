@@ -25,7 +25,7 @@ For the M1 completion round the owner named one contributor integrator, working 
 owner's account, and that contributor was the release delegate
 [ADR-0167](decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for
 M1 declarations. That delegation ended when M1 was declared held on 2026-10-29
-([declaration](research/milestone-declarations-2026-10-29.md)).
+([declaration](declarations/m1.md)).
 
 Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
 and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate, which
@@ -56,10 +56,10 @@ anything; the prefixes bound what it may write.
 | capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
-([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
+([declaration](declarations/m1.md)); `fuzz/`, its runner and its
 record returned to the owner. The oracles, spine, runtime-tcb, audit, surface and coverage
 lanes retired on 2026-10-29 when M1 was declared held
-([declaration](research/milestone-declarations-2026-10-29.md)); their paths and the shared
+([declaration](declarations/m1.md)); their paths and the shared
 surfaces they held returned to the owner. A launch lane is drawn and not activated: **launch** would
 own `docs/launch/` without its two reserved files, `site/src/content/docs/`,
 `site/src/pages/` and `README.md`, and work G-123, G-130 and G-131; activating it means

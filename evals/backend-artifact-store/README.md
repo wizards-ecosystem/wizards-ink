@@ -7,7 +7,7 @@ errors and file operations. Dependencies and
 releases are read and written as text; each artifact is encoded to `Bytes` and written,
 read back and compared with `fs.write_bytes` and `fs.read_bytes`. The ordinary CLI
 and finite VM fault scenarios are tested in the
-[implementation record](../../docs/research/backend-artifact-store-2026-10-11.md).
+[implementation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/backend-artifact-store-2026-10-11.md).
 
 Each request has a caller-supplied immutable key. An existing artifact with exactly the
 expected contents is a cache hit. Different contents under the same key reject the

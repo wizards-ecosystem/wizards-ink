@@ -22,12 +22,12 @@ Prepare privately until [Gate 2](readiness.md#gate-2-public-preview), after the 
 and Bootstrap Baseline and the self-hosting fixed point. At that gate, publish the
 repository, verified artifacts, documentation, and demonstration together. Version numbers
 alone do not establish readiness. Public attention then follows beats, each one an
-externally verifiable event; [news beats](news-beats.md) names five, starting with Beat 1
+externally verifiable event; news beats names five, starting with Beat 1
 at Gate 2.
 
 The [maintainer decisions](#maintainer-decisions) below record channel, timing, disclosure,
 and funding recommendations with their evidence. Between announcements, follow the
-[adoption plan](adoption.md) for onboarding, releases, and contributor support. These are
+adoption plan for onboarding, releases, and contributor support. These are
 plans; they authorize no publication or outreach.
 
 ## Shared timing map
@@ -52,17 +52,17 @@ plans; they authorize no publication or outreach.
   synchronization rule.
 - [Website operations](site-operations.md) records the staged Cloudflare/GitHub state and
   owns launch completion, rollback, and exact cleanup procedures.
-- [Earned media](earned-media.md) defines the campaign, HN plan, press conduct,
+- Earned media defines the campaign, HN plan, press conduct,
   comparable-launch lessons, GitHub preparation, and evaluation sequence.
-- [Outlets and communities](outlets.md) ranks destinations and records current routes,
+- Outlets and communities ranks destinations and records current routes,
   restrictions, sources, and verification dates.
-- [Social strategy](social.md) assigns channels, cadence, formats, effort, and timing
+- Social strategy assigns channels, cadence, formats, effort, and timing
   to one maintainer.
-- [News beats](news-beats.md) preserves five distinct reasons to return to the story.
+- News beats preserves five distinct reasons to return to the story.
 - [Claims matrix](claims.md) maps possible language to evidence, caveats, and surfaces.
-- [Press-kit specification](press-kit.md) lists the exact verification package to
+- Press-kit specification lists the exact verification package to
   assemble at a candidate SHA.
-- [Adoption system](adoption.md) owns the machinery between beats: the onboarding
+- Adoption system owns the machinery between beats: the onboarding
   funnel, release cadence and owned audience, community architecture, contributor
   ladder, ecosystem seeding, funding, and agent-facing enablement.
 
@@ -85,22 +85,22 @@ the maintainer rather than hidden assumptions:
 | ID | Decision | Recommendation | Evidence |
 | --- | --- | --- | --- |
 | ATTN-1 | What unlocks the first public launch? | Gate 2, which follows Gate 1 and the v0.4 fixed point, plus every hard blocker listed under it. | [Readiness rationale](readiness.md#timing-decision), [Gate 2](readiness.md#gate-2-public-preview), and [roadmap](../../ROADMAP.md#program-map) |
-| ATTN-2 | Should Wizzy build in public before then? | No teaser track while the repository is private. Prepare quietly and begin public engineering logs at Beat 1. | [Social timing](social.md#timing) |
-| ATTN-3 | Is Hacker News a launch target? | Conditional only. Use it if the author has genuine community familiarity and can personally write and staff the discussion. | [HN plan](earned-media.md#hacker-news) and [current rules](outlets.md#conditional-community-routes) |
-| ATTN-4 | Is r/ProgrammingLanguages a launch target? | No under its current LLM-project rule. Do not evade the rule. Reconsider only after a transparent moderator decision. | [Community matrix](outlets.md#conditional-community-routes) |
-| ATTN-5 | Which public identities should exist? | Repository identity plus the author's personal LinkedIn and video presence. No full branded-network suite at launch; X is optional. | [Channel assignments](social.md#channel-assignments) |
-| ATTN-6 | Should media receive an exclusive? | No default exclusive. Offer a short factual pre-brief to one technically matched editor only when they request reporting time. | [Press conduct](earned-media.md#press-and-editorial-conduct) |
+| ATTN-2 | Should Wizzy build in public before then? | No teaser track while the repository is private. Prepare quietly and begin public engineering logs at Beat 1. | Social timing |
+| ATTN-3 | Is Hacker News a launch target? | Conditional only. Use it if the author has genuine community familiarity and can personally write and staff the discussion. | HN plan and current rules |
+| ATTN-4 | Is r/ProgrammingLanguages a launch target? | No under its current LLM-project rule. Do not evade the rule. Reconsider only after a transparent moderator decision. | Community matrix |
+| ATTN-5 | Which public identities should exist? | Repository identity plus the author's personal LinkedIn and video presence. No full branded-network suite at launch; X is optional. | Channel assignments |
+| ATTN-6 | Should media receive an exclusive? | No default exclusive. Offer a short factual pre-brief to one technically matched editor only when they request reporting time. | Press conduct |
 | ATTN-7 | Should AI involvement lead the story? | No. Disclose it accurately when relevant, use the compiler-verification hook sparingly, and keep the permanent use-case story unchanged. | [Positioning](positioning.md#ai-is-an-amplifier) and [claims](claims.md) |
-| ATTN-8 | When should `.wzi` enter GitHub Linguist? | Only after public, distributed usage meets Linguist's documented evidence threshold. | [GitHub plan](earned-media.md#github) |
-| ATTN-9 | What is the first follow-up headline? | The first public compatibility transition: a named language level moved with `wzi fix` and a rehearsed migration. | [Beat 2](news-beats.md#beat-2-the-first-public-compatibility-transition) |
+| ATTN-8 | When should `.wzi` enter GitHub Linguist? | Only after public, distributed usage meets Linguist's documented evidence threshold. | GitHub plan |
+| ATTN-9 | What is the first follow-up headline? | The first public compatibility transition: a named language level moved with `wzi fix` and a rehearsed migration. | Beat 2 |
 | ATTN-10 | Is private external review required before Beat 1? | Gate 1 requires external private reviewers to complete install and use tasks without maintainer rescue. Repeating the authority demo with two consenting readers on the preview candidate is strongly preferred. | [Gate 1 crucibles](readiness.md#crucibles) and [preview rehearsal](readiness.md#strongly-preferred-before-beat-1) |
 | ATTN-11 | What authenticates Beat 1 artifacts? | Checksums plus the existing release attestation are acceptable if clean-machine verification passes. Add a separate signing identity only through an explicit release-policy decision; do not claim signatures that do not exist. | [Release gate](readiness.md#installation-releases-and-platforms) |
 | ATTN-12 | What community and governance surface launches? | Publish the real single-maintainer decision process, a private security-report route, issues, and at most one durable discussion venue. Do not open chat until named moderation capacity exists. | [Contributor readiness](readiness.md#contributor-and-community-readiness) |
-| ATTN-13 | Which result becomes Beat 3? | Prefer a capability-security result if its model and independent reproduction are ready; otherwise choose the query-compiler result. Never announce a mixed or incomplete result package. | [Beat 3](news-beats.md#beat-3-a-reproducible-technical-result) |
-| ATTN-14 | Does the press kit use personal attribution or a photo? | Use a factual maintainer biography. A photo is optional and included only with the maintainer's affirmative choice. | [Media assets](press-kit.md#media-assets) |
-| ATTN-15 | What runs between beats? | The adoption system: feature-led release posts on a steady cadence, an RSS devlog, one community venue, a maintained contributor ladder, and honest annual numbers. | [Adoption system](adoption.md) |
-| ATTN-16 | What is the zero-install first touch if the browser playground is not ready at Beat 1? | A tested broken-program exercise repository in the Ziglings style. The playground remains strongly preferred and must run the release it claims to demonstrate. | [Funnel](adoption.md#the-funnel) |
-| ATTN-17 | What agent enablement ships at Beat 1? | The linked `llms.txt`, Markdown doc routes, template `AGENTS.md`, and the agent primer; the MCP guide ships only if its transcript passes the release gate. | [Agent-facing adoption](adoption.md#agent-facing-adoption) |
-| ATTN-18 | May Wizzy claim that coding agents write it well? | Only with a published eval set and per-release pass rates, as a supporting story in its own later post. Never "AI-native" positioning. | [Claims](claims.md) and [sequencing](adoption.md#sequencing) |
-| ATTN-19 | What funding surface exists at launch? | GitHub Sponsors from the first public day, plain-terms funding transparency, and a corporate anchor treated as an earned goal, not a claim. | [Funding](adoption.md#funding-and-sustainability) |
-| ATTN-20 | How is AI assistance disclosed? | One maintainer-written disclosure statement repeated on every public surface, a published accountability rule, a pre-publication audit of history and docs for unbacked claims, and provenance published only after review. | [Disclosure practice](earned-media.md#ai-provenance-disclosure) |
+| ATTN-13 | Which result becomes Beat 3? | Prefer a capability-security result if its model and independent reproduction are ready; otherwise choose the query-compiler result. Never announce a mixed or incomplete result package. | Beat 3 |
+| ATTN-14 | Does the press kit use personal attribution or a photo? | Use a factual maintainer biography. A photo is optional and included only with the maintainer's affirmative choice. | Media assets |
+| ATTN-15 | What runs between beats? | The adoption system: feature-led release posts on a steady cadence, an RSS devlog, one community venue, a maintained contributor ladder, and honest annual numbers. | Adoption system |
+| ATTN-16 | What is the zero-install first touch if the browser playground is not ready at Beat 1? | A tested broken-program exercise repository in the Ziglings style. The playground remains strongly preferred and must run the release it claims to demonstrate. | Funnel |
+| ATTN-17 | What agent enablement ships at Beat 1? | The linked `llms.txt`, Markdown doc routes, template `AGENTS.md`, and the agent primer; the MCP guide ships only if its transcript passes the release gate. | Agent-facing adoption |
+| ATTN-18 | May Wizzy claim that coding agents write it well? | Only with a published eval set and per-release pass rates, as a supporting story in its own later post. Never "AI-native" positioning. | [Claims](claims.md) and sequencing |
+| ATTN-19 | What funding surface exists at launch? | GitHub Sponsors from the first public day, plain-terms funding transparency, and a corporate anchor treated as an earned goal, not a claim. | Funding |
+| ATTN-20 | How is AI assistance disclosed? | One maintainer-written disclosure statement repeated on every public surface, a published accountability rule, a pre-publication audit of history and docs for unbacked claims, and provenance published only after review. | Disclosure practice |

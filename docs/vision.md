@@ -114,7 +114,7 @@ quantifier needs a superseding or amending ADR.
 ## What's already decided
 
 Every foundational fork has been decided and recorded: [decisions/](decisions/) holds the
-full set with rationale, and the [brief audit](research/archive/brief-audit.md) audits the
+full set with rationale, and the [brief audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/brief-audit.md) audits the
 original draft brief. This table lists the decisions, not what is built;
 [STATUS.md](../STATUS.md) owns that. Headlines:
 

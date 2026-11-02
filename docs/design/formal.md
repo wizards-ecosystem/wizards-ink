@@ -32,7 +32,7 @@ proof track needs.
 **Extension.**
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies
 declared guest-call depth and resource-limit transitions in Core. The
-[runtime record](../research/guest-depth-runtime-2026-09-05.md) is its implementation
+[runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is its implementation
 evidence and [STATUS.md](../../STATUS.md) states what holds today. The historical relation
 gate and existing arithmetic/inout conformance do not establish those transitions; the
 extension's own fixtures are attached to their rule families in the

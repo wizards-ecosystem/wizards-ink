@@ -94,7 +94,7 @@ The test matrix names this member `linux-x64`. Windows and macOS tests and cover
 GitHub-hosted runners and run only on a public repository, so this private repository does
 not start them. The nightly jobs in `ci.yml` run on request, and the laptop runner runs the
 same jobs for each new `main`. No hosted runner has executed them, so they supply no evidence
-([M1 declaration](docs/research/milestone-declarations-2026-10-29.md)).
+([M1 declaration](docs/declarations/m1.md)).
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
 A merge-tier failure blocks the merge. A nightly failure blocks the next declaration and is

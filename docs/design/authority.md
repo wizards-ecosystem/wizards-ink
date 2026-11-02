@@ -12,7 +12,7 @@ of the fourth, only the `wzi capabilities` report.
 
 Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
-([research/authority.md](../research/authority.md)), and reconciled by
+([research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)), and reconciled by
 [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md),
 [ADR-0081](../decisions/0081-opaque-types-seal-construction.md),
 [ADR-0083](../decisions/0083-one-runtime-driver.md), and
@@ -23,13 +23,13 @@ reporting, opaque representation boundaries, the unified production/simulation/r
 driver, and the **root capability handed to `main`**. Attenuating that root, scoped grants,
 and capability-taking standard-library operations are unbuilt M2 work.
 
-The [capability-runtime threat model](../research/capability-runtime-threat-model-2026-10-07.md)
-and [paired fixture contracts](../research/capability-runtime-adversarial-fixtures-2026-10-07.md)
+The [capability-runtime threat model](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-threat-model-2026-10-07.md)
+and [paired fixture contracts](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-adversarial-fixtures-2026-10-07.md)
 map twenty threats to their enforcers and limits. Current launch, data-boundary and cleanup
 controls are `tested`; target confinement, delegation, revocation and foreign boundaries
 remain `specified` or explicit trust obligations.
 
-Each layer has one job. The [authority study](../research/authority.md) records the
+Each layer has one job. The [authority study](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md) records the
 object-capability and capture-checking research behind their composition:
 
 ```text
@@ -83,7 +83,7 @@ fn main(caps: Caps) uses io, fs.read, net {
   no second API; a dependency that leans on ambient authority shows `ambient` in its
   derived manifest, which the install diff renders as a red flag. This avoids shipping two
   standard libraries, one ambient and one strict. As in CHERI's hybrid mode (`cited` in
-  [research/authority.md](../research/authority.md)), convenient and strict code may coexist
+  [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)), convenient and strict code may coexist
   iff the boundary is visible in the type system. The `ambient` effect is not declared today: `uses ambient` is an
   `unknown-effect` error.
 - This is the object-capability discipline: no ambient authority (or ambient as a
@@ -211,7 +211,7 @@ Scoped capability attenuation remains future: the root value exists, but nothing
 narrows it yet, so there is no observed attenuation for a manifest to record. Installed
 package manifests are designed to consume this analysis and the package initialization
 effects. Their derivation rule is recorded in
-[research/authority.md](../research/authority.md):
+[research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md):
 
 **Categories are conservative by construction.** A package's categories are the union
 of its *ground effects* (effects of its public API and init code, with effect variables
@@ -230,7 +230,7 @@ theorem in [formal.md](formal.md).
 **Escape hatches are top-of-lattice.** Anything reaching `unsafe.ffi`, `proc.spawn`,
 or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
 `fs.read`; the NDSS 2025 Deno study (`cited` in
-[research/authority.md](../research/authority.md)) found that gap in Deno's permissions.
+[research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)) found that gap in Deno's permissions.
 Silencing it in the diff requires an explicit audit entry. `wzi capabilities` already marks
 a `proc` requirement "full-authority equivalent"; the audit entry needs the package system.
 
@@ -238,7 +238,7 @@ Scopes and the install-time diff below are not built: they need a package system
 Wizzy does not have yet.
 
 Approval is **diff-based, never list-based**: Android users grant about 84% of permission
-requests and rarely read them (`cited` in [research/authority.md](../research/authority.md)),
+requests and rarely read them (`cited` in [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)),
 so the design shows what changed rather than the whole list. `wzi add` does not exist yet;
 this is the designed prompt:
 

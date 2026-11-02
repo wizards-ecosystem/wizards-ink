@@ -18,7 +18,7 @@ surface is [spec/12](../spec/12-resources.md).
 resource-limit propagation through that same unwind. Implicit close admission is exempt,
 explicit close and ordinary helpers stay budgeted, and there is no fresh cleanup allowance.
 Transferred arguments of a refused call remain owned for reverse cleanup with no body or
-inout copy-out. The [runtime record](../research/guest-depth-runtime-2026-09-05.md) is the
+inout copy-out. The [runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is the
 implementation evidence for these boundaries, including nested failure projection, and
 [STATUS.md](../../STATUS.md) states what holds today.
 

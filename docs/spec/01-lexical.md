@@ -144,7 +144,7 @@ fn summarise(rows: List<Row>, cutoff: Int) -> Summary
 ```
 
 Three companion rules close the classic newline-inference bug holes
-([research](../research/syntax-tooling.md)):
+([research](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/syntax-tooling.md)):
 
 - **Prefix operators are whitespace-sensitive.** `-`, `!`, `~`, and `&` are prefix
   operators only when flush against their operand: `-c` is negation, `a - c` is subtraction, and

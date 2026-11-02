@@ -111,12 +111,12 @@ runtime's exact boundary and must not be read as full-language OS support.
 
 ## Cross-repository evidence
 
-The [historical OS-userland study](research/archive/os-userland-study-2026-09-04.md) preserves the
+The [historical OS-userland study](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/os-userland-study-2026-09-04.md) preserves the
 original comparison with `the-wizards-os`, its decision-log references, and the questions
 that prompted the platform seam. That sibling repository owns its ABI. A Wizzy driver
 must bind the actual OS revision and executable host/target evidence before claiming
 compatibility; the archived constraints are not an ABI specification.
 
 The current sequence and baseline evidence belong to the roadmap and readiness gate.
-The [foundation preparation record](research/foundation-preparation-2026-09-04.md) records
+The [foundation preparation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-preparation-2026-09-04.md) records
 this work's scope and reconciliation evidence.

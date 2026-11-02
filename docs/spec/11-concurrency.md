@@ -170,7 +170,7 @@ inside it consume the task's remaining allowance, with no fresh cleanup budget.
 Simulation/replay records the declared limit and refuses a different-limit replay before
 execution. Successful deterministic runs with equal limits retain schedule independence;
 different legal schedules need not choose the same first failure. The [runtime
-record](../research/guest-depth-runtime-2026-09-05.md) retains the executed small-budget
+record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) retains the executed small-budget
 and child-replay observations with their own scopes beside the passing independent
 transition reference.
 

@@ -32,7 +32,7 @@ data, bugs end a fault domain, and cleanup uses the one structural unwind.
 | FD-16 | Scheduler failure | The runtime process ends; scheduler integrity is process authority | Best effort only; guest cleanup is not promised after scheduler corruption | Runtime failure with scheduler attribution when available | Never automatic | Not catchable or restartable inside the failed runtime |
 
 Rows FD-01 through FD-06, FD-09, and FD-10 describe implemented behavior at the current
-scope. The [G-027 runtime](../research/guest-depth-runtime-2026-09-05.md) adds
+scope. The [G-027 runtime](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) adds
 typed child resource-limit propagation and the declared per-task guest-depth budget to
 FD-08; this does not combine the separate compiler, artifact or allocation budgets, and
 [STATUS.md](../../STATUS.md) states what holds today.
