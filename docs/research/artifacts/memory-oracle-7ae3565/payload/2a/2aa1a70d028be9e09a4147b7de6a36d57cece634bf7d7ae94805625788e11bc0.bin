@@ -1,4 +1,0 @@
-{
-  "baseline": "Observation { value: Tuple([List([Int(1), Int(2)]), List([Int(9), Int(2)])]), closed: [] }",
-  "alteredError": "pc 3 Write(0, Index(2), 3, false): read of empty register 0"
-}

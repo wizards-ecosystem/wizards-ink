@@ -16,7 +16,6 @@ export const agentDocSections = [
 
 const summarizedPrefixes = [
   "design/decisions",
-  "design/research",
   "design/formal",
 ];
 const withheldPrefixes = ["project/launch"];

@@ -16,29 +16,11 @@ const REQUIRED_SECTIONS: [&str; 9] = [
 ];
 const TEMPLATE_FROM: u32 = 125;
 
-/// The closed set of lifecycle labels the research index defines in its legend.
-const LIFECYCLES: &[&str] = &[
-    "study",
-    "audit",
-    "proposal",
-    "implementation record",
-    "measurement",
-    "declaration",
-    "reconciliation",
-    "historical handoff",
-    "retired plan",
-    "archive",
-    "index",
-];
-
-/// Lifecycles that describe a closed record.
-const ARCHIVED: &[&str] = &["historical handoff", "retired plan", "archive"];
-
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Root pages, everything under `docs/` except raw artifacts, and the authored site; staged copies are generated from these and skipped.
+/// Root pages, everything under `docs/`, and the authored site; staged copies are generated from these and skipped.
 fn reference_surfaces() -> Vec<PathBuf> {
     let root = root();
     let mut found: Vec<PathBuf> = [
@@ -56,10 +38,7 @@ fn reference_surfaces() -> Vec<PathBuf> {
     .collect();
     let mut stack = vec![root.join("docs"), root.join("site/src/content/docs")];
     while let Some(dir) = stack.pop() {
-        let name = dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        if matches!(name.as_deref(), Some("artifacts" | "canonical")) {
+        if dir.file_name().is_some_and(|name| name == "canonical") {
             continue;
         }
         for entry in std::fs::read_dir(&dir).expect("documentation directory") {
@@ -213,29 +192,6 @@ fn missing_ledger_references(text: &str, rows: &BTreeSet<String>) -> Vec<String>
     missing
 }
 
-fn dangling_index_targets(index: &str, dir: &Path) -> Vec<String> {
-    let mut dangling = Vec::new();
-    let mut rest = index;
-    while let Some(at) = rest.find("](") {
-        rest = &rest[at + 2..];
-        let Some(end) = rest.find(')') else {
-            break;
-        };
-        let target = rest[..end].split('#').next().unwrap_or_default();
-        if std::path::Path::new(target)
-            .extension()
-            .is_some_and(|extension| extension == "md")
-            && !target.contains("://")
-            && !target.starts_with("..")
-            && !dir.join(target).is_file()
-            && !dangling.iter().any(|seen| seen == target)
-        {
-            dangling.push(target.to_owned());
-        }
-    }
-    dangling
-}
-
 /// Whitespace-normalized so a phrase may wrap.
 fn section_words(text: &str, heading: &str) -> Option<String> {
     let (_, section) = text.split_once(&format!("\n## {heading}"))?;
@@ -332,17 +288,6 @@ fn every_named_ledger_item_has_a_roadmap_row() {
 }
 
 #[test]
-fn every_indexed_research_report_exists() {
-    let research = root().join("docs/research");
-    let index = std::fs::read_to_string(research.join("README.md")).expect("research index");
-    let dangling = dangling_index_targets(&index, &research);
-    assert!(
-        dangling.is_empty(),
-        "the research index names reports that do not exist: {dangling:?}"
-    );
-}
-
-#[test]
 fn the_reference_scanners_catch_what_they_exist_to_catch() {
     let decisions: BTreeSet<String> = ["0001".to_owned(), "0137".to_owned()].into_iter().collect();
     assert_eq!(
@@ -355,12 +300,6 @@ fn the_reference_scanners_catch_what_they_exist_to_catch() {
     assert_eq!(
         missing_ledger_references("G-001 holds; G-999 was renumbered; WZA-G-001x", &rows),
         vec!["G-999".to_owned()]
-    );
-
-    let dir = root().join("docs/research");
-    assert_eq!(
-        dangling_index_targets("[a](README.md) [b](missing-report.md#x)", &dir),
-        vec!["missing-report.md".to_owned()]
     );
 }
 
@@ -490,95 +429,6 @@ fn the_decision_scanner_catches_a_number_claimed_twice() {
         missing_decision_references("ADR-0001 and ADR-0002 exist; ADR-0003 does not", &numbers),
         vec!["0003".to_owned()]
     );
-}
-
-/// So a closed handoff or a retired plan can never pass for current guidance by omission.
-#[test]
-fn every_indexed_research_report_carries_a_lifecycle() {
-    let index =
-        std::fs::read_to_string(root().join("docs/research/README.md")).expect("research index");
-    let mut rows = 0;
-    for line in index.lines().filter(|line| line.starts_with("| [")) {
-        let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
-        assert_eq!(cells.len(), 4, "index row has the wrong shape: {line}");
-        assert!(
-            LIFECYCLES.contains(&cells[1]),
-            "unknown lifecycle {:?} in {line}",
-            cells[1]
-        );
-        rows += 1;
-    }
-    assert!(rows >= 50, "the research index shrank to {rows} rows");
-    for label in LIFECYCLES {
-        assert!(
-            index.contains(&format!("`{label}`")),
-            "the legend does not define {label:?}"
-        );
-    }
-}
-
-#[test]
-fn every_research_report_is_listed_by_its_index() {
-    let root = root();
-    let research = root.join("docs/research");
-    let index = std::fs::read_to_string(research.join("README.md")).expect("research index");
-    let mut missing = Vec::new();
-    for (dir, prefix) in [
-        (research.clone(), ""),
-        (research.join("archive"), "archive/"),
-    ] {
-        for entry in std::fs::read_dir(&dir).expect("research directory") {
-            let name = entry.expect("research entry").file_name();
-            let name = name.to_string_lossy();
-            if name == "README.md" || !name.ends_with(".md") {
-                continue;
-            }
-            if !index.contains(&format!("({prefix}{name})")) {
-                missing.push(format!("{prefix}{name}"));
-            }
-        }
-    }
-    missing.sort();
-    assert!(
-        missing.is_empty(),
-        "reports absent from the index: {missing:?}"
-    );
-}
-
-/// The split is what lets a reader skip the trail.
-#[test]
-fn an_archived_report_lives_in_the_archive_and_says_so() {
-    let research = root().join("docs/research");
-    let index = std::fs::read_to_string(research.join("README.md")).expect("research index");
-    for row in index.lines().filter(|line| line.starts_with("| [")) {
-        let cells: Vec<&str> = row.trim_matches('|').split(" | ").collect();
-        let target = cells[0]
-            .split("](")
-            .nth(1)
-            .and_then(|rest| rest.strip_suffix(')'))
-            .unwrap_or_default();
-        let lifecycle = cells[1].trim();
-        let archived = target.starts_with("archive/");
-        if ARCHIVED.contains(&lifecycle) {
-            assert!(
-                archived,
-                "{target} is a closed {lifecycle} outside archive/"
-            );
-        }
-        if archived {
-            assert!(
-                ARCHIVED.contains(&lifecycle) || lifecycle == "audit",
-                "{target} is a live {lifecycle} inside archive/"
-            );
-            let text = std::fs::read_to_string(research.join(target)).expect("archived report");
-            assert!(
-                text.lines()
-                    .take(6)
-                    .any(|line| line.starts_with("> **Archived ")),
-                "{target} does not open with its archive banner"
-            );
-        }
-    }
 }
 
 #[test]

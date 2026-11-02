@@ -36,12 +36,6 @@ fn outstanding(file: &str) -> usize {
         .map_or(0, |(_, count)| *count)
 }
 
-/// The rule is about claims Wizzy makes; `research/README.md` calls itself the evidence trail.
-fn is_citation(path: &Path) -> bool {
-    path.components()
-        .any(|part| part.as_os_str() == "research" || part.as_os_str() == "review-2026-08-24.md")
-}
-
 fn without_code(para: &str) -> String {
     let mut prose = String::new();
     let mut inside = false;
@@ -66,9 +60,7 @@ fn docs() -> Vec<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "md")
-                && !is_citation(&path)
-            {
+            } else if path.extension().is_some_and(|extension| extension == "md") {
                 files.push(path);
             }
         }

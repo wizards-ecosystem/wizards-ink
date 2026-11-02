@@ -6,7 +6,6 @@
 * text=auto eol=lf
 
 # Retained evidence keeps the exact bytes addressed by its recorded hashes.
-docs/research/artifacts/** -text
 evals/agents/retained/** -text
 evals/leetcode/results/** -text
 evals/leetcode/problems/catalog.json -text

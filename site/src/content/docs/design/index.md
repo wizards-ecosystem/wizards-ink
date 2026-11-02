@@ -1,6 +1,6 @@
 ---
-title: Design and research
-description: The vision, the compiler architecture, the accepted decision records, the formal core, and the dated research behind them.
+title: Design
+description: The vision, the compiler architecture, the accepted decision records, and the formal core.
 sidebar:
   order: 1
 ---
@@ -16,10 +16,10 @@ around them:
 - [Architecture decisions](./decisions/): the accepted records, the language's law.
 - [Formal model](./formal/): the Core calculus, its theorems, and the evidence class each
   one currently has.
-- [Research record](./research/): dated studies, audits, and implementation records.
 - [Memory evidence](./evidence/memory/): the benchmark method and the raw records.
 - [Documentation map](../project/documentation/): which file owns which fact and how a
   change reaches the site.
 
-A dated research record describes the tree as it was on its date and may not match the
-current commit. For what holds today, read [Project status](../project/status/).
+For what holds today, read [Project status](../project/status/). Dated studies and raw
+evidence stay outside the tree at the evidence tag the
+[declarations](../project/declarations/m1/) name.

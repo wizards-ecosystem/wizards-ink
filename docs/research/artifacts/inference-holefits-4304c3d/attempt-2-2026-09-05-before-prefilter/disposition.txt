@@ -1,1 +1,0 @@
-The complete first ownership implementation passed exact query parity and all gates. Independent review identified extra type lookup and clone work for rejected candidates; a shared checker-owned selection predicate restores the prior skip order. No performance parity is claimed.

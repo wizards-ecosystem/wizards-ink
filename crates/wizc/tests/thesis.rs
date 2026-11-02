@@ -40,10 +40,7 @@ fn public_surfaces() -> Vec<PathBuf> {
     ];
     let mut stack = vec![root.join("docs"), root.join("site/src/content/docs")];
     while let Some(dir) = stack.pop() {
-        let name = dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        if matches!(name.as_deref(), Some("research" | "canonical")) {
+        if dir.file_name().is_some_and(|name| name == "canonical") {
             continue;
         }
         let entries =

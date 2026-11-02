@@ -1,7 +1,0 @@
-flowchart LR
-    Peer[Model-controlled MCP peer] --> Relative[Lexical relative-name policy]
-    Operator[Operator-selected root] --> Capability[Retained directory capability]
-    Relative --> Loader[Shared project loader]
-    Capability --> Loader
-    Loader --> Inside[Inside-root enumeration and reads]
-    Escape[Outside link or namespace] -. denied .-> Capability

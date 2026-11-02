@@ -2,8 +2,9 @@
 
 Every accepted design decision in Wizzy is recorded here. Format and rules:
 [CONTRIBUTING.md](../../CONTRIBUTING.md). A decision is revisited only by a superseding or
-amending ADR citing new evidence. The [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md)
-indexes every current/superseded edge and its implementation evidence; neither a newer
+amending ADR citing new evidence. The [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md),
+frozen at the evidence tag by [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md),
+indexes every current/superseded edge through ADR-0173 and its implementation evidence; neither a newer
 date nor untracked prose silently wins. Records 0125 to 0136 reconcile the law with the
 owner-approved [source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md); where an old
 record's own revisit trigger did not fire, the new record says so and cites the owner

@@ -1,8 +1,0 @@
-{
-  "skillVersion": "unreleased",
-  "toolchainVersions": ["unreleased"],
-  "supportedLanguageLevels": ["unreleased"],
-  "canonicalSite": "https://wizzylang.org",
-  "canonicalDocumentation": "https://wizzylang.org/llms.txt",
-  "sourceCommit": "working-tree"
-}

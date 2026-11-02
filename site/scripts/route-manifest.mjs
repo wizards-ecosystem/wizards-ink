@@ -98,10 +98,9 @@ const routeGroups = [
     searchable: true,
   },
   {
-    directory: "docs/research",
-    routeDirectory: "design/research",
-    indexTitle: "Research record",
-    searchable: false,
+    directory: "docs/declarations",
+    routeDirectory: "project/declarations",
+    searchable: true,
   },
 ];
 
@@ -112,15 +111,6 @@ const anchorAliases = new Map([
       {
         alias: "8-stated-properties",
         target: "8-stated-propositions",
-      },
-    ],
-  ],
-  [
-    "docs/research/archive/audit-2026-08-26-foundations.md",
-    [
-      {
-        alias: "r04-floats-ord-and-eq-disagree",
-        target: "r04-floats-ord-and-eq-disagreed--resolved-by-adr-0069",
       },
     ],
   ],
@@ -154,10 +144,6 @@ const excludedExact = new Map([
 ]);
 
 const excludedPrefixes = [
-  [
-    "docs/research/artifacts/",
-    "raw hashed evidence remains in the repository without documentation transformation",
-  ],
   ["crates/", "crate-local package documentation remains on GitHub"],
   [
     "evals/",

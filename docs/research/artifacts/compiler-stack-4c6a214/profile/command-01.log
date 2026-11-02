@@ -1,9 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
-     Running unittests src\lib.rs (C:\Users\isaac\Documents\wizards-ink\target\debug\deps\wizc-2e6bf561ee2212ec.exe)
-
-running 2 tests
-test stack_profile::tests::nested_measurements_and_unwind_restore_the_parent ... ok
-test stack_profile::tests::overlapping_threads_have_independent_records ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 378 filtered out; finished in 0.00s
-

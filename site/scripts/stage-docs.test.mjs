@@ -21,17 +21,6 @@ test("the route manifest covers every audited Markdown source", async () => {
   assert.ok(audited.includes("site/README.md"));
   assert.match(exclusionReason("site/README.md"), /loaded directly/);
   assert.match(exclusionReason("inbox_notes/batch5-website.md"), /prompt/);
-  assert.match(
-    exclusionReason(
-      "docs/research/artifacts/compiler-local-gates-4c6a214/summary.md",
-    ),
-    /raw hashed evidence/,
-  );
-  assert.ok(
-    !routes.some((entry) =>
-      entry.source.startsWith("docs/research/artifacts/"),
-    ),
-  );
   assert.ok(
     routes.some(
       (entry) =>
@@ -172,15 +161,14 @@ test("a repository directory without a README becomes a GitHub tree link", async
   assert.doesNotMatch(output, /examples\/v0\.1\/README\.md/);
 });
 
-test("raw evidence Markdown keeps its repository link and bytes", async () => {
-  const source =
-    "docs/research/artifacts/compiler-local-gates-4c6a214/summary.md";
+test("excluded Markdown keeps its repository link and bytes", async () => {
+  const source = "fuzz/README.md";
   const before = await readFile(path.join(repoRoot, source));
   const routes = await buildRouteManifest();
   for (const machine of [false, true]) {
     const output = await transformMarkdown(
       "ROADMAP.md",
-      `# Roadmap\n\nSee [the retained evidence](${source}).\n`,
+      `# Roadmap\n\nSee [the fuzzing notes](${source}).\n`,
       routes,
       { machine },
     );

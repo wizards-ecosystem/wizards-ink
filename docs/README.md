@@ -12,9 +12,9 @@ to them instead of becoming another source of truth.
 | Build and run it | [Installation](../site/src/content/docs/learn/installation.md) | [First project](../site/src/content/docs/learn/first-project.md), [CLI reference](../site/src/content/docs/reference/cli.md) |
 | Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
 | Contribute | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Working standards](../AGENTS.md), [governance](../GOVERNANCE.md), then the affected decision and roadmap row |
-| Investigate a decision | [Decision index](decisions/README.md) | The record's rationale and revisit conditions; the [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md) for implementation evidence |
+| Investigate a decision | [Decision index](decisions/README.md) | The record's rationale and revisit conditions; the [declaration](declarations/m1.md) and the evidence tag it names for implementation evidence |
 | Execute a milestone | [Program map](../ROADMAP.md#program-map) | Its acceptance rows, [decision points](../ROADMAP.md#decision-points), declarations ([M0](declarations/m0.md), [M1](declarations/m1.md)), and [release gates](launch/readiness.md) |
-| Review evidence | [Research index](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md) | Follow its lifecycle labels and the record's dated limitations |
+| Review evidence | [M1 declaration](declarations/m1.md) | Each page names its revision, its limitations and the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11) that keeps the records |
 | Write documentation or public copy | [Writing guide](writing.md) | [Claims matrix](launch/claims.md), [positioning](launch/positioning.md), then the canonical owner below |
 
 ## Why these files are separate
@@ -59,15 +59,13 @@ to it, or teaches around it without restating it.
 | How the architecture works and how features interact | [design/](design/) and [design/interactions.md](design/interactions.md) | Teaching pages may explain a mechanism; they may not carry an implementation status |
 | The typed calculus, its rule index, and the evidence vocabulary | [formal/core.md](formal/core.md), [formal/core-index.md](formal/core-index.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md, and `claims.rs` enforces their use |
 | What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The README and the site stage its status block; no other page restates a status |
-| Each foundation's governing record, spec chapter, backend status, fixtures, and evidence class | [research/foundation-law-matrix.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md) | STATUS summarizes by area; the matrix is per record and `law.rs` keeps it complete |
-| What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A research record may propose; only a roadmap row schedules, and only the owner adds or moves one |
+| What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A study may propose; only a roadmap row schedules, and only the owner adds or moves one |
 | Which lane may write which paths, the rows it is working, and the shared surfaces it holds | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task contract owns the exact paths of one task; no other page restates an assignment |
-| What a milestone declaration bound | The dated declaration record indexed in [research/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md) | The roadmap row's `Status` column carries the held marker and its Acceptance links the declaration |
+| What a milestone declaration bound | The milestone's page in [declarations/](declarations/m1.md) | The roadmap row's `Status` column carries the held marker and its Acceptance links the page |
 | Measured performance and scale | [benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md) and [benchmarks/scale/RESULTS.md](../benchmarks/scale/RESULTS.md) | STATUS keeps one summary; every other surface links rather than quoting rows |
 | What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is checked against its forbidden list |
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
-| Dated evidence: studies, proposals, implementation records, live audits | [research/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md) | Nonnormative; a record's date is the state it examined, never a current claim |
-| Retained historical evidence | [research/archive/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md#archive) | Evidence still supporting a decision or claim stays source-bound behind a dated banner; superseded working notes are deleted after their live obligations reach the canonical owner |
+| Evidence: studies, implementation records, audits and raw runs | The annotated tag [`evidence-2026-11`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11) | Outside the tree under [ADR-0174](decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md); a record's date is the state it examined, never a current claim |
 | License terms and attribution | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE), [NOTICE](../NOTICE) | Summaries link to the full texts; crate distribution copies remain byte-identical |
 | Names and logo permissions | [TRADEMARK.md](../TRADEMARK.md) | README and site explanations link to this policy |
 | Contribution and decision authority | [CONTRIBUTING.md](../CONTRIBUTING.md), [GOVERNANCE.md](../GOVERNANCE.md) | Support and community pages route readers to the relevant procedure |
@@ -80,15 +78,14 @@ to it, or teaches around it without restating it.
 
 **Design.** Decided architecture. Corrected to match law when the two disagree.
 
-**Current state.** STATUS.md and the foundation matrix. Changed whenever the tree changes.
+**Current state.** STATUS.md. Changed whenever the tree changes.
 
 **Plan.** ROADMAP.md, docs/lanes.md, and the readiness gates. Changed by an owner
 decision, never by drift.
 
-**Evidence.** Dated studies, measurements and declarations under research/. Keep the
-source revision and limitations of evidence that supports a decision or claim. Delete
-superseded working notes and obsolete plans once their live obligations have reached the
-canonical owner and their links have been updated; do not retain them as a log of work.
+**Evidence.** Studies, measurements and raw runs live outside the tree and are reached by an
+annotated tag. A [declaration page](declarations/m1.md) keeps the source revision, the
+limitations and the tag of the evidence behind a held row. The tree keeps no log of work.
 
 **View.** The site, the README's copied blocks, the agent skill's generated reference, and
 the machine-readable exports. Regenerated, never edited by hand.
@@ -101,9 +98,9 @@ the machine-readable exports. Regenerated, never edited by hand.
    amending record
    ([CONTRIBUTING.md](../CONTRIBUTING.md#how-decisions-get-made),
    [GOVERNANCE.md](../GOVERNANCE.md#supersession)) and update the decision index, the
-   matrix row, the affected spec chapter and design pages, and the roadmap row in the same
+   affected spec chapter and design pages, and the roadmap row in the same
    change.
-3. If the fact is current state, change STATUS.md and the matrix row, then the acceptance
+3. If the fact is current state, change STATUS.md, then the acceptance
    or evidence the roadmap row names, and the readiness box and claims row when a gate or a
    public claim moves. If the change makes a roadmap row held, set its `Status` cell in the
    same change and run `python scripts/lanes.py`, which reports the rows that became ready.
@@ -111,13 +108,11 @@ the machine-readable exports. Regenerated, never edited by hand.
    the documentation tests (`law.rs`, `thesis.rs`, `program.rs`, `records.rs`, `claims.rs`,
    `links.rs`, `core_law.rs`), `pnpm --dir site check` to stage and verify the site, and
    `node scripts/generate_agent_reference.mjs --check` for the agent reference.
-5. Do not open a new audit, handoff, or plan file for a change. A dated research record
-   is warranted only when durable evidence needs a home the owners above do not provide,
-   and it enters [research/README.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md) with its disposition.
+5. Do not open a new audit, handoff, or plan file for a change. Evidence goes to the bundle
+   outside the tree, and narrative goes to the commit or pull request.
 
 ## What is not documentation
 
-`docs/research/artifacts/` holds hashed raw evidence and is deliberately not staged.
 `examples/future/` holds design sketches that only have to lex; `examples/v0.1/`,
 `examples/v0.2/`, `examples/v0.3/`, and `examples/site/` are the gated acceptance
 programs. `generated/` holds evidence populations and the compiler-shaped rehearsal.

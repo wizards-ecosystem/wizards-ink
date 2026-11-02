@@ -180,7 +180,7 @@ export default defineConfig({
           ],
         },
         {
-          label: "Design and research",
+          label: "Design",
           collapsed: true,
           items: [
             { slug: "design" },
@@ -188,7 +188,6 @@ export default defineConfig({
             { slug: "design/architecture" },
             { slug: "design/decisions" },
             { slug: "design/formal" },
-            { slug: "design/research" },
           ],
         },
         {

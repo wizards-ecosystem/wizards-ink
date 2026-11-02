@@ -123,7 +123,6 @@ test("published copy does not use em dashes", async () => {
   ];
   const record = [
     path.join("docs", "decisions"),
-    path.join("docs", "research"),
     path.join("docs", "spec", "prelude-inventory.md"),
   ];
   const staged = [

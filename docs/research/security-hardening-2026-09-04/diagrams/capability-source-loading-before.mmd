@@ -1,6 +1,0 @@
-flowchart LR
-    Peer[Model-controlled MCP peer] --> Service[Service pathname admission]
-    Service --> Loader[Shared project loader]
-    Loader --> Ambient[Ambient filesystem]
-    Mutator[In-root rename or link replacement] --> Ambient
-    Ambient --> Outside[Outside-root source]

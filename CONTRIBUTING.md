@@ -315,8 +315,8 @@ Markdown one way and requires every Markdown file to be routed or explicitly exc
 Authored site pages teach and navigate; generated pages are never edited by hand.
 
 Edit the owner, update the acceptance or evidence its roadmap row names, and regenerate
-the views. A change needs no new audit, handoff, or plan file. Add a dated research record
-only for durable evidence with no existing home, and index it with its disposition.
+the views. A change needs no new audit, handoff, or plan file. Evidence goes to the bundle
+outside the tree, and narrative goes to the commit or pull request.
 
 ## Doc style
 

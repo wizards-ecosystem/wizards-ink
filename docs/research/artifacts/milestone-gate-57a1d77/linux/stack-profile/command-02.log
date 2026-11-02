@@ -1,9 +1,0 @@
-   Compiling wizc v0.0.1 (/home/limb06/wzwt-src/crates/wizc)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.58s
-     Running tests/ordinary_stack.rs (target/debug/deps/ordinary_stack-4254dee2fc31ceb6)
-
-running 1 test
-test public_compiler_calls_complete_on_an_ordinary_spawned_thread ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.90s
-

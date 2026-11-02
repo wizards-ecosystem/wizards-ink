@@ -1,4 +1,0 @@
-   Compiling wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-holefits\crates\wizc)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.53s
-     Running `target\debug\examples\hole_fit_parity.exe C:\Users\isaac\Documents\wizards-ink-g022-holefits\target\hole-fit-parity\inputs.json C:\Users\isaac\Documents\wizards-ink-g022-holefits\target\hole-fit-parity\after.jsonl`
-953 cases, 24 with holes, 29 written holes, 3 answered cursor positions

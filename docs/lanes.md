@@ -64,7 +64,7 @@ surfaces they held returned to the owner. A launch lane is drawn and not activat
 own `docs/launch/` without its two reserved files, `site/src/content/docs/`,
 `site/src/pages/` and `README.md`, and work G-123, G-130 and G-131; activating it means
 moving those three ids out of the parked table into a lane row. The dated assignments of
-each round live in its task contracts and in the research record it produced, not here;
+each round live in its task contracts and its commits, not here;
 a transfer between lanes never declares a roadmap row held.
 
 ## Shared surfaces

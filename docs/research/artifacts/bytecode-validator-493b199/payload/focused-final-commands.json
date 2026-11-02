@@ -1,1 +1,0 @@
-[["cargo", "test", "-p", "wizc", "--lib", "vm::", "--locked"], ["cargo", "test", "-p", "wizc", "--test", "vm", "--test", "memory", "--test", "resources", "--test", "concurrency", "--test", "artifact", "--locked"]]
