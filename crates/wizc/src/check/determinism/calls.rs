@@ -755,7 +755,7 @@ impl<'budget> Checker<'budget, '_> {
             _ => None,
         };
         match bound {
-            Some(_) => Ok(bound),
+            Some(value) => Ok(value),
             None if self.ty_may_hold_channel(ty)? => self.workspace.value_unknown(self.budget),
             None => Ok(None),
         }

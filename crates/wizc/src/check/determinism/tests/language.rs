@@ -171,6 +171,22 @@ fn a_return_or_try_out_of_a_for_inout_writes_its_element_back() {
 }
 
 #[test]
+fn an_inout_value_with_no_channel_stays_known() {
+    let untouched = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/an_inout_value_with_no_channel_stays_known-01.wzi"
+    );
+    assert!(codes(untouched).is_empty(), "{:?}", codes(untouched));
+    let cleared = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/an_inout_value_with_no_channel_stays_known-02.wzi"
+    );
+    assert!(codes(cleared).is_empty(), "{:?}", codes(cleared));
+    let conflict = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/an_inout_value_with_no_channel_stays_known-03.wzi"
+    );
+    assert_eq!(codes(conflict), ["nondeterministic-channel"]);
+}
+
+#[test]
 fn nested_map_entries_do_not_join_outer_duplicate_key_cleanup() {
     let source = r"
 resource Marker {
