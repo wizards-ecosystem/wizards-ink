@@ -278,6 +278,7 @@ fn print_results_json(
                 "output": test.output,
                 "report": test.failure,
                 "failure_detail": test.failure_detail.as_ref().map(interp::Panic::to_json),
+                "seed": seed,
             })
         })
         .collect();

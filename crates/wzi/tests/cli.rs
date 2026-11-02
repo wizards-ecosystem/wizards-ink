@@ -1631,6 +1631,11 @@ fn a_failing_test_carries_its_own_output() {
         "from two
 "
     );
+    let seeded = wzi(&root, &["test", "--json", "--seed", "47"]);
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&seeded.stdout).expect("one JSON document");
+    let tests = parsed.as_array().expect("an array of tests");
+    assert!(tests.iter().all(|test| test["seed"] == 47), "{parsed}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 

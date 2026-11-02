@@ -119,6 +119,8 @@ with the `suspend` behavior fact may park, and every call entry and loop back-ed
 fuel check where the task may yield or receive a pending cancellation.
 
 A human `wzi test` run with a failure prints `seed: N`; `--seed N` replays that run.
+`wzi test --json` prints an array with one entry per test, each with `test`, `passed`,
+`output`, `report`, `failure_detail` and that `seed`.
 
 ## Coverage and deterministic faults
 
