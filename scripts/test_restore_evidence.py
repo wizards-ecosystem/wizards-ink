@@ -25,7 +25,7 @@ class RestoreTests(unittest.TestCase):
         git(self.origin, "add", "-f", "-A")
         git(self.origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "evidence")
         git(self.origin, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", restore_evidence.TAG, "-m", "evidence")
-        git(self.origin, "rm", "-q", "--cached", str(data.relative_to(self.origin)))
+        git(self.origin, "rm", "-rq", "--cached", "evals")
         git(self.origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "removed")
         self.clone = base / "clone"
         git(base, "clone", "-q", "--no-tags", self.origin.as_uri(), str(self.clone))
