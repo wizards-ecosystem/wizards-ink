@@ -388,22 +388,43 @@ fn log_defect(path: &str) -> Option<String> {
     {
         return Some(format!("{path} has a date in its path"));
     }
-    if [".log", ".lcov", ".gz"]
-        .iter()
-        .any(|extension| name.ends_with(extension))
-    {
-        return Some(format!("{path} is a log"));
-    }
     None
+}
+
+/// Tracked only: a command's redirected output in a checkout is nobody's commit.
+fn is_tracked_log(path: &str) -> bool {
+    [".log", ".lcov", ".gz"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+fn tracked_paths() -> Vec<String> {
+    let output = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root())
+        .output()
+        .expect("git ls-files");
+    assert!(output.status.success(), "git ls-files failed");
+    String::from_utf8(output.stdout)
+        .expect("tracked paths are UTF-8")
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// [ADR-0174]: prose never held this, so a failing test does.
 #[test]
 fn the_tree_keeps_no_logs_of_its_work() {
-    let defects: Vec<String> = listed::listed_paths(&root())
+    let mut defects: Vec<String> = listed::listed_paths(&root())
         .iter()
         .filter_map(|path| log_defect(path))
         .collect();
+    defects.extend(
+        tracked_paths()
+            .into_iter()
+            .filter(|path| is_tracked_log(path)),
+    );
     assert!(defects.is_empty(), "{}", defects.join("\n"));
 }
 
@@ -422,12 +443,18 @@ fn the_log_scanner_catches_what_it_exists_to_catch() {
         "evals/leetcode/REPORT.md",
         "evals/leetcode/comparisons/arrays/cases.json",
         "generated/runs/one.md",
+    ] {
+        assert!(log_defect(refused).is_some(), "{refused} passed");
+    }
+    for log in [
         "crates/wizc/out.log",
         "crates/wizc/coverage.lcov",
         "fuzz/bundle.gz",
     ] {
-        assert!(log_defect(refused).is_some(), "{refused} passed");
+        assert!(is_tracked_log(log), "{log} passed");
+        assert_eq!(log_defect(log), None);
     }
+    assert!(!is_tracked_log("docs/README.md"));
     for allowed in [
         "docs/README.md",
         "docs/declarations/m1.md",
