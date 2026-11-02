@@ -147,6 +147,14 @@ fn a_type_with_many_paths_stops_at_the_projection_bound() {
 }
 
 #[test]
+fn a_lone_assignment_target_runs_before_its_value() {
+    let source = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/a_lone_assignment_target_runs_before_its_value-01.wzi"
+    );
+    assert_eq!(codes(source), ["nondeterministic-channel"]);
+}
+
+#[test]
 fn nested_map_entries_do_not_join_outer_duplicate_key_cleanup() {
     let source = r"
 resource Marker {

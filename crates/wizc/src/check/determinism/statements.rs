@@ -36,6 +36,7 @@ impl<'budget> Checker<'budget, '_> {
                 let (target, value) = (*target, *value);
                 work.defer(self.budget, Frame::AssignDone { target, value })?;
                 work.expr(self.budget, value)?;
+                self.defer_lone_target(target, work)?;
             }
             StmtKind::Expr(expr) => work.expr(self.budget, *expr)?,
             StmtKind::Loop(kind) => self.enter_loop(kind, Site::new(module, span), work)?,
@@ -73,7 +74,52 @@ impl<'budget> Checker<'budget, '_> {
         }
         let callable = self.callable_value(module, value, work.env)?;
         let callable = self.expr_is_callable(module, target)?.then_some(callable);
-        self.assign_target(target, work.value, callable, work)
+        self.write_target(target, work.value, callable, work)?;
+        Ok(())
+    }
+
+    /// The parts of a lone assignment target, which run before its value.
+    fn defer_lone_target(
+        &mut self,
+        target: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        if matches!(
+            self.ast(module).expr(target).kind,
+            ExprKind::Tuple(_) | ExprKind::Name(_)
+        ) {
+            return Ok(());
+        }
+        if self.place_in_env(module, target)? {
+            self.defer_place_indexes(module, target, work)
+        } else {
+            work.expr(self.budget, target)
+        }
+    }
+
+    /// Whether `target` is a field and index path from a binding the environment holds.
+    fn place_in_env(&mut self, module: ModuleId, target: ExprId) -> Result<bool, CompilerError> {
+        let mut place = target;
+        loop {
+            self.budget.work(1)?;
+            match self.ast(module).expr(place).kind {
+                ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ExprKind::Index { base, .. } => place = base,
+                ExprKind::Name(_) => {
+                    self.budget.lookup(4)?;
+                    return Ok(matches!(
+                        self.tables(module).name_resolutions.get(&place),
+                        Some(NameRes::Local(_) | NameRes::Capture(_))
+                    ));
+                }
+                _ => return Ok(false),
+            }
+        }
     }
 
     pub(super) fn assign_target(
@@ -83,6 +129,24 @@ impl<'budget> Checker<'budget, '_> {
         callable: Option<CallableValueId>,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let written = self.write_target(target, value, callable, work)?;
+        if !written {
+            work.expr(self.budget, target)?;
+        } else if !matches!(self.ast(module).expr(target).kind, ExprKind::Name(_)) {
+            self.defer_place_indexes(module, target, work)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `target` is a place the environment holds, now given `value`.
+    fn write_target(
+        &mut self,
+        target: ExprId,
+        value: ValueId,
+        callable: Option<CallableValueId>,
+        work: &mut Traversal<'budget>,
+    ) -> Result<bool, CompilerError> {
         let module = work.module;
         self.budget.lookup(4)?;
         match self.tables(module).name_resolutions.get(&target) {
@@ -104,15 +168,9 @@ impl<'budget> Checker<'budget, '_> {
                     callable,
                 )?;
             }
-            _ => {
-                if self.assign_place(module, target, value, &mut work.env)? {
-                    self.defer_place_indexes(module, target, work)?;
-                } else {
-                    work.expr(self.budget, target)?;
-                }
-            }
+            _ => return self.assign_place(module, target, value, &mut work.env),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn finish_loop(

@@ -1,0 +1,17 @@
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        var xs = [0]
+        let t = spawn b.send(2)
+        xs[{
+            c = b
+            0
+        }] = {
+            c.send(1)
+            1
+        }
+        t.join()
+    }
+}
