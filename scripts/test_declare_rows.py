@@ -108,6 +108,9 @@ class DeclareTests(unittest.TestCase):
         self.assertFalse((artifacts / "logs").exists())
         digest = hashlib.sha256((artifacts / "manifest.json").read_bytes()).hexdigest()
         self.assertIn(f"`{artifacts.name}/manifest.json` SHA-256 `{digest}`", text)
+        row = next(line for line in text.split("\n") if line.startswith("| G-002 "))
+        self.assertTrue(row.endswith(" | FILL |"), row)
+        self.assertIn("| Public wording | FILL", text)
         self.assertEqual(self.pages(), ["m0.md", "m1.md"])
 
     def test_a_bundle_inside_the_tree_is_refused(self):

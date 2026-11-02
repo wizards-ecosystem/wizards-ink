@@ -3,6 +3,14 @@ use std::path::{Path, PathBuf};
 
 const ROW_STATUS: [&str; 2] = ["held", "open"];
 
+/// The planning document's 75 ledger items, frozen at the evidence tag; each keeps exactly one roadmap row.
+const LEDGER_ITEMS: [u16; 75] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 40, 41, 42, 43, 44, 45, 46,
+    47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82,
+    90, 91, 92, 93, 94, 95, 96, 97, 98, 110, 111, 112, 113, 114, 115, 116, 117, 120, 121, 122, 123,
+    130, 131, 132, 133,
+];
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -43,7 +51,7 @@ fn declaration_pages() -> BTreeSet<String> {
         .collect()
 }
 
-/// A section per revision: its full revision, an evidence tag, rows and limitations, and each row held and linking this page.
+/// A section per revision: its full revision, digests, wording, evidence tag, rows and limitations, and each row held and linking this page.
 fn declaration_page_defects(
     path: &str,
     text: &str,
@@ -70,6 +78,18 @@ fn declaration_page_defects(
         if !tagged {
             defects.push(format!("{path}: `{short}` names no evidence tag"));
         }
+        let has_digest = section
+            .split('`')
+            .any(|code| code.len() == 64 && code.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if !has_digest {
+            defects.push(format!("{path}: `{short}` binds no evidence digest"));
+        }
+        if !section
+            .lines()
+            .any(|line| line.starts_with("| Public wording | "))
+        {
+            defects.push(format!("{path}: `{short}` binds no public wording"));
+        }
         if !section.contains("### Rows") || !section.contains("### Limitations\n\n- ") {
             defects.push(format!("{path}: `{short}` lacks its rows or limitations"));
         }
@@ -78,6 +98,9 @@ fn declaration_page_defects(
         }
         for line in section.lines().filter(|line| line.starts_with("| G-")) {
             let id = line.split(' ').nth(1).unwrap_or_default();
+            if line.split(" | ").count() < 2 || line.trim_end().ends_with("|  |") {
+                defects.push(format!("{path} states no limitation for {id}"));
+            }
             declared.insert(id.to_owned());
             if !held.get(id).is_some_and(|acceptance| {
                 acceptance.contains(path) && acceptance.contains(&format!("Held at `{short}`"))
@@ -301,6 +324,15 @@ fn every_roadmap_row_is_well_formed_and_acyclic() {
             "duplicate {id}"
         );
     }
+    let missing: Vec<String> = LEDGER_ITEMS
+        .iter()
+        .map(|number| format!("G-{number:03}"))
+        .filter(|id| !rows.contains_key(id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "ledger items missing from the roadmap: {missing:?}"
+    );
     for (id, (_, deps)) in &rows {
         assert!(!deps.contains(id), "{id} depends on itself");
         for dep in deps {
@@ -356,9 +388,11 @@ fn the_declaration_checker_names_what_a_page_lacks() {
     let path = "docs/declarations/m9.md";
     let page = format!(
         "# M9\n\n## Held at `abc1234`\n\n| Source revision | `abc1234{}` |\n\
-         | Evidence tag | `evidence-2026-11` |\n\n### Rows\n\n| G-900 | None |\n\n\
+         | Evidence tag | `evidence-2026-11` |\n| Public wording | None |\n\
+         | Manifest | `{}` |\n\n### Rows\n\n| G-900 | None recorded |\n\n\
          ### Limitations\n\n- One host.\n",
-        "0".repeat(33)
+        "0".repeat(33),
+        "a".repeat(64)
     );
     let held = |id: &str| {
         BTreeMap::from([(
@@ -372,6 +406,15 @@ fn the_declaration_checker_names_what_a_page_lacks() {
         (page.replace("evidence-2026-11", "none"), "evidence tag"),
         (page.replace("### Limitations", "### Notes"), "limitations"),
         (page.replace("One host.", "FILL"), "unfinished"),
+        (
+            page.replace("| Public wording | None |\n", ""),
+            "public wording",
+        ),
+        (page.replace(&"a".repeat(64), "short"), "evidence digest"),
+        (
+            page.replace("| G-900 | None recorded |", "| G-900 |  |"),
+            "no limitation",
+        ),
         ("# M9\n".to_owned(), "declares no revision"),
     ] {
         let found = declaration_page_defects(path, &broken, &held("G-900"));

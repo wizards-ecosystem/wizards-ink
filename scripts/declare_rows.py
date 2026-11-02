@@ -4,7 +4,7 @@
 edges included (ADR-0149), is held or in the batch, that the revision is on this branch, and that each evidence manifest passed at that revision
 with every digest intact. It copies the evidence reports (not the logs) into a bundle
 directory outside the tree (ADR-0174) and adds a section to the milestone's page in
-`docs/declarations/` whose judgment cells read FILL.
+`docs/declarations/` whose judgment cells, one limitation per row among them, read FILL.
 
 `apply` refuses while any FILL remains, then sets each row `held` in ROADMAP.md with a
 link to the page. It changes nothing unless every check passes. Only the owner, or the
@@ -234,7 +234,7 @@ def draft(
         digest = hashlib.sha256((target / "manifest.json").read_bytes()).hexdigest()
         jobs.append(f"the {manifest.get('kind', 'evidence')} run ({names}) on {manifest.get('host', FILL)}")
         retained.append(f"`{target.name}/manifest.json` SHA-256 `{digest}`")
-    held = "\n".join(f"| {row} | {relink(rows[row][1][5])} |" for row in batch)
+    held = "\n".join(f"| {row} | {relink(rows[row][1][5])} | {FILL} |" for row in batch)
     section = f"""
 ## Held at `{short}`
 
@@ -253,8 +253,8 @@ declaration under [ADR-0148]({ADR}).
 
 ### Rows
 
-| Row | Acceptance |
-| --- | --- |
+| Row | Acceptance | Recorded limitation |
+| --- | --- | --- |
 {held}
 
 ### Limitations
