@@ -160,3 +160,47 @@ fn a_comment_before_the_clause_may_end_on_any_letter() {
         side.replace("io", "a, b, io")
     );
 }
+
+#[test]
+fn a_merge_that_empties_a_clause_keeps_code_out_of_the_comment() {
+    for base in [
+        include_str!(
+            "../../tests/fixtures/embedded/layout-inputs/merge/a_merge_that_empties_a_clause_keeps_code_out_of_the_comment-01.wzi"
+        ),
+        include_str!(
+            "../../tests/fixtures/embedded/layout-inputs/merge/a_merge_that_empties_a_clause_keeps_code_out_of_the_comment-02.wzi"
+        ),
+    ] {
+        let removed = merged(base, &base.replace("a, b", "a"), &base.replace("a, b", "b"));
+        assert_eq!(removed, base.replace("uses a, b ", ""));
+        assert!(
+            crate::syntax::parse(&removed)
+                .unwrap()
+                .diagnostics
+                .is_empty()
+        );
+        assert_eq!(
+            merged(
+                &base.replace("a, b", "c"),
+                &base.replace("a, b", "a, c"),
+                &base.replace("a, b", "b, c"),
+            ),
+            base.replace("a, b", "a, b, c")
+        );
+    }
+}
+
+#[test]
+fn a_merged_result_that_loses_its_clauses_goes_to_git() {
+    let side = include_str!(
+        "../../tests/fixtures/embedded/layout-inputs/merge/a_merged_result_that_loses_its_clauses_goes_to_git-01.wzi"
+    );
+    let expected = [BTreeSet::from(["a".to_string()])];
+    let swallowed = side.replace("\n    uses a", " uses a");
+    let db = RootDatabase::default();
+    let holds = |text: &str| {
+        publish_default(|request| holds_clauses(request, &db, text, 0, &expected)).unwrap()
+    };
+    assert!(holds(side));
+    assert!(!holds(&swallowed));
+}

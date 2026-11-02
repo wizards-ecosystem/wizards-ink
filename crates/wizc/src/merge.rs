@@ -21,6 +21,8 @@ struct Clause {
     span: Span,
     /// What precedes `uses` in that run: a space, or a comment's line break and the indent.
     lead: String,
+    /// What the run leaves with no effects: a comment's line break when something follows on its line.
+    bare: String,
     effects: Vec<String>,
 }
 
@@ -78,7 +80,17 @@ pub(super) fn merge_with_request(
             "the two sides declare different functions",
         ));
     }
-    with_merged_clauses(request, ours, &base_clauses, &ours_clauses, &theirs_clauses)
+    let (text, expected) =
+        match with_merged_clauses(request, ours, &base_clauses, &ours_clauses, &theirs_clauses)? {
+            Ok(merged) => merged,
+            Err(reason) => return Ok(Outcome::Conflict(reason)),
+        };
+    if !holds_clauses(request, db, &text, ours_parsed.diagnostics.len(), &expected)? {
+        return Ok(Outcome::Conflict(
+            "the merged file would not hold its clauses",
+        ));
+    }
+    Ok(Outcome::Merged(text))
 }
 
 fn analyze(
@@ -111,16 +123,10 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
         else {
             continue;
         };
-        let Some((span, lead, effects)) = clause_site(source, lexed, tree, item) else {
+        let Some(clause) = clause_site(source, lexed, tree, item, name, public) else {
             return Vec::new();
         };
-        clauses.push(Clause {
-            name,
-            public,
-            span,
-            lead,
-            effects,
-        });
+        clauses.push(clause);
     }
     clauses
 }
@@ -129,7 +135,10 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
 fn skeleton(source: &str, clauses: &[Clause]) -> String {
     let mut code = source.to_string();
     for clause in clauses.iter().rev() {
-        code.replace_range(clause.span.start as usize..clause.span.end as usize, "");
+        code.replace_range(
+            clause.span.start as usize..clause.span.end as usize,
+            &clause.bare,
+        );
     }
     code
 }
@@ -140,30 +149,48 @@ fn with_merged_clauses(
     base_clauses: &[Clause],
     ours_clauses: &[Clause],
     theirs_clauses: &[Clause],
-) -> Result<Outcome, CompilerError> {
+) -> Result<Result<(String, Vec<BTreeSet<String>>), &'static str>, CompilerError> {
     let mut merged = request.control().copy_text(ours)?;
+    let mut expected = Vec::new();
     // Back to front, so earlier spans stay valid.
     for (our_clause, their_clause) in ours_clauses.iter().zip(theirs_clauses).rev() {
         if our_clause.name != their_clause.name || our_clause.public != their_clause.public {
-            return Ok(Outcome::Conflict(
-                "the two sides declare different functions",
-            ));
+            return Ok(Err("the two sides declare different functions"));
         }
         let Some(base_clause) = unique_clause(base_clauses, &our_clause.name) else {
-            return Ok(Outcome::Conflict(
-                "the base does not declare the same functions",
-            ));
+            return Ok(Err("the base does not declare the same functions"));
         };
         let effects = match merge_effects(base_clause, our_clause, their_clause) {
             Ok(effects) => effects,
-            Err(reason) => return Ok(Outcome::Conflict(reason)),
+            Err(reason) => return Ok(Err(reason)),
         };
         merged.replace_range(
             our_clause.span.start as usize..our_clause.span.end as usize,
-            &clause_text(&our_clause.lead, effects),
+            &clause_text(&our_clause.lead, &our_clause.bare, &effects),
         );
+        expected.push(effects);
     }
-    Ok(Outcome::Merged(merged))
+    expected.reverse();
+    Ok(Ok((merged, expected)))
+}
+
+/// Whether `text` parses as well as ours did and holds exactly the merged clauses.
+fn holds_clauses(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    text: &str,
+    ours_diagnostics: usize,
+    expected: &[BTreeSet<String>],
+) -> Result<bool, CompilerError> {
+    let (lexed, parsed) = analyze(request, db, text)?;
+    let found = clauses(text, &lexed, &parsed.tree);
+    Ok(lexed.diagnostics.is_empty()
+        && parsed.diagnostics.len() <= ours_diagnostics
+        && found.len() == expected.len()
+        && found
+            .iter()
+            .zip(expected)
+            .all(|(clause, effects)| effect_set(clause) == *effects))
 }
 
 /// A function with no clause gets the empty run where one would go, so the sides still line up.
@@ -172,10 +199,19 @@ fn clause_site(
     lexed: &Lexed,
     tree: &SyntaxTree,
     item: NodeId,
-) -> Option<(Span, String, Vec<String>)> {
+    name: String,
+    public: bool,
+) -> Option<Clause> {
     let Some(clause) = tree.nodes_of(item, NodeKind::UsesClause).next() else {
         let at = signature_end(lexed, tree, item)?;
-        return Some((Span::new(at, at), " ".to_string(), Vec::new()));
+        return Some(Clause {
+            name,
+            public,
+            span: Span::new(at, at),
+            lead: " ".to_string(),
+            bare: String::new(),
+            effects: Vec::new(),
+        });
     };
     let span = tree.node(clause).span;
     // Take the space before `uses` too, so removing the clause leaves no trailing space.
@@ -184,16 +220,29 @@ fn clause_site(
         return None;
     }
     // A comment before `uses` ends its line, so the clause keeps that line break to stay out of it.
-    let lead = if comment_overlaps(lexed, start, span.start) {
+    let after_comment = comment_overlaps(lexed, start, span.start);
+    let lead = if after_comment {
         source[start as usize..span.start as usize].to_string()
     } else {
         " ".to_string()
     };
-    Some((
-        Span::new(start, span.end),
+    let rest = &source[span.end as usize..];
+    let rest_of_line = rest.trim_start_matches([' ', '\t']);
+    let bare =
+        if after_comment && !rest_of_line.is_empty() && !rest_of_line.starts_with(['\n', '\r']) {
+            let kept_space = if rest.starts_with(' ') { " " } else { "" };
+            lead.strip_suffix(kept_space).unwrap_or(&lead).to_string()
+        } else {
+            String::new()
+        };
+    Some(Clause {
+        name,
+        public,
+        span: Span::new(start, span.end),
         lead,
-        effect_paths(source, tree, clause),
-    ))
+        bare,
+        effects: effect_paths(source, tree, clause),
+    })
 }
 
 fn unique_clause<'clauses>(clauses: &'clauses [Clause], name: &str) -> Option<&'clauses Clause> {
@@ -228,13 +277,17 @@ fn merge_effects(
     Ok(merged)
 }
 
-fn clause_text(lead: &str, effects: BTreeSet<String>) -> String {
+fn clause_text(lead: &str, bare: &str, effects: &BTreeSet<String>) -> String {
     if effects.is_empty() {
-        String::new()
+        bare.to_string()
     } else {
         format!(
             "{lead}uses {}",
-            effects.into_iter().collect::<Vec<_>>().join(", ")
+            effects
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     }
 }
