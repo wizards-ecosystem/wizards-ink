@@ -418,7 +418,7 @@ try {
                     [ScaleMonitor]::StopProcess($process)
                     if (-not $process.WaitForExit(2000)) { $cleanupErrors += "child did not exit within cleanup bound" } else { $exitCode = $process.ExitCode }
                 }
-                if ($binding.root -and ([System.IO.Path]::GetFullPath($binding.root)).StartsWith([System.IO.Path]::GetTempPath(), [System.StringComparison]::OrdinalIgnoreCase)) {
+                if ($binding.root -and (Split-Path -Leaf $binding.root) -cmatch '^wizzy-scale-\d+-\d+$' -and [System.IO.Path]::GetFullPath((Split-Path -Parent $binding.root)).TrimEnd('\', '/') -ieq [System.IO.Path]::GetTempPath().TrimEnd('\', '/')) {
                     try { Remove-Item -LiteralPath $binding.root -Recurse -Force -ErrorAction Stop } catch { $cleanupErrors += $_.Exception.Message }
                 }
                 foreach ($pipe in @($stdout, $stderr)) { if ($pipe) { try { Await-Capture $pipe } catch { $cleanupErrors += $_.Exception.Message } } }
