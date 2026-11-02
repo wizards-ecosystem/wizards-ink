@@ -2,6 +2,8 @@
 //! shapes that once diverged, and for every program of the corpus.
 #![cfg(not(target_family = "wasm"))]
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -15,6 +17,44 @@ use wizc::native::{NativeProgram, NativeTransitions};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::vm::{self, NativeTier, Program};
+
+thread_local! {
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+}
+
+/// Per thread, so tests running beside a measured run do not count toward its peak.
+struct PeakCounting;
+
+#[global_allocator]
+static ALLOCATOR: PeakCounting = PeakCounting;
+
+fn grow_live(bytes: isize) {
+    let live = LIVE.get() + bytes;
+    LIVE.set(live);
+    PEAK.set(PEAK.get().max(live));
+}
+
+// SAFETY: every method defers to `System` and only adjusts plain thread-local counters.
+unsafe impl GlobalAlloc for PeakCounting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        grow_live(layout.size().cast_signed());
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        grow_live(-layout.size().cast_signed());
+        // SAFETY: the caller preserves `System`'s allocation and layout.
+        unsafe { System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        grow_live(new_size.cast_signed() - layout.size().cast_signed());
+        // SAFETY: the caller supplies `System`'s block, layout, and new size.
+        unsafe { System.realloc(pointer, layout, new_size) }
+    }
+}
 
 /// The simulation driver's inputs are fixed data and it schedules first in, first out, so a run is deterministic.
 #[derive(PartialEq, Eq, Debug)]
@@ -1242,6 +1282,26 @@ fn an_inout_scalar_survives_a_fallback_after_its_writeback() {
         "build",
         "1 true\n",
     );
+}
+
+/// Each `values.len()` the VM runs copies the native list and frees the copy; when every `Some` kept that buffer, the run peaked near 500 MB.
+#[test]
+fn a_small_value_leaves_a_large_freed_buffer() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/native_agreement/a_small_value_leaves_a_large_freed_buffer-01.wzi"
+    );
+    agree(SOURCE, "main", "4000\n");
+    let peak = std::thread::spawn(|| {
+        let compiled = compiled_group(SOURCE, &[]).expect("the fixture is a program");
+        let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
+        let before = LIVE.get();
+        PEAK.set(before);
+        compiled.run(Some(&native));
+        PEAK.get() - before
+    })
+    .join()
+    .expect("the fixture runs");
+    assert!(peak < 64 << 20, "the run peaked at {peak} bytes");
 }
 
 #[test]

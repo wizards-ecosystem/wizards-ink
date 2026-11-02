@@ -1,0 +1,14 @@
+fn main() uses io {
+    let count = 4000
+    var values = List<Int>()
+    for _ in 0..count {
+        values.push(1)
+    }
+    var labels = List<Int?>()
+    var at = 0
+    while at < values.len() {
+        labels.push(Some(values[at]))
+        at += 1
+    }
+    print("{labels.len()}")
+}

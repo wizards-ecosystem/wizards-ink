@@ -53,7 +53,11 @@ impl HeapPayload for Vec<Value> {
     }
 
     fn reset(&mut self, value: Self) {
-        self.extend(value);
+        if buffer_fits(self.capacity(), value.len()) {
+            self.extend(value);
+        } else {
+            *self = value;
+        }
     }
 }
 
@@ -63,8 +67,17 @@ impl HeapPayload for VecDeque<Value> {
     }
 
     fn reset(&mut self, value: Self) {
-        self.extend(value);
+        if buffer_fits(self.capacity(), value.len()) {
+            self.extend(value);
+        } else {
+            *self = value;
+        }
     }
+}
+
+/// A value adopting a pooled buffer pins all of it while the value lives, so a small value leaves a large one to be freed.
+fn buffer_fits(capacity: usize, len: usize) -> bool {
+    capacity <= len.max(8) * 2
 }
 
 impl<T: HeapPayload> HeapPayload for RefCell<T> {
@@ -892,7 +905,9 @@ impl Heap<Vec<Value>> {
             drain_payload::<Vec<Value>>,
             reset_payload::<Vec<Value>>,
             |previous| {
-                let mut storage = previous.unwrap_or_else(|| Vec::with_capacity(len));
+                let mut storage = previous
+                    .filter(|previous| buffer_fits(previous.capacity(), len))
+                    .unwrap_or_else(|| Vec::with_capacity(len));
                 storage.extend(values);
                 storage
             },
