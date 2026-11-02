@@ -22,7 +22,7 @@ impl Budget for CancelAtSort {
     }
 
     fn overflow_error(&self) -> CompilerError {
-        self.0.stop_error(self.0.budget_error())
+        self.0.overflow_error()
     }
 
     fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {

@@ -2025,3 +2025,52 @@ fn an_edit_loads_and_drops_the_standard_modules_its_imports_name() {
         }
     }
 }
+
+#[test]
+fn an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is() {
+    const FEWER: &str = "import helper\nfn main() { let _ = helper.value() }\n";
+    const MORE: &str =
+        "import helper\nimport other\nfn main() { let _ = helper.value() + other.value() }\n";
+    fn modules(main: &str) -> Vec<wizc::project::ModuleData> {
+        vec![
+            analyze_source("main", "main.wzi", main.to_owned()).unwrap(),
+            analyze_source(
+                "helper",
+                "helper.wzi",
+                "pub fn value() -> Int { 1 }\n".to_owned(),
+            )
+            .unwrap(),
+            analyze_source(
+                "other",
+                "other.wzi",
+                "pub fn value() -> Int { 2 }\n".to_owned(),
+            )
+            .unwrap(),
+        ]
+    }
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    Session::from_modules_with_request(&measured, modules(FEWER), 0).unwrap();
+    let edges = measured.usage().import_edges;
+    let profile = CompilerLimits {
+        import_edges: edges,
+        ..CompilerLimits::V1
+    }
+    .validate()
+    .unwrap();
+
+    let cold = CompilerRequest::new(profile);
+    let Err(refused) = Session::from_modules_with_request(&cold, modules(MORE), 0) else {
+        panic!("a cold check over the limit is refused");
+    };
+    assert_eq!(refused.code(), "compiler-program-limit");
+
+    let opening = CompilerRequest::new(profile);
+    let mut session = Session::from_modules_with_request(&opening, modules(FEWER), 0).unwrap();
+    opening.try_publish().unwrap();
+    let editing = CompilerRequest::new(profile);
+    let Err(edited) = session.prepare_edit_with_request(&editing, "main.wzi", MORE) else {
+        panic!("the same sources reached by an edit are refused");
+    };
+    assert_eq!(edited, refused);
+    assert_eq!(session.source("main.wzi").unwrap(), Some(FEWER));
+}

@@ -550,7 +550,7 @@ fn query_and_retirement_share_exact_work_storage_and_answer_boundaries() {
             value.retire_with_request(&request).unwrap();
             request.try_publish().unwrap();
         } else {
-            assert_eq!(rendered.unwrap_err().code(), "compiler-budget-exceeded");
+            assert_eq!(rendered.unwrap_err().code(), "compiler-answer-limit");
         }
         assert_eq!(current.revision("main.wzi").unwrap(), Some(0));
     }

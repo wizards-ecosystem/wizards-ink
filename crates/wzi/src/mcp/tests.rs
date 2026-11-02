@@ -151,6 +151,7 @@ fn legacy_answer_bytes_include_the_envelope_and_text_twin() {
             let error = CompilerError::BudgetExceeded {
                 accounting_version: 1,
                 limits,
+                field: wizc::compiler_control::LimitField::AnswerBytes,
             };
             assert_eq!(result, Err(QueryError::Compiler(error.clone())));
             assert_eq!(request.try_publish(), Err(error));
@@ -206,6 +207,7 @@ fn a_zero_answer_limit_refuses_a_borrowed_sarif_tool_result() {
     let error = CompilerError::BudgetExceeded {
         accounting_version: 1,
         limits,
+        field: wizc::compiler_control::LimitField::AnswerBytes,
     };
     assert!(received_sarif.get(), "SARIF stayed a serializable report");
     assert_eq!(result, Err(QueryError::Compiler(error.clone())));

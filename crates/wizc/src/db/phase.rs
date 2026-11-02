@@ -105,7 +105,7 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn overflow_error(&self) -> CompilerError {
-        self.stop_error(self.phase_control.budget_error())
+        self.phase_control.overflow_error()
     }
 
     pub(crate) fn stop_error(&self, error: CompilerError) -> CompilerError {

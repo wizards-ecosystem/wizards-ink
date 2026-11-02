@@ -415,6 +415,7 @@ impl LspFailure for QueryError {
             self,
             Self::Compiler(
                 CompilerError::BudgetExceeded { .. }
+                    | CompilerError::MeterOverflow { .. }
                     | CompilerError::Cancelled
                     | CompilerError::AllocationFailed
                     | CompilerError::Invalidated

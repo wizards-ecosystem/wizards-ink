@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use super::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage};
+use super::{
+    ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage, LimitField,
+};
 
 #[derive(Clone)]
 pub(crate) struct CompilerControl {
@@ -10,14 +12,9 @@ pub(crate) struct CompilerControl {
 
 impl CompilerControl {
     pub(crate) fn new(profile: CompilerProfile) -> Self {
-        let budget_error = Arc::new(CompilerError::BudgetExceeded {
-            accounting_version: ACCOUNTING_VERSION,
-            limits: profile.limits(),
-        });
         Self {
             operation: Arc::new(Operation {
                 profile,
-                budget_error,
                 stopped: AtomicBool::new(false),
                 state: Mutex::new(State {
                     progress: Progress::Running,
@@ -78,10 +75,6 @@ impl CompilerControl {
         self.operation.stop(error)
     }
 
-    pub(crate) fn budget_error(&self) -> CompilerError {
-        self.operation.budget_error.as_ref().clone()
-    }
-
     pub(crate) fn stop_error(&self, error: CompilerError) -> CompilerError {
         let error = Arc::new(error);
         self.operation.stop_shared(Arc::clone(&error));
@@ -113,47 +106,61 @@ impl CompilerControl {
     }
 
     pub(crate) fn check_source_bytes(&self, bytes: u64) -> Result<(), CompilerError> {
-        self.precharge(|usage| (bytes <= self.limits().source_bytes).then_some(usage))
+        self.precharge(|current| {
+            if bytes <= self.limits().source_bytes {
+                Ok(current)
+            } else {
+                Err(LimitField::SourceBytes)
+            }
+        })
     }
 
     pub(crate) fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.precharge(|current| current.checked_add(usage))
+        let limits = self.limits();
+        self.precharge(|current| {
+            current
+                .checked_add(usage)
+                .filter(|next| next.fits(limits))
+                .ok_or_else(|| current.refused_by(usage, limits))
+        })
     }
 
     pub(crate) fn charge_work(&self, work: u64) -> Result<(), CompilerError> {
-        self.precharge_admitted(|mut current| {
-            current.work = current.work.checked_add(work)?;
-            (current.work <= self.limits().work).then_some(current)
+        self.precharge(|mut current| {
+            current.work = current
+                .work
+                .checked_add(work)
+                .filter(|total| *total <= self.limits().work)
+                .ok_or(LimitField::Work)?;
+            Ok(current)
         })
     }
 
     pub(crate) fn charge_storage(&self, storage: u64) -> Result<(), CompilerError> {
-        self.precharge_admitted(|mut current| {
-            current.storage = current.storage.checked_add(storage)?;
-            (current.storage <= self.limits().storage).then_some(current)
+        self.precharge(|mut current| {
+            current.storage = current
+                .storage
+                .checked_add(storage)
+                .filter(|total| *total <= self.limits().storage)
+                .ok_or(LimitField::Storage)?;
+            Ok(current)
         })
     }
 
     #[cfg(test)]
     pub(crate) fn charge_sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
-        self.precharge(|current| {
-            current.checked_add(CompilerUsage {
-                work: super::canonical_sort_work(items, key_bytes)?,
-                ..CompilerUsage::default()
-            })
+        use super::budget::Budget;
+
+        self.charge(CompilerUsage {
+            work: super::canonical_sort_work(items, key_bytes)
+                .ok_or_else(|| self.overflow_error())?,
+            ..CompilerUsage::default()
         })
     }
 
     fn precharge(
         &self,
-        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
-    ) -> Result<(), CompilerError> {
-        self.precharge_admitted(|current| update(current).filter(|usage| usage.fits(self.limits())))
-    }
-
-    fn precharge_admitted(
-        &self,
-        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
+        update: impl FnOnce(CompilerUsage) -> Result<CompilerUsage, LimitField>,
     ) -> Result<(), CompilerError> {
         let error = {
             let mut state = self
@@ -164,16 +171,22 @@ impl CompilerControl {
             match &state.progress {
                 Progress::Stopped(error) => Arc::clone(error),
                 Progress::Publishing => return Err(CompilerError::Invalidated),
-                Progress::Running => {
-                    if let Some(next) = update(state.usage) {
+                Progress::Running => match update(state.usage) {
+                    Ok(next) => {
                         state.usage = next;
                         return Ok(());
                     }
-                    let error = Arc::clone(&self.operation.budget_error);
-                    state.progress = Progress::Stopped(Arc::clone(&error));
-                    self.operation.stopped.store(true, Ordering::Release);
-                    error
-                }
+                    Err(field) => {
+                        let error = Arc::new(CompilerError::BudgetExceeded {
+                            accounting_version: ACCOUNTING_VERSION,
+                            limits: self.limits(),
+                            field,
+                        });
+                        state.progress = Progress::Stopped(Arc::clone(&error));
+                        self.operation.stopped.store(true, Ordering::Release);
+                        error
+                    }
+                },
             }
         };
         Err(error.as_ref().clone())
@@ -202,13 +215,15 @@ impl super::budget::Budget for CompilerControl {
     }
 
     fn overflow_error(&self) -> CompilerError {
-        self.stop_error(self.budget_error())
+        self.stop_error(CompilerError::MeterOverflow {
+            accounting_version: ACCOUNTING_VERSION,
+            limits: self.limits(),
+        })
     }
 }
 
 struct Operation {
     profile: CompilerProfile,
-    budget_error: Arc<CompilerError>,
     state: Mutex<State>,
     stopped: AtomicBool,
 }

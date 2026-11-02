@@ -18,6 +18,7 @@ use std::fmt;
 pub const ACCOUNTING_VERSION: u32 = 1;
 pub(super) const LOGICAL_NODE_BYTES: u64 = 64;
 pub(super) const LOGICAL_SLOT_BYTES: u64 = 8;
+const REQUEST_STOP: &str = "compiler operation exceeded its declared resource limits";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -111,6 +112,13 @@ impl CompilerProfile {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum LimitKind {
+    Program,
+    Answer,
+    Request,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LimitField {
     SourceBytes,
@@ -150,12 +158,27 @@ impl LimitField {
             Self::AnswerBytes => "answer_bytes",
         }
     }
+
+    pub const fn kind(self) -> LimitKind {
+        match self {
+            Self::SourceBytes | Self::Modules | Self::ImportEdges => LimitKind::Program,
+            Self::Diagnostics | Self::AnswerBytes => LimitKind::Answer,
+            Self::OperationSourceBytes | Self::ProgramTargets | Self::Work | Self::Storage => {
+                LimitKind::Request
+            }
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum CompilerError {
     Load(crate::project::LoadError),
     BudgetExceeded {
+        accounting_version: u32,
+        limits: CompilerLimits,
+        field: LimitField,
+    },
+    MeterOverflow {
         accounting_version: u32,
         limits: CompilerLimits,
     },
@@ -173,12 +196,25 @@ impl CompilerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Load(error) => error.code,
-            Self::BudgetExceeded { .. } => "compiler-budget-exceeded",
+            Self::BudgetExceeded { field, .. } => match field.kind() {
+                LimitKind::Program => "compiler-program-limit",
+                LimitKind::Answer => "compiler-answer-limit",
+                LimitKind::Request => "compiler-budget-exceeded",
+            },
+            Self::MeterOverflow { .. } => "compiler-budget-exceeded",
             Self::Cancelled => "compiler-cancelled",
             Self::AllocationFailed => "compiler-allocation-failed",
             Self::Invalidated => "compiler-invalidated",
             Self::UnsupportedLimits { .. } => "compiler-unsupported-limits",
         }
+    }
+}
+
+#[cfg(test)]
+impl CompilerError {
+    /// For exact-bill tests, where which limit runs out first is not the point.
+    pub(crate) fn is_limit_stop_under(&self, expected: CompilerLimits) -> bool {
+        matches!(self, Self::BudgetExceeded { limits, .. } if *limits == expected)
     }
 }
 
@@ -192,8 +228,24 @@ impl fmt::Display for CompilerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Load(error) => error.fmt(formatter),
-            Self::BudgetExceeded { .. } => {
-                formatter.write_str("compiler operation exceeded its declared resource limits")
+            Self::BudgetExceeded { limits, field, .. } => {
+                let (name, value) = (field.name(), limits.get(*field));
+                match field.kind() {
+                    LimitKind::Program => write!(
+                        formatter,
+                        "the program exceeds the declared `{name}` limit of {value}: change the program"
+                    ),
+                    LimitKind::Answer => write!(
+                        formatter,
+                        "the answer exceeds the declared `{name}` limit of {value}: ask for less or declare a higher limit"
+                    ),
+                    LimitKind::Request => {
+                        write!(formatter, "{REQUEST_STOP}: the `{name}` limit is {value}")
+                    }
+                }
+            }
+            Self::MeterOverflow { .. } => {
+                write!(formatter, "{REQUEST_STOP}: a compiler count overflowed")
             }
             Self::Cancelled => formatter.write_str("compiler operation cancelled"),
             Self::AllocationFailed => formatter.write_str("compiler allocation failed"),
@@ -226,7 +278,7 @@ impl serde::Serialize for CompilerError {
 
         let fields = match self {
             Self::Load(_) => 3,
-            Self::BudgetExceeded { .. } => 4,
+            Self::BudgetExceeded { .. } | Self::MeterOverflow { .. } => 4,
             Self::UnsupportedLimits { .. } => 5,
             Self::Cancelled | Self::AllocationFailed | Self::Invalidated => 2,
         };
@@ -236,6 +288,11 @@ impl serde::Serialize for CompilerError {
         match self {
             Self::Load(error) => value.serialize_field("path", &error.path)?,
             Self::BudgetExceeded {
+                accounting_version,
+                limits,
+                ..
+            }
+            | Self::MeterOverflow {
                 accounting_version,
                 limits,
             } => {
@@ -311,6 +368,33 @@ impl CompilerUsage {
             && self.storage <= limits.storage
             && self.diagnostics <= limits.diagnostics
             && self.answer_bytes <= limits.answer_bytes
+    }
+
+    fn get(self, field: LimitField) -> u64 {
+        match field {
+            LimitField::SourceBytes => 0,
+            LimitField::OperationSourceBytes => self.operation_source_bytes,
+            LimitField::Modules => self.modules,
+            LimitField::ImportEdges => self.import_edges,
+            LimitField::ProgramTargets => self.program_targets,
+            LimitField::Work => self.work,
+            LimitField::Storage => self.storage,
+            LimitField::Diagnostics => self.diagnostics,
+            LimitField::AnswerBytes => self.answer_bytes,
+        }
+    }
+
+    /// The limit `other` takes this usage past; of several passed at once, a verdict names itself first.
+    fn refused_by(self, other: Self, limits: CompilerLimits) -> LimitField {
+        LimitField::ALL
+            .into_iter()
+            .filter(|&field| {
+                self.get(field)
+                    .checked_add(other.get(field))
+                    .is_none_or(|total| total > limits.get(field))
+            })
+            .min_by_key(|field| field.kind())
+            .expect("a refused charge passes a limit")
     }
 }
 

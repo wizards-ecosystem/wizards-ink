@@ -5,16 +5,19 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage};
+use crate::compiler_control::{
+    ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage, LimitField,
+};
 
 fn control(limits: CompilerLimits) -> CompilerControl {
     CompilerControl::new(limits.validate().unwrap())
 }
 
-fn budget(limits: CompilerLimits) -> CompilerError {
+fn budget(limits: CompilerLimits, field: LimitField) -> CompilerError {
     CompilerError::BudgetExceeded {
         accounting_version: ACCOUNTING_VERSION,
         limits,
+        field,
     }
 }
 
@@ -36,23 +39,35 @@ fn null_has_a_hand_enumerated_complete_bill() {
         assert_eq!(prepare(&operation, &Value::Null), Ok("null".to_owned()));
         assert_eq!(operation.usage(), expected);
     }
-    for limits in [
-        CompilerLimits {
-            work: 7,
-            ..CompilerLimits::V1
-        },
-        CompilerLimits {
-            storage: 99,
-            ..CompilerLimits::V1
-        },
-        CompilerLimits {
-            answer_bytes: 3,
-            ..CompilerLimits::V1
-        },
+    for (limits, field) in [
+        (
+            CompilerLimits {
+                work: 7,
+                ..CompilerLimits::V1
+            },
+            LimitField::Work,
+        ),
+        (
+            CompilerLimits {
+                storage: 99,
+                ..CompilerLimits::V1
+            },
+            LimitField::Storage,
+        ),
+        (
+            CompilerLimits {
+                answer_bytes: 3,
+                ..CompilerLimits::V1
+            },
+            LimitField::AnswerBytes,
+        ),
     ] {
         let operation = control(limits);
-        assert_eq!(prepare(&operation, &Value::Null), Err(budget(limits)));
-        assert_eq!(operation.stop_reason(), Some(budget(limits)));
+        assert_eq!(
+            prepare(&operation, &Value::Null),
+            Err(budget(limits, field))
+        );
+        assert_eq!(operation.stop_reason(), Some(budget(limits, field)));
     }
 }
 
@@ -69,7 +84,7 @@ fn exact_answer_boundaries_count_utf8_and_escaped_bytes() {
         let operation = control(limits);
         let result = prepare(&operation, &value);
         if answer_bytes < bytes {
-            assert_eq!(result, Err(budget(limits)));
+            assert_eq!(result, Err(budget(limits, LimitField::AnswerBytes)));
         } else {
             assert_eq!(result, Ok(expected.to_owned()));
             assert_eq!(operation.usage().answer_bytes, bytes);
@@ -138,7 +153,7 @@ fn answer_bytes_accumulate_across_complete_preparations() {
     assert_eq!(operation.usage().answer_bytes, 8);
     assert_eq!(
         prepare(&operation, &Value::Bool(false)),
-        Err(budget(limits))
+        Err(budget(limits, LimitField::AnswerBytes))
     );
     assert_eq!(operation.usage().answer_bytes, 8);
 }
@@ -158,13 +173,19 @@ fn stopped_answers_return_no_partial_success_or_new_bill() {
         ..CompilerLimits::V1
     };
     let operation = control(limits);
-    assert_eq!(prepare(&operation, &Value::Null), Err(budget(limits)));
+    assert_eq!(
+        prepare(&operation, &Value::Null),
+        Err(budget(limits, LimitField::AnswerBytes))
+    );
     let prior = operation.usage();
-    assert_eq!(prepare(&operation, &Value::Bool(true)), Err(budget(limits)));
+    assert_eq!(
+        prepare(&operation, &Value::Bool(true)),
+        Err(budget(limits, LimitField::AnswerBytes))
+    );
     assert_eq!(operation.usage(), prior);
     assert_eq!(
-        budget(limits).to_string(),
-        "compiler operation exceeded its declared resource limits"
+        budget(limits, LimitField::AnswerBytes).to_string(),
+        "the answer exceeds the declared `answer_bytes` limit of 3: ask for less or declare a higher limit"
     );
 }
 
@@ -178,9 +199,15 @@ fn text_answers_share_the_json_budget_and_preserve_sticky_refusal() {
     assert_eq!(prepare_text(&operation, "é\n"), Ok("é\n".into()));
     assert_eq!(prepare(&operation, &Value::Null), Ok("null".into()));
     assert_eq!(operation.usage().answer_bytes, 7);
-    assert_eq!(prepare_text(&operation, "!"), Err(budget(limits)));
+    assert_eq!(
+        prepare_text(&operation, "!"),
+        Err(budget(limits, LimitField::AnswerBytes))
+    );
     let prior = operation.usage();
-    assert_eq!(prepare_text(&operation, ""), Err(budget(limits)));
+    assert_eq!(
+        prepare_text(&operation, ""),
+        Err(budget(limits, LimitField::AnswerBytes))
+    );
     assert_eq!(operation.usage(), prior);
 
     let operation = control(CompilerLimits::V1);
@@ -244,7 +271,10 @@ fn the_first_nonempty_answer_prepays_its_vec_shell_retirement() {
     let one_under = CompilerLimits { work: 1, ..exact };
     let request = CompilerRequest::new(one_under.validate().unwrap());
     let mut answer = request.answer().unwrap();
-    assert_eq!(answer.push_str("x"), Err(budget(one_under)));
+    assert_eq!(
+        answer.push_str("x"),
+        Err(budget(one_under, LimitField::Work))
+    );
     assert!(answer.output.is_empty());
     assert_eq!(answer.output.capacity(), 0);
     assert_eq!(request.usage(), CompilerUsage::default());
@@ -285,7 +315,10 @@ fn compact_pending_prepays_its_shell_and_each_step_retirement() {
         pending_capacity: 0,
     };
     answer.push(Step::Value(&values[0])).unwrap();
-    assert_eq!(answer.push(Step::Value(&values[1])), Err(budget(one_under)));
+    assert_eq!(
+        answer.push(Step::Value(&values[1])),
+        Err(budget(one_under, LimitField::Work))
+    );
     assert_eq!(answer.pending.len(), 1);
     assert_eq!(
         operation.usage(),
@@ -320,8 +353,8 @@ fn incremental_answers_have_an_exact_utf8_boundary() {
         })();
 
         if answer_bytes < expected_bytes {
-            assert_eq!(result, Err(budget(limits)));
-            assert_eq!(request.poll(), Err(budget(limits)));
+            assert_eq!(result, Err(budget(limits, LimitField::AnswerBytes)));
+            assert_eq!(request.poll(), Err(budget(limits, LimitField::AnswerBytes)));
         } else {
             assert_eq!(result, Ok(expected.clone()));
             assert_eq!(request.usage().answer_bytes, expected_bytes);
@@ -347,8 +380,8 @@ fn compact_json_has_an_exact_utf8_boundary() {
             answer.finish()
         })();
         if answer_bytes < expected_bytes {
-            assert_eq!(result, Err(budget(limits)));
-            assert_eq!(request.poll(), Err(budget(limits)));
+            assert_eq!(result, Err(budget(limits, LimitField::AnswerBytes)));
+            assert_eq!(request.poll(), Err(budget(limits, LimitField::AnswerBytes)));
         } else {
             assert_eq!(result, Ok(expected.clone()));
             assert_eq!(request.usage().answer_bytes, expected_bytes);
@@ -362,7 +395,7 @@ fn compact_json_returns_its_exact_writer_refusal() {
         answer_bytes: 3,
         ..CompilerLimits::V1
     };
-    let expected = budget(limits);
+    let expected = budget(limits, LimitField::AnswerBytes);
     let request = CompilerRequest::new(limits.validate().unwrap());
     let mut answer = request.answer().unwrap();
     assert_eq!(answer.push_json(&Value::Null), Err(expected.clone()));
@@ -375,24 +408,33 @@ fn compact_json_returns_its_exact_writer_refusal() {
 
 #[test]
 fn a_refused_incremental_chunk_allocates_and_charges_nothing() {
-    for limits in [
-        CompilerLimits {
-            answer_bytes: 0,
-            ..CompilerLimits::V1
-        },
-        CompilerLimits {
-            work: 2,
-            ..CompilerLimits::V1
-        },
-        CompilerLimits {
-            storage: 0,
-            ..CompilerLimits::V1
-        },
+    for (limits, field) in [
+        (
+            CompilerLimits {
+                answer_bytes: 0,
+                ..CompilerLimits::V1
+            },
+            LimitField::AnswerBytes,
+        ),
+        (
+            CompilerLimits {
+                work: 2,
+                ..CompilerLimits::V1
+            },
+            LimitField::Work,
+        ),
+        (
+            CompilerLimits {
+                storage: 0,
+                ..CompilerLimits::V1
+            },
+            LimitField::Storage,
+        ),
     ] {
         let request = CompilerRequest::new(limits.validate().unwrap());
         let mut answer = request.answer().unwrap();
         let error = answer.push_str("é").unwrap_err();
-        assert_eq!(error, budget(limits));
+        assert_eq!(error, budget(limits, field));
         assert!(answer.output.is_empty());
         assert_eq!(answer.output.capacity(), 0);
         assert_eq!(request.usage(), CompilerUsage::default());
@@ -431,7 +473,7 @@ fn pretty_json_refuses_before_visiting_an_unadmitted_report() {
     let mut answer = request.answer().unwrap();
     assert_eq!(
         answer.push_json_pretty(&Counted(&visited)),
-        Err(budget(limits))
+        Err(budget(limits, LimitField::AnswerBytes))
     );
     assert_eq!(visited.get(), 0);
     assert_eq!(answer.output.capacity(), 0);
@@ -512,7 +554,7 @@ fn nested_writers_cannot_swallow_the_first_refusal() {
         answer_bytes: 1,
         ..CompilerLimits::V1
     };
-    let expected = budget(limits);
+    let expected = budget(limits, LimitField::AnswerBytes);
     let request = CompilerRequest::new(limits.validate().unwrap());
     let mut answer = request.answer().unwrap();
     let result = answer.push_with(|outer| {

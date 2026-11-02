@@ -106,7 +106,7 @@ impl Budget for ProbeBudget {
 
     fn overflow_error(&self) -> CompilerError {
         self.watch();
-        self.control.stop_error(self.control.budget_error())
+        self.control.overflow_error()
     }
 }
 

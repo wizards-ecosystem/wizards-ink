@@ -2,7 +2,7 @@ use super::*;
 
 use crate::check::types::ModuleId;
 use crate::check::world::STD_MODULES;
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, LimitField};
 use crate::span::Span;
 
 fn limits(modules: u64, import_edges: u64, program_targets: u64) -> CompilerLimits {
@@ -78,11 +78,16 @@ fn borrowed_slots_and_all_import_occurrences_have_exact_cardinality() {
 fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
     let module = supplied();
     let modules = [("same".to_string(), &module), ("same".to_string(), &module)];
-    for limits in [limits(1, 6, 1), limits(2, 5, 1), limits(2, 6, 0)] {
+    for (limits, field) in [
+        (limits(1, 6, 1), LimitField::Modules),
+        (limits(2, 5, 1), LimitField::ImportEdges),
+        (limits(2, 6, 0), LimitField::ProgramTargets),
+    ] {
         let control = CompilerControl::new(limits.validate().unwrap());
         let error = CompilerError::BudgetExceeded {
             accounting_version: ACCOUNTING_VERSION,
             limits,
+            field,
         };
         assert_eq!(admit(&control, &modules), Err(error.clone()));
         let spent = control.usage();

@@ -535,7 +535,7 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
         let stopped = CompilerControl::new(CompilerProfile::default());
         assert!(matches!(
             archive.retained_owners(&stopped, &mut counts),
-            Err(CompilerError::BudgetExceeded { .. })
+            Err(CompilerError::MeterOverflow { .. })
         ));
         let count = match phase {
             0 => counts.linearity_retirement_bills,

@@ -87,7 +87,7 @@ impl Budget for AliasBoundary<'_> {
         self.control.stop_error(error)
     }
     fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
+        self.control.overflow_error()
     }
 }
 

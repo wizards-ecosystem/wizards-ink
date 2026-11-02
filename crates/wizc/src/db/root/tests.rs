@@ -78,7 +78,7 @@ impl Budget for Releasing<'_> {
     }
 
     fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
+        self.control.overflow_error()
     }
 }
 
@@ -107,7 +107,7 @@ impl Budget for Reentrant<'_> {
     }
 
     fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
+        self.control.overflow_error()
     }
 }
 
@@ -136,7 +136,7 @@ impl Budget for Blocking<'_> {
     }
 
     fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
+        self.control.overflow_error()
     }
 }
 

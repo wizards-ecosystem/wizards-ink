@@ -240,7 +240,7 @@ fn checkpoint_depth_overflow_is_rejected_before_charging() {
     let budget = StopBudget::new(None);
     assert!(matches!(
         unifier.prepare_checkpoint_in(&budget),
-        Err(CompilerError::BudgetExceeded { .. })
+        Err(CompilerError::MeterOverflow { .. })
     ));
     assert_eq!(budget.control.usage(), CompilerUsage::default());
     budget.assert_admissions(&[]);

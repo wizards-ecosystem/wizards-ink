@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 
+const REQUEST_STOP: &str = "compiler operation exceeded its declared resource limits";
+
 struct Project(PathBuf);
 
 impl Project {
@@ -116,14 +118,14 @@ fn checking_consumes_declared_limits_and_keeps_its_output_format() {
         assert!(default.status.success(), "{}", text(&default));
         assert_eq!(default.stdout, explicit.stdout);
         assert_eq!(default.stderr, explicit.stderr);
-        for field in [
-            "source_bytes",
-            "operation_source_bytes",
-            "modules",
-            "program_targets",
-            "work",
-            "storage",
-            "answer_bytes",
+        for (field, stop) in [
+            ("source_bytes", "the program exceeds the declared"),
+            ("operation_source_bytes", REQUEST_STOP),
+            ("modules", "the program exceeds the declared"),
+            ("program_targets", REQUEST_STOP),
+            ("work", REQUEST_STOP),
+            ("storage", REQUEST_STOP),
+            ("answer_bytes", "the answer exceeds the declared"),
         ] {
             let profile = json!({ field: 0 }).to_string();
             let stopped = project.run(
@@ -142,8 +144,9 @@ fn checking_consumes_declared_limits_and_keeps_its_output_format() {
                 "accepted {profile}: {}",
                 text(&stopped)
             );
+            let named = format!("`{field}`");
             assert!(
-                text(&stopped).contains("compiler operation exceeded its declared resource limits"),
+                text(&stopped).contains(stop) && text(&stopped).contains(&named),
                 "{}",
                 text(&stopped)
             );
@@ -164,7 +167,7 @@ fn checking_consumes_declared_limits_and_keeps_its_output_format() {
         &[],
     );
     assert!(
-        text(&stopped).contains("compiler-budget-exceeded"),
+        text(&stopped).contains("compiler-answer-limit"),
         "{}",
         text(&stopped)
     );
@@ -191,7 +194,7 @@ fn checking_consumes_declared_limits_and_keeps_its_output_format() {
         &[],
     );
     assert!(
-        text(&stopped).contains("compiler-budget-exceeded"),
+        text(&stopped).contains("compiler-program-limit"),
         "{}",
         text(&stopped)
     );
@@ -215,7 +218,7 @@ fn formatting_refuses_source_size_before_reading_invalid_bytes_beyond_the_limit(
     let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(
         answer["error"]["code"],
-        "compiler-budget-exceeded",
+        "compiler-program-limit",
         "{}",
         text(&refused)
     );
@@ -285,7 +288,8 @@ fn an_output_refusal_cannot_publish_a_format_or_fix() {
             let refused = project.run(&args, &[]);
             assert!(!refused.status.success(), "{}", text(&refused));
             assert!(
-                text(&refused).contains("compiler operation exceeded its declared resource limits"),
+                text(&refused)
+                    .contains("the answer exceeds the declared `answer_bytes` limit of 0"),
                 "{}",
                 text(&refused)
             );
@@ -349,7 +353,7 @@ fn a_service_edit_refusal_preserves_the_published_program() {
     assert_eq!(values[1]["ok"], true, "{}", text(&output));
     assert_eq!(
         values[2]["error"]["code"],
-        "compiler-budget-exceeded",
+        "compiler-answer-limit",
         "{}",
         text(&output)
     );
@@ -426,7 +430,7 @@ fn lsp_initialization_consumes_the_selected_profile() {
         &script,
     );
     assert!(
-        text(&refused).contains("compiler-budget-exceeded"),
+        text(&refused).contains("compiler-answer-limit"),
         "{}",
         text(&refused)
     );

@@ -1,6 +1,4 @@
-use crate::compiler_control::{
-    ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerUsage,
-};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 use crate::fmt::doc::*;
 
 fn empty(budget: &dyn Budget) -> Result<String, CompilerError> {
@@ -46,11 +44,8 @@ fn check(
                 }
             );
         } else {
-            let error = CompilerError::BudgetExceeded {
-                accounting_version: ACCOUNTING_VERSION,
-                limits,
-            };
-            assert_eq!(result, Err(error.clone()));
+            let error = result.unwrap_err();
+            assert!(error.is_limit_stop_under(limits));
             assert_eq!(control.stop_reason(), Some(error));
         }
     }

@@ -115,6 +115,7 @@ fn raw_utf8_bytes_have_an_exact_boundary_and_one_byte_lookahead() {
         Err(CompilerError::BudgetExceeded {
             accounting_version: 1,
             limits: operation.limits(),
+            field: crate::compiler_control::LimitField::SourceBytes,
         })
     );
     assert_eq!(input.consumed, 6);

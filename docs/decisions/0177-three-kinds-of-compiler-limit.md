@@ -34,14 +34,15 @@ about.
 **A compiler limit is one of three kinds, and each kind means one thing.**
 
 1. **Program limits are verdicts, and they are structural:** nesting, type size, source bytes,
-   modules, import edges and program targets. Each depends only on the sources and the declared
+   modules and import edges. Each depends only on the sources and the declared
    profile, so every path under one profile answers the same.
    [Chapter 9](../spec/09-modules.md#program-limits) states them.
 2. **Answer limits count what the answer contains, on every path:** `diagnostics` and
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
    one is.
-3. **Request limits protect the host:** `work`, `storage`, `operation_source_bytes`, cancellation and
-   allocation failure. They measure what this request really does. They are never verdicts and are
+3. **Request limits protect the host:** `work`, `storage`, `operation_source_bytes`, `program_targets`,
+   cancellation and allocation failure. They measure what this request really does: a program has
+   one target, so `program_targets` counts the distinct programs one request admits. They are never verdicts and are
    never cached. A hit on a published program cell stays a read and replays no whole-check bill,
    which closes the question G-024 left open.
 
@@ -49,7 +50,11 @@ Under one compiler and one profile, an editor and a cold CLI report the same ver
 diagnostics. They can differ near a request limit: a session may keep working on a program whose
 cold check would stop on `work`, and a caller that sets a low `work` can be refused what a generous
 caller is given. Such a stop says it is about the request: `compiler operation exceeded its declared
-resource limits`, carrying the profile it ran under, and it publishes nothing.
+resource limits`, followed by the limit that fired and its value, with the code
+`compiler-budget-exceeded`, and it publishes nothing. A stop at a program or answer limit says so
+instead, with the code `compiler-program-limit` or `compiler-answer-limit` and a message that names
+the limit and its value. `LimitField` decides the kind. The JSON form of every such stop also carries
+the whole profile it ran under.
 
 **The option not taken is a per-definition cost ceiling:** a bill stored with each definition's
 result, a pure function of its key, with a ceiling scaled to its source size. It is added only if
@@ -78,11 +83,9 @@ hostile input escapes the structural limits. No system surveyed for this record 
   call-depth budget of [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) is an execution
   limit, outside this record.
 - **Tooling:** [docs/design/tooling.md](../design/tooling.md#declared-compiler-profile) marks each
-  field's kind. No flag or field changes. Source bytes, modules, import edges and program targets are
-  verdicts that still reach a caller as the typed `compiler-budget-exceeded` with the same message
-  as a request stop, and that stop carries the profile without naming the field. Nesting and type
-  size are located diagnostics. This record does not split that code, because no consumer has asked
-  for it.
+  field's kind. No flag or field changes. Source bytes, modules and import edges are
+  verdicts that reach a caller as the typed `compiler-program-limit`, not located in a source. Nesting
+  and type size are located diagnostics.
 - **Self-hosting:** metered values stay out of the specification, because the M4 compiler changes the
   meter. The structural limits are in it.
 
@@ -95,7 +98,8 @@ The accounting version does not change; a session's `work` keeps the values it h
 
 `declared_limits_refuse_exactly_and_deterministically_on_generated_programs` in
 `crates/wizc/tests/differential.rs` pins a cold request's exact refusal, and
-`crates/wizc/src/compiler_control/tests.rs` pins the stop's code and message. The `diagnostics` limit
+`crates/wizc/src/compiler_control/tests.rs` pins the stop's code and message. `an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is` in
+`crates/wizc/tests/incremental.rs` pins one program limit answering the same on open, edit and cold. The `diagnostics` limit
 counting one way on open, edit and reopen is pinned by a test beside that fix.
 
 ## Rationale

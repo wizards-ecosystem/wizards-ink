@@ -98,6 +98,6 @@ fn ordinary_and_controlled_carriers_share_growth_and_checked_addition() {
     assert_eq!(controlled.add(2, 3).unwrap(), 5);
     assert!(matches!(
         controlled.add(usize::MAX, 1),
-        Err(CompilerError::BudgetExceeded { .. })
+        Err(CompilerError::MeterOverflow { .. })
     ));
 }

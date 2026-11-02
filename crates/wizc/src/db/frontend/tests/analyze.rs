@@ -1,7 +1,5 @@
 use crate::compiler_control::CompilerProfile;
-use crate::compiler_control::{
-    ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
-};
+use crate::compiler_control::{CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES};
 use crate::db::Database;
 use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 use crate::db::{AnalysisPurpose, AnalysisRole};
@@ -95,13 +93,6 @@ fn assert_analysis_dag(node: &CompletedPhase) {
         lower_usage.checked_add(node.exclusive).unwrap(),
         analysis_dag()
     );
-}
-
-fn budget_error(request: &CompilerRequest) -> CompilerError {
-    CompilerError::BudgetExceeded {
-        accounting_version: ACCOUNTING_VERSION,
-        limits: request.control().limits(),
-    }
 }
 
 fn module(
@@ -202,11 +193,8 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
             (&db, first, warm_first_usage),
         ] {
             let limited = limited_request(baseline, work_under, storage_under);
-            let analyzed = CompilerError::BudgetExceeded {
-                accounting_version: ACCOUNTING_VERSION,
-                limits: limited.control().limits(),
-            };
-            assert_eq!(limited.analyze(database, input).err().unwrap(), analyzed);
+            let analyzed = limited.analyze(database, input).err().unwrap();
+            assert!(analyzed.is_limit_stop_under(limited.control().limits()));
             assert_eq!(limited.try_publish(), Err(analyzed));
         }
     }
@@ -312,11 +300,8 @@ fn analysis_roles_pay_published_materializations_after_a_late_stopped_request() 
     let owner = generous_request();
     let input = module(&owner, &db, "empty.wzi", "empty", "");
     let stopped = limited_request(successful_usage, 1, 0);
-    let stopped_error = budget_error(&stopped);
-    assert_eq!(
-        stopped.analyze(&db, input).err(),
-        Some(stopped_error.clone())
-    );
+    let stopped_error = stopped.analyze(&db, input).err().unwrap();
+    assert!(stopped_error.is_limit_stop_under(stopped.control().limits()));
     assert_eq!(stopped.try_publish(), Err(stopped_error));
     let counts = db.query_counts();
     assert_eq!(db.arena_store().counts().cache_cells, 4);

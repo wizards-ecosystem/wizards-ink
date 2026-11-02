@@ -1,14 +1,7 @@
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
 
 use super::super::*;
-
-fn budget(limits: CompilerLimits) -> CompilerError {
-    CompilerError::BudgetExceeded {
-        accounting_version: ACCOUNTING_VERSION,
-        limits,
-    }
-}
 
 #[test]
 fn eof_and_scalar_token_have_exact_work_and_record_costs() {
@@ -63,7 +56,7 @@ fn eof_and_scalar_token_have_exact_work_and_record_costs() {
             };
             let (result, usage) =
                 with_test_meter(limits, source, |meter, _| lex_with(source, meter));
-            assert_eq!(result.unwrap_err(), budget(limits));
+            assert!(result.unwrap_err().is_limit_stop_under(limits));
             assert!(usage.work <= work);
             assert!(usage.storage <= storage);
         }
@@ -90,7 +83,7 @@ fn repeated_lookahead_pays_for_every_utf8_scalar_it_decodes() {
     assert_eq!(usage.storage, 0);
     let limits = CompilerLimits { work: 10, ..limits };
     let (result, usage) = with_test_meter(limits, "aé💡", |meter, _| look(meter));
-    assert_eq!(result.unwrap_err(), budget(limits));
+    assert!(result.unwrap_err().is_limit_stop_under(limits));
     assert_eq!(usage.work, 8);
 }
 
@@ -112,7 +105,7 @@ fn fresh_string_frames_are_charged_even_when_the_stack_reuses_slots() {
         ..limits
     };
     let (result, _) = with_test_meter(limits, source, |meter, _| lex_with(source, meter));
-    assert_eq!(result.unwrap_err(), budget(limits));
+    assert!(result.unwrap_err().is_limit_stop_under(limits));
 }
 
 #[test]
@@ -161,7 +154,7 @@ fn multiline_validation_pays_for_copy_sort_and_repeated_line_inspection() {
         },
     ] {
         let (result, _) = with_test_meter(limits, source, |meter, _| validate(meter));
-        assert_eq!(result.unwrap_err(), budget(limits));
+        assert!(result.unwrap_err().is_limit_stop_under(limits));
     }
 }
 
@@ -185,7 +178,7 @@ fn diagnostic_refusal_is_a_control_error_before_message_or_fixit_creation() {
         ..CompilerLimits::V1
     };
     let (result, usage) = with_test_meter(limits, ";", |meter, _| lex_with(";", meter));
-    assert_eq!(result.unwrap_err(), budget(limits));
+    assert!(result.unwrap_err().is_limit_stop_under(limits));
     assert_eq!(usage.work, 3);
     assert_eq!(usage.storage, 0);
     assert_eq!(usage.diagnostics, 0);
@@ -268,7 +261,7 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
                 assert_eq!(result.unwrap(), lexed);
                 assert_eq!(actual, usage);
             } else {
-                assert_eq!(result.unwrap_err(), budget(limits));
+                assert!(result.unwrap_err().is_limit_stop_under(limits));
             }
         }
     }

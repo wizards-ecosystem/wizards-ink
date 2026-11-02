@@ -1,17 +1,10 @@
 use crate::ast::{BinOp, ClosureId, ExprId, ExprKind, Item, ItemId};
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerError, CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
 use crate::lower::build::push;
 use crate::lower::{Lowerer, lower_with, text, walk};
 use crate::span::Span;
 use crate::syntax::tree::Child;
-
-fn budget(limits: CompilerLimits) -> CompilerError {
-    CompilerError::BudgetExceeded {
-        accounting_version: ACCOUNTING_VERSION,
-        limits,
-    }
-}
 
 fn seed_finished_children(
     lowerer: &mut Lowerer<'_, '_, '_>,
@@ -84,7 +77,7 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
         let (result, _) = with_test_meter(limits, "", |meter, _| {
             lower_with("", &lexed, &parsed.tree, meter)
         });
-        assert_eq!(result.unwrap_err(), budget(limits));
+        assert!(result.unwrap_err().is_limit_stop_under(limits));
     }
 }
 
@@ -119,7 +112,7 @@ fn interface_and_conformance_lowering_has_exact_boundaries() {
             result.unwrap();
             assert_eq!(exact, usage);
         } else {
-            assert_eq!(result.unwrap_err(), budget(limits));
+            assert!(result.unwrap_err().is_limit_stop_under(limits));
         }
     }
 }
@@ -171,7 +164,7 @@ fn first_closure_reserves_both_private_indexes_and_the_expression_arena() {
                 }
             );
         } else {
-            assert_eq!(result.unwrap_err(), budget(limits));
+            assert!(result.unwrap_err().is_limit_stop_under(limits));
         }
     }
 }
@@ -211,7 +204,7 @@ fn escape_decoding_charges_lookahead_scalar_conversion_and_utf8_output() {
         ] {
             let (result, _) =
                 with_test_meter(limits, source, |meter, _| text::unescape(meter, source));
-            assert_eq!(result.unwrap_err(), budget(limits));
+            assert!(result.unwrap_err().is_limit_stop_under(limits));
         }
     }
 }
@@ -243,7 +236,7 @@ fn multiline_lowering_pays_for_repeated_prefix_scans_before_copying() {
     let (result, _) = with_test_meter(limited, source, |meter, _| {
         text::strip_multiline_indent(meter, source, "  ", &mut true)
     });
-    assert_eq!(result.unwrap_err(), budget(limited));
+    assert!(result.unwrap_err().is_limit_stop_under(limited));
 }
 
 #[test]
@@ -258,7 +251,7 @@ fn a_lowering_diagnostic_never_turns_a_quota_stop_into_source_recovery() {
     let (result, usage) = with_test_meter(limits, source, |meter, _| {
         lower_with(source, &lexed, &parsed.tree, meter)
     });
-    assert_eq!(result.unwrap_err(), budget(limits));
+    assert!(result.unwrap_err().is_limit_stop_under(limits));
     assert_eq!(usage.diagnostics, 0);
     let limits = CompilerLimits {
         diagnostics: 1,
@@ -423,7 +416,7 @@ fn detached_children_restore_prefix_and_capacity_on_success_error_and_cancellati
                 assert_eq!(lowerer.capacity.completed, logical_capacity);
                 match (fault, result) {
                     (0, Ok(Built::Block(block))) => assert!(block.statements.is_empty()),
-                    (1, Err(error)) => assert_eq!(error, budget(limits)),
+                    (1, Err(error)) => assert!(error.is_limit_stop_under(limits)),
                     (2, Err(error)) => assert_eq!(error, CompilerError::Cancelled),
                     _ => panic!("unexpected finish result"),
                 }
@@ -513,7 +506,7 @@ fn nonempty_dependency_lowering_has_exact_work_and_storage_boundaries() {
                 assert_eq!(actual_result.diagnostics, expected.diagnostics);
                 assert_eq!(actual, usage);
             } else {
-                assert_eq!(result.unwrap_err(), budget(limits));
+                assert!(result.unwrap_err().is_limit_stop_under(limits));
             }
         }
         if source.contains("second:") {
@@ -637,7 +630,7 @@ fn refused_operands_are_retained_with_exact_lowering_budget_boundaries() {
                 assert_eq!(result.unwrap().module.exprs.len(), module.exprs.len());
                 assert_eq!(actual, usage);
             } else {
-                assert_eq!(result.unwrap_err(), budget(limits));
+                assert!(result.unwrap_err().is_limit_stop_under(limits));
             }
         }
         let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {

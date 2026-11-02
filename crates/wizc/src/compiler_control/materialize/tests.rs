@@ -53,7 +53,7 @@ impl Budget for RecordingBudget {
     }
 
     fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
+        self.control.overflow_error()
     }
 
     fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {

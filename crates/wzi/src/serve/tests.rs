@@ -73,6 +73,7 @@ fn the_complete_response_is_admitted_before_an_edit_publishes() {
             let error = CompilerError::BudgetExceeded {
                 accounting_version: 1,
                 limits,
+                field: wizc::compiler_control::LimitField::AnswerBytes,
             };
             assert_eq!(result, Err(QueryError::Compiler(error.clone())));
             assert_eq!(request.try_publish(), Err(error));
@@ -123,6 +124,7 @@ fn a_zero_answer_limit_refuses_before_visiting_the_result() {
         CompilerError::BudgetExceeded {
             accounting_version: 1,
             limits,
+            field: wizc::compiler_control::LimitField::AnswerBytes,
         }
     );
     assert_eq!(visited.get(), 0);
@@ -152,6 +154,7 @@ fn a_zero_answer_limit_refuses_a_borrowed_sarif_response() {
     let error = CompilerError::BudgetExceeded {
         accounting_version: 1,
         limits,
+        field: wizc::compiler_control::LimitField::AnswerBytes,
     };
     assert!(received_sarif.get(), "SARIF stayed a serializable report");
     assert_eq!(result, Err(QueryError::Compiler(error.clone())));

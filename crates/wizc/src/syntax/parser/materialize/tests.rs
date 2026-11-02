@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
 use crate::diagnostics::Applicability;
 use crate::syntax::kind::NodeKind::*;
@@ -11,13 +11,6 @@ fn limits(work: u64, storage: u64) -> CompilerLimits {
         work,
         storage,
         ..CompilerLimits::default()
-    }
-}
-
-fn budget(limits: CompilerLimits) -> CompilerError {
-    CompilerError::BudgetExceeded {
-        accounting_version: ACCOUNTING_VERSION,
-        limits,
     }
 }
 
@@ -110,7 +103,7 @@ fn assert_refusal_budgets(source: &str, expected: &[&str]) {
             assert_eq!(result.unwrap().tree.reconstruct(&lexed, source), source);
             assert_eq!(actual, usage);
         } else {
-            assert_eq!(result.unwrap_err(), budget(limits));
+            assert!(result.unwrap_err().is_limit_stop_under(limits));
         }
     }
     let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
@@ -158,7 +151,7 @@ fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
         limits(expected.work, expected.storage - 1),
     ] {
         let (result, _) = with_test_meter(limits, "", |meter, _| parse_with("", &lexed, meter));
-        assert_eq!(result.unwrap_err(), budget(limits));
+        assert!(result.unwrap_err().is_limit_stop_under(limits));
     }
 }
 
@@ -231,7 +224,7 @@ fn wrapping_a_finished_node_links_forward_without_moving_events() {
         ));
         result.map(|_| ())
     });
-    assert_eq!(result.unwrap_err(), budget(limited));
+    assert!(result.unwrap_err().is_limit_stop_under(limited));
 }
 
 #[test]
@@ -256,7 +249,7 @@ fn the_tree_pass_is_charged_and_observes_cancellation() {
     let (result, _) = with_test_meter(limited, "", |meter, _| {
         materialize_tree(&lexed, &mut events(), meter)
     });
-    assert_eq!(result.unwrap_err(), budget(limited));
+    assert!(result.unwrap_err().is_limit_stop_under(limited));
 
     let (result, usage) = with_test_meter(limits(6, 384), "", |meter, control| {
         assert!(control.cancel_handle().cancel());
@@ -359,7 +352,7 @@ fn metered_fixits_preserve_the_answer_and_diagnostic_refusal_is_typed() {
     let (result, _) = with_test_meter(limited, source, |meter, _| {
         parse_with(source, &lexed, meter)
     });
-    assert_eq!(result.unwrap_err(), budget(limited));
+    assert!(result.unwrap_err().is_limit_stop_under(limited));
 }
 
 #[test]
@@ -410,14 +403,12 @@ fn accumulator_refusal_and_cancellation_leave_the_child_unattached() {
             assert_eq!(frame.first_start, None);
             result
         });
-        assert_eq!(
-            result.unwrap_err(),
-            if cancelled {
-                CompilerError::Cancelled
-            } else {
-                budget(limits(1, 96))
-            }
-        );
+        let error = result.unwrap_err();
+        if cancelled {
+            assert_eq!(error, CompilerError::Cancelled);
+        } else {
+            assert!(error.is_limit_stop_under(limits(1, 96)));
+        }
     }
 }
 

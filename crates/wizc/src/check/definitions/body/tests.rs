@@ -404,7 +404,7 @@ fn frozen_body_metadata_observation_has_exact_abnormal_and_overflow_boundaries()
     };
     assert!(matches!(
         body.retained_owners(&measured, &mut counts),
-        Err(CompilerError::BudgetExceeded { .. })
+        Err(CompilerError::MeterOverflow { .. })
     ));
     assert_eq!(counts.inference_retirement_bills, u64::MAX);
 }
@@ -425,7 +425,7 @@ fn frozen_body_bill_capture_rejects_record_and_metadata_overflow() {
         let budget = CompilerControl::new(CompilerProfile::default());
         assert!(matches!(
             prepare_frozen_work(&budget, [&value, &zero, &zero, &zero, &zero, &zero]),
-            Err(CompilerError::BudgetExceeded { .. })
+            Err(CompilerError::MeterOverflow { .. })
         ));
         assert_eq!(value.0, weight);
     }

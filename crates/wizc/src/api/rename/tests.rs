@@ -412,7 +412,7 @@ fn module_identity_overflow_is_a_sticky_refusal() {
     let index = usize::try_from(u32::MAX).expect("u32 fits usize");
     let error = checked_module_id(request.control(), index).unwrap_err();
 
-    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert!(matches!(error, CompilerError::MeterOverflow { .. }));
     assert_eq!(request.poll(), Err(error.clone()));
     assert_eq!(request.try_publish(), Err(error));
 }

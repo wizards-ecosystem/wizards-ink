@@ -426,7 +426,7 @@ fn semantic_owner_increment_rejects_overflow_without_changing_the_count() {
     let mut count = u64::MAX;
     assert!(matches!(
         count_owner(&budget, &mut count),
-        Err(CompilerError::BudgetExceeded { .. })
+        Err(CompilerError::MeterOverflow { .. })
     ));
     assert_eq!(count, u64::MAX);
     assert_eq!(budget.usage().work, 1);

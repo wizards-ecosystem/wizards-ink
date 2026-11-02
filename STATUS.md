@@ -126,8 +126,9 @@ predictability result is claimed until it holds.
 
 - **Compiler budgets.** Public `*_with_request` queries take a caller-created
   `CompilerRequest`; every operation in the six configurable frontends enters its work,
-  storage, diagnostic and answer limits, and refusal returns `compiler-budget-exceeded`,
-  `compiler-cancelled` or `compiler-allocation-failed`. `check`, `fmt`, `fix`, `serve`,
+  storage, diagnostic and answer limits, and refusal returns `compiler-program-limit`,
+  `compiler-answer-limit`, `compiler-budget-exceeded`, `compiler-cancelled` or
+  `compiler-allocation-failed`. `check`, `fmt`, `fix`, `serve`,
   `lsp` and `mcp` accept a validated `--compiler-limits` object, other commands use `V1`,
   and the migrated convenience surface uses an internal unbounded profile while still
   returning typed allocation failures ([frontend tests](crates/wzi/tests/compiler_limits.rs)).

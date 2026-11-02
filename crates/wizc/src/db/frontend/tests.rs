@@ -3,8 +3,7 @@ mod analyze;
 use super::*;
 
 use crate::compiler_control::{
-    ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest, CompilerUsage,
-    LOGICAL_NODE_BYTES,
+    CompilerError, CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
 };
 use crate::db::ArenaCounts;
 use crate::db::Database;
@@ -141,13 +140,6 @@ fn assert_lower_dag(node: &CompletedPhase) {
     assert_eq!(parse_usage.checked_add(node.exclusive).unwrap(), LOWER_DAG);
 }
 
-fn budget_error(request: &CompilerRequest) -> CompilerError {
-    CompilerError::BudgetExceeded {
-        accounting_version: ACCOUNTING_VERSION,
-        limits: request.control().limits(),
-    }
-}
-
 #[test]
 fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
     let db = Database::default();
@@ -188,10 +180,10 @@ fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
         let file = source(&cold_owner, &cold_db, "empty.wzi", "");
         let cold = limited_request(cold_first_usage, work_under, storage_under);
         let warm = limited_request(warm_first_usage, work_under, storage_under);
-        let cold_error = budget_error(&cold);
-        let warm_error = budget_error(&warm);
-        assert_eq!(cold.parse(&cold_db, file), Err(cold_error.clone()));
-        assert_eq!(warm.parse(&db, first), Err(warm_error.clone()));
+        let cold_error = cold.parse(&cold_db, file).unwrap_err();
+        let warm_error = warm.parse(&db, first).unwrap_err();
+        assert!(cold_error.is_limit_stop_under(cold.control().limits()));
+        assert!(warm_error.is_limit_stop_under(warm.control().limits()));
         assert_eq!(cold.try_publish(), Err(cold_error));
         assert_eq!(warm.try_publish(), Err(warm_error));
     }
@@ -244,10 +236,10 @@ fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
         let file = source(&cold_owner, &cold_db, "empty.wzi", "");
         let cold = limited_request(cold_first_usage, work_under, storage_under);
         let warm = limited_request(warm_first_usage, work_under, storage_under);
-        let cold_error = budget_error(&cold);
-        let warm_error = budget_error(&warm);
-        assert_eq!(cold.lower_source(&cold_db, file).unwrap_err(), cold_error);
-        assert_eq!(warm.lower_source(&db, first).unwrap_err(), warm_error);
+        let cold_error = cold.lower_source(&cold_db, file).unwrap_err();
+        let warm_error = warm.lower_source(&db, first).unwrap_err();
+        assert!(cold_error.is_limit_stop_under(cold.control().limits()));
+        assert!(warm_error.is_limit_stop_under(warm.control().limits()));
         assert_eq!(cold.try_publish(), Err(cold_error));
         assert_eq!(warm.try_publish(), Err(warm_error));
     }
@@ -275,8 +267,8 @@ fn nonempty_lowering_replays_its_bill_and_refusal_preserves_published_owners() {
     assert_eq!(db.query_counts(), counts);
     for (work_under, storage_under) in [(1, 0), (0, 1)] {
         let refused = limited_request(bill, work_under, storage_under);
-        let error = budget_error(&refused);
-        assert_eq!(refused.lower_source(&db, file).unwrap_err(), error);
+        let error = refused.lower_source(&db, file).unwrap_err();
+        assert!(error.is_limit_stop_under(refused.control().limits()));
         assert_eq!(refused.try_publish(), Err(error));
         assert_eq!(db.query_counts(), counts);
         assert_eq!(

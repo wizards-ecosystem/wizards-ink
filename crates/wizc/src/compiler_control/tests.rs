@@ -6,10 +6,11 @@ fn control(limits: CompilerLimits) -> CompilerControl {
     CompilerControl::new(limits.validate().unwrap())
 }
 
-fn budget(limits: CompilerLimits) -> CompilerError {
+fn budget(limits: CompilerLimits, field: LimitField) -> CompilerError {
     CompilerError::BudgetExceeded {
         accounting_version: 1,
         limits,
+        field,
     }
 }
 
@@ -39,10 +40,10 @@ fn serialized_stops_preserve_the_full_profile_and_error_kind() {
     use serde_json::json;
 
     assert_eq!(
-        serde_json::to_value(budget(CompilerLimits::default())).unwrap(),
+        serde_json::to_value(budget(CompilerLimits::default(), LimitField::Work)).unwrap(),
         json!({
             "code": "compiler-budget-exceeded",
-            "message": "compiler operation exceeded its declared resource limits",
+            "message": "compiler operation exceeded its declared resource limits: the `work` limit is 4294967296",
             "accounting_version": 1,
             "limits": {
                 "source_bytes": 134_217_728,
@@ -186,7 +187,7 @@ fn per_source_admission_is_separate_from_unique_source_totals() {
             operation_source_bytes: 1,
             ..CompilerUsage::default()
         }),
-        Err(budget(limits))
+        Err(budget(limits, LimitField::OperationSourceBytes))
     );
     assert_eq!(operation.usage().operation_source_bytes, 3);
     let zero = control(CompilerLimits {
@@ -194,11 +195,14 @@ fn per_source_admission_is_separate_from_unique_source_totals() {
         ..limits
     });
     zero.check_source_bytes(0).unwrap();
-    assert_eq!(zero.check_source_bytes(1), Err(budget(zero.limits())));
+    assert_eq!(
+        zero.check_source_bytes(1),
+        Err(budget(zero.limits(), LimitField::SourceBytes))
+    );
 }
 
 #[test]
-fn precharge_is_atomic_and_the_budget_identity_has_no_first_dimension() {
+fn precharge_is_atomic_and_each_stop_names_the_limit_it_passed() {
     let limits = CompilerLimits {
         work: 2,
         storage: 8,
@@ -217,15 +221,23 @@ fn precharge_is_atomic_and_the_budget_identity_has_no_first_dimension() {
             storage: 4,
             ..CompilerUsage::default()
         }),
-        Err(budget(limits))
+        Err(budget(limits, LimitField::Work))
     );
     assert_eq!(operation.usage(), admitted);
-    assert_eq!(operation.charge_work(0), Err(budget(limits)));
-    assert_eq!(operation.try_publish(), Err(budget(limits)));
+    assert_eq!(
+        operation.charge_work(0),
+        Err(budget(limits, LimitField::Work))
+    );
+    assert_eq!(
+        operation.try_publish(),
+        Err(budget(limits, LimitField::Work))
+    );
     assert!(!operation.cancel_handle().cancel());
     let other = control(limits);
-    assert_eq!(other.charge_storage(9), Err(budget(limits)));
-    assert_eq!(other.stop_reason(), operation.stop_reason());
+    assert_eq!(
+        other.charge_storage(9),
+        Err(budget(limits, LimitField::Storage))
+    );
 }
 
 #[test]
@@ -275,10 +287,20 @@ fn all_cumulative_dimensions_admit_the_exact_limit_only() {
             ..CompilerUsage::default()
         },
     ];
-    for unit in units {
+    let fields = [
+        LimitField::OperationSourceBytes,
+        LimitField::Modules,
+        LimitField::ImportEdges,
+        LimitField::ProgramTargets,
+        LimitField::Work,
+        LimitField::Storage,
+        LimitField::Diagnostics,
+        LimitField::AnswerBytes,
+    ];
+    for (unit, field) in units.into_iter().zip(fields) {
         let operation = control(limits);
         operation.charge(unit).unwrap();
-        assert_eq!(operation.charge(unit), Err(budget(limits)));
+        assert_eq!(operation.charge(unit), Err(budget(limits, field)));
         assert_eq!(operation.usage(), unit);
         assert_eq!(
             unit.checked_add(unit).unwrap().checked_sub(unit),
@@ -311,7 +333,10 @@ fn sort_and_capacity_costs_follow_the_portable_policy() {
         operation.charge_storage(5).unwrap();
     }
     assert_eq!(operation.usage().storage, 338);
-    assert_eq!(operation.charge_storage(1), Err(budget(operation.limits())));
+    assert_eq!(
+        operation.charge_storage(1),
+        Err(budget(operation.limits(), LimitField::Storage))
+    );
     let refused = control(CompilerLimits {
         storage: 31,
         ..CompilerLimits::default()
@@ -319,7 +344,7 @@ fn sort_and_capacity_costs_follow_the_portable_policy() {
     let mut untouched = 0;
     assert_eq!(
         reserve_slots(&refused, &mut untouched, 1),
-        Err(budget(refused.limits()))
+        Err(budget(refused.limits(), LimitField::Storage))
     );
     assert_eq!(untouched, 0);
     assert_eq!(refused.usage(), CompilerUsage::default());
@@ -343,7 +368,10 @@ fn arithmetic_overflow_is_a_refusal_without_a_wrapped_bill() {
     let operation = control(CompilerLimits::default());
     assert_eq!(
         operation.charge_sort(u64::MAX, 1),
-        Err(budget(operation.limits()))
+        Err(CompilerError::MeterOverflow {
+            accounting_version: 1,
+            limits: operation.limits(),
+        })
     );
     assert_eq!(operation.usage(), CompilerUsage::default());
 }
@@ -437,7 +465,7 @@ fn racing_stops_keep_one_error_and_the_publication_gate() {
                 assert_eq!(
                     usize::from(cancelled)
                         + usize::from(failed)
-                        + usize::from(error == budget(limits)),
+                        + usize::from(error == budget(limits, LimitField::Work)),
                     1
                 );
                 assert_eq!(operation.try_publish(), Err(error));
@@ -470,11 +498,41 @@ fn a_load_stop_keeps_owned_public_errors_independent() {
 
 #[test]
 fn typed_control_errors_render_distinctly_without_source_diagnostics() {
-    let exceeded = budget(CompilerLimits::default());
-    assert_eq!(exceeded.code(), "compiler-budget-exceeded");
+    let limits = CompilerLimits {
+        modules: 3,
+        work: 5,
+        diagnostics: 7,
+        ..CompilerLimits::default()
+    };
+    for (field, code, message) in [
+        (
+            LimitField::Modules,
+            "compiler-program-limit",
+            "the program exceeds the declared `modules` limit of 3: change the program",
+        ),
+        (
+            LimitField::Diagnostics,
+            "compiler-answer-limit",
+            "the answer exceeds the declared `diagnostics` limit of 7: ask for less or declare a higher limit",
+        ),
+        (
+            LimitField::Work,
+            "compiler-budget-exceeded",
+            "compiler operation exceeded its declared resource limits: the `work` limit is 5",
+        ),
+    ] {
+        let stop = budget(limits, field);
+        assert_eq!(stop.code(), code);
+        assert_eq!(stop.to_string(), message);
+    }
+    let both = control(limits);
     assert_eq!(
-        exceeded.to_string(),
-        "compiler operation exceeded its declared resource limits"
+        both.charge(CompilerUsage {
+            modules: 4,
+            work: 6,
+            ..CompilerUsage::default()
+        }),
+        Err(budget(limits, LimitField::Modules))
     );
     assert_eq!(CompilerError::Cancelled.code(), "compiler-cancelled");
     assert_eq!(

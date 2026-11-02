@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 const OLD_PREFIX_ORACLE: &str = "agrees with the batch check on the same prefix";
 
-const TYPED_STOPS: [&str; 4] = [
+const TYPED_STOPS: [&str; 6] = [
+    "compiler-program-limit",
+    "compiler-answer-limit",
     "compiler-budget-exceeded",
     "compiler-cancelled",
     "compiler-allocation-failed",

@@ -42,7 +42,7 @@ impl Budget for CancelAfterAllocation {
     }
 
     fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
+        self.control.overflow_error()
     }
 }
 

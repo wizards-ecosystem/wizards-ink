@@ -61,7 +61,7 @@ option. No project manifest or environment variable sets compiler limits.
 | `operation_source_bytes` | 268435456 | Source bytes admitted during one operation | Request |
 | `modules` | 4096 | Admitted modules | Program |
 | `import_edges` | 65536 | Admitted import edges | Program |
-| `program_targets` | 128 | Admitted program targets | Program |
+| `program_targets` | 128 | Distinct programs one operation admits | Request |
 | `work` | 4294967296 | Metered compiler work | Request |
 | `storage` | 34359738368 | Cumulative logical allocation bytes | Request |
 | `diagnostics` | 1024 | Diagnostics the answer contains | Answer |
@@ -71,8 +71,14 @@ The kinds are [ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md)'s. 
 the profile. An answer limit counts what the answer contains, on every path. A request limit
 measures what this request really does: it is never a verdict and never cached, so an editor and a
 cold `wzi check` under one profile report the same verdicts and diagnostics and can differ only in
-whether a request stops near such a limit. All of these fields stop with
-`compiler-budget-exceeded`, which carries the profile and does not name the field.
+whether a request stops near such a limit.
+
+A stop's message names the field and its declared value, and its JSON form also carries the whole
+profile. Its code says the kind: `compiler-program-limit` means change the program, `compiler-answer-limit` means ask for
+less or declare a higher limit, and `compiler-budget-exceeded` is about this request. A count too
+large for the compiler's own integers also stops with `compiler-budget-exceeded`, and names no
+field because no declared limit was passed. One charge that passes several limits names a program
+limit first, then an answer limit.
 
 Storage accounting measures cumulative logical allocation, not resident memory.
 The [accounting record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md) defines the

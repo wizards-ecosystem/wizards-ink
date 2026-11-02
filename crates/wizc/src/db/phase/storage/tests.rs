@@ -1,12 +1,13 @@
 use super::*;
 
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerLimits, CompilerUsage, LimitField};
 use crate::db::phase::with_test_meter;
 
-fn budget(limits: CompilerLimits) -> CompilerError {
+fn budget(limits: CompilerLimits, field: LimitField) -> CompilerError {
     CompilerError::BudgetExceeded {
-        accounting_version: ACCOUNTING_VERSION,
+        accounting_version: crate::compiler_control::ACCOUNTING_VERSION,
         limits,
+        field,
     }
 }
 
@@ -58,7 +59,7 @@ fn map_reservations_refuse_before_changing_the_logical_capacity_or_entries() {
         assert_eq!(
             result,
             if storage < 32 {
-                Err(budget(limits))
+                Err(budget(limits, LimitField::Storage))
             } else {
                 Ok(())
             }
@@ -91,7 +92,7 @@ fn map_reservations_refuse_before_changing_the_logical_capacity_or_entries() {
         assert_eq!(
             result,
             if work < 4 {
-                Err(budget(limits))
+                Err(budget(limits, LimitField::Work))
             } else {
                 Ok(())
             }

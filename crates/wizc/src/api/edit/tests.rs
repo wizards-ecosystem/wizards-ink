@@ -227,7 +227,7 @@ fn unchanged_and_unknown_preparations_do_not_create_inputs_or_query() {
 
 #[test]
 fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
-    use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
+    use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, LimitField};
 
     let mut session = session();
     let checked = Arc::clone(&session.checked);
@@ -235,20 +235,27 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
     let retained = session.retained();
     let revisions = session.revisions.clone();
     for source in [MAIN.to_string(), format!("{MAIN}\n")] {
-        for limits in [
-            CompilerLimits {
-                source_bytes: 0,
-                ..CompilerLimits::V1
-            },
-            CompilerLimits {
-                work: 0,
-                ..CompilerLimits::V1
-            },
+        for (limits, field) in [
+            (
+                CompilerLimits {
+                    source_bytes: 0,
+                    ..CompilerLimits::V1
+                },
+                LimitField::SourceBytes,
+            ),
+            (
+                CompilerLimits {
+                    work: 0,
+                    ..CompilerLimits::V1
+                },
+                LimitField::Work,
+            ),
         ] {
             let request = CompilerRequest::new(limits.validate().unwrap());
             let expected = CompilerError::BudgetExceeded {
                 accounting_version: ACCOUNTING_VERSION,
                 limits,
+                field,
             };
             assert_eq!(
                 session
@@ -704,6 +711,7 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
             CompilerError::BudgetExceeded {
                 accounting_version: ACCOUNTING_VERSION,
                 limits,
+                field: crate::compiler_control::LimitField::Work,
             }
         };
         let result = current.prepare_refresh_with_request(&request, replacement());
