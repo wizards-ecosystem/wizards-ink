@@ -76,7 +76,7 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
 
 #[test]
 fn a_cancellation_notification_is_accepted_without_a_reply() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
             json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
@@ -85,10 +85,10 @@ fn a_cancellation_notification_is_accepted_without_a_reply() {
         ],
         &bye(),
     ]));
-    assert!(reply(&out, 1)["result"].is_object());
-    assert_eq!(reply(&out, 2)["error"]["code"], -32600);
-    assert!(reply(&out, 99)["result"].is_null());
-    assert!(out.iter().all(|message| message["id"] != json!(1234)));
+    assert!(reply(&replies, 1)["result"].is_object());
+    assert_eq!(reply(&replies, 2)["error"]["code"], -32600);
+    assert!(reply(&replies, 99)["result"].is_null());
+    assert!(replies.iter().all(|message| message["id"] != json!(1234)));
 }
 
 #[test]
@@ -362,15 +362,15 @@ fn a_bad_frame_is_an_error_not_a_disappearance() {
         &[json!({ "jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {} })],
         &bye(),
     ])));
-    let (out, ok) = talk_raw(&input);
+    let (replies, ok) = talk_raw(&input);
     assert!(ok, "the server survived");
-    assert_eq!(out[0]["error"]["code"], json!(-32700));
-    assert!(out.iter().any(|message| message["id"] == json!(7)));
+    assert_eq!(replies[0]["error"]["code"], json!(-32700));
+    assert!(replies.iter().any(|message| message["id"] == json!(7)));
 }
 
 #[test]
 fn invalid_json_rpc_envelopes_are_rejected_before_dispatch() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!([]),
             json!({ "jsonrpc": "1.0", "id": 1, "method": "initialize", "params": {} }),
@@ -383,21 +383,21 @@ fn invalid_json_rpc_envelopes_are_rejected_before_dispatch() {
         ],
         &bye(),
     ]));
-    let errors: Vec<&Value> = out
+    let errors: Vec<&Value> = replies
         .iter()
         .filter(|message| message.get("error").is_some())
         .collect();
     assert_eq!(errors.len(), 7, "{errors:?}");
     assert_eq!(errors[0]["error"]["code"], -32600);
-    assert_eq!(reply(&out, 1)["error"]["code"], -32600);
-    assert_eq!(reply(&out, 2)["error"]["code"], -32600);
-    assert_eq!(reply(&out, 3)["error"]["code"], -32602);
-    assert!(reply(&out, 4)["result"].is_object());
+    assert_eq!(reply(&replies, 1)["error"]["code"], -32600);
+    assert_eq!(reply(&replies, 2)["error"]["code"], -32600);
+    assert_eq!(reply(&replies, 3)["error"]["code"], -32602);
+    assert!(reply(&replies, 4)["result"].is_object());
 }
 
 #[test]
 fn custom_positional_params_are_routable_and_notifications_stay_silent() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
             json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
@@ -411,23 +411,24 @@ fn custom_positional_params_are_routable_and_notifications_stay_silent() {
         &bye(),
     ]));
 
-    assert_eq!(reply(&out, 2)["error"]["code"], -32601);
-    assert_eq!(reply(&out, 3)["error"]["code"], -32602);
-    assert_eq!(reply(&out, 4)["error"]["code"], -32602);
+    assert_eq!(reply(&replies, 2)["error"]["code"], -32601);
+    assert_eq!(reply(&replies, 3)["error"]["code"], -32602);
+    assert_eq!(reply(&replies, 4)["error"]["code"], -32602);
     assert_eq!(
-        out.iter()
+        replies
+            .iter()
             .filter(|message| message["method"] == "window/showMessage")
             .count(),
         1
     );
-    assert!(!out.iter().any(|message| {
+    assert!(!replies.iter().any(|message| {
         message.get("error").is_some() && message.get("id").is_some_and(Value::is_null)
     }));
 }
 
 #[test]
 fn request_ids_obey_the_lsp_integer_range() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({ "jsonrpc": "2.0", "id": i32::MIN, "method": "initialize", "params": {} }),
             json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
@@ -439,16 +440,21 @@ fn request_ids_obey_the_lsp_integer_range() {
         &bye(),
     ]));
 
-    assert!(reply(&out, i64::from(i32::MIN))["result"].is_object());
-    assert_eq!(reply(&out, i64::from(i32::MAX))["error"]["code"], -32601);
+    assert!(reply(&replies, i64::from(i32::MIN))["result"].is_object());
     assert_eq!(
-        out.iter()
+        reply(&replies, i64::from(i32::MAX))["error"]["code"],
+        -32601
+    );
+    assert_eq!(
+        replies
+            .iter()
             .filter(|message| { message["id"].is_null() && message["error"]["code"] == -32600 })
             .count(),
         2
     );
     assert!(
-        out.iter()
+        replies
+            .iter()
             .any(|message| { message["id"] == "string-id" && message["error"]["code"] == -32601 })
     );
 }
@@ -460,9 +466,9 @@ fn a_header_with_no_length_is_an_error_not_a_disappearance() {
         &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
         &bye(),
     ])));
-    let (out, ok) = talk_raw(&input);
+    let (replies, ok) = talk_raw(&input);
     assert!(!ok, "a frame with no length cannot be drained");
-    assert_eq!(out[0]["error"]["code"], json!(-32700));
+    assert_eq!(replies[0]["error"]["code"], json!(-32700));
 }
 
 #[test]
@@ -474,20 +480,20 @@ fn conflicting_content_lengths_close_at_the_ambiguous_boundary() {
         "method": "initialize",
         "params": {},
     })]));
-    let (out, ok) = talk_raw(&input);
+    let (replies, ok) = talk_raw(&input);
     assert!(!ok, "a fatal transport failure is not a clean exit");
     assert_eq!(
-        out.len(),
+        replies.len(),
         1,
         "the ambiguous body was interpreted as another frame"
     );
-    assert_eq!(out[0]["error"]["code"], json!(-32700));
+    assert_eq!(replies[0]["error"]["code"], json!(-32700));
     assert!(
-        out[0]["error"]["message"]
+        replies[0]["error"]["message"]
             .as_str()
             .is_some_and(|message| message.contains("ambiguous")),
         "{}",
-        out[0]
+        replies[0]
     );
 }
 
@@ -634,13 +640,13 @@ fn oversized_headers_are_drained_using_their_declared_body_length() {
 
 #[test]
 fn an_unknown_method_is_an_error_not_a_hang() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
         &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
         &[json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/nonsense", "params": {} })],
         &bye(),
     ]));
-    assert_eq!(reply(&out, 2)["error"]["code"], json!(-32601));
+    assert_eq!(reply(&replies, 2)["error"]["code"], json!(-32601));
 }
 
 #[test]
@@ -693,6 +699,6 @@ fn a_request_backlog_overload_is_not_a_clean_exit() {
         &mut output,
     );
     assert!(result.is_err(), "an overload closes as a failure");
-    let out = unframe(&output.written);
-    assert_eq!(out.last().unwrap()["error"]["code"], json!(-32000));
+    let replies = unframe(&output.written);
+    assert_eq!(replies.last().unwrap()["error"]["code"], json!(-32000));
 }

@@ -61,11 +61,11 @@ fn assert_one_under_refused<T: PartialEq + std::fmt::Debug>(
 
 #[test]
 fn initialize_announces_what_the_server_can_do() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
         &bye(),
     ]));
-    let capabilities = &out[0]["result"]["capabilities"];
+    let capabilities = &replies[0]["result"]["capabilities"];
     assert_eq!(capabilities["hoverProvider"], json!(true));
     assert_eq!(capabilities["definitionProvider"], json!(true));
     assert_eq!(capabilities["renameProvider"], json!(true));
@@ -90,7 +90,7 @@ fn initialize_announces_what_the_server_can_do() {
 
 #[test]
 fn requests_wait_for_exactly_one_initialize() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({
                 "jsonrpc": "2.0",
@@ -103,14 +103,14 @@ fn requests_wait_for_exactly_one_initialize() {
         ],
         &bye(),
     ]));
-    assert_eq!(reply(&out, 1)["error"]["code"], -32002);
-    assert!(reply(&out, 2)["result"].is_object());
-    assert_eq!(reply(&out, 3)["error"]["code"], -32600);
+    assert_eq!(reply(&replies, 1)["error"]["code"], -32002);
+    assert!(reply(&replies, 2)["result"].is_object());
+    assert_eq!(reply(&replies, 3)["error"]["code"], -32600);
 }
 
 #[test]
 fn initialize_refuses_a_position_encoding_the_server_cannot_honor() {
-    let out = talk(&[
+    let replies = talk(&[
         json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -123,8 +123,8 @@ fn initialize_refuses_a_position_encoding_the_server_cannot_honor() {
         json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": {} }),
         json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
-    assert_eq!(reply(&out, 1)["error"]["code"], -32602);
-    assert!(reply(&out, 2)["result"].is_object());
+    assert_eq!(reply(&replies, 1)["error"]["code"], -32602);
+    assert!(reply(&replies, 2)["result"].is_object());
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn initialized_publishes_the_workspace_loaded_during_initialize() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("project source directory");
     std::fs::write(root.join("src/main.wzi"), BROKEN).expect("broken project entry");
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({
                 "jsonrpc": "2.0",
@@ -153,7 +153,7 @@ fn initialized_publishes_the_workspace_loaded_during_initialize() {
         &bye(),
     ]));
     let diagnostics =
-        publishes(&out, "main.wzi").expect("workspace diagnostics")["params"]["diagnostics"]
+        publishes(&replies, "main.wzi").expect("workspace diagnostics")["params"]["diagnostics"]
             .as_array()
             .expect("diagnostics");
     assert!(
@@ -337,13 +337,13 @@ fn initialize_recovers_from_root_load_errors_at_exact_boundaries() {
 
 #[test]
 fn shutdown_closes_the_door_and_exit_needs_it() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
         &[json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": {} })],
         &[json!({ "jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {} })],
         &[json!({ "jsonrpc": "2.0", "method": "exit", "params": {} })],
     ]));
-    assert_eq!(reply(&out, 3)["error"]["code"], json!(-32600));
+    assert_eq!(reply(&replies, 3)["error"]["code"], json!(-32600));
 
     let (_, ok) = talk_raw(&frame(&[
         json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
@@ -424,19 +424,19 @@ fn a_failed_first_publication_leaves_the_session_usable() {
         &mut output,
     )
     .expect("a clean shutdown");
-    let out = unframe(&output);
+    let replies = unframe(&output);
     assert!(
-        out.iter().any(|message| {
+        replies.iter().any(|message| {
             message["method"] == json!("window/showMessage")
                 && message["params"]["message"]
                     .as_str()
                     .is_some_and(|text| text.contains("diagnostics were not published"))
         }),
-        "the failed publication is reported: {out:?}"
+        "the failed publication is reported: {replies:?}"
     );
     assert_eq!(
-        publishes(&out, "main.wzi").expect("the opened document publishes")["params"]["diagnostics"],
+        publishes(&replies, "main.wzi").expect("the opened document publishes")["params"]["diagnostics"],
         json!([])
     );
-    assert!(reply(&out, 2).get("error").is_none(), "{out:?}");
+    assert!(reply(&replies, 2).get("error").is_none(), "{replies:?}");
 }

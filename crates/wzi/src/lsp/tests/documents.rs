@@ -692,8 +692,8 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
 #[test]
 fn opening_a_document_publishes_its_diagnostics() {
     let path = scratch("lsp_open.wzi", PROGRAM);
-    let out = talk(&script(&[&opened(&path, BROKEN), &bye()]));
-    let found = publishes(&out, "lsp_open.wzi").expect("a publish")["params"]["diagnostics"]
+    let replies = talk(&script(&[&opened(&path, BROKEN), &bye()]));
+    let found = publishes(&replies, "lsp_open.wzi").expect("a publish")["params"]["diagnostics"]
         .as_array()
         .expect("diagnostics")
         .clone();
@@ -705,9 +705,9 @@ fn opening_a_document_publishes_its_diagnostics() {
 #[test]
 fn a_clean_file_publishes_an_empty_list_so_squiggles_clear() {
     let path = scratch("lsp_clean.wzi", PROGRAM);
-    let out = talk(&script(&[&opened(&path, PROGRAM), &bye()]));
+    let replies = talk(&script(&[&opened(&path, PROGRAM), &bye()]));
     assert_eq!(
-        publishes(&out, "lsp_clean.wzi").expect("a publish")["params"]["diagnostics"],
+        publishes(&replies, "lsp_clean.wzi").expect("a publish")["params"]["diagnostics"],
         json!([])
     );
 }
@@ -715,7 +715,7 @@ fn a_clean_file_publishes_an_empty_list_so_squiggles_clear() {
 #[test]
 fn a_save_snapshot_replaces_the_open_buffer_before_publication() {
     let path = scratch("lsp_save_snapshot.wzi", PROGRAM);
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, PROGRAM),
         &[json!({
             "jsonrpc": "2.0",
@@ -727,7 +727,7 @@ fn a_save_snapshot_replaces_the_open_buffer_before_publication() {
         })],
         &bye(),
     ]));
-    let diagnostics = publishes(&out, "lsp_save_snapshot.wzi").expect("save publication")["params"]
+    let diagnostics = publishes(&replies, "lsp_save_snapshot.wzi").expect("save publication")["params"]
         ["diagnostics"]
         .as_array()
         .expect("diagnostics");
@@ -740,7 +740,7 @@ fn a_second_document_does_not_evict_the_first() {
     let first = scratch("lsp_first.wzi", BROKEN);
     let second = scratch("lsp_second.wzi", PROGRAM);
     let document = json!({ "uri": to_uri(&first) });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&first, BROKEN),
         &opened(&second, PROGRAM),
         &[
@@ -755,12 +755,16 @@ fn a_second_document_does_not_evict_the_first() {
         ],
         &bye(),
     ]));
-    let found = publishes(&out, "lsp_first.wzi").expect("a publish")["params"]["diagnostics"]
+    let found = publishes(&replies, "lsp_first.wzi").expect("a publish")["params"]["diagnostics"]
         .as_array()
         .expect("diagnostics")
         .clone();
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(reply(&out, 2)["result"].is_array(), "{:?}", reply(&out, 2));
+    assert!(
+        reply(&replies, 2)["result"].is_array(),
+        "{:?}",
+        reply(&replies, 2)
+    );
 }
 
 #[test]
@@ -784,7 +788,7 @@ fn a_shared_module_diagnostic_is_published_once() {
     std::fs::write(&first, entry).expect("first entry");
     std::fs::write(&second, entry).expect("second entry");
     let numbers_uri = to_uri(&numbers.to_string_lossy());
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&first.to_string_lossy(), entry),
         &[json!({
             "jsonrpc": "2.0",
@@ -800,7 +804,7 @@ fn a_shared_module_diagnostic_is_published_once() {
         })],
         &bye(),
     ]));
-    let diagnostics = out
+    let diagnostics = replies
         .iter()
         .rfind(|message| {
             message["method"] == "textDocument/publishDiagnostics"
@@ -815,8 +819,8 @@ fn a_shared_module_diagnostic_is_published_once() {
 
 #[test]
 fn a_buffer_with_no_file_on_disk_is_still_a_program() {
-    let out = talk(&script(&[&opened("untitled1.wzi", BROKEN), &bye()]));
-    let found = publishes(&out, "untitled1.wzi").expect("a publish")["params"]["diagnostics"]
+    let replies = talk(&script(&[&opened("untitled1.wzi", BROKEN), &bye()]));
+    let found = publishes(&replies, "untitled1.wzi").expect("a publish")["params"]["diagnostics"]
         .as_array()
         .expect("diagnostics")
         .clone();
@@ -828,7 +832,7 @@ fn a_buffer_with_no_file_on_disk_is_still_a_program() {
 fn a_change_with_nothing_in_it_changes_nothing() {
     let path = scratch("lsp_nochange.wzi", PROGRAM);
     let document = json!({ "uri": to_uri(&path), "version": 2 });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, PROGRAM),
         &[
             json!({
@@ -842,7 +846,10 @@ fn a_change_with_nothing_in_it_changes_nothing() {
         ],
         &bye(),
     ]));
-    let edits = reply(&out, 2)["result"].as_array().expect("edits").clone();
+    let edits = reply(&replies, 2)["result"]
+        .as_array()
+        .expect("edits")
+        .clone();
     assert_eq!(edits[0]["newText"], json!(PROGRAM), "the document survived");
 }
 
@@ -850,7 +857,7 @@ fn a_change_with_nothing_in_it_changes_nothing() {
 fn a_range_change_is_ignored_rather_than_obeyed() {
     let path = scratch("lsp_range.wzi", PROGRAM);
     let document = json!({ "uri": to_uri(&path), "version": 2 });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, PROGRAM),
         &[
             json!({
@@ -873,7 +880,10 @@ fn a_range_change_is_ignored_rather_than_obeyed() {
         ],
         &bye(),
     ]));
-    let edits = reply(&out, 2)["result"].as_array().expect("edits").clone();
+    let edits = reply(&replies, 2)["result"]
+        .as_array()
+        .expect("edits")
+        .clone();
     assert_eq!(edits[0]["newText"], json!(PROGRAM));
 }
 
@@ -958,7 +968,7 @@ fn typed_diagnostic_publications_preserve_utf16_payloads_and_clean_files() {
 fn closing_a_document_clears_its_squiggles() {
     let path = scratch("lsp_close.wzi", BROKEN);
     let document = json!({ "uri": to_uri(&path) });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, BROKEN),
         &[json!({
             "jsonrpc": "2.0", "method": "textDocument/didClose",
@@ -967,7 +977,7 @@ fn closing_a_document_clears_its_squiggles() {
         &bye(),
     ]));
     assert_eq!(
-        publishes(&out, "lsp_close.wzi").expect("a publish")["params"]["diagnostics"],
+        publishes(&replies, "lsp_close.wzi").expect("a publish")["params"]["diagnostics"],
         json!([])
     );
 }
@@ -992,7 +1002,7 @@ fn closing_an_import_buffer_republishes_the_restored_program() {
     let main_uri = to_uri(&main.to_string_lossy());
     let imported_uri = to_uri(&imported.to_string_lossy());
 
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
         &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
         &[json!({
@@ -1026,7 +1036,7 @@ fn closing_an_import_buffer_republishes_the_restored_program() {
         })],
         &bye(),
     ]));
-    let main_publications: Vec<&Value> = out
+    let main_publications: Vec<&Value> = replies
         .iter()
         .filter(|message| {
             message["method"] == "textDocument/publishDiagnostics"
@@ -1070,7 +1080,7 @@ fn removing_an_import_clears_the_dropped_modules_diagnostics() {
     std::fs::write(&imported, "pub fn value() { print(\"x\") }\n").expect("import source");
     let imported_uri = to_uri(&imported.to_string_lossy());
 
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&main.to_string_lossy(), source),
         &[json!({
             "jsonrpc": "2.0",
@@ -1085,7 +1095,7 @@ fn removing_an_import_clears_the_dropped_modules_diagnostics() {
         })],
         &bye(),
     ]));
-    let publications: Vec<_> = out
+    let publications: Vec<_> = replies
         .iter()
         .filter(|message| {
             message["method"] == "textDocument/publishDiagnostics"
@@ -1110,7 +1120,7 @@ fn removing_an_import_clears_the_dropped_modules_diagnostics() {
 fn editor_lifecycle_rejections_preserve_the_latest_buffer() {
     let uri = "untitled:Lifecycle";
     let document = |version| json!({ "uri": uri, "version": version });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
             json!({
@@ -1185,16 +1195,16 @@ fn editor_lifecycle_rejections_preserve_the_latest_buffer() {
         &bye(),
     ]));
 
-    assert_eq!(reply(&out, 2)["error"]["code"], -32002);
-    assert_eq!(reply(&out, 20)["error"]["code"], -32600);
-    assert_eq!(reply(&out, 3)["result"][0]["newText"], PROGRAM);
-    assert_eq!(reply(&out, 4)["result"][0]["newText"], BROKEN);
-    let rejected: Vec<_> = out
+    assert_eq!(reply(&replies, 2)["error"]["code"], -32002);
+    assert_eq!(reply(&replies, 20)["error"]["code"], -32600);
+    assert_eq!(reply(&replies, 3)["result"][0]["newText"], PROGRAM);
+    assert_eq!(reply(&replies, 4)["result"][0]["newText"], BROKEN);
+    let rejected: Vec<_> = replies
         .iter()
         .filter(|message| message["method"] == "window/showMessage")
         .collect();
     assert_eq!(rejected.len(), 3, "{rejected:?}");
-    let latest = out
+    let latest = replies
         .iter()
         .rfind(|message| message["method"] == "textDocument/publishDiagnostics")
         .expect("latest diagnostics");

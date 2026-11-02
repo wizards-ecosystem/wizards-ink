@@ -10,16 +10,16 @@ use super::test_support::{
     callable_position, scratch,
 };
 
-fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    run_with_profile(CompilerProfile::default(), input, out)
+fn run(input: &mut dyn BufRead, replies: &mut dyn Write) -> std::io::Result<()> {
+    run_with_profile(CompilerProfile::default(), input, replies)
 }
 
 fn run_with_limit(
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    replies: &mut dyn Write,
     message_limit: usize,
 ) -> std::io::Result<()> {
-    run_with_limits(CompilerProfile::default(), input, out, message_limit)
+    run_with_limits(CompilerProfile::default(), input, replies, message_limit)
 }
 
 fn serve(requests: &[Value]) -> Vec<Value> {
@@ -170,12 +170,12 @@ fn callable_queries_publish_body_transitions_without_ceiling_drift() {
         requests.push(json!({ "id": index * 3 + 4, "method": "symbols", "params": { "file": file, "line": line, "column": column } }));
     }
     requests.push(json!({ "id": 99, "method": "shutdown" }));
-    let out = serve(&requests);
+    let replies = serve(&requests);
     for (index, (_, inferred, expanded)) in cases.iter().enumerate() {
-        let hover = &out[index * 3 + 3]["result"];
+        let hover = &replies[index * 3 + 3]["result"];
         assert!(hover.get("effects").is_none());
         assert_callable_facts(&hover["callable"], *inferred, *expanded);
-        let symbols = out[index * 3 + 4]["result"].as_array().unwrap();
+        let symbols = replies[index * 3 + 4]["result"].as_array().unwrap();
         let answer = symbols
             .iter()
             .find(|symbol| symbol["name"] == "answer")
@@ -200,9 +200,9 @@ fn callable_context_json_keeps_required_authority_across_edits() {
         requests.push(json!({ "id": index * 2 + 3, "method": "contextFor", "params": { "file": file, "line": line, "column": column } }));
     }
     requests.push(json!({ "id": 99, "method": "shutdown" }));
-    let out = serve(&requests);
+    let replies = serve(&requests);
     for (index, (_, inferred, expanded)) in cases.iter().enumerate() {
-        let result = &out[index * 2 + 3]["result"];
+        let result = &replies[index * 2 + 3]["result"];
         let hole = result;
         let answer = hole["in_scope"]
             .as_array()
@@ -227,8 +227,8 @@ fn callable_context_json_keeps_required_authority_across_edits() {
 
 #[test]
 fn the_banner_lists_every_query() {
-    let out = serve(&[json!({ "id": 1, "method": "shutdown" })]);
-    let names: Vec<&str> = out[0]["queries"]
+    let replies = serve(&[json!({ "id": 1, "method": "shutdown" })]);
+    let names: Vec<&str> = replies[0]["queries"]
         .as_array()
         .expect("queries")
         .iter()
@@ -241,18 +241,18 @@ fn the_banner_lists_every_query() {
 
 #[test]
 fn a_query_before_open_says_so_instead_of_dying() {
-    let out = serve(&[
+    let replies = serve(&[
         json!({ "id": 1, "method": "diagnostics" }),
         json!({ "id": 2, "method": "shutdown" }),
     ]);
-    assert_eq!(out[1]["ok"], json!(false));
+    assert_eq!(replies[1]["ok"], json!(false));
     assert!(
-        out[1]["error"]
+        replies[1]["error"]
             .as_str()
             .expect("a message")
             .contains("open"),
         "{}",
-        out[1]
+        replies[1]
     );
 }
 
@@ -289,7 +289,7 @@ fn an_oversized_request_is_drained_before_the_next_line() {
 #[test]
 fn every_position_query_answers_from_the_checker() {
     let file = scratch("serve.wzi", PROGRAM);
-    let out = serve(&[
+    let replies = serve(&[
         json!({ "id": 1, "method": "open", "params": { "file": file } }),
         json!({ "id": 2, "method": "diagnostics" }),
         // `total` in `let total = double(21)`
@@ -303,13 +303,13 @@ fn every_position_query_answers_from_the_checker() {
         json!({ "id": 9, "method": "explain", "params": { "code": "missing-effect" } }),
         json!({ "id": 10, "method": "shutdown" }),
     ]);
-    assert_eq!(out[2]["result"], json!([]), "the program is clean");
-    assert_eq!(out[3]["result"]["type"], json!("Int"));
-    assert_eq!(out[4]["result"]["what"], json!("fn double"));
-    assert_eq!(out[4]["result"]["ty"], json!("fn(Int) -> Int"));
-    assert_eq!(out[5]["result"]["start"]["line"], json!(0));
-    assert_eq!(out[6]["result"]["allowed_effects"], json!(["io"]));
-    let names: Vec<&str> = out[7]["result"]
+    assert_eq!(replies[2]["result"], json!([]), "the program is clean");
+    assert_eq!(replies[3]["result"]["type"], json!("Int"));
+    assert_eq!(replies[4]["result"]["what"], json!("fn double"));
+    assert_eq!(replies[4]["result"]["ty"], json!("fn(Int) -> Int"));
+    assert_eq!(replies[5]["result"]["start"]["line"], json!(0));
+    assert_eq!(replies[6]["result"]["allowed_effects"], json!(["io"]));
+    let names: Vec<&str> = replies[7]["result"]
         .as_array()
         .expect("symbols")
         .iter()
@@ -318,12 +318,12 @@ fn every_position_query_answers_from_the_checker() {
     assert!(names.contains(&"total"), "the local is in scope");
     assert!(names.contains(&"double"), "so is the function");
     assert!(!names.contains(&"n"), "another function's parameter is not");
-    let rows = out[8]["result"].as_array().expect("effects");
+    let rows = replies[8]["result"].as_array().expect("effects");
     assert!(
         rows.iter()
             .any(|row| row["function"] == json!("main") && row["inferred"] == json!(["io"]))
     );
-    assert!(out[9]["result"]["explanation"].is_string());
+    assert!(replies[9]["result"]["explanation"].is_string());
 }
 
 #[test]
@@ -334,7 +334,7 @@ fn authority_transition_discards_the_candidate_and_rejects_stale_revisions() {
     let params = json!({"file":file,"source":after,"expectedRevision":0,"beforeLine":0,"beforeColumn":7,"afterLine":0,"afterColumn":7});
     let mut stale = params.clone();
     stale["expectedRevision"] = json!(1);
-    let out = serve(&[
+    let replies = serve(&[
         json!({"id":1,"method":"open","params":{"file":file}}),
         json!({"id":2,"method":"authorityTransition","params":params}),
         json!({"id":3,"method":"authorityTransition","params":stale}),
@@ -342,15 +342,18 @@ fn authority_transition_discards_the_candidate_and_rejects_stale_revisions() {
         json!({"id":5,"method":"shutdown"}),
     ]);
     assert_eq!(
-        out[2]["result"]["overall"],
+        replies[2]["result"]["overall"],
         json!("noChange"),
         "{}",
-        out[2]["result"]
+        replies[2]["result"]
     );
-    assert_eq!(out[2]["result"]["source_pair"]["replacement"], json!(after));
-    assert_eq!(out[3]["error"]["code"], json!("compiler-invalidated"));
+    assert_eq!(
+        replies[2]["result"]["source_pair"]["replacement"],
+        json!(after)
+    );
+    assert_eq!(replies[3]["error"]["code"], json!("compiler-invalidated"));
     assert!(
-        out[4]["result"]
+        replies[4]["result"]
             .as_array()
             .unwrap()
             .iter()
@@ -392,12 +395,12 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
     ] {
         let file = scratch(name, before);
         let params = json!({"file":file,"source":after,"expectedRevision":0,"beforeLine":2,"beforeColumn":7,"afterLine":2,"afterColumn":7});
-        let out = serve(&[
+        let replies = serve(&[
             json!({"id":1,"method":"open","params":{"file":file}}),
             json!({"id":2,"method":"authorityTransition","params":params}),
             json!({"id":3,"method":"shutdown"}),
         ]);
-        let transition = &out[2]["result"];
+        let transition = &replies[2]["result"];
         assert_eq!(transition["assessed"], true, "{transition}");
         assert_eq!(
             [
@@ -418,13 +421,13 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
 fn an_edit_is_re_checked() {
     let file = scratch("edit.wzi", PROGRAM);
     let broken = "fn main() {\n    print(\"hi\")\n}\n";
-    let out = serve(&[
+    let replies = serve(&[
         json!({ "id": 1, "method": "open", "params": { "file": file } }),
         json!({ "id": 2, "method": "edit", "params": { "file": file, "source": broken } }),
         json!({ "id": 3, "method": "diagnostics" }),
         json!({ "id": 4, "method": "shutdown" }),
     ]);
-    let found = out[3]["result"].as_array().expect("diagnostics");
+    let found = replies[3]["result"].as_array().expect("diagnostics");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["code"], json!("missing-effect"));
     assert!(!found[0]["fixits"].as_array().expect("fixits").is_empty());

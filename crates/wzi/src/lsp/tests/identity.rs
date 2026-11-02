@@ -235,7 +235,7 @@ fn a_file_document_keeps_the_clients_exact_uri_spelling() {
         "the fixture needs a noncanonical URI spelling"
     );
     let document = json!({ "uri": canonical });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({
                 "jsonrpc": "2.0",
@@ -285,7 +285,7 @@ fn a_file_document_keeps_the_clients_exact_uri_spelling() {
         })],
         &bye(),
     ]));
-    let published: Vec<&Value> = out
+    let published: Vec<&Value> = replies
         .iter()
         .filter(|message| message["method"] == "textDocument/publishDiagnostics")
         .collect();
@@ -296,7 +296,7 @@ fn a_file_document_keeps_the_clients_exact_uri_spelling() {
             .all(|message| message["params"]["uri"] == uri),
         "{published:?}"
     );
-    let changes = reply(&out, 2)["result"][0]["edit"]["changes"]
+    let changes = reply(&replies, 2)["result"][0]["edit"]["changes"]
         .as_object()
         .expect("code-action changes")
         .clone();
@@ -305,7 +305,7 @@ fn a_file_document_keeps_the_clients_exact_uri_spelling() {
 
 #[test]
 fn malformed_document_uris_are_visible_and_never_opened() {
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({
                 "jsonrpc": "2.0",
@@ -335,17 +335,17 @@ fn malformed_document_uris_are_visible_and_never_opened() {
         ],
         &bye(),
     ]));
-    let errors: Vec<&Value> = out
+    let errors: Vec<&Value> = replies
         .iter()
         .filter(|message| message["method"] == "window/showMessage")
         .collect();
-    assert_eq!(reply(&out, 1)["error"]["code"], -32602);
+    assert_eq!(reply(&replies, 1)["error"]["code"], -32602);
     assert!(
-        reply(&out, 1)["error"]["message"]
+        reply(&replies, 1)["error"]["message"]
             .as_str()
             .is_some_and(|text| text.contains("percent escape"))
     );
-    assert!(reply(&out, 2)["result"].is_object());
+    assert!(reply(&replies, 2)["result"].is_object());
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors.iter().any(|message| {
         message["params"]["message"]
@@ -353,7 +353,8 @@ fn malformed_document_uris_are_visible_and_never_opened() {
             .is_some_and(|text| text.contains("valid UTF-8"))
     }));
     assert!(
-        !out.iter()
+        !replies
+            .iter()
             .any(|message| message["method"] == "textDocument/publishDiagnostics")
     );
 }
@@ -361,7 +362,7 @@ fn malformed_document_uris_are_visible_and_never_opened() {
 #[test]
 fn a_virtual_document_keeps_its_uri_and_has_no_filename_diagnostic() {
     let uri = "untitled:Untitled%201";
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[
             json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
             json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
@@ -380,7 +381,7 @@ fn a_virtual_document_keeps_its_uri_and_has_no_filename_diagnostic() {
         ],
         &bye(),
     ]));
-    let publish = out
+    let publish = replies
         .iter()
         .find(|message| {
             message["method"] == "textDocument/publishDiagnostics"

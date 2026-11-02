@@ -31,21 +31,21 @@ impl Workspaces {
     }
 }
 
-fn run(root: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    run_with_profile(CompilerProfile::default(), root, input, out)
+fn run(root: &Path, input: &mut dyn BufRead, replies: &mut dyn Write) -> std::io::Result<()> {
+    run_with_profile(CompilerProfile::default(), root, input, replies)
 }
 
 fn run_with_limit(
     workspaces: Workspaces,
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    replies: &mut dyn Write,
     message_limit: usize,
 ) -> std::io::Result<()> {
     run_with_limits(
         CompilerProfile::default(),
         workspaces,
         input,
-        out,
+        replies,
         message_limit,
     )
 }
@@ -789,18 +789,21 @@ fn modern_workspace_close_has_exact_request_boundaries() {
 
 #[test]
 fn the_tool_list_is_the_query_table() {
-    let out = talk(&[
+    let replies = talk(&[
         initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
     ]);
-    assert_eq!(out[0]["result"]["protocolVersion"], json!(LEGACY_PROTOCOL));
-    let instructions = out[0]["result"]["instructions"]
+    assert_eq!(
+        replies[0]["result"]["protocolVersion"],
+        json!(LEGACY_PROTOCOL)
+    );
+    let instructions = replies[0]["result"]["instructions"]
         .as_str()
         .expect("server instructions");
     assert!(instructions.contains("project `root`"), "{instructions}");
     assert!(instructions.contains("semantic rename"), "{instructions}");
-    let tools = out[1]["result"]["tools"].as_array().expect("tools");
+    let tools = replies[1]["result"]["tools"].as_array().expect("tools");
     assert_eq!(tools.len(), crate::queries::QUERIES.len());
     let open = tools
         .iter()
@@ -834,7 +837,7 @@ fn the_tool_list_is_the_query_table() {
 #[test]
 fn modern_discovery_and_tools_are_self_describing() {
     let file = scratch("modern-mcp.wzi", PROGRAM);
-    let out = talk(&[
+    let replies = talk(&[
         modern(1, "server/discover", json!({})),
         modern(2, "tools/list", json!({})),
         modern(3, "tools/list", json!({})),
@@ -850,7 +853,7 @@ fn modern_discovery_and_tools_are_self_describing() {
         modern(7, "initialize", json!({})),
     ]);
 
-    let discovery = &out[0]["result"];
+    let discovery = &replies[0]["result"];
     assert_eq!(discovery["supportedVersions"], json!([MODERN_PROTOCOL]));
     assert_eq!(discovery["resultType"], json!("complete"));
     assert_eq!(discovery["cacheScope"], json!("public"));
@@ -860,11 +863,11 @@ fn modern_discovery_and_tools_are_self_describing() {
         json!("wzi")
     );
 
-    let listing = &out[1]["result"];
+    let listing = &replies[1]["result"];
     assert_eq!(listing["resultType"], json!("complete"));
     assert_eq!(listing["cacheScope"], json!("public"));
     assert_eq!(listing["ttlMs"], json!(TOOL_LIST_TTL_MS));
-    assert_eq!(listing["tools"], out[2]["result"]["tools"]);
+    assert_eq!(listing["tools"], replies[2]["result"]["tools"]);
     let tools = listing["tools"].as_array().expect("modern tools");
     assert_eq!(tools.len(), crate::queries::QUERIES.len() + 1);
     let diagnostics = tools
@@ -883,8 +886,8 @@ fn modern_discovery_and_tools_are_self_describing() {
         .expect("closeWorkspace");
     assert_eq!(close["inputSchema"]["additionalProperties"], json!(false));
 
-    assert_eq!(out[3]["error"]["code"], json!(-32601));
-    let opened = &out[4]["result"];
+    assert_eq!(replies[3]["error"]["code"], json!(-32601));
+    let opened = &replies[4]["result"];
     assert_eq!(opened["resultType"], json!("complete"));
     let handle = opened["structuredContent"]["workspace"]
         .as_str()
@@ -896,8 +899,8 @@ fn modern_discovery_and_tools_are_self_describing() {
             .expect("text twin")
             .contains(handle)
     );
-    assert_eq!(out[5]["error"]["code"], json!(-32602));
-    assert_eq!(out[6]["error"]["code"], json!(-32601));
+    assert_eq!(replies[5]["error"]["code"], json!(-32602));
+    assert_eq!(replies[6]["error"]["code"], json!(-32601));
 }
 
 #[test]
@@ -946,7 +949,7 @@ fn modern_metadata_is_an_executable_boundary() {
             },
         },
     });
-    let out = talk(&[
+    let replies = talk(&[
         json!({
             "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {},
         }),
@@ -955,23 +958,23 @@ fn modern_metadata_is_an_executable_boundary() {
         malformed_client,
         malformed_key,
     ]);
-    assert_eq!(out[0]["error"]["code"], json!(-32602));
-    assert_eq!(out[1]["error"]["code"], json!(-32602));
-    assert_eq!(out[2]["error"]["code"], json!(-32022));
+    assert_eq!(replies[0]["error"]["code"], json!(-32602));
+    assert_eq!(replies[1]["error"]["code"], json!(-32602));
+    assert_eq!(replies[2]["error"]["code"], json!(-32022));
     assert_eq!(
-        out[2]["error"]["data"],
+        replies[2]["error"]["data"],
         json!({
             "supported": [MODERN_PROTOCOL],
             "requested": "1900-01-01",
         })
     );
-    assert_eq!(out[3]["error"]["code"], json!(-32602));
-    assert_eq!(out[4]["error"]["code"], json!(-32602));
+    assert_eq!(replies[3]["error"]["code"], json!(-32602));
+    assert_eq!(replies[4]["error"]["code"], json!(-32602));
 }
 
 #[test]
 fn modern_client_identity_is_optional() {
-    let out = talk(&[json!({
+    let replies = talk(&[json!({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/list",
@@ -983,9 +986,9 @@ fn modern_client_identity_is_optional() {
         },
     })]);
 
-    assert_eq!(out[0]["result"]["resultType"], json!("complete"));
+    assert_eq!(replies[0]["result"]["resultType"], json!("complete"));
     assert_eq!(
-        out[0]["result"]["tools"]
+        replies[0]["result"]["tools"]
             .as_array()
             .expect("modern tools")
             .len(),
@@ -1085,14 +1088,14 @@ fn callable_queries_keep_both_mcp_twins_across_body_transitions() {
         requests.push(json!({ "jsonrpc": "2.0", "id": index * 2 + 3, "method": "tools/call", "params": { "name": "edit", "arguments": { "file": file, "source": source } } }));
         requests.push(json!({ "jsonrpc": "2.0", "id": index * 2 + 4, "method": "tools/call", "params": { "name": "hover", "arguments": { "file": file, "line": line, "column": column } } }));
     }
-    let out = talk(&requests);
+    let replies = talk(&requests);
     let mut modern = Workspaces::confined(&std::env::temp_dir()).unwrap();
     let workspace = modern.call("open", &json!({ "file": file })).unwrap()["workspace"]
         .as_str()
         .unwrap()
         .to_string();
     for (index, (source, inferred, expanded)) in cases.iter().enumerate() {
-        let legacy = &out[index * 2 + 3]["result"];
+        let legacy = &replies[index * 2 + 3]["result"];
         let twin: Value =
             serde_json::from_str(legacy["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(twin, legacy["structuredContent"]);
@@ -1222,7 +1225,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
 #[test]
 fn a_tool_call_answers_in_both_shapes() {
     let file = scratch("mcp.wzi", PROGRAM);
-    let out = talk(&[
+    let replies = talk(&[
         initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
@@ -1237,7 +1240,7 @@ fn a_tool_call_answers_in_both_shapes() {
             },
         }),
     ]);
-    let answer = &out[2]["result"];
+    let answer = &replies[2]["result"];
     assert_eq!(answer["isError"], json!(false));
     assert_eq!(
         answer["structuredContent"]["allowed_effects"],
@@ -1253,7 +1256,7 @@ fn a_tool_call_answers_in_both_shapes() {
 
 #[test]
 fn an_unknown_tool_is_a_protocol_error() {
-    let out = talk(&[
+    let replies = talk(&[
         initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
@@ -1261,19 +1264,22 @@ fn an_unknown_tool_is_a_protocol_error() {
             "params": { "name": "nonsense", "arguments": {} },
         }),
     ]);
-    assert_eq!(out[1]["error"]["code"], json!(-32602));
-    assert!(out[1].get("result").is_none());
+    assert_eq!(replies[1]["error"]["code"], json!(-32602));
+    assert!(replies[1].get("result").is_none());
 }
 
 #[test]
 fn the_client_version_is_answered_when_it_is_one_we_speak() {
-    let out = talk(&[initialize(1, "2024-11-05")]);
-    assert_eq!(out[0]["result"]["protocolVersion"], json!("2024-11-05"));
-    let out = talk(&[initialize(1, "1999-01-01")]);
-    assert_eq!(out[0]["result"]["protocolVersion"], json!(LEGACY_PROTOCOL));
-    let out = talk(&[initialize(1, MODERN_PROTOCOL)]);
+    let replies = talk(&[initialize(1, "2024-11-05")]);
+    assert_eq!(replies[0]["result"]["protocolVersion"], json!("2024-11-05"));
+    let replies = talk(&[initialize(1, "1999-01-01")]);
     assert_eq!(
-        out[0]["result"]["protocolVersion"],
+        replies[0]["result"]["protocolVersion"],
+        json!(LEGACY_PROTOCOL)
+    );
+    let replies = talk(&[initialize(1, MODERN_PROTOCOL)]);
+    assert_eq!(
+        replies[0]["result"]["protocolVersion"],
         json!(LEGACY_PROTOCOL),
         "the modern era is never negotiated through initialize"
     );
@@ -1281,7 +1287,7 @@ fn the_client_version_is_answered_when_it_is_one_we_speak() {
 
 #[test]
 fn envelopes_and_lifecycle_are_protocol_state() {
-    let out = talk(&[
+    let replies = talk(&[
         json!({ "id": 1, "method": "ping" }),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         json!({
@@ -1295,21 +1301,24 @@ fn envelopes_and_lifecycle_are_protocol_state() {
         initialize(7, LEGACY_PROTOCOL),
         json!({ "jsonrpc": "2.0", "id": 6, "method": "ping" }),
     ]);
-    assert_eq!(out[0]["error"]["code"], json!(-32600));
-    assert_eq!(out[1]["error"]["code"], json!(-32002));
-    assert_eq!(out[2]["error"]["code"], json!(-32602));
-    assert_eq!(out[3]["result"]["protocolVersion"], json!(LEGACY_PROTOCOL));
-    assert_eq!(out[4]["error"]["code"], json!(-32002));
-    assert!(out[5]["result"]["tools"].is_array());
-    assert_eq!(out[6]["error"]["code"], json!(-32600));
+    assert_eq!(replies[0]["error"]["code"], json!(-32600));
+    assert_eq!(replies[1]["error"]["code"], json!(-32002));
+    assert_eq!(replies[2]["error"]["code"], json!(-32602));
+    assert_eq!(
+        replies[3]["result"]["protocolVersion"],
+        json!(LEGACY_PROTOCOL)
+    );
+    assert_eq!(replies[4]["error"]["code"], json!(-32002));
+    assert!(replies[5]["result"]["tools"].is_array());
+    assert_eq!(replies[6]["error"]["code"], json!(-32600));
     assert!(
-        out[6]["error"]["message"]
+        replies[6]["error"]["message"]
             .as_str()
             .unwrap()
             .contains("exactly once")
     );
-    assert_eq!(out[7]["id"], json!(6));
-    assert_eq!(out[7]["result"], json!({}));
+    assert_eq!(replies[7]["id"], json!(6));
+    assert_eq!(replies[7]["result"], json!({}));
 }
 
 #[test]
@@ -1318,10 +1327,10 @@ fn completed_request_ids_are_not_retained_as_session_state() {
     messages.extend(
         (0..2_048).map(|_| json!({ "jsonrpc": "2.0", "id": 2, "method": "ping", "params": {} })),
     );
-    let out = talk(&messages);
-    assert_eq!(out.len(), 2_049);
+    let replies = talk(&messages);
+    assert_eq!(replies.len(), 2_049);
     assert!(
-        out[1..]
+        replies[1..]
             .iter()
             .all(|message| { message["id"] == json!(2) && message["result"] == json!({}) })
     );
@@ -1329,7 +1338,7 @@ fn completed_request_ids_are_not_retained_as_session_state() {
 
 #[test]
 fn tool_protocol_errors_stay_outside_tool_results() {
-    let out = talk(&[
+    let replies = talk(&[
         initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
@@ -1348,20 +1357,20 @@ fn tool_protocol_errors_stay_outside_tool_results() {
         json!({ "jsonrpc": "2.0", "id": 5, "method": "ping" }),
         json!({ "jsonrpc": "2.0", "method": "notifications/unknown" }),
     ]);
-    assert_eq!(out.len(), 6, "notifications never receive a response");
-    for response in &out[1..4] {
+    assert_eq!(replies.len(), 6, "notifications never receive a response");
+    for response in &replies[1..4] {
         assert_eq!(response["error"]["code"], json!(-32602));
         assert!(response.get("result").is_none());
     }
-    assert_eq!(out[4]["error"]["code"], json!(-32600));
-    assert!(out[4].get("id").is_none());
-    assert_eq!(out[5]["id"], json!(5));
-    assert!(out[5]["result"].is_object());
+    assert_eq!(replies[4]["error"]["code"], json!(-32600));
+    assert!(replies[4].get("id").is_none());
+    assert_eq!(replies[5]["id"], json!(5));
+    assert!(replies[5]["result"].is_object());
 }
 
 #[test]
 fn a_failure_answers_in_both_shapes_too() {
-    let out = talk(&[
+    let replies = talk(&[
         initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({
@@ -1369,7 +1378,7 @@ fn a_failure_answers_in_both_shapes_too() {
             "params": { "name": "diagnostics", "arguments": {} },
         }),
     ]);
-    let answer = &out[1]["result"];
+    let answer = &replies[1]["result"];
     assert_eq!(answer["isError"], json!(true));
     assert!(
         answer["structuredContent"]["error"].is_string(),
@@ -1379,12 +1388,12 @@ fn a_failure_answers_in_both_shapes_too() {
 
 #[test]
 fn the_schema_says_what_the_query_accepts() {
-    let out = talk(&[
+    let replies = talk(&[
         initialize(1, LEGACY_PROTOCOL),
         initialized(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
     ]);
-    let tools = out[1]["result"]["tools"].as_array().expect("tools");
+    let tools = replies[1]["result"]["tools"].as_array().expect("tools");
     for tool in tools {
         assert_eq!(
             tool["inputSchema"]["additionalProperties"],

@@ -227,7 +227,7 @@ fn semantic_rename_uses_client_versions_for_open_documents() {
     )
     .expect("main source");
     let document = json!({ "uri": to_uri(&models.display().to_string()) });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -264,11 +264,11 @@ fn semantic_rename_uses_client_versions_for_open_documents() {
         })],
         &bye(),
     ]));
-    let changes = reply(&out, 2)["result"]["documentChanges"]
+    let changes = reply(&replies, 2)["result"]["documentChanges"]
         .as_array()
         .expect("document changes")
         .clone();
-    let diagnostics = out
+    let diagnostics = replies
         .iter()
         .rfind(|message| {
             message["method"] == "textDocument/publishDiagnostics"
@@ -656,7 +656,7 @@ fn baseline_clients_receive_the_changes_form_of_workspace_edit() {
     let path = root.join("src/main.wzi");
     std::fs::write(&path, PROGRAM).expect("project entry");
     let uri = to_uri(&path.to_string_lossy());
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -676,7 +676,7 @@ fn baseline_clients_receive_the_changes_form_of_workspace_edit() {
         })],
         &bye(),
     ]));
-    let answer = reply(&out, 2);
+    let answer = reply(&replies, 2);
     let edit = &answer["result"];
     assert!(edit["documentChanges"].is_null(), "{edit}");
     let changes = edit["changes"]
@@ -716,7 +716,7 @@ fn module_rename_includes_lsp_rename_file() {
         include_str!("../../../../wizc/tests/fixtures/embedded/projects/rename/semantic/main.wzi"),
     )
     .expect("main source");
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &[json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -746,7 +746,7 @@ fn module_rename_includes_lsp_rename_file() {
         })],
         &bye(),
     ]));
-    let changes = reply(&out, 2)["result"]["documentChanges"]
+    let changes = reply(&replies, 2)["result"]["documentChanges"]
         .as_array()
         .expect("document changes")
         .clone();
@@ -830,7 +830,7 @@ fn positions_and_ranges_are_utf16() {
     let source = "fn main() uses io {\n    let tag = 1\n    let xs = [\"🎉🎉🎉\", \"{tag}\"]\n    print(\"{xs}\")\n}\n";
     let path = scratch("lsp_wide.wzi", source);
     let document = json!({ "uri": to_uri(&path) });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, source),
         &[json!({
             "jsonrpc": "2.0", "id": 2, "method": "textDocument/definition",
@@ -838,7 +838,7 @@ fn positions_and_ranges_are_utf16() {
         })],
         &bye(),
     ]));
-    let found = reply(&out, 2);
+    let found = reply(&replies, 2);
     assert_eq!(
         found["result"]["range"]["start"]["line"],
         json!(1),
@@ -866,7 +866,7 @@ fn a_position_between_utf16_surrogates_is_not_reinterpreted() {
     crate::queries::prepare_query_error(&request, error, |_| Ok(())).unwrap();
     request.try_publish().unwrap();
 
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(path, source),
         &[json!({
             "jsonrpc": "2.0",
@@ -879,7 +879,7 @@ fn a_position_between_utf16_surrogates_is_not_reinterpreted() {
         })],
         &bye(),
     ]));
-    assert_eq!(reply(&out, 2)["error"]["code"], -32602);
+    assert_eq!(reply(&replies, 2)["error"]["code"], -32602);
 }
 
 #[test]
@@ -1501,7 +1501,7 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
 fn a_fix_it_reaches_the_editor_as_a_code_action() {
     let path = scratch("lsp_fix.wzi", BROKEN);
     let document = json!({ "uri": to_uri(&path) });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, BROKEN),
         &[
             json!({
@@ -1540,7 +1540,7 @@ fn a_fix_it_reaches_the_editor_as_a_code_action() {
         ],
         &bye(),
     ]));
-    let actions = reply(&out, 2)["result"]
+    let actions = reply(&replies, 2)["result"]
         .as_array()
         .expect("actions")
         .clone();
@@ -1556,15 +1556,15 @@ fn a_fix_it_reaches_the_editor_as_a_code_action() {
         .expect("a list")
         .clone();
     assert_eq!(edits[0]["newText"], json!(" uses io"));
-    assert_eq!(reply(&out, 3)["result"], json!([]));
-    assert_eq!(reply(&out, 4)["error"]["code"], -32602);
+    assert_eq!(reply(&replies, 3)["result"], json!([]));
+    assert_eq!(reply(&replies, 4)["error"]["code"], -32602);
 }
 
 #[test]
 fn malformed_positions_are_invalid_params_not_line_zero() {
     let path = scratch("lsp_bad_position.wzi", PROGRAM);
     let document = json!({ "uri": to_uri(&path) });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, PROGRAM),
         &[
             json!({
@@ -1607,7 +1607,7 @@ fn malformed_positions_are_invalid_params_not_line_zero() {
         &bye(),
     ]));
     for id in 2..=5 {
-        assert_eq!(reply(&out, id)["error"]["code"], -32602, "request {id}");
+        assert_eq!(reply(&replies, id)["error"]["code"], -32602, "request {id}");
     }
 }
 
@@ -1615,7 +1615,7 @@ fn malformed_positions_are_invalid_params_not_line_zero() {
 fn hover_completion_and_definition_answer() {
     let path = scratch("lsp_queries.wzi", PROGRAM);
     let document = json!({ "uri": to_uri(&path) });
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, PROGRAM),
         &[
             json!({
@@ -1633,14 +1633,17 @@ fn hover_completion_and_definition_answer() {
         ],
         &bye(),
     ]));
-    let hover = reply(&out, 2)["result"]["contents"]["value"]
+    let hover = reply(&replies, 2)["result"]["contents"]["value"]
         .as_str()
         .expect("hover text")
         .to_string();
     assert!(hover.contains("fn double"), "{hover}");
     assert!(hover.contains("fn(Int) -> Int"), "{hover}");
-    assert_eq!(reply(&out, 3)["result"]["range"]["start"]["line"], json!(0));
-    let items = reply(&out, 4)["result"]["items"]
+    assert_eq!(
+        reply(&replies, 3)["result"]["range"]["start"]["line"],
+        json!(0)
+    );
+    let items = reply(&replies, 4)["result"]["items"]
         .as_array()
         .expect("items")
         .clone();
@@ -1653,7 +1656,7 @@ fn completion_puts_what_would_fit_first() {
     // The file does not have to parse for this to work.
     const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
     let path = scratch("lsp_fits.wzi", HALF);
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, HALF),
         &[json!({
             "jsonrpc": "2.0", "id": 2, "method": "textDocument/completion",
@@ -1664,7 +1667,7 @@ fn completion_puts_what_would_fit_first() {
         })],
         &bye(),
     ]));
-    let items = reply(&out, 2)["result"]["items"]
+    let items = reply(&replies, 2)["result"]["items"]
         .as_array()
         .expect("items")
         .clone();
@@ -1710,15 +1713,15 @@ fn callable_hover_and_completion_track_body_transitions_and_admission() {
         } }));
     }
     messages.extend(bye());
-    let out = talk(&messages);
+    let replies = talk(&messages);
     for (index, (_, inferred, expanded)) in cases.iter().enumerate() {
-        let hover = reply(&out, index as i64 * 2 + 10);
+        let hover = reply(&replies, index as i64 * 2 + 10);
         assert_callable_text(
             hover["result"]["contents"]["value"].as_str().unwrap(),
             *inferred,
             *expanded,
         );
-        let completion = reply(&out, index as i64 * 2 + 11);
+        let completion = reply(&replies, index as i64 * 2 + 11);
         let answer = completion["result"]["items"]
             .as_array()
             .unwrap()
@@ -1968,7 +1971,7 @@ fn a_position_past_a_line_end_defaults_to_the_line_length() {
         ("lsp_past_line_end_cr.wzi", cr.as_str()),
     ] {
         let path = scratch(name, source);
-        let out = talk(&script(&[
+        let replies = talk(&script(&[
             &opened(&path, source),
             &[
                 completion_at(2, &path, 6, 21),
@@ -1977,10 +1980,10 @@ fn a_position_past_a_line_end_defaults_to_the_line_length() {
             ],
             &bye(),
         ]));
-        let exact = reply(&out, 2);
+        let exact = reply(&replies, 2);
         assert!(exact.get("error").is_none(), "{exact}");
-        assert_eq!(exact["result"], reply(&out, 3)["result"], "{name}");
-        assert_eq!(exact["result"], reply(&out, 4)["result"], "{name}");
+        assert_eq!(exact["result"], reply(&replies, 3)["result"], "{name}");
+        assert_eq!(exact["result"], reply(&replies, 4)["result"], "{name}");
     }
 }
 
@@ -1997,20 +2000,20 @@ fn a_position_past_an_unterminated_last_line_defaults_to_the_document_end() {
             },
         })
     };
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, source),
         &[hover(2, 1), hover(3, 500)],
         &bye(),
     ]));
-    assert!(reply(&out, 2).get("error").is_none());
-    assert_eq!(reply(&out, 2)["result"], reply(&out, 3)["result"]);
+    assert!(reply(&replies, 2).get("error").is_none());
+    assert_eq!(reply(&replies, 2)["result"], reply(&replies, 3)["result"]);
 }
 
 #[test]
 fn only_a_split_surrogate_pair_or_a_missing_line_refuses_a_position() {
     let source = "fn main() {\n    let s = \"\u{1F600}\"\n}\n";
     let path = scratch("lsp_surrogate_position.wzi", source);
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, source),
         &[
             completion_at(2, &path, 1, 14),
@@ -2019,7 +2022,7 @@ fn only_a_split_surrogate_pair_or_a_missing_line_refuses_a_position() {
         &bye(),
     ]));
     for id in [2, 3] {
-        let refusal = reply(&out, id);
+        let refusal = reply(&replies, id);
         assert_eq!(refusal["error"]["code"], -32602, "{refusal}");
         assert_eq!(
             refusal["error"]["message"],
@@ -2045,7 +2048,7 @@ fn a_code_action_range_may_end_on_the_line_after_an_unterminated_last_line() {
             },
         })
     };
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, source),
         &[
             action(2, 2, 0),
@@ -2055,11 +2058,11 @@ fn a_code_action_range_may_end_on_the_line_after_an_unterminated_last_line() {
         ],
         &bye(),
     ]));
-    assert_eq!(reply(&out, 2)["result"], json!([]));
-    assert_eq!(reply(&out, 3)["result"], json!([]));
+    assert_eq!(reply(&replies, 2)["result"], json!([]));
+    assert_eq!(reply(&replies, 3)["result"], json!([]));
     for id in [4, 5] {
         assert_eq!(
-            reply(&out, id)["error"]["message"],
+            reply(&replies, id)["error"]["message"],
             "range.end is outside the document or inside a UTF-16 surrogate pair"
         );
     }
@@ -2082,20 +2085,20 @@ fn a_position_inside_a_crlf_terminator_is_the_line_end() {
             },
         })
     };
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, source),
         &[action(2, 0, 12, 13), action(3, 1, 1, 2)],
         &bye(),
     ]));
-    assert_eq!(reply(&out, 2)["result"], json!([]));
-    assert_eq!(reply(&out, 3)["result"], json!([]));
+    assert_eq!(reply(&replies, 2)["result"], json!([]));
+    assert_eq!(reply(&replies, 3)["result"], json!([]));
 }
 
 #[test]
 fn a_coordinate_past_the_lsp_uinteger_maximum_is_invalid_params() {
     let source = "fn main() {\n    let s = \"\u{e9}\"\n}\n";
     let path = scratch("lsp_uinteger_limit.wzi", source);
-    let out = talk(&script(&[
+    let replies = talk(&script(&[
         &opened(&path, source),
         &[
             completion_at(2, &path, 1, 2_147_483_647),
@@ -2105,13 +2108,17 @@ fn a_coordinate_past_the_lsp_uinteger_maximum_is_invalid_params() {
         ],
         &bye(),
     ]));
-    assert!(reply(&out, 2).get("error").is_none(), "{}", reply(&out, 2));
+    assert!(
+        reply(&replies, 2).get("error").is_none(),
+        "{}",
+        reply(&replies, 2)
+    );
     for (id, name) in [
         (3, "position.character"),
         (4, "position.character"),
         (5, "position.line"),
     ] {
-        let refusal = reply(&out, id);
+        let refusal = reply(&replies, id);
         assert_eq!(refusal["error"]["code"], -32602, "{refusal}");
         assert_eq!(
             refusal["error"]["message"],
