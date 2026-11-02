@@ -47,9 +47,9 @@ from, and whether that source was clean. The schema was bumped for that binding,
 because a number nobody can trace to reachable source is not evidence. Counter sets
 may grow within a schema; a removed or renamed field bumps it.
 `-RequireGate` requires `-Out` and exits nonzero unless every measured case is at most
-1.5× its Go reference. Preserve that JSON with any gate claim; a failed gate is a result
-rather than something to normalize away. [RESULTS.md](RESULTS.md) records each retained
-run, newest first, and states for each what it does and does not establish.
+1.5× its Go reference. Preserve that JSON outside the tree with any gate claim; a failed gate is a result
+rather than something to normalize away. [RESULTS.md](RESULTS.md) records the current run
+and states what it does and does not establish.
 
 Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
 rows because this Windows host has none of those toolchains and `Shared` is not in the

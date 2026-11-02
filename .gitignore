@@ -48,3 +48,5 @@ desktop.ini
 /evals/leetcode/RESEARCH.md
 /evals/leetcode/comparisons/*/*.json
 /evals/leetcode/comparisons/*/*.md
+/benchmarks/*/gate-*.json
+/benchmarks/*/soak-*.json

@@ -140,8 +140,8 @@ discarded, 25,000 budget failures, 25,000 cancelled edits, 50,000 file-cycling e
 cargo test --release -p wizc --test retention -- --nocapture
 ```
 
-with `WIZZY_RETENTION_SOAK=1` in the environment. Retain its JSON as
-`soak-<date>.json` beside this file and name the machine and commit in
+with `WIZZY_RETENTION_SOAK=1` in the environment. Retain its JSON outside the tree
+and name the machine, the commit and the SHA-256 in
 [RESULTS.md](RESULTS.md).
 
 The service half of the same question, that a client's buffers and programs return to

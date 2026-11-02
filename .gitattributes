@@ -9,8 +9,6 @@
 evals/agents/retained/** -text
 evals/leetcode/problems/catalog.json -text
 evals/leetcode/problems/manifest.json -text
-benchmarks/scale/gate-2026-10-10.json -text
-benchmarks/scale/gate-2026-10-10-disposition.json -text
 
 # These fixtures deliberately preserve cursor padding and inter-item blank lines.
 crates/wizc/tests/fixtures/embedded/layout-inputs/holes/context_answers_where_no_hole_is_written-01.wzi whitespace=-blank-at-eol

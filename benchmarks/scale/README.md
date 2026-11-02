@@ -16,7 +16,7 @@ invalidation and the type interning ADR-0121 names. Every number is a bound on o
 on the reference machine of the retained record: the laptop runner since
 [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
 the owner's desktop in the records before it. A threshold is met only by a retained
-`gate-<date>.json`. A bound the laptop misses only because it is slower than that desktop
+gate record, kept outside the tree. A bound the laptop misses only because it is slower than that desktop
 is re-based by a measured host ratio in a superseding or amending record, never by estimate
 ([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)).
 Tier A's cold-open bound is the one re-based so far: 7.41 s on the laptop
@@ -136,7 +136,7 @@ type and candidates; the known rename target must return actual edits.
 ```powershell
 ./benchmarks/scale/run.ps1
 ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-qualified.json
-pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out benchmarks/scale/gate-<date>.json
+pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/gate.json
 ./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes,selfhost -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
 ```
 
@@ -190,7 +190,7 @@ not establish a general latency distribution. The
 [current compiler matrix](RESULTS.md#2026-10-10-current-compiler-matrix)
 meets Tier A on the desktop and retains the wider workload, repeat, client and memory observations;
 the laptop reference machine meets Tier A at `80cf76c` ([candidate record](RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-Its current Tier B record remains due; the 2026-10-09 matrix retains the preceding
+Its current Tier B record remains due; the 2026-10-09 matrix at the evidence tag retains the preceding
 edit, completion and rename misses. Semantic reuse counts and
 opaque identities come from the integrated checker API; the compiler's independent
 semantic and rollback controls are separate evidence from this latency harness.
