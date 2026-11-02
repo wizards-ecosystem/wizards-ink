@@ -79,10 +79,9 @@ fn declaration_page_defects(
         for line in section.lines().filter(|line| line.starts_with("| G-")) {
             let id = line.split(' ').nth(1).unwrap_or_default();
             declared.insert(id.to_owned());
-            if !held
-                .get(id)
-                .is_some_and(|acceptance| acceptance.contains(path))
-            {
+            if !held.get(id).is_some_and(|acceptance| {
+                acceptance.contains(path) && acceptance.contains(&format!("Held at `{short}`"))
+            }) {
                 defects.push(format!("{path} declares {id}, which is not held on it"));
             }
         }
@@ -361,8 +360,12 @@ fn the_declaration_checker_names_what_a_page_lacks() {
          ### Limitations\n\n- One host.\n",
         "0".repeat(33)
     );
-    let held =
-        |id: &str| BTreeMap::from([(id.to_owned(), format!("Held ([declaration]({path}))"))]);
+    let held = |id: &str| {
+        BTreeMap::from([(
+            id.to_owned(),
+            format!("Held at `abc1234` ([declaration]({path}))"),
+        )])
+    };
     assert!(declaration_page_defects(path, &page, &held("G-900")).is_empty());
     for (broken, wanted) in [
         (page.replace("`abc1234000", "`abc"), "full source revision"),
