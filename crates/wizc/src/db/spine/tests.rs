@@ -19,13 +19,16 @@ const TWO_VERSIONS: (usize, usize, usize, usize, usize) = (2, 2, 2, 2, 4);
 /// A stage: the root's retirements, the program's retain and release, the adoption.
 const STAGE: CompilerUsage = bill(1 + 1 + 1 + 1 + 1 + (8 + 1) + 1, 4 * LOGICAL_SLOT_BYTES);
 
-/// What a hit costs: the result handle's slot and retirement, and the program record's resolution.
-const HIT: CompilerUsage = bill(1 + 1, LOGICAL_SLOT_BYTES);
+/// What reading a cell costs: the result handle's slot and retirement, and the program record's resolution.
+const CELL_READ: CompilerUsage = bill(1 + 1, LOGICAL_SLOT_BYTES);
 
-/// What a miss admits before its work: a hit's bill, shells and handles, the revalidation.
+/// What a hit costs: the read, and the walk over `main` and two tables for what the version holds.
+const HIT: CompilerUsage = bill(CELL_READ.work + 3, CELL_READ.storage);
+
+/// What a miss admits before its work: a read's bill, shells and handles, the revalidation.
 const MISS_ADMISSION: CompilerUsage = bill(
-    HIT.work + 6 + CHECK_PUBLICATION_WORK,
-    HIT.storage + 3 * LOGICAL_NODE_BYTES + 2 * LOGICAL_SLOT_BYTES,
+    CELL_READ.work + 6 + CHECK_PUBLICATION_WORK,
+    CELL_READ.storage + 3 * LOGICAL_NODE_BYTES + 2 * LOGICAL_SLOT_BYTES,
 );
 
 /// The four phase cells of `main` and of the implicit prelude.

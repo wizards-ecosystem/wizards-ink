@@ -1335,3 +1335,103 @@ fn semantic_owner_observation_has_exact_and_abnormal_boundaries() {
         }
     }
 }
+
+#[test]
+fn a_session_cannot_hold_more_diagnostics_than_a_cold_check_allows() {
+    fn program(bad: usize) -> String {
+        let bodies: Vec<_> = (0..4)
+            .map(|at| {
+                format!(
+                    "fn f{at}() -> Int {{ {} }}\n",
+                    if at < bad { "oops" } else { "1234" }
+                )
+            })
+            .collect();
+        format!("{}fn main() {{}}\n", bodies.concat())
+    }
+    fn limited(diagnostics: u64) -> CompilerRequest {
+        CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                diagnostics,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    }
+    fn open(request: &CompilerRequest, text: &str) -> Result<Session, CompilerError> {
+        let module = analyze_source("main", "main.wzi", text.to_string());
+        Session::from_modules_with_request(request, vec![module], 0)
+    }
+    fn edit(
+        session: &mut Session,
+        request: &CompilerRequest,
+        text: &str,
+    ) -> Result<(), CompilerError> {
+        session
+            .prepare_edit_with_request(request, "main.wzi", text)?
+            .unwrap()
+            .commit();
+        Ok(())
+    }
+    let (three, four) = (program(3), program(4));
+
+    let cold = limited(4);
+    open(&cold, &four).unwrap();
+    assert_eq!(cold.usage().diagnostics, 4);
+    assert!(matches!(
+        open(&limited(3), &four),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+
+    let mut session = open(&limited(3), &three).unwrap();
+    assert!(matches!(
+        edit(&mut session, &limited(3), &four),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(session.diagnostics().unwrap().len(), 3);
+
+    let reused = limited(4);
+    edit(&mut session, &reused, &four).unwrap();
+    assert_eq!(reused.usage().diagnostics, 4);
+    assert_eq!(session.diagnostics().unwrap().len(), 4);
+
+    let hit = limited(3);
+    edit(&mut session, &hit, &three).unwrap();
+    assert_eq!(hit.usage().diagnostics, 3);
+    assert!(matches!(
+        edit(&mut session, &limited(3), &four),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(session.diagnostics().unwrap().len(), 3);
+
+    let bad = |count: usize| {
+        (0..count)
+            .map(|at| format!("pub fn bad{at}() -> Int {{ oops }}\n"))
+            .collect::<Vec<_>>()
+            .concat()
+    };
+    let main = format!(
+        "import other\n{}fn main() {{ let _ = other.fine() }}\n",
+        bad(20)
+    );
+    let other = |count: usize| format!("pub fn fine() -> Int {{ 1 }}\n{}", bad(count));
+    let modules = |count: usize| {
+        vec![
+            analyze_source("main", "main.wzi", main.clone()),
+            analyze_source("other", "other.wzi", other(count)),
+        ]
+    };
+    assert!(matches!(
+        Session::from_modules_with_request(&limited(30), modules(20), 0),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    let mut session = Session::from_modules_with_request(&limited(30), modules(0), 0).unwrap();
+    assert!(matches!(
+        session
+            .prepare_edit_with_request(&limited(30), "other.wzi", &other(20))
+            .map(|_| ()),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(session.diagnostics().unwrap().len(), 20);
+}

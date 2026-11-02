@@ -6,8 +6,9 @@ use std::sync::atomic::Ordering;
 
 #[cfg(test)]
 use crate::check::ReadyChecked;
-use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::u64_len;
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 #[cfg(test)]
 use crate::project::ModuleData;
 
@@ -109,6 +110,7 @@ pub(super) fn checked_recording(
     let store = active.bound.store();
     let handle = ResultHandleProducer::prepare(meter)?;
     if let Some(published) = store.published_check(meter, version)? {
+        charge_held_diagnostics(meter, &published)?;
         return Ok(handle.create(&published));
     }
     if !active.speculative {
@@ -117,9 +119,31 @@ pub(super) fn checked_recording(
     let producer = CheckedProgramProducer::prepare(meter)?;
     meter.charge_work(CHECK_PUBLICATION_WORK)?;
     let checked = producer.publish(work()?);
+    charge_held_diagnostics(meter, &checked)?;
     let result = handle.create(&checked);
     store.prepare_check(meter, version)?.publish(checked);
     Ok(result)
+}
+
+/// Reuse and a hit copy diagnostics without making them, so the request is brought up to what the version holds.
+/// It stops there rather than adding, so a request that tries many candidates counts none twice.
+fn charge_held_diagnostics(
+    control: &CompilerControl,
+    program: &CheckedProgram,
+) -> Result<(), CompilerError> {
+    let (modules, tables) = (&program.modules, &program.checked.module_tables);
+    control.charge_work(u64_len(control, modules.len() + tables.len())?)?;
+    let in_modules = modules.iter().map(|module| {
+        module.lexed.diagnostics.len()
+            + module.parsed.diagnostics.len()
+            + module.lowered.diagnostics.len()
+    });
+    let in_tables = tables.iter().map(|table| table.diagnostics.len());
+    let held = u64_len(control, in_modules.chain(in_tables).sum())?;
+    control.charge(CompilerUsage {
+        diagnostics: held.saturating_sub(control.usage().diagnostics),
+        ..CompilerUsage::default()
+    })
 }
 
 fn published_by(
