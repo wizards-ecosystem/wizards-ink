@@ -834,6 +834,7 @@ fn a_conformance_naming_the_wrong_parameter_count_is_its_target_error() {
         "List<T, U>",
         "Pair<T>",
         "Int<T>",
+        "T<T>",
     ] {
         let source = format!(
             "interface Describe {{

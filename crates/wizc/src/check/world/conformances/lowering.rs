@@ -489,10 +489,10 @@ impl World {
         match (def.target.first(), def.target.last()) {
             (Some(first), Some(last)) => {
                 let span = Span::new(first.span.start, last.span.end);
-                let named_scalar = matches!(def.target.as_slice(), [only]
+                let takes_no_arguments = matches!(def.target.as_slice(), [only]
                     if scalar_type(&only.text).is_some()
-                        && !scope.generics.contains(&only.text));
-                let forwarded = if named_scalar { 0 } else { generics };
+                        || scope.generics.contains(&only.text));
+                let forwarded = if takes_no_arguments { 0 } else { generics };
                 let mut args = materialize::vector(meter)?;
                 meter.grow(&mut args, &mut 0, forwarded as usize)?;
                 for index in 0..forwarded {
