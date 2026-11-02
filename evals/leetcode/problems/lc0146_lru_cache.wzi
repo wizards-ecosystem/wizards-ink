@@ -107,7 +107,7 @@ fn slow_put(entries: inout List<(Int, Int)>, capacity: Int, key: Int, value: Int
 
 fn next_random(seed: inout Int) -> Int {
     seed = (seed * 1103515245 + 12345) % 2147483648
-    seed.shr(8)
+    seed >> 8
 }
 
 test "leetcode example" {

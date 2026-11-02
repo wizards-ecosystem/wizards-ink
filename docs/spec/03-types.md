@@ -103,11 +103,6 @@ or not less than the width, panics: `1 << 64` on an `Int` panics with
 [chapter 4](04-expressions-and-control-flow.md). `x.count_ones()` is the number of set bits
 in that pattern, as an `Int`: `Int8(-1).count_ones()` is 8.
 
-`Int` also keeps its named functions `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, and
-`shr` ([ADR-0073](../decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md)); they
-mean exactly what the operators mean on `Int`, and the operators are the canonical
-spelling.
-
 ### Conversions are explicit and checked
 
 A conversion is written with the name of the type it produces, and it panics when that
@@ -136,15 +131,18 @@ and `from_bits` and `to_bits`, including signed zero and NaN payloads. Arithmeti
 is the positive quiet NaN: `0x7fc00000` for `Float32` and `0x7ff8000000000000` for
 `Float64`. Only transport keeps a payload.
 
+These functions are in `std.num`, so a program that uses them writes `import std.num`
+([ADR-0175](../decisions/0175-five-cuts-give-each-job-one-spelling.md)):
+
 | Function | Does |
 | --- | --- |
-| `x.to_bits()` | the bits, as a `Uint32` for `Float32` and a `Uint64` for `Float64` |
-| `from_bits(bits)` | a `Float32` from a `Uint32`, a `Float64` from a `Uint64`, every bit kept |
-| `x.total_key()` | an `Int32` or `Int` whose order is IEEE 754 `totalOrder`: negative NaNs, negative infinity, the negative numbers, `-0.0`, `0.0`, the positive numbers, positive infinity, positive NaNs |
+| `num.to_bits(x)` | the bits, as a `Uint32` for `Float32` and a `Uint64` for `Float64` |
+| `num.from_bits(bits)` | a `Float32` from a `Uint32`, a `Float64` from a `Uint64`, every bit kept |
+| `num.total_key(x)` | an `Int32` or `Int` whose order is IEEE 754 `totalOrder`: negative NaNs, negative infinity, the negative numbers, `-0.0`, `0.0`, the positive numbers, positive infinity, positive NaNs |
 
 A raw float has no `Eq`, `Ord`, or `Hash` ([chapter 10](10-traits.md)): IEEE comparison is
-not an equivalence and not a total order. Bitwise identity is `a.to_bits() == b.to_bits()`,
-and a sort is `sort_by_key(&xs, fn(x: Float32) -> Int32 { x.total_key() })`. `Show` writes
+not an equivalence and not a total order. Bitwise identity is `num.to_bits(a) == num.to_bits(b)`,
+and a sort is `sort_by_key(&xs, fn(x: Float32) -> Int32 { num.total_key(x) })`. `Show` writes
 a finite value as the shortest decimal that reads back to the same bits in its own width,
 always with a point or an exponent, an infinity as `inf` or `-inf`, and a NaN as `nan(`
 its whole bit pattern in hexadecimal `)`: `nan(0x7fc00001)`.
@@ -155,7 +153,8 @@ Every numeric operation that panics on a value has a `checked_` partner that ret
 `Option` instead ([ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md)).
 An integer operation that can overflow its type also has a `wrapping_` partner, which
 answers the result modulo the width, and a `saturating_` partner, which answers the nearer
-bound. The rule is complete, so there is no list of exceptions:
+bound. Those two families are in `std.num` and are called `num.wrapping_add(a, b)`
+([ADR-0175](../decisions/0175-five-cuts-give-each-job-one-spelling.md)). The rule is complete, so there is no list of exceptions:
 
 | Panics | Answers | Wraps | Saturates |
 | --- | --- | --- | --- |
@@ -465,7 +464,7 @@ operator works on `Result`; failure handling belongs to `try`
   list sorted, so membership is `xs.get(at) == Some(value)` and every binary search is
   built from it.
 - **List slices**: `xs[range]` accepts any `Range` value; `a..b` and `a..=b` are
-  ordinary inline cases. Pure reads also have the UFCS spelling `xs.slice(range)`. A
+  ordinary inline cases. A
   slice is a **value** that shares the
   underlying buffer, so taking a slice is O(1) (a reference-count bump), and mutating a
   shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
@@ -583,9 +582,12 @@ through the checked `decode_utf8`.
   the whole source storage alive; `wzi explain-memory` names every slice, and the runtime
   counters report the bytes each slice retains beyond its window and the bytes a
   separating write copies ([design/memory.md](../design/memory.md#cost-model)).
-- Numbers at an offset: `read_T_E(at)` returns `T?`, which is `None` when `at` is negative
-  or fewer than the width's bytes follow it; `write_T_E(at, value)` overwrites in place
-  and panics when the bytes do not fit; `push_T_E(value)` appends. `T` is one of `int8`,
+- Numbers at an offset are in `std.bytes`
+  ([ADR-0175](../decisions/0175-five-cuts-give-each-job-one-spelling.md)):
+  `bytes.read_T_E(data, at)` returns `T?`, which is `None` when `at` is negative
+  or fewer than the width's bytes follow it; `bytes.write_T_E(&data, at, value)` overwrites
+  in place and panics when the bytes do not fit; `bytes.push_T_E(&data, value)` appends.
+  `T` is one of `int8`,
   `int16`, `int32`, `int64`, `int128`, `uint16`, `uint32`, `uint64`, `uint128`,
   `float32`, and `float64`, naming the type the operation reads or writes (`int64` is
   `Int`); `E` is `le` for little-endian or `be` for big-endian. A one-byte type has no
@@ -605,8 +607,10 @@ through the checked `decode_utf8`.
   with a build error naming the function ([portable bytecode](../design/portable-bytecode.md)).
 
 ```wzi
+import std.bytes
+
 fn record_length(data: Bytes, at: Int) -> Int {
-    match data.read_uint32_be(at) {
+    match bytes.read_uint32_be(data, at) {
         Some(length) => Int(length)
         None => 0
     }
@@ -615,7 +619,7 @@ fn record_length(data: Bytes, at: Int) -> Int {
 fn patched(data: Bytes) -> Bytes {
     var copy = data             // `data` is unchanged by the writes below
     copy[0] = 0x7f
-    copy.write_uint16_le(1, 512)
+    bytes.write_uint16_le(&copy, 1, 512)
     copy
 }
 ```

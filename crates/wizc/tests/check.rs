@@ -2644,6 +2644,19 @@ fn raw_floats_have_no_equality_order_or_hash() {
 }
 
 #[test]
+fn a_module_overload_selects_by_its_first_argument() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/a_module_overload_selects_by_its_first_argument-01.wzi"
+    ));
+    assert_code(
+        include_str!(
+            "fixtures/embedded/programs/check/a_module_overload_selects_by_its_first_argument-02.wzi"
+        ),
+        "no-overload",
+    );
+}
+
+#[test]
 fn raw_float_literals_must_fit_their_width() {
     let program = |value: &str| {
         format!(

@@ -6,7 +6,7 @@ use crate::numeric::{Family, IntOp, Target};
 pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
-pub const STD_MODULES: usize = 6;
+pub const STD_MODULES: usize = 8;
 
 /// The compiler-owned enums, which lead `World::enums`.
 pub const PRELUDE_ENUMS: usize = 5;
@@ -98,12 +98,6 @@ pub enum Builtin {
     MinFloat,
     MaxInt,
     MaxFloat,
-    BitAnd,
-    BitOr,
-    BitXor,
-    BitNot,
-    Shl,
-    Shr,
     /// `T(x)` and its `checked_` partner, which traps or answers `None` when `to` cannot hold the value ([ADR-0134]).
     Convert {
         to: Target,
@@ -321,12 +315,6 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::MinFloat
         | B::MaxInt
         | B::MaxFloat
-        | B::BitAnd
-        | B::BitOr
-        | B::BitXor
-        | B::BitNot
-        | B::Shl
-        | B::Shr
         | B::Convert { .. }
         | B::Integer(..)
         | B::ToBits
@@ -485,6 +473,11 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
             | Builtin::TimeSleepMs
             | Builtin::RandomInt
             | Builtin::RandomFloat
+            | Builtin::BytesNumber(..)
+            | Builtin::Integer(Family::Wrapping | Family::Saturating, _)
+            | Builtin::ToBits
+            | Builtin::FromBits
+            | Builtin::TotalKey
     )
 }
 
@@ -613,12 +606,6 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::MinFloat
         | B::MaxInt
         | B::MaxFloat
-        | B::BitAnd
-        | B::BitOr
-        | B::BitXor
-        | B::BitNot
-        | B::Shl
-        | B::Shr
         | B::Convert { .. }
         | B::Integer(..)
         | B::ToBits

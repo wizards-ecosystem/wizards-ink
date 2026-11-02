@@ -123,31 +123,6 @@ fn determinism_usage(work: u64, storage: u64, diagnostics: u64) -> CompilerUsage
 #[test]
 fn full_pass_phase_bills_compose_to_the_integrated_total() {
     let mut fixture = Fixture::new(ALIASED);
-    let mut slices = 0;
-    for (module, tables) in fixture.modules.iter().zip(&fixture.tables) {
-        for (index, expr) in module.ast().exprs.iter().enumerate() {
-            let id = ExprId(index.try_into().unwrap());
-            if tables.index_kind.get(&id) != Some(&crate::check::IndexKind::ListSlice)
-                || !tables.linear_temps.contains_key(&id)
-            {
-                continue;
-            }
-            let ExprKind::Index { base, .. } = expr.kind else {
-                unreachable!("a checked slice belongs to an index expression")
-            };
-            let slot = tables.linear_temps[&base];
-            for plans in [&tables.drops, &tables.unwind_drops] {
-                let drop = plans[&expr.span]
-                    .iter()
-                    .find(|drop| drop.slot == slot)
-                    .unwrap();
-                assert_eq!(drop.ty, Ty::List(Box::new(Ty::Param(0))));
-                assert!(drop.moved.is_empty());
-            }
-            slices += 1;
-        }
-    }
-    assert_eq!(slices, 1);
     let mut cursor = None;
     for (module_index, (module, tables)) in fixture.modules.iter().zip(&fixture.tables).enumerate()
     {
@@ -185,18 +160,18 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
     }
     let (cursor_module, cursor_span) = cursor.expect("the prelude map cursor");
     let (usage, scalar_roots) = full_pass_phase_usage(&mut fixture);
-    assert_eq!(scalar_roots, 67);
+    assert_eq!(scalar_roots, 65);
     let expected = FullPassPhaseUsage {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(86, 2_752, 0),
         channel_shapes: determinism_usage(1_072, 16_424, 0),
-        deterministic_reach: determinism_usage(1_616, 20_512, 0),
-        checker_scan: determinism_usage(120_248, 1_371_796, 1),
-        workspace_retirement: determinism_usage(20_426, 5_792, 0),
+        deterministic_reach: determinism_usage(1_591, 20_128, 0),
+        checker_scan: determinism_usage(119_739, 1_366_988, 1),
+        workspace_retirement: determinism_usage(20_332, 5_568, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(usage.total(), determinism_usage(143_482, 1_417_532, 1));
+    assert_eq!(usage.total(), determinism_usage(142_854, 1_412_116, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
@@ -211,20 +186,20 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
         1
     );
     let (prior, scalar_roots) = full_pass_phase_usage(&mut without_cursor);
-    assert_eq!(scalar_roots, 66);
+    assert_eq!(scalar_roots, 64);
     let expected_prior = FullPassPhaseUsage {
-        checker_scan: determinism_usage(120_108, 1_370_060, 1),
-        workspace_retirement: determinism_usage(20_412, 5_568, 0),
+        checker_scan: determinism_usage(119_599, 1_365_252, 1),
+        workspace_retirement: determinism_usage(20_318, 5_344, 0),
         ..expected
     };
     assert_eq!(prior, expected_prior);
-    assert_eq!(prior.total(), determinism_usage(143_328, 1_415_572, 1));
+    assert_eq!(prior.total(), determinism_usage(142_700, 1_410_156, 1));
 }
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 143_482;
-    const STORAGE: u64 = 1_417_532;
+    const WORK: u64 = 142_854;
+    const STORAGE: u64 = 1_412_116;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());

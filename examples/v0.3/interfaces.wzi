@@ -58,8 +58,7 @@ fn describe_all<T: Describe>(values: List<T>) -> String {
 // `next` takes the iterator `inout`, so the caller's countdown advances.
 fn total<I: Iterator<Int>>(items: inout I) -> Int {
     var sum = 0
-    loop {
-        let n = items.next() ?? break
+    while let Some(n) = items.next() {
         sum += n
     }
     sum

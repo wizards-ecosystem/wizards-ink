@@ -1,3 +1,5 @@
+import std.bytes
+
 fn checksum(data: Bytes) -> Int {
     var sum = 0
     for byte in data {
@@ -8,7 +10,7 @@ fn checksum(data: Bytes) -> Int {
 
 fn main() uses io {
     var data = Bytes()
-    data.push_uint64_be(0x0102030405060708)
+    bytes.push_uint64_be(&data, 0x0102030405060708)
     scope {
         let worker = spawn checksum(data)
         print("{worker.join()} {data.len()}")

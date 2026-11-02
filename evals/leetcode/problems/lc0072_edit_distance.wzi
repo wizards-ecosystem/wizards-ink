@@ -31,9 +31,7 @@ fn edit_neighbors(word: String, bound: Int) -> List<String> {
     let length = letters.len()
     var neighbors = List<String>()
     for index in 0..length {
-        neighbors.push(
-            letters.slice(0..index).concat(letters.slice(index + 1..length)).join(""),
-        )
+        neighbors.push(letters[0..index].concat(letters[index + 1..length]).join(""))
         for letter in ["a", "b"] {
             var changed = letters
             changed[index] = letter
@@ -43,10 +41,9 @@ fn edit_neighbors(word: String, bound: Int) -> List<String> {
     if length < bound {
         for index in 0..=length {
             for letter in ["a", "b"] {
-                let inserted = letters
-                    .slice(0..index)
+                let inserted = letters[0..index]
                     .concat([letter])
-                    .concat(letters.slice(index..length))
+                    .concat(letters[index..length])
                 neighbors.push(inserted.join(""))
             }
         }

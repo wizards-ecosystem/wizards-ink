@@ -1,6 +1,6 @@
 # Wizzy Spec, 10. Traits (v0.2)
 
-This chapter defines the seven derived traits, bounds, `sort`, explicit interfaces and
+This chapter defines the six derived traits, bounds, `sort`, explicit interfaces and
 conformances, and the derived JSON encoding.
 
 Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
@@ -15,7 +15,7 @@ Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0027](../decisions/0027-serialization.md), and
 [ADR-0159](../decisions/0159-json-preserves-optional-states.md).
 
-Wizzy has seven traits. Nobody implements them, and there is no
+Wizzy has six traits. Nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
 only surface syntax is a **bound** on a type parameter.
 
@@ -25,9 +25,14 @@ only surface syntax is a **bound** on a type parameter.
 | `Eq` | structural `==` and `!=` | `<T: Eq>` |
 | `Ord` | `< <= > >=`, `sort`, and ordering keys | `<T: Ord>` |
 | `Hash` | being a map key or set element | `<K: Hash>` |
-| `Data` | being owned by an identity, and crossing to another task by copy | `<T: Data>` |
-| `Transfer` | crossing to another task: copied when `Data`, otherwise moved | `<T: Transfer>` |
+| `Transfer` | crossing to another task: copied when identity-free, otherwise moved | `<T: Transfer>` |
 | `Copy` | duplicating a value rather than moving it | `<T: Copy>` |
+
+The compiler derives one more property the same way. `Data` means identity-free: the value
+holds no task or channel handle, function, resource, or root capability. It decides whether
+a crossing copies or moves, and it appears in the table below for that reason, but it is
+not a trait a program can write: `<T: Data>` is `unknown-trait`
+([ADR-0175](../decisions/0175-five-cuts-give-each-job-one-spelling.md)). It becomes a bound when `Shared` or a graph domain needs one.
 
 ## Derivation is structural
 
@@ -66,7 +71,7 @@ everything, so a derived `==` would not be an equivalence and a derived order wo
 total ([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
 A raw float anywhere inside a type therefore rules out `==`, ordering, and keys for that
 type, while `Show`, `Data`, `Transfer`, and `Copy` still hold. Code that needs identity compares
-`to_bits()`, and code that needs an order sorts by `total_key()`
+`num.to_bits(x)`, and code that needs an order sorts by `num.total_key(x)`
 ([chapter 3](03-types.md#raw-floats)).
 
 Enums order by **variant declaration order**, then by payload: in
@@ -76,9 +81,10 @@ insertion order, so presenting that observable iteration order as value order wo
 lie. Deques compare lexicographically from front to back, like lists.
 
 `Data` is the memory boundary, not an operator. It excludes every identity-bearing value
-and anything containing one. `Data` implies `Copy`, because identity-free data is
-duplicable. `Copy` does not imply `Data`: functions and task/channel handles copy but may
-not cross an identity-owned payload.
+and anything containing one. A `Data` type is also `Copy`, because identity-free data is
+duplicable. A `Copy` type need not be `Data`: functions and task/channel handles copy but
+may not cross an identity-owned payload. A type parameter is never `Data`, because no bound
+says so; generic code that crosses tasks and keeps its value writes `<T: Copy + Transfer>`.
 
 `Transfer` says what may cross to another task. Every `Data` type has it, and crosses by
 copy. A resource, and any aggregate of resources, has it exactly when every part it can
@@ -117,11 +123,10 @@ struct Keyed<K: Hash, V> {
 ```
 
 - Several bounds are joined with `+`: `<T: Show + Ord>`.
-- A bound names one of the seven traits or an interface ([below](#interfaces)), written as a
+- A bound names one of the six traits or an interface ([below](#interfaces)), written as a
   type: `<T: Describe>`, `<I: Iterator<Int>>`, `<T: shapes.Describe>`. A bound that names
   neither is `unknown-trait`, and one that names a type is `not-an-interface`.
 - `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`.
-- `Data` implies `Transfer` and `Copy`; no other bound implies `Data`.
 - For every ordered value, `a == b` exactly when its derived order compares equal.
 - An unbounded parameter supports only what every type supports
   ([chapter 3](03-types.md)), so it can be moved once, stored, returned, and matched.
@@ -222,7 +227,7 @@ fn main() uses io {
   the escaping rules, and an implementation may keep it under
   [chapter 5's effect rules](05-functions.md#the-rank-1-boundary).
 - `pub interface` exports the interface, and its requirements may not name a private type
-  (`private-in-public`). An interface's name is never one of the seven traits', declared
+  (`private-in-public`). An interface's name is never one of the six traits', declared
   or imported (`reserved-interface-name`), so `T: Ord` always means the trait.
 - An interface is not a type: `fn show(x: Describe)` is `interface-as-type`. A function
   takes any conforming type through a bounded type parameter, `fn show<T: Describe>(x: T)`.
@@ -332,8 +337,7 @@ conform Countdown to Iterator<Int> {
 
 fn total<I: Iterator<Int>>(items: inout I) -> Int {
     var sum = 0
-    loop {
-        let n = items.next() ?? break
+    while let Some(n) = items.next() {
         sum += n
     }
     sum
@@ -375,8 +379,7 @@ name, by dot, and through a bound.
 `Iterator<Item>` has one requirement, `fn next(items: inout Self) -> Item?`, also with no
 `uses` clause: `next` advances the value it is given and answers `None` once it is
 exhausted. A type becomes an iterator by conforming to it, and generic code consumes one
-through a bound, `<I: Iterator<T>>`, with `let item = items.next() ?? break` inside a
-`loop`. `for` does not consume an iterator: its iterable set stays `List`, `Map`, `Set`,
+through a bound, `<I: Iterator<T>>`, with `while let Some(item) = items.next()`. `for` does not consume an iterator: its iterable set stays `List`, `Map`, `Set`,
 `Deque`, `Bytes`, and `Range` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
 collection conforms to `Iterator`. A program that declares its own `Iterator` uses its own,
 because a module's declaration shadows the prelude's.

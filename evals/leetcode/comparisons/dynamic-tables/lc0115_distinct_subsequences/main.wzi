@@ -1,3 +1,4 @@
+import std.num
 import std.env
 import std.fs
 
@@ -9,7 +10,7 @@ fn num_distinct(s: String, t: String) -> Int {
         for k in 0..target.len() {
             let j = target.len() - k
             if target[j - 1] == letter {
-                ways[j] = ways[j].wrapping_add(ways[j - 1])
+                ways[j] = num.wrapping_add(ways[j], ways[j - 1])
             }
         }
     }

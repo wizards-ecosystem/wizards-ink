@@ -1,3 +1,5 @@
+import std.bytes
+
 fn filled(count: Int) -> Bytes {
     var out = Bytes()
     for n in 0..count {
@@ -17,6 +19,6 @@ fn total(data: Bytes) -> Int {
 fn main() uses io {
     var data = filled(4096)
     data[0] = 9
-    data.write_uint32_be(4, 0xdeadbeef)
+    bytes.write_uint32_be(&data, 4, 0xdeadbeef)
     print("{total(data)} {data[0..8]}")
 }

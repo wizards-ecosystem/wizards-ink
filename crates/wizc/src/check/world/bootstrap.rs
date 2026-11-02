@@ -37,10 +37,11 @@ use std::collections::HashMap;
 
 use crate::check::effects::Effects;
 use crate::check::traits;
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
+use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
 use crate::check::types::{BuiltinId, EnumId, ModuleId, StructId};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use crate::numeric::{Family, IntOp};
 
 use super::builtins::{Builtin, PRELUDE_ENUMS, STD_EFFECTS, STD_MODULES, is_std_builtin};
 use super::functions::FunctionSet;
@@ -71,12 +72,6 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "max",
     "Float",
     "Int",
-    "bit_and",
-    "bit_or",
-    "bit_xor",
-    "bit_not",
-    "shl",
-    "shr",
     "checked_add",
     "checked_sub",
     "checked_mul",
@@ -109,21 +104,6 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "checked_uint64",
     "checked_uint128",
     "checked_float",
-    "wrapping_add",
-    "wrapping_sub",
-    "wrapping_mul",
-    "wrapping_div",
-    "wrapping_neg",
-    "wrapping_abs",
-    "saturating_add",
-    "saturating_sub",
-    "saturating_mul",
-    "saturating_div",
-    "saturating_neg",
-    "saturating_abs",
-    "to_bits",
-    "from_bits",
-    "total_key",
     "count_ones",
     "push",
     "pop",
@@ -194,6 +174,24 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "receive",
     "close",
     "exit",
+];
+
+const NUM_BUILTINS: [Builtin; 15] = [
+    Builtin::Integer(Family::Wrapping, IntOp::Add),
+    Builtin::Integer(Family::Wrapping, IntOp::Sub),
+    Builtin::Integer(Family::Wrapping, IntOp::Mul),
+    Builtin::Integer(Family::Wrapping, IntOp::Div),
+    Builtin::Integer(Family::Wrapping, IntOp::Neg),
+    Builtin::Integer(Family::Wrapping, IntOp::Abs),
+    Builtin::Integer(Family::Saturating, IntOp::Add),
+    Builtin::Integer(Family::Saturating, IntOp::Sub),
+    Builtin::Integer(Family::Saturating, IntOp::Mul),
+    Builtin::Integer(Family::Saturating, IntOp::Div),
+    Builtin::Integer(Family::Saturating, IntOp::Neg),
+    Builtin::Integer(Family::Saturating, IntOp::Abs),
+    Builtin::ToBits,
+    Builtin::FromBits,
+    Builtin::TotalKey,
 ];
 
 impl World {
@@ -293,17 +291,13 @@ pub(super) fn module<M: Producer>(
     }
     for kind in fns {
         meter.work(1)?;
-        let id = id_of(meter, builtins, *kind)?;
+        let ids = ids_of_kind(meter, builtins, *kind)?;
         meter.work(1)?;
-        let name = builtins[id.0 as usize].name;
+        let name = builtins[ids[0].0 as usize].name;
         info.storage
             .values
             .insert(meter, &mut info.values, name, || {
-                record(meter, || {
-                    Ok(ValueDef::Builtins(sequence![meter;
-                        record(meter, || Ok(id))?
-                    ]))
-                })
+                record(meter, || Ok(ValueDef::Builtins(ids)))
             })?;
     }
     meter.poll()?;
@@ -361,18 +355,39 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     Ok(world)
 }
 
-fn id_of<M: Materializer>(
+fn ids_of_kind<M: Producer>(
     meter: &M,
     builtins: &[BuiltinSig],
     kind: Builtin,
-) -> Result<BuiltinId, M::Error> {
+) -> Result<Vec<BuiltinId>, M::Error> {
+    let mut ids = vector(meter)?;
+    let mut capacity = 0;
     for (index, builtin) in builtins.iter().enumerate() {
         meter.work(2)?;
         if builtin.kind == kind {
-            return Ok(BuiltinId(meter.index(index)?));
+            meter.nodes(1)?;
+            meter.grow(&mut ids, &mut capacity, 1)?;
+            meter.prepay_retirement(1)?;
+            ids.push(BuiltinId(meter.index(index)?));
         }
     }
-    unreachable!("a registered builtin")
+    Ok(ids)
+}
+
+fn encoded_number_kinds<M: Producer>(
+    meter: &M,
+    builtins: &[BuiltinSig],
+) -> Result<Vec<Builtin>, M::Error> {
+    let mut kinds = vector(meter)?;
+    let mut capacity = 0;
+    for builtin in builtins {
+        meter.work(1)?;
+        if matches!(builtin.kind, Builtin::BytesNumber(..)) {
+            meter.grow(&mut kinds, &mut capacity, 1)?;
+            kinds.push(builtin.kind);
+        }
+    }
+    Ok(kinds)
 }
 
 fn prelude_values<M: Producer>(
@@ -381,11 +396,7 @@ fn prelude_values<M: Producer>(
     storage: &mut WorldStorage,
 ) -> Result<HashMap<String, ValueDef>, M::Error> {
     let mut values = dictionary(meter)?;
-    for name in PRELUDE_BUILTINS
-        .iter()
-        .copied()
-        .chain(crate::bytes::names())
-    {
+    for name in PRELUDE_BUILTINS.iter().copied() {
         meter.work(1)?;
         let ids = ids_of(meter, builtins, name)?;
         meter.work(1)?;
@@ -424,6 +435,7 @@ fn modules<M: Producer>(
     capacity: &mut u64,
 ) -> Result<Vec<ModuleInfo>, M::Error> {
     use Builtin as B;
+    let encoded = encoded_number_kinds(meter, builtins)?;
     Ok(sequence![meter, capacity;
         module(meter, builtins, "std", &[], &[])?,
         module(
@@ -443,7 +455,9 @@ fn modules<M: Producer>(
         module(meter, builtins, "env", &[B::EnvArgs, B::EnvVar], &[])?,
         module(meter, builtins, "io", &[B::IoReadLine, B::IoEprint], &[])?,
         module(meter, builtins, "time", &[B::TimeNowMs, B::TimeSleepMs], &[])?,
-        module(meter, builtins, "random", &[B::RandomInt, B::RandomFloat], &[])?
+        module(meter, builtins, "random", &[B::RandomInt, B::RandomFloat], &[])?,
+        module(meter, builtins, "bytes", &encoded, &[])?,
+        module(meter, builtins, "num", &NUM_BUILTINS, &[])?
     ])
 }
 

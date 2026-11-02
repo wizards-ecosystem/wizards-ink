@@ -84,7 +84,7 @@ test "all small candidate sets and targets agree with frequency vectors" {
     for mask in 1..16 {
         var candidates = List<Int>()
         for index in 0..4 {
-            if mask.bit_and(1.shl(index)) != 0 {
+            if mask & (1 << index) != 0 {
                 candidates.push(5 - index)
             }
         }

@@ -31,7 +31,7 @@ fn group_anagrams(words: List<String>) -> List<List<String>> {
 fn rotated(word: String, by: Int) -> String {
     let cs = word.chars()
     let cut = by % cs.len()
-    concat(cs.slice(cut..cs.len()), cs.slice(0..cut)).join("")
+    concat(cs[cut..cs.len()], cs[0..cut]).join("")
 }
 
 fn digits_word(n: Int, width: Int) -> String {

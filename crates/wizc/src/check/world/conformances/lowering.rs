@@ -724,7 +724,7 @@ impl World {
                 BoundSite::Bound => report(
                     "unknown-trait",
                     format_args!(
-                        "no trait or interface `{path}`: the seven derived traits are Show, Eq, Ord, Hash, Data, Transfer, and Copy, and a program declares an interface with `interface`"
+                        "no trait or interface `{path}`: the six derived traits are Show, Eq, Ord, Hash, Transfer, and Copy, and a program declares an interface with `interface`"
                     ),
                 ),
                 BoundSite::Conformance => report(

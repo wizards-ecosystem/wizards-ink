@@ -36,11 +36,11 @@ fn interleaving_by_positions(first: String, second: String, target: String) -> B
     if first.len() + second.len() != letters.len() {
         return false
     }
-    for mask in 0..1.shl(letters.len()) {
+    for mask in 0..1 << letters.len() {
         var from_first = List<String>()
         var from_second = List<String>()
         for index in 0..letters.len() {
-            if mask.bit_and(1.shl(index)) == 0 {
+            if mask & (1 << index) == 0 {
                 from_first.push(letters[index])
             } else {
                 from_second.push(letters[index])
@@ -56,10 +56,10 @@ fn interleaving_by_positions(first: String, second: String, target: String) -> B
 fn binary_words(max_length: Int) -> List<String> {
     var words = List<String>()
     for length in 0..=max_length {
-        for code in 0..1.shl(length) {
+        for code in 0..1 << length {
             var letters = List<String>()
             for index in 0..length {
-                letters.push(if code.bit_and(1.shl(index)) == 0 { "a" } else { "b" })
+                letters.push(if code & (1 << index) == 0 { "a" } else { "b" })
             }
             words.push(letters.join(""))
         }

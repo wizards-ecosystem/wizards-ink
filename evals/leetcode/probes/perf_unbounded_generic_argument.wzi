@@ -16,15 +16,6 @@ fn bounded<T: Copy>(xs: List<T>) -> Int {
     xs.len()
 }
 
-fn by_prelude_slice(n: Int) -> Int {
-    let cs = letters(n)
-    var total = 0
-    for i in 0..n {
-        total += cs.slice(i..(i + 1)).len()
-    }
-    total
-}
-
 fn by_bracket(n: Int) -> Int {
     let cs = letters(n)
     var total = 0
@@ -50,10 +41,6 @@ fn by_bounded(n: Int) -> Int {
         total += bounded(cs)
     }
     total
-}
-
-test "prelude slice, 5000 calls on 5000 elements" {
-    assert by_prelude_slice(5000) == 5000
 }
 
 test "bracket slice, 5000 calls on 5000 elements" {

@@ -13,7 +13,7 @@ use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
 use super::build::push;
-use super::{Lowerer, is_expr_kind, is_pat_kind, is_type_kind, token_binop};
+use super::{Lowerer, is_expr_kind, is_pat_kind, is_type_kind};
 
 #[derive(Clone, Copy)]
 pub(super) enum Role {
@@ -240,11 +240,7 @@ impl Lowerer<'_, '_, '_> {
         let mut link = node;
         while self.kind(link)? == N::BinaryExpr {
             self.meter.work(1)?;
-            let Some(op) = self
-                .find_token(link, |token| token_binop(token.kind).is_some())?
-                .and_then(|token| token_binop(token.kind))
-                .filter(|op| op.is_comparison())
-            else {
+            let Some(op) = self.binary_op(link)?.filter(|op| op.is_comparison()) else {
                 break;
             };
             let children = self.expr_children(link)?;

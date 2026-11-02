@@ -7,7 +7,7 @@ fn letters(n: Int) -> List<String> {
 }
 
 fn tally<T>(xs: List<T>, i: Int) -> Int {
-    xs.slice(i..(i + 1)).len()
+    xs[i..(i + 1)].len()
 }
 
 fn spawned<T: Transfer>(xs: List<T>, i: Int) -> Int {

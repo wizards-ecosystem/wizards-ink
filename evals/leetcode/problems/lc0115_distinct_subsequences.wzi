@@ -11,6 +11,7 @@
 // for an answer below 2^31. count_by_subsets is the exhaustive reference.
 // Verification: source-bound records are retained in ../results/.
 // Findings: none
+import std.num
 
 fn num_distinct(s: String, t: String) -> Int {
     let target = t.chars()
@@ -20,7 +21,7 @@ fn num_distinct(s: String, t: String) -> Int {
         for k in 0..target.len() {
             let j = target.len() - k
             if target[j - 1] == letter {
-                ways[j] = ways[j].wrapping_add(ways[j - 1])
+                ways[j] = num.wrapping_add(ways[j], ways[j - 1])
             }
         }
     }

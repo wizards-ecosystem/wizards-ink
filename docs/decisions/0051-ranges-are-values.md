@@ -1,6 +1,7 @@
 # ADR-0051: Ranges Are Values
 
 - Status: accepted
+- Amended by: [ADR-0175](0175-five-cuts-give-each-job-one-spelling.md) (a list slice is `xs[window]`)
 - Extended by: [ADR-0178](0178-standard-library-gaps-are-decided-per-gap.md) (`reversed()` returns a `Stride`; `Range` is unchanged)
 - Date: 2026-08-25
 

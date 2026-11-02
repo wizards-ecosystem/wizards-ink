@@ -149,7 +149,7 @@ fn unique_stack_operations_keep_linear_heap_traffic() {
 }
 
 #[test]
-fn closures_inherit_copy_and_data_bounds_for_ownership_classes() {
+fn closures_inherit_copy_bounds_for_ownership_classes() {
     assert_linear_traffic(
         include_str!("../fixtures/embedded/templates/memory/copy_closures-01.wzi"),
         |count| format!("{}\n", 2 * count * (count - 1)),

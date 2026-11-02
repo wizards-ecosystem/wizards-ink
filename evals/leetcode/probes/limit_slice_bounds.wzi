@@ -3,10 +3,9 @@
 test "empty and full slices" {
     let xs = [10, 20, 30, 40, 50]
     assert xs[2..2] == []
-    assert xs[2..2].len() == 0
     assert xs[0..0] == []
     assert xs[5..5] == []
-    assert xs.slice(2..2).len() == 0
+    assert xs[2..2].len() == 0
     assert xs[1..=1] == [20]
     assert xs[0..5] == [10, 20, 30, 40, 50]
     assert xs[4..=4] == [50]

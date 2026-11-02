@@ -16,23 +16,23 @@
     "space": "O(1)"
   },
   "achieved": {
-    "approach": "Fold List values with Int.bit_xor and probe the full fixed-width helper surface",
+    "approach": "Fold List values with the ^ operator and probe the fixed-width bit operators",
     "time": "O(n)",
     "space": "O(1)",
     "machinery": [
-      "Int.bit_xor",
-      "ADR-0073 fixed-width Int bit functions"
+      "^ on Int",
+      "ADR-0134 fixed-width bit operators"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
       "grade": "comparable",
-      "note": "A named bit_xor is longer than punctuation but states that bit operations are a distinct numeric surface."
+      "note": "The fold is the same as the reference, with the same ^ operator."
     },
     "rust": {
       "grade": "comparable",
-      "note": "The fold is identical apart from using the explicit named operation."
+      "note": "The fold is identical."
     }
   },
   "bucket_three": []

@@ -1,3 +1,4 @@
+import std.num
 import std.env
 import std.fs
 
@@ -6,7 +7,7 @@ fn change(amount: Int, coins: List<Int>) -> Int {
     ways[0] = 1
     for coin in coins {
         for total in coin..=amount {
-            ways[total] = ways[total].wrapping_add(ways[total - coin])
+            ways[total] = num.wrapping_add(ways[total], ways[total - coin])
         }
     }
     ways[amount]

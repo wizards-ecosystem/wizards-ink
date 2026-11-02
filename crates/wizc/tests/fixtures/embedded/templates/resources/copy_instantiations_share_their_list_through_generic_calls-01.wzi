@@ -10,12 +10,16 @@ fn unbounded<T>(xs: List<T>) -> Int {
     xs.len()
 }
 
+fn window<T>(xs: List<T>, i: Int) -> List<T> {
+    xs[i..(i + 1)]
+}
+
 fn main() uses io {
     let cs = letters(COUNT)
     var total = 0
     for i in 0..COUNT {
         total += unbounded(cs)
-        total += cs.slice(i..(i + 1)).len()
+        total += window(cs, i).len()
     }
     print("{total}")
 }

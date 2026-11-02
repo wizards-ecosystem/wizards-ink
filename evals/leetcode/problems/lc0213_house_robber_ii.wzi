@@ -26,17 +26,16 @@ fn rob_circle(houses: List<Int>) -> Int {
 
 fn rob_circle_by_subsets(houses: List<Int>) -> Int {
     var best = 0
-    for mask in 0..shl(1, houses.len()) {
-        if bit_and(mask, shl(mask, 1)) != 0 {
+    for mask in 0..1 << houses.len() {
+        if mask & (mask << 1) != 0 {
             continue
         }
-        if houses.len() > 1 && bit_and(mask, 1) != 0
-            && bit_and(mask, shl(1, houses.len() - 1)) != 0 {
+        if houses.len() > 1 && mask & 1 != 0 && mask & (1 << (houses.len() - 1)) != 0 {
             continue
         }
         var total = 0
         for index in 0..houses.len() {
-            if bit_and(mask, shl(1, index)) != 0 {
+            if mask & (1 << index) != 0 {
                 total += houses[index]
             }
         }

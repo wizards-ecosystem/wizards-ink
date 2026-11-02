@@ -68,16 +68,6 @@ pub enum Encoded {
     Raw(RawFloat),
 }
 
-/// Every encoded operation's name, in registration order.
-pub fn names() -> impl Iterator<Item = &'static str> {
-    ENCODED.into_iter().flat_map(|target| {
-        orders(target).iter().flat_map(move |&endian| {
-            [Operation::Read, Operation::Write, Operation::Push]
-                .map(|operation| name(operation, target, endian))
-        })
-    })
-}
-
 /// The byte orders a target has: one byte has no order.
 pub fn orders(target: Target) -> &'static [Endian] {
     if width(target) == 1 {

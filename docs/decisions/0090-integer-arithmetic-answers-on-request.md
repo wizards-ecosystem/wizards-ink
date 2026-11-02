@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Superseded in part by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (only the fixed call-depth panic paragraph; numeric decisions stand)
+- Amended by: [ADR-0175](0175-five-cuts-give-each-job-one-spelling.md) (the named shifts are gone; wrapping and saturating live in `std.num`)
 - Date: 2026-08-29
 - Amends: [ADR-0013](0013-numeric-semantics.md), [ADR-0058](0058-float-is-total.md),
   [ADR-0028](0028-stdlib-scope.md)

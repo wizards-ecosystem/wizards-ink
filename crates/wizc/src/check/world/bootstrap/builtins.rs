@@ -29,7 +29,6 @@ fn append<M: WorldProducer>(
     constructors(meter, signatures, capacity)?;
     reports(meter, signatures, capacity)?;
     arithmetic(meter, signatures, capacity)?;
-    bits(meter, signatures, capacity)?;
     Ok(())
 }
 
@@ -171,67 +170,6 @@ fn arithmetic<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?],
             leaf(meter, || Ty::Float)?,
             B::MaxFloat
-        )?
-    ];
-    Ok(())
-}
-
-fn bits<M: WorldProducer>(
-    meter: &M,
-    signatures: &mut Vec<BuiltinSig>,
-    capacity: &mut u64,
-) -> Result<(), M::Error> {
-    append_sequence![
-        meter,
-        signatures,
-        capacity;
-        signature(
-            meter,
-            "bit_and",
-            0,
-            sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?],
-            leaf(meter, || Ty::Int)?,
-            B::BitAnd
-        )?,
-        signature(
-            meter,
-            "bit_or",
-            0,
-            sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?],
-            leaf(meter, || Ty::Int)?,
-            B::BitOr
-        )?,
-        signature(
-            meter,
-            "bit_xor",
-            0,
-            sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?],
-            leaf(meter, || Ty::Int)?,
-            B::BitXor
-        )?,
-        signature(
-            meter,
-            "bit_not",
-            0,
-            sequence![meter; leaf(meter, || Ty::Int)?],
-            leaf(meter, || Ty::Int)?,
-            B::BitNot
-        )?,
-        signature(
-            meter,
-            "shl",
-            0,
-            sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?],
-            leaf(meter, || Ty::Int)?,
-            B::Shl
-        )?,
-        signature(
-            meter,
-            "shr",
-            0,
-            sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?],
-            leaf(meter, || Ty::Int)?,
-            B::Shr
         )?
     ];
     Ok(())

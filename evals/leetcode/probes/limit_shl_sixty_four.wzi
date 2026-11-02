@@ -4,20 +4,20 @@ test "checked shifts" {
     assert 1.checked_shl(64) == None
     assert 1.checked_shl(63) == Some(-9223372036854775807 - 1)
     assert 1.checked_shl(-1) == None
-    assert 1.shl(63) == -9223372036854775807 - 1
-    assert 3.shl(62) == -4611686018427387904
-    assert (-8).shr(1) == -4
+    assert 1 << 63 == -9223372036854775807 - 1
+    assert 3 << 62 == -4611686018427387904
+    assert (-8) >> 1 == -4
     assert 1.checked_shr(64) == None
 }
 
 test "shl by 64 panics" {
     let k = 64
-    let v = 1.shl(k)
+    let v = 1 << k
     assert v == 0
 }
 
 test "shr by 64 panics" {
     let k = 64
-    let v = 1.shr(k)
+    let v = 1 >> k
     assert v == 0
 }

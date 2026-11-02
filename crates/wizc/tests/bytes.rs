@@ -119,7 +119,7 @@ fn out_of_range_bytes_trap_alike() {
         (
             include_str!("fixtures/embedded/programs/bytes/out_of_range_bytes_trap_alike-02.wzi"),
             "write of 2 bytes at 3 is out of bounds (length 4)",
-            4,
+            6,
         ),
         (
             include_str!("fixtures/embedded/programs/bytes/out_of_range_bytes_trap_alike-03.wzi"),

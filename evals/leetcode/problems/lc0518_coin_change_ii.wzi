@@ -10,13 +10,14 @@
 // therefore exact for an answer below 2^31. count_by_choice is the exhaustive reference.
 // Verification: source-bound records are retained in ../results/.
 // Findings: none
+import std.num
 
 fn change(amount: Int, coins: List<Int>) -> Int {
     var ways = filled(amount + 1, 0)
     ways[0] = 1
     for coin in coins {
         for total in coin..=amount {
-            ways[total] = ways[total].wrapping_add(ways[total - coin])
+            ways[total] = num.wrapping_add(ways[total], ways[total - coin])
         }
     }
     ways[amount]

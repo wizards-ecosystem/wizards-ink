@@ -7,21 +7,16 @@
 import std.time as time
 
 fn place(n: Int, cols: Int, d1: Int, d2: Int) -> Int {
-    let full = shl(1, n) - 1
+    let full = (1 << n) - 1
     if cols == full {
         return 1
     }
     var count = 0
-    var free = bit_and(full, bit_not(bit_or(cols, bit_or(d1, d2))))
+    var free = full & ~(cols | (d1 | d2))
     while free != 0 {
-        let bit = bit_and(free, -free)
+        let bit = free & -free
         free -= bit
-        count += place(
-            n,
-            bit_or(cols, bit),
-            bit_and(shl(bit_or(d1, bit), 1), full),
-            shr(bit_or(d2, bit), 1),
-        )
+        count += place(n, cols | bit, ((d1 | bit) << 1) & full, (d2 | bit) >> 1)
     }
     count
 }
@@ -31,9 +26,9 @@ fn seq_queens(n: Int) -> Int {
 }
 
 fn from_column(n: Int, col: Int) -> Int {
-    let bit = shl(1, col)
-    let full = shl(1, n) - 1
-    place(n, bit, bit_and(shl(bit, 1), full), shr(bit, 1))
+    let bit = 1 << col
+    let full = (1 << n) - 1
+    place(n, bit, (bit << 1) & full, bit >> 1)
 }
 
 fn par_queens(n: Int) -> Int {

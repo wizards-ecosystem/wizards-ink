@@ -3,10 +3,6 @@
 // are inferred like any other, and a callback it takes runs on the Wizzy stack,
 // so a callback that blocks parks like anything else.
 
-pub fn slice<T>(xs: List<T>, window: Range) -> List<T> {
-    xs[window]
-}
-
 pub fn to_list(window: Range) -> List<Int> {
     var out = List<Int>()
     for i in window {
@@ -139,8 +135,7 @@ pub fn insert_if_absent<K: Hash + Copy, V: Copy>(
 }
 
 pub fn pop_front_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
-    loop {
-        let first = items.front() ?? break
+    while let Some(first) = items.front() {
         if !removed(first) {
             break
         }
@@ -149,8 +144,7 @@ pub fn pop_front_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
 }
 
 pub fn pop_back_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
-    loop {
-        let last = items.back() ?? break
+    while let Some(last) = items.back() {
         if !removed(last) {
             break
         }

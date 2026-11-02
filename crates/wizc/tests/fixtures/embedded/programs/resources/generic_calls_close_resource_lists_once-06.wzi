@@ -1,5 +1,5 @@
 fn mapped<T>(xs: List<T>) -> Int {
-    let count = fn(ys: List<T>) -> Int { ys.slice(0..1).len() }
+    let count = fn(ys: List<T>) -> Int { ys[0..1].len() }
     count(xs)
 }
 

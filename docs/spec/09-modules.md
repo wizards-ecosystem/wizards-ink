@@ -256,6 +256,11 @@ Each standard module declares the nominal effect identities its primitives carry
 compiler has builtin primitive descriptors but no closed list of user-declarable effect
 names ([chapter 13](13-effects.md)).
 
+`std.num` and `std.bytes` declare no effect. They hold numeric operations most programs never
+call ([chapter 3](03-types.md)): `std.num` the `wrapping_` and `saturating_` families and the raw
+float functions, `std.bytes` the endian accessors on `Bytes`. A call is written with the value
+first, `num.wrapping_add(a, b)`, and an overloaded name selects by that first argument.
+
 `std.json` is a standard module written in Wizzy rather than built into the compiler. The
 compiler carries its source, as it carries the prelude's, and `import std.json` (or an
 import of a type inside it, such as `import std.json.Value`) adds that source to the

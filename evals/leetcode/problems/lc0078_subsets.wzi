@@ -44,7 +44,7 @@ fn positions(numbers: List<Int>) -> Map<Int, Int> {
 // Answers the subset count when `answer` is exactly the power set of `numbers` in
 // lexicographic index order with every subset in input order, else the first violation.
 fn check_power_set(numbers: List<Int>, answer: List<List<Int>>) -> Result<Int, String> {
-    let expected = shl(1, numbers.len())
+    let expected = 1 << numbers.len()
     if answer.len() != expected {
         return Err("expected {expected} subsets, got {answer.len()}")
     }
@@ -62,7 +62,7 @@ fn check_power_set(numbers: List<Int>, answer: List<List<Int>>) -> Result<Int, S
             if i <= last {
                 return Err("subset {k} is out of input order: {subset}")
             }
-            mask = mask.bit_or(shl(1, i))
+            mask = mask | (1 << i)
             last = i
             indexes.push(i)
         }

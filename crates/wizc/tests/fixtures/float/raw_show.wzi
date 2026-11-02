@@ -1,3 +1,5 @@
+import std.num
+
 fn main() uses io {
     let tenth: Float32 = 0.1
     let large: Float32 = 1e30
@@ -8,7 +10,7 @@ fn main() uses io {
     let wide: Float64 = 0.1
     print("{tenth} {large} {tiny} {zero} {one / none} {-one / none} {none / none}")
     print(
-        "{wide} {from_bits(Uint32(0x7fc00001))} {from_bits(Uint64(0x7ff8000000000001))}",
+        "{wide} {num.from_bits(Uint32(0x7fc00001))} {num.from_bits(Uint64(0x7ff8000000000001))}",
     )
     print("{Float64(tenth)} {Float32(wide)} {Float32(1e300)} {Float64(1e300)}")
     print("{Float(tenth)} {tenth.checked_float()} {(none / none).checked_float()}")

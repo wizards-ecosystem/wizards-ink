@@ -389,22 +389,6 @@ impl dyn Host + '_ {
                 ))
             }
             B::Convert { to, checked } => plain(self.convert(to, checked, &args[0], module, span)?),
-            B::BitAnd | B::BitOr | B::BitXor => {
-                let (left, right) = (args.int(0), args.int(1));
-                let value = match kind {
-                    B::BitAnd => left & right,
-                    B::BitOr => left | right,
-                    B::BitXor => left ^ right,
-                    _ => unreachable!("a bitwise builtin"),
-                };
-                plain(Value::Int(value))
-            }
-            B::BitNot => {
-                let value = args.int(0);
-                plain(Value::Int(!value))
-            }
-            B::Shl | B::Shr => plain(self.shift(kind, args, module, span)?),
-
             B::Integer(family, op) => {
                 plain(self.integer_operation(family, op, args, module, span)?)
             }
@@ -889,32 +873,6 @@ impl dyn Host + '_ {
                 ))
             }
         }
-    }
-
-    #[inline(always)]
-    fn shift(
-        &self,
-        kind: Builtin,
-        args: &BuiltinArgs,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Value, Box<Panic>> {
-        let (value, count) = (args.int(0), args.int(1));
-        let shift = u32::try_from(count)
-            .ok()
-            .filter(|count| *count < i64::BITS)
-            .ok_or_else(|| {
-                self.panic_at(
-                    module,
-                    span,
-                    format!("shift count {count} is outside 0..63"),
-                )
-            })?;
-        Ok(Value::Int(if kind == Builtin::Shl {
-            (value as u64).wrapping_shl(shift) as i64
-        } else {
-            value >> shift
-        }))
     }
 
     #[inline(always)]

@@ -46,11 +46,11 @@ fn decodings_by_cuts(text: String) -> Int {
     }
     let length = text.byte_count()
     var count = 0
-    for cuts in 0..1.shl(length - 1) {
+    for cuts in 0..1 << (length - 1) {
         var start = 0
         var valid = true
         for end in 1..=length {
-            if end == length || cuts.bit_and(1.shl(end - 1)) != 0 {
+            if end == length || cuts & (1 << (end - 1)) != 0 {
                 if !codebook.contains(text.byte_slice(start..end)) {
                     valid = false
                     break

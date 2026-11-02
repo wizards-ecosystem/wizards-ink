@@ -44,11 +44,11 @@ fn canonical_combinations(combinations: List<List<Int>>) -> List<List<Int>> {
 
 fn sums_by_positions(candidates: List<Int>, target: Int) -> List<List<Int>> {
     var distinct = Set<List<Int>>()
-    for mask in 0..1.shl(candidates.len()) {
+    for mask in 0..1 << candidates.len() {
         var total = 0
         var selected = List<Int>()
         for index in 0..candidates.len() {
-            if mask.bit_and(1.shl(index)) != 0 {
+            if mask & (1 << index) != 0 {
                 total += candidates[index]
                 selected.push(candidates[index])
             }

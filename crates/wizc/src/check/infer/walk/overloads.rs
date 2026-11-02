@@ -154,6 +154,69 @@ impl<'input> Walk<'input> {
         })
     }
 
+    pub(super) fn module_builtin_overload(
+        &mut self,
+        expr: ExprId,
+        name: String,
+        set: Vec<BuiltinId>,
+        args: Vec<ast::Arg>,
+        span: Span,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let Some((value, by_ref)) = args
+                .first()
+                .filter(|arg| arg.label.is_none())
+                .map(|arg| (arg.value, arg.by_ref))
+            else {
+                reject_named_overload_without_first(checker, &name, span)?;
+                walk.abandon_call(args)?;
+                return Ok(());
+            };
+            let scope = walk.transaction(checker, true)?;
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
+            let state = Overload {
+                call: CallInput::new(checker.budget, expr, args, span)?,
+                name,
+                first: Some(0),
+                scope,
+                expected,
+            };
+            walk.module_builtin_first(state, set)?;
+            if by_ref {
+                walk.place(value, true)?;
+            } else {
+                walk.argument(value, None, false)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn module_builtin_first(&mut self, state: Overload, set: Vec<BuiltinId>) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let first_ty = walk.take()?;
+            if matches!(checker.shallow(&first_ty)?, Ty::Error) {
+                return walk.overload_error_arguments(&state, None);
+            }
+            let unresolved = !checker.is_resolved(&first_ty)?;
+            let known = checker.known(&first_ty)?;
+            let found = checker
+                .world
+                .builtin_candidates_in(
+                    checker.budget,
+                    checker.module_id,
+                    &set,
+                    &known,
+                    &checker.param_bounds,
+                )?
+                .for_checking();
+            let selected = found.selection();
+            found.retire_in(checker.budget)?;
+            walk.overload_selected(checker, state, &first_ty, unresolved, selected)
+        })
+    }
+
     fn overload_first(&mut self, state: Overload) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let first_ty = walk.take()?;

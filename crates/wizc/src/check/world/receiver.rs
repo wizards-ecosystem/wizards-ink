@@ -794,12 +794,30 @@ impl World {
         budget: &dyn Budget,
         query: ReceiverQuery<'_>,
     ) -> Result<UfcsCandidates, CompilerError> {
+        budget.lookup(query.name.len() as u64)?;
+        let set = match self.prelude_values.get(query.name) {
+            Some(ValueDef::Builtins(set)) => set.as_slice(),
+            _ => &[],
+        };
+        self.builtin_candidates_in(
+            budget,
+            query.module,
+            set,
+            query.receiver,
+            query.caller_bounds,
+        )
+    }
+
+    pub(in crate::check) fn builtin_candidates_in(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        set: &[BuiltinId],
+        receiver: &Ty,
+        caller_bounds: &[TraitSet],
+    ) -> Result<UfcsCandidates, CompilerError> {
         let mut builtins = UfcsCandidates::new_in(budget)?;
         let builtins_result = (|| {
-            budget.lookup(query.name.len() as u64)?;
-            let Some(ValueDef::Builtins(set)) = self.prelude_values.get(query.name) else {
-                return Ok(());
-            };
             for id in set {
                 budget.work(1)?;
                 let sig = self.builtin(*id);
@@ -809,11 +827,11 @@ impl World {
                 let bounds = self.builtin_param_bounds_in(*id, budget)?;
                 let viability = self.receiver_viability(
                     budget,
-                    query.module,
-                    query.receiver,
+                    module,
+                    receiver,
                     first,
                     &bounds,
-                    query.caller_bounds,
+                    caller_bounds,
                 );
                 match retire::finish(budget, bounds, viability)? {
                     ReceiverViability::Mismatch => {}

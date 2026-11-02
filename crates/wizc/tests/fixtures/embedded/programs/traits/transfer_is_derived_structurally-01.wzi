@@ -13,7 +13,7 @@ fn relay<T: Transfer>(ch: Channel<T>, value: T) {
     ch.send(value)
 }
 
-fn twice<T: Data>(value: T) -> (T, T) {
+fn twice<T: Copy>(value: T) -> (T, T) {
     (value, value)
 }
 

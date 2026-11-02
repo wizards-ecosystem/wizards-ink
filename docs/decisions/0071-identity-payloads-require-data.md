@@ -1,6 +1,7 @@
 # ADR-0071: Identity-Owned Payloads Require `Data`
 
 - Status: accepted
+- Amended by: [ADR-0175](0175-five-cuts-give-each-job-one-spelling.md) (`Data` is the property checked, not a bound a program writes)
 - Date: 2026-08-26
 - Supersedes: [ADR-0031](0031-liveness.md)'s channel-endpoint decision and static
   deadlock/leak claims

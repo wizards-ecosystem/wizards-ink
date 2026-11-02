@@ -19,7 +19,7 @@ fn popcount(value: Int) -> Int {
     var remaining = value
     var count = 0
     while remaining > 0 {
-        remaining = remaining.bit_and(remaining - 1)
+        remaining = remaining & (remaining - 1)
         count += 1
     }
     count

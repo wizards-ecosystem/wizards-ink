@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Amended on 2026-10-10 by [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md) for delivery timing and [ADR-0157](0157-numeric-domains-preserve-their-values.md) for literal domains, precedence and raw NaN behavior. M1 qualifies current execution paths; actual native and component ABI qualification remains G-077/G-078. The fixed-width integers, bit operators, raw floats and `Bytes` are implemented as G-048, G-049 and G-050 ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md)).
+- Amended by: [ADR-0175](0175-five-cuts-give-each-job-one-spelling.md) (no named bit functions; endian, raw-float, wrapping and saturating
+  functions live in `std.bytes` and `std.num`)
 - Date: 2026-09-04
 - Extends: [ADR-0013](0013-numeric-semantics.md) (fixed-width numeric families beside
   `Int` and finite `Float`)

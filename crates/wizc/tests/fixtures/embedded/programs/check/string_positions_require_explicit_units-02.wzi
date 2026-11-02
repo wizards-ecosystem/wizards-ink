@@ -1,5 +1,4 @@
 fn explicit_positions(text: String, window: Range) -> (Int, Int, String, String) {
-    let _ = slice([1, 2, 3], window)
     let _ = slice(text, window)
     (text.chars().len(), text.byte_count(), text.slice(window), text.byte_slice(window))
 }

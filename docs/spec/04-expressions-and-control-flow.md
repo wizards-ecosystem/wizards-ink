@@ -273,9 +273,8 @@ let selected = window(2, 5)
 for i in selected { ... }
 ```
 
-Lists accept the value directly as a slice bound: `xs[selected]`. The read-only UFCS
-spelling is `xs.slice(selected)`; bracket syntax also serves list assignment and inout
-paths. Strings take the same value through the unit-explicit `slice(selected)` and
+Lists accept the value directly as a slice bound: `xs[selected]`; bracket syntax also
+serves list assignment and inout paths. Strings take the same value through the unit-explicit `slice(selected)` and
 `byte_slice(selected)` functions ([chapter 8](08-strings.md)).
 
 Iteration stays lazy. A literal loop such as `for i in 0..1_000_000` does not allocate a

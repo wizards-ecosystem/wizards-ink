@@ -1,19 +1,21 @@
+import std.bytes
+
 fn encoded() -> Bytes {
     var out = Bytes()
     out.push(0xff)
-    out.push_int8(-2)
-    out.push_int16_le(-2)
-    out.push_int16_be(-2)
-    out.push_uint16_le(0x1234)
-    out.push_uint16_be(0x1234)
-    out.push_int32_le(-123456789)
-    out.push_uint32_be(0xdeadbeef)
-    out.push_int64_le(-1)
-    out.push_uint64_be(0x0102030405060708)
-    out.push_int128_le(-170141183460469231731687303715884105728)
-    out.push_uint128_be(340282366920938463463374607431768211455)
-    out.push_float32_le(Float32(1.5))
-    out.push_float64_be(Float64(-0.25))
+    bytes.push_int8(&out, -2)
+    bytes.push_int16_le(&out, -2)
+    bytes.push_int16_be(&out, -2)
+    bytes.push_uint16_le(&out, 0x1234)
+    bytes.push_uint16_be(&out, 0x1234)
+    bytes.push_int32_le(&out, -123456789)
+    bytes.push_uint32_be(&out, 0xdeadbeef)
+    bytes.push_int64_le(&out, -1)
+    bytes.push_uint64_be(&out, 0x0102030405060708)
+    bytes.push_int128_le(&out, -170141183460469231731687303715884105728)
+    bytes.push_uint128_be(&out, 340282366920938463463374607431768211455)
+    bytes.push_float32_le(&out, Float32(1.5))
+    bytes.push_float64_be(&out, Float64(-0.25))
     out
 }
 
@@ -21,20 +23,34 @@ fn main() uses io {
     let data = encoded()
     print("{data.len()}")
     print("{data[0..10]}")
-    print("{data.read_int8(1)} {data.read_int16_le(2)} {data.read_int16_be(4)}")
-    print("{data.read_uint16_le(6)} {data.read_uint16_be(8)} {data.read_uint16_le(8)}")
-    print("{data.read_int32_le(10)} {data.read_uint32_be(14)} {data.read_uint32_le(14)}")
-    print("{data.read_int64_le(18)} {data.read_uint64_be(26)} {data.read_uint64_le(26)}")
-    print("{data.read_int128_le(34)} {data.read_uint128_be(50)}")
-    print("{data.read_float32_le(66)} {data.read_float64_be(70)}")
-    print("{data.read_uint64_be(71)} {data.read_int8(-1)} {data.get(77)} {data.get(78)}")
+    print(
+        "{bytes.read_int8(data, 1)} {bytes.read_int16_le(data, 2)} {bytes.read_int16_be(data, 4)}",
+    )
+    print(
+        "{bytes.read_uint16_le(data, 6)} {bytes.read_uint16_be(data, 8)} {bytes.read_uint16_le(data, 8)}",
+    )
+    print(
+        "{bytes.read_int32_le(data, 10)} {bytes.read_uint32_be(data, 14)} {bytes.read_uint32_le(data, 14)}",
+    )
+    print(
+        "{bytes.read_int64_le(data, 18)} {bytes.read_uint64_be(data, 26)} {bytes.read_uint64_le(data, 26)}",
+    )
+    print("{bytes.read_int128_le(data, 34)} {bytes.read_uint128_be(data, 50)}")
+    print("{bytes.read_float32_le(data, 66)} {bytes.read_float64_be(data, 70)}")
+    print(
+        "{bytes.read_uint64_be(data, 71)} {bytes.read_int8(data, -1)} {data.get(77)} {data.get(78)}",
+    )
 
     var patched = data
     patched[0] = 7
-    patched.write_uint16_be(6, 0xabcd)
-    patched.write_float32_le(66, Float32(-1.0))
-    print("{patched[0..1]} {patched.read_uint16_le(6)} {patched.read_float32_le(66)}")
-    print("{data[0..1]} {data.read_uint16_le(6)} {patched == data} {data < patched}")
+    bytes.write_uint16_be(&patched, 6, 0xabcd)
+    bytes.write_float32_le(&patched, 66, Float32(-1.0))
+    print(
+        "{patched[0..1]} {bytes.read_uint16_le(patched, 6)} {bytes.read_float32_le(patched, 66)}",
+    )
+    print(
+        "{data[0..1]} {bytes.read_uint16_le(data, 6)} {patched == data} {data < patched}",
+    )
 
     var sum = 0
     for byte in data[0..4] {
@@ -56,5 +72,5 @@ fn main() uses io {
     seen[utf8[0..3]] = 1
     seen["caf".encode_utf8()] = 2
     print("{seen.len()} {seen}")
-    print("{[0xde, 0xad].to_bytes().read_uint16_be(0)} {[].to_bytes()}")
+    print("{bytes.read_uint16_be([0xde, 0xad].to_bytes(), 0)} {[].to_bytes()}")
 }

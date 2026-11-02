@@ -1,5 +1,7 @@
+import std.num
+
 fn arithmetic(a: $TYPE, b: $TYPE) uses io {
-    print("{a.checked_add(b)} {a.checked_sub(b)} {a.checked_mul(b)} {a.checked_div(b)} {a.checked_rem(b)} {a.wrapping_add(b)} {a.wrapping_sub(b)} {a.wrapping_mul(b)} {a.saturating_add(b)} {a.saturating_sub(b)} {a.saturating_mul(b)} {a & b} {a | b} {a ^ b} {~a} {a < b} {a == b} {a.min(b)} {a.max(b)} {a.count_ones()}")
+    print("{a.checked_add(b)} {a.checked_sub(b)} {a.checked_mul(b)} {a.checked_div(b)} {a.checked_rem(b)} {num.wrapping_add(a, b)} {num.wrapping_sub(a, b)} {num.wrapping_mul(a, b)} {num.saturating_add(a, b)} {num.saturating_sub(a, b)} {num.saturating_mul(a, b)} {a & b} {a | b} {a ^ b} {~a} {a < b} {a == b} {a.min(b)} {a.max(b)} {a.count_ones()}")
 }
 
 fn plus(a: $TYPE, b: $TYPE) uses io {

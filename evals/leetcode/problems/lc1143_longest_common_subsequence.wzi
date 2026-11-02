@@ -33,10 +33,10 @@ fn lcs_brute(text1: String, text2: String) -> Int {
     let a = text1.chars()
     let b = text2.chars()
     var best = 0
-    for mask in 0..shl(1, a.len()) {
+    for mask in 0..1 << a.len() {
         var picked = List<String>()
         for i in 0..a.len() {
-            if bit_and(mask, shl(1, i)) != 0 {
+            if mask & (1 << i) != 0 {
                 picked.push(a[i])
             }
         }

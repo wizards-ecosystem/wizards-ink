@@ -610,12 +610,13 @@ fn recursive_derivation_tracks_transformed_arguments_without_expanding_them() {
 }
 
 #[test]
-fn data_is_a_public_structural_bound() {
-    clean(include_str!(
-        "fixtures/embedded/programs/traits/data_is_a_public_structural_bound-01.wzi"
-    ));
+fn data_is_not_a_source_bound() {
     rejects(
-        include_str!("fixtures/embedded/programs/traits/data_is_a_public_structural_bound-02.wzi"),
+        include_str!("fixtures/embedded/programs/traits/data_is_not_a_source_bound-01.wzi"),
+        "unknown-trait",
+    );
+    rejects(
+        include_str!("fixtures/embedded/programs/traits/data_is_not_a_source_bound-02.wzi"),
         "missing-bound",
     );
 }
@@ -1399,7 +1400,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (41, 40),
+            (38, 37),
         ),
         (
             "own iterator",
@@ -1409,7 +1410,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (41, 40),
+            (38, 37),
         ),
         (
             "error conversion",

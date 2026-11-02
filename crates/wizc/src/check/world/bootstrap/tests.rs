@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::infer::TableStorage;
 use crate::check::types::Ty;
+use crate::check::types::materialize::Materializer;
 use crate::check::world::SignatureTypeCheck;
 use crate::check::world::materialize::{function, leaf, map, tuple, unary};
 use crate::compiler_control::budget::Budget;
@@ -391,15 +392,15 @@ fn builtin_selection_bills_row_and_comparison_separately() {
             kind: Builtin::EnvArgs,
         },
     ];
-    let exact = control(4, 0);
+    let exact = control(6, 160);
     assert_eq!(
-        id_of(&Controlled(&exact), &builtins, Builtin::EnvArgs).unwrap(),
-        BuiltinId(1)
+        ids_of_kind(&Controlled(&exact), &builtins, Builtin::EnvArgs).unwrap(),
+        [BuiltinId(1)]
     );
-    assert_usage(&exact, 4, 0);
-    let below = control(3, 0);
+    assert_usage(&exact, 6, 160);
+    let below = control(5, 160);
     assert!(matches!(
-        id_of(&Controlled(&below), &builtins, Builtin::EnvArgs),
+        ids_of_kind(&Controlled(&below), &builtins, Builtin::EnvArgs),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     let exact = control(13, 160);
@@ -415,7 +416,7 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
     let ordinary = World::new();
     let control = CompilerControl::new(CompilerProfile::default());
     let controlled = World::new_in(&control).unwrap();
-    assert_eq!(controlled.builtins.len(), 612);
+    assert_eq!(controlled.builtins.len(), 606);
     assert_eq!(controlled.range, StructId(0));
     assert_eq!(controlled.caps, StructId(1));
     assert_eq!(controlled.utf8_error, StructId(2));

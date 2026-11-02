@@ -208,6 +208,14 @@ impl<'input> Walk<'input> {
                 span,
                 materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
             ),
+            Some(ValueDef::Builtins(set)) => self.module_builtin_overload(
+                expr,
+                copy_text(checker.budget, &name.text)?,
+                materialize::sequence(checker.budget, set, |id| Ok(*id))?,
+                materialize::copy_args(checker.budget, args)?,
+                span,
+                materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+            ),
             Some(_) => {
                 checker.error(
                     "not-callable",

@@ -37,10 +37,10 @@ fn normalize_subsets(subsets: List<List<Int>>) -> List<List<Int>> {
 
 fn subsets_by_masks(numbers: List<Int>) -> List<List<Int>> {
     var distinct = Set<List<Int>>()
-    for mask in 0..1.shl(numbers.len()) {
+    for mask in 0..1 << numbers.len() {
         var subset = List<Int>()
         for index in 0..numbers.len() {
-            if mask.bit_and(1.shl(index)) != 0 {
+            if mask & (1 << index) != 0 {
                 subset.push(numbers[index])
             }
         }

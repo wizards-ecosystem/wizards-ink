@@ -7,7 +7,7 @@ fn letters(n: Int) -> List<String> {
 }
 
 fn through_closure<T>(xs: List<T>, i: Int) -> Int {
-    let window = fn(ys: List<T>) -> Int { ys.slice(i..(i + 1)).len() }
+    let window = fn(ys: List<T>) -> Int { ys[i..(i + 1)].len() }
     window(xs)
 }
 

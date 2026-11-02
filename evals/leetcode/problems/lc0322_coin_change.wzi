@@ -100,7 +100,7 @@ test "adversarial: greedy fails, unreachable amounts, oversized coins" {
 test "agrees with the breadth-first reference on random input" {
     for seed in 1..=40 {
         let draws = pseudo_random_values(5, seed, 40)
-        let coins = draws.slice(0..4).map(fn(x) { x + 1 })
+        let coins = draws[0..4].map(fn(x) { x + 1 })
         let amount = draws[4] * 12
         let expected = coin_change_by_levels(coins, amount)
         assert coin_change(coins, amount)

@@ -1,3 +1,5 @@
+import std.bytes
+
 fn filled(count: Int) -> Bytes {
     var out = Bytes()
     for n in 0..count {
@@ -14,5 +16,5 @@ fn main() uses io {
         sum += Int(window[15])
     }
     let tail = data[65532..65536]
-    print("{sum} {tail} {tail.read_uint32_be(0)}")
+    print("{sum} {tail} {bytes.read_uint32_be(tail, 0)}")
 }

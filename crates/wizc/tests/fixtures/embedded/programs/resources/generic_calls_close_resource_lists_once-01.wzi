@@ -11,7 +11,7 @@ fn relay<T>(xs: List<T>) -> List<T> {
 }
 
 fn window<T>(xs: List<T>) -> List<T> {
-    xs.slice(1..2)
+    xs[1..2]
 }
 
 fn main() uses io {

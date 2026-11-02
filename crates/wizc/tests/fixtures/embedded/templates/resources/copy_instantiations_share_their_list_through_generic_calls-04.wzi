@@ -8,7 +8,7 @@ struct Count {
 
 conform Bag<T> to ConvertsTo<Count> {
     fn convert(bag: Bag<T>) -> Count {
-        Count(n: bag.items.slice(0..1).len())
+        Count(n: bag.items[0..1].len())
     }
 }
 

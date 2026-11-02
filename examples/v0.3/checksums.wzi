@@ -1,5 +1,6 @@
 // Binary data with fixed-width integers: the CRC-32 and FNV-1a checksums a
 // container carries, and the LEB128 variable-length integers it encodes.
+import std.num
 
 struct Varint {
     value: Uint64
@@ -26,7 +27,7 @@ fn crc32(data: Bytes) -> Uint32 {
 fn fnv1a(data: Bytes) -> Uint32 {
     var hash: Uint32 = 0x811c_9dc5
     for byte in data {
-        hash = (hash ^ Uint32(byte)).wrapping_mul(0x0100_0193)
+        hash = num.wrapping_mul(hash ^ Uint32(byte), 0x0100_0193)
     }
     hash
 }

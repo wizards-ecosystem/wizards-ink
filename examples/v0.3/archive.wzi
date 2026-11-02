@@ -1,5 +1,6 @@
 // A small archive format, written and read back: a magic number, a version and an
 // entry count, then each entry as a length-prefixed UTF-8 name and payload.
+import std.bytes
 
 struct Entry {
     name: String
@@ -18,13 +19,13 @@ fn magic() -> Bytes {
 
 fn write_archive(entries: List<Entry>) -> Bytes {
     var out = magic()
-    out.push_uint16_le(1)
-    out.push_uint16_le(Uint16(entries.len()))
+    bytes.push_uint16_le(&out, 1)
+    bytes.push_uint16_le(&out, Uint16(entries.len()))
     for entry in entries {
         let name = entry.name.encode_utf8()
         out.push(Uint8(name.len()))
         out = out.concat(name)
-        out.push_uint32_le(Uint32(entry.payload.len()))
+        bytes.push_uint32_le(&out, Uint32(entry.payload.len()))
         out = out.concat(entry.payload)
     }
     out
@@ -39,7 +40,7 @@ fn take(data: Bytes, at: Int, count: Int) -> Result<Bytes, ArchiveError> {
 }
 
 fn length(data: Bytes, at: Int) -> Result<Int, ArchiveError> {
-    match data.read_uint32_le(at) {
+    match bytes.read_uint32_le(data, at) {
         Some(length) => Ok(Int(length))
         None => Err(Truncated(at: at))
     }
@@ -49,7 +50,7 @@ fn read_archive(data: Bytes) -> Result<List<Entry>, ArchiveError> {
     if data.len() < 8 || data[0..4] != magic() {
         return Err(BadMagic)
     }
-    let count = Int(data.read_uint16_le(6) ?? 0)
+    let count = Int(bytes.read_uint16_le(data, 6) ?? 0)
     var entries = List<Entry>()
     var at = 8
     for _ in 0..count {

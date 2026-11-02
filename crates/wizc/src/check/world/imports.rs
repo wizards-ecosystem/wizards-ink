@@ -329,7 +329,7 @@ impl World {
                     ))?;
                 } else {
                     report(format_args!(
-                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, json"
+                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, bytes, num, json"
                     ))?;
                 }
                 Ok(None)

@@ -61,7 +61,7 @@ fn trait_name_lookup_has_exact_key_admission_and_cancellation() {
         ("Eq", Some(Trait::Eq), 3),
         ("Ord", Some(Trait::Ord), 4),
         ("Hash", Some(Trait::Hash), 5),
-        ("Data", Some(Trait::Data), 5),
+        ("Data", None, 5),
         ("Transfer", Some(Trait::Transfer), 9),
         ("Copy", Some(Trait::Copy), 5),
         ("ord", None, 4),

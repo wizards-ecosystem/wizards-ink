@@ -67,10 +67,10 @@ test "single characters, parity, case and digit distinctions" {
 test "all binary strings through length eight agree with interval enumeration" {
     var checked = 0
     for length in 1..=8 {
-        for code in 0..1.shl(length) {
+        for code in 0..1 << length {
             var pieces = List<String>()
             for bit in 0..length {
-                pieces.push(if code.bit_and(1.shl(bit)) == 0 { "a" } else { "b" })
+                pieces.push(if code & (1 << bit) == 0 { "a" } else { "b" })
             }
             let text = pieces.join("")
             let answer = longest_palindrome(text)

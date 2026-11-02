@@ -20,12 +20,12 @@ fn lis_length(numbers: List<Int>) -> Int {
 
 fn lis_by_subsets(numbers: List<Int>) -> Int {
     var longest = 0
-    for selection in 0..1.shl(numbers.len()) {
+    for selection in 0..1 << numbers.len() {
         var length = 0
         var last = 0
         var valid = true
         for index in 0..numbers.len() {
-            if selection.bit_and(1.shl(index)) != 0 {
+            if selection & (1 << index) != 0 {
                 let value = numbers[index]
                 if length > 0 && last >= value {
                     valid = false
