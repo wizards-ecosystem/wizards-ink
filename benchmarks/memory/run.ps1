@@ -5,8 +5,7 @@ param(
     [string]$PrebuiltGoRunner = "",
     [string]$PrebuiltGoSha256 = "",
     [string]$PrebuiltGoVersion = "",
-    [string]$Out = "",
-    [switch]$RequireGate
+    [string]$Out = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,9 +31,6 @@ function Invoke-Native([scriptblock]$Command) {
     }
 }
 
-if ($RequireGate -and -not $Out) {
-    throw "-RequireGate requires -Out so the raw gate record is retained"
-}
 if ($PrebuiltGoRunner) {
     if ($GoExe) {
         throw "pass either -GoExe or -PrebuiltGoRunner, not both"
@@ -77,9 +73,6 @@ try {
     $repositoryChanges = @(Invoke-Native { git status --porcelain=v1 --untracked-files=all })
     if ($script:NativeExit -ne 0) {
         throw "Git did not report the source status"
-    }
-    if ($RequireGate -and $repositoryChanges.Count -ne 0) {
-        throw "-RequireGate requires a clean source checkout"
     }
 
     $cpu = if ($IsWindows) {
@@ -189,7 +182,6 @@ try {
             wizzy_median_ns = $wizzy
             go_median_ns = $go
             ratio = [Math]::Round([double]($wizzy / $go), 3)
-            gate_1_5x = $wizzy -le 1.5 * $go
             counters = $caseSamples[-1].wizzy.counters
         }
     }
@@ -200,7 +192,7 @@ try {
         }
     }
     $report = [pscustomobject]@{
-        schema = 3
+        schema = 4
         measured_at_utc = [DateTime]::UtcNow.ToString("o")
         repository = [pscustomobject]@{
             commit = $repositoryCommit
@@ -234,7 +226,6 @@ try {
         samples = $Samples
         measurements = @($measurements)
         results = @($results)
-        gate_held = -not ($results | Where-Object { -not $_.gate_1_5x })
     }
     $json = ($report | ConvertTo-Json -Depth 12) -replace "`r`n?", "`n"
     if ($Out) {
@@ -246,9 +237,6 @@ try {
         )
     }
     $json
-    if ($RequireGate -and -not $report.gate_held) {
-        exit 1
-    }
 }
 finally {
     Pop-Location

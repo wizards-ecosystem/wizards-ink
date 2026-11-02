@@ -3,23 +3,23 @@
 This directory measures compiler latency, query work, process resident memory and
 concurrent clients as projects grow, the evidence
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) asks for.
-The runner reports every published threshold miss; it does not declare a roadmap row
-held. A declaration makes that judgment from retained evidence: the owner's, or for M1
-the release delegate's under
+The runner compares each record with the published values and reports the differences; it does
+not declare a roadmap row held. A declaration made that judgment for G-028 from retained
+evidence: the owner's, or for M1 the release delegate's under
 [ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md).
 
 ## Thresholds
 
-Two tiers, decided by the owner on 2026-09-06. Tier A is G-028's own acceptance and opens
-the M1 surface batch; Tier B gates the Foundation Baseline and funds finer checker
-invalidation and the type interning ADR-0121 names. Every number is a bound on one sample
-on the reference machine of the retained record: the laptop runner since
+These numbers are reference values a record compares with. They open and close no door
+([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
+Two tiers, set by the owner on 2026-09-06. Tier A was G-028's acceptance and opened
+the M1 surface batch, and G-028's declaration at `80cf76c` stands as made under it; Tier B's
+measurement informs the Foundation Baseline and when finer checker
+invalidation and the type interning ADR-0121 names are worth funding. Every number is a value for one sample
+on the machine of the retained record: the laptop runner since
 [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
-the owner's desktop in the records before it. A threshold is met only by a retained
-gate record, kept outside the tree. A bound the laptop misses only because it is slower than that desktop
-is re-based by a measured host ratio in a superseding or amending record, never by estimate
-([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)).
-Tier A's cold-open bound is the one re-based so far: 7.41 s on the laptop
+the owner's desktop in the records before it. A result is stated only from a retained
+record, kept outside the tree. Tier A's cold-open value on the laptop is 7.41 s
 ([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
 
 | Tier | Size | Cold open | No-op edit | One-token edit | Hover | Completion | Rename | Cancellation |
@@ -27,8 +27,8 @@ Tier A's cold-open bound is the one re-based so far: 7.41 s on the laptop
 | A | 100K lines | under 5 s; under 7.41 s on the laptop | under 10 ms | under 1 s | under 10 ms | under 5 s | under 5 s | answered under 5 ms |
 | B | 1M lines | under 60 s | under 10 ms | under 1 s | under 10 ms | under 2 s | under 5 s | answered under 5 ms |
 
-Tier B also requires peak resident memory and a concurrent-client measurement to be
-retained; no bound is published for either until a first record exists.
+A Tier B record also retains peak resident memory and a concurrent-client measurement; no
+reference value is published for either.
 
 ## What runs
 
@@ -183,14 +183,14 @@ example run without `--input-checkpoint` supplies no before-measurement input bi
 ## Qualification limits
 
 The runner does not establish a quiet host. Bounded smoke runs while other work compiles
-validate the measurement path; their timings do not establish a regression or a Tier A
-pass. The coordinator retains separate pre-change and final integrated release
+validate the measurement path; their timings do not establish a regression or a comparison
+with Tier A. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do
 not establish a general latency distribution. The
 [current compiler matrix](RESULTS.md#2026-10-10-current-compiler-matrix)
-meets Tier A on the desktop and retains the wider workload, repeat, client and memory observations;
-the laptop reference machine meets Tier A at `80cf76c` ([candidate record](RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-Its current Tier B record remains due; the 2026-10-09 matrix at the evidence tag retains the preceding
-edit, completion and rename misses. Semantic reuse counts and
+is inside Tier A's values on the desktop and retains the wider workload, repeat, client and memory observations;
+the laptop reference machine is inside them at `80cf76c` ([candidate record](RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
+A current 1M-line record has yet to be reported; the 2026-10-09 matrix at the evidence tag retains the preceding
+edit, completion and rename results above Tier B's values. Semantic reuse counts and
 opaque identities come from the integrated checker API; the compiler's independent
 semantic and rollback controls are separate evidence from this latency harness.

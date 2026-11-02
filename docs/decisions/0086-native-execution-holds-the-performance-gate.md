@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (defines the ownership-explicit WIR-M the native tier consumes)
+- Superseded in part by: [ADR-0176](0176-performance-numbers-are-information-not-doors.md) (the 1.5× threshold and the churn harness as the performance gate)
 - Date: 2026-08-28
 - Amends: [ADR-0010](0010-memory-optimized-rc.md)
 

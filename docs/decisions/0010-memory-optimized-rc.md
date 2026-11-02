@@ -3,7 +3,8 @@
 - Status: accepted (amended by ADR-0018, ADR-0032, and ADR-0086)
 - Amended by: [ADR-0018](0018-research-pass-refinements.md),
   [ADR-0032](0032-shared-acyclic.md) (Shared/cycle policy),
-  [ADR-0086](0086-native-execution-holds-the-performance-gate.md) (measured gate path)
+  [ADR-0086](0086-native-execution-holds-the-performance-gate.md) (measured gate path),
+  [ADR-0176](0176-performance-numbers-are-information-not-doors.md) (the revisit clause reads a comparison, not a gate)
 - Extended by: [ADR-0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md)
   (an immortal node's count is never written, so host threads may share it read-only)
 - Date: 2026-08-23

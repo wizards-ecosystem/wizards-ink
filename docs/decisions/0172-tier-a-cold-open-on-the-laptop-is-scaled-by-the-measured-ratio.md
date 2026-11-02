@@ -1,6 +1,7 @@
 # ADR-0172: Tier A's cold open on the laptop is scaled by the measured ratio
 
 - Status: accepted
+- Amended by: [ADR-0176](0176-performance-numbers-are-information-not-doors.md) (7.41 s stops being a door and stays the bound G-028 met)
 - Date: 2026-10-29
 - Amends: [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds) and
   [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)'s

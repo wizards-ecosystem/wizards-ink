@@ -6,7 +6,8 @@
   (a scope's exit in its frame's cleanup order; the owner's wait moves to the frame that
   opened the scope; a child that still cannot run when its owner finishes unwinding passes
   to the scope above), [ADR-0171](0171-quiet-host-measurements-run-on-the-laptop-runner.md)
-  (where the memory gate is measured)
+  (where the memory gate is measured), [ADR-0176](0176-performance-numbers-are-information-not-doors.md)
+  (the revisit clause reads a measurement, not a bound)
 - Amends: [ADR-0083](0083-one-runtime-driver.md) in what a scope does at exit,
   [ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md) in who owns a task
   result that no join took, and [ADR-0088](0088-deterministic-scopes-count-owners-by-task.md)

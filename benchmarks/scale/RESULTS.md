@@ -4,14 +4,16 @@ Every number here is one sample from one machine, read from the retained records
 identified with its table. An external record is identified by its path and SHA-256. Raw
 records and every earlier run are at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md).
 The method and the two published tiers are in [README.md](README.md#thresholds).
-The current record, measured at `80cf76c` on the laptop reference machine, meets Tier A. The
-October 10 record meets Tier A on the desktop. The laptop runner has been the reference
+These numbers are information, and the bounds named below opened and closed doors only until
+[ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md) retired them; the sections keep the words of their day.
+The current record, measured at `80cf76c` on the laptop reference machine, is inside Tier A's values. The
+October 10 record is inside them on the desktop. The laptop runner has been the reference
 machine since
 [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
-and on it Tier A's cold-open bound is 7.41 s
+and on it Tier A's cold-open value is 7.41 s
 ([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
-A complete current Tier B record still awaits an uncontended host; the October 9 record at
-the tag retains its edit, completion and rename misses. No measurement declares
+A complete current 1M-line record still awaits an uncontended host; the October 9 record at
+the tag retains its edit, completion and rename results above Tier B's values. No measurement declares
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
 held; a declaration does, and the release delegate
 [ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
@@ -72,8 +74,7 @@ p50 within twice the `expectedType` p50.
 
 This establishes Tier A's seven bounds at regular 100K lines and G-031's pairing at regular 10K,
 regular 100K and the compiler rehearsal, on one
-machine, from one sample each. It does not establish Tier B at 1M lines, which gates the
-Foundation Baseline, any other machine, or run-to-run variance. The earlier development
+machine, from one sample each. It does not establish a result at 1M lines, any other machine, or run-to-run variance. The earlier development
 pairings (`6fd674af`, `92df1e52`, `1836dc59`, `b378ffef`) are not evidence at this
 revision.
 

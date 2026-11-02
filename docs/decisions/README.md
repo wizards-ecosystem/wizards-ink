@@ -97,7 +97,7 @@ decision instead.
 | [0083](0083-one-runtime-driver.md) | One production/simulation driver; deterministic scopes and process exit are explicit |
 | [0084](0084-information-flow-is-not-authority.md) | Per-value information flow is separate from authority; exact flows replace heuristics |
 | [0085](0085-the-core-gate-is-an-executable-relation.md) | The Core gate requires complete executable rules and rule-to-fixture traceability |
-| [0086](0086-native-execution-holds-the-performance-gate.md) | Native execution holds the performance gate; optimized RC remains the memory model |
+| [0086](0086-native-execution-holds-the-performance-gate.md) | Native execution holds the performance gate; optimized RC remains the memory model; the numeric bound superseded by ADR-0176 |
 | [0087](0087-public-opaque-types-carry-the-copy-contract.md) | A public ordinary opaque type's hidden representation must be structurally `Copy` |
 | [0088](0088-deterministic-scopes-count-owners-by-task.md) | Deterministic-scope owners are counted by task, not by site |
 | [0089](0089-characters-convert-to-code-points.md) | A character and its code point convert |
@@ -186,6 +186,7 @@ decision instead.
 | [0172](0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md) | On the laptop runner, Tier A's cold-open bound is 7.41 s, the published 5 s scaled by the measured ratio of the two hosts' cold open of `0476ae39`; every other bound stays as published |
 | [0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) | The merge tier runs what a candidate's changed paths need: the full suite for source, the documentation tests and the site workflow's checks for documentation and the site, the script tests for scripts; an unclassified path runs the full suite |
 | [0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md) | Evidence lives outside the tree; a declaration is one page in `docs/declarations/` plus an annotated tag that reaches its evidence |
+| [0176](0176-performance-numbers-are-information-not-doors.md) | A performance number is information: measured and reported as a comparison on a named machine, it opens and closes no door, and a declared row keeps its history |
 
 ## Researched and not taken
 

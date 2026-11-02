@@ -59,7 +59,7 @@ const exactRoutes = [
   [
     "benchmarks/memory/RESULTS.md",
     "design/evidence/memory-results",
-    "Memory gate results",
+    "Memory results",
   ],
   ["benchmarks/scale/README.md", "design/evidence/scale", "Scale evidence"],
   [

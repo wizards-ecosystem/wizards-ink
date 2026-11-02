@@ -5,11 +5,12 @@ can: there is no tracing collector, no cycle collector, and no lifetime syntax.
 
 The same count answers whether a value is uniquely held, which is what lets a
 copy-on-write value be updated in place. This page records the decision, the research
-behind it, the engine as designed, what is built today, and the native benchmark gate.
+behind it, the engine as designed, what is built today, and the native benchmark comparison.
 
 Decision: [ADR-0010](../decisions/0010-memory-optimized-rc.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md),
-[ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and
+[ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md),
+[ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md), and
 [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)
 after the [memory research](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/memory.md). The design includes later multicore
 and shared-state work; [STATUS.md](../../STATUS.md) owns the implementation boundary.
@@ -259,15 +260,18 @@ so its worst-case auxiliary space remains O(n). MT promotion, cross-OS-thread de
 free, `Shared<T>`, and executable Wasm validation stay at their stated later boundaries;
 the current production scheduler deliberately uses one OS thread.
 
-Correct counting did not by itself meet the performance gate. The first seven-workload VM
-comparison missed every 1.5× row by 26× to 790× even where counters showed zero hot-loop
-allocation or near-total reuse. ADR-0086 consequently assigned the gate to general native
-execution. The five-sample schema-3 Cranelift comparison retained on 2026-09-02 held all
-seven rows on one Windows machine, with matching checksums, exact counters, mechanically
+Correct counting did not by itself make the engine competitive. The first seven-workload VM
+comparison was 26× to 790× Go even where counters showed zero hot-loop
+allocation or near-total reuse, against a 1.5× bound the project then held. ADR-0086 consequently
+moved the comparison to general native
+execution. The five-sample schema-3 Cranelift comparison retained on 2026-09-02 put all
+seven rows within that bound on one Windows machine, with matching checksums, exact counters, mechanically
 verified native loop/recursion coverage, clean source revision, toolchain and artifact
-identities, and every raw measurement. At `80cf76c` on the laptop reference machine the gate
-is not held: `cow_unique` and `green_fanout` exceed 1.5 times Go in both samples
-([STATUS.md](../../STATUS.md#performance-evidence)).
+identities, and every raw measurement. At `80cf76c` on the laptop reference machine
+`cow_unique` and `green_fanout` are above 1.5 times Go in both samples
+([STATUS.md](../../STATUS.md#performance-evidence)). ADR-0176 retired the bound: these numbers
+are information, and the package boundary waits on the differential, native coverage and matching
+checksums, not on a ratio.
 
 Recursive aggregate storage belongs to one native state at a time: a
 continuation suspended by a scheduler yield stays resident in its state, arena included,
@@ -285,7 +289,7 @@ no call, no object, no started task, and a tree arena no aggregate shares and th
 no buffer. This representation reuse is outside guest heap accounting and is governed by
 ADR-0107.
 [The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
-including rows outside the threshold, and the rerun requirements.
+including the slowest rows, and the rerun requirements.
 
 ## Cost model
 
@@ -338,12 +342,14 @@ allocations, frees, count operations, copy-on-write clones, reuse, deferred drop
 promotion; promotion stays zero because only `Shared<T>` and actor state promote
 and neither has shipped. The `large-send` warning names a send of a bound collection or
 `Bytes` the sender reads again, which may copy. These are `implemented` and `tested`; costs measured
-by the [benchmark gate](#benchmark-gate-must-pass-before-the-package-boundary) are its
+by the [benchmark comparison](#benchmark-comparison) are its
 retained runs, not guarantees.
 
-## Benchmark gate (must pass before the package boundary)
+## Benchmark comparison
 
-This is the gate as designed: compare against Go, Nim (ARC and ORC), and Swift. Seven
+This is the comparison as designed: compare against Go, Nim (ARC and ORC), and Swift, and report
+each result on a named machine; no ratio is a pass mark
+([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)). Seven
 committed workloads run today, against Go only. They run items 1 and 2, part of item 3 (100k
 tasks with no promotion, so no 1M run and no crossover against atomic promotion) and a smaller
 item 6 (a one-million-node drop, not ten million), with same-frame reuse and mixed list/map
@@ -351,8 +357,8 @@ churn ([benchmark README](../../benchmarks/memory/README.md)). Nim, Swift, items
 the rest of items 3 and 6 remain separate work, and item 4 and item 7 cannot run until
 `Shared<T>` and a Wasm build exist.
 
-1. **Alloc churn** (binary-trees + list/map workloads): is naive RC + reuse within ~1.5x
-   of Go's bump allocator?
+1. **Alloc churn** (binary-trees + list/map workloads): how does naive RC + reuse compare
+   with Go's bump allocator?
 2. **COW mutation loop**: repeated `xs[i] = v` on unique vs shared lists, which validates
    refcount-uniqueness makes value semantics cheap.
 3. **Green-task fan-out**: 100k to 1M green tasks passing messages, deep-copy vs
@@ -372,7 +378,8 @@ Wasm build) lives in [research/memory.md](https://github.com/wizards-ecosystem/w
 
 ## Revisit if
 
-Revisit the selected memory model only under ADR-0086's condition: general native lowering
-still misses the gate after profiles show dispatch and representation overhead are no
+Revisit the selected memory model only under ADR-0086's condition as ADR-0176 restates it: the
+owner reads a comparison under general native lowering as too costly after profiles show
+dispatch and representation overhead are no
 longer dominant, and allocation or reclamation is measured as the dominant cost.
 Recorded as a superseding ADR only with those numbers in hand.

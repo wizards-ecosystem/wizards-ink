@@ -94,11 +94,12 @@ predictability result is claimed until it holds.
   ([owner observation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations));
   those ordinary observations do not refresh historical soak qualification. The
   [2026-10-10 compiler matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-  meets Tier A on the regular 100K workload at `0476ae39` on the owner's desktop, and the
+  measured inside Tier A's values on the regular 100K workload at `0476ae39` on the owner's desktop, and the
   laptop, the reference machine since
   [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
-  meets it at `80cf76c` under [ADR-0172](docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)'s 7.41 s cold-open bound ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine));
-  Tier B remains due for the Foundation Baseline ([program map](ROADMAP.md#program-map)).
+  measured inside them at `80cf76c` with [ADR-0172](docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)'s 7.41 s cold open ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
+  These values are information since [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md),
+  and a current measurement at 1M lines has yet to be reported.
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -150,7 +151,7 @@ predictability result is claimed until it holds.
   on the laptop runner, and the laptop's scale matrix qualifies inference reuse within every
   Tier A bound at the same revision ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). G-024 is
   held on that evidence ([declaration](docs/declarations/m1.md));
-  Tier B qualification remains due for its separate Foundation bounds.
+  a current 1M-line measurement has yet to be reported.
 
 - **Guest-call budget.** G-027 implements validated default and explicit profiles, per-task
   admission, typed host failures, CLI controls, profile-bound replay and native continuations.
@@ -247,14 +248,17 @@ ergonomic forms, are implemented and listed above.
 
 ## Performance evidence
 
-At `80cf76c` the memory gate was measured twice on the laptop reference machine
+These numbers are information, not a gate
+([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)). At `80cf76c`
+the seven native workloads were compared with paired Go programs twice on the laptop reference machine
 [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names
-(Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time,
-and it is not held there: `cow_unique` and `green_fanout` exceed 1.5 times Go in both
-samples ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-No M1 row or stage takes the gate as acceptance. The owner's desktop (Intel Core i7-13700KF) missed
-the gate on four rows at `b3a2f79` (`alloc_churn`, `cow_unique`, `green_fanout` and `frame_reuse`) and
-held all seven workloads at `bd730d6`, in a record whose `green_fanout` was flattered by a CPU pin:
+(Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time.
+Ratios run from 0.252 to 2.493 times Go, and `cow_unique` and `green_fanout` are the rows above
+1.5 times Go in both samples ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
+1.5 was the project's bound until ADR-0176 retired it, and no M1 row or stage took it as acceptance.
+The owner's desktop (Intel Core i7-13700KF) had four rows above it at `b3a2f79`
+(`alloc_churn`, `cow_unique`, `green_fanout` and `frame_reuse`) and
+none at `bd730d6`, in a record whose `green_fanout` was flattered by a CPU pin:
 unpinned, it measures 1.023 there, not 0.757. That is not a general claim that Wizzy is faster than
 Go, and it says nothing about variance across machines. Every retained run is at the
 [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).

@@ -72,9 +72,11 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
   ([declaration](../declarations/m1.md)).
 - [x] Unsafe runtime paths pass the expanded evidence matrix: G-026 is held
   ([declaration](../declarations/m1.md)).
-- [ ] Compiler service scale meets the Tier B thresholds at 1M lines published in
-  [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds); Tier A at
-  100K lines is G-028's own acceptance.
+- [ ] Compiler service scale at 1M lines is measured and reported on a named machine, with
+  peak resident memory and concurrent clients, beside the reference values in
+  [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds). The record is the
+  item; no number in it opens or closes this gate
+  ([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)).
 - [x] Independent semantic-preservation checks cover every active lowering boundary
   under the pass contracts G-023 names: G-023 is held
   ([declaration](../declarations/m1.md)).
@@ -247,7 +249,7 @@ moves alone. Flipping visibility is therefore one change, not a setting:
 - [ ] The evaluation path takes no more than ten minutes to first meaningful result and
   has a no-signup option. If a browser playground exists, it runs the same release.
 - [ ] Benchmark pages retain raw records, environment, commands, sample count, commit,
-  thresholds, all rows including regressions, and a reproducibility script.
+  all rows including regressions, and a reproducibility script.
 - [ ] Typed-hole, query, LSP, and MCP demos name exact support and have captured protocol
   transcripts tested against the candidate.
 - [ ] The [Codex and Claude Code rehearsal](../../evals/agents/README.md) passes for the

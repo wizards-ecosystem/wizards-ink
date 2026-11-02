@@ -1,6 +1,7 @@
 # ADR-0125: Wizzy is frontier-first, human-first, and evidence-bound
 
 - Status: accepted
+- Amended by: [ADR-0176](0176-performance-numbers-are-information-not-doors.md) (the benchmark gate is a measurement, not a door)
 - Date: 2026-09-04
 - Supersedes: [ADR-0023](0023-theory-first.md) decision 1 (the success-criteria hierarchy
   and "adoption is welcome, never steering") and the market-share framing in its Problem

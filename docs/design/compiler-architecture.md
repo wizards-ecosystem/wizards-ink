@@ -320,10 +320,10 @@ are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
 the [spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md). The
 [current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-meets Tier A on the desktop, and the laptop reference machine meets it at `80cf76c` ([candidate record](../../benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)); current Tier B qualification remains due.
+is inside Tier A's values on the desktop, and the laptop reference machine is inside them at `80cf76c` ([candidate record](../../benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)); a current 1M-line measurement has yet to be reported. These values are information ([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)).
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
-the finer invalidation, at the tiers
+the finer invalidation, read against the values
 [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds) publishes.
 The row requires semantic decomposition with these boundaries:
 

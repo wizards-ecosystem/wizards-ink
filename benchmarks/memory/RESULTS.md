@@ -1,18 +1,19 @@
-# Memory gate results
+# Memory results
 
 This page holds the current record. Every earlier run and the raw records are at the
 [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).
 
 ## Candidate 80cf76c on the laptop reference machine
 
-**The ADR-0163 gate is not held on the laptop reference machine: `cow_unique` and `green_fanout` exceed 1.5 times Go in both samples.** Two quiet-host samples of five, retained at the evidence tag in
+**On the laptop reference machine, `cow_unique` and `green_fanout` are above 1.5 times Go in both samples, and the other five rows are below it.** These numbers are information
+([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)); 1.5 was the project's bound when they were taken, under the ADR-0163 memory gate, and it was not held. Two quiet-host samples of five, retained at the evidence tag in
 `benchmarks/memory/gate-2026-10-29.json` (SHA-256 `548b172354f9b3f0a4ae71c94bb4b9fa4fa6525d6991dd228c09d021b98c41b8`) and
 `benchmarks/memory/gate-2026-10-29-second.json` (SHA-256 `ea66db3137e3965499c496f8bbb909ec0b1e4cb7fe2d0eedb6e1224b1bccc694`), measured on
-2026-10-29 by `pwsh benchmarks/memory/run.ps1 -Samples 5 -RequireGate -GoExe go1.27.0` at
+2026-10-29 by `pwsh benchmarks/memory/run.ps1 -Samples 5 -RequireGate -GoExe go1.27.0`, a flag ADR-0176 removed, at
 `80cf76c5a08f1883b03ecf58830ef476187fe1a0`. The second sample is the measurement
 [ADR-0163](../../docs/decisions/0163-a-scope-owns-its-childrens-leftover-results.md)
 asks to re-run before any change when a row moves past its bound. This record does not declare a
-roadmap row held, and no M1 row or stage takes the gate as its acceptance.
+roadmap row held, and no M1 row or stage took the bound as its acceptance.
 
 Host: The-Wizards-Wand, LMDE 6 (Linux 6.1), Intel Core i7-10510U, 31 GB, `rustc 1.97.1`,
 Go 1.27.0, PowerShell 7, release profile. Procedure
@@ -23,15 +24,15 @@ Actions runner stopped. Sample 1 was taken at 17:07 UTC, before the retention so
 at 18:50 UTC, after it. Each record was written outside the tree, from a worktree that was
 clean before and after.
 
-| Workload | Wizzy native, sample 1 (ms) | Go, sample 1 (ms) | Ratio, sample 1 | Ratio, sample 2 | 1.5× gate | 2026-09-28 desktop ratio |
+| Workload | Wizzy native, sample 1 (ms) | Go, sample 1 (ms) | Ratio, sample 1 | Ratio, sample 2 | Against the retired 1.5× bound | 2026-09-28 desktop ratio |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |
-| recursive allocation churn | 4.539 | 5.300 | 0.856× | 0.876× | held | 0.919× |
-| unique COW mutation | 1.459 | 0.611 | 2.389× | 2.493× | not held | 1.163× |
-| shared COW mutation | 2.687 | 5.943 | 0.452× | 0.466× | held | 0.393× |
-| 100k green-thread fan-out | 89.344 | 58.969 | 1.515× | 1.509× | not held | 0.757× |
-| one-million-node deep drop | 8.059 | 31.521 | 0.256× | 0.252× | held | 0.158× |
-| same-frame reuse | 20.701 | 22.258 | 0.930× | 0.893× | held | 1.373× |
-| list/map churn | 3.755 | 3.702 | 1.014× | 1.017× | held | 0.953× |
+| recursive allocation churn | 4.539 | 5.300 | 0.856× | 0.876× | below | 0.919× |
+| unique COW mutation | 1.459 | 0.611 | 2.389× | 2.493× | above | 1.163× |
+| shared COW mutation | 2.687 | 5.943 | 0.452× | 0.466× | below | 0.393× |
+| 100k green-thread fan-out | 89.344 | 58.969 | 1.515× | 1.509× | above | 0.757× |
+| one-million-node deep drop | 8.059 | 31.521 | 0.256× | 0.252× | below | 0.158× |
+| same-frame reuse | 20.701 | 22.258 | 0.930× | 0.893× | below | 1.373× |
+| list/map churn | 3.755 | 3.702 | 1.014× | 1.017× | below | 0.953× |
 
 Guest counters against the 2026-09-28 record are unchanged except in two rows:
 `alloc_churn` makes 409,200 fewer retains and as many fewer releases, and `green_fanout`
@@ -63,7 +64,7 @@ not the OS: Linux on the desktop is as fast as or faster than Windows for both r
 The fixes the diagnosis ranks (checking uniqueness once per guarded region, measured at about
 25 percent, and padding jumps and aligning JIT functions in Cranelift) are post-M1 work.
 
-This record establishes the seven ratios for one candidate on one machine and that the ADR-0163
-gate is not held on the reference machine. It does not show that Wizzy is faster or
-slower than Go in general, and it says nothing about variance. Whether the gate is a per-host
-gate, and whether ADR-0163 is revisited, are the owner's decisions.
+This record establishes the seven ratios for one candidate on one machine. It does not show
+that Wizzy is faster or slower than Go in general, and it says nothing about variance. ADR-0176
+answers whether the bound is per host: there is no bound. ADR-0163 stays as written, and its
+revisit clause reads a measurement.

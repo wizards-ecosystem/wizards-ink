@@ -1,6 +1,8 @@
-# Memory-engine benchmark gate
+# Memory-engine benchmarks
 
-This corpus measures the Cranelift tier after parsing, checking, and WIR-M compilation.
+This corpus compares the Cranelift tier, after parsing, checking, and WIR-M compilation, with
+paired Go programs on a named machine. The results are information, and no ratio is a pass mark
+([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
 Operations not yet lowered natively cross the generic VM boundary described by ADR-0086;
 the package gate also requires every committed workload's hot path to be natively
 lowered. The Wizzy runner verifies that requirement over reachable control-flow and
@@ -27,7 +29,7 @@ portable compiler directly:
 ```powershell
 ./benchmarks/memory/run.ps1 -Samples 3
 ./benchmarks/memory/run.ps1 -GoExe C:/toolchains/go/bin/go.exe -Out result.json
-./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out result.json
+./benchmarks/memory/run.ps1 -Samples 5 -Out result.json
 ```
 
 When a Go compiler is unavailable, an existing reference executable may be used only when
@@ -39,15 +41,15 @@ its identity and toolchain are explicit:
     -PrebuiltGoVersion "go version go1.26.4 windows/amd64" -Out result.json
 ```
 
-The script verifies the supplied SHA-256 before execution. Schema-3 output, which is what
-the runner emits, retains every raw runner response, the computed medians, toolchain
+The script verifies the supplied SHA-256 before execution. Schema-4 output, which is what
+the runner emits, retains every raw runner response, the computed medians and ratios, toolchain
 versions, executable hashes, and the hashes of `reference.go`, this script, and every
-workload. It adds what schema 2 lacked: the commit and tree the measurement was taken
-from, and whether that source was clean. The schema was bumped for that binding,
-because a number nobody can trace to reachable source is not evidence. Counter sets
+workload, with the commit and tree the measurement was taken
+from and whether that source was clean, because a number nobody can trace to reachable source
+is not evidence. Schema 4 removes schema 3's `gate_1_5x` and `gate_held`. Counter sets
 may grow within a schema; a removed or renamed field bumps it.
-`-RequireGate` requires `-Out` and exits nonzero unless every measured case is at most
-1.5× its Go reference. Preserve that JSON outside the tree with any gate claim; a failed gate is a result
+The script exits zero at any ratio and nonzero when a pair disagrees or a run fails. Preserve the
+JSON outside the tree with any claim from it; a slow row is a result
 rather than something to normalize away. [RESULTS.md](RESULTS.md) records the current run
 and states what it does and does not establish.
 
