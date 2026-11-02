@@ -125,6 +125,10 @@ const excludedExact = new Map([
   ["CLAUDE.md", "tool-specific contributor instructions"],
   ["docs/lanes.md", "contributor work assignment, not reader documentation"],
   [
+    "docs/launch/site-operations.md",
+    "maintainer launch operations remain reachable in the repository, not site navigation",
+  ],
+  [
     "ecosystem_todo.md",
     "git-excluded local working note shared across ecosystem checkouts",
   ],
@@ -175,21 +179,6 @@ const auditSkippedPrefixes = [
   "site/src/content/docs/canonical/",
   "site/src/generated/",
 ];
-
-for (const name of [
-  "adoption.md",
-  "earned-media.md",
-  "news-beats.md",
-  "outlets.md",
-  "press-kit.md",
-  "site-operations.md",
-  "social.md",
-]) {
-  excludedExact.set(
-    `docs/launch/${name}`,
-    "maintainer launch operations remain reachable in the repository, not site navigation",
-  );
-}
 
 const basePathSegment = /^[A-Za-z0-9._~-]+$/;
 

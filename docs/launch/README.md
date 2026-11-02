@@ -1,9 +1,11 @@
 # Wizzy launch strategy
 
-This directory is the execution playbook for earning technically credible attention
-when Wizzy is ready to become public. It is not a launch announcement. It does not
-authorize publishing the repository, contacting anyone, or claiming roadmap work as
-complete.
+This directory holds the rules for earning technically credible attention when Wizzy is
+ready to become public: positioning, claims, readiness and site operations. It is not a
+launch announcement. It does not authorize publishing the repository, contacting anyone,
+or claiming roadmap work as complete. The six execution playbooks (adoption, earned media,
+news beats, outlets, press kit and social) are plans, not claims, and the maintainer keeps
+them in the project's private record; a name below without a link refers to one of them.
 
 Status-sensitive statements here were checked against the private repository on
 2026-11-01. [STATUS.md](../../STATUS.md) owns implementation state and
@@ -52,19 +54,7 @@ plans; they authorize no publication or outreach.
   synchronization rule.
 - [Website operations](site-operations.md) records the staged Cloudflare/GitHub state and
   owns launch completion, rollback, and exact cleanup procedures.
-- Earned media defines the campaign, HN plan, press conduct,
-  comparable-launch lessons, GitHub preparation, and evaluation sequence.
-- Outlets and communities ranks destinations and records current routes,
-  restrictions, sources, and verification dates.
-- Social strategy assigns channels, cadence, formats, effort, and timing
-  to one maintainer.
-- News beats preserves five distinct reasons to return to the story.
 - [Claims matrix](claims.md) maps possible language to evidence, caveats, and surfaces.
-- Press-kit specification lists the exact verification package to
-  assemble at a candidate SHA.
-- Adoption system owns the machinery between beats: the onboarding
-  funnel, release cadence and owned audience, community architecture, contributor
-  ladder, ecosystem seeding, funding, and agent-facing enablement.
 
 ## Ownership and refresh rule
 
