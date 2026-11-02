@@ -14,10 +14,7 @@ export const agentDocSections = [
   { title: "Optional", prefix: "design" },
 ] as const;
 
-const summarizedPrefixes = [
-  "design/decisions",
-  "design/formal",
-];
+const summarizedPrefixes = ["design/decisions", "design/formal"];
 const withheldPrefixes = ["project/launch"];
 
 function underPrefix(id: string, prefix: string): boolean {
