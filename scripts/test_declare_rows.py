@@ -18,7 +18,7 @@ A row is `held` or `open`.
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| G-001 | held | The first repair | none | none yet | met ([declaration](docs/research/milestone-declarations-2026-09-06.md)) |
+| G-001 | held | The first repair | none | none yet | Held at `aaaaaaa` ([declaration](docs/declarations/m0.md)) |
 | G-002 | open | A ready row | G-001 | none yet | Passes [the check](docs/decisions/0001-x.md) and [stage one](#stages) |
 | G-003 | open | A row behind it | G-002 | none yet | A condensed test |
 | G-004 | open | A row started on its design | G-001, G-002 (hold) | none yet | A condensed test |
@@ -28,13 +28,6 @@ A row is `held` or `open`.
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | G-005 | open | A later row | G-001 | none yet | A later test |
-"""
-
-INDEX = """# Research
-
-| Record | Kind | Subject | Disposition |
-| --- | --- | --- | --- |
-| [milestone-declarations-2026-09-06.md](milestone-declarations-2026-09-06.md) | declaration | The first | G-001 is held |
 """
 
 DAY = "2026-10-04"
@@ -51,13 +44,14 @@ class DeclareTests(unittest.TestCase):
         self.temp = TemporaryDirectory()
         base = Path(self.temp.name)
         self.root = base / "repo"
-        (self.root / "docs" / "research").mkdir(parents=True)
+        (self.root / "docs" / "declarations").mkdir(parents=True)
         (self.root / "ROADMAP.md").write_bytes(ROADMAP.encode())
-        (self.root / "docs" / "research" / "README.md").write_bytes(INDEX.encode())
+        (self.root / "docs" / "declarations" / "m0.md").write_bytes(b"# M0 declaration\n")
         git(self.root, "init", "-q")
         git(self.root, "add", "-A")
         git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
         self.head = git(self.root, "rev-parse", "HEAD")
+        self.bundle = base / "bundle"
         self.evidence = base / "evidence"
         self.make_evidence(self.head, "pass")
 
@@ -84,16 +78,18 @@ class DeclareTests(unittest.TestCase):
             (directory / report / "execution.json").write_bytes(b"changed\n")
 
     def draft(self, *rows):
-        return declare_rows.draft(self.root, list(rows), "HEAD", [self.evidence], DAY)
+        return declare_rows.draft(self.root, list(rows), "HEAD", [self.evidence], DAY, "m1", self.bundle)
 
-    def research(self):
-        return sorted(path.name for path in (self.root / "docs" / "research").iterdir())
+    def pages(self):
+        pages = self.root / "docs" / "declarations"
+        return sorted(path.name for path in pages.iterdir())
 
     def assert_refused_without_writing(self, *rows):
-        before = self.research()
+        before = self.pages()
         with self.assertRaises(declare_rows.DeclareError):
             self.draft(*rows)
-        self.assertEqual(self.research(), before)
+        self.assertEqual(self.pages(), before)
+        self.assertFalse(self.bundle.exists())
 
     def fill(self, record):
         text = record.read_text(encoding="utf-8").replace("FILL", "stated")
@@ -106,10 +102,27 @@ class DeclareTests(unittest.TestCase):
         self.assertIn("](../../docs/decisions/0001-x.md)", text)
         self.assertIn("](../../ROADMAP.md#stages)", text)
         self.assertIn("FILL", text)
-        artifacts = self.root / "docs" / "research" / "artifacts" / f"nightly-fuzz-{self.head[:7]}"
+        artifacts = self.bundle / f"nightly-fuzz-{self.head[:7]}"
         self.assertTrue((artifacts / "fuzz" / "execution.json").is_file())
         self.assertTrue((artifacts / "manifest.json").is_file())
         self.assertFalse((artifacts / "logs").exists())
+        digest = hashlib.sha256((artifacts / "manifest.json").read_bytes()).hexdigest()
+        self.assertIn(f"`{artifacts.name}/manifest.json` SHA-256 `{digest}`", text)
+        self.assertEqual(self.pages(), ["m0.md", "m1.md"])
+
+    def test_a_bundle_inside_the_tree_is_refused(self):
+        with self.assertRaises(declare_rows.DeclareError) as refused:
+            declare_rows.draft(
+                self.root, ["G-002"], "HEAD", [self.evidence], DAY, "m1", self.root / "docs" / "evidence"
+            )
+        self.assertIn("inside the tree", str(refused.exception))
+        self.assertEqual(self.pages(), ["m0.md"])
+        self.assertFalse((self.root / "docs" / "evidence").exists())
+
+    def test_a_page_name_carries_no_date(self):
+        with self.assertRaises(declare_rows.DeclareError):
+            declare_rows.draft(self.root, ["G-002"], "HEAD", [self.evidence], DAY, DAY, self.bundle)
+        self.assertEqual(self.pages(), ["m0.md"])
 
     def test_nightly_runs_of_one_revision_are_retained_under_their_job_sets(self):
         five = ("compiler-memory", "asan", "soak", "coverage", "fuzz")
@@ -117,24 +130,24 @@ class DeclareTests(unittest.TestCase):
         miri = self.evidence.parent / "miri"
         self.make_evidence(self.head, "pass", jobs=five, directory=nightly)
         self.make_evidence(self.head, "pass", jobs=("miri",), directory=miri)
-        record = declare_rows.draft(self.root, ["G-002"], "HEAD", [nightly, miri], DAY)
+        record = declare_rows.draft(self.root, ["G-002"], "HEAD", [nightly, miri], DAY, "m1", self.bundle)
         text = record.read_text(encoding="utf-8")
         short = self.head[:7]
         for name, report in (
             (f"nightly-{'+'.join(five)}-{short}", "fuzz"),
             (f"nightly-miri-{short}", "miri"),
         ):
-            artifacts = self.root / "docs" / "research" / "artifacts" / name
+            artifacts = self.bundle / name
             self.assertTrue((artifacts / report / "execution.json").is_file())
-            self.assertIn(f"[{name}](artifacts/{name}/manifest.json)", text)
+            self.assertIn(f"`{name}/manifest.json` SHA-256 ", text)
 
     def test_the_record_names_its_declarer(self):
         text = self.draft("G-002").read_text(encoding="utf-8")
         self.assertIn("The owner declared G-002 held", text)
-        (self.root / "docs" / "research" / f"milestone-declarations-{DAY}.md").unlink()
-        shutil.rmtree(self.root / "docs" / "research" / "artifacts")
+        (self.root / "docs" / "declarations" / "m1.md").unlink()
+        shutil.rmtree(self.bundle)
         record = declare_rows.draft(
-            self.root, ["G-002"], "HEAD", [self.evidence], DAY, "release-delegate"
+            self.root, ["G-002"], "HEAD", [self.evidence], DAY, "m1", self.bundle, "release-delegate"
         )
         text = record.read_text(encoding="utf-8")
         self.assertIn("The release delegate named under", text)
@@ -143,18 +156,16 @@ class DeclareTests(unittest.TestCase):
         self.assertNotIn("The owner declared", text)
         self.fill(record)
         self.assertEqual(declare_rows.apply(self.root, record), ["G-002"])
-        index = (self.root / "docs" / "research" / "README.md").read_text(encoding="utf-8")
-        self.assertIn("| declaration | The release delegate's declaration of G-002 |", index)
 
     def test_the_release_delegate_declares_only_m1_rows(self):
-        before = self.research()
+        before = self.pages()
         with self.assertRaises(declare_rows.DeclareError) as refused:
             declare_rows.draft(
-                self.root, ["G-002", "G-005"], "HEAD", [self.evidence], DAY, "release-delegate"
+                self.root, ["G-002", "G-005"], "HEAD", [self.evidence], DAY, "m1", self.bundle, "release-delegate"
             )
         self.assertIn("G-005 is not an M1 row", str(refused.exception))
         self.assertNotIn("G-002", str(refused.exception))
-        self.assertEqual(self.research(), before)
+        self.assertEqual(self.pages(), before)
         self.assertTrue(self.draft("G-005").is_file())
 
     def test_a_row_may_depend_on_another_in_the_batch(self):
@@ -185,21 +196,39 @@ class DeclareTests(unittest.TestCase):
             declare_rows.apply(self.root, record)
         self.assertEqual((self.root / "ROADMAP.md").read_bytes(), ROADMAP.encode())
 
-    def test_apply_holds_the_rows_and_indexes_the_record(self):
+    def test_apply_holds_the_rows_and_links_the_page(self):
         record = self.draft("G-002", "G-003")
         self.fill(record)
         self.assertEqual(declare_rows.apply(self.root, record), ["G-002", "G-003"])
         roadmap = (self.root / "ROADMAP.md").read_text(encoding="utf-8")
-        link = f"docs/research/{record.name}"
+        cell = f"Held at `{self.head[:7]}` ([declaration](docs/declarations/{record.name}))"
         for row in ("G-002", "G-003"):
             line = next(line for line in roadmap.split("\n") if line.startswith(f"| {row} "))
             self.assertIn(" | held | ", line)
-            self.assertIn(link, line)
-        index = (self.root / "docs" / "research" / "README.md").read_text(encoding="utf-8")
-        new, old = [line for line in index.split("\n") if " | declaration | " in line]
-        self.assertTrue(new.startswith(f"| [{record.name}]({record.name}) | declaration | "))
-        self.assertIn("2026-09-06", old)
-        self.assertNotIn("\r", roadmap + index)
+            self.assertTrue(line.endswith(f"| {cell} |"), line)
+        self.assertNotIn("\r", roadmap)
+
+    def test_a_later_batch_adds_a_section_and_applies_only_that_section(self):
+        record = self.draft("G-002")
+        self.fill(record)
+        declare_rows.apply(self.root, record)
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "held")
+        head = git(self.root, "rev-parse", "HEAD")
+        later = self.evidence.parent / "later"
+        self.make_evidence(head, "pass", directory=later)
+        again = declare_rows.draft(self.root, ["G-003"], "HEAD", [later], DAY, "m1", self.bundle)
+        self.assertEqual(again, record)
+        text = record.read_text(encoding="utf-8")
+        self.assertEqual(text.count("\n## Held at `"), 2)
+        self.fill(record)
+        self.assertEqual(declare_rows.apply(self.root, record), ["G-003"])
+
+    def test_a_second_draft_of_one_revision_is_refused(self):
+        record = self.draft("G-002")
+        self.fill(record)
+        with self.assertRaises(declare_rows.DeclareError):
+            self.draft("G-003")
 
     def test_apply_refuses_a_revision_off_this_branch(self):
         record = self.draft("G-002")
