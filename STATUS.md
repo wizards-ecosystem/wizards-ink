@@ -131,6 +131,8 @@ predictability result is claimed until it holds.
   `lsp` and `mcp` accept a validated `--compiler-limits` object, other commands use `V1`,
   and the migrated convenience surface uses an internal unbounded profile while still
   returning typed allocation failures ([frontend tests](crates/wzi/tests/compiler_limits.rs)).
+  [ADR-0177](docs/decisions/0177-three-kinds-of-compiler-limit.md) sorts the limits into program, answer and request limits; an
+  editor and a cold check can differ only in whether a request stops near a request limit.
   The two superlinear paths the accounting exposed are repaired, the language server
   honors `$/cancelRequest`, and a property over the generated corpus pins exact typed
   refusal one unit of work short of the need, deterministic accounting and clean

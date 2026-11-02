@@ -55,17 +55,24 @@ non-object values, and unsupported limits are rejected before source loading or
 server startup. Other commands retain the default profile and do not accept this
 option. No project manifest or environment variable sets compiler limits.
 
-| Field | Supported ceiling | Accounted quantity |
-| --- | ---: | --- |
-| `source_bytes` | 134217728 | Bytes in one admitted source |
-| `operation_source_bytes` | 268435456 | Source bytes admitted during one operation |
-| `modules` | 4096 | Admitted modules |
-| `import_edges` | 65536 | Admitted import edges |
-| `program_targets` | 128 | Admitted program targets |
-| `work` | 4294967296 | Metered compiler work |
-| `storage` | 34359738368 | Cumulative logical allocation bytes |
-| `diagnostics` | 1024 | Created diagnostics |
-| `answer_bytes` | 16777216 | Cumulative prepared answer bytes |
+| Field | Supported ceiling | Accounted quantity | Kind |
+| --- | ---: | --- | --- |
+| `source_bytes` | 134217728 | Bytes in one admitted source | Program |
+| `operation_source_bytes` | 268435456 | Source bytes admitted during one operation | Request |
+| `modules` | 4096 | Admitted modules | Program |
+| `import_edges` | 65536 | Admitted import edges | Program |
+| `program_targets` | 128 | Admitted program targets | Program |
+| `work` | 4294967296 | Metered compiler work | Request |
+| `storage` | 34359738368 | Cumulative logical allocation bytes | Request |
+| `diagnostics` | 1024 | Diagnostics the answer contains | Answer |
+| `answer_bytes` | 16777216 | Cumulative prepared answer bytes | Answer |
+
+The kinds are [ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md)'s. A program limit is a verdict on the sources under
+the profile. An answer limit counts what the answer contains, on every path. A request limit
+measures what this request really does: it is never a verdict and never cached, so an editor and a
+cold `wzi check` under one profile report the same verdicts and diagnostics and can differ only in
+whether a request stops near such a limit. All of these fields stop with
+`compiler-budget-exceeded`, which carries the profile and does not name the field.
 
 Storage accounting measures cumulative logical allocation, not resident memory.
 The [accounting record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md) defines the

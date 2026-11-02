@@ -187,6 +187,7 @@ decision instead.
 | [0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) | The merge tier runs what a candidate's changed paths need: the full suite for source, the documentation tests and the site workflow's checks for documentation and the site, the script tests for scripts; an unclassified path runs the full suite |
 | [0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md) | Evidence lives outside the tree; a declaration is one page in `docs/declarations/` plus an annotated tag that reaches its evidence |
 | [0176](0176-performance-numbers-are-information-not-doors.md) | A performance number is information: measured and reported as a comparison on a named machine, it opens and closes no door, and a declared row keeps its history |
+| [0177](0177-three-kinds-of-compiler-limit.md) | A compiler limit is a program limit, which is a verdict; an answer limit, which counts what the answer contains on every path; or a request limit, which protects the host and is never a verdict or cached |
 
 ## Researched and not taken
 

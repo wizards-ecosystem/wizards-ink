@@ -1,6 +1,7 @@
 # ADR-0121: An Inferred Type Has a Ceiling
 
 - Status: accepted
+- Extended by: [ADR-0177](0177-three-kinds-of-compiler-limit.md) (the ceiling is one program limit among several)
 - Date: 2026-09-03
 - Extends: [ADR-0029](0029-marked-core.md),
   [ADR-0047](0047-diagnostics-are-answerable.md)

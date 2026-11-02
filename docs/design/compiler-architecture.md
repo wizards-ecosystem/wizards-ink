@@ -613,7 +613,8 @@ allocate or is invalidated stops with the typed `compiler-budget-exceeded`,
 `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and
 publishes nothing, and a request above the profile's ceiling is refused with
 `compiler-unsupported-limits` before any work. A typed stop is an operation outcome, not
-a recovered program and not a semantic verdict.
+a recovered program and not a semantic verdict, except that a stop at a program limit is that
+limit's verdict on the sources under the profile ([ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md)).
 
 | Pass | Preconditions | Preserved observations | Permitted changes | Refusal or fallback | Evidence owner |
 | --- | --- | --- | --- | --- | --- |

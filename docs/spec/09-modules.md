@@ -172,6 +172,24 @@ let t = now()      // error[const-expr]: compile-time expressions can construct 
                    //   but not call functions
 ```
 
+## Program limits
+
+A program over one of these limits is refused. Each limit depends only on the sources and the
+declared compiler profile, so every tool gives the same answer under one profile
+([ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md)).
+
+| Limit | Value | Refusal |
+| --- | ---: | --- |
+| Nesting of blocks, expressions, patterns, types and `if` chains, counting what encloses a construct | about 256 levels | `nesting-limit`, once per file; the rest of the file is still checked |
+| Nodes in one type, counted through bindings and call results, where a struct or enum is one node | 512 | `type-size-limit`, once per body; the type becomes a mark and the rest of the body is still checked |
+| Bytes in one source | 134,217,728 | `compiler-budget-exceeded` |
+| Modules | 4,096 | `compiler-budget-exceeded` |
+| Import edges | 65,536 | `compiler-budget-exceeded` |
+| Program targets | 128 | `compiler-budget-exceeded` |
+
+The last four values are the default profile's and its ceilings: `--compiler-limits` may lower them
+([tooling](../design/tooling.md#declared-compiler-profile)).
+
 ## Standard surface inventory
 
 The authoritative [prelude and primitive inventory](prelude-inventory.md) is generated

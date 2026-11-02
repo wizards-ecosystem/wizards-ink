@@ -1,6 +1,7 @@
 # ADR-0143: The compiler owns its incremental state
 
 - Status: accepted
+- Extended by: [ADR-0177](0177-three-kinds-of-compiler-limit.md) (a program-cell hit stays a read, and limits are of three kinds)
 - Date: 2026-09-13
 - Supersedes: [ADR-0018](0018-research-pass-refinements.md), **Compiler architecture**, only
   the requirement for a Salsa query spine
