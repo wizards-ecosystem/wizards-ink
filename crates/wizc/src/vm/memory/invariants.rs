@@ -18,12 +18,17 @@ pub(super) fn is_safe_rewrite(before: Op, after: Op) -> bool {
         return true;
     }
     match (before, after) {
-        (Op::Assign(a, old), Op::Assign(b, new))
-        | (Op::ReadPath(a, old), Op::ReadPath(b, new))
-        | (Op::Some(a, old), Op::Some(b, new)) => a == b && is_safe_mode(old, new, false),
-        (Op::Load(a, old), Op::Load(b, new)) => a == b && is_safe_mode(old, new, true),
-        (Op::Store(a, old), Op::Store(b, new)) | (Op::WritePath(a, old), Op::WritePath(b, new)) => {
-            a == b && is_safe_mode(old, new, false)
+        (Op::Assign(left, old), Op::Assign(right, new))
+        | (Op::ReadPath(left, old), Op::ReadPath(right, new))
+        | (Op::Some(left, old), Op::Some(right, new)) => {
+            left == right && is_safe_mode(old, new, false)
+        }
+        (Op::Load(left, old), Op::Load(right, new)) => {
+            left == right && is_safe_mode(old, new, true)
+        }
+        (Op::Store(left, old), Op::Store(right, new))
+        | (Op::WritePath(left, old), Op::WritePath(right, new)) => {
+            left == right && is_safe_mode(old, new, false)
         }
         _ => false,
     }
@@ -133,7 +138,9 @@ pub(super) fn is_safe_insertion(
 
 fn same(before: Op, after: Op) -> bool {
     match (before, after) {
-        (Op::Float(a, old), Op::Float(b, new)) => a == b && old.to_bits() == new.to_bits(),
+        (Op::Float(left, old), Op::Float(right, new)) => {
+            left == right && old.to_bits() == new.to_bits()
+        }
         _ => before == after,
     }
 }
@@ -178,8 +185,8 @@ fn control(original: &[usize], op: Op) -> Option<Op> {
             Op::JumpIfFalse(reg, *original.get(target as usize)? as u32)
         }
         Op::JumpIfTrue(reg, target) => Op::JumpIfTrue(reg, *original.get(target as usize)? as u32),
-        Op::JumpIfIntGe(a, b, target) => {
-            Op::JumpIfIntGe(a, b, *original.get(target as usize)? as u32)
+        Op::JumpIfIntGe(left, right, target) => {
+            Op::JumpIfIntGe(left, right, *original.get(target as usize)? as u32)
         }
         other => other,
     })

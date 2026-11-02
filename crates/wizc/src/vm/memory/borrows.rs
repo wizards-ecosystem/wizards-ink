@@ -138,8 +138,8 @@ pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> 
             Op::Call(_, _, _, _, writebacks) => Some(writebacks),
             _ => None,
         })
-        .flat_map(|table| {
-            writebacks[table as usize]
+        .flat_map(|index| {
+            writebacks[index as usize]
                 .iter()
                 .map(|entry| entry.return_plan)
         });

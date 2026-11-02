@@ -631,8 +631,8 @@ impl Vm<'_> {
                 Ok(())
             }
             [Proj::Slice(range), rest @ ..] => {
-                let (a, b) = self.slice_bounds(base, *range, end - start, site)?;
-                self.write_bytes(bytes, (start + a, start + b), rest, new, base, site)
+                let (lower, upper) = self.slice_bounds(base, *range, end - start, site)?;
+                self.write_bytes(bytes, (start + lower, start + upper), rest, new, base, site)
             }
             _ => unreachable!("a byte has no place below it"),
         }

@@ -134,6 +134,11 @@ fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
+#[expect(
+    clippy::unnested_or_patterns,
+    reason = "an instruction family macro sits beside single instructions"
+)]
 fn flow(op: &Op, tables: Tables<'_>) -> Flow {
     let mut flow = Flow::default();
     match *op {
@@ -186,16 +191,16 @@ fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.define_root(root);
         }
 
-        binary!(dst, a, b) => {
-            flow.read(a);
-            flow.read(b);
+        binary!(dst, left, right) => {
+            flow.read(left);
+            flow.read(right);
             flow.define(dst);
         }
 
         Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit | Op::Unreachable => {}
-        Op::JumpIfIntGe(a, b, _) => {
-            flow.read(a);
-            flow.read(b);
+        Op::JumpIfIntGe(left, right, _) => {
+            flow.read(left);
+            flow.read(right);
         }
         Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Return(reg) | Op::Panic(reg) => {
             flow.read(reg);

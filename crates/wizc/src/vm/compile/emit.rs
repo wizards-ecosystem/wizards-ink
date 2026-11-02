@@ -29,9 +29,7 @@ impl Compiler<'_> {
 
     pub(super) fn emit_planned(&mut self, op: Op, span: Span, plan: u32) -> usize {
         let assigned = op.assigned_reg();
-        let hinted_scalar = assigned
-            .and_then(|reg| self.take_scalar_hint(reg))
-            .flatten();
+        let hinted_scalar = assigned.and_then(|reg| self.take_scalar_hint(reg));
         let scalar_result = self.op_scalar_result(op, hinted_scalar);
         self.note_op_scalar_type(op, hinted_scalar);
         let ownership = self.op_ownership(op, assigned, scalar_result, span);
@@ -83,11 +81,11 @@ impl Compiler<'_> {
     pub(super) fn patch(&mut self, at: usize, target: u32) {
         let frame = self.frame_mut();
         match &mut frame.code[at] {
-            Op::Jump(t)
-            | Op::JumpIfFalse(_, t)
-            | Op::JumpIfTrue(_, t)
-            | Op::JumpIfIntGe(_, _, t)
-            | Op::IncrementInt(_, t) => *t = target,
+            Op::Jump(jump)
+            | Op::JumpIfFalse(_, jump)
+            | Op::JumpIfTrue(_, jump)
+            | Op::JumpIfIntGe(_, _, jump)
+            | Op::IncrementInt(_, jump) => *jump = target,
             other => unreachable!("not a jump: {other:?}"),
         }
     }
@@ -197,11 +195,12 @@ impl Compiler<'_> {
         self.emit(Op::Number(dst, index), span);
     }
 
-    fn take_scalar_hint(&mut self, reg: Reg) -> Option<Option<ScalarType>> {
+    fn take_scalar_hint(&mut self, reg: Reg) -> Option<ScalarType> {
         self.frame_mut()
             .scalar_hints
             .get_mut(reg as usize)
             .and_then(Option::take)
+            .flatten()
     }
 
     fn op_scalar_result(&self, op: Op, hinted_scalar: Option<ScalarType>) -> Option<ScalarType> {

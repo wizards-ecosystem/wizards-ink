@@ -48,7 +48,7 @@ struct BoundCall {
     dst: Reg,
     window: Reg,
     count: u32,
-    table: u32,
+    writebacks: u32,
     span: Span,
 }
 
@@ -69,6 +69,10 @@ struct DictionaryDispatch {
     call: BoundCall,
     erased: ErasedRequirement,
     dictionary: Reg,
+    #[expect(
+        clippy::option_option,
+        reason = "outer: whether a hint is set; inner: the scalar it names, or none"
+    )]
     hint: Option<Option<ScalarType>>,
 }
 
@@ -338,7 +342,7 @@ impl<'checked> Compiler<'checked> {
                     dst: converted,
                     window,
                     count: 1,
-                    table: 0,
+                    writebacks: 0,
                     span,
                 };
                 self.call_through_bound(call, interface, requirement, bound, &[]);
@@ -432,7 +436,9 @@ impl<'checked> Compiler<'checked> {
                 Box::new(move |this, (root, path)| {
                     let index = index as u32;
                     let (slot, param) = state
-                        .seat(&|source| matches!(source, ArgSource::Given(i) if *i == index))
+                        .seat(
+                            &|source| matches!(source, ArgSource::Given(given) if *given == index),
+                        )
                         .expect("a ref argument is a parameter");
                     this.record_writeback(&mut state, param, (root, path), at);
                     state.given.push(slot);
@@ -441,8 +447,8 @@ impl<'checked> Compiler<'checked> {
             );
             return;
         }
-        let seat =
-            state.seat(&|source| matches!(source, ArgSource::Given(i) if *i as usize == index));
+        let seat = state
+            .seat(&|source| matches!(source, ArgSource::Given(given) if *given as usize == index));
         if let Some((_, param)) = seat
             && self.read_borrows(&state.resolution.target, param, arg.value)
         {
@@ -656,8 +662,8 @@ impl<'checked> Compiler<'checked> {
         }
         let seated = self.seat_arguments(&state, copy, &mut pending);
         let writebacks = std::mem::take(&mut state.writebacks);
-        let table = self.writeback_table(&state, writebacks, &pending);
-        self.emit_call(&state, table, copy, &pending);
+        let writebacks = self.writeback_table(&state, writebacks, &pending);
+        self.emit_call(&state, writebacks, copy, &pending);
         for &reg in state.lent.iter().chain(&seated.lent) {
             self.note_ownership(reg, OwnershipClass::None);
         }
@@ -845,7 +851,7 @@ impl<'checked> Compiler<'checked> {
             dst,
             window,
             count,
-            table,
+            writebacks,
             span,
         } = dispatch.call;
         let (dictionary, hint) = (dispatch.dictionary, dispatch.hint);
@@ -893,7 +899,7 @@ impl<'checked> Compiler<'checked> {
                 Callee::Dictionary(declaration),
                 window,
                 count + size,
-                table,
+                writebacks,
             ),
             span,
             pending,
@@ -1046,7 +1052,7 @@ impl<'checked> Compiler<'checked> {
     fn emit_call(
         &mut self,
         state: &CallState,
-        table: u32,
+        writebacks: u32,
         copy: Option<FnId>,
         pending: &[CleanupDrop],
     ) {
@@ -1069,7 +1075,7 @@ impl<'checked> Compiler<'checked> {
                     dst,
                     window,
                     count,
-                    table,
+                    writebacks,
                     span,
                 };
                 self.call_through_bound(call, interface, requirement, bound, pending);
@@ -1083,7 +1089,7 @@ impl<'checked> Compiler<'checked> {
                 None => 0,
             };
             let pc = self.emit_pending(
-                Op::Call(dst, callee, window, count + passed, table),
+                Op::Call(dst, callee, window, count + passed, writebacks),
                 span,
                 pending,
             );

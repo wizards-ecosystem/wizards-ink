@@ -272,6 +272,10 @@ impl Vm<'_> {
         result
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the instruction dispatch, one arm per bytecode instruction, kept whole as the hot path"
+    )]
     fn step_instruction_inner(&mut self) -> Trap<Option<Value>> {
         let index = self.frames.len() - 1;
         let (body, base, pc) = {
@@ -624,35 +628,35 @@ impl Vm<'_> {
                 self.write_root_slot(root, slot);
             }
 
-            Op::AddInt(dst, a, b) => self.int_op(
+            Op::AddInt(dst, left, right) => self.int_op(
                 base,
                 dst,
-                (a, b),
+                (left, right),
                 Site { module, span },
                 "+",
                 i64::checked_add,
             )?,
-            Op::SubInt(dst, a, b) => self.int_op(
+            Op::SubInt(dst, left, right) => self.int_op(
                 base,
                 dst,
-                (a, b),
+                (left, right),
                 Site { module, span },
                 "-",
                 i64::checked_sub,
             )?,
-            Op::MulInt(dst, a, b) => self.int_op(
+            Op::MulInt(dst, left, right) => self.int_op(
                 base,
                 dst,
-                (a, b),
+                (left, right),
                 Site { module, span },
                 "*",
                 i64::checked_mul,
             )?,
-            Op::DivInt(dst, a, b) => {
-                self.int_div(base, dst, (a, b), Site { module, span }, false)?;
+            Op::DivInt(dst, left, right) => {
+                self.int_div(base, dst, (left, right), Site { module, span }, false)?;
             }
-            Op::RemInt(dst, a, b) => {
-                self.int_div(base, dst, (a, b), Site { module, span }, true)?;
+            Op::RemInt(dst, left, right) => {
+                self.int_div(base, dst, (left, right), Site { module, span }, true)?;
             }
             Op::AddIntImm(dst, src, value) => self.int_imm(
                 base,
@@ -697,20 +701,20 @@ impl Vm<'_> {
                     }
                 }
             }
-            Op::AddFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Add, Site { module, span })?;
+            Op::AddFloat(dst, left, right) => {
+                self.float_op(base, dst, left, right, BinOp::Add, Site { module, span })?;
             }
-            Op::SubFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Sub, Site { module, span })?;
+            Op::SubFloat(dst, left, right) => {
+                self.float_op(base, dst, left, right, BinOp::Sub, Site { module, span })?;
             }
-            Op::MulFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Mul, Site { module, span })?;
+            Op::MulFloat(dst, left, right) => {
+                self.float_op(base, dst, left, right, BinOp::Mul, Site { module, span })?;
             }
-            Op::DivFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Div, Site { module, span })?;
+            Op::DivFloat(dst, left, right) => {
+                self.float_op(base, dst, left, right, BinOp::Div, Site { module, span })?;
             }
-            Op::RemFloat(dst, a, b) => {
-                self.float_op(base, dst, a, b, BinOp::Rem, Site { module, span })?;
+            Op::RemFloat(dst, left, right) => {
+                self.float_op(base, dst, left, right, BinOp::Rem, Site { module, span })?;
             }
             Op::NegFloat(dst, src) => {
                 let value = self.read_float(base, src);
@@ -720,11 +724,11 @@ impl Vm<'_> {
                     checked_float(-value).expect("negation stays finite"),
                 );
             }
-            Op::Numeric(dst, a, b, numeric) => {
+            Op::Numeric(dst, left, right, numeric) => {
                 let value = crate::interp::value::numeric_binary(
                     numeric.op,
-                    &self.read_reg(base, a),
-                    &self.read_reg(base, b),
+                    &self.read_reg(base, left),
+                    &self.read_reg(base, right),
                 )
                 .map_err(|message| self.raise_boxed(module, span, message))?;
                 self.set_reg(base, dst, value);
@@ -739,28 +743,36 @@ impl Vm<'_> {
                 let value = self.read_bool(base, src);
                 self.set_bool(base, dst, !value);
             }
-            Op::Eq(dst, a, b) => {
+            Op::Eq(dst, left, right) => {
                 let same = self
-                    .scalar_equal(base, a, b)
-                    .or_else(|| self.native_variant_difference(base, a, b))
+                    .scalar_equal(base, left, right)
+                    .or_else(|| self.native_variant_difference(base, left, right))
                     .unwrap_or_else(|| {
-                        values_equal(&self.read_reg(base, a), &self.read_reg(base, b))
+                        values_equal(&self.read_reg(base, left), &self.read_reg(base, right))
                     });
                 self.set_bool(base, dst, same);
             }
-            Op::Ne(dst, a, b) => {
+            Op::Ne(dst, left, right) => {
                 let same = self
-                    .scalar_equal(base, a, b)
-                    .or_else(|| self.native_variant_difference(base, a, b))
+                    .scalar_equal(base, left, right)
+                    .or_else(|| self.native_variant_difference(base, left, right))
                     .unwrap_or_else(|| {
-                        values_equal(&self.read_reg(base, a), &self.read_reg(base, b))
+                        values_equal(&self.read_reg(base, left), &self.read_reg(base, right))
                     });
                 self.set_bool(base, dst, !same);
             }
-            Op::Lt(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_lt),
-            Op::Le(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_le),
-            Op::Gt(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_gt),
-            Op::Ge(dst, a, b) => self.compare(base, dst, a, b, std::cmp::Ordering::is_ge),
+            Op::Lt(dst, left, right) => {
+                self.compare(base, dst, left, right, std::cmp::Ordering::is_lt);
+            }
+            Op::Le(dst, left, right) => {
+                self.compare(base, dst, left, right, std::cmp::Ordering::is_le);
+            }
+            Op::Gt(dst, left, right) => {
+                self.compare(base, dst, left, right, std::cmp::Ordering::is_gt);
+            }
+            Op::Ge(dst, left, right) => {
+                self.compare(base, dst, left, right, std::cmp::Ordering::is_ge);
+            }
 
             Op::Jump(target) => {
                 if (target as usize) <= pc {
@@ -1093,7 +1105,7 @@ impl Vm<'_> {
                     || {
                         matches!(
                             self.read_reg(base, src),
-                            Value::Enum { id, variant: v, .. } if id == enumeration && v == variant
+                            Value::Enum { id, variant: actual, .. } if id == enumeration && actual == variant
                         )
                     },
                     |(id, actual)| id == enumeration && actual == variant,
@@ -1101,7 +1113,7 @@ impl Vm<'_> {
                 #[cfg(target_family = "wasm")]
                 let hit = matches!(
                     self.read_reg(base, src),
-                    Value::Enum { id, variant: v, .. } if id == enumeration && v == variant
+                    Value::Enum { id, variant: actual, .. } if id == enumeration && actual == variant
                 );
                 self.set_bool(base, dst, hit);
             }
@@ -1369,10 +1381,10 @@ impl Vm<'_> {
         symbol: &str,
         op: fn(i64, i64) -> Option<i64>,
     ) -> Trap<()> {
-        let (a, b) = operands;
+        let (left, right) = operands;
         let Site { module, span } = site;
-        let (x, y) = (self.read_int(base, a), self.read_int(base, b));
-        match op(x, y) {
+        let (left, right) = (self.read_int(base, left), self.read_int(base, right));
+        match op(left, right) {
             Some(value) => {
                 self.set_int(base, dst, value);
                 Ok(())
@@ -1389,19 +1401,19 @@ impl Vm<'_> {
         site: Site,
         remainder: bool,
     ) -> Trap<()> {
-        let (a, b) = operands;
+        let (left, right) = operands;
         let Site { module, span } = site;
-        let (x, y) = (self.read_int(base, a), self.read_int(base, b));
-        if y == 0 {
+        let (left, right) = (self.read_int(base, left), self.read_int(base, right));
+        if right == 0 {
             let what = if remainder { "modulo" } else { "division" };
             return Err(self.raise_boxed(module, span, format!("{what} by zero")));
         }
         // `MIN % -1` is 0, which fits
         // ([ADR-0013]).
         let value = if remainder {
-            Some(x.wrapping_rem(y))
+            Some(left.wrapping_rem(right))
         } else {
-            x.checked_div(y)
+            left.checked_div(right)
         };
         let Some(value) = value else {
             let what = if remainder { "%" } else { "/" };
@@ -1470,13 +1482,13 @@ impl Vm<'_> {
         &mut self,
         base: usize,
         dst: Reg,
-        a: Reg,
-        b: Reg,
+        left: Reg,
+        right: Reg,
         op: BinOp,
         site: Site,
     ) -> Trap<()> {
-        let (x, y) = (self.read_float(base, a), self.read_float(base, b));
-        let value = float_binary(op, x, y)
+        let (left, right) = (self.read_float(base, left), self.read_float(base, right));
+        let value = float_binary(op, left, right)
             .map_err(|message| self.raise_boxed(site.module, site.span, message.into()))?;
         self.set_float(base, dst, value);
         Ok(())
@@ -1486,15 +1498,15 @@ impl Vm<'_> {
         &mut self,
         base: usize,
         dst: Reg,
-        a: Reg,
-        b: Reg,
+        left: Reg,
+        right: Reg,
         test: fn(std::cmp::Ordering) -> bool,
     ) {
-        let ordering = self.scalar_ordering(base, a, b).unwrap_or_else(|| {
+        let ordering = self.scalar_ordering(base, left, right).unwrap_or_else(|| {
             compare_values(
                 self.world().desc,
-                &self.read_reg(base, a),
-                &self.read_reg(base, b),
+                &self.read_reg(base, left),
+                &self.read_reg(base, right),
             )
         });
         self.set_bool(base, dst, test(ordering));

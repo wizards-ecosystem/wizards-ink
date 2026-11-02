@@ -125,6 +125,11 @@ impl Places {
         )
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
+    #[expect(
+        clippy::unnested_or_patterns,
+        reason = "an instruction family macro sits beside single instructions"
+    )]
     pub(super) fn step(
         &mut self,
         program: &Program,

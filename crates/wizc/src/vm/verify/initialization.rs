@@ -277,6 +277,11 @@ impl State {
         changed
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
+    #[expect(
+        clippy::unnested_or_patterns,
+        reason = "an instruction family macro sits beside single instructions"
+    )]
     fn step(
         &mut self,
         context: &Context<'_>,

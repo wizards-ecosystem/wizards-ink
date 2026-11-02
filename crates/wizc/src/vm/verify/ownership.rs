@@ -764,6 +764,11 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
+#[expect(
+    clippy::unnested_or_patterns,
+    reason = "an instruction family macro sits beside single instructions"
+)]
 fn step(
     program: &Program,
     body: &Body,
@@ -1034,13 +1039,13 @@ fn call(
     result: Class,
     site: CodeLocation,
 ) -> Result<(), ExecutionError> {
-    let Op::Call(_, callee, start, count, table) = op else {
+    let Op::Call(_, callee, start, count, writebacks) = op else {
         unreachable!("a call ownership transition")
     };
     if let Callee::Value(reg) = callee {
         state.local(reg, site)?;
     }
-    let writebacks = &program.writebacks[table as usize];
+    let writebacks = &program.writebacks[writebacks as usize];
     let mut seated = state.clone();
     let mut finals = Vec::new();
     let mut product = Class::Counted;

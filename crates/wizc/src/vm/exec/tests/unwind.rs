@@ -206,6 +206,7 @@ fn entry_cleanup_tracks_ownership_in_reverse_parameter_order() {
 }
 
 #[test]
+#[expect(clippy::float_cmp, reason = "the slot holds the literal it was given")]
 fn slot_reads_and_entry_cleanup_preserve_the_owning_storage() {
     std::thread::spawn(|| {
         let modules = project::with_prelude(vec![

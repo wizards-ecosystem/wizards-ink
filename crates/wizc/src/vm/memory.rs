@@ -333,10 +333,10 @@ fn strengthen_inout_seating(program: &mut Program) {
         let cleanup = plan_owned_registers(Tables::of(program), body);
         let flow = OwnershipFlow::new(program, body);
         flow.walk(program, body, |pc, classes| {
-            let Op::Call(_, _, _, _, table) = body.code[pc] else {
+            let Op::Call(_, _, _, _, writebacks) = body.code[pc] else {
                 return;
             };
-            let mut entries = program.writebacks[table as usize].clone();
+            let mut entries = program.writebacks[writebacks as usize].clone();
             let mut changed = false;
             for entry in &mut entries {
                 let local_operand!(root, path, OperandMode::Copy) = entry.source else {
@@ -367,9 +367,9 @@ fn strengthen_inout_seating(program: &mut Program) {
                 "inout seating relation"
             );
         }
-        let table = program.push_writebacks(entries);
+        let pushed = program.push_writebacks(entries);
         if let Op::Call(_, _, _, _, current) = &mut program.bodies[body].code[pc] {
-            *current = table;
+            *current = pushed;
         }
     }
 }

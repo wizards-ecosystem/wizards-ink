@@ -43,6 +43,10 @@ fn body(program: &Program, body: &Body, id: usize) -> Result<(), ExecutionError>
     Ok(())
 }
 
+#[expect(
+    clippy::unnested_or_patterns,
+    reason = "an instruction family macro sits beside single instructions"
+)]
 fn watched_registers(program: &Program, body: &Body) -> BTreeSet<Reg> {
     let mut watched = BTreeSet::new();
     for &op in &body.code {
@@ -79,9 +83,9 @@ fn watched_registers(program: &Program, body: &Body) -> BTreeSet<Reg> {
             | Op::ReadPath(_, source) => {
                 watched.extend(whole_local(source));
             }
-            Op::Call(_, callee, start, count, table) if program.function(callee).is_some() => {
+            Op::Call(_, callee, start, count, writebacks) if program.function(callee).is_some() => {
                 let target = function_target(program, callee);
-                for writeback in &program.writebacks[table as usize] {
+                for writeback in &program.writebacks[writebacks as usize] {
                     watched.extend(whole_local(writeback.source));
                 }
                 for slot in 0..count {
@@ -221,9 +225,9 @@ fn instruction(
                 require(src, scalar(kind))?;
             }
         }
-        Op::Call(_, callee, start, count, table) if program.function(callee).is_some() => {
+        Op::Call(_, callee, start, count, writebacks) if program.function(callee).is_some() => {
             let target = function_target(program, callee);
-            let seated = seat(program, state, start, table);
+            let seated = seat(program, state, start, writebacks);
             for slot in 0..count {
                 if let Some(kind) = target.scalar_types[slot as usize] {
                     let reg = start + slot;
@@ -282,8 +286,8 @@ fn transfer(program: &Program, body: &Body, watched: &BTreeSet<Reg>, state: &mut
                 state.remove(&drop.slot);
             }
         }
-        Op::Call(_, _, _, _, table) => {
-            for writeback in &program.writebacks[table as usize] {
+        Op::Call(_, _, _, _, writebacks) => {
+            for writeback in &program.writebacks[writebacks as usize] {
                 if let Some(reg) = whole_local(writeback.source) {
                     state.remove(&reg);
                 }
@@ -362,9 +366,9 @@ fn numeric_mask(kind: NumKind) -> u32 {
     ScalarType::of(kind).map_or(NONSCALAR, scalar)
 }
 
-fn seat(program: &Program, state: &State, start: Reg, table: u32) -> State {
+fn seat(program: &Program, state: &State, start: Reg, writebacks: u32) -> State {
     let mut seated = State::new();
-    for writeback in &program.writebacks[table as usize] {
+    for writeback in &program.writebacks[writebacks as usize] {
         let local = whole_local(writeback.source);
         let actual = local.map_or(UNKNOWN, |reg| {
             seated

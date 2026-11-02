@@ -79,12 +79,11 @@ pub(super) fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
         | Op::Load(_, local_operand!(src, OperandMode::Move))
         | Op::Decompose(_, local_operand!(src, OperandMode::Move), _)
         | Op::Spawn(_, src) => src == reg,
-        Op::List(_, start, count) | Op::Tuple(_, start, count) => in_range(reg, start, count),
+        Op::List(_, start, count) | Op::Tuple(_, start, count) | Op::Call(_, _, start, count, _) => in_range(reg, start, count),
         Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
         Op::Closure(_, _, capture) => captures[capture as usize]
             .iter()
             .any(|source| matches!(source, CaptureSrc::Snapshot(local_operand!(source, OperandMode::Move)) if *source == reg)),
-        Op::Call(_, _, start, count, _) => in_range(reg, start, count),
         _ => false,
     }
 }
@@ -151,7 +150,7 @@ fn plan_releases(
             Op::JumpIfFalse(condition, target) | Op::JumpIfTrue(condition, target) => {
                 split_edges(&[condition], target);
             }
-            Op::JumpIfIntGe(a, b, target) => split_edges(&[a, b], target),
+            Op::JumpIfIntGe(left, right, target) => split_edges(&[left, right], target),
             Op::Jump(_)
             | Op::IncrementInt(_, _)
             | Op::Return(_)
@@ -326,9 +325,9 @@ fn remap_op(op: Op, mapping: &[u32], edge: Option<u32>, end: u32) -> Op {
             reg,
             edge.unwrap_or_else(|| remap_target(target, mapping, end)),
         ),
-        Op::JumpIfIntGe(a, b, target) => Op::JumpIfIntGe(
-            a,
-            b,
+        Op::JumpIfIntGe(left, right, target) => Op::JumpIfIntGe(
+            left,
+            right,
             edge.unwrap_or_else(|| remap_target(target, mapping, end)),
         ),
         Op::IncrementInt(reg, target) => Op::IncrementInt(reg, remap_target(target, mapping, end)),

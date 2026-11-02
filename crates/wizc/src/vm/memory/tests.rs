@@ -113,10 +113,13 @@ fn copy_inout_strengthening_uses_unobserved_non_linear_roots() {
             return_plan: 0,
         }];
         strengthen_inout_seating(&mut program);
-        let Op::Call(_, _, _, _, table) = program.bodies[0].code[0] else {
+        let Op::Call(_, _, _, _, writebacks) = program.bodies[0].code[0] else {
             unreachable!()
         };
-        assert_eq!(program.writebacks[table as usize][0].source.mode, expected);
+        assert_eq!(
+            program.writebacks[writebacks as usize][0].source.mode,
+            expected
+        );
     }
 }
 
@@ -191,11 +194,11 @@ fn vacancy_claims_follow_cleanup_transfer_and_call_delivery_prefixes() {
         if call {
             assert!(active.vacancies.is_empty());
             assert_eq!(resume.vacancies, [selected]);
-            let Op::Call(_, _, _, _, table) = program.bodies[0].code[0] else {
+            let Op::Call(_, _, _, _, writebacks) = program.bodies[0].code[0] else {
                 unreachable!()
             };
             assert_eq!(
-                program.cleanups[program.writebacks[table as usize][0].return_plan as usize]
+                program.cleanups[program.writebacks[writebacks as usize][0].return_plan as usize]
                     .vacancies,
                 [selected]
             );

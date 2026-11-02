@@ -72,6 +72,10 @@ struct FrameBuilder {
     scalar: Vec<Option<bool>>,
     scalar_types: Vec<ScalarState>,
     current_scalar_types: Vec<Option<ScalarType>>,
+    #[expect(
+        clippy::option_option,
+        reason = "outer: whether a hint is set; inner: the scalar it names, or none"
+    )]
     scalar_hints: Vec<Option<Option<ScalarType>>>,
     scalar_results: Vec<Option<ScalarType>>,
     result_ownership: Vec<OwnershipClass>,

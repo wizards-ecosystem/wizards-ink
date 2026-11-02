@@ -247,10 +247,16 @@ impl PhysicalState {
         }
     }
 
-    fn call_transfer(&mut self, input: &PhysicalInput<'_>, start: Reg, count: u32, table: u32) {
+    fn call_transfer(
+        &mut self,
+        input: &PhysicalInput<'_>,
+        start: Reg,
+        count: u32,
+        writebacks: u32,
+    ) {
         self.owners
             .retain(|owner| !in_range(owner.drop.slot, start, count));
-        for writeback in &input.writebacks[table as usize] {
+        for writeback in &input.writebacks[writebacks as usize] {
             self.move_operand(input, writeback.source);
         }
     }
@@ -379,11 +385,11 @@ impl Disposition<'_> {
         let mut return_entries = Vec::new();
         {
             let input = self.input();
-            if let Op::Call(_, _, window, count, table) = op {
+            if let Op::Call(_, _, window, count, writebacks) = op {
                 let mut pending = before.clone();
-                pending.call_transfer(&input, window, count, table);
+                pending.call_transfer(&input, window, count, writebacks);
                 delivery = Some(pending.clone());
-                for writeback in &input.writebacks[table as usize] {
+                for writeback in &input.writebacks[writebacks as usize] {
                     return_entries
                         .push(pending.entries(&input.cleanups[writeback.return_plan as usize]));
                     pending.restore(&input, &before, writeback);
@@ -393,8 +399,8 @@ impl Disposition<'_> {
         }
         let kind = self.plan_kind(op, original, &before, state, delivery);
         self.body.unwind[pc] = self.intern(entries, kind, before.retiring);
-        if let Op::Call(dst, callee, window, count, table) = op {
-            let mut updated = self.writebacks[table as usize].clone();
+        if let Op::Call(dst, callee, window, count, writebacks) = op {
+            let mut updated = self.writebacks[writebacks as usize].clone();
             for (writeback, entries) in updated.iter_mut().zip(return_entries) {
                 writeback.return_plan = self.intern(entries, PlanKind::Scope, before.retiring);
             }
@@ -652,14 +658,14 @@ fn apply_vacancy_claim(
         plan = intern_plan(&mut program.cleanups, plans, claim);
     }
     program.bodies[index].unwind[pc] = plan;
-    if let Op::Call(_, _, _, _, table) = program.bodies[index].code[pc] {
-        let mut writebacks = program.writebacks[table as usize].clone();
-        for (writeback, state) in writebacks.iter_mut().zip(returns) {
+    if let Op::Call(_, _, _, _, writebacks) = program.bodies[index].code[pc] {
+        let mut updated = program.writebacks[writebacks as usize].clone();
+        for (writeback, state) in updated.iter_mut().zip(returns) {
             writeback.return_plan = decorate_plan(program, plans, writeback.return_plan, &state);
         }
-        let table = program.push_writebacks(writebacks);
+        let pushed = program.push_writebacks(updated);
         if let Op::Call(_, _, _, _, current) = &mut program.bodies[index].code[pc] {
-            *current = table;
+            *current = pushed;
         }
     }
 }
@@ -714,9 +720,9 @@ fn vacancies_in_flight(
     let mut transferred = state.to_vec();
     let mut returns = Vec::new();
     match body.code[pc] {
-        Op::Call(_, _, window, count, table) => {
+        Op::Call(_, _, window, count, writebacks) => {
             transferred.retain(|place| !in_window(place, window, count));
-            for writeback in &program.writebacks[table as usize] {
+            for writeback in &program.writebacks[writebacks as usize] {
                 let source = writeback.source;
                 if source.mode != OperandMode::Move {
                     continue;
@@ -732,7 +738,7 @@ fn vacancies_in_flight(
                 }
             }
             let mut restored = transferred.clone();
-            for writeback in &program.writebacks[table as usize] {
+            for writeback in &program.writebacks[writebacks as usize] {
                 returns.push(restored.clone());
                 if writeback.source.mode == OperandMode::Move {
                     restored.retain(|place| *place != writeback.source.place);

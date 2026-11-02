@@ -319,8 +319,7 @@ impl Vm<'_> {
 
     pub(super) fn read_absolute_int(&self, slot: usize) -> i64 {
         match self.resolved_slot(slot) {
-            Slot::Int(value) => *value,
-            Slot::Direct(Value::Int(value)) => *value,
+            Slot::Int(value) | Slot::Direct(Value::Int(value)) => *value,
             Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
                 Value::Int(value) => value,
                 _ => unreachable!("a verified scalar field borrow has its declared representation"),
@@ -339,8 +338,7 @@ impl Vm<'_> {
 
     pub(super) fn read_absolute_float(&self, slot: usize) -> f64 {
         match self.resolved_slot(slot) {
-            Slot::Float(value) => *value,
-            Slot::Direct(Value::Float(value)) => *value,
+            Slot::Float(value) | Slot::Direct(Value::Float(value)) => *value,
             Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
                 Value::Float(value) => value,
                 _ => unreachable!("a verified scalar field borrow has its declared representation"),
@@ -359,8 +357,7 @@ impl Vm<'_> {
 
     pub(super) fn read_absolute_bool(&self, slot: usize) -> bool {
         match self.resolved_slot(slot) {
-            Slot::Bool(value) => *value,
-            Slot::Direct(Value::Bool(value)) => *value,
+            Slot::Bool(value) | Slot::Direct(Value::Bool(value)) => *value,
             Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
                 Value::Bool(value) => value,
                 _ => unreachable!("a verified scalar field borrow has its declared representation"),
@@ -382,14 +379,15 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn scalar_equal(&self, base: usize, a: Reg, b: Reg) -> Option<bool> {
+    pub(super) fn scalar_equal(&self, base: usize, left: Reg, right: Reg) -> Option<bool> {
         match (
-            self.resolved_slot(base + a as usize),
-            self.resolved_slot(base + b as usize),
+            self.resolved_slot(base + left as usize),
+            self.resolved_slot(base + right as usize),
         ) {
-            (Slot::Int(a), Slot::Int(b)) => Some(a == b),
-            (Slot::Float(a), Slot::Float(b)) => Some(a == b),
-            (Slot::Bool(a), Slot::Bool(b)) => Some(a == b),
+            (Slot::Int(left), Slot::Int(right)) => Some(left == right),
+            #[expect(clippy::float_cmp, reason = "guest Float equality is IEEE equality")]
+            (Slot::Float(left), Slot::Float(right)) => Some(left == right),
+            (Slot::Bool(left), Slot::Bool(right)) => Some(left == right),
             (Slot::Unit, Slot::Unit) => Some(true),
             _ => None,
         }
@@ -399,7 +397,12 @@ impl Vm<'_> {
         target_family = "wasm",
         expect(clippy::unused_self, reason = "only a native slot carries a variant")
     )]
-    pub(super) fn native_variant_difference(&self, base: usize, a: Reg, b: Reg) -> Option<bool> {
+    pub(super) fn native_variant_difference(
+        &self,
+        base: usize,
+        left: Reg,
+        right: Reg,
+    ) -> Option<bool> {
         #[cfg(not(target_family = "wasm"))]
         fn tag(slot: &Slot) -> Option<(crate::check::types::EnumId, u32)> {
             match slot {
@@ -411,13 +414,13 @@ impl Vm<'_> {
 
         #[cfg(not(target_family = "wasm"))]
         {
-            let a = tag(self.resolved_slot(base + a as usize))?;
-            let b = tag(self.resolved_slot(base + b as usize))?;
-            (a != b).then_some(false)
+            let left = tag(self.resolved_slot(base + left as usize))?;
+            let right = tag(self.resolved_slot(base + right as usize))?;
+            (left != right).then_some(false)
         }
         #[cfg(target_family = "wasm")]
         {
-            let _ = (base, a, b);
+            let _ = (base, left, right);
             None
         }
     }
@@ -425,16 +428,16 @@ impl Vm<'_> {
     pub(super) fn scalar_ordering(
         &self,
         base: usize,
-        a: Reg,
-        b: Reg,
+        left: Reg,
+        right: Reg,
     ) -> Option<std::cmp::Ordering> {
         match (
-            self.resolved_slot(base + a as usize),
-            self.resolved_slot(base + b as usize),
+            self.resolved_slot(base + left as usize),
+            self.resolved_slot(base + right as usize),
         ) {
-            (Slot::Int(a), Slot::Int(b)) => Some(a.cmp(b)),
-            (Slot::Float(a), Slot::Float(b)) => a.partial_cmp(b),
-            (Slot::Bool(a), Slot::Bool(b)) => Some(a.cmp(b)),
+            (Slot::Int(left), Slot::Int(right)) => Some(left.cmp(right)),
+            (Slot::Float(left), Slot::Float(right)) => left.partial_cmp(right),
+            (Slot::Bool(left), Slot::Bool(right)) => Some(left.cmp(right)),
             (Slot::Unit, Slot::Unit) => Some(std::cmp::Ordering::Equal),
             _ => None,
         }
