@@ -16,6 +16,31 @@ const REQUIRED_SECTIONS: [&str; 9] = [
 ];
 const TEMPLATE_FROM: u32 = 125;
 
+/// The only directories under `docs/` ([ADR-0174]); a new one is a decision, not a place for a log.
+const DOC_DIRECTORIES: [&str; 7] = [
+    "assets",
+    "decisions",
+    "declarations",
+    "design",
+    "formal",
+    "launch",
+    "spec",
+];
+
+/// Paths that left the tree for the evidence tag ([ADR-0174]); restored copies stay untracked.
+const LEFT_THE_TREE: [&str; 7] = [
+    "docs/research/",
+    "evals/leetcode/results/",
+    "evals/leetcode/findings/",
+    "evals/leetcode/REPORT.md",
+    "evals/leetcode/FINDINGS.md",
+    "evals/leetcode/RESEARCH.md",
+    "generated/runs/",
+];
+
+/// Tracked KiB per area: growth past a ceiling fails, and a ceiling 20% over the area must come down.
+const TRACKED_KIB: [(&str, u64); 3] = [("docs", 3072), ("evals", 7400), ("benchmarks", 110)];
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -301,6 +326,139 @@ fn the_reference_scanners_catch_what_they_exist_to_catch() {
         missing_ledger_references("G-001 holds; G-999 was renumbered; WZA-G-001x", &rows),
         vec!["G-999".to_owned()]
     );
+}
+
+fn tracked_paths() -> Vec<String> {
+    let output = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root())
+        .output()
+        .expect("git ls-files");
+    assert!(output.status.success(), "git ls-files failed");
+    String::from_utf8(output.stdout)
+        .expect("tracked paths are UTF-8")
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn has_date_stamp(name: &str) -> bool {
+    name.as_bytes().windows(10).any(|window| {
+        window.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+    })
+}
+
+fn log_defect(path: &str) -> Option<String> {
+    if LEFT_THE_TREE.iter().any(|left| path.starts_with(left)) {
+        return Some(format!("{path} left the tree for the evidence tag"));
+    }
+    if path.starts_with("evals/leetcode/comparisons/")
+        && path.matches('/').count() == 4
+        && (path.ends_with(".json") || path.ends_with(".md"))
+    {
+        return Some(format!("{path} left the tree for the evidence tag"));
+    }
+    if let Some((directory, _)) = path
+        .strip_prefix("docs/")
+        .and_then(|rest| rest.split_once('/'))
+        && !DOC_DIRECTORIES.contains(&directory)
+    {
+        return Some(format!("{path} is under an unlisted docs/ directory"));
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if ["docs/", "benchmarks/", "evals/"]
+        .iter()
+        .any(|area| path.starts_with(area))
+        && has_date_stamp(name)
+    {
+        return Some(format!("{path} has a date in its name"));
+    }
+    if [".log", ".lcov", ".gz"]
+        .iter()
+        .any(|extension| name.ends_with(extension))
+    {
+        return Some(format!("{path} is a log"));
+    }
+    None
+}
+
+fn size_defect(area: &str, kib: u64, ceiling: u64) -> Option<String> {
+    if kib > ceiling {
+        return Some(format!(
+            "{area} tracks {kib} KiB, over its {ceiling} KiB ceiling: evidence belongs outside the tree"
+        ));
+    }
+    (kib * 6 < ceiling * 5)
+        .then(|| format!("{area} tracks {kib} KiB and its ceiling still says {ceiling}: lower it"))
+}
+
+/// [ADR-0174]: prose never held this, so a failing test does.
+#[test]
+fn the_tree_keeps_no_logs_of_its_work() {
+    let defects: Vec<String> = tracked_paths()
+        .iter()
+        .filter_map(|path| log_defect(path))
+        .collect();
+    assert!(defects.is_empty(), "{}", defects.join("\n"));
+}
+
+#[test]
+fn tracked_size_stays_under_its_ratchet() {
+    let root = root();
+    let paths = tracked_paths();
+    let mut defects = Vec::new();
+    for (area, ceiling) in TRACKED_KIB {
+        let bytes: u64 = paths
+            .iter()
+            .filter(|path| path.starts_with(&format!("{area}/")))
+            .filter_map(|path| std::fs::metadata(root.join(path)).ok())
+            .map(|metadata| metadata.len())
+            .sum();
+        defects.extend(size_defect(area, bytes / 1024, ceiling));
+    }
+    assert!(
+        defects.is_empty(),
+        "the ratchet only turns one way:\n{}",
+        defects.join("\n")
+    );
+}
+
+#[test]
+fn the_log_scanner_catches_what_it_exists_to_catch() {
+    for refused in [
+        "docs/research/README.md",
+        "docs/notes/plan.md",
+        "docs/spec/review-2026-11-02.md",
+        "benchmarks/memory/gate-2026-11-02.json",
+        "evals/leetcode/results/run.json",
+        "evals/leetcode/REPORT.md",
+        "evals/leetcode/comparisons/arrays/cases.json",
+        "generated/runs/one.md",
+        "crates/wizc/out.log",
+        "crates/wizc/coverage.lcov",
+        "fuzz/bundle.gz",
+    ] {
+        assert!(log_defect(refused).is_some(), "{refused} passed");
+    }
+    for allowed in [
+        "docs/README.md",
+        "docs/declarations/m1.md",
+        "docs/spec/01-lexical.md",
+        "evals/leetcode/comparisons/arrays/lc0001_two_sum/solution.wzi",
+        "evals/leetcode/comparisons/arrays/observer/Cargo.toml",
+        "evals/leetcode/qualification.json",
+        "crates/wizc/tests/2026-11-02.rs",
+    ] {
+        assert_eq!(log_defect(allowed), None);
+    }
+    assert_eq!(size_defect("docs", 100, 100), None);
+    assert_eq!(size_defect("docs", 90, 100), None);
+    assert!(size_defect("docs", 101, 100).is_some());
+    assert!(size_defect("docs", 80, 100).is_some());
 }
 
 #[test]
