@@ -43,7 +43,9 @@ loop as an ascending one plus a subtraction: `let i = text.len() - back_i`. A gr
    mechanism for `Map` and `Arena`. It has no row now.
 4. **Builders.** No language feature. A builder is `var`, `for` and `push`, and construction is
    labels, defaults, `Type(..base, field: v)` and constructor functions.
-5. **Graphs.** No module until G-112 has a consumer, and the first code is plain functions.
+5. **Graphs.** No library module of graph algorithm helpers until a consumer needs one, and the first
+   code is plain functions. G-096's owned graph domain, `Arena<T>` and `Graph<Node, Edge>` under
+   [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md), is a separate commitment and stands.
 
 ## Rejected
 
@@ -67,14 +69,19 @@ loop as an ascending one plus a subtraction: `let i = text.len() - back_i`. A gr
 
 ## Interactions
 
-- **Memory:** none. `Stride` is a plain value, and `for` over it allocates nothing, like a `Range`.
-- **Effects, authority, concurrency:** none. Nothing here calls back into user code that a loop does
-  not already call.
+- **Memory:** `Stride` is a plain value, and `for` over it allocates nothing, like a `Range`.
+  `map(Range, f)` allocates the list it returns, and `Set.to_list()` allocates a list of every member.
+  `List.remove(i)` moves every element after `i`, and like any write to a shared list it first copies
+  what it writes.
+- **Effects, authority, concurrency:** `map(Range, f)` calls `f` and forwards its behavior, like the
+  `map` rows in the [prelude inventory](../spec/prelude-inventory.md), which say "forwards callback".
+  Nothing else here calls back into user code, and nothing here needs authority.
 - **Tooling:** G-083 adds prelude rows to the generated inventory when it lands. No page describes
   `Stride` as shipped before then.
 - **Native and component boundaries:** `for` over `Stride` is implemented on every backend that
   implements `for`, with G-083's acceptance.
-- **Self-hosting:** G-112 decides what its graph code needs. No temporary API is added for it.
+- **Self-hosting:** the M3 design document names how G-112 obtains graph domains
+  ([decision points](../../ROADMAP.md#decision-points)). No temporary API is added for it.
 
 ## Migration status
 

@@ -8,6 +8,8 @@
   the benchmark gate a measure of the leverage claim,
   [ADR-0010](0010-memory-optimized-rc.md) and [ADR-0163](0163-a-scope-owns-its-childrens-leftover-results.md)
   in the revisit clauses that read a gate's bound,
+  [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md) in the sentence that keeps Tier A's
+  thresholds and Tier B's Foundation requirement binding,
   [ADR-0171](0171-quiet-host-measurements-run-on-the-laptop-runner.md) and
   [ADR-0172](0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md) in their
   bounds and ratio rule, [docs/design/memory.md](../design/memory.md) in its gate language, and
@@ -50,8 +52,8 @@ comparisons on a named machine.**
    keeps binding what may be said from it.
 2. **What retires as a door.** ADR-0086's 1.5x threshold and the sentence that the churn harness is
    the performance gate. The bounds of ADR-0171 and ADR-0172 and ADR-0171's ratio rule, since no bound
-   remains to scale. Tier A and Tier B, whose numbers stay published as reference values a record
-   compares with. The within-twice pairing bound of the G-031 measurement. The clause of the E-5
+   remains to scale. Tier A and Tier B, whose numbers stay published as reference values a reader
+   compares a record with. The within-twice pairing bound of the G-031 measurement. The clause of the E-5
    and E-6 criteria at the evidence tag that requires the seven rows to stay within 1.5x: a
    candidate's record is reported beside its baseline on one machine, and the owner reads it at
    the decision point.
@@ -72,8 +74,9 @@ comparisons on a named machine.**
 6. **What a claim may rest on.** No page may state a performance promise, or a status or plan that
    depends on a retired bound. A past result is stated as what was measured, on which machine, at
    which revision.
-7. **Revisiting the memory model.** A comparison the owner reads as too costly can still open the
-   question. The replacement record carries what ADR-0086 required: per-row profiles and counters,
+7. **Revisiting the memory model.** A reproducible comparison on a named machine, with profiles
+   attributing the cost to value semantics, can still open the question, and the record that reopens
+   it judges whether the cost is too much. That record carries what ADR-0086 required: per-row profiles and counters,
    an explanation of the allocation-free unique-COW result, and allocation or reclamation measured as
    the dominant cost. ADR-0010's "wide margin" and ADR-0163's "past its bound" read the same way: a
    measurement to repeat and to read, with no fixed ratio behind it.
@@ -100,27 +103,34 @@ comparisons on a named machine.**
   evidence and never as guarantees.
 - **Effects, authority, concurrency:** none.
 - **Tooling:** `benchmarks/memory/run.ps1` loses `-RequireGate` and the record's `gate_1_5x` and
-  `gate_held` fields, which bumps its schema to 4. It still refuses a checksum disagreement, and the
-  Wizzy runner still refuses a workload whose hot path is not natively lowered.
+  `gate_held` fields, which bumps its schema to 4. It also loses its refusal of a dirty tree, so a record
+  from a dirty tree is now flagged only by `repository.clean`. It still refuses a checksum
+  disagreement, and the Wizzy runner still refuses a workload whose hot path is not natively lowered.
   `release.yml`'s `memory-gate` job becomes `memory-record`: a release still produces and retains
-  the record, and no ratio can stop one. `benchmarks/scale/run.ps1` keeps comparing with the
-  reference values and recording the result.
+  the record, and no ratio can stop one. `benchmarks/scale/run.ps1` compares with no value: its
+  schema 3 drops `strict_bounds_ns`, `met`, every timing comparison and the example's within-twice
+  field. A regular record at 100K or 1M lines carries `evidence_gaps`, which names what the
+  measurement failed to establish and says nothing about how fast it ran.
 - **Native and component boundaries:** ADR-0086's agreement between native and VM execution, and
   its exits through the generic VM boundary, stand.
 - **Self-hosting:** none.
 - **Claims:** [docs/vision.md](../vision.md#identity-register)'s value-semantics falsifier now names
-  a comparison and the owner's reading of it. "Faster than Go" stays forbidden.
+  a reproducible comparison with profiles attributing the cost to value semantics, judged in the
+  record that reopens the choice. "Faster than Go" stays forbidden.
 
 ## Migration status
 
 Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). No program's meaning changes.
-A schema-3 record keeps its gate fields, and a schema-4 record has none.
+A schema-3 memory record keeps its gate fields, and a schema-4 record has none. A schema-2 scale
+record keeps its bounds and verdict, and a schema-3 record has neither.
 
 ## Acceptance
 
 `crates/wizc/tests/law.rs`, `thesis.rs` and `records.rs` pass with G-028 and G-031 still held on
-their declaration, and `benchmarks/memory/run.ps1` exits zero at any ratio and nonzero on a checksum
-disagreement. The next quiet-host memory record is the first at schema 4.
+their declaration. No test runs `benchmarks/memory/run.ps1`. Reading it shows that it compares no
+ratio with any limit and that a checksum disagreement reaches a `throw`, and the release's
+`memory-record` job runs the comparison and retains the record. The next quiet-host memory record is
+the first at schema 4.
 
 ## Rationale
 

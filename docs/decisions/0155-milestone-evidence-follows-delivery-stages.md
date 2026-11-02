@@ -3,6 +3,7 @@
 - Status: accepted; delivery mapping specified, no new milestone declaration
 - Date: 2026-10-10
 - Amends: the delivery timing in [ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md), and [ROADMAP.md](../../ROADMAP.md)
+- Amended by: [ADR-0176](0176-performance-numbers-are-information-not-doors.md) (Tier A's thresholds and Tier B's Foundation requirement stop being binding)
 - Reaffirms: [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) and [ADR-0149](0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)
 
 ## Problem
