@@ -382,12 +382,11 @@ struct SiteStackNode {
     parent: SiteStackId,
 }
 
-/// What a `for inout` writes back: its binding, its iterable place and that place's value.
+/// What a `for inout` writes back: its binding and its iterable place.
 #[derive(Clone, Copy)]
 pub(super) struct LoopElement {
     pub(super) pat: PatId,
     pub(super) iterable: ExprId,
-    pub(super) value: ValueId,
 }
 
 /// What a `return` needs of a loop it leaves.

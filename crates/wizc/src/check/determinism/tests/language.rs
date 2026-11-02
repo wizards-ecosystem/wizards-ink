@@ -168,6 +168,18 @@ fn a_return_or_try_out_of_a_for_inout_writes_its_element_back() {
         "../../../../tests/fixtures/embedded/programs/determinism/a_return_or_try_out_of_a_for_inout_writes_its_element_back-03.wzi"
     );
     assert!(codes(written).is_empty(), "{:?}", codes(written));
+    let later_turn_returned = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/a_return_or_try_out_of_a_for_inout_writes_its_element_back-04.wzi"
+    );
+    assert_eq!(codes(later_turn_returned), ["nondeterministic-channel"]);
+    let later_turn_tried = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/a_return_or_try_out_of_a_for_inout_writes_its_element_back-05.wzi"
+    );
+    assert_eq!(codes(later_turn_tried), ["nondeterministic-channel"]);
+    let later_turn_then_panic = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/a_return_or_try_out_of_a_for_inout_writes_its_element_back-06.wzi"
+    );
+    assert_eq!(codes(later_turn_then_panic), ["nondeterministic-channel"]);
 }
 
 #[test]

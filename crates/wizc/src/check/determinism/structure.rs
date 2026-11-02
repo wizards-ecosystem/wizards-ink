@@ -26,9 +26,9 @@ impl Checker<'_, '_> {
         &mut self,
         module: ModuleId,
         mut expr: ExprId,
+        mut path: PathId,
         value: &mut ValueId,
     ) -> Result<Option<(EnvPlace, PathId)>, CompilerError> {
-        let mut path = None;
         loop {
             self.budget.work(1)?;
             match self.ast(module).expr(expr).kind {

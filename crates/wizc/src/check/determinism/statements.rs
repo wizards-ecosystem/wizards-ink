@@ -116,7 +116,6 @@ impl<'budget> Checker<'budget, '_> {
                 LoopElement {
                     pat: iter.pat,
                     iterable: iter.iterable,
-                    value: iterable_value,
                 },
             );
         }
@@ -142,7 +141,6 @@ impl<'budget> Checker<'budget, '_> {
             let element = LoopElement {
                 pat: iter.pat,
                 iterable: iter.iterable,
-                value: iterable_value,
             };
             if reached || continues.is_some() {
                 work.env = self.write_back_element(element, work.env, work.module)?;
@@ -521,10 +519,7 @@ impl<'budget> Checker<'budget, '_> {
         let path = self
             .workspace
             .path_prepend(self.budget, Projection::ANY_ELEMENT, None)?;
-        let updated = self
-            .workspace
-            .value_replace(self.budget, element.value, path, value)?;
-        if !self.assign_place(module, element.iterable, updated, &mut env)? {
+        if !self.assign_place_at(module, element.iterable, path, value, &mut env)? {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         }
         Ok(env)

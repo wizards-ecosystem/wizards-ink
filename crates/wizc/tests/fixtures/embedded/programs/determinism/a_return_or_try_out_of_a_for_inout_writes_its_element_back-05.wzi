@@ -1,0 +1,28 @@
+fn set(
+    hs: inout List<Channel<Int>>,
+    b: Channel<Int>,
+    r: Result<Int, Int>,
+) -> Result<Int, Int> {
+    var first = true
+    for inout h in &hs {
+        if !first {
+            let _ = try r
+        }
+        first = false
+        h = b
+    }
+    hs = []
+    Ok(1)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var hs = [a, a]
+        let _ = set(&hs, b, Err(1))
+        let t = spawn b.send(1)
+        hs[0].send(2)
+        t.join()
+    }
+}

@@ -36,7 +36,7 @@ use crate::span::Span;
 use outputs::Outputs;
 use reach::{deterministic_reach, function_definition};
 use storage::{
-    BindingBatch, CallableTarget, CallableValueId, ContextId, EnvId, FnStackId, IndexKey,
+    BindingBatch, CallableTarget, CallableValueId, ContextId, EnvId, FnStackId, IndexKey, PathId,
     Projection, ReturnStackId, Segment, SiteStackId, TypeStackId, ValueId, ValueListId, Workspace,
     text_cmp,
 };
@@ -409,10 +409,21 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         module: ModuleId,
         expr: ExprId,
+        value: ValueId,
+        env: &mut EnvId,
+    ) -> Result<bool, CompilerError> {
+        self.assign_place_at(module, expr, None, value, env)
+    }
+
+    fn assign_place_at(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        path: PathId,
         mut value: ValueId,
         env: &mut EnvId,
     ) -> Result<bool, CompilerError> {
-        let Some((root, path)) = self.assignment_place(module, expr, &mut value)? else {
+        let Some((root, path)) = self.assignment_place(module, expr, path, &mut value)? else {
             return Ok(false);
         };
         let base = match root {
