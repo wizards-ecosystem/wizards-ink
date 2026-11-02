@@ -145,3 +145,18 @@ fn a_comment_inside_the_clause_is_left_to_git() {
     let side = |row: &str| format!("fn f() uses {row}, // note\n    z\n{{\n    1\n}}\n");
     conflicted(&side("io"), &side("a, io"), &side("b, io"));
 }
+
+#[test]
+fn a_comment_before_the_clause_may_end_on_any_letter() {
+    let side = include_str!(
+        "../../tests/fixtures/embedded/layout-inputs/merge/a_comment_before_the_clause_may_end_on_any_letter-01.wzi"
+    );
+    assert_eq!(
+        merged(
+            side,
+            &side.replace("io", "a, io"),
+            &side.replace("io", "b, io")
+        ),
+        side.replace("io", "a, b, io")
+    );
+}

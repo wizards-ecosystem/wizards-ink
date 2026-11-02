@@ -179,9 +179,7 @@ fn clause_site(
     };
     let span = tree.node(clause).span;
     // Take the space before `uses` too, so removing the clause leaves no trailing space.
-    let start = source[..span.start as usize]
-        .rfind(|character: char| !character.is_whitespace())
-        .map_or(span.start as usize, |at| at + 1) as u32;
+    let start = source[..span.start as usize].trim_end().len() as u32;
     if comment_overlaps(lexed, span.start, span.end) {
         return None;
     }
