@@ -749,3 +749,38 @@ fn a_non_unicode_stem_is_an_invalid_module_path() {
         "good"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_imported_fifo_is_refused_without_waiting_for_a_writer() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = std::env::temp_dir().join(format!("wizzy-imported-fifo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let entry = root.join("main.wzi");
+    std::fs::write(
+        &entry,
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/imports/an_imported_fifo_is_refused_without_waiting_for_a_writer-01.wzi"
+        ),
+    )
+    .unwrap();
+    let name = std::ffi::CString::new(root.join("pipe.wzi").as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is retained and NUL terminated for the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let loading = entry.clone();
+    std::thread::spawn(move || {
+        done.send(load_program(&loading).err()).unwrap();
+    });
+    let error = finished
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("opening an imported FIFO waited for a writer");
+    let Some(CompilerError::Load(load)) = &error else {
+        panic!("an imported FIFO is a load error: {error:?}")
+    };
+    assert_eq!(load.code, "not-regular-file");
+    std::fs::remove_dir_all(root).unwrap();
+}

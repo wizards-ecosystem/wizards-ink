@@ -1,0 +1,5 @@
+import pipe
+
+fn main() {
+    pipe.run()
+}

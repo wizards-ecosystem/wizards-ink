@@ -134,7 +134,9 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             capacity: &mut module_capacity,
             analyze,
         };
-        let source = self.read_source(entry)?;
+        let source = self.read_with(entry, || {
+            self.access.read_entry(request, entry, self.failure)
+        })?;
         let name = module_name_with_request(request, entry, self.failure)?;
         let path = path_text_with_request(request, entry)?;
         let entry_module =
@@ -163,6 +165,16 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     }
 
     fn read_source(&self, path: &Path) -> Result<String, CompilerError> {
+        self.read_with(path, || {
+            self.access.read_source(self.request, path, self.failure)
+        })
+    }
+
+    fn read_with(
+        &self,
+        path: &Path,
+        read: impl FnOnce() -> Result<String, CompilerError>,
+    ) -> Result<String, CompilerError> {
         let request = self.request;
         request.control().poll()?;
         let spelling = path_text_with_request(request, path)?;
@@ -174,7 +186,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
                     return copy_prepaid_text(request.control(), source);
                 }
             }
-            let source = self.access.read_source(request, path, self.failure)?;
+            let source = read()?;
             request.admit_source(&spelling, &source)?;
             Ok(source)
         })();

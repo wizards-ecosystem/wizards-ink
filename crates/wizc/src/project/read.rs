@@ -40,6 +40,33 @@ pub(super) fn read_source(
     read_stream(meter, file, path, failure)
 }
 
+/// A source a program names, not one its caller pipes in: the open cannot wait on a FIFO writer,
+/// and what is neither a file nor a directory is refused.
+pub(super) fn read_named_source(
+    request: &CompilerRequest,
+    path: &Path,
+    failure: LoadFailureMode,
+) -> Result<String, CompilerError> {
+    let meter = request.control();
+    meter.poll()?;
+    precharge_file_open_and_retirement(request)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options
+        .open(path)
+        .map_err(|error| unreadable(meter, path, &error, failure))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| unreadable(meter, path, &error, failure))?;
+    if !metadata.is_file() && !metadata.is_dir() {
+        return Err(failure.resolve(meter, LoadError::not_regular(request, path)));
+    }
+    meter.poll()?;
+    read_stream(meter, file, path, failure)
+}
+
 pub(super) fn precharge_file_open_and_retirement(
     request: &CompilerRequest,
 ) -> Result<(), CompilerError> {

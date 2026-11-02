@@ -36,6 +36,14 @@ pub(super) trait SourceAccess {
         path: &Path,
         failure: LoadFailureMode,
     ) -> Result<String, CompilerError>;
+    fn read_entry(
+        &self,
+        request: &CompilerRequest,
+        path: &Path,
+        failure: LoadFailureMode,
+    ) -> Result<String, CompilerError> {
+        self.read_source(request, path, failure)
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -146,6 +154,16 @@ impl SourceAccess for AmbientSourceAccess {
     }
 
     fn read_source(
+        &self,
+        request: &CompilerRequest,
+        path: &Path,
+        failure: LoadFailureMode,
+    ) -> Result<String, CompilerError> {
+        read::read_named_source(request, path, failure)
+    }
+
+    // The entry a command line names may be `/dev/stdin` or a process substitution.
+    fn read_entry(
         &self,
         request: &CompilerRequest,
         path: &Path,
