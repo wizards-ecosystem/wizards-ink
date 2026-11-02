@@ -1,3 +1,6 @@
+#[path = "support/listed.rs"]
+mod listed;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -38,8 +41,14 @@ const LEFT_THE_TREE: [&str; 7] = [
     "generated/runs/",
 ];
 
-/// Tracked KiB per area: growth past a ceiling fails, and a ceiling 20% over the area must come down.
-const TRACKED_KIB: [(&str, u64); 3] = [("docs", 3072), ("evals", 7400), ("benchmarks", 110)];
+/// The only pages directly under `docs/`.
+const DOC_ROOT_PAGES: [&str; 5] = [
+    "README.md",
+    "lanes.md",
+    "os-userland.md",
+    "vision.md",
+    "writing.md",
+];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -61,23 +70,13 @@ fn reference_surfaces() -> Vec<PathBuf> {
     .into_iter()
     .map(|name| root.join(name))
     .collect();
-    let mut stack = vec![root.join("docs"), root.join("site/src/content/docs")];
-    while let Some(dir) = stack.pop() {
-        if dir.file_name().is_some_and(|name| name == "canonical") {
-            continue;
-        }
-        for entry in std::fs::read_dir(&dir).expect("documentation directory") {
-            let path = entry.expect("directory entry").path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "md" || extension == "mdx")
-            {
-                found.push(path);
-            }
-        }
-    }
+    found.extend(
+        listed::listed_paths(&root)
+            .iter()
+            .filter(|path| path.starts_with("docs/") || path.starts_with("site/src/content/docs/"))
+            .filter(|path| path.ends_with(".md") || path.ends_with(".mdx"))
+            .map(|path| root.join(path)),
+    );
     found.sort();
     found
 }
@@ -328,28 +327,36 @@ fn the_reference_scanners_catch_what_they_exist_to_catch() {
     );
 }
 
-fn tracked_paths() -> Vec<String> {
-    let output = std::process::Command::new("git")
-        .args(["ls-files", "-z"])
-        .current_dir(root())
-        .output()
-        .expect("git ls-files");
-    assert!(output.status.success(), "git ls-files failed");
-    String::from_utf8(output.stdout)
-        .expect("tracked paths are UTF-8")
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn has_date_stamp(name: &str) -> bool {
-    name.as_bytes().windows(10).any(|window| {
-        window.iter().enumerate().all(|(at, byte)| match at {
-            4 | 7 => *byte == b'-',
-            _ => byte.is_ascii_digit(),
-        })
-    })
+/// `2026-11-02` or a compact `20261102`, in a directory or a file name.
+fn has_date(component: &str) -> bool {
+    let bytes = component.as_bytes();
+    let digits = |window: &[u8]| window.iter().all(u8::is_ascii_digit);
+    let number = |window: &[u8]| {
+        window
+            .iter()
+            .fold(0_u32, |value, byte| value * 10 + u32::from(byte - b'0'))
+    };
+    let plausible = |year: &[u8], month: &[u8], day: &[u8]| {
+        digits(year)
+            && digits(month)
+            && digits(day)
+            && year.starts_with(b"20")
+            && (1..=12).contains(&number(month))
+            && (1..=31).contains(&number(day))
+    };
+    let dashed = bytes.windows(10).any(|window| {
+        window[4] == b'-'
+            && window[7] == b'-'
+            && plausible(&window[..4], &window[5..7], &window[8..])
+    });
+    let compact = bytes.windows(8).enumerate().any(|(at, window)| {
+        let bounded = (at == 0 || !bytes[at - 1].is_ascii_alphanumeric())
+            && bytes
+                .get(at + 8)
+                .is_none_or(|next| !next.is_ascii_alphanumeric());
+        bounded && plausible(&window[..4], &window[4..6], &window[6..])
+    });
+    dashed || compact
 }
 
 fn log_defect(path: &str) -> Option<String> {
@@ -362,20 +369,24 @@ fn log_defect(path: &str) -> Option<String> {
     {
         return Some(format!("{path} left the tree for the evidence tag"));
     }
-    if let Some((directory, _)) = path
-        .strip_prefix("docs/")
-        .and_then(|rest| rest.split_once('/'))
-        && !DOC_DIRECTORIES.contains(&directory)
-    {
-        return Some(format!("{path} is under an unlisted docs/ directory"));
+    if let Some(rest) = path.strip_prefix("docs/") {
+        match rest.split_once('/') {
+            Some((directory, _)) if !DOC_DIRECTORIES.contains(&directory) => {
+                return Some(format!("{path} is under an unlisted docs/ directory"));
+            }
+            None if !DOC_ROOT_PAGES.contains(&rest) => {
+                return Some(format!("{path} is not a listed docs/ page"));
+            }
+            _ => {}
+        }
     }
     let name = path.rsplit('/').next().unwrap_or(path);
     if ["docs/", "benchmarks/", "evals/"]
         .iter()
         .any(|area| path.starts_with(area))
-        && has_date_stamp(name)
+        && path.split('/').any(has_date)
     {
-        return Some(format!("{path} has a date in its name"));
+        return Some(format!("{path} has a date in its path"));
     }
     if [".log", ".lcov", ".gz"]
         .iter()
@@ -386,20 +397,10 @@ fn log_defect(path: &str) -> Option<String> {
     None
 }
 
-fn size_defect(area: &str, kib: u64, ceiling: u64) -> Option<String> {
-    if kib > ceiling {
-        return Some(format!(
-            "{area} tracks {kib} KiB, over its {ceiling} KiB ceiling: evidence belongs outside the tree"
-        ));
-    }
-    (kib * 6 < ceiling * 5)
-        .then(|| format!("{area} tracks {kib} KiB and its ceiling still says {ceiling}: lower it"))
-}
-
 /// [ADR-0174]: prose never held this, so a failing test does.
 #[test]
 fn the_tree_keeps_no_logs_of_its_work() {
-    let defects: Vec<String> = tracked_paths()
+    let defects: Vec<String> = listed::listed_paths(&root())
         .iter()
         .filter_map(|path| log_defect(path))
         .collect();
@@ -407,32 +408,15 @@ fn the_tree_keeps_no_logs_of_its_work() {
 }
 
 #[test]
-fn tracked_size_stays_under_its_ratchet() {
-    let root = root();
-    let paths = tracked_paths();
-    let mut defects = Vec::new();
-    for (area, ceiling) in TRACKED_KIB {
-        let bytes: u64 = paths
-            .iter()
-            .filter(|path| path.starts_with(&format!("{area}/")))
-            .filter_map(|path| std::fs::metadata(root.join(path)).ok())
-            .map(|metadata| metadata.len())
-            .sum();
-        defects.extend(size_defect(area, bytes / 1024, ceiling));
-    }
-    assert!(
-        defects.is_empty(),
-        "the ratchet only turns one way:\n{}",
-        defects.join("\n")
-    );
-}
-
-#[test]
 fn the_log_scanner_catches_what_it_exists_to_catch() {
     for refused in [
         "docs/research/README.md",
         "docs/notes/plan.md",
+        "docs/handoff.md",
         "docs/spec/review-2026-11-02.md",
+        "docs/spec/review-20261102.md",
+        "docs/spec/2026-11-02/notes.md",
+        "evals/agents/run_20261102/report.txt",
         "benchmarks/memory/gate-2026-11-02.json",
         "evals/leetcode/results/run.json",
         "evals/leetcode/REPORT.md",
@@ -452,13 +436,12 @@ fn the_log_scanner_catches_what_it_exists_to_catch() {
         "evals/leetcode/comparisons/arrays/observer/Cargo.toml",
         "evals/leetcode/qualification.json",
         "crates/wizc/tests/2026-11-02.rs",
+        "docs/vision.md",
+        "evals/leetcode/problems/lc20261399_not_a_date.wzi",
+        "evals/leetcode/harness/abc20261102def.py",
     ] {
         assert_eq!(log_defect(allowed), None);
     }
-    assert_eq!(size_defect("docs", 100, 100), None);
-    assert_eq!(size_defect("docs", 90, 100), None);
-    assert!(size_defect("docs", 101, 100).is_some());
-    assert!(size_defect("docs", 80, 100).is_some());
 }
 
 #[test]

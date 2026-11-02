@@ -10,7 +10,11 @@ import {
   runnableExamples,
 } from "../examples-manifest.mjs";
 import { canonicalWatchPaths } from "./docs-integration.mjs";
-import { normalizedBase, repoRoot } from "./route-manifest.mjs";
+import {
+  normalizedBase,
+  repoRoot,
+  repositoryFiles,
+} from "./route-manifest.mjs";
 import { sitePublic, socialCard } from "./site-metadata.mjs";
 
 const siteRoot = path.resolve(
@@ -138,7 +142,11 @@ test("published copy does not use em dashes", async () => {
     path.join(repoRoot, "STATUS.md"),
     path.join(repoRoot, "CONTRIBUTING.md"),
   ];
-  for (const root of staged) repository.push(...(await filesBelow(root)));
+  const listed = repositoryFiles().map((file) => path.join(repoRoot, file));
+  for (const root of staged)
+    repository.push(
+      ...listed.filter((file) => file.startsWith(root + path.sep)),
+    );
 
   const checked = [...authored, ...repository].filter(
     (file) =>

@@ -1,3 +1,6 @@
+#[path = "support/listed.rs"]
+mod listed;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -38,22 +41,13 @@ fn public_surfaces() -> Vec<PathBuf> {
         root.join("SECURITY.md"),
         root.join("site/src/pages/index.astro"),
     ];
-    let mut stack = vec![root.join("docs"), root.join("site/src/content/docs")];
-    while let Some(dir) = stack.pop() {
-        if dir.file_name().is_some_and(|name| name == "canonical") {
-            continue;
-        }
-        let entries =
-            std::fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
-        for entry in entries {
-            let path = entry.expect("directory entry").path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "md") {
-                surfaces.push(path);
-            }
-        }
-    }
+    surfaces.extend(
+        listed::listed_paths(&root)
+            .iter()
+            .filter(|path| path.starts_with("docs/") || path.starts_with("site/src/content/docs/"))
+            .filter(|path| path.ends_with(".md"))
+            .map(|path| root.join(path)),
+    );
     surfaces.sort();
     surfaces
 }

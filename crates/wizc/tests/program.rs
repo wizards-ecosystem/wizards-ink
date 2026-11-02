@@ -1,3 +1,6 @@
+#[path = "support/listed.rs"]
+mod listed;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -74,22 +77,16 @@ fn linking_pages() -> Vec<PathBuf> {
     .into_iter()
     .map(|name| root.join(name))
     .collect();
-    let docs = root.join("docs");
-    let mut dirs = vec![docs.clone()];
-    for entry in std::fs::read_dir(&docs).expect("docs") {
-        let path = entry.expect("docs entry").path();
-        if path.is_dir() {
-            dirs.push(path);
-        }
-    }
-    for dir in dirs {
-        for entry in std::fs::read_dir(&dir).expect("docs directory") {
-            let path = entry.expect("docs entry").path();
-            if path.extension().is_some_and(|extension| extension == "md") {
-                pages.push(path);
-            }
-        }
-    }
+    pages.extend(
+        listed::listed_paths(&root)
+            .iter()
+            .filter(|path| path.ends_with(".md"))
+            .filter(|path| {
+                path.strip_prefix("docs/")
+                    .is_some_and(|rest| rest.matches('/').count() <= 1)
+            })
+            .map(|path| root.join(path)),
+    );
     pages.sort();
     pages
 }

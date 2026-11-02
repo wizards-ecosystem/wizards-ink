@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -150,14 +151,6 @@ const excludedExact = new Map([
 const excludedPrefixes = [
   ["crates/", "crate-local package documentation remains on GitHub"],
   [
-    "evals/leetcode/results/",
-    "ignored runner output and evidence restored from its tag",
-  ],
-  [
-    "evals/leetcode/comparisons/",
-    "comparison programs; any Markdown here is ignored output",
-  ],
-  [
     "inbox_notes/",
     "git-excluded maintainer prompt inputs are not project documentation",
   ],
@@ -169,18 +162,6 @@ const excludedPrefixes = [
     "skills/",
     "portable agent skills are release artifacts, not canonical reader documentation",
   ],
-];
-
-const auditSkippedPrefixes = [
-  ".git/",
-  "build/",
-  "target/",
-  "site/.astro/",
-  "site/dist/",
-  "site/node_modules/",
-  "site/public/canonical-assets/",
-  "site/src/content/docs/canonical/",
-  "site/src/generated/",
 ];
 
 for (const name of [
@@ -217,28 +198,26 @@ export function toPosix(value) {
   return value.split(path.sep).join("/");
 }
 
-async function markdownFiles(directory, skippedPrefixes = []) {
-  const absolute = path.join(repoRoot, directory);
-  const entries = await readdir(absolute, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries.sort((left, right) =>
-    left.name.localeCompare(right.name),
-  )) {
-    const relative = path.posix.join(directory, entry.name);
-    const directoryPrefix = `${relative}/`;
-    if (
-      entry.isDirectory() &&
-      skippedPrefixes.some((prefix) => directoryPrefix.startsWith(prefix))
-    ) {
-      continue;
-    }
-    if (entry.isDirectory()) {
-      files.push(...(await markdownFiles(relative, skippedPrefixes)));
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
-      files.push(relative);
-    }
-  }
-  return files;
+// What git tracks or would track, so an ignored copy restored from an evidence tag is never read.
+export function repositoryFiles() {
+  const listed = spawnSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: repoRoot, encoding: "utf8", maxBuffer: 1 << 28 },
+  );
+  if (listed.status !== 0)
+    throw new Error(`git ls-files failed: ${listed.stderr || listed.error}`);
+  return listed.stdout
+    .split("\0")
+    .filter((file) => file && existsSync(path.join(repoRoot, file)))
+    .sort((left, right) => left.localeCompare(right));
+}
+
+function markdownFiles(directory = "") {
+  const prefix = directory ? `${directory}/` : "";
+  return repositoryFiles().filter(
+    (file) => file.startsWith(prefix) && file.toLowerCase().endsWith(".md"),
+  );
 }
 
 function groupRoute(group, source) {
@@ -259,7 +238,7 @@ export async function buildRouteManifest() {
     searchable: !route.startsWith("project/launch/"),
   }));
   for (const group of routeGroups) {
-    for (const source of await markdownFiles(group.directory)) {
+    for (const source of markdownFiles(group.directory)) {
       if (exclusionReason(source)) continue;
       routes.push({
         source,
@@ -292,7 +271,7 @@ export function validateRouteManifest(routes) {
 }
 
 export async function auditedMarkdownFiles() {
-  return markdownFiles("", auditSkippedPrefixes);
+  return markdownFiles();
 }
 
 export function exclusionReason(source) {

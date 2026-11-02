@@ -1,6 +1,9 @@
 //! A paragraph claiming a proof names its evidence class.
 //! [ADR-0042] §3.
 
+#[path = "support/listed.rs"]
+mod listed;
+
 use std::path::{Path, PathBuf};
 
 /// Words never ordinary English; `sound`, `proven` and `guarantees` are too common to list.
@@ -49,22 +52,12 @@ fn without_code(para: &str) -> String {
 }
 
 fn docs() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
-    let mut files = Vec::new();
-    let mut stack = vec![root];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "md") {
-                files.push(path);
-            }
-        }
-    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files: Vec<PathBuf> = listed::listed_paths(&root)
+        .iter()
+        .filter(|path| path.starts_with("docs/") && path.ends_with(".md"))
+        .map(|path| root.join(path))
+        .collect();
     files.sort();
     files
 }
