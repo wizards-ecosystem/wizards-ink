@@ -69,17 +69,14 @@ impl PreparedSessionEdit<'_> {
                     indices,
                     graph,
                 } = *edited;
-                let index = match graph {
-                    Some(graph) => {
-                        self.session.module_files = graph.files;
-                        self.session.revisions = graph.revisions;
-                        self.session.entry = graph.entry;
-                        graph.index
-                    }
-                    None => {
-                        self.session.module_files[index] = module_file;
-                        index
-                    }
+                let index = if let Some(graph) = graph {
+                    self.session.module_files = graph.files;
+                    self.session.revisions = graph.revisions;
+                    self.session.entry = graph.entry;
+                    graph.index
+                } else {
+                    self.session.module_files[index] = module_file;
+                    index
                 };
                 self.session.versions.publish();
                 self.session.modules = modules;
@@ -234,25 +231,24 @@ impl Session {
         } else {
             Some(self.graph_after_edit(request, index, module_file, &analyzed)?)
         };
-        let program = match &graph {
-            Some(graph) => Program::new(request, db, &graph.files, graph.entry)?,
-            None => {
-                request.work(1)?;
-                let mut files = Vec::new();
-                let mut capacity = 0;
-                request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
-                for (candidate, &active) in self.module_files.iter().enumerate() {
-                    meter.charge_work(1)?;
-                    let file = if candidate == index {
-                        module_file
-                    } else {
-                        active
-                    };
-                    request.push_vec(&mut files, &mut capacity, file)?;
-                }
-                request.work(1)?;
-                Program::new(request, db, &files, self.entry)?
+        let program = if let Some(graph) = &graph {
+            Program::new(request, db, &graph.files, graph.entry)?
+        } else {
+            request.work(1)?;
+            let mut files = Vec::new();
+            let mut capacity = 0;
+            request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
+            for (candidate, &active) in self.module_files.iter().enumerate() {
+                meter.charge_work(1)?;
+                let file = if candidate == index {
+                    module_file
+                } else {
+                    active
+                };
+                request.push_vec(&mut files, &mut capacity, file)?;
             }
+            request.work(1)?;
+            Program::new(request, db, &files, self.entry)?
         };
         request.work(1)?;
         let previous = self.versions.published(meter)?;
