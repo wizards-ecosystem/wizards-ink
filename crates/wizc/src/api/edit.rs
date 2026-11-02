@@ -234,21 +234,7 @@ impl Session {
         let program = if let Some(graph) = &graph {
             Program::new(request, db, &graph.files, graph.entry)?
         } else {
-            request.work(1)?;
-            let mut files = Vec::new();
-            let mut capacity = 0;
-            request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
-            for (candidate, &active) in self.module_files.iter().enumerate() {
-                meter.charge_work(1)?;
-                let file = if candidate == index {
-                    module_file
-                } else {
-                    active
-                };
-                request.push_vec(&mut files, &mut capacity, file)?;
-            }
-            request.work(1)?;
-            Program::new(request, db, &files, self.entry)?
+            self.program_with_file(request, index, module_file)?
         };
         request.work(1)?;
         let previous = self.versions.published(meter)?;
@@ -306,6 +292,29 @@ impl Session {
                 graph,
             })),
         }))
+    }
+
+    fn program_with_file(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+        module_file: ModuleFile,
+    ) -> Result<Program, CompilerError> {
+        request.work(1)?;
+        let mut files = Vec::new();
+        let mut capacity = 0;
+        request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
+        for (candidate, &active) in self.module_files.iter().enumerate() {
+            request.control().charge_work(1)?;
+            let file = if candidate == index {
+                module_file
+            } else {
+                active
+            };
+            request.push_vec(&mut files, &mut capacity, file)?;
+        }
+        request.work(1)?;
+        Program::new(request, self.db.database(), &files, self.entry)
     }
 
     /// The loader's rule over the edited source: the program's own modules and the prelude keep

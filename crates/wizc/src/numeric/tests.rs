@@ -234,6 +234,7 @@ fn conversions_check_without_narrowing_first() {
     }
 }
 
+#[expect(clippy::float_cmp, reason = "these conversions have one exact answer")]
 #[test]
 fn floats_truncate_toward_zero_into_integers() {
     assert_eq!(
@@ -295,6 +296,7 @@ fn raw_float_transport_keeps_every_bit() {
     assert_eq!(RawFloat::from_f32(16_777_216.0).to_string(), "16777216.0");
 }
 
+#[expect(clippy::float_cmp, reason = "these conversions have one exact answer")]
 #[test]
 fn raw_float_arithmetic_canonicalizes_nan() {
     let payload = RawFloat::from_bits(FloatKind::F32, 0xffc0_1234);
