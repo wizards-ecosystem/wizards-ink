@@ -299,6 +299,14 @@ fn a_panic_location_counts_every_line_terminator() {
 }
 
 #[test]
+fn a_panic_column_counts_characters_as_diagnostics_do() {
+    let panic = panic_text(include_str!(
+        "fixtures/embedded/programs/run/a_panic_column_counts_characters_as_diagnostics_do-01.wzi"
+    ));
+    assert!(panic.contains("main.wzi:2:18"), "{panic}");
+}
+
+#[test]
 fn division_by_zero_traps() {
     let panic = panic_text(include_str!(
         "fixtures/embedded/programs/run/division_by_zero_traps-01.wzi"

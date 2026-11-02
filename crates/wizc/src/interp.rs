@@ -606,7 +606,8 @@ fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
     let line_ends =
         head.matches('\n').count() + head.matches('\r').count() - head.matches("\r\n").count();
     let line_start = head.rfind(['\n', '\r']).map_or(0, |end| end + 1);
-    format!("{}:{}:{}", unit.path, line_ends + 1, start - line_start + 1)
+    let column = head[line_start..].chars().count() + 1;
+    format!("{}:{}:{}", unit.path, line_ends + 1, column)
 }
 
 fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], rendered: &mut String) {
