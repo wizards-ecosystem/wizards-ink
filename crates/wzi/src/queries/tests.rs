@@ -13,7 +13,7 @@ impl Service {
         self.find(file).map(|index| &self.programs[index].session)
     }
 
-    pub(crate) fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
+    pub(crate) fn open_buffer(&mut self, file: &str, source: &str) -> Result<(), QueryError> {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let opened = self.open_buffer_with_request(&request, file, source);
         publish_prepared_query(&request, opened)
@@ -23,10 +23,10 @@ impl Service {
         &mut self,
         request: &CompilerRequest,
         file: &str,
-        source: String,
+        source: &str,
         prepare: impl FnOnce() -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
-        self.open_buffer_view_prepared_with_request(request, file, &source, |_| prepare())
+        self.open_buffer_view_prepared_with_request(request, file, source, |_| prepare())
     }
 
     pub(super) fn close(&mut self, file: &str) -> Result<(), QueryError> {
@@ -47,7 +47,7 @@ impl Service {
         &mut self,
         request: &CompilerRequest,
         file: &str,
-        source: String,
+        source: &str,
     ) -> Result<(), QueryError> {
         self.open_buffer_prepared_with_request(request, file, source, || Ok(()))
     }

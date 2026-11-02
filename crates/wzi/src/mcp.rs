@@ -443,7 +443,7 @@ fn initialize_legacy(
     } else {
         LEGACY_PROTOCOL
     };
-    reply_legacy(output, Some(id), legacy_initialize_result(speaking))?;
+    reply_legacy(output, Some(id), &legacy_initialize_result(speaking))?;
     *phase = Phase::AwaitingInitialized;
     Ok(true)
 }
@@ -473,7 +473,7 @@ fn dispatch_legacy(
     service: &mut Service,
 ) -> std::io::Result<()> {
     if incoming.method == "ping" {
-        return reply_legacy(output, incoming.id, json!({}));
+        return reply_legacy(output, incoming.id, &json!({}));
     }
     if phase != Phase::Ready {
         return write_request_error(
@@ -490,7 +490,7 @@ fn dispatch_legacy(
             INVALID_PARAMS,
             "the tool list has no continuation cursor",
         ),
-        "tools/list" => reply_legacy(output, incoming.id, json!({ "tools": tools(false) })),
+        "tools/list" => reply_legacy(output, incoming.id, &json!({ "tools": tools(false) })),
         "tools/call" => dispatch_legacy_tool_call(profile, output, incoming, service),
         _ => match incoming.id {
             Some(id) => write_error(

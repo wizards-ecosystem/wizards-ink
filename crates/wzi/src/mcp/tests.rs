@@ -191,7 +191,7 @@ fn a_zero_answer_limit_refuses_a_borrowed_sarif_tool_result() {
     const FILE: &str = "untitled:mcp-sarif-budget.wzi";
     let mut service = Service::new();
     service
-        .open_buffer(FILE, "fn main() { missing }\n".into())
+        .open_buffer(FILE, "fn main() { missing }\n")
         .unwrap();
     let limits = CompilerLimits {
         answer_bytes: 0,

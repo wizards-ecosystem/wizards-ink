@@ -44,6 +44,10 @@ impl Relation {
 
     /// Half the native-enabled runs measured to run wholly as compiled code when this floor was set.
     #[cfg(not(target_family = "wasm"))]
+    #[expect(
+        clippy::match_same_arms,
+        reason = "each relation's floor is its own measurement"
+    )]
     fn complete_floor(self) -> usize {
         match self {
             Self::Rename => 50,

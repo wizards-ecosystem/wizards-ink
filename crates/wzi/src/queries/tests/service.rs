@@ -213,7 +213,7 @@ fn a_small_request_refuses_an_open_without_publishing_its_buffer() {
     };
     let request = CompilerRequest::new(limits.validate().unwrap());
     let error = service
-        .open_buffer_with_request(&request, "untitled:limited", "fn main() {}".to_string())
+        .open_buffer_with_request(&request, "untitled:limited", "fn main() {}")
         .unwrap_err();
     assert!(matches!(
         error,
@@ -230,7 +230,7 @@ fn a_small_request_refuses_an_open_without_publishing_its_buffer() {
     };
     assert_eq!(request.try_publish(), Err(error));
     service
-        .open_buffer("untitled:limited", "fn main() {}".to_string())
+        .open_buffer("untitled:limited", "fn main() {}")
         .unwrap();
     assert_eq!(service.programs.len(), 1);
 }
@@ -274,12 +274,12 @@ fn repeated_buffer_cycles_leave_no_program_or_buffer_behind() {
     for round in 0..400 {
         let file = format!("untitled:cycle{}.wzi", round % 8);
         service
-            .open_buffer(&file, source(round))
+            .open_buffer(&file, &source(round))
             .expect("the buffer opens");
         assert_eq!(service.programs.len(), 1, "round {round}");
         assert_eq!(service.buffers.len(), 1, "round {round}");
         service
-            .open_buffer(&file, source(round + 1))
+            .open_buffer(&file, &source(round + 1))
             .expect("the buffer changes");
         service.close(&file).expect("the buffer closes");
         assert!(service.programs.is_empty(), "round {round}");
@@ -360,10 +360,7 @@ fn editing_an_entry_rebuilds_its_import_graph_from_open_buffers() {
     let mut service = Service::new();
     open(&mut service, &main);
     service
-        .open_buffer(
-            &extra.to_string_lossy(),
-            "pub fn value() -> Int { 2 }\n".to_string(),
-        )
+        .open_buffer(&extra.to_string_lossy(), "pub fn value() -> Int { 2 }\n")
         .expect("extra buffer opens");
     service
         .call(
@@ -409,10 +406,7 @@ fn closing_a_shared_buffer_restores_disk_in_every_program() {
     open(&mut service, &first);
     open(&mut service, &second);
     service
-        .open_buffer(
-            &shared.to_string_lossy(),
-            "pub fn value() -> Int { 9 }\n".to_string(),
-        )
+        .open_buffer(&shared.to_string_lossy(), "pub fn value() -> Int { 9 }\n")
         .expect("shared buffer opens");
     service
         .close(&shared.to_string_lossy())
@@ -441,7 +435,7 @@ fn an_open_import_survives_the_loose_entry_that_first_covered_it() {
     open(&mut service, &main);
     let imported_source = "pub fn value() -> Int { 2 }\n";
     service
-        .open_buffer(&imported.to_string_lossy(), imported_source.to_string())
+        .open_buffer(&imported.to_string_lossy(), imported_source)
         .expect("import buffer opens");
     assert_eq!(
         service.sessions().count(),
@@ -476,10 +470,7 @@ fn an_unsaved_project_module_appears_and_disappears_with_its_buffer() {
         .call("open", &json!({ "root": root.to_string_lossy() }))
         .expect("project opens");
     service
-        .open_buffer(
-            &draft.to_string_lossy(),
-            "pub fn value() -> Int { 1 }\n".to_string(),
-        )
+        .open_buffer(&draft.to_string_lossy(), "pub fn value() -> Int { 1 }\n")
         .expect("draft buffer opens");
     assert!(service.session_of(&draft.to_string_lossy()).is_some());
 
@@ -514,7 +505,7 @@ fn project_buffer_edits_keep_the_session_query_cache() {
         .query_counts();
 
     service
-        .open_buffer(&main.to_string_lossy(), before.to_string())
+        .open_buffer(&main.to_string_lossy(), before)
         .expect("no-op buffer update");
     assert_eq!(
         service
@@ -525,7 +516,7 @@ fn project_buffer_edits_keep_the_session_query_cache() {
     );
 
     service
-        .open_buffer(&main.to_string_lossy(), after.to_string())
+        .open_buffer(&main.to_string_lossy(), after)
         .expect("buffer update");
     let changed = service
         .session_of(&main.to_string_lossy())
@@ -581,7 +572,7 @@ fn a_failed_reload_rolls_back_the_buffer_and_the_session() {
         .call("open", &json!({ "root": root.to_string_lossy() }))
         .expect("project opens");
     let error = service
-        .open_buffer(&duplicate.to_string_lossy(), "fn main() {}\n".to_string())
+        .open_buffer(&duplicate.to_string_lossy(), "fn main() {}\n")
         .expect_err("duplicate module must refuse the reload");
     assert!(
         error
@@ -598,10 +589,7 @@ fn a_failed_reload_rolls_back_the_buffer_and_the_session() {
     );
 
     service
-        .open_buffer(
-            &main.to_string_lossy(),
-            "fn main() -> Int { 2 }\n".to_string(),
-        )
+        .open_buffer(&main.to_string_lossy(), "fn main() -> Int { 2 }\n")
         .expect("the rejected buffer was rolled back");
     std::fs::remove_dir_all(root).expect("remove scratch directory");
 }

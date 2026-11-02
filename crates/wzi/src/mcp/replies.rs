@@ -200,7 +200,7 @@ pub(super) fn publish_legacy_tool_error(
         id,
         error,
         |error| prepare_legacy_tool_error(request, id, error),
-        |output, id, result| reply_legacy(output, Some(id), result),
+        |output, id, result| reply_legacy(output, Some(id), &result),
     )
 }
 
@@ -256,7 +256,7 @@ pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
 pub(super) fn reply_legacy(
     output: &mut dyn Write,
     id: Option<Value>,
-    result: Value,
+    result: &Value,
 ) -> std::io::Result<()> {
     let Some(id) = id else {
         return Ok(());
@@ -267,6 +267,10 @@ pub(super) fn reply_legacy(
     )
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the error writer it fits gives the legacy reply its id to keep"
+)]
 pub(super) fn reply_modern(
     output: &mut dyn Write,
     id: Value,

@@ -29,7 +29,7 @@ fn cancelled_cleanup_suspends_under_a_shield_and_joins_before_returning() {
                 (ScheduleStrategy::Seeded, 41),
                 (ScheduleStrategy::Seeded, 97),
             ] {
-                for run in observations::scheduled(&source, 32, seed, strategy.clone()) {
+                for run in observations::scheduled(&source, 32, seed, &strategy) {
                     assert!(run.parking.receive_marker && run.parking.received_marker);
                     let receive = run.parking.witness(1);
                     let join = run.parking.witness(2);

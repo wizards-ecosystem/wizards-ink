@@ -113,37 +113,59 @@ fn sha256(bytes: &[u8]) -> String {
     }
     message.extend_from_slice(&((bytes.len() as u64) * 8).to_be_bytes());
     for block in message.chunks(64) {
-        let mut w = [0u32; 64];
+        let mut schedule = [0u32; 64];
         for (index, word) in block.chunks(4).enumerate() {
-            w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+            schedule[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
         }
         for index in 16..64 {
-            let s0 = w[index - 15].rotate_right(7)
-                ^ w[index - 15].rotate_right(18)
-                ^ (w[index - 15] >> 3);
-            let s1 = w[index - 2].rotate_right(17)
-                ^ w[index - 2].rotate_right(19)
-                ^ (w[index - 2] >> 10);
-            w[index] = w[index - 16]
+            let s0 = schedule[index - 15].rotate_right(7)
+                ^ schedule[index - 15].rotate_right(18)
+                ^ (schedule[index - 15] >> 3);
+            let s1 = schedule[index - 2].rotate_right(17)
+                ^ schedule[index - 2].rotate_right(19)
+                ^ (schedule[index - 2] >> 10);
+            schedule[index] = schedule[index - 16]
                 .wrapping_add(s0)
-                .wrapping_add(w[index - 7])
+                .wrapping_add(schedule[index - 7])
                 .wrapping_add(s1);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        let [
+            mut word_a,
+            mut word_b,
+            mut word_c,
+            mut word_d,
+            mut word_e,
+            mut word_f,
+            mut word_g,
+            mut word_h,
+        ] = state;
         for index in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let choice = (e & f) ^ (!e & g);
-            let t1 = h
+            let s1 = word_e.rotate_right(6) ^ word_e.rotate_right(11) ^ word_e.rotate_right(25);
+            let choice = (word_e & word_f) ^ (!word_e & word_g);
+            let t1 = word_h
                 .wrapping_add(s1)
                 .wrapping_add(choice)
                 .wrapping_add(K[index])
-                .wrapping_add(w[index]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let majority = (a & b) ^ (a & c) ^ (b & c);
+                .wrapping_add(schedule[index]);
+            let s0 = word_a.rotate_right(2) ^ word_a.rotate_right(13) ^ word_a.rotate_right(22);
+            let majority = (word_a & word_b) ^ (word_a & word_c) ^ (word_b & word_c);
             let t2 = s0.wrapping_add(majority);
-            (h, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(t1), c, b, a, t1.wrapping_add(t2));
+            (
+                word_h, word_g, word_f, word_e, word_d, word_c, word_b, word_a,
+            ) = (
+                word_g,
+                word_f,
+                word_e,
+                word_d.wrapping_add(t1),
+                word_c,
+                word_b,
+                word_a,
+                t1.wrapping_add(t2),
+            );
         }
-        for (slot, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+        for (slot, value) in state.iter_mut().zip([
+            word_a, word_b, word_c, word_d, word_e, word_f, word_g, word_h,
+        ]) {
             *slot = slot.wrapping_add(value);
         }
     }

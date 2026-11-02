@@ -162,7 +162,7 @@ fn on_one_mib_thread(source: &'static str, left: Option<usize>) -> (Observed, Tr
         .expect("the run stays on its host stack")
 }
 
-fn assert_nested_transitions(transitions: Transitions, vm_fallbacks: u64) {
+fn assert_nested_transitions(transitions: &Transitions, vm_fallbacks: u64) {
     for actual in [transitions.arena, transitions.counted] {
         assert_eq!(
             actual,
@@ -284,7 +284,7 @@ fn a_trap_inside_a_nested_direct_call_matches_the_vm() {
     );
     assert_eq!(observed.stdout, "175\nclosed held\n");
     assert_eq!(observed.failure, None);
-    assert_nested_transitions(transitions, 2);
+    assert_nested_transitions(&transitions, 2);
 
     let (observed, transitions) = agreed(
         include_str!(
@@ -298,7 +298,7 @@ fn a_trap_inside_a_nested_direct_call_matches_the_vm() {
         failure(&observed).starts_with("panic: Int overflow in `*`\n"),
         "{observed:?}"
     );
-    assert_nested_transitions(transitions, 1);
+    assert_nested_transitions(&transitions, 1);
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
     );
     assert_eq!(observed.stdout, "60\nclosed held\n");
     assert_eq!(observed.failure, None);
-    assert_nested_transitions(transitions, 2);
+    assert_nested_transitions(&transitions, 2);
 
     let (observed, transitions) = agreed(
         include_str!(
@@ -326,7 +326,7 @@ fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
         failure(&observed).starts_with("panic: division by zero\n"),
         "{observed:?}"
     );
-    assert_nested_transitions(transitions, 1);
+    assert_nested_transitions(&transitions, 1);
 }
 
 #[test]

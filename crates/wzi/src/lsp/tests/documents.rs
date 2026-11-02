@@ -58,9 +58,7 @@ fn typed_diagnostic_batch_reaches_answer_admission_and_zero_bytes_stays_sticky()
 
     let file = "untitled:large-publication";
     let mut service = Service::new();
-    service
-        .open_buffer(file, "fn main() {}\n".to_string())
-        .unwrap();
+    service.open_buffer(file, "fn main() {}\n").unwrap();
     let diagnostics: Vec<_> = (0..128)
         .map(|_| FileDiagnostic {
             file: file.to_string(),
@@ -117,10 +115,8 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
     let original = "fn value() -> Int { 1 }\n";
     let changed = "fn value() -> Int { missing }\n";
     let mut service = Service::new();
-    service.open_buffer(file, original.to_string()).unwrap();
-    service
-        .open_buffer(other, "fn other() {}\n".to_string())
-        .unwrap();
+    service.open_buffer(file, original).unwrap();
+    service.open_buffer(other, "fn other() {}\n").unwrap();
     let uris: std::collections::HashMap<String, String> = [
         (version_key(file), file.to_string()),
         (version_key(other), other.to_string()),
@@ -139,10 +135,8 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
     let revision = service.session_of(file).unwrap().revision(file);
 
     let mut expected = Service::new();
-    expected.open_buffer(file, changed.to_string()).unwrap();
-    expected
-        .open_buffer(other, "fn other() {}\n".to_string())
-        .unwrap();
+    expected.open_buffer(file, changed).unwrap();
+    expected.open_buffer(other, "fn other() {}\n").unwrap();
     let expected_request = CompilerRequest::new(CompilerProfile::default());
     let precharged_entries = document_entry_count(
         &expected_request,
@@ -289,7 +283,7 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
         let changed = "fn current() -> Int { missing }\n";
         let opened = || {
             let mut service = Service::new();
-            service.open_buffer(file, original.to_string()).unwrap();
+            service.open_buffer(file, original).unwrap();
             let uris: HashMap<String, String> = [(version_key(file), file.to_string())].into();
             let versions: HashMap<String, i64> = [(version_key(file), 1)].into();
             let published = uris.clone();
@@ -423,7 +417,7 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
         let original = "fn value() -> Int { 1 }\n";
         let changed = "fn value() -> Int { missing }\n";
         let mut service = Service::new();
-        service.open_buffer(file, original.to_string()).unwrap();
+        service.open_buffer(file, original).unwrap();
         let uris: std::collections::HashMap<String, String> =
             [(version_key(file), file.to_string())].into();
         let versions: std::collections::HashMap<String, i64> = [(version_key(file), 1)].into();
@@ -581,7 +575,7 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
         service
             .call("open", &json!({ "file": main.display().to_string() }))
             .unwrap();
-        service.open_buffer(&file, ORIGINAL.to_string()).unwrap();
+        service.open_buffer(&file, ORIGINAL).unwrap();
         std::fs::remove_file(&main).unwrap();
         let uris = HashMap::from([(key.clone(), to_uri(&file))]);
         let versions = HashMap::from([(key.clone(), 1)]);
@@ -896,11 +890,9 @@ fn typed_diagnostic_publications_preserve_utf16_payloads_and_clean_files() {
     let clean = "untitled:typed-clean";
     let mut service = Service::new();
     service
-        .open_buffer(file, "// \u{e9}\u{1f600}\nfn main() {}\n".to_string())
+        .open_buffer(file, "// \u{e9}\u{1f600}\nfn main() {}\n")
         .unwrap();
-    service
-        .open_buffer(clean, "fn main() {}\n".to_string())
-        .unwrap();
+    service.open_buffer(clean, "fn main() {}\n").unwrap();
     let uris = std::collections::HashMap::from([(
         crate::lsp::identity::version_key(file),
         file.to_string(),

@@ -223,7 +223,7 @@ fn verify_all_committed(staged: &mut [StagedChange<'_>]) -> Result<(), Failure> 
 
 fn remove_transaction_files(staged: &mut [StagedChange<'_>]) -> Result<(), Failure> {
     let mut cleanup = Vec::new();
-    for item in staged.iter_mut() {
+    for item in &mut *staged {
         remove_staged(item, &mut cleanup);
         remove_removed_copy(item, &mut cleanup);
     }

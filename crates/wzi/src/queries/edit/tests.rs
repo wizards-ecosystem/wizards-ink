@@ -277,11 +277,10 @@ fn cancellation_while_preparing_the_response_preserves_every_program_and_anchor(
         .collect::<Vec<_>>();
     let request = CompilerRequest::new(CompilerProfile::default());
     let cancel = request.cancel_handle();
-    let response =
-        service.open_buffer_prepared_with_request(&request, &file, EDITED.to_string(), || {
-            assert!(cancel.cancel());
-            Ok(serde_json::json!({ "ok": true }))
-        });
+    let response = service.open_buffer_prepared_with_request(&request, &file, EDITED, || {
+        assert!(cancel.cancel());
+        Ok(serde_json::json!({ "ok": true }))
+    });
     assert_eq!(
         response,
         Err(QueryError::Compiler(CompilerError::Cancelled))
@@ -292,7 +291,7 @@ fn cancellation_while_preparing_the_response_preserves_every_program_and_anchor(
     }
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
     service
-        .open_buffer(&file, EDITED.to_string())
+        .open_buffer(&file, EDITED)
         .expect("fresh request succeeds");
     assert_eq!(service.programs.len(), before.targets.len() + 1);
     assert_fresh(service);
@@ -305,13 +304,11 @@ fn service_edit_has_exact_request_boundaries() {
     const FILE: &str = "untitled:service-edit-boundary";
     let service = || {
         let mut service = Service::new();
-        service
-            .open_buffer(FILE, SAVED.to_string())
-            .expect("initial buffer");
+        service.open_buffer(FILE, SAVED).expect("initial buffer");
         service
     };
     let run = |service: &mut Service, request: &CompilerRequest| {
-        service.open_buffer_prepared_with_request(request, FILE, EDITED.to_string(), || Ok(()))
+        service.open_buffer_prepared_with_request(request, FILE, EDITED, || Ok(()))
     };
 
     let mut baseline = service();
@@ -388,12 +385,12 @@ fn inserted_buffer_has_exact_request_boundaries() {
     let service = || {
         let mut service = Service::new();
         service
-            .open_buffer(EXISTING, "fn existing() {}\n".to_string())
+            .open_buffer(EXISTING, "fn existing() {}\n")
             .expect("existing buffer");
         service
     };
     let run = |service: &mut Service, request: &CompilerRequest| {
-        service.open_buffer_prepared_with_request(request, FILE, SAVED.to_string(), || Ok(()))
+        service.open_buffer_prepared_with_request(request, FILE, SAVED, || Ok(()))
     };
     let profile = |work, storage| {
         CompilerLimits {
@@ -452,7 +449,7 @@ fn a_later_declined_preparation_restores_the_buffer_and_every_program() {
         let file = workspace.shared.clone();
         let service = &mut workspace.service;
         service
-            .open_buffer("untitled:before", "fn before() {}\n".to_string())
+            .open_buffer("untitled:before", "fn before() {}\n")
             .expect("unrelated buffer");
         if already_buffered {
             service
@@ -463,7 +460,7 @@ fn a_later_declined_preparation_restores_the_buffer_and_every_program() {
                 .expect("unchanged buffer");
         }
         service
-            .open_buffer("untitled:after", "fn after() {}\n".to_string())
+            .open_buffer("untitled:after", "fn after() {}\n")
             .expect("unrelated buffer");
         let before = Published::capture(service);
         let counts = service
@@ -535,7 +532,7 @@ fn an_unpublished_open_does_not_add_its_anchor_or_change_selection() {
     );
     before.assert_unchanged(service);
     service
-        .open_buffer(&file, EDITED.to_string())
+        .open_buffer(&file, EDITED)
         .expect("next open succeeds");
     assert_eq!(service.programs.len(), 3);
     assert!(service.programs[2].target.is_document(&file));
@@ -549,13 +546,11 @@ fn an_unpublished_close_preserves_buffer_position_anchor_and_revisions() {
     let file = workspace.shared.clone();
     let service = &mut workspace.service;
     service
-        .open_buffer("untitled:before", "fn before() {}\n".to_string())
+        .open_buffer("untitled:before", "fn before() {}\n")
         .expect("first buffer");
+    service.open_buffer(&file, EDITED).expect("shared buffer");
     service
-        .open_buffer(&file, EDITED.to_string())
-        .expect("shared buffer");
-    service
-        .open_buffer("untitled:after", "fn after() {}\n".to_string())
+        .open_buffer("untitled:after", "fn after() {}\n")
         .expect("last buffer");
     let before = Published::capture(service);
     let counts = service

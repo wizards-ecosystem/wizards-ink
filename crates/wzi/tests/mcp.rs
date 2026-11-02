@@ -39,7 +39,7 @@ fn speak(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn rpc(id: u32, method: &str, params: serde_json::Value) -> serde_json::Value {
+fn rpc(id: u32, method: &str, params: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
 
@@ -47,7 +47,7 @@ fn initialize(id: u32) -> serde_json::Value {
     rpc(
         id,
         "initialize",
-        serde_json::json!({
+        &serde_json::json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},
             "clientInfo": { "name": "wzi-integration-test", "version": "1" },
@@ -59,11 +59,11 @@ fn initialized() -> serde_json::Value {
     serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
 }
 
-fn call(id: u32, tool: &str, arguments: serde_json::Value) -> serde_json::Value {
+fn call(id: u32, tool: &str, arguments: &serde_json::Value) -> serde_json::Value {
     rpc(
         id,
         "tools/call",
-        serde_json::json!({ "name": tool, "arguments": arguments }),
+        &serde_json::json!({ "name": tool, "arguments": arguments }),
     )
 }
 
@@ -82,7 +82,7 @@ fn modern(id: u32, method: &str, mut params: serde_json::Value) -> serde_json::V
                 },
             }),
         );
-    rpc(id, method, params)
+    rpc(id, method, &params)
 }
 
 fn exchange(
@@ -312,7 +312,7 @@ fn every_advertised_tool_can_be_called() {
     let listing = speak(&[
         initialize(1),
         initialized(),
-        rpc(2, "tools/list", serde_json::json!({})),
+        rpc(2, "tools/list", &serde_json::json!({})),
     ]);
     let tools = listing
         .iter()
@@ -341,7 +341,7 @@ fn every_advertised_tool_can_be_called() {
     let mut session = vec![
         initialize(1),
         initialized(),
-        call(2, "open", serde_json::json!({ "root": root })),
+        call(2, "open", &serde_json::json!({ "root": root })),
     ];
     let mut id = 100;
     let mut names = Vec::new();
@@ -351,7 +351,7 @@ fn every_advertised_tool_can_be_called() {
             continue; // already done, and `edit` would replace the program
         }
         let arguments = required_arguments(tool, &name, &file, &after);
-        session.push(call(id, &name, serde_json::Value::Object(arguments)));
+        session.push(call(id, &name, &serde_json::Value::Object(arguments)));
         names.push((id, name));
         id += 1;
     }
@@ -394,25 +394,25 @@ fn a_tool_called_wrongly_answers_rather_than_dying() {
     let session = vec![
         initialize(1),
         initialized(),
-        rpc(2, "ping", serde_json::json!({})),
-        call(3, "nonsense", serde_json::json!({})),
-        call(4, "typeAt", serde_json::json!({})),
+        rpc(2, "ping", &serde_json::json!({})),
+        call(3, "nonsense", &serde_json::json!({})),
+        call(4, "typeAt", &serde_json::json!({})),
         call(
             5,
             "typeAt",
-            serde_json::json!({ "file": 3, "line": "x", "column": [] }),
+            &serde_json::json!({ "file": 3, "line": "x", "column": [] }),
         ),
         call(
             6,
             "typeAt",
-            serde_json::json!({ "file": file, "line": -1, "column": -1 }),
+            &serde_json::json!({ "file": file, "line": -1, "column": -1 }),
         ),
-        rpc(7, "tools/call", serde_json::json!({ "arguments": {} })),
-        rpc(8, "resources/list", serde_json::json!({})),
+        rpc(7, "tools/call", &serde_json::json!({ "arguments": {} })),
+        rpc(8, "resources/list", &serde_json::json!({})),
         call(
             9,
             "diagnostics",
-            serde_json::json!({ "file": "nowhere.wzi" }),
+            &serde_json::json!({ "file": "nowhere.wzi" }),
         ),
     ];
     let replies = speak(&session);
@@ -467,16 +467,16 @@ fn a_path_outside_the_root_is_refused_not_read() {
     for line in [
         initialize(1),
         initialized(),
-        call(2, "open", serde_json::json!({ "file": file })),
+        call(2, "open", &serde_json::json!({ "file": file })),
         call(
             3,
             "open",
-            serde_json::json!({ "file": secret.display().to_string() }),
+            &serde_json::json!({ "file": secret.display().to_string() }),
         ),
         call(
             4,
             "open",
-            serde_json::json!({ "root": elsewhere.display().to_string() }),
+            &serde_json::json!({ "root": elsewhere.display().to_string() }),
         ),
     ] {
         lines.push_str(&serde_json::to_string(&line).expect("serializes"));

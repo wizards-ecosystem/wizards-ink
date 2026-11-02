@@ -9,7 +9,7 @@ use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, Com
 use crate::lsp::transport::{Cancellations, write_request_failed};
 use crate::queries::QueryError;
 
-fn cancel_with(id: Value) -> Value {
+fn cancel_with(id: &Value) -> Value {
     json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } })
 }
 
@@ -117,7 +117,7 @@ fn a_cancellation_reaches_a_queued_request_or_the_one_in_flight() {
     // A string id is a different request from the number it spells.
     let later = CompilerRequest::new(CompilerProfile::default());
     let _in_flight = cancellations.begin(&json!(8), later.cancel_handle());
-    cancellations.observe(&cancel_with(json!("8")));
+    cancellations.observe(&cancel_with(&json!("8")));
     assert_eq!(later.poll(), Ok(()));
     cancellations.observe(&cancel(8));
     assert_eq!(later.poll(), Err(CompilerError::Cancelled));
@@ -131,14 +131,14 @@ fn cancellation_handoff_is_atomic_and_early_rejection_retires_correlation() {
 
     cancellations.observe(&request(7));
     let queued = cancellations.queued(&json!(7));
-    cancellations.observe(&cancel_with(json!(7)));
+    cancellations.observe(&cancel_with(&json!(7)));
     let compiler = CompilerRequest::new(CompilerProfile::default());
     assert!(queued.begin(compiler.cancel_handle()).is_err());
     assert_eq!(compiler.poll(), Ok(()));
 
     cancellations.observe(&request(8));
     drop(cancellations.queued(&json!(8)));
-    cancellations.observe(&cancel_with(json!(8)));
+    cancellations.observe(&cancel_with(&json!(8)));
     let compiler = CompilerRequest::new(CompilerProfile::default());
     let _in_flight = cancellations.begin(&json!(8), compiler.cancel_handle());
     assert_eq!(compiler.poll(), Ok(()));
@@ -153,7 +153,7 @@ fn a_cancellation_racing_retirement_never_reaches_the_next_request() {
         let racing = {
             let cancellations = std::sync::Arc::clone(&cancellations);
             std::thread::spawn(move || {
-                cancellations.observe(&cancel_with(json!(round)));
+                cancellations.observe(&cancel_with(&json!(round)));
             })
         };
         drop(in_flight);
@@ -173,12 +173,12 @@ fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_no
     let first = CompilerRequest::new(CompilerProfile::default());
     let stale = first.cancel_handle();
     let in_flight = cancellations.begin(&json!(1), first.cancel_handle());
-    cancellations.observe(&cancel_with(json!(1)));
+    cancellations.observe(&cancel_with(&json!(1)));
     assert_eq!(first.poll(), Err(CompilerError::Cancelled));
     drop(in_flight);
 
     let second = CompilerRequest::new(CompilerProfile::default());
-    cancellations.observe(&cancel_with(json!(2)));
+    cancellations.observe(&cancel_with(&json!(2)));
     let in_flight = cancellations.begin(&json!(2), second.cancel_handle());
     assert_eq!(
         second.poll(),
@@ -186,7 +186,7 @@ fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_no
         "a cancel before the request began reaches nothing"
     );
     drop(in_flight);
-    cancellations.observe(&cancel_with(json!(2)));
+    cancellations.observe(&cancel_with(&json!(2)));
     assert_eq!(
         second.poll(),
         Ok(()),
@@ -204,7 +204,7 @@ fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_no
     drop(first);
     assert!(!stale.cancel());
     assert_eq!(third.poll(), Ok(()));
-    cancellations.observe(&cancel_with(json!(1)));
+    cancellations.observe(&cancel_with(&json!(1)));
     assert_eq!(third.poll(), Err(CompilerError::Cancelled));
 }
 

@@ -39,7 +39,7 @@ fn resident_usage(service: &Service) -> ResidentUsage {
 
 fn one_buffer_usage(file: &str, source: &str) -> ResidentUsage {
     let mut service = Service::new();
-    service.open_buffer(file, source.to_string()).unwrap();
+    service.open_buffer(file, source).unwrap();
     resident_usage(&service)
 }
 
@@ -174,7 +174,7 @@ fn resident_service_limits_admit_exactly_each_dimension() {
     let file = "untitled:resident-exact";
     let source = "fn main() {}\n";
     let mut service = Service::new();
-    service.open_buffer(file, source.to_string()).unwrap();
+    service.open_buffer(file, source).unwrap();
     let usage = one_buffer_usage(file, source);
     let exact = ServiceLimits {
         programs: usage.programs,
@@ -271,13 +271,13 @@ fn resident_refusal_and_panic_preserve_state_and_close_releases_capacity() {
         buffer_text_bytes: usage.buffer_text_bytes,
     };
     let mut service = Service::with_limits(limits);
-    service.open_buffer(first, source.to_string()).unwrap();
+    service.open_buffer(first, source).unwrap();
 
     let request = CompilerRequest::new(CompilerProfile::default());
     let refused = service.open_buffer_prepared_with_request(
         &request,
         second,
-        source.to_string(),
+        source,
         || -> Result<(), QueryError> { panic!("resident refusal reached the callback") },
     );
     let refused = publish_prepared_query(&request, refused).unwrap_err();
@@ -288,14 +288,14 @@ fn resident_refusal_and_panic_preserve_state_and_close_releases_capacity() {
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        service.open_buffer_with_request(&cancelled, second, source.to_string()),
+        service.open_buffer_with_request(&cancelled, second, source),
         Err(QueryError::Compiler(CompilerError::Cancelled))
     );
     assert!(service.session_of(first).is_some());
     assert!(service.session_of(second).is_none());
 
     service.close(first).unwrap();
-    service.open_buffer(second, source.to_string()).unwrap();
+    service.open_buffer(second, source).unwrap();
     assert!(service.session_of(first).is_none());
     assert!(service.session_of(second).is_some());
 
@@ -307,13 +307,13 @@ fn resident_refusal_and_panic_preserve_state_and_close_releases_capacity() {
         buffer_text_bytes: limits.buffer_text_bytes * 2,
     };
     let mut panicking = Service::with_limits(roomy);
-    panicking.open_buffer(first, source.to_string()).unwrap();
+    panicking.open_buffer(first, source).unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = panicking.open_buffer_prepared_with_request(
             &request,
             second,
-            source.to_string(),
+            source,
             || -> Result<(), QueryError> { panic!("renderer panic") },
         );
     }));
@@ -339,9 +339,9 @@ fn resident_limits_count_and_rollback_spare_versions_across_edits() {
         buffers: tiny_usage.buffers,
         buffer_text_bytes: u64::MAX,
     });
-    service.open_buffer(file, tiny.to_string()).unwrap();
+    service.open_buffer(file, tiny).unwrap();
     let roots = service.programs[0].session.retained().arenas.roots;
-    let refused = service.open_buffer(file, large.clone()).unwrap_err();
+    let refused = service.open_buffer(file, &large).unwrap_err();
     assert!(refused.to_string().contains("program modules"));
     assert_eq!(resident_usage(&service), tiny_usage);
     assert_eq!(service.programs[0].session.retained().arenas.roots, roots);
@@ -360,7 +360,7 @@ fn resident_limits_count_and_rollback_spare_versions_across_edits() {
         service.open_buffer_prepared_with_request(
             &cancelled,
             file,
-            large.clone(),
+            &large,
             || -> Result<(), QueryError> {
                 assert!(cancel.cancel());
                 Ok(())
@@ -377,7 +377,7 @@ fn resident_limits_count_and_rollback_spare_versions_across_edits() {
         let _ = service.open_buffer_prepared_with_request(
             &panicking,
             file,
-            large.clone(),
+            &large,
             || -> Result<(), QueryError> { panic!("renderer panic") },
         );
     }));
@@ -386,8 +386,8 @@ fn resident_limits_count_and_rollback_spare_versions_across_edits() {
     assert_eq!(resident_usage(&service), tiny_usage);
     assert_eq!(service.programs[0].session.retained().arenas.roots, roots);
 
-    service.open_buffer(file, large.clone()).unwrap();
-    service.open_buffer(file, small.to_string()).unwrap();
+    service.open_buffer(file, &large).unwrap();
+    service.open_buffer(file, small).unwrap();
     let first_shrink = resident_usage(&service);
     let target_bytes = u64::try_from(file.len()).unwrap();
     assert_eq!(
@@ -402,7 +402,7 @@ fn resident_limits_count_and_rollback_spare_versions_across_edits() {
     service.limits.program_modules = small_usage.program_modules + tiny_usage.program_modules;
     service.limits.program_text_bytes =
         small_usage.program_text_bytes + tiny_usage.program_text_bytes - target_bytes;
-    service.open_buffer(file, tiny.to_string()).unwrap();
+    service.open_buffer(file, tiny).unwrap();
     let second_shrink = resident_usage(&service);
     assert_eq!(
         second_shrink.program_modules,

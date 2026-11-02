@@ -1510,11 +1510,11 @@ mod handoff_model {
                 Event::Abandon => {
                     self.state == State::InFlight
                         && match self.handoff {
-                            // The delivery belongs to its receiver.
-                            Handoff::Rendezvous => false,
                             Handoff::Buffered => true,
-                            // Dropping a task handle leaves the result with its scope.
-                            Handoff::SpawnArgument | Handoff::TaskResult => false,
+                            // The delivery belongs to its receiver, and dropping a task handle leaves the result with its scope.
+                            Handoff::Rendezvous | Handoff::SpawnArgument | Handoff::TaskResult => {
+                                false
+                            }
                         }
                 }
                 Event::ScopeExit => {

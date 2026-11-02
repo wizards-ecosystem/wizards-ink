@@ -218,9 +218,9 @@ pub(super) fn scheduled(
     source: &str,
     maximum: u32,
     seed: u64,
-    strategy: ScheduleStrategy,
+    strategy: &ScheduleStrategy,
 ) -> Vec<Run> {
-    run(source, maximum, seed, &strategy, false)
+    run(source, maximum, seed, strategy, false)
 }
 
 fn run(source: &str, maximum: u32, seed: u64, strategy: &ScheduleStrategy, tree: bool) -> Vec<Run> {

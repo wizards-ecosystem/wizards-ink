@@ -42,7 +42,7 @@ fn serve(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn ask(method: &str, params: serde_json::Value) -> serde_json::Value {
+fn ask(method: &str, params: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "id": method, "method": method, "params": params })
 }
 
@@ -70,7 +70,7 @@ fn program() -> std::path::PathBuf {
 fn every_query_answers() {
     let file = program();
     let path = file.display().to_string();
-    let mut session = vec![ask("open", serde_json::json!({ "file": path }))];
+    let mut session = vec![ask("open", &serde_json::json!({ "file": path }))];
     // A position inside `u.name`, which every position query has an answer about.
     let at = serde_json::json!({ "file": path, "line": 6, "column": 22 });
     for (query, args) in [
@@ -103,7 +103,7 @@ fn every_query_answers() {
             }),
         ),
     ] {
-        session.push(ask(query, args));
+        session.push(ask(query, &args));
     }
 
     let replies = serve(&session);
@@ -163,25 +163,25 @@ fn a_query_asked_wrongly_is_answered_wrongly_and_not_fatally() {
         "explained",
         "sarif",
     ];
-    let mut session = vec![ask("open", serde_json::json!({ "file": path }))];
+    let mut session = vec![ask("open", &serde_json::json!({ "file": path }))];
     for name in names {
-        session.push(ask(name, serde_json::json!({})));
+        session.push(ask(name, &serde_json::json!({})));
         session.push(ask(
             name,
-            serde_json::json!({
+            &serde_json::json!({
                 "file": 7, "line": "x", "column": [], "code": {}, "source": false,
             }),
         ));
         session.push(ask(
             name,
-            serde_json::json!({ "file": path, "line": 99999, "column": 99999 }),
+            &serde_json::json!({ "file": path, "line": 99999, "column": 99999 }),
         ));
         session.push(ask(
             name,
-            serde_json::json!({ "file": "nowhere.wzi", "line": 0, "column": 0 }),
+            &serde_json::json!({ "file": "nowhere.wzi", "line": 0, "column": 0 }),
         ));
     }
-    session.push(ask("nonsense", serde_json::json!({})));
+    session.push(ask("nonsense", &serde_json::json!({})));
     session.push(serde_json::json!({ "nothing": true }));
 
     let replies = serve(&session);
@@ -247,15 +247,15 @@ fn prefix_typability_names_its_revision_and_refuses_a_stale_one() {
     let mut current = after_print.clone();
     current["expectedRevision"] = serde_json::json!(1);
     let replies = serve(&[
-        ask("open", serde_json::json!({ "file": path })),
-        ask("prefixTypability", after_print.clone()),
-        ask("prefixTypability", stale),
+        ask("open", &serde_json::json!({ "file": path })),
+        ask("prefixTypability", &after_print),
+        ask("prefixTypability", &stale),
         ask(
             "edit",
-            serde_json::json!({ "file": path, "source": edited }),
+            &serde_json::json!({ "file": path, "source": edited }),
         ),
-        ask("prefixTypability", after_print),
-        ask("prefixTypability", current),
+        ask("prefixTypability", &after_print),
+        ask("prefixTypability", &current),
     ]);
     let answer = &replies[2]["result"];
     assert_eq!(answer["verdict"], "possible", "{answer}");
@@ -286,8 +286,8 @@ fn capabilities_keep_inferred_authority_beside_the_declared_ceiling() {
     .expect("write");
     let path = file.display().to_string();
     let replies = serve(&[
-        ask("open", serde_json::json!({ "file": path })),
-        ask("capabilities", serde_json::json!({ "file": path })),
+        ask("open", &serde_json::json!({ "file": path })),
+        ask("capabilities", &serde_json::json!({ "file": path })),
     ]);
     let manifest = &replies[2]["result"];
     let later = manifest["package"]["declarations"]

@@ -111,7 +111,7 @@ fn initialized() -> serde_json::Value {
     serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })
 }
 
-fn request(id: u32, method: &str, params: serde_json::Value) -> serde_json::Value {
+fn request(id: u32, method: &str, params: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
 
@@ -151,7 +151,7 @@ fn the_server_answers_every_request_it_is_given() {
         request(
             1,
             "initialize",
-            serde_json::json!({
+            &serde_json::json!({
                 "capabilities": {
                     "textDocument": {
                         "codeAction": {
@@ -165,13 +165,13 @@ fn the_server_answers_every_request_it_is_given() {
         ),
         initialized(),
         open(URI, PROGRAM),
-        request(2, "textDocument/hover", at(URI, 5, 4)),
-        request(3, "textDocument/definition", at(URI, 5, 4)),
-        request(4, "textDocument/completion", at(URI, 5, 4)),
+        request(2, "textDocument/hover", &at(URI, 5, 4)),
+        request(3, "textDocument/definition", &at(URI, 5, 4)),
+        request(4, "textDocument/completion", &at(URI, 5, 4)),
         request(
             5,
             "textDocument/codeAction",
-            serde_json::json!({
+            &serde_json::json!({
                 "textDocument": { "uri": URI },
                 "range": { "start": { "line": 0, "character": 0 },
                            "end": { "line": 0, "character": 0 } },
@@ -181,9 +181,9 @@ fn the_server_answers_every_request_it_is_given() {
         request(
             6,
             "textDocument/formatting",
-            serde_json::json!({ "textDocument": { "uri": URI } }),
+            &serde_json::json!({ "textDocument": { "uri": URI } }),
         ),
-        request(7, "shutdown", serde_json::json!({})),
+        request(7, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     assert!(output.status.success(), "{output:?}");
@@ -206,7 +206,7 @@ fn initialize_accepts_vendor_completion_kinds() {
         request(
             1,
             "initialize",
-            serde_json::json!({
+            &serde_json::json!({
                 "capabilities": {
                     "textDocument": {
                         "completion": {
@@ -216,7 +216,7 @@ fn initialize_accepts_vendor_completion_kinds() {
                 },
             }),
         ),
-        request(2, "shutdown", serde_json::json!({})),
+        request(2, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     assert!(output.status.success(), "{output:?}");
@@ -249,7 +249,7 @@ fn no_position_crashes_the_server() {
     // The server's 64-frame queue refuses a larger burst as overload, so each session stays inside it.
     for batch in sweep.chunks(32) {
         let mut messages = vec![
-            request(1, "initialize", serde_json::json!({})),
+            request(1, "initialize", &serde_json::json!({})),
             initialized(),
             open(URI, text),
         ];
@@ -257,11 +257,11 @@ fn no_position_crashes_the_server() {
             messages.push(request(
                 100 + index as u32,
                 method,
-                at(uri, *line, *character),
+                &at(uri, *line, *character),
             ));
         }
         let expected = 100 + batch.len() as u32 - 1;
-        messages.push(request(expected + 1, "shutdown", serde_json::json!({})));
+        messages.push(request(expected + 1, "shutdown", &serde_json::json!({})));
         messages.push(serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }));
         assert!(messages.len() < 64);
 
@@ -288,10 +288,10 @@ fn a_column_is_a_utf16_code_unit() {
     // `wrong` starts after two astral emoji: 8 characters, 10 UTF-16 units, 16 bytes.
     let text = "fn main() {\n    let x = \"\u{1f600}\u{1f600}\" + wrong\n}\n";
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(URI, text),
-        request(2, "shutdown", serde_json::json!({})),
+        request(2, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     let all = replies(&output);
@@ -329,7 +329,7 @@ fn a_column_is_a_utf16_code_unit() {
 fn an_edit_is_rechecked() {
     let broken = "fn main() {\n    let x: Int = \"s\"\n}\n";
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(URI, broken),
         serde_json::json!({
@@ -342,7 +342,7 @@ fn an_edit_is_rechecked() {
                 }],
             },
         }),
-        request(2, "shutdown", serde_json::json!({})),
+        request(2, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     let published: Vec<&serde_json::Value> = replies(&output)
@@ -403,10 +403,10 @@ fn malformed_framing_is_answered_and_a_lost_boundary_fails_the_exit() {
 #[test]
 fn an_unknown_request_still_gets_a_reply() {
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
-        request(2, "textDocument/inlayHint", serde_json::json!({})),
-        request(3, "shutdown", serde_json::json!({})),
+        request(2, "textDocument/inlayHint", &serde_json::json!({})),
+        request(3, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     let answered: Vec<u64> = replies(&output)
@@ -444,10 +444,10 @@ fn completion_preserves_leading_dot_and_optional_receiver_laws() {
     let imported_constructor = after("ImportedUser.");
     let qualified_constructor = after("types.RemoteUser.");
     let completion = |id, cursor: (u32, u32)| {
-        request(id, "textDocument/completion", at(URI, cursor.0, cursor.1))
+        request(id, "textDocument/completion", &at(URI, cursor.0, cursor.1))
     };
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(TYPES_URI, types),
         open(URI, text),
@@ -463,7 +463,7 @@ fn completion_preserves_leading_dot_and_optional_receiver_laws() {
         completion(11, local_constructor),
         completion(12, imported_constructor),
         completion(13, qualified_constructor),
-        request(14, "shutdown", serde_json::json!({})),
+        request(14, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     assert!(output.status.success(), "{output:?}");
@@ -534,7 +534,7 @@ fn completion_rechecks_true_trailing_member_buffers_after_each_edit() {
         .map(|(access, _, _)| format!("{prefix}{access}"))
         .collect();
     let mut messages = vec![
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(URI, &sources[0]),
     ];
@@ -548,12 +548,12 @@ fn completion_rechecks_true_trailing_member_buffers_after_each_edit() {
         messages.push(request(
             id,
             "textDocument/completion",
-            at(URI, position.0, position.1),
+            &at(URI, position.0, position.1),
         ));
         requests.push(id);
     }
     let shutdown = cases.len() as u32 + 2;
-    messages.push(request(shutdown, "shutdown", serde_json::json!({})));
+    messages.push(request(shutdown, "shutdown", &serde_json::json!({})));
     messages.push(serde_json::json!({
         "jsonrpc": "2.0",
         "method": "exit",
@@ -616,7 +616,7 @@ fn completion_filters_bounds_and_receiver_mutability() {
         (CONSTRUCTORS_URI, after_n(constructors, "CallbackBox.", 0)),
     ];
     let mut messages = vec![
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(BOUNDS_URI, bounds),
         open(MUTABILITY_URI, mutability),
@@ -626,10 +626,10 @@ fn completion_filters_bounds_and_receiver_mutability() {
         messages.push(request(
             index as u32 + 2,
             "textDocument/completion",
-            at(uri, position.0, position.1),
+            &at(uri, position.0, position.1),
         ));
     }
-    messages.push(request(14, "shutdown", serde_json::json!({})));
+    messages.push(request(14, "shutdown", &serde_json::json!({})));
     messages.push(serde_json::json!({
         "jsonrpc": "2.0",
         "method": "exit",
@@ -698,7 +698,7 @@ fn completion_does_not_reexport_a_modules_private_type_import() {
     let value_position = after_n(main, "bridge.", 4);
     let shadow_position = after_n(main, "bridge.", 0);
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(ORIGIN_URI, origin),
         open(BRIDGE_URI, bridge),
@@ -706,19 +706,19 @@ fn completion_does_not_reexport_a_modules_private_type_import() {
         request(
             2,
             "textDocument/completion",
-            at(URI, type_position.0, type_position.1),
+            &at(URI, type_position.0, type_position.1),
         ),
         request(
             3,
             "textDocument/completion",
-            at(URI, value_position.0, value_position.1),
+            &at(URI, value_position.0, value_position.1),
         ),
         request(
             4,
             "textDocument/completion",
-            at(URI, shadow_position.0, shadow_position.1),
+            &at(URI, shadow_position.0, shadow_position.1),
         ),
-        request(5, "shutdown", serde_json::json!({})),
+        request(5, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     assert!(output.status.success(), "{output:?}");
@@ -762,22 +762,22 @@ fn home_module_functions_are_dot_members_but_not_bare_overloads() {
     let dot_name = after_n(main, "box.ma", 0);
     let bare_name = after_n(main, "let _ = ma", 0);
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(SHAPES_URI, shapes),
         open(URI, main),
-        request(2, "textDocument/completion", at(URI, member.0, member.1)),
+        request(2, "textDocument/completion", &at(URI, member.0, member.1)),
         request(
             3,
             "textDocument/definition",
-            at(URI, dot_name.0, dot_name.1),
+            &at(URI, dot_name.0, dot_name.1),
         ),
         request(
             4,
             "textDocument/definition",
-            at(URI, bare_name.0, bare_name.1),
+            &at(URI, bare_name.0, bare_name.1),
         ),
-        request(5, "shutdown", serde_json::json!({})),
+        request(5, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     assert!(output.status.success(), "{output:?}");
@@ -808,15 +808,15 @@ fn completion_carries_the_prefix_typability_of_the_text_before_the_cursor() {
         request(
             1,
             "initialize",
-            serde_json::json!({
+            &serde_json::json!({
                 "capabilities": { "experimental": { "wizzyPrefixTypability": true } },
             }),
         ),
         initialized(),
         open(URI, PROGRAM),
-        request(2, "textDocument/completion", at(URI, 6, 0)),
-        request(3, "textDocument/completion", at(URI, 5, 4)),
-        request(4, "shutdown", serde_json::json!({})),
+        request(2, "textDocument/completion", &at(URI, 6, 0)),
+        request(3, "textDocument/completion", &at(URI, 5, 4)),
+        request(4, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     assert!(output.status.success(), "{output:?}");
@@ -838,11 +838,11 @@ fn completion_carries_the_prefix_typability_of_the_text_before_the_cursor() {
     assert!(before_call["prefixTypability"]["reason"].is_string());
 
     let plain = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(1, "initialize", &serde_json::json!({})),
         initialized(),
         open(URI, PROGRAM),
-        request(2, "textDocument/completion", at(URI, 6, 0)),
-        request(3, "shutdown", serde_json::json!({})),
+        request(2, "textDocument/completion", &at(URI, 6, 0)),
+        request(3, "shutdown", &serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
     let completion = replies(&plain)
@@ -859,7 +859,7 @@ fn completion_carries_the_prefix_typability_of_the_text_before_the_cursor() {
         request(
             1,
             "initialize",
-            serde_json::json!({
+            &serde_json::json!({
                 "capabilities": { "experimental": { "wizzyPrefixTypability": "yes" } },
             }),
         ),

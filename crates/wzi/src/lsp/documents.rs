@@ -220,6 +220,10 @@ pub(super) fn copy_document_maps(
     })
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the staged maps move into the prepared publications"
+)]
 pub(super) fn prepare_documents(
     request: &CompilerRequest,
     service: &mut Service,

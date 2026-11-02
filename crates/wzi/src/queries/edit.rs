@@ -101,7 +101,7 @@ impl<'buffers> BufferEdit<'buffers> {
                 let mut next = Vec::new();
                 let mut capacity = 0;
                 request.reserve_vec(&mut next, &mut capacity, required)?;
-                for (open, text) in buffers.iter() {
+                for (open, text) in &*buffers {
                     request.work(1)?;
                     let open = request.copy_text(open)?;
                     let text = request.copy_text(text)?;

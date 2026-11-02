@@ -22,7 +22,7 @@ fn fitting_owner_boundary(warm: bool) {
     const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
     let file = "untitled:owned-fits";
     let mut service = crate::queries::Service::new();
-    service.open_buffer(file, HALF.to_string()).unwrap();
+    service.open_buffer(file, HALF).unwrap();
     let position = LspPosition {
         path: file.to_string(),
         line: 11,
@@ -30,7 +30,7 @@ fn fitting_owner_boundary(warm: bool) {
     };
     let make_service = || {
         let mut service = crate::queries::Service::new();
-        service.open_buffer(file, HALF.to_string()).unwrap();
+        service.open_buffer(file, HALF).unwrap();
         service
     };
     let run = |service: &crate::queries::Service, request: &CompilerRequest| {
@@ -158,7 +158,7 @@ fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
     }
     source.push_str("    value127\n}\n");
     let mut service = Service::new();
-    service.open_buffer(file, source).unwrap();
+    service.open_buffer(file, &source).unwrap();
     let request = CompilerRequest::new(
         CompilerLimits {
             answer_bytes: 0,
@@ -311,9 +311,7 @@ fn workspace_edit_schema_errors_abort_the_whole_refactor() {
 
     let path = "untitled:atomic-rename.wzi";
     let mut service = crate::queries::Service::new();
-    service
-        .open_buffer(path, PROGRAM.to_string())
-        .expect("open buffer");
+    service.open_buffer(path, PROGRAM).expect("open buffer");
     let versions = std::collections::HashMap::new();
     let uris = std::collections::HashMap::new();
     let valid_group = || WorkspaceEdits {
@@ -553,7 +551,7 @@ fn baseline_workspace_edits_have_exact_work_and_storage_boundaries() {
     let file = "untitled:budgeted-workspace-edit.wzi";
     let source = "fn main() {}\n";
     let mut service = crate::queries::Service::new();
-    service.open_buffer(file, source.to_string()).unwrap();
+    service.open_buffer(file, source).unwrap();
     let versions = std::collections::HashMap::new();
     let uris = std::collections::HashMap::new();
     let change = WorkspaceChange {
@@ -853,9 +851,7 @@ fn a_position_between_utf16_surrogates_is_not_reinterpreted() {
     let path = "untitled:utf16-boundary.wzi";
     let source = "fn main() {\n    let xs = [\"🎉\"]\n}\n";
     let mut service = crate::queries::Service::new();
-    service
-        .open_buffer(path, source.to_string())
-        .expect("open buffer");
+    service.open_buffer(path, source).expect("open buffer");
 
     let position = LspPosition {
         path: path.to_string(),
@@ -895,9 +891,7 @@ fn invalid_typed_query_locations_never_become_plausible_editor_answers() {
 
     let path = "untitled:query-schema.wzi";
     let mut service = crate::queries::Service::new();
-    service
-        .open_buffer(path, PROGRAM.to_string())
-        .expect("open buffer");
+    service.open_buffer(path, PROGRAM).expect("open buffer");
     let uris = std::collections::HashMap::new();
     let versions = std::collections::HashMap::new();
 
@@ -1213,7 +1207,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
 
     let file = "untitled:projected-query-owners";
     let mut service = crate::queries::Service::new();
-    service.open_buffer(file, PROGRAM.to_string()).unwrap();
+    service.open_buffer(file, PROGRAM).unwrap();
     let position = LspPosition {
         path: file.to_string(),
         line: 5,
@@ -1222,7 +1216,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
     assert_boundary(
         || {
             let mut service = crate::queries::Service::new();
-            service.open_buffer(file, PROGRAM.to_string()).unwrap();
+            service.open_buffer(file, PROGRAM).unwrap();
             service
         },
         |service, request| {
@@ -1273,7 +1267,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
     assert_boundary(
         || {
             let mut service = crate::queries::Service::new();
-            service.open_buffer(file, PROGRAM.to_string()).unwrap();
+            service.open_buffer(file, PROGRAM).unwrap();
             service
         },
         |service, request| {
@@ -1321,9 +1315,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
     assert_boundary(
         || {
             let mut service = crate::queries::Service::new();
-            service
-                .open_buffer(completion_file, HALF.to_string())
-                .unwrap();
+            service.open_buffer(completion_file, HALF).unwrap();
             service
         },
         |completion_service, request| {
@@ -1421,7 +1413,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
 fn code_action_owners_have_exact_and_abnormal_boundaries() {
     let file = "untitled:owned-code-action";
     let mut service = crate::queries::Service::new();
-    service.open_buffer(file, BROKEN.to_string()).unwrap();
+    service.open_buffer(file, BROKEN).unwrap();
     let uris = HashMap::from([(crate::lsp::identity::version_key(file), file.to_string())]);
     let params = json!({
         "textDocument": { "uri": file },
@@ -1760,9 +1752,7 @@ fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
     use crate::serve::test_support::{CALLABLE_TARGETS, callable_position};
     let mut service = crate::queries::Service::new();
     let file = "untitled:callable-behavior";
-    service
-        .open_buffer(file, CALLABLE_TARGETS.to_string())
-        .unwrap();
+    service.open_buffer(file, CALLABLE_TARGETS).unwrap();
     let (line, character) = callable_position(CALLABLE_TARGETS, "spin()");
     let request = CompilerRequest::new(CompilerProfile::default());
     let position = LspPosition {
@@ -1786,7 +1776,7 @@ fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
     let source = include_str!(
         "../../../../wizc/tests/fixtures/embedded/programs/queries/g053_callable_stored.wzi"
     );
-    service.open_buffer(file, source.to_string()).unwrap();
+    service.open_buffer(file, source).unwrap();
     for needle in ["read_text(\"/input\")", "stored()"] {
         let (line, character) = callable_position(source, needle);
         let request = CompilerRequest::new(CompilerProfile::default());
@@ -1825,7 +1815,7 @@ fn hover_shows_queue_waits_scope_waits_and_cancellation_delivery() {
     );
     let mut service = crate::queries::Service::new();
     let file = "untitled:suspension";
-    service.open_buffer(file, source.to_string()).unwrap();
+    service.open_buffer(file, source).unwrap();
     for (needle, behavior) in [
         ("join()", vec!["suspend"]),
         ("send(3)", vec!["state", "suspend"]),
@@ -1874,9 +1864,7 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
     let file = "untitled:callable-publication";
     let (line, column) = callable_position(CALLABLE_TARGETS, "choose(\"body\")");
     let mut service = crate::queries::Service::new();
-    service
-        .open_buffer(file, CALLABLE_TARGETS.to_string())
-        .unwrap();
+    service.open_buffer(file, CALLABLE_TARGETS).unwrap();
     for completion in [false, true] {
         let mut run = |request: &CompilerRequest| {
             service.call_prepared_with_request(

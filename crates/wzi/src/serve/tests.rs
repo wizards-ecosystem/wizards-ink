@@ -48,7 +48,7 @@ fn the_complete_response_is_admitted_before_an_edit_publishes() {
     const RESPONSE: &str = r#"{"id":7,"ok":true,"result":{"ok":true}}"#;
     for bytes in [RESPONSE.len(), RESPONSE.len() - 1] {
         let mut service = Service::new();
-        service.open_buffer(FILE, BEFORE.into()).unwrap();
+        service.open_buffer(FILE, BEFORE).unwrap();
         let previous_revision = service.session_of(FILE).unwrap().revision(FILE).unwrap();
         let limits = CompilerLimits {
             answer_bytes: bytes as u64,
@@ -137,7 +137,7 @@ fn a_zero_answer_limit_refuses_a_borrowed_sarif_response() {
     const FILE: &str = "untitled:sarif-budget.wzi";
     let mut service = Service::new();
     service
-        .open_buffer(FILE, "fn main() { missing }\n".into())
+        .open_buffer(FILE, "fn main() { missing }\n")
         .unwrap();
     let limits = CompilerLimits {
         answer_bytes: 0,

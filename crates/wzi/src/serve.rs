@@ -75,11 +75,11 @@ fn run_with_limits(
         }
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
         let operation = CompilerRequest::new(profile);
-        let result =
-            service.call_prepared_with_request(&operation, method, &params, &[], |result| {
-                prepare_response(&operation, &id, result)
+        let prepared =
+            service.call_prepared_with_request(&operation, method, &params, &[], |answer| {
+                prepare_response(&operation, &id, answer)
             });
-        match result {
+        match prepared {
             Ok(payload) => write_line(output, &payload)?,
             Err(error) => respond_with_request(output, &operation, &id, error)?,
         }

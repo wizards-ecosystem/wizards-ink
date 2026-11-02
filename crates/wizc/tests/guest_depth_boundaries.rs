@@ -23,7 +23,7 @@ fn explicit_fifo_and_seeded_profiles_match_legal_depth_and_cleanup_schedules() {
                 (ScheduleStrategy::Seeded, 41),
                 (ScheduleStrategy::Seeded, 97),
             ] {
-                for run in observations::scheduled(source, maximum, seed, strategy.clone()) {
+                for run in observations::scheduled(source, maximum, seed, &strategy) {
                     assert!(!run.parking.receive_marker && !run.parking.received_marker);
                     assert!(run.parking.choices.is_empty());
                     assert!(run.parking.witness(1).is_none() && run.parking.witness(2).is_none());
