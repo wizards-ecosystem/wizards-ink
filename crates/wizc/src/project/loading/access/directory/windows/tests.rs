@@ -78,11 +78,11 @@ fn grow_and_admit_twice(
     Ok(())
 }
 
-fn assert_invalid(request: &CompilerRequest, bytes: Vec<u8>) {
+fn assert_invalid(request: &CompilerRequest, bytes: &[u8]) {
     let mut invalid_candidates = InvalidCandidates::default();
     let result = parse_batch(
         request,
-        &bytes,
+        bytes,
         Path::new("src"),
         InvalidSource::Reject,
         &mut invalid_candidates,
@@ -673,24 +673,24 @@ fn invalid_candidate_collection_has_exact_abnormal_boundaries() {
 #[test]
 fn parser_rejects_truncation_odd_names_and_invalid_offsets() {
     let request = CompilerRequest::new(CompilerProfile::default());
-    assert_invalid(&request, vec![0; NAME_OFFSET - 1]);
+    assert_invalid(&request, &[0; NAME_OFFSET - 1]);
 
     let source: Vec<u16> = "a.wzi".encode_utf16().collect();
     let mut odd = batch(&[&source]);
     write_u32(&mut odd, NAME_LENGTH_OFFSET, 1);
-    assert_invalid(&request, odd);
+    assert_invalid(&request, &odd);
 
     let mut truncated = batch(&[&source]);
     write_u32(&mut truncated, NAME_LENGTH_OFFSET, u32::MAX);
-    assert_invalid(&request, truncated);
+    assert_invalid(&request, &truncated);
 
     let mut overlapping = batch(&[&source]);
     write_u32(&mut overlapping, 0, 1);
-    assert_invalid(&request, overlapping);
+    assert_invalid(&request, &overlapping);
 
     let mut outside = batch(&[&source]);
     write_u32(&mut outside, 0, u32::MAX);
-    assert_invalid(&request, outside);
+    assert_invalid(&request, &outside);
 }
 
 #[test]

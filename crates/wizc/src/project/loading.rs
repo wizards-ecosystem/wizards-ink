@@ -62,16 +62,16 @@ struct LoadedModules<'load, 'analyzer> {
 }
 
 impl LoadedModules<'_, '_> {
-    fn analyze_owned(
+    fn analyze_module(
         &mut self,
         request: &CompilerRequest,
         name: &str,
         path: &str,
-        source: String,
+        source: &str,
         origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
         admit_module_data_owner(request)?;
-        (self.analyze)(name, path, &source, origin)
+        (self.analyze)(name, path, source, origin)
     }
 
     fn push(&mut self, request: &CompilerRequest, module: ModuleData) -> Result<(), CompilerError> {
@@ -103,11 +103,11 @@ impl LoadedModules<'_, '_> {
     ) -> Result<(), CompilerError> {
         request.admit_source(standard.path, standard.text)?;
         let source = copy_prepaid_text(request.control(), standard.text)?;
-        let module = self.analyze_owned(
+        let module = self.analyze_module(
             request,
             standard.name,
             standard.path,
-            source,
+            &source,
             ModuleOrigin::Standard,
         )?;
         self.push(request, module)
@@ -140,7 +140,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         let name = module_name_with_request(request, entry, self.failure)?;
         let path = path_text_with_request(request, entry)?;
         let entry_module =
-            loaded_modules.analyze_owned(request, &name, &path, source, ModuleOrigin::Program)?;
+            loaded_modules.analyze_module(request, &name, &path, &source, ModuleOrigin::Program)?;
         retire_text(request.control(), &path)?;
         let search_directories = program_search_directories(request, entry)?;
         self.refuse_entry_duplicates(&search_directories, &name)?;
@@ -303,7 +303,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         insert_loaded(request, loaded, loaded_capacity, name)?;
         let path = path_text_with_request(request, &path)?;
         let module =
-            modules.analyze_owned(request, import, &path, source, ModuleOrigin::Program)?;
+            modules.analyze_module(request, import, &path, &source, ModuleOrigin::Program)?;
         modules.push(request, module)?;
         retire_text(meter, &path)?;
         charge_path_retirement_walk(request)?;
@@ -531,11 +531,11 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             }
             let source = self.read_source(path)?;
             let rendered_path = rendered_path.insert(path_text_with_request(request, path)?);
-            let module = project.analyze_owned(
+            let module = project.analyze_module(
                 request,
                 &name,
                 rendered_path,
-                source,
+                &source,
                 ModuleOrigin::Program,
             )?;
             project.push(request, module)

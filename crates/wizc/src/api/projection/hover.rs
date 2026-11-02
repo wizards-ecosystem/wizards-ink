@@ -51,6 +51,10 @@ impl Projection<'_, '_> {
             .map(Some)
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the type passed in is retired here"
+    )]
     fn hover_callable_field(
         &mut self,
         id: StructId,

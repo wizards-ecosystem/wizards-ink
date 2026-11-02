@@ -69,11 +69,11 @@ fn limits(usage: CompilerUsage) -> CompilerProfile {
 
 fn boundary<T: serde::Serialize>(
     run: impl Fn(&CompilerRequest) -> Result<T, CompilerError>,
-    expected: serde_json::Value,
+    expected: &serde_json::Value,
 ) {
     let baseline = CompilerRequest::new(CompilerProfile::default());
     let value = run(&baseline).unwrap();
-    assert_eq!(serde_json::to_value(value).unwrap(), expected);
+    assert_eq!(serde_json::to_value(value).unwrap(), *expected);
     let usage = baseline.usage();
     assert!(usage.work > 0);
     assert!(usage.storage > 0);
@@ -81,7 +81,7 @@ fn boundary<T: serde::Serialize>(
     let exact = CompilerRequest::new(limits(usage));
     assert_eq!(
         serde_json::to_value(run(&exact).unwrap()).unwrap(),
-        expected
+        *expected
     );
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
@@ -345,36 +345,36 @@ fn position_projections_share_exact_selected_request_boundaries() {
 
     boundary(
         |request| session.location_of_with_request(request, 0, place_span),
-        serde_json::to_value(session.location_of(0, place_span).unwrap()).unwrap(),
+        &serde_json::to_value(session.location_of(0, place_span).unwrap()).unwrap(),
     );
     boundary(
         |request| session.text_of_with_request(request, 0, place_span),
-        serde_json::json!("u.name"),
+        &serde_json::json!("u.name"),
     );
 
     boundary(
         |request| session.type_at_with_request(request, "main.wzi", call),
-        serde_json::to_value(session.type_at("main.wzi", call).unwrap()).unwrap(),
+        &serde_json::to_value(session.type_at("main.wzi", call).unwrap()).unwrap(),
     );
     boundary(
         |request| session.allowed_effects_with_request(request, "main.wzi", body),
-        serde_json::to_value(session.allowed_effects("main.wzi", body).unwrap()).unwrap(),
+        &serde_json::to_value(session.allowed_effects("main.wzi", body).unwrap()).unwrap(),
     );
     boundary(
         |request| session.symbols_with_request(request, "main.wzi", body),
-        serde_json::to_value(session.symbols("main.wzi", body).unwrap()).unwrap(),
+        &serde_json::to_value(session.symbols("main.wzi", body).unwrap()).unwrap(),
     );
     boundary(
         |request| session.hover_with_request(request, "main.wzi", name),
-        serde_json::to_value(session.hover("main.wzi", name).unwrap()).unwrap(),
+        &serde_json::to_value(session.hover("main.wzi", name).unwrap()).unwrap(),
     );
     boundary(
         |request| session.definition_with_request(request, "main.wzi", name),
-        serde_json::to_value(session.definition("main.wzi", name).unwrap()).unwrap(),
+        &serde_json::to_value(session.definition("main.wzi", name).unwrap()).unwrap(),
     );
     boundary(
         |request| session.members_with_request(request, "main.wzi", member),
-        serde_json::to_value(session.members("main.wzi", member).unwrap()).unwrap(),
+        &serde_json::to_value(session.members("main.wzi", member).unwrap()).unwrap(),
     );
 }
 
@@ -384,7 +384,7 @@ fn a_prelude_definition_refusal_has_an_exact_request_boundary() {
     let name = offset(PRELUDE_DEFINITION, "xs.map") + 3;
     boundary(
         |request| session.definition_with_request(request, "main.wzi", name),
-        serde_json::Value::Null,
+        &serde_json::Value::Null,
     );
 }
 
@@ -393,26 +393,26 @@ fn whole_program_projections_share_exact_selected_request_boundaries() {
     let query_session = session(QUERIES);
     boundary(
         |request| query_session.files_with_request(request),
-        serde_json::to_value(query_session.files().unwrap()).unwrap(),
+        &serde_json::to_value(query_session.files().unwrap()).unwrap(),
     );
     boundary(
         |request| query_session.effects_with_request(request),
-        serde_json::to_value(query_session.effects().unwrap()).unwrap(),
+        &serde_json::to_value(query_session.effects().unwrap()).unwrap(),
     );
 
     let hole_session = session(HOLES);
     let hole = offset(HOLES, "???") + 1;
     boundary(
         |request| hole_session.holes_with_request(request),
-        serde_json::to_value(hole_session.holes().unwrap()).unwrap(),
+        &serde_json::to_value(hole_session.holes().unwrap()).unwrap(),
     );
     boundary(
         |request| hole_session.fits_with_request(request, "main.wzi", hole),
-        serde_json::to_value(hole_session.fits("main.wzi", hole).unwrap()).unwrap(),
+        &serde_json::to_value(hole_session.fits("main.wzi", hole).unwrap()).unwrap(),
     );
     boundary(
         |request| hole_session.context_for_with_request(request, "main.wzi", hole),
-        serde_json::to_value(hole_session.context_for("main.wzi", hole).unwrap()).unwrap(),
+        &serde_json::to_value(hole_session.context_for("main.wzi", hole).unwrap()).unwrap(),
     );
 }
 
@@ -423,7 +423,7 @@ fn authority_projection_names_inference_and_ceiling_at_exact_boundaries() {
     ));
     boundary(
         |request| session.effects_with_request(request),
-        serde_json::json!([{
+        &serde_json::json!([{
             "module": "main",
             "function": "answer",
             "pub": true,
@@ -453,11 +453,11 @@ fn import_and_format_paths_share_exact_request_boundaries() {
     let session = session(SOURCE);
     boundary(
         |request| session.local_imports_with_request(request, "main.wzi"),
-        serde_json::json!(["helper"]),
+        &serde_json::json!(["helper"]),
     );
     boundary(
         |request| session.local_imports_after_edit_with_request(request, "main.wzi", EDITED),
-        serde_json::json!(["other"]),
+        &serde_json::json!(["other"]),
     );
     let formatted = session.format("main.wzi").unwrap().unwrap();
     format_boundary(&session, "main.wzi", &formatted);
@@ -469,7 +469,7 @@ fn overload_and_public_home_scans_share_exact_request_boundaries() {
     let sound = offset(OVERLOADS, "sound.") + "sound.".len() as u32;
     boundary(
         |request| overloads.members_with_request(request, "main.wzi", sound),
-        serde_json::to_value(overloads.members("main.wzi", sound).unwrap()).unwrap(),
+        &serde_json::to_value(overloads.members("main.wzi", sound).unwrap()).unwrap(),
     );
 
     let main = project::analyze_source("main", "main.wzi", HOME_USER.to_owned()).unwrap();
@@ -478,7 +478,7 @@ fn overload_and_public_home_scans_share_exact_request_boundaries() {
     let item = offset(HOME_USER, "item.") + "item.".len() as u32;
     boundary(
         |request| home.members_with_request(request, "main.wzi", item),
-        serde_json::to_value(home.members("main.wzi", item).unwrap()).unwrap(),
+        &serde_json::to_value(home.members("main.wzi", item).unwrap()).unwrap(),
     );
 }
 
@@ -492,7 +492,7 @@ fn forwarded_effect_parameters_share_the_exact_request_boundary() {
     );
     boundary(
         |request| session.effects_with_request(request),
-        serde_json::to_value(expected).unwrap(),
+        &serde_json::to_value(expected).unwrap(),
     );
 }
 
@@ -650,7 +650,7 @@ fn callable_owned_projections_retire_nested_facts_at_exact_boundaries() {
     };
     boundary(
         run_hover,
-        serde_json::to_value(checked.hover("main.wzi", at).unwrap()).unwrap(),
+        &serde_json::to_value(checked.hover("main.wzi", at).unwrap()).unwrap(),
     );
     let run_symbols = |request: &CompilerRequest| {
         let symbols = checked.symbols_with_request(request, "main.wzi", at)?;
@@ -660,7 +660,7 @@ fn callable_owned_projections_retire_nested_facts_at_exact_boundaries() {
     };
     boundary(
         run_symbols,
-        serde_json::to_value(checked.symbols("main.wzi", at).unwrap()).unwrap(),
+        &serde_json::to_value(checked.symbols("main.wzi", at).unwrap()).unwrap(),
     );
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/queries/g053_callable_admission.wzi"
@@ -680,7 +680,7 @@ fn callable_owned_projections_retire_nested_facts_at_exact_boundaries() {
     };
     boundary(
         run_context,
-        serde_json::to_value(checked.context_for("main.wzi", at).unwrap()).unwrap(),
+        &serde_json::to_value(checked.context_for("main.wzi", at).unwrap()).unwrap(),
     );
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
@@ -710,7 +710,7 @@ fn manifest_aggregation_and_nested_retirement_have_exact_request_boundaries() {
             manifest.retire_with_request(request)?;
             Ok(value)
         };
-        boundary(run, expected);
+        boundary(run, &expected);
         let cancelled = CompilerRequest::new(CompilerProfile::default());
         assert!(cancelled.cancel_handle().cancel());
         assert_eq!(run(&cancelled), Err(CompilerError::Cancelled));

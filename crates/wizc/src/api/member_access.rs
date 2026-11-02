@@ -15,7 +15,7 @@ use crate::span::Span;
 use crate::syntax::token::TokenKind;
 
 use super::{
-    ProgramView, Session, Symbol, copy_temporary_source_inputs, module_id, projection,
+    ProgramView, Session, Symbol, copy_prepaid_source_inputs, module_id, projection,
     publish_default,
 };
 
@@ -266,7 +266,7 @@ impl ProgramView<'_> {
                 return Ok(None);
             };
             let (path, input_head) =
-                copy_temporary_source_inputs(request.control(), &self.modules[index].path, head)?;
+                copy_prepaid_source_inputs(request.control(), &self.modules[index].path, head)?;
             let lexed = db.with_database(|database| {
                 let input = SourceFile::new(request, database, &path, &input_head)?;
                 request.lex_for_role(database, input, role)
@@ -489,6 +489,10 @@ impl ProgramView<'_> {
         })
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the type passed in is retired here"
+    )]
     fn unwrapped_option(
         &self,
         projection: &projection::Projection<'_, '_>,

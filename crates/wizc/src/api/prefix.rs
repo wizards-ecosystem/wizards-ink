@@ -866,6 +866,10 @@ fn render(
     Ok((writer.text.into_inner(), writer.slots))
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "retiring the value ends its owner"
+)]
 fn retire_texts(budget: &dyn Budget, values: Vec<Option<String>>) -> Result<(), CompilerError> {
     let allocated = values.capacity() != 0;
     retire_collection(
@@ -879,6 +883,10 @@ fn retire_texts(budget: &dyn Budget, values: Vec<Option<String>>) -> Result<(), 
     )
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "retiring the value ends its owner"
+)]
 fn retire_uses(budget: &dyn Budget, values: Uses) -> Result<(), CompilerError> {
     let allocated = values.capacity() != 0;
     retire_collection(budget, values.iter(), allocated, |budget, (_, name)| {
@@ -886,6 +894,10 @@ fn retire_uses(budget: &dyn Budget, values: Uses) -> Result<(), CompilerError> {
     })
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "retiring the value ends its owner"
+)]
 fn retire_scalars<T>(budget: &dyn Budget, values: Vec<T>) -> Result<(), CompilerError> {
     let allocated = values.capacity() != 0;
     retire_collection(budget, values.iter(), allocated, |budget, _| budget.work(1))

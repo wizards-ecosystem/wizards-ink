@@ -581,6 +581,10 @@ fn place_uses(
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "retiring the value ends its owner"
+)]
 fn retire_unused(budget: &dyn Budget, values: Vec<Unused>) -> Result<(), CompilerError> {
     let allocated = values.capacity() != 0;
     retire_collection(budget, values.iter(), allocated, |budget, value| {

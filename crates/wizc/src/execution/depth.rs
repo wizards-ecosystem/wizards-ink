@@ -56,6 +56,10 @@ impl CallDepth {
         }
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "a permit is consumed by retiring it"
+    )]
     pub(crate) fn retire(&mut self, permit: CallPermit) {
         assert_eq!(
             self.identity, permit.identity,

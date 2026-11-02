@@ -34,6 +34,10 @@ pub fn analyze_source(name: &str, path: &str, source: String) -> Result<ModuleDa
     })
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the buffer assembler callback takes the source its caller copied"
+)]
 pub fn analyze_source_with_request(
     request: &CompilerRequest,
     db: &RootDatabase,

@@ -178,7 +178,7 @@ impl NumOp {
     pub fn spelling(self) -> &'static str {
         match self {
             Self::Add => "+",
-            Self::Sub => "-",
+            Self::Sub | Self::Neg => "-",
             Self::Mul => "*",
             Self::Div => "/",
             Self::Rem => "%",
@@ -187,7 +187,6 @@ impl NumOp {
             Self::BitXor => "^",
             Self::Shl => "<<",
             Self::Shr => ">>",
-            Self::Neg => "-",
             Self::BitNot => "~",
         }
     }

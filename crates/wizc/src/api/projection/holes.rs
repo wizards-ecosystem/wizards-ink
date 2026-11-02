@@ -165,109 +165,136 @@ impl Projection<'_, '_> {
     }
 
     fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Result<Option<Ty>, CompilerError> {
+        match symbol.kind {
+            SymbolKind::Binding | SymbolKind::Parameter => self.binding_symbol_ty(symbol),
+            SymbolKind::Function => self.function_symbol_ty(index, symbol),
+            SymbolKind::Constant => self.constant_symbol_ty(index, symbol),
+            SymbolKind::Variant => self.variant_symbol_ty(index, symbol),
+            SymbolKind::Builtin | SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Module => {
+                self.meter().poll()?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn binding_symbol_ty(&self, symbol: &Symbol) -> Result<Option<Ty>, CompilerError> {
+        let meter = self.meter();
+        let Some(at) = symbol.declared_at.as_ref() else {
+            return Ok(None);
+        };
+        let Some(module) = self.index_of(&at.file)? else {
+            return Ok(None);
+        };
+        let mut found = None;
+        for binding in &self.view.checked.module_tables[module].bindings {
+            meter.work(1)?;
+            if binding.declaration == at.span {
+                found = Some(copy_owned_ty(meter, &binding.ty)?);
+                break;
+            }
+        }
+        meter.poll()?;
+        Ok(found)
+    }
+
+    fn function_symbol_ty(
+        &self,
+        index: usize,
+        symbol: &Symbol,
+    ) -> Result<Option<Ty>, CompilerError> {
         let meter = self.meter();
         let world = &self.view.checked.world;
-        let found = match symbol.kind {
-            SymbolKind::Binding | SymbolKind::Parameter => {
-                let Some(at) = symbol.declared_at.as_ref() else {
-                    return Ok(None);
-                };
-                let Some(module) = self.index_of(&at.file)? else {
-                    return Ok(None);
-                };
-                let mut found = None;
-                for binding in &self.view.checked.module_tables[module].bindings {
-                    meter.work(1)?;
-                    if binding.declaration == at.span {
-                        found = Some(copy_owned_ty(meter, &binding.ty)?);
-                        break;
-                    }
-                }
-                found
-            }
-            SymbolKind::Function => {
-                let module = world.module(module_id(index));
-                let name = symbol.name.as_str();
-                let key_bytes = u64_len(meter, name.len())?;
+        let module = world.module(module_id(index));
+        let name = symbol.name.as_str();
+        let key_bytes = u64_len(meter, name.len())?;
+        meter.lookup(key_bytes)?;
+        let functions = match module.values.get(name) {
+            Some(ValueDef::Fns(functions)) => Some(functions),
+            Some(_) => None,
+            None => {
                 meter.lookup(key_bytes)?;
-                let functions = match module.values.get(name) {
-                    Some(ValueDef::Fns(functions)) => Some(functions),
-                    Some(_) => None,
-                    None => {
-                        meter.lookup(key_bytes)?;
-                        if module.imports.contains_key(name) {
-                            None
-                        } else {
-                            meter.lookup(key_bytes)?;
-                            if let Some(ValueDef::Fns(functions)) = world.prelude_values.get(name) {
-                                Some(functions)
-                            } else {
-                                meter.lookup(key_bytes)?;
-                                world.prelude_fns.get(name)
-                            }
-                        }
-                    }
-                };
-                meter.work(1)?;
-                match functions.and_then(|functions| functions.first()) {
-                    Some(id) => {
-                        let function = world.fn_info(*id);
-                        Some(self.function_ty(
-                            function.params.iter().map(|parameter| &parameter.ty),
-                            &function.return_type,
-                            Row::Uses(world.declared_row_in(meter, &function.declared_effects)?),
-                        )?)
-                    }
-                    None => None,
-                }
-            }
-            SymbolKind::Constant => match self.visible_value(index, &symbol.name)? {
-                Some(ValueDef::Const(id)) => {
-                    meter.work(1)?;
-                    let Some(ty) = self.view.checked.const_tys.get(id.0 as usize) else {
-                        return Err(meter.stop_error(CompilerError::Invalidated));
-                    };
-                    Some(copy_owned_ty(meter, ty)?)
-                }
-                _ => None,
-            },
-            SymbolKind::Variant => {
-                let Some((id, variant)) = self.bare_variant(module_id(index), &symbol.name)? else {
-                    return Ok(None);
-                };
-                let info = world.enum_info(id);
-                let mut args = Vec::new();
-                let mut args_capacity = 0;
-                for parameter in 0..info.generics {
-                    meter.work(1)?;
-                    admit_ty_container_owner(meter, 0)?;
-                    push_admitting_shell(
-                        meter,
-                        &mut args,
-                        &mut args_capacity,
-                        Ty::Param(parameter),
-                    )?;
-                }
-                admit_ty_vector_owner(meter, &args)?;
-                let result = Ty::Enum(id, args);
-                meter.work(1)?;
-                let Some((_, payload)) = info.variants.get(variant as usize) else {
-                    return Err(meter.stop_error(CompilerError::Invalidated));
-                };
-                if payload.is_empty() {
-                    Some(result)
+                if module.imports.contains_key(name) {
+                    None
                 } else {
-                    let function = self.function_ty(payload, &result, Row::free())?;
-                    retire_ty(meter, &result)?;
-                    Some(function)
+                    meter.lookup(key_bytes)?;
+                    if let Some(ValueDef::Fns(functions)) = world.prelude_values.get(name) {
+                        Some(functions)
+                    } else {
+                        meter.lookup(key_bytes)?;
+                        world.prelude_fns.get(name)
+                    }
                 }
             }
-            SymbolKind::Builtin | SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Module => {
-                None
+        };
+        meter.work(1)?;
+        let found = match functions.and_then(|functions| functions.first()) {
+            Some(id) => {
+                let function = world.fn_info(*id);
+                Some(self.function_ty(
+                    function.params.iter().map(|parameter| &parameter.ty),
+                    &function.return_type,
+                    Row::Uses(world.declared_row_in(meter, &function.declared_effects)?),
+                )?)
             }
+            None => None,
         };
         meter.poll()?;
         Ok(found)
+    }
+
+    fn constant_symbol_ty(
+        &self,
+        index: usize,
+        symbol: &Symbol,
+    ) -> Result<Option<Ty>, CompilerError> {
+        let meter = self.meter();
+        let found = match self.visible_value(index, &symbol.name)? {
+            Some(ValueDef::Const(id)) => {
+                meter.work(1)?;
+                let Some(ty) = self.view.checked.const_tys.get(id.0 as usize) else {
+                    return Err(meter.stop_error(CompilerError::Invalidated));
+                };
+                Some(copy_owned_ty(meter, ty)?)
+            }
+            _ => None,
+        };
+        meter.poll()?;
+        Ok(found)
+    }
+
+    fn variant_symbol_ty(
+        &self,
+        index: usize,
+        symbol: &Symbol,
+    ) -> Result<Option<Ty>, CompilerError> {
+        let meter = self.meter();
+        let world = &self.view.checked.world;
+        let Some((id, variant)) = self.bare_variant(module_id(index), &symbol.name)? else {
+            return Ok(None);
+        };
+        let info = world.enum_info(id);
+        let mut args = Vec::new();
+        let mut args_capacity = 0;
+        for parameter in 0..info.generics {
+            meter.work(1)?;
+            admit_ty_container_owner(meter, 0)?;
+            push_admitting_shell(meter, &mut args, &mut args_capacity, Ty::Param(parameter))?;
+        }
+        admit_ty_vector_owner(meter, &args)?;
+        let result = Ty::Enum(id, args);
+        meter.work(1)?;
+        let Some((_, payload)) = info.variants.get(variant as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        let found = if payload.is_empty() {
+            result
+        } else {
+            let function = self.function_ty(payload, &result, Row::free())?;
+            retire_ty(meter, &result)?;
+            function
+        };
+        meter.poll()?;
+        Ok(Some(found))
     }
 }
 
