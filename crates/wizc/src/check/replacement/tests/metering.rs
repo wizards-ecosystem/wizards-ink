@@ -29,10 +29,10 @@ impl StopBudget {
 }
 
 impl Budget for StopBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<()> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)
     }
-    fn poll(&self) -> Result<()> {
+    fn poll(&self) -> Result<(), CompilerError> {
         let next = self.polls.get() + 1;
         self.polls.set(next);
         if next == self.target {
@@ -54,7 +54,7 @@ impl Budget for StopBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
-    fn admit_retirement(&self, work: u64) -> Result<()> {
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
         self.control.admit_retirement(work)?;
         self.admissions.set(self.admissions.get() + work);
         Ok(())

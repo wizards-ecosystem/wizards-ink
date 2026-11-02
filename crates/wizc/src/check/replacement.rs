@@ -12,8 +12,6 @@ use super::{
     ArgSource, BodyInfo, CallTarget, CaptureSource, ModuleTables, NameRes, PatRes, StorageRoot,
 };
 
-type Result<T> = std::result::Result<T, CompilerError>;
-
 #[derive(Debug)]
 pub(super) struct Plan {
     transfers: Vec<Transfer>,
@@ -30,7 +28,7 @@ impl Plan {
 }
 
 impl Retirement for Plan {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(budget, [&self.transfers])
     }
 }
@@ -78,7 +76,7 @@ impl BodyProof<'_> {
         budget: &dyn Budget,
         slots: &mut TransferredVec<Slot>,
         candidates: &mut TransferredVec<Candidate>,
-    ) -> Result<bool> {
+    ) -> Result<bool, CompilerError> {
         let tables = self.tables;
         let mut complete = true;
         walk_body(budget, self.ast, self.body, |node| {
@@ -125,7 +123,7 @@ impl BodyProof<'_> {
         slots: &mut TransferredVec<Slot>,
         expr: ExprId,
         value: &ast::Expr,
-    ) -> Result<bool> {
+    ) -> Result<bool, CompilerError> {
         let tables = self.tables;
         let mut complete = true;
         budget.lookup(4)?;
@@ -167,7 +165,7 @@ impl BodyProof<'_> {
         slots: &mut TransferredVec<Slot>,
         candidates: &mut TransferredVec<Candidate>,
         statement: &ast::Stmt,
-    ) -> Result<bool> {
+    ) -> Result<bool, CompilerError> {
         match statement.kind {
             StmtKind::Let {
                 mutable: true,
@@ -204,7 +202,7 @@ impl BodyProof<'_> {
         budget: &dyn Budget,
         slots: &[Slot],
         candidate: Candidate,
-    ) -> Result<Option<Transfer>> {
+    ) -> Result<Option<Transfer>, CompilerError> {
         let Self {
             world,
             module,
@@ -276,7 +274,7 @@ pub(super) fn plan(
     modules: &[ModuleData],
     fallback: Option<&ModuleData>,
     tables: &[ModuleTables],
-) -> Result<Transferred<Plan>> {
+) -> Result<Transferred<Plan>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     let mut transfers = TransferredVec::new(budget)?;
@@ -326,14 +324,18 @@ fn block_drops(
     budget: &dyn Budget,
     slots: &mut TransferredVec<Slot>,
     drops: &[super::linear::Drop],
-) -> Result<()> {
+) -> Result<(), CompilerError> {
     for drop in drops {
         block_slot(budget, slots, drop.slot)?;
     }
     Ok(())
 }
 
-fn block_slot(budget: &dyn Budget, slots: &mut TransferredVec<Slot>, slot: u32) -> Result<()> {
+fn block_slot(
+    budget: &dyn Budget,
+    slots: &mut TransferredVec<Slot>,
+    slot: u32,
+) -> Result<(), CompilerError> {
     budget.work(1)?;
     if let Some(slot) = slots.as_mut_slice().get_mut(slot as usize) {
         slot.blocked = true;
@@ -346,7 +348,7 @@ fn strict_read(
     proof: BodyProof<'_>,
     slot: u32,
     root: ExprId,
-) -> Result<Option<ExprId>> {
+) -> Result<Option<ExprId>, CompilerError> {
     let BodyProof {
         world,
         ast,
@@ -439,7 +441,7 @@ fn is_data_type(
     module: ModuleId,
     ty: &Ty,
     bounds: &[TraitSet],
-) -> Result<bool> {
+) -> Result<bool, CompilerError> {
     let mut pending = TransferredVec::new(budget)?;
     let result = (|| {
         push(budget, &mut pending, ty)?;
@@ -484,7 +486,7 @@ fn collect_module(
     ast: &ast::Module,
     tables: &ModuleTables,
     transfers: &mut TransferredVec<Transfer>,
-) -> Result<()> {
+) -> Result<(), CompilerError> {
     let mut expr_membership = TransferredVec::new(budget)?;
     let mut pat_membership = TransferredVec::new(budget)?;
     let result = (|| {
@@ -555,7 +557,7 @@ fn collect_module(
     expr_membership.finish().finish_in(budget, result)
 }
 
-fn only_text(budget: &dyn Budget, parts: &[ast::StrPart]) -> Result<bool> {
+fn only_text(budget: &dyn Budget, parts: &[ast::StrPart]) -> Result<bool, CompilerError> {
     for part in parts {
         budget.work(1)?;
         if !matches!(part, ast::StrPart::Text(_)) {
@@ -572,7 +574,7 @@ fn is_by_value_call(
     tables: &ModuleTables,
     expr: ExprId,
     args: &[ast::Arg],
-) -> Result<bool> {
+) -> Result<bool, CompilerError> {
     budget.lookup(4)?;
     let Some(call) = tables.call_resolutions.get(&expr) else {
         return Ok(false);
@@ -601,7 +603,7 @@ fn collect_body(
     budget: &dyn Budget,
     proof: BodyProof<'_>,
     transfers: &mut TransferredVec<Transfer>,
-) -> Result<()> {
+) -> Result<(), CompilerError> {
     let mut slots = TransferredVec::new(budget)?;
     let mut candidates = TransferredVec::new(budget)?;
     let result = (|| {

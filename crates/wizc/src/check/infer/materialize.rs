@@ -197,15 +197,15 @@ pub(super) fn sequence<T, U>(
     mut copy: impl FnMut(&T) -> CheckResult<U>,
 ) -> CheckResult<Vec<U>> {
     budget.nodes(1)?;
-    let mut output = RetirementPermit::new(budget, 1)?.create(Vec::new);
-    reserve_vec(budget, output.as_mut(), &mut 0, values.len())?;
+    let mut copies = RetirementPermit::new(budget, 1)?.create(Vec::new);
+    reserve_vec(budget, copies.as_mut(), &mut 0, values.len())?;
     for value in values {
         budget.work(1)?;
         let value = copy(value)?;
-        output.as_mut().push(value);
+        copies.as_mut().push(value);
     }
     budget.poll()?;
-    Ok(output.into_inner())
+    Ok(copies.into_inner())
 }
 
 pub(super) fn function_type(

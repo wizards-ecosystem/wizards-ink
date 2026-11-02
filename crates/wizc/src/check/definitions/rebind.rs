@@ -502,13 +502,13 @@ impl Rebinding<'_> {
         mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
     ) -> Result<Vec<U>, CompilerError> {
         self.owned(|| {
-            let mut output = Vec::new();
-            reserve_vec(self.budget, &mut output, &mut 0, values.len())?;
+            let mut copied = Vec::new();
+            reserve_vec(self.budget, &mut copied, &mut 0, values.len())?;
             for value in values {
                 self.budget.work(1)?;
-                output.push(copy(value)?);
+                copied.push(copy(value)?);
             }
-            Ok(output)
+            Ok(copied)
         })
     }
 
@@ -850,13 +850,13 @@ impl Rebinding<'_> {
 
     fn slots(&self, values: &HashSet<u32>) -> Result<HashSet<u32>, CompilerError> {
         self.owned(|| {
-            let mut output = HashSet::new();
-            reserve_set(self.budget, &mut output, &mut 0, values.len())?;
+            let mut copied = HashSet::new();
+            reserve_set(self.budget, &mut copied, &mut 0, values.len())?;
             for value in values {
                 self.budget.work(1)?;
-                output.insert(self.scalar(*value)?);
+                copied.insert(self.scalar(*value)?);
             }
-            Ok(output)
+            Ok(copied)
         })
     }
 }

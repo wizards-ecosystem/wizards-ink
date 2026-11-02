@@ -169,26 +169,26 @@ impl Outline {
         index: usize,
     ) -> Result<Self, CompilerError> {
         let info = &world.fns[index];
-        let mut output = Self::new(budget)?;
+        let mut outline = Self::new(budget)?;
         let source = source_of(budget, sources, info.module)?;
-        output.scalar(budget, u64::from(info.public))?;
-        output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.witnesses(budget, world, keys, &info.witnesses)?;
-        output.parameters(budget, world, keys, &info.params, Some(source))?;
-        output.ty(budget, world, &info.return_type, keys)?;
-        output.effects(budget, world, &info.declared_effects)?;
-        output.count(budget, info.effect_params.len())?;
+        outline.scalar(budget, u64::from(info.public))?;
+        outline.bounds(budget, &info.bounds, &info.generic_names)?;
+        outline.witnesses(budget, world, keys, &info.witnesses)?;
+        outline.parameters(budget, world, keys, &info.params, Some(source))?;
+        outline.ty(budget, world, &info.return_type, keys)?;
+        outline.effects(budget, world, &info.declared_effects)?;
+        outline.count(budget, info.effect_params.len())?;
         for param in &info.effect_params {
-            output.scalar(budget, u64::from(*param))?;
+            outline.scalar(budget, u64::from(*param))?;
         }
         match info.conformance {
             Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.conformances[id.0 as usize])?;
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.conformances[id.0 as usize])?;
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
-        Ok(output)
+        Ok(outline)
     }
 
     pub(super) fn authority_header(
@@ -200,24 +200,24 @@ impl Outline {
     ) -> Result<Self, CompilerError> {
         let info = &world.fns[index];
         let source = source_of(budget, sources, info.module)?;
-        let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.public))?;
-        output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.witnesses(budget, world, keys, &info.witnesses)?;
-        output.count(budget, info.params.len())?;
+        let mut outline = Self::new(budget)?;
+        outline.scalar(budget, u64::from(info.public))?;
+        outline.bounds(budget, &info.bounds, &info.generic_names)?;
+        outline.witnesses(budget, world, keys, &info.witnesses)?;
+        outline.count(budget, info.params.len())?;
         for param in &info.params {
-            output.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
-            output.parameter_shape(budget, world, keys, param, Some(source))?;
+            outline.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
+            outline.parameter_shape(budget, world, keys, param, Some(source))?;
         }
-        output.ty(budget, world, &info.return_type, keys)?;
+        outline.ty(budget, world, &info.return_type, keys)?;
         match info.conformance {
             Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.conformances[id.0 as usize])?;
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.conformances[id.0 as usize])?;
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
-        Ok(output)
+        Ok(outline)
     }
 
     pub(super) fn structure(
@@ -227,24 +227,24 @@ impl Outline {
         index: usize,
     ) -> Result<Self, CompilerError> {
         let info = &world.structs[index];
-        let mut output = Self::new(budget)?;
+        let mut outline = Self::new(budget)?;
         for flag in [info.public, info.opaque, info.resource] {
-            output.scalar(budget, u64::from(flag))?;
+            outline.scalar(budget, u64::from(flag))?;
         }
-        output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.count(budget, info.fields.len())?;
+        outline.bounds(budget, &info.bounds, &info.generic_names)?;
+        outline.count(budget, info.fields.len())?;
         for (name, ty) in &info.fields {
-            output.text(budget, name)?;
-            output.ty(budget, world, ty, keys)?;
+            outline.text(budget, name)?;
+            outline.ty(budget, world, ty, keys)?;
         }
         match info.close {
             Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.functions[id.0 as usize])?;
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.functions[id.0 as usize])?;
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
-        Ok(output)
+        Ok(outline)
     }
 
     pub(super) fn enumeration(
@@ -254,25 +254,25 @@ impl Outline {
         index: usize,
     ) -> Result<Self, CompilerError> {
         let info = &world.enums[index];
-        let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.public))?;
-        output.scalar(budget, u64::from(info.opaque))?;
-        output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.count(budget, info.variants.len())?;
+        let mut outline = Self::new(budget)?;
+        outline.scalar(budget, u64::from(info.public))?;
+        outline.scalar(budget, u64::from(info.opaque))?;
+        outline.bounds(budget, &info.bounds, &info.generic_names)?;
+        outline.count(budget, info.variants.len())?;
         for (name, payload) in &info.variants {
-            output.text(budget, name)?;
-            output.count(budget, payload.len())?;
+            outline.text(budget, name)?;
+            outline.count(budget, payload.len())?;
             for ty in payload {
-                output.ty(budget, world, ty, keys)?;
+                outline.ty(budget, world, ty, keys)?;
             }
         }
         for labels in &info.labels {
-            output.count(budget, labels.len())?;
+            outline.count(budget, labels.len())?;
             for label in labels {
-                output.text(budget, label)?;
+                outline.text(budget, label)?;
             }
         }
-        Ok(output)
+        Ok(outline)
     }
 
     pub(super) fn interface(
@@ -282,21 +282,21 @@ impl Outline {
         index: usize,
     ) -> Result<Self, CompilerError> {
         let info = &world.interfaces[index];
-        let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.public))?;
-        output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.count(budget, info.requirements.len())?;
+        let mut outline = Self::new(budget)?;
+        outline.scalar(budget, u64::from(info.public))?;
+        outline.bounds(budget, &info.bounds, &info.generic_names)?;
+        outline.count(budget, info.requirements.len())?;
         for requirement in &info.requirements {
-            output.text(budget, &requirement.name)?;
-            output.parameters(budget, world, keys, &requirement.params, None)?;
-            output.ty(budget, world, &requirement.return_type, keys)?;
-            output.effects(budget, world, &requirement.declared_effects)?;
-            output.count(budget, requirement.effect_params.len())?;
+            outline.text(budget, &requirement.name)?;
+            outline.parameters(budget, world, keys, &requirement.params, None)?;
+            outline.ty(budget, world, &requirement.return_type, keys)?;
+            outline.effects(budget, world, &requirement.declared_effects)?;
+            outline.count(budget, requirement.effect_params.len())?;
             for param in &requirement.effect_params {
-                output.scalar(budget, u64::from(*param))?;
+                outline.scalar(budget, u64::from(*param))?;
             }
         }
-        Ok(output)
+        Ok(outline)
     }
 
     pub(super) fn constant_signature(
@@ -306,16 +306,16 @@ impl Outline {
         index: usize,
     ) -> Result<Self, CompilerError> {
         let info = &world.consts[index];
-        let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.public))?;
+        let mut outline = Self::new(budget)?;
+        outline.scalar(budget, u64::from(info.public))?;
         match &info.annotation {
             Some(annotation) => {
-                output.scalar(budget, 1)?;
-                output.ty(budget, world, annotation, keys)?;
+                outline.scalar(budget, 1)?;
+                outline.ty(budget, world, annotation, keys)?;
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
-        Ok(output)
+        Ok(outline)
     }
 
     pub(in crate::check) fn same(
@@ -479,9 +479,9 @@ impl Outline {
         index: usize,
     ) -> Result<Self, CompilerError> {
         let info = &world.conformances[index];
-        let mut output = Self::new(budget)?;
-        output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.witnesses(budget, world, keys, &info.witnesses)?;
+        let mut outline = Self::new(budget)?;
+        outline.bounds(budget, &info.bounds, &info.generic_names)?;
+        outline.witnesses(budget, world, keys, &info.witnesses)?;
         let tag = match info.head {
             None => 0,
             Some(Head::Int) => 1,
@@ -501,36 +501,36 @@ impl Outline {
             Some(Head::Fixed(_)) => 15,
             Some(Head::Raw(_)) => 16,
         };
-        output.scalar(budget, tag)?;
+        outline.scalar(budget, tag)?;
         match info.head {
-            Some(Head::Fixed(kind)) => output.scalar(budget, kind as u64)?,
-            Some(Head::Raw(kind)) => output.scalar(budget, kind as u64)?,
-            Some(Head::Struct(id)) => output.definition(budget, &keys.structs[id.0 as usize])?,
-            Some(Head::Enum(id)) => output.definition(budget, &keys.enums[id.0 as usize])?,
+            Some(Head::Fixed(kind)) => outline.scalar(budget, kind as u64)?,
+            Some(Head::Raw(kind)) => outline.scalar(budget, kind as u64)?,
+            Some(Head::Struct(id)) => outline.definition(budget, &keys.structs[id.0 as usize])?,
+            Some(Head::Enum(id)) => outline.definition(budget, &keys.enums[id.0 as usize])?,
             _ => {}
         }
         match info.interface {
             Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.interfaces[id.0 as usize])?;
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.interfaces[id.0 as usize])?;
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
-        output.count(budget, info.args.len())?;
+        outline.count(budget, info.args.len())?;
         for arg in &info.args {
-            output.ty(budget, world, arg, keys)?;
+            outline.ty(budget, world, arg, keys)?;
         }
-        output.count(budget, info.implementations.len())?;
+        outline.count(budget, info.implementations.len())?;
         for implementation in &info.implementations {
             match implementation {
                 Some(id) => {
-                    output.scalar(budget, 1)?;
-                    output.definition(budget, &keys.functions[id.0 as usize])?;
+                    outline.scalar(budget, 1)?;
+                    outline.definition(budget, &keys.functions[id.0 as usize])?;
                 }
-                None => output.scalar(budget, 0)?,
+                None => outline.scalar(budget, 0)?,
             }
         }
-        Ok(output)
+        Ok(outline)
     }
 
     fn parameter_shape(
@@ -569,9 +569,9 @@ impl Outline {
         index: usize,
         inferred: &Ty,
     ) -> Result<Self, CompilerError> {
-        let mut output = Self::constant_signature(budget, world, keys, index)?;
-        output.ty(budget, world, inferred, keys)?;
-        Ok(output)
+        let mut outline = Self::constant_signature(budget, world, keys, index)?;
+        outline.ty(budget, world, inferred, keys)?;
+        Ok(outline)
     }
 
     fn definitions(&self) -> impl Iterator<Item = &Arc<Identity>> {

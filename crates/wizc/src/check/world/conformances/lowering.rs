@@ -114,7 +114,7 @@ impl World {
         Ok(witnesses)
     }
 
-    pub(in crate::check::world) fn refuse_interface_bounds(
+    pub(in crate::check::world) fn reject_interface_bounds(
         &self,
         meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
@@ -158,7 +158,7 @@ impl World {
             generics: &names,
             bounds: &bounds,
         };
-        self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
+        self.reject_interface_bounds(meter, scope, &def.generics, output)?;
         let mut requirements = materialize::vector(meter)?;
         let mut capacity = 0;
         for registered in &info.requirements {

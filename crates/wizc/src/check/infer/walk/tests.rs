@@ -629,10 +629,11 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
                         args: args.clone().into(),
                         span: ast.expr(value).span,
                     },
-                    receiver: super::probes::ProbeReceiver::Direct(Some((
-                        *base,
-                        receiver_ty.clone(),
-                    ))),
+                    receiver: super::probes::ProbeReceiver::Method {
+                        expr: *base,
+                        ty: receiver_ty.clone(),
+                        optional: false,
+                    },
                 },
                 order,
                 false,

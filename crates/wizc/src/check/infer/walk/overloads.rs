@@ -195,7 +195,7 @@ impl<'input> Walk<'input> {
             checker.budget.nodes(2)?;
             let probe = CandidateInput {
                 call: state.call.copy_in(checker.budget)?,
-                receiver: ProbeReceiver::Direct(None),
+                receiver: ProbeReceiver::Direct,
             };
             let name =
                 copy_text(checker.budget, &state.name)?;

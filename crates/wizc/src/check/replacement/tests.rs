@@ -40,7 +40,7 @@ fn rebuild(
     budget: &dyn Budget,
     modules: &[ModuleData],
     checked: &crate::check::Checked,
-) -> Result<Transferred<Plan>> {
+) -> Result<Transferred<Plan>, CompilerError> {
     plan(
         budget,
         checked.world(),

@@ -5,13 +5,13 @@ use crate::check::CallTarget;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::transactions::PreparedTransaction;
 use crate::check::infer::transactions::Transaction;
-use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
+use crate::check::infer::{CheckResult, Checker, MethodReceiver, materialize};
 use crate::check::types::Ty;
 use crate::check::world::{UfcsCandidates, UfcsSelection};
+use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
-use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::span::Span;
 
 use super::{Walk, calls};
@@ -65,7 +65,7 @@ impl CallInput {
 
 #[derive(Clone)]
 pub(super) enum ProbeReceiver {
-    Direct(Option<(ExprId, Ty)>),
+    Direct,
     Method {
         expr: ExprId,
         ty: Ty,
@@ -78,12 +78,7 @@ impl ProbeReceiver {
         budget.work(1)?;
         budget.nodes(1)?;
         Ok(match self {
-            Self::Direct(value) => Self::Direct(
-                value
-                    .as_ref()
-                    .map(|(expr, ty)| Ok::<_, CompilerError>((*expr, ty.copy_in(budget)?)))
-                    .transpose()?,
-            ),
+            Self::Direct => Self::Direct,
             Self::Method { expr, ty, optional } => Self::Method {
                 expr: *expr,
                 ty: ty.copy_in(budget)?,
@@ -316,11 +311,11 @@ impl<'input> Walk<'input> {
                 walk.discard()?;
                 let args = materialize::copy_args(walk.budget, &checked.call.args)?;
                 match checked.receiver {
-                    ProbeReceiver::Direct(receiver) => walk.function_call(
+                    ProbeReceiver::Direct => walk.function_call(
                         checked.call.expr,
                         target,
                         args,
-                        receiver.map(|(expr, ty)| CallReceiver::Known(expr, ty)),
+                        None,
                         checked.call.span,
                         None,
                     ),

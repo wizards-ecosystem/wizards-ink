@@ -631,13 +631,13 @@ impl<'input> Walk<'input> {
     ) -> CheckResult<()> {
         let expects = match &mut expected.map(|ty| checker.shallow(&ty)).transpose()? {
             Some(Ty::Tuple(parts)) if parts.len() == items.len() => {
-                let mut output = Vec::new();
-                reserve_vec(checker.budget, &mut output, &mut 0, parts.len())?;
+                let mut parts_expected = Vec::new();
+                reserve_vec(checker.budget, &mut parts_expected, &mut 0, parts.len())?;
                 for value in std::mem::take(parts) {
                     checker.budget.work(1)?;
-                    output.push(Some(value));
+                    parts_expected.push(Some(value));
                 }
-                output
+                parts_expected
             }
             _ => materialize::sequence(checker.budget, &items, |_| Ok(None))?,
         };

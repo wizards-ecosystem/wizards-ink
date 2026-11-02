@@ -363,7 +363,7 @@ impl World {
             generics: &info.generic_names,
             bounds: &info.bounds,
         };
-        self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
+        self.reject_interface_bounds(meter, scope, &def.generics, output)?;
         let mut fields = materialize::vector(meter)?;
         let mut capacity = 0;
         for field in &def.fields {
@@ -419,7 +419,7 @@ impl World {
             generics: &info.generic_names,
             bounds: &info.bounds,
         };
-        self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
+        self.reject_interface_bounds(meter, scope, &def.generics, output)?;
         let mut variants = materialize::vector(meter)?;
         let mut capacity = 0;
         let mut labels: Vec<Vec<String>> = materialize::vector(meter)?;
@@ -834,7 +834,7 @@ fn prepare_bare_variants<M: Producer>(
             .then_with(|| left.id.0.cmp(&right.id.0))
             .then_with(|| left.index.cmp(&right.index))
     });
-    let mut output = materialize::dictionary(meter)?;
+    let mut by_name = materialize::dictionary(meter)?;
     let mut storage = MapStorage::default();
     let mut start = 0;
     while start < entries.len() {
@@ -847,7 +847,7 @@ fn prepare_bare_variants<M: Producer>(
         for entry in &entries[start..end] {
             values.push(materialize::record(meter, || Ok((entry.id, entry.index)))?);
         }
-        storage.insert(meter, &mut output, &entries[start].name, || Ok(values))?;
+        storage.insert(meter, &mut by_name, &entries[start].name, || Ok(values))?;
         start = end;
     }
     meter.work(1)?;
@@ -856,7 +856,7 @@ fn prepare_bare_variants<M: Producer>(
     }
     meter.poll()?;
     drop(entries);
-    Ok((output, storage))
+    Ok((by_name, storage))
 }
 
 fn declared_under<T>(

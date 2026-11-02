@@ -462,7 +462,7 @@ impl StableLookup {
         catalog: &super::outline::Catalog,
     ) -> Result<Outline, CompilerError> {
         let keys = &catalog.keys;
-        let mut output = Outline::new(budget)?;
+        let mut outline = Outline::new(budget)?;
         let module_name = match self {
             Self::Value { module, .. }
             | Self::PatternName { module, .. }
@@ -476,10 +476,10 @@ impl StableLookup {
         let module = match module_name {
             Some(name) => {
                 let Some(module) = Self::module(budget, world, name)? else {
-                    output.scalar(budget, 0)?;
-                    return Ok(output);
+                    outline.scalar(budget, 0)?;
+                    return Ok(outline);
                 };
-                output.scalar(budget, 1)?;
+                outline.scalar(budget, 1)?;
                 Some(module)
             }
             None => None,
@@ -487,7 +487,7 @@ impl StableLookup {
         match self {
             Self::Value { name, .. } => Self::value_namespace(
                 budget,
-                &mut output,
+                &mut outline,
                 world,
                 keys,
                 module.expect("value module"),
@@ -495,7 +495,7 @@ impl StableLookup {
             )?,
             Self::PatternName { name, .. } => Self::pattern_name(
                 budget,
-                &mut output,
+                &mut outline,
                 world,
                 keys,
                 module.expect("pattern module"),
@@ -503,12 +503,12 @@ impl StableLookup {
             )?,
             Self::Qualifier { name, member, .. } => {
                 let module = module.expect("qualifier module");
-                Self::value_namespace(budget, &mut output, world, keys, module, name)?;
-                output.text(budget, member)?;
+                Self::value_namespace(budget, &mut outline, world, keys, module, name)?;
+                outline.text(budget, member)?;
                 budget.lookup(name.len() as u64)?;
                 Self::type_fact(
                     budget,
-                    &mut output,
+                    &mut outline,
                     keys,
                     world.module(module).types.get(name),
                 )?;
@@ -517,7 +517,7 @@ impl StableLookup {
                 name, receiver_use, ..
             } => Self::receiver_candidates(
                 budget,
-                &mut output,
+                &mut outline,
                 world,
                 keys,
                 module.expect("receiver module"),
@@ -525,22 +525,22 @@ impl StableLookup {
                 *receiver_use,
             )?,
             Self::Interface(key) => {
-                Self::interface_conformances(budget, &mut output, world, catalog, key)?;
+                Self::interface_conformances(budget, &mut outline, world, catalog, key)?;
             }
             Self::ConstantSignature(key) => {
                 let Some(version) = catalog.find(budget, key)? else {
-                    output.scalar(budget, 0)?;
-                    return Ok(output);
+                    outline.scalar(budget, 0)?;
+                    return Ok(outline);
                 };
                 let signature =
                     Outline::constant_signature(budget, world, keys, version.index as usize)?;
-                retire::finish(budget, output, Ok(()))?;
+                retire::finish(budget, outline, Ok(()))?;
                 return Ok(signature);
             }
             Self::Type { path, .. } => {
                 Self::type_path(
                     budget,
-                    &mut output,
+                    &mut outline,
                     world,
                     keys,
                     module.expect("type module"),
@@ -548,18 +548,18 @@ impl StableLookup {
                 )?;
             }
             Self::Effect { path, .. } => {
-                Self::effect_path(budget, &mut output, world, module, path)?;
+                Self::effect_path(budget, &mut outline, world, module, path)?;
             }
             Self::Suggestions { .. } => Self::suggestions(
                 budget,
-                &mut output,
+                &mut outline,
                 world,
                 keys,
                 module.expect("suggestion module"),
             )?,
         }
         budget.poll()?;
-        Ok(output)
+        Ok(outline)
     }
 
     fn module(
@@ -580,7 +580,7 @@ impl StableLookup {
 
     fn value_namespace(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -589,112 +589,112 @@ impl StableLookup {
         let info = world.module(module);
         budget.lookup(name.len() as u64)?;
         let own = info.values.get(name);
-        Self::value_fact(budget, output, keys, own)?;
+        Self::value_fact(budget, outline, keys, own)?;
         budget.lookup(name.len() as u64)?;
         match world.prelude_fns.get(name) {
             Some(functions) => {
-                output.scalar(budget, 1)?;
-                output.scalar(
+                outline.scalar(budget, 1)?;
+                outline.scalar(
                     budget,
                     u64::try_from(functions.len()).map_err(|_| budget.overflow_error())?,
                 )?;
                 for id in functions {
-                    output.definition(budget, &keys.functions[id.0 as usize])?;
+                    outline.definition(budget, &keys.functions[id.0 as usize])?;
                 }
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
         budget.lookup(name.len() as u64)?;
-        Self::value_fact(budget, output, keys, world.prelude_values.get(name))?;
+        Self::value_fact(budget, outline, keys, world.prelude_values.get(name))?;
         if own.is_some() {
             return Ok(());
         }
         budget.lookup(name.len() as u64)?;
         match info.imports.get(name) {
             Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.modules[id.0 as usize])?;
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.modules[id.0 as usize])?;
                 return Ok(());
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
         budget.lookup(name.len() as u64)?;
         if info.marked_imports.contains(name) {
-            output.scalar(budget, 1)?;
+            outline.scalar(budget, 1)?;
             return Ok(());
         }
-        output.scalar(budget, 0)?;
-        Self::variant_facts(budget, output, world, keys, module, name)?;
+        outline.scalar(budget, 0)?;
+        Self::variant_facts(budget, outline, world, keys, module, name)?;
         budget.lookup(name.len() as u64)?;
-        Self::type_fact(budget, output, keys, info.types.get(name))?;
+        Self::type_fact(budget, outline, keys, info.types.get(name))?;
         budget.work(1)?;
         match world.prelude_enum(name) {
             Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.enums[id.0 as usize])?;
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.enums[id.0 as usize])?;
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
         Ok(())
     }
 
     fn pattern_name(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
         name: &str,
     ) -> Result<(), CompilerError> {
         budget.lookup(name.len() as u64)?;
-        output.scalar(
+        outline.scalar(
             budget,
             u64::from(world.module(module).values.contains_key(name)),
         )?;
         budget.lookup(name.len() as u64)?;
         match world.module(module).imports.get(name) {
             Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.modules[id.0 as usize])?;
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.modules[id.0 as usize])?;
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
-        Self::variant_facts(budget, output, world, keys, module, name)?;
+        Self::variant_facts(budget, outline, world, keys, module, name)?;
         budget.lookup(name.len() as u64)?;
-        Self::value_fact(budget, output, keys, world.prelude_values.get(name))?;
+        Self::value_fact(budget, outline, keys, world.prelude_values.get(name))?;
         budget.lookup(name.len() as u64)?;
-        Self::type_fact(budget, output, keys, world.module(module).types.get(name))
+        Self::type_fact(budget, outline, keys, world.module(module).types.get(name))
     }
 
     fn type_fact(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         keys: &DefinitionKeys,
         definition: Option<&TypeDef>,
     ) -> Result<(), CompilerError> {
         match definition {
             Some(TypeDef::Struct(id)) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.structs[id.0 as usize])
+                outline.scalar(budget, 1)?;
+                outline.definition(budget, &keys.structs[id.0 as usize])
             }
             Some(TypeDef::Enum(id)) => {
-                output.scalar(budget, 2)?;
-                output.definition(budget, &keys.enums[id.0 as usize])
+                outline.scalar(budget, 2)?;
+                outline.definition(budget, &keys.enums[id.0 as usize])
             }
-            None => output.scalar(budget, 0),
+            None => outline.scalar(budget, 0),
         }
     }
 
     fn receiver_candidates(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
         name: &str,
         receiver_use: ReceiverUse,
     ) -> Result<(), CompilerError> {
-        output.scalar(
+        outline.scalar(
             budget,
             match receiver_use {
                 ReceiverUse::Any => 0,
@@ -704,19 +704,19 @@ impl StableLookup {
         )?;
         let candidates = world.ufcs_candidate_pool_in(budget, module, name)?;
         let outcome = (|| {
-            output.scalar(
+            outline.scalar(
                 budget,
                 u64::try_from(candidates.functions().len()).map_err(|_| budget.overflow_error())?,
             )?;
             for id in candidates.functions() {
-                output.definition(budget, &keys.functions[id.0 as usize])?;
+                outline.definition(budget, &keys.functions[id.0 as usize])?;
             }
-            output.scalar(
+            outline.scalar(
                 budget,
                 u64::try_from(candidates.builtins().len()).map_err(|_| budget.overflow_error())?,
             )?;
             for id in candidates.builtins() {
-                output.scalar(budget, u64::from(id.0))?;
+                outline.scalar(budget, u64::from(id.0))?;
             }
             Ok(())
         })();
@@ -725,23 +725,23 @@ impl StableLookup {
 
     fn interface_conformances(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
         key: &Arc<Identity>,
     ) -> Result<(), CompilerError> {
         let Some(version) = catalog.find(budget, key)? else {
-            return output.scalar(budget, 0);
+            return outline.scalar(budget, 0);
         };
-        output.scalar(budget, 1)?;
-        output.definition(budget, &version.key)?;
+        outline.scalar(budget, 1)?;
+        outline.definition(budget, &version.key)?;
         for (index, conformance) in world.conformances.iter().enumerate() {
             budget.work(1)?;
             if conformance
                 .interface
                 .is_some_and(|id| id.0 == version.index)
             {
-                output.definition(budget, &catalog.keys.conformances[index])?;
+                outline.definition(budget, &catalog.keys.conformances[index])?;
             }
         }
         Ok(())
@@ -749,7 +749,7 @@ impl StableLookup {
 
     fn type_path(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -760,23 +760,23 @@ impl StableLookup {
             budget.lookup(segment.len() as u64)?;
             let info = world.module(current);
             if index + 1 == path.len() {
-                Self::type_fact(budget, output, keys, info.types.get(segment))?;
+                Self::type_fact(budget, outline, keys, info.types.get(segment))?;
                 budget.lookup(segment.len() as u64)?;
                 match info.interfaces.get(segment) {
-                    Some(id) => output.definition(budget, &keys.interfaces[id.0 as usize])?,
-                    None => output.scalar(budget, 0)?,
+                    Some(id) => outline.definition(budget, &keys.interfaces[id.0 as usize])?,
+                    None => outline.scalar(budget, 0)?,
                 }
                 budget.lookup(segment.len() as u64)?;
-                output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
+                outline.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
             } else {
                 let Some(next) = info.imports.get(segment) else {
-                    output.scalar(budget, 0)?;
+                    outline.scalar(budget, 0)?;
                     budget.lookup(segment.len() as u64)?;
-                    output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
+                    outline.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
                     break;
                 };
                 current = *next;
-                output.definition(budget, &keys.modules[current.0 as usize])?;
+                outline.definition(budget, &keys.modules[current.0 as usize])?;
             }
         }
         Ok(())
@@ -784,7 +784,7 @@ impl StableLookup {
 
     fn effect_path(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         module: Option<ModuleId>,
         path: &[String],
@@ -806,10 +806,10 @@ impl StableLookup {
             )?;
             match effect {
                 Some(effect) => {
-                    output.scalar(budget, 1)?;
-                    output.effect(budget, world, effect)
+                    outline.scalar(budget, 1)?;
+                    outline.effect(budget, world, effect)
                 }
-                None => output.scalar(budget, 0),
+                None => outline.scalar(budget, 0),
             }
         })();
         retire::finish(budget, text, outcome)
@@ -817,7 +817,7 @@ impl StableLookup {
 
     fn suggestions(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -825,43 +825,43 @@ impl StableLookup {
         let info = world.module(module);
         for values in [&info.values, &world.prelude_values] {
             with_sorted_entries(budget, values, |entries| {
-                output.scalar(
+                outline.scalar(
                     budget,
                     u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
                 )?;
                 for (name, definition) in entries {
-                    output.text(budget, name)?;
-                    Self::value_fact(budget, output, keys, Some(definition))?;
+                    outline.text(budget, name)?;
+                    Self::value_fact(budget, outline, keys, Some(definition))?;
                 }
                 Ok(())
             })?;
         }
         with_sorted_entries(budget, &info.types, |entries| {
-            output.scalar(
+            outline.scalar(
                 budget,
                 u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
             )?;
             for (name, definition) in entries {
-                output.text(budget, name)?;
-                Self::type_fact(budget, output, keys, Some(definition))?;
+                outline.text(budget, name)?;
+                Self::type_fact(budget, outline, keys, Some(definition))?;
             }
             Ok(())
         })?;
         with_sorted_entries(budget, &world.prelude_fns, |entries| {
             for (name, functions) in entries {
-                output.text(budget, name)?;
+                outline.text(budget, name)?;
                 for id in *functions {
-                    output.definition(budget, &keys.functions[id.0 as usize])?;
+                    outline.definition(budget, &keys.functions[id.0 as usize])?;
                 }
             }
             Ok(())
         })?;
         with_sorted_entries(budget, &info.variants, |entries| {
             for (name, variants) in entries {
-                output.text(budget, name)?;
+                outline.text(budget, name)?;
                 for (id, index) in *variants {
-                    output.definition(budget, &keys.enums[id.0 as usize])?;
-                    output.scalar(budget, u64::from(*index))?;
+                    outline.definition(budget, &keys.enums[id.0 as usize])?;
+                    outline.scalar(budget, u64::from(*index))?;
                 }
             }
             Ok(())
@@ -870,49 +870,49 @@ impl StableLookup {
 
     fn value_fact(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         keys: &DefinitionKeys,
         definition: Option<&ValueDef>,
     ) -> Result<(), CompilerError> {
         match definition {
-            None => output.scalar(budget, 0),
+            None => outline.scalar(budget, 0),
             Some(ValueDef::Fns(functions)) => {
-                output.scalar(budget, 1)?;
-                output.scalar(
+                outline.scalar(budget, 1)?;
+                outline.scalar(
                     budget,
                     u64::try_from(functions.len()).map_err(|_| budget.overflow_error())?,
                 )?;
                 for function in functions {
-                    output.definition(budget, &keys.functions[function.0 as usize])?;
+                    outline.definition(budget, &keys.functions[function.0 as usize])?;
                 }
                 Ok(())
             }
             Some(ValueDef::Const(id)) => {
-                output.scalar(budget, 2)?;
-                output.definition(budget, &keys.constants[id.0 as usize])
+                outline.scalar(budget, 2)?;
+                outline.definition(budget, &keys.constants[id.0 as usize])
             }
             Some(ValueDef::Builtins(builtins)) => {
-                output.scalar(budget, 3)?;
-                output.scalar(
+                outline.scalar(budget, 3)?;
+                outline.scalar(
                     budget,
                     u64::try_from(builtins.len()).map_err(|_| budget.overflow_error())?,
                 )?;
                 for builtin in builtins {
-                    output.scalar(budget, u64::from(builtin.0))?;
+                    outline.scalar(budget, u64::from(builtin.0))?;
                 }
                 Ok(())
             }
             Some(ValueDef::Variant(id, variant)) => {
-                output.scalar(budget, 4)?;
-                output.definition(budget, &keys.enums[id.0 as usize])?;
-                output.scalar(budget, u64::from(*variant))
+                outline.scalar(budget, 4)?;
+                outline.definition(budget, &keys.enums[id.0 as usize])?;
+                outline.scalar(budget, u64::from(*variant))
             }
         }
     }
 
     fn variant_facts(
         budget: &dyn Budget,
-        output: &mut Outline,
+        outline: &mut Outline,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         module: ModuleId,
@@ -922,16 +922,16 @@ impl StableLookup {
         budget.lookup(name.len() as u64)?;
         match info.variants.get(name) {
             Some(variants) => {
-                output.scalar(
+                outline.scalar(
                     budget,
                     u64::try_from(variants.len()).map_err(|_| budget.overflow_error())?,
                 )?;
                 for (id, index) in variants {
-                    output.definition(budget, &keys.enums[id.0 as usize])?;
-                    output.scalar(budget, u64::from(*index))?;
+                    outline.definition(budget, &keys.enums[id.0 as usize])?;
+                    outline.scalar(budget, u64::from(*index))?;
                 }
             }
-            None => output.scalar(budget, 0)?,
+            None => outline.scalar(budget, 0)?,
         }
         let types = sorted_entries(budget, &info.types)?;
         let outcome = (|| {
@@ -940,7 +940,7 @@ impl StableLookup {
                 if let TypeDef::Enum(id) = definition {
                     let enumeration = world.enum_info(*id);
                     if enumeration.module != module && !enumeration.opaque {
-                        output.definition(budget, &keys.enums[id.0 as usize])?;
+                        outline.definition(budget, &keys.enums[id.0 as usize])?;
                     }
                 }
             }
