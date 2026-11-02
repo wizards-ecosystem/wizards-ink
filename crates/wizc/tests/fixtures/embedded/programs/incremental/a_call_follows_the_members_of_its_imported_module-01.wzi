@@ -1,0 +1,21 @@
+import s
+
+fn calls_a_value() -> Int {
+    s.lim(1)
+}
+
+fn calls_a_missing_name() -> Int {
+    s.nope(1)
+}
+
+fn calls_an_overload() -> String {
+    s.h("x")
+}
+
+fn constructs_a_type() -> s.K {
+    s.K(x: 1)
+}
+
+fn constructs_a_variant() -> s.E {
+    s.E.A(1)
+}

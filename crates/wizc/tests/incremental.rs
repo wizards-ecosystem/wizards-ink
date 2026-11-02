@@ -1143,6 +1143,38 @@ fn a_pattern_name_depends_on_what_it_resolves_to() {
 }
 
 #[test]
+fn a_call_follows_the_members_of_its_imported_module() {
+    let main = include_str!(
+        "fixtures/embedded/programs/incremental/a_call_follows_the_members_of_its_imported_module-01.wzi"
+    );
+    let first = include_str!(
+        "fixtures/embedded/programs/incremental/a_call_follows_the_members_of_its_imported_module-02.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/programs/incremental/a_call_follows_the_members_of_its_imported_module-03.wzi"
+    );
+    let session = |imported: &str| {
+        Session::from_modules(
+            vec![
+                analyze_source("main", "main.wzi", main.to_string()).unwrap(),
+                analyze_source("s", "s.wzi", imported.to_string()).unwrap(),
+            ],
+            0,
+        )
+        .unwrap()
+    };
+    for (from, to) in [(first, second), (second, first)] {
+        let mut edited = session(from);
+        edited.diagnostics().unwrap();
+        edited.edit("s.wzi", to).unwrap();
+        assert_eq!(
+            edited.diagnostics().unwrap(),
+            session(to).diagnostics().unwrap()
+        );
+    }
+}
+
+#[test]
 fn refused_inference_candidates_preserve_published_results() {
     use std::sync::Arc;
     use wizc::compiler_control::{CompilerError, CompilerLimits};

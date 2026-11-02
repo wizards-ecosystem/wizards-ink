@@ -1,0 +1,24 @@
+pub fn lim(n: Int) -> Int {
+    n
+}
+
+pub fn nope(n: Int) -> Int {
+    n
+}
+
+pub fn h(n: Int) -> Int {
+    n
+}
+
+pub fn h(text: String) -> String {
+    text
+}
+
+pub struct K {
+    x: Int
+}
+
+pub enum E {
+    A(Int)
+    B
+}

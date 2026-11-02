@@ -146,6 +146,9 @@ impl<'input> Walk<'input> {
         let args = &input.call.args;
         let span = input.call.span;
         let update = args.first().is_some_and(|arg| arg.base);
+        if let Some(lookups) = checker.lookup_dependencies {
+            lookups.value(checker.budget, module, &name.text)?;
+        }
         let module_name = copy_text(checker.budget, &checker.world.module(module).name)?;
         checker.budget.work(1)?;
         match checker.world.declared_type(module, &name.text) {

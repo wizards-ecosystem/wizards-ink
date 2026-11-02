@@ -270,6 +270,9 @@ impl Checker<'_> {
         let Resolved::Module(module) = self.resolve_name(module_name)? else {
             return Ok(None);
         };
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, module, &name.text)?;
+        }
         match declared_type(self.budget, self.world, module, &name.text)? {
             Some(TypeDef::Enum(id)) => {
                 self.check_type_visibility(TypeDef::Enum(id), module_name, ast.expr(base).span)?;

@@ -1,0 +1,13 @@
+pub let lim = 1
+
+pub fn h(n: Int) -> Int {
+    n
+}
+
+pub enum K {
+    A
+}
+
+pub enum E {
+    B
+}
