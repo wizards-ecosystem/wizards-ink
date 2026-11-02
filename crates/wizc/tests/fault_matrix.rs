@@ -275,7 +275,9 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
 fn bounded_execution_unwinds_resources_and_retains_cleanup_failure() {
     for (source, cleanup_fails) in [
         (
-            include_str!("fixtures/embedded/programs/coverage/fault_cleanup.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/coverage/bounded_execution_unwinds_resources_and_retains_cleanup_failure-01.wzi"
+            ),
             false,
         ),
         (

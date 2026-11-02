@@ -107,7 +107,9 @@ fn list_to_set32_keeps_readonly_native_iteration_without_cow() {
 #[test]
 fn list_to_set64_keeps_readonly_native_iteration_without_cow() {
     costs(
-        include_str!("fixtures/embedded/programs/native_fallback_cost/list_to_set64.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/native_fallback_cost/list_to_set64_keeps_readonly_native_iteration_without_cow-01.wzi"
+        ),
         64,
     );
 }

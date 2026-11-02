@@ -147,7 +147,9 @@ fn succeeds(
 #[test]
 fn any_visits_in_order_stops_at_the_first_match_and_preserves_snapshots() {
     succeeds(
-        include_str!("fixtures/embedded/programs/list_any/visits-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/list_any/any_visits_in_order_stops_at_the_first_match_and_preserves_snapshots-01.wzi"
+        ),
         Some("is_two"),
         "1: true [1]\n2: true [1, 2]\n3: true [1, 2, 3]\n4: false [1, 2, 3]\n\
          true [1, 2, 3, 9, 9] [1, 2, 3]\n",

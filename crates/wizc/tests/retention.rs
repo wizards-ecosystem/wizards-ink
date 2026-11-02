@@ -19,17 +19,17 @@ static LIVE: AtomicUsize = AtomicUsize::new(0);
 static ALLOCATOR: Counting = Counting;
 
 const OUTSIDE_FILE: &str =
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-01.wzi");
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-01.wzi");
 
 const OUTSIDE_BUFFERS: [&str; 8] = [
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-02.wzi"),
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-03.wzi"),
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-04.wzi"),
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-05.wzi"),
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-06.wzi"),
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-07.wzi"),
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-08.wzi"),
-    include_str!("fixtures/embedded/programs/retention/buffer_open_and_close-09.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-02.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-03.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-04.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-05.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-06.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-07.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-08.wzi"),
+    include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-09.wzi"),
 ];
 
 /// A warmed session at every arena bound, so one more of anything trips it.

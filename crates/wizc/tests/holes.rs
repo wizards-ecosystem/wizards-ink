@@ -1344,8 +1344,9 @@ fn callable_admission_keeps_headroom_when_body_inference_changes() {
     let base = include_str!("fixtures/embedded/programs/queries/g053_callable_admission.wzi");
     let unchanged = base.replacen("    1", "    3", 1);
     let growth = base.replacen("    1", "    print(\"answering\")\n    1", 1);
-    let ceiling =
-        include_str!("fixtures/embedded/programs/queries/g053_callable_admission_ceiling.wzi");
+    let ceiling = include_str!(
+        "fixtures/embedded/programs/queries/callable_admission_keeps_headroom_when_body_inference_changes-01.wzi"
+    );
     let mut edited = session(base);
     for (source, exercised, expanded) in [
         (base, false, false),
@@ -1679,14 +1680,14 @@ fn a_fit_is_typed_by_the_name_this_module_sees() {
         project::analyze_source(
             "other",
             "other.wzi",
-            include_str!("fixtures/embedded/programs/holes/a_fit_comes_from_this_module-01.wzi")
+            include_str!("fixtures/embedded/programs/holes/a_fit_is_typed_by_the_name_this_module_sees-01.wzi")
                 .to_string(),
         )
         .unwrap(),
         project::analyze_source(
             "main",
             "main.wzi",
-            include_str!("fixtures/embedded/programs/holes/a_fit_comes_from_this_module-02.wzi")
+            include_str!("fixtures/embedded/programs/holes/a_fit_is_typed_by_the_name_this_module_sees-02.wzi")
                 .to_string(),
         )
         .unwrap(),
@@ -1712,13 +1713,13 @@ fn a_name_this_module_gives_another_meaning_is_not_the_prelude_function() {
             .collect()
     };
     let offered = session(include_str!(
-        "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-04.wzi"
+        "fixtures/embedded/programs/holes/a_name_this_module_gives_another_meaning_is_not_the_prelude_function-01.wzi"
     ));
     let names = fits(&offered);
     assert!(names.iter().any(|fit| fit.starts_with("sum(")), "{names:?}");
 
     let constant = session(include_str!(
-        "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-01.wzi"
+        "fixtures/embedded/programs/holes/a_name_this_module_gives_another_meaning_is_not_the_prelude_function-02.wzi"
     ));
     let codes: Vec<_> = constant
         .diagnostics()
@@ -1740,7 +1741,7 @@ fn a_name_this_module_gives_another_meaning_is_not_the_prelude_function() {
                 "main",
                 "main.wzi",
                 include_str!(
-                    "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-02.wzi"
+                    "fixtures/embedded/programs/holes/a_name_this_module_gives_another_meaning_is_not_the_prelude_function-03.wzi"
                 )
                 .to_string(),
             )
@@ -1749,7 +1750,7 @@ fn a_name_this_module_gives_another_meaning_is_not_the_prelude_function() {
                 "sum",
                 "sum.wzi",
                 include_str!(
-                    "fixtures/embedded/programs/holes/a_fit_follows_the_checker_past_the_prelude-03.wzi"
+                    "fixtures/embedded/programs/holes/a_name_this_module_gives_another_meaning_is_not_the_prelude_function-04.wzi"
                 )
                 .to_string(),
             )

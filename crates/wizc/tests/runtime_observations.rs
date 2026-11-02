@@ -1224,7 +1224,7 @@ fn separations_before_a_guest_panic_and_past_collector_capacity_are_accounted() 
 #[test]
 fn shared_native_containers_read_by_the_vm_report_their_full_copy() {
     let (collector, counters) = native_run(include_str!(
-        "fixtures/embedded/programs/runtime_observations/shared_native_containers.wzi"
+        "fixtures/embedded/programs/runtime_observations/shared_native_containers_read_by_the_vm_report_their_full_copy-01.wzi"
     ));
     assert_eq!(
         separations(&collector),
@@ -1260,8 +1260,9 @@ fn separations_belong_to_the_machine_that_executes_them() {
 
 #[test]
 fn a_cancelled_task_reports_the_separations_it_made() {
-    let source =
-        include_str!("fixtures/embedded/programs/runtime_observations/cancelled_separations.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/runtime_observations/a_cancelled_task_reports_the_separations_it_made-01.wzi"
+    );
     twin(source, false, Limits::default());
     let (outcome, collector, counters) = observed_run(
         source,
@@ -1303,8 +1304,9 @@ fn a_cancelled_task_reports_the_separations_it_made() {
 
 #[test]
 fn separations_before_a_host_callback_panic_are_reported() {
-    let source =
-        include_str!("fixtures/embedded/programs/runtime_observations/host_panic_separations.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/runtime_observations/separations_before_a_host_callback_panic_are_reported-01.wzi"
+    );
     let modules = modules(source);
     let checked = wizc::project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());

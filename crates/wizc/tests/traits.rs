@@ -6,9 +6,13 @@ const SINK: &str = include_str!("fixtures/embedded/programs/interfaces/sink-01.w
 
 const DRIVER: &str = include_str!("fixtures/embedded/programs/interfaces/driver-01.wzi");
 
-const ERRORS: &str = include_str!("fixtures/embedded/programs/interfaces/errors-01.wzi");
+const ERRORS: &str = include_str!(
+    "fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-04.wzi"
+);
 
-const SHAPES: &str = include_str!("fixtures/embedded/programs/interfaces/shapes-01.wzi");
+const SHAPES: &str = include_str!(
+    "fixtures/embedded/programs/interfaces/one_conformance_per_pair_per_package_graph-04.wzi"
+);
 
 struct BackendOutcome {
     backend: &'static str,
@@ -1241,7 +1245,9 @@ fn a_try_converts_across_modules_and_import_aliases() {
         ),
         &[(
             "errors",
-            include_str!("fixtures/embedded/programs/interfaces/errors-02.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-05.wzi"
+            ),
         )],
     );
     let codes: Vec<_> = found.iter().map(|(code, _)| *code).collect();
@@ -1485,7 +1491,9 @@ fn an_interface_bound_dispatches_on_every_backend() {
 #[test]
 fn requirement_resource_error_writes_back_on_both_returns() {
     let outcomes = outcomes_everywhere(
-        include_str!("fixtures/embedded/programs/interfaces/requirement_resource_error.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/interfaces/requirement_resource_error_writes_back_on_both_returns-01.wzi"
+        ),
         wizc::execution::ExecutionProfile::default(),
     );
     for BackendOutcome {
@@ -1512,7 +1520,9 @@ fn requirement_resource_error_writes_back_on_both_returns() {
 #[test]
 fn requirement_resource_panic_closes_the_active_receiver_once() {
     let outcomes = outcomes_everywhere(
-        include_str!("fixtures/embedded/programs/interfaces/requirement_resource_panic.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/interfaces/requirement_resource_panic_closes_the_active_receiver_once-01.wzi"
+        ),
         wizc::execution::ExecutionProfile::default(),
     );
     for BackendOutcome {
@@ -1549,7 +1559,9 @@ fn requirement_resource_panic_closes_the_active_receiver_once() {
 #[test]
 fn requirement_resource_cancellation_closes_the_suspended_receiver_once() {
     let outcomes = outcomes_everywhere(
-        include_str!("fixtures/embedded/programs/interfaces/requirement_resource_cancellation.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/interfaces/requirement_resource_cancellation_closes_the_suspended_receiver_once-01.wzi"
+        ),
         wizc::execution::ExecutionProfile::default(),
     );
     for BackendOutcome {
@@ -1670,7 +1682,9 @@ fn a_stored_callable_closes_what_it_is_handed_once() {
 #[test]
 fn a_converting_try_moves_its_error_once() {
     let outcomes = conversion_outcomes(
-        include_str!("fixtures/embedded/programs/interfaces/conversion_resource_success.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_converting_try_moves_its_error_once-01.wzi"
+        ),
         0,
         "closed guard-kept\nok 1\nclosed guard-lost\nconverted\nclosed lost\n",
     );
@@ -1681,7 +1695,9 @@ fn a_converting_try_moves_its_error_once() {
 #[test]
 fn a_panicking_conversion_closes_its_error_once() {
     let outcomes = conversion_outcomes(
-        include_str!("fixtures/embedded/programs/interfaces/conversion_resource_panic.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_panicking_conversion_closes_its_error_once-01.wzi"
+        ),
         1,
         "closed lost\nclosed guard\n",
     );
@@ -1705,7 +1721,9 @@ fn a_panicking_conversion_closes_its_error_once() {
 #[test]
 fn a_cancelled_conversion_closes_its_error_once() {
     let outcomes = conversion_outcomes(
-        include_str!("fixtures/embedded/programs/interfaces/conversion_resource_cancellation.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_cancelled_conversion_closes_its_error_once-01.wzi"
+        ),
         1,
         "closed waiting\nclosed guard\n",
     );

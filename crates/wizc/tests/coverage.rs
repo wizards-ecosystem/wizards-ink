@@ -144,11 +144,11 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
         [
             (
                 "main",
-                include_str!("fixtures/embedded/programs/coverage/selected_tests.wzi"),
+                include_str!("fixtures/embedded/programs/coverage/every_site_joins_its_canonical_source_including_other_modules_and_prelude-01.wzi"),
             ),
             (
                 "recursive_calls",
-                include_str!("fixtures/embedded/programs/coverage/recursive_calls.wzi"),
+                include_str!("fixtures/embedded/programs/coverage/every_site_joins_its_canonical_source_including_other_modules_and_prelude-02.wzi"),
             ),
         ]
         .into_iter()
@@ -323,7 +323,9 @@ fn coverage_refuses_foreign_stale_and_reordered_units_without_losing_counts() {
 #[test]
 fn compiler_try_and_assertion_origins_distinguish_attempts_from_signals() {
     let (_, report, _) = observed_fixture(
-        include_str!("fixtures/embedded/programs/coverage/try_paths.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/coverage/compiler_try_and_assertion_origins_distinguish_attempts_from_signals-01.wzi"
+        ),
         0,
         ExecutionProfile::default(),
     );
@@ -450,7 +452,7 @@ fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
 #[test]
 fn a_copy_body_credits_a_scope_exit_cleanup_to_its_own_instruction() {
     let (program, failure, report, stdout) = covered_main(include_str!(
-        "fixtures/embedded/programs/coverage/copy_scope_exit.wzi"
+        "fixtures/embedded/programs/coverage/a_copy_body_credits_a_scope_exit_cleanup_to_its_own_instruction-01.wzi"
     ));
     assert_eq!(failure, None);
     assert_eq!(stdout, "closed 1\n1\n");
@@ -566,8 +568,12 @@ fn scheduler_child_cancellation_and_depth_checkpoints_keep_actual_origins() {
 #[test]
 fn short_circuit_and_seeded_scheduling_preserve_flags_off_behavior() {
     for source in [
-        include_str!("fixtures/embedded/programs/coverage/short_circuit.wzi"),
-        include_str!("fixtures/embedded/programs/coverage/seeded_schedule.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/coverage/short_circuit_and_seeded_scheduling_preserve_flags_off_behavior-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/coverage/short_circuit_and_seeded_scheduling_preserve_flags_off_behavior-02.wzi"
+        ),
     ] {
         let (failed, first, output) = observed_fixture(source, 0, ExecutionProfile::default());
         let (repeated_failed, repeated, repeated_output) =
@@ -614,7 +620,9 @@ fn recursive_delivery_with_repeated_source_anchors_preserves_each_cleanup_activa
 
 #[test]
 fn a_failed_builtin_under_an_exit_keeps_its_own_cause_when_its_cleanup_fails() {
-    let source = include_str!("fixtures/embedded/programs/coverage/cleanup_failure_under_exit.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/coverage/a_failed_builtin_under_an_exit_keeps_its_own_cause_when_its_cleanup_fails-01.wzi"
+    );
     let (program, _, report, stdout) = covered_main(source);
     assert_eq!(stdout, "closing second\nclosing held\n");
     let holder = program

@@ -22,7 +22,7 @@ use oracle::Scenario;
 
 const APPLICATION: &str = include_str!("../../../evals/backend-artifact-store/main.wzi");
 const WRONG: &str = include_str!(
-    "fixtures/embedded/programs/backend_artifact_store/publication_after_failed_dependency.wzi"
+    "fixtures/embedded/programs/backend_artifact_store/real_wrong_program_is_assessed_even_when_publication_has_no_net_delta-01.wzi"
 );
 const SEED: u64 = 41;
 

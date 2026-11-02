@@ -1736,8 +1736,9 @@ fn qualified_modules_export_only_types_they_declare() {
 fn callable_queries_track_body_changes_separately_from_admission() {
     let unchanged = CALLABLE_TARGETS.replacen("    1", "    2", 1);
     let growth = CALLABLE_TARGETS.replacen("    1", "    print(\"answering\")\n    1", 1);
-    let ceiling =
-        include_str!("fixtures/embedded/programs/queries/g053_callable_targets_ceiling.wzi");
+    let ceiling = include_str!(
+        "fixtures/embedded/programs/queries/callable_queries_track_body_changes_separately_from_admission-01.wzi"
+    );
     let mut edited = session(CALLABLE_TARGETS);
     for (source, inferred, expanded) in [
         (CALLABLE_TARGETS, false, false),
@@ -1914,8 +1915,9 @@ fn callable_queries_leave_stored_requirements_and_unresolved_bodies_unknown() {
             .callable
             .is_none()
     );
-    let incomplete =
-        include_str!("fixtures/embedded/programs/queries/g053_callable_incomplete.wzi");
+    let incomplete = include_str!(
+        "fixtures/embedded/programs/queries/callable_queries_leave_stored_requirements_and_unresolved_bodies_unknown-01.wzi"
+    );
     let checked = session(incomplete);
     assert!(checked.checked.has_errors());
     assert_eq!(
@@ -2091,7 +2093,9 @@ fn a_two_phase_call_answers_queries_at_the_argument_that_reads_the_place() {
 
 #[test]
 fn definition_follows_scope_and_captures() {
-    let source = include_str!("fixtures/embedded/programs/queries/definition_follows_scope-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/definition_follows_scope_and_captures-01.wzi"
+    );
     let session = session(source);
     let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
@@ -2145,7 +2149,7 @@ fn a_qualifier_is_never_read_past_a_non_identifier() {
 #[test]
 fn a_standard_definition_is_not_a_place_to_jump_to() {
     let source = include_str!(
-        "fixtures/embedded/programs/queries/standard_definitions_are_not_openable-01.wzi"
+        "fixtures/embedded/programs/queries/a_standard_definition_is_not_a_place_to_jump_to-01.wzi"
     );
     let session = session(source);
     let found = session.diagnostics().unwrap();
@@ -2156,8 +2160,9 @@ fn a_standard_definition_is_not_a_place_to_jump_to() {
 
 #[test]
 fn generic_names_show_in_patterns_and_scope() {
-    let source =
-        include_str!("fixtures/embedded/programs/queries/generic_names_show_everywhere-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/generic_names_show_in_patterns_and_scope-01.wzi"
+    );
     let session = session(source);
     let hover = session
         .hover("main.wzi", nth(source, "bound =>", 0))
@@ -2179,8 +2184,9 @@ fn generic_names_show_in_patterns_and_scope() {
 
 #[test]
 fn a_declaration_is_located_and_named_one_way() {
-    let source =
-        include_str!("fixtures/embedded/programs/queries/a_declaration_is_located_one_way-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/a_declaration_is_located_and_named_one_way-01.wzi"
+    );
     let session = session(source);
     let name = nth(source, "Point {", 0);
     let shown = |at: u32| session.hover("main.wzi", at).unwrap().expect("a hover");
@@ -2224,7 +2230,9 @@ fn a_standard_module_offers_its_functions() {
 
 #[test]
 fn a_match_guard_names_the_binding_of_its_arm() {
-    let source = include_str!("fixtures/embedded/programs/queries/a_guard_sees_its_arm-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/a_match_guard_names_the_binding_of_its_arm-01.wzi"
+    );
     let session = session(source);
     let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");

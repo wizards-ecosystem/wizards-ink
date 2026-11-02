@@ -5,7 +5,9 @@ use wizc::check::Checked;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::project;
 
-const HANDLERS: &str = include_str!("fixtures/embedded/programs/effects/handlers-01.wzi");
+const HANDLERS: &str = include_str!(
+    "fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-05.wzi"
+);
 
 const CALL_IN_CONSTANT: (&str, &str) = (
     "const-expr",
@@ -1383,7 +1385,9 @@ fn a_constant_or_default_holds_its_values_to_their_rows() {
         ["escaping-effectful-fn"; 4],
         "{found:?}"
     );
-    let held = include_str!("fixtures/embedded/programs/effects/held-01.wzi");
+    let held = include_str!(
+        "fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-04.wzi"
+    );
     let found = refusals(
         include_str!(
             "fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-02.wzi"

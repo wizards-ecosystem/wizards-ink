@@ -36,8 +36,9 @@ const REFUSED_MOVE: &str = include_str!(
 const PRESTART_CANCEL: &str = include_str!(
     "../../../tests/fixtures/embedded/programs/guest_depth_vm/cancellation_retires_a_reserved_child_without_running_its_body-01.wzi"
 );
-const RETURN_DELIVERY: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_vm/return-delivery-01.wzi");
+const RETURN_DELIVERY: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_vm/a_failed_writeback_retains_callee_depth_through_owned_return_cleanup-01.wzi"
+);
 
 fn profile(max_call_depth: u32) -> ExecutionProfile {
     ExecutionOptions { max_call_depth }

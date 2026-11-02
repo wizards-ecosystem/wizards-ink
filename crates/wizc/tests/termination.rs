@@ -133,14 +133,14 @@ fn exit_codes_are_exact_and_out_of_range_values_panic() {
 #[test]
 fn entry_results_are_host_outcomes() {
     let ok = same(include_str!(
-        "fixtures/embedded/programs/termination/a_main_result_maps_to_the_process_protocol-01.wzi"
+        "fixtures/embedded/programs/termination/entry_results_are_host_outcomes-02.wzi"
     ));
     assert_eq!(ok.outcome.code, 0);
     assert!(ok.stderr.is_empty());
     assert!(ok.exits.is_empty());
 
     let error = same(include_str!(
-        "fixtures/embedded/programs/termination/a_main_result_maps_to_the_process_protocol-02.wzi"
+        "fixtures/embedded/programs/termination/entry_results_are_host_outcomes-03.wzi"
     ));
     assert_eq!(error.outcome.code, 1);
     assert!(error.outcome.failure.is_none());

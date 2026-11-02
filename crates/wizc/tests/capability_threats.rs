@@ -91,7 +91,7 @@ fn unsupported_target_grants_are_refused_before_execution() {
 #[test]
 fn capabilities_cannot_cross_a_data_channel() {
     let (_, refused) = analyzed(include_str!(
-        "fixtures/embedded/programs/capability_threats/caps_channel.wzi"
+        "fixtures/embedded/programs/capability_threats/capabilities_cannot_cross_a_data_channel-01.wzi"
     ));
     let diagnostics: Vec<_> = refused
         .module_tables()
@@ -143,12 +143,16 @@ fn substituted_execution_units_are_refused_without_driver_effects() {
 fn cleanup_runs_once_on_success_and_panic() {
     for (source, expected, failure) in [
         (
-            include_str!("fixtures/embedded/programs/capability_threats/cleanup_success.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/capability_threats/cleanup_runs_once_on_success_and_panic-01.wzi"
+            ),
             "closed permit\n",
             "",
         ),
         (
-            include_str!("fixtures/embedded/programs/capability_threats/cleanup_panic.wzi"),
+            include_str!(
+                "fixtures/embedded/programs/capability_threats/cleanup_runs_once_on_success_and_panic-02.wzi"
+            ),
             "closed permit\n",
             "stop",
         ),

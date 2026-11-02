@@ -10,8 +10,9 @@ const GROWTH: &str =
     include_str!("fixtures/embedded/programs/queries/g053_authority_transition_growth.wzi");
 const CEILING: &str =
     include_str!("fixtures/embedded/programs/queries/g053_authority_transition_ceiling.wzi");
-const UNKNOWN: &str =
-    include_str!("fixtures/embedded/programs/queries/g053_authority_transition_unknown.wzi");
+const UNKNOWN: &str = include_str!(
+    "fixtures/embedded/programs/queries/unknown_and_invalid_clauses_never_claim_compatibility-01.wzi"
+);
 
 fn session(source: &str) -> Session {
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -170,10 +171,10 @@ fn public_implicit_bounds_and_private_exactness_stay_distinct() {
 #[test]
 fn sealed_namespace_members_are_compared_even_with_unchanged_display() {
     let before = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_namespace_before.wzi"
+        "fixtures/embedded/programs/queries/sealed_namespace_members_are_compared_even_with_unchanged_display-01.wzi"
     );
     let after = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_namespace_after.wzi"
+        "fixtures/embedded/programs/queries/sealed_namespace_members_are_compared_even_with_unchanged_display-02.wzi"
     );
     let mut current = session(before);
     let result = compare(&mut current, before, after);
@@ -203,7 +204,7 @@ fn sealed_namespace_members_are_compared_even_with_unchanged_display() {
 #[test]
 fn equal_effect_text_from_distinct_retained_modules_stays_nominal() {
     let before = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_nominal_main.wzi"
+        "fixtures/embedded/programs/queries/equal_effect_text_from_distinct_retained_modules_stays_nominal-01.wzi"
     );
     let after = before.replace("uses first.cache", "uses second.cache");
     let modules = vec![
@@ -212,7 +213,7 @@ fn equal_effect_text_from_distinct_retained_modules_stays_nominal() {
             "first",
             "first.wzi",
             include_str!(
-                "fixtures/embedded/programs/queries/g053_authority_transition_nominal_effect.wzi"
+                "fixtures/embedded/programs/queries/equal_effect_text_from_distinct_retained_modules_stays_nominal-02.wzi"
             )
             .into(),
         )
@@ -221,7 +222,7 @@ fn equal_effect_text_from_distinct_retained_modules_stays_nominal() {
             "second",
             "second.wzi",
             include_str!(
-                "fixtures/embedded/programs/queries/g053_authority_transition_nominal_effect.wzi"
+                "fixtures/embedded/programs/queries/equal_effect_text_from_distinct_retained_modules_stays_nominal-02.wzi"
             )
             .into(),
         )
@@ -247,10 +248,10 @@ fn equal_effect_text_from_distinct_retained_modules_stays_nominal() {
 #[test]
 fn forwarding_and_cleanup_survive_empty_ground_rows_and_unknown() {
     let before = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_forwarding_before.wzi"
+        "fixtures/embedded/programs/queries/forwarding_and_cleanup_survive_empty_ground_rows_and_unknown-01.wzi"
     );
     let after = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_forwarding_unknown.wzi"
+        "fixtures/embedded/programs/queries/forwarding_and_cleanup_survive_empty_ground_rows_and_unknown-02.wzi"
     );
     let mut current = session(before);
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -276,10 +277,10 @@ fn forwarding_and_cleanup_survive_empty_ground_rows_and_unknown() {
 #[test]
 fn behavior_changes_are_independent_of_empty_authority() {
     let before = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_behavior_before.wzi"
+        "fixtures/embedded/programs/queries/behavior_changes_are_independent_of_empty_authority-01.wzi"
     );
     let after = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_behavior_suspend.wzi"
+        "fixtures/embedded/programs/queries/behavior_changes_are_independent_of_empty_authority-02.wzi"
     );
     let mut current = session(before);
     let value = compare(&mut current, before, after);
@@ -290,7 +291,7 @@ fn behavior_changes_are_independent_of_empty_authority() {
     assert_eq!(value.overall, TransitionOverall::Changed);
 
     let unknown = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_behavior_unknown.wzi"
+        "fixtures/embedded/programs/queries/behavior_changes_are_independent_of_empty_authority-03.wzi"
     );
     let value = compare(&mut current, before, unknown);
     assert!(value.before.declaration.as_ref().unwrap().ground.is_empty());
@@ -303,10 +304,10 @@ fn behavior_changes_are_independent_of_empty_authority() {
 #[test]
 fn callback_escape_changes_are_body_facts_without_ground_authority() {
     let before = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_escape_before.wzi"
+        "fixtures/embedded/programs/queries/callback_escape_changes_are_body_facts_without_ground_authority-01.wzi"
     );
     let after = include_str!(
-        "fixtures/embedded/programs/queries/g053_authority_transition_escape_stored.wzi"
+        "fixtures/embedded/programs/queries/callback_escape_changes_are_body_facts_without_ground_authority-02.wzi"
     );
     let mut current = session(before);
     let value = compare(&mut current, before, after);
@@ -331,8 +332,9 @@ fn callback_escape_changes_are_body_facts_without_ground_authority() {
 
 #[test]
 fn overload_declaration_selectors_never_borrow_the_first_candidate() {
-    let before =
-        include_str!("fixtures/embedded/programs/queries/g053_authority_transition_overloads.wzi");
+    let before = include_str!(
+        "fixtures/embedded/programs/queries/overload_declaration_selectors_never_borrow_the_first_candidate-01.wzi"
+    );
     let after = before.replace("    1", "    2");
     let mut current = session(before);
     let request = CompilerRequest::new(CompilerProfile::default());
