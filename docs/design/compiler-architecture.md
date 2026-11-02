@@ -275,9 +275,9 @@ that the compiler owns
 ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md);
 [research/syntax-tooling.md](../research/syntax-tooling.md)):
 
-- Crates: `line-index`. The incremental queries are not a crate: each
-  source, module and program version is a record in a generational arena with fixed cells
-  for its lex, parse, lower, analyze and check results
+- The incremental queries are not a crate: each source, module and program version is a
+  record in a generational arena with fixed cells for its lex, parse, lower, analyze and
+  check results
   ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)).
 - Parser: hand-written resilient recursive descent + Pratt (matklad's rust-analyzer recipe).
   For a request that completes, it yields a full tree with error nodes and does not panic:
