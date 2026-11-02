@@ -35,10 +35,12 @@ harness = false
 
 [dependencies]
 wizrt.workspace = true
-line-index.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 unicode-width.workspace = true
+
+[dev-dependencies]
+line-index.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
