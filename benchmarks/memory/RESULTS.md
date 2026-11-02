@@ -41,10 +41,11 @@ pooled peak is one lower. The counters
 added since that record read zero, except `green_fanout`'s 200,000 crossing copies, two per
 task.
 
-**Why the laptop differs from the desktop.** A diagnosis on the owner's desktop ran the same
-harness on Windows and in WSL Linux, unpinned (`memory-diagnosis.md` in the private records,
-`.github-private/records/wizards-ink/2026-10-28-m1-completion/`, SHA-256
-`32438bbf84c174ca787f9975578a06127adc188fe37267634febcc5ee3791faf`). The gaps follow the CPU,
+**Why the laptop differs from the desktop.** A diagnosis on 2026-10-29 ran the same harness on the
+owner's desktop (Intel Core i7-13700KF), on Windows 11 and in WSL Linux, unpinned. Its figures are
+retained as stated here at the
+[evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md),
+and its per-run samples are not published. The gaps follow the CPU,
 not the OS: Linux on the desktop is as fast as or faster than Windows for both rows.
 
 - **`cow_unique`.** The candidate regressed it on the desktop too: 0.440 ms at `bd730d66` against
