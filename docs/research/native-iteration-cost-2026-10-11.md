@@ -12,7 +12,7 @@ The retained programs insert every distinct input integer into a set and print i
 cardinality. Their expected answers are independently 32 and 64. The exact sources are
 [`list_to_set32.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/native_fallback_cost/list_to_set32.wzi)
 and
-[`list_to_set64.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/native_fallback_cost/list_to_set64_keeps_readonly_native_iteration_without_cow-01.wzi).
+[`list_to_set64_keeps_readonly_native_iteration_without_cow-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/native_fallback_cost/list_to_set64_keeps_readonly_native_iteration_without_cow-01.wzi).
 Their SHA-256 digests are respectively
 `ae683794d2d3ca44eea619c8692525cdf123293db5f7c1fad4a6ffafb854e413`
 and `dad646d60fc1de65abcd45a8e48788f641d5b35bd311c5b95ba27bc8f93bb42c`.
