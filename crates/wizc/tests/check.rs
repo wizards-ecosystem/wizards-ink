@@ -1936,6 +1936,24 @@ fn a_sealed_function_field_is_not_a_call() {
 }
 
 #[test]
+fn a_failed_let_pattern_rebinds_its_names() {
+    assert_eq!(
+        checked_codes(include_str!(
+            "fixtures/embedded/programs/check/a_failed_let_pattern_rebinds_its_names-01.wzi"
+        )),
+        [
+            "duplicate-field",
+            "duplicate-binding",
+            "unused-binding",
+            "refutable-binder",
+            "unknown-variant",
+            "duplicate-binding",
+            "unused-binding"
+        ]
+    );
+}
+
+#[test]
 fn one_binder_is_refutable_once() {
     assert_eq!(
         checked_codes(include_str!(

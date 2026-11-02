@@ -1,0 +1,19 @@
+struct User {
+    name: Int
+}
+
+enum Shape {
+    Square
+}
+
+fn repeated_field(user: User) {
+    let x = "s"
+    let User(name: _, name: x) = user
+    let _ = x + 1
+}
+
+fn unknown_variant(shape: Shape) {
+    let x = "s"
+    let Shape.Nada((x, 1) | (x, 2)) = shape
+    let _ = x + 1
+}

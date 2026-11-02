@@ -77,6 +77,7 @@ struct Patterns<'checker, 'input> {
     checker: &'checker mut Checker<'input>,
     mode: Mode,
     refutable_reported: bool,
+    scope_start: usize,
     pending: Vec<Step>,
     alternatives: Vec<alternatives::Frame>,
     pending_capacity: u64,
@@ -85,10 +86,12 @@ struct Patterns<'checker, 'input> {
 
 impl<'checker, 'input> Patterns<'checker, 'input> {
     fn new(checker: &'checker mut Checker<'input>, mode: Mode) -> Self {
+        let scope_start = checker.body().scopes.last().expect("scope").len();
         Self {
             checker,
             mode,
             refutable_reported: false,
+            scope_start,
             pending: Vec::new(),
             alternatives: Vec::new(),
             pending_capacity: 0,
@@ -209,7 +212,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         self.mark_names(pat, shared, false)
     }
 
-    /// With `repeated`, a name this scope already binds is written again by the same mistake, not a second one.
+    /// With `repeated`, a name this pattern already bound is written again by the same mistake, not a second one.
     fn mark_names(
         &mut self,
         pat: PatId,
@@ -271,7 +274,9 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 {
                     if repeated
                         && shared.is_none()
-                        && self.checker.binding_exists(&segments[0].text)?
+                        && self
+                            .checker
+                            .binding_exists_from(self.scope_start, &segments[0].text)?
                     {
                         continue;
                     }

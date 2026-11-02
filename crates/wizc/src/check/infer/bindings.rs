@@ -487,7 +487,12 @@ impl Checker<'_> {
     }
 
     pub(super) fn binding_exists(&self, name: &str) -> CheckResult<bool> {
-        for (bound, _) in self.body().scopes.last().expect("scope") {
+        self.binding_exists_from(0, name)
+    }
+
+    pub(super) fn binding_exists_from(&self, start: usize, name: &str) -> CheckResult<bool> {
+        let scope = self.body().scopes.last().expect("scope");
+        for (bound, _) in &scope.entries[start..] {
             self.budget.work(1)?;
             if text_eq(self.budget, bound, name)? {
                 return Ok(true);
