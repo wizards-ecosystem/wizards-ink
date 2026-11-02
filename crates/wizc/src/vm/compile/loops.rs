@@ -29,6 +29,7 @@ struct InoutFor {
     element_scalar: Option<ScalarType>,
     collection_ownership: OwnershipClass,
     mark: u32,
+    place_span: Span,
     span: Span,
 }
 
@@ -68,6 +69,7 @@ impl Compiler<'_> {
             element_scalar,
             collection_ownership,
             mark,
+            place_span: self.ast(module).expr(iterable).span,
             span,
         };
         self.place_of(
@@ -157,6 +159,7 @@ impl Compiler<'_> {
             element_scalar,
             collection_ownership,
             mark,
+            place_span,
             span,
         } = for_loop;
         let module = self.module();
@@ -180,7 +183,7 @@ impl Compiler<'_> {
                     },
                 },
             ),
-            span,
+            place_span,
         );
         self.emit(Op::IterLen(limit, collection), span);
         self.emit(Op::Release(collection), span);

@@ -2474,3 +2474,19 @@ fn showing_both_sides_evaluates_neither_twice() {
     );
     assert_eq!(vm, walked, "the backends disagree");
 }
+
+#[test]
+fn a_bad_mutating_iteration_place_panics_at_the_place() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/vm/a_bad_mutating_iteration_place_panics_at_the_place-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/vm/a_bad_mutating_iteration_place_panics_at_the_place-02.wzi"
+        ),
+    ] {
+        let (walked, vm) = both(main_module(source), vec!["main.wzi".to_string()]);
+        assert!(walked.1.contains("main.wzi:3:21"), "{walked:?}");
+        assert_eq!(vm, walked, "the backends disagree");
+    }
+}

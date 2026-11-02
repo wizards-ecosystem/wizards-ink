@@ -1,0 +1,6 @@
+fn main() {
+    var o = [[1]]
+    for inout x in &o[3] {
+        x = 0
+    }
+}
