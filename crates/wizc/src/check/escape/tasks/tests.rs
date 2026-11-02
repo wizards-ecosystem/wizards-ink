@@ -78,6 +78,43 @@ fn deep_scopes_fit_the_ordinary_thread_stack_and_stop_on_budget() {
 }
 
 #[test]
+fn an_inout_target_that_cannot_hold_a_handle_keeps_none() {
+    for (source, expected) in [
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/escape/an_inout_target_that_cannot_hold_a_handle_keeps_none-01.wzi"
+            ),
+            &[][..],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/escape/an_inout_target_that_cannot_hold_a_handle_keeps_none-02.wzi"
+            ),
+            &[][..],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/escape/an_inout_target_that_cannot_hold_a_handle_keeps_none-03.wzi"
+            ),
+            &["task-escapes-scope"][..],
+        ),
+    ] {
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let codes = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == crate::diagnostics::Severity::Error)
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>();
+        assert_eq!(codes, expected);
+    }
+}
+
+#[test]
 fn a_tuple_assignment_cannot_keep_a_handle_past_its_scope() {
     let declarations = "fn work() -> Int { 1 }\n";
     for (body, refused) in [

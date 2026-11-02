@@ -456,6 +456,7 @@ impl<'budget> Walk<'budget, '_> {
             };
             if let Some((slot, name)) = self.place_root(source)?
                 && region > self.slot(slot).declaration
+                && self.ty_carries(&inout.ty)?
             {
                 self.report_binding(self.ast.expr(expr).span, name)?;
                 return Ok(());

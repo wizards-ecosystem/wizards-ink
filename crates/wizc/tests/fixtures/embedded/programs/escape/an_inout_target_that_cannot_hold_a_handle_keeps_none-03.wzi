@@ -1,0 +1,16 @@
+fn work() -> Int {
+    1
+}
+
+fn keep(t: inout Task<Int>?, h: Task<Int>) {
+    t = Some(h)
+}
+
+fn main() {
+    var kept: Task<Int>? = None
+    scope {
+        let h = spawn work()
+        keep(&kept, h)
+    }
+    let _ = kept
+}
