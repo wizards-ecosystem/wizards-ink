@@ -21,7 +21,11 @@ class RestoreTests(unittest.TestCase):
         data = self.origin / "evals/leetcode/results/run.json"
         data.parent.mkdir(parents=True)
         data.write_bytes(b"{}\r\n")
-        (self.origin / ".gitignore").write_text("/evals/leetcode/results/\n", encoding="utf-8")
+        cases = self.origin / "evals/leetcode/comparisons/arrays/cases.json"
+        cases.parent.mkdir(parents=True)
+        cases.write_bytes(b"[]\n")
+        ignored = "/evals/leetcode/results/\n/evals/leetcode/comparisons/*/*.json\n"
+        (self.origin / ".gitignore").write_text(ignored, encoding="utf-8")
         git(self.origin, "add", "-f", "-A")
         git(self.origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "evidence")
         git(self.origin, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", restore_evidence.TAG, "-m", "evidence")
@@ -40,6 +44,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(restore_evidence.restore(self.clone), 0)
         restored = self.clone / "evals/leetcode/results/run.json"
         self.assertEqual(restored.read_bytes(), b"{}\r\n")
+        self.assertEqual((self.clone / "evals/leetcode/comparisons/arrays/cases.json").read_bytes(), b"[]\n")
         self.assertEqual(git(self.clone, "status", "--porcelain"), "")
 
     def test_a_tag_that_cannot_be_fetched_fails_after_its_retries(self):
